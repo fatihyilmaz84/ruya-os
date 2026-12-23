@@ -1,70 +1,67 @@
 /* SPDX-License-Identifier: CC0-1.0
- * Tests for the save code, no SDL needed: `make test`. */
+ * Tests for the game's save, no SDL needed: `make test`. What a power cut or a damaged file does to a
+ * save is the library's test (samples/ruya-saves). */
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "../src/game.h"
-#include "../src/save.h"
-
-static void write_file(const char *path, const char *text)
-{
-    FILE *f = fopen(path, "wb");
-    assert(f);
-    fputs(text, f);
-    fclose(f);
-}
 
 int main(void)
 {
-    char dir[] = "/tmp/hello-game-test-XXXXXX";
+    char dir[] = "/tmp/hello-game-test-XXXXXX", path[300];
+    ruya_saves *saves;
     assert(mkdtemp(dir));
-    char slot[300], bak[310];
-    snprintf(slot, sizeof slot, "%s/slot1.sav", dir);
-    snprintf(bak, sizeof bak, "%s.bak", slot);
+    assert(setenv("XDG_DATA_HOME", dir, 1) == 0);
+    assert(ruya_saves_open(NULL, NULL, &saves) == 0);
 
     /* A round trip keeps every field. */
     GameState a = {.score = 3, .best = 9, .plays = 2, .played_s = 41, .px = 100.5f, .py = 200.5f, .cx = 300.5f, .cy = 400.5f};
-    char text[512];
+    char text[GAME_TEXT];
     assert(game_serialise(&a, text, sizeof text) > 0);
     GameState b;
     memset(&b, 0, sizeof b);
     assert(game_parse(text, &b) == 0);
     assert(b.score == 3 && b.best == 9 && b.plays == 2 && b.played_s == 41);
 
-    /* One flipped digit fails the CRC. */
-    char damaged[512];
-    strcpy(damaged, text);
-    damaged[strstr(damaged, "score=3") - damaged + 6] = '4';
-    assert(game_parse(damaged, &b) == -1);
+    /* Another version's bytes are refused, and change nothing. */
+    text[strlen("hello-game ")] = '2';
+    b.score = 7;
+    assert(game_parse(text, &b) == -1 && b.score == 7);
 
     /* No save at all: a new game. */
     GameState g;
     memset(&g, 0, sizeof g);
-    assert(game_load(slot, &g) == 2);
+    assert(game_load(saves, &g) == -ENOENT);
 
-    /* First save: no .bak yet. Second save: the first one becomes the .bak. */
-    assert(game_save(slot, &a) == 0);
-    assert(access(bak, F_OK) != 0);
+    /* Two saves; the slot says what the player sees. */
+    assert(game_save(saves, &a, 1) == 0);
     a.score = 4;
-    assert(game_save(slot, &a) == 0);
-    assert(access(bak, F_OK) == 0);
-    assert(game_load(slot, &g) == 0 && g.score == 4);
+    assert(game_save(saves, &a, 0) == 0);
+    assert(game_load(saves, &g) == 0 && g.score == 4);
+    ruya_save_item *list;
+    size_t count;
+    assert(ruya_saves_list(saves, RUYA_SAVE, &list, &count) == 0 && count == 1);
+    assert(strcmp(list[0].info.title, "Coins 4") == 0 && strcmp(list[0].info.progress, "Best 9") == 0);
+    assert(list[0].info.play_seconds == 41 && !list[0].info.autosave);
+    ruya_saves_list_free(list, count);
 
-    /* The newest save is torn (a power cut mid-write on a file system without atomic rename
-     * would look like this): the load falls back to the .bak, which holds the one before. */
-    write_file(slot, "hello-game 1\nscore=9");
-    assert(game_load(slot, &g) == 1 && g.score == 3);
+    /* The newest save is damaged: the load gives the one before it. */
+    snprintf(path, sizeof path, "%s/saves/main/slot1/data-2", dir);
+    FILE *f = fopen(path, "wb");
+    assert(f && fputs("hello-game 1\nscore=9", f) >= 0 && fclose(f) == 0);
+    assert(game_load(saves, &g) == 1 && g.score == 3);
 
-    /* No temporary files are left behind. */
-    char cmd[400];
-    snprintf(cmd, sizeof cmd, "test -z \"$(ls %s | grep tmp-)\"", dir);
-    assert(system(cmd) == 0);
-
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
-    assert(system(cmd) == 0);
+    /* Leave nothing behind: a delete removes the slot's folder, then the empty ones go. */
+    assert(ruya_saves_remove(saves, RUYA_SAVE, GAME_SLOT) == 0);
+    ruya_saves_close(saves);
+    snprintf(path, sizeof path, "%s/saves/main", dir);
+    assert(rmdir(path) == 0);
+    snprintf(path, sizeof path, "%s/saves", dir);
+    assert(rmdir(path) == 0 && rmdir(dir) == 0);
     puts("hello-game tests: ok");
     return 0;
 }

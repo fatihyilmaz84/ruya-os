@@ -5,12 +5,15 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
 
+# The saves library: this repository's one copy. An emulator of your own has the two files beside its own.
+SAVES ?= ../ruya-saves
+
 all: chip8
 
 # SDL3 (the window, the controller, the beep) and sd-bus (libsystemd: the ROM door and the
 # lifecycle events), both in the freedesktop runtime.
-chip8: src/main.c src/door.c src/chip8.c src/save.c
->$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
+chip8: src/main.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c
+>$(CC) $(CFLAGS) -I$(SAVES) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
 
 # The test ROM is text in the repository (rom/test.ch8.hex) and a binary only here, git-ignored.
 hex2bin: tools/hex2bin.c

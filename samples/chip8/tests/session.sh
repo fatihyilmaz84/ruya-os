@@ -29,7 +29,8 @@ big_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c2
 empty_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c3
 pair_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c4
 exact_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c5
-state="$XDG_DATA_HOME/saves/$test_id.state"
+# The save state of the test ROM: its folder is named by the record's SHA-1, never by the entry id.
+state="$XDG_DATA_HOME/states/rom-8934c031e251c4b3089ded14842e59a816a1a843/resume"
 # The display of the test ROM after 60 frames: the same hash tests/test-core.c holds, from a machine
 # that has no save and the seed 1 (what --headless starts with).
 hash60=c22c935b
@@ -73,10 +74,20 @@ finish() {
 }
 
 # settle: the console answers one app instance a burst of 10 calls, then 2 a second (rate-limited
-# after that, as a flood would be). A run of the player makes 3 or 4 calls (Register, ListRoms or
-# RequestRomAccess, OpenRom, SaveDone), so each waits 2 seconds for the calls it spent.
+# after that, as a flood would be). A run of the player makes 3 to 5 calls (Register,
+# RequestRomAccess, ListRoms, OpenRom, SaveDone), so each waits for the calls it spent.
 settle() {
-    sleep 2
+    sleep 2.5
+}
+
+# data <state's folder>: the file with the bytes of its last write, whose number slot.json has.
+data() {
+    echo "$1/data-$(sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$1/slot.json")"
+}
+
+# forget <state's folder>: the player has no state of that ROM any more.
+forget() {
+    rm -f "$1"/slot.json "$1"/data-*
 }
 
 # answer <choice> [<id>|--app <app>]: the player's answer to the one request waiting.
@@ -104,7 +115,7 @@ cp "$here/tests/scenario.json" "$work/scenario.json"
 "$player" --headless 5 > "$work/alone.log" 2>&1 || fail "the player failed with no service"
 has alone.log "no Platform service: running without lifecycle events"
 has alone.log "chip8: The console's game service is not running, so there is no game to play."
-[ ! -e "$XDG_DATA_HOME/saves" ] || [ -z "$(ls "$XDG_DATA_HOME/saves")" ] || fail "it saved with no ROM"
+[ ! -e "$XDG_DATA_HOME/states" ] || fail "it saved with no ROM"
 
 # 2. The mock on the bus. A pick the player answers "only this time": the ROM runs 60 frames and the
 # display is the test ROM's, byte for byte.
@@ -121,38 +132,45 @@ has pick.log "Register: ok"
 has pick.log "ROM $test_id: 418 bytes"
 has pick.log "save: none, a new game"
 has pick.log "display hash: $hash60 after 60 frames"
-has pick.log "saved $state"
-[ -s "$state" ] || fail "no save was written"
+has pick.log "saved resume (quit)"
+[ -s "$(data "$state")" ] || fail "no save was written"
+grep -qF '"game": { "title": "Chip Test", "system": "chip8" }' "$state/slot.json" || fail "slot.json does not name the ROM"
+grep -qF '"compat": "chip8-1"' "$state/slot.json" || fail "the state has no compat"
 
 # 3. The instance holds that ROM now (the one a player starts it with): --held needs no asking. It
 # restores the save, and goes on from it.
 settle
 "$player" --held --headless 0 > "$work/held.log" 2>&1 || fail "the player failed reading what it holds"
 has held.log "ROM $test_id: 418 bytes"
-has held.log "save: restored $state"
+has held.log "save: restored resume"
 has held.log "display hash: $hash60 after 0 frames"
 lacks held.log "RequestRomAccess"
 
 # 4. Stop and start: 30 frames, a save, 30 more frames after the restore: the same display as 60
-# frames in one go. The save before it is kept as the .bak.
-rm -f "$state" "$state.bak"
+# frames in one go. The state before it is kept as the previous one.
+forget "$state"
 settle
 "$player" --held --headless 30 > "$work/half.log" 2>&1 || fail "the player failed (first half)"
 has half.log "save: none, a new game"
 lacks half.log "display hash: $hash60"
 settle
 "$player" --held --headless 30 > "$work/rest.log" 2>&1 || fail "the player failed (second half)"
-has rest.log "save: restored $state"
+has rest.log "save: restored resume"
 has rest.log "display hash: $hash60 after 30 frames"
-[ -s "$state.bak" ] || fail "the first save was not kept as the .bak"
+[ "$(ls "$state" | wc -l)" -eq 3 ] || fail "not slot.json and two data files: $(ls "$state" | tr '\n' ' ')"
 
-# 5. A damaged save: the .bak is restored, and a save that is not a machine's at all starts anew.
-printf 'not a save' > "$state"
+# 5. A damaged state: the one before it is restored. A state of another version of the player is not
+# loaded, and without any state it starts anew.
+printf 'not a save' > "$(data "$state")"
 settle
 "$player" --held --headless 0 > "$work/bak.log" 2>&1 || fail "the player failed with a damaged save"
-has bak.log "is missing or damaged, restored the backup"
+has bak.log "save: resume is damaged, restored the one before it"
 lacks bak.log "display hash: $hash60"
-rm -f "$state" "$state.bak"
+sed -i 's/chip8-1/chip8-0/' "$state/slot.json"
+settle
+"$player" --held --headless 0 > "$work/other.log" 2>&1 || fail "the player failed with another version's state"
+has other.log "save: none, a new game (Operation not supported)"
+forget "$state"
 settle
 "$player" --held --headless 0 > "$work/fresh.log" 2>&1 || fail "the player failed with no save"
 has fresh.log "save: none, a new game"
@@ -162,16 +180,16 @@ settle
 "$player" --held --headless -1 > "$work/term.log" 2>&1 &
 player_pid=$!
 wait_for term.log "save: restored"
-rm -f "$state"
+forget "$state"
 kill -TERM "$player_pid"
 finish term.log
-has term.log "saved $state (sigterm)"
-[ -s "$state" ] || fail "SIGTERM saved nothing"
+has term.log "saved resume (sigterm)"
+[ -s "$(data "$state")" ] || fail "SIGTERM saved nothing"
 
 # 7. Stopping: the console asks it to save, it saves, answers SaveDone and leaves with exit 0. The
 # console ends the instance after it, so the ROM it held is not held any more: this comes after the
 # steps that read it with --held.
-rm -f "$state" "$state.bak"
+forget "$state"
 settle
 "$player" --held --headless -1 > "$work/stop.log" 2>&1 &
 player_pid=$!
@@ -180,9 +198,9 @@ got=$("$mock" fire stopping 5000 2>> "$work/mock.log") || fail "Fire stopping fa
 [ "$got" = saved ] || fail "Fire stopping answered '$got', not 'saved'"
 finish stop.log
 has stop.log "Stopping: saving"
-has stop.log "saved $state (stopping)"
+has stop.log "saved resume (stopping)"
 has stop.log "SaveDone: ok"
-[ -s "$state" ] || fail "Stopping saved nothing"
+[ -s "$(data "$state")" ] || fail "Stopping saved nothing"
 
 # 8. The player says no: it shows a plain message and leaves with exit 0, having opened nothing.
 settle
@@ -267,21 +285,20 @@ has exact.log "after 3 frames"
 
 # 13. --rom PATH (what a .play port gets as ${rom}): the ROM from a file, or from an fd as
 # /proc/self/fd/<n>, with no bus at all (the bus address points at nothing, and the player must not
-# look at it). The save is named by the ROM's CRC-32 (22dd2fcb for the test ROM), not by an entry id.
-rom_state="$XDG_DATA_HOME/saves/22dd2fcb000000000000000000000000.state"
-rm -f "$rom_state" "$rom_state.bak"
+# look at it). There is no record, so its state is named by the ROM's CRC-32 (22dd2fcb for the test ROM).
+rom_state="$XDG_DATA_HOME/states/crc-22dd2fcb/resume"
 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom "$work/test.ch8" --headless 60 > "$work/file.log" 2>&1 \
     || fail "the player failed with --rom <file>"
 has file.log "ROM 22dd2fcb000000000000000000000000: 418 bytes"
 has file.log "display hash: $hash60 after 60 frames"
-has file.log "saved $rom_state"
+has file.log "saved resume (quit)"
 lacks file.log "Register"
 lacks file.log "no system bus"
-[ -s "$rom_state" ] || fail "--rom saved nothing"
+[ -s "$(data "$rom_state")" ] || fail "--rom saved nothing"
 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom /proc/self/fd/3 --headless 0 3< "$work/test.ch8" \
     > "$work/fd.log" 2>&1 || fail "the player failed with --rom /proc/self/fd/3"
 has fd.log "ROM 22dd2fcb000000000000000000000000: 418 bytes"
-has fd.log "save: restored $rom_state"
+has fd.log "save: restored resume"
 has fd.log "display hash: $hash60 after 0 frames"
 
 # A file that is not there: one line on stderr, exit 1, nothing else on the log.

@@ -5,13 +5,17 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
 
+# The saves library: this repository's one copy. A game of your own has the two files beside its own.
+SAVES ?= ../ruya-saves
+CFLAGS += -I$(SAVES)
+
 all: hello-game
 
-hello-game: src/main.c src/game.c src/save.c
+hello-game: src/main.c src/game.c $(SAVES)/ruya-saves.c
 >$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3) -o $@ $^ $(shell pkg-config --libs sdl3) -lm
 
-# The save code needs no SDL: this runs on any Linux with a C compiler.
-test: tests/test_game.c src/game.c src/save.c
+# The rules and the save need no SDL: this runs on any Linux with a C compiler.
+test: tests/test_game.c src/game.c $(SAVES)/ruya-saves.c
 >$(CC) $(CFLAGS) -o test_game $^ -lm
 >./test_game
 >rm -f test_game

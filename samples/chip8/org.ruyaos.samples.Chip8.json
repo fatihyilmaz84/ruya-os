@@ -18,11 +18,12 @@
       "build-commands": [
         "make test-core tests/test.ch8",
         "./test-core tests/test.ch8",
-        "make",
-        "make install PREFIX=/app"
+        "make SAVES=ruya-saves",
+        "make install SAVES=ruya-saves PREFIX=/app"
       ],
       "sources": [
-        { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo", "chip8", "test-core", "hex2bin", "tests/test.ch8"] }
+        { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo", "chip8", "test-core", "hex2bin", "tests/test.ch8"] },
+        { "type": "dir", "path": "../ruya-saves", "dest": "ruya-saves", "skip": ["ruya-saves.o", "example", "test-saves", "case-tool"] }
       ]
     }
   ]

@@ -1,6 +1,6 @@
 # RuyaOS — Saves: save games, save states and the Saves app
 
-Status: **Draft v2 (RUY-135, 2026-12-23), nothing here is built** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
+Status: **Draft v2 (RUY-135, 2026-12-23); built: SV-1, the slot format and the C library (§2.2 to §2.5, RUY-2205). Nothing else is** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
 
 Two surfaces: a **Saves app** (`org.ruyaos.Saves`, first-party, on RuyaKit, in the Apps section) and a **developer SDK** (a file format, a small library, a kit slot picker). Each part names the ticket that builds it (`SV-…`, §9).
 
@@ -44,7 +44,7 @@ Earlier and still binding: saves stay on the console and drives hold copies (ADR
 
 An app with at least one slot is listed by its slots. Its other files are a block beside them only when `saves.json` names them, so put progress in slots.
 
-The smallest level 2 game (proposed API, C):
+The smallest level 2 game (C; `samples/ruya-saves/example.c`, which the chapter opens with):
 
 ```c
 #include "ruya-saves.h"
@@ -53,12 +53,13 @@ ruya_saves *s = NULL;
 void *data = NULL;
 size_t len = 0;
 
-if (ruya_saves_open(NULL, NULL, &s) < 0)         /* one game, no options */
-    return;
+int err = ruya_saves_open(NULL, NULL, &s);       /* one game, no options */
+if (err < 0)
+    return err;
 ruya_save_info i = { .kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
                      .progress = "Chapter 3", .play_seconds = 4210 };
 /* a state: .kind = RUYA_STATE, .compat = "examplecore-4.1", and open with that id in .accepts */
-int err = ruya_saves_write(s, &i, bytes, size);  /* whole or not at all; < 0: tell the player */
+err = ruya_saves_write(s, &i, bytes, size);      /* whole or not at all; < 0: tell the player */
 
 if (ruya_saves_read(s, RUYA_SAVE, "slot1", &data, &len) >= 0)
     free(data);                                  /* after loading it */
@@ -98,21 +99,21 @@ $XDG_DATA_HOME/.ruya/inbox/<request>/             written by the console (§5, l
 |---|---|
 | `format`, `current` with `n`, `saved_at`, `size`, `sha256` | required |
 | `game` | absent when the app is one game; `title` as below, `system` a system id |
-| `title`, `progress` | optional; at most 80 and 120 Unicode characters (320 and 480 bytes). Refused, not stripped: what `play.json`'s texts refuse (`05` §4, `text::check_plain`), line breaks included |
+| `title`, `progress` | optional; at most 80 and 120 Unicode characters (320 and 480 bytes). What `play.json`'s texts refuse (`05` §4, `text::check_plain`) is not allowed, line breaks included. **A writer refuses such a text; a reader takes it as absent**: a bad title never costs a save |
 | `play_seconds`, `auto`, `picture` | optional; 0 and `false` when absent |
 | `compat`, `format_id` | `[A-Za-z0-9._+-]{1,64}`; `compat` is required in a state and allowed in a save, `format_id` (§2.5) only in a save |
 | `previous` | **optional**: the last generation that passed its check. The library keeps it for a save, and for a state of at most 16 MiB |
-| the file | UTF-8 without BOM, at most **64 KiB**, no deeper than the example, integers from 0 to 2^53, **no key twice**; anything else is a damaged slot |
+| the file | UTF-8 without BOM, at most **64 KiB**, objects and arrays at most one level below the outer object (as in the example), at most 64 keys in an object, each at most 64 bytes, numbers written in digits only, from 0 to 2^53, **no key twice** (compared after escapes are decoded); a known key has its type. Anything else is a damaged slot. These rules hold for every `format`, so that a reader can tell a newer one |
 
 **Commit**, under an `flock` on the slot's folder:
 
-1. A new folder is made and its parents are `fsync`ed, up to `$XDG_DATA_HOME`.
-2. `n` is one above the highest `data-<n>` **present**, whatever `slot.json` says. Write `data-<n>` and the picture, `fsync` each.
-3. The old `current` becomes `previous` only when its size and hash hold; else the old `previous` stays.
-4. Write the new `slot.json` under a temporary name, `fsync` it, **`fsync` the folder**, rename it over `slot.json`, `fsync` the folder again.
+1. A new folder is made and its parents are `fsync`ed, up to `$XDG_DATA_HOME`; so are the parents of a folder that has no `slot.json` yet, which a cut write may have left.
+2. `n` is one above the highest `data-<n>` or `picture-<n>.png` **present**, whatever `slot.json` says. Write `data-<n>` and the picture, `fsync` each.
+3. The old `current` becomes `previous` only when its size and hash hold; else the old `previous` stays, when its number is below the new `n`.
+4. Write the new `slot.json` as `slot.json.tmp`, `fsync` it, **`fsync` the folder**, rename it over `slot.json`, `fsync` the folder again.
 5. Delete the `data-<n>`, `picture-<n>.png` and temporary files that nothing names. No other file is touched.
 
-The rename is the only commit point: a crash or power cut at any step leaves the old or the new save, whole. **Read:** check `current`; when it fails, use `previous` and say so.
+The rename is the only commit point: a crash or power cut at any step leaves the old or the new save, whole. When the last `fsync` of step 4 fails, the write fails with `-EIO` and step 5 is left out: either save may be the one that is there, and both have their files. **Read:** check `current`; when it fails, use `previous` and say so. A `current` that is whole but does not fit (§2.4) is not damaged: `previous` is not given in its place.
 
 **Versioning.** A new optional key does not raise `format`; a changed meaning does. A reader ignores an unknown key and refuses an unknown `format`. A writer never replaces a slot whose `format` it does not know. The console never rewrites a `slot.json`.
 
@@ -133,17 +134,19 @@ A slot holds **one file**. A game whose save is many files packs them, or stays 
 
 | Call | Does | Fails with (negative errno, as `ruya_rom_*`) |
 |---|---|---|
-| `ruya_saves_open(game, options, &s)` | Uses `$XDG_DATA_HOME`. `options` may be NULL; `.accepts` is the list of `compat` ids this build can load | `-EINVAL`, `-ENOENT` (no data directory) |
-| `ruya_saves_open_rom(sha1, system, title, options, &s)` | The same for `rom-<sha1>` | the same |
-| `ruya_saves_write(s, &info, data, len)` | §2.2's commit | `-EINVAL` (a state without `compat`, a refused text), `-EFBIG`, `-ENOSPC` (the old save is whole), `-EBUSY` (another writer), `-ENOTSUP` (a slot of a newer `format`), `-EIO` |
+| `ruya_saves_open(game, options, &s)` | Uses `$XDG_DATA_HOME`. `options` may be NULL; `.accepts` is the list of `compat` ids this build can load, `.game_title` the name of a game in an app that holds several | `-EINVAL`, `-ENOENT` (no data directory) |
+| `ruya_saves_open_rom(sha1, system, title, options, &s)` | The same for `rom-<sha1>`. A title the rules refuse is left out, not an error: the player named the file | the same |
+| `ruya_saves_write(s, &info, data, len)` | §2.2's commit. `0`; `1` when it was saved without its picture (no PNG, or too big) | `-EINVAL` (a state without `compat`, a refused text), `-EFBIG` (over a limit below), `-ENOSPC` (the old save is whole), `-EBUSY` (another writer), `-ENOTSUP` (a slot of a newer `format`), `-EIO` |
 | `ruya_saves_read(s, kind, slot, &data, &len)` | `0`; `1` when `previous` was used | `-ENOENT`, `-EBADMSG` (nothing whole), `-ENOTSUP` (`compat` or `format` does not fit) |
-| `ruya_saves_list(s, kind, &list, &count)`, `ruya_saves_list_free` | From the `slot.json` files, newest first: the info, `saved_at`, `size`, the picture's path and `fits`. Reads no data | `-EIO` |
+| `ruya_saves_list(s, kind, &list, &count)`, `ruya_saves_list_free` | From the `slot.json` files, newest first: the info, `saved_at`, `size`, the picture's path, `fits` and `damaged` (its `slot.json` cannot be read). Reads no data | `-EIO` |
 | `ruya_saves_remove(s, kind, slot)` | The game's own delete; the console's older versions stay | `-ENOENT`, `-EBUSY` |
 | `ruya_saves_close(s)` | | |
 
 - **On any error `*data`, `*list` and `*s` are NULL.** `ruya_saves_open` sweeps leftovers of a cut write; it takes each slot's lock first and skips a slot that is being written.
+- **Any thread may use one `ruya_saves`.** Any call that can run out of memory says `-ENOMEM`. A read takes no lock: when a writer replaced the files under it, it starts again.
+- **Texts.** The library checks the characters of a title or progress text (controls, direction marks, invisible and private ones, markup, `://`, nothing visible). The placement rules of `text::check_plain` for combining marks, joiners and selectors need Unicode tables that a small file does not carry: the console applies them when it shows a text.
 - **Path-based, no fds** (ADR-066). It has no bus call and no dependency, and works the same off the console.
-- **Delivery:** CC0 C files (`ruya-saves.c`, `.h`) that a game copies, as `ruya-rom-set.c` is today. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
+- **Delivery:** CC0 C files (`samples/ruya-saves/ruya-saves.c`, `.h`) that a game copies, as `ruya-rom-set.c` is today; the schema is `api/saves/slot.schema.json`. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
 - **Limits:** a save 256 MiB, a state 1 GiB; picture PNG, at most 1 MiB and 1280 x 720 (640 x 360 is enough; a bigger one is left out and the save is made); 100 slots per game and kind.
 - **Never a quota:** the console never refuses a game its own save. Only the console's copies have a limit (§3.3).
 - `fsync` can take tens of milliseconds: save from a worker thread. On `Stopping` or `SIGTERM` finish the write, then `SaveDone`. A game frozen in the middle of a write is safe: nothing is visible before the rename.

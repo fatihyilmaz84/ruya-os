@@ -3,7 +3,7 @@
  * Hello Game: a tiny game that does what the RuyaOS developer guide asks of one.
  *  - full screen, drawn for 1920x1080 and scaled, everything readable inside the safe area;
  *  - a controller (any SDL gamepad, hot-plugged) or the keyboard;
- *  - saves in $XDG_DATA_HOME/saves/, written atomically with a .bak;
+ *  - saves through ruya-saves (samples/ruya-saves): $XDG_DATA_HOME/saves/main/slot1/;
  *  - SIGTERM (what the console sends to stop a game) saves and exits within 5 s: the service
  *    sends SIGKILL after up to 30 s, and the player can Force quit from 5 s on.
  */
@@ -18,7 +18,6 @@
 #include <SDL3/SDL.h>
 
 #include "game.h"
-#include "save.h"
 
 static volatile sig_atomic_t g_terminate;
 
@@ -36,22 +35,6 @@ static void install_signal_handlers(void)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-}
-
-/* $XDG_DATA_HOME/saves/slot1.sav; inside Flatpak the variable points into ~/.var/app/<id>/data. */
-static void slot_path(char *out, size_t cap)
-{
-    const char *base = getenv("XDG_DATA_HOME");
-    char fallback[512];
-    if (!base || !*base) {
-        const char *home = getenv("HOME");
-        snprintf(fallback, sizeof fallback, "%s/.local/share", home ? home : ".");
-        base = fallback;
-    }
-    char dir[600];
-    snprintf(dir, sizeof dir, "%s/saves", base);
-    save_mkdirs(dir);
-    snprintf(out, cap, "%s/slot1.sav", dir);
 }
 
 /* A short "coin" blip: 0.12 s of a falling square wave. Audio is optional; no device, no sound. */
@@ -127,13 +110,17 @@ static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int s
         text(renderer, WORLD_W - SAFE_X - 24 * 5, SAFE_Y, "Saved");
 }
 
-static void save_now(const char *slot, const GameState *g, const char *why)
+/* Saves, and says so. The write waits for the disk; a game with more to draw than two squares does it
+ * on a worker thread. */
+static void save_now(ruya_saves *saves, const GameState *g, const char *why)
 {
-    if (game_save(slot, g) == 0)
+    int by_player = strcmp(why, "button") == 0 || strcmp(why, "key") == 0;
+    int err = saves ? game_save(saves, g, !by_player) : -ENOENT;
+    if (err >= 0)
         printf("hello-game: saved (%s) score=%d best=%d plays=%d played=%us\n", why, g->score,
                g->best, g->plays, g->played_s);
     else
-        fprintf(stderr, "hello-game: cannot save to %s: %s\n", slot, strerror(errno));
+        fprintf(stderr, "hello-game: cannot save (%s): %s\n", why, strerror(-err));
     fflush(stdout);
 }
 
@@ -181,20 +168,20 @@ int main(int argc, char **argv)
     }
     open_audio();
 
-    char slot[700];
-    slot_path(slot, sizeof slot);
+    ruya_saves *saves;
     GameState g;
     memset(&g, 0, sizeof g);
     game_new(&g, next_random());
-    int from = game_load(slot, &g);
+    int from = ruya_saves_open(NULL, NULL, &saves); /* one game, no options */
     if (from == 0)
-        printf("hello-game: loaded %s (score=%d best=%d plays=%d)\n", slot, g.score, g.best, g.plays);
-    else if (from == 1)
-        printf("hello-game: %s missing or damaged, loaded the .bak (score=%d)\n", slot, g.score);
+        from = game_load(saves, &g);
+    if (from >= 0)
+        printf("hello-game: loaded %s (score=%d best=%d plays=%d)\n",
+               from == 0 ? "the save" : "the save before a damaged one", g.score, g.best, g.plays);
     else
-        printf("hello-game: no save, new game (%s)\n", slot);
+        printf("hello-game: no save, new game (%s)\n", strerror(-from));
     g.plays++;
-    save_now(slot, &g, "start"); /* the save slot exists from the first second */
+    save_now(saves, &g, "start"); /* the save slot exists from the first second */
 
     SDL_Gamepad *pad = NULL;
     int running = 1;
@@ -224,7 +211,7 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) { /* A / Cross */
-                    save_now(slot, &g, "button");
+                    save_now(saves, &g, "button");
                     saved_flash = 90;
                 }
                 break;
@@ -234,7 +221,7 @@ int main(int argc, char **argv)
                 if (e.key.key == SDLK_ESCAPE && windowed)
                     running = 0;
                 if (e.key.key == SDLK_RETURN && !e.key.repeat) {
-                    save_now(slot, &g, "key");
+                    save_now(saves, &g, "key");
                     saved_flash = 90;
                 }
                 break;
@@ -276,7 +263,7 @@ int main(int argc, char **argv)
 
         if (game_step(&g, dx, dy, dt, next_random())) {
             play_blip();
-            save_now(slot, &g, "coin");
+            save_now(saves, &g, "coin");
         }
 
         draw(renderer, &g, pad != NULL, saved_flash);
@@ -289,7 +276,8 @@ int main(int argc, char **argv)
     /* Quit event or SIGTERM: this is the moment to save. Be done within 5 s: the player can Force
        quit from then on (the service itself sends SIGKILL after up to 30 s). */
     printf("hello-game: %s, saving\n", g_terminate ? "SIGTERM" : "quit");
-    save_now(slot, &g, g_terminate ? "sigterm" : "quit");
+    save_now(saves, &g, g_terminate ? "sigterm" : "quit");
+    ruya_saves_close(saves);
     if (pad)
         SDL_CloseGamepad(pad);
     if (g_audio)

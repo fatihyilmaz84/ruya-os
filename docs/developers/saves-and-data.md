@@ -1,8 +1,32 @@
 # Saves and data
 
-Where your game writes things, and what the console does with them. The short version: **use the XDG directories, save atomically, save and exit within 5 s of `SIGTERM` (Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on, a console choice that may change), keep rebuildable stuff out of the saves.** Games that do this get backup, restore, clean uninstall and safe updates for free. Games that do not are still handled safely (see "If your app does not follow this").
+A save game or a save state in ten lines of C, with two files to copy into your game, [`ruya-saves.c` and `ruya-saves.h`](../../samples/ruya-saves/README.md) (CC0, no dependency, no bus call; **experimental**):
 
-*Checked against the console as of 2026-11-06. Items marked **planned** are not built yet.*
+```c
+/* sample: samples/ruya-saves/example.c */
+#include "ruya-saves.h"
+/* ... */
+    ruya_saves *saves = NULL;
+    void *data = NULL;
+    size_t len = 0;
+
+    int err = ruya_saves_open(NULL, NULL, &saves); /* one game, no options */
+    if (err < 0)
+        return err;
+    ruya_save_info info = {.kind = RUYA_SAVE, .slot = "slot1", .title = "Harbour gate",
+                           .progress = "Chapter 3", .play_seconds = 4210};
+    err = ruya_saves_write(saves, &info, bytes, size); /* whole or not at all; < 0: tell the player */
+
+    if (ruya_saves_read(saves, RUYA_SAVE, "slot1", &data, &len) >= 0)
+        free(data); /* after loading it */
+    ruya_saves_close(saves);
+```
+
+A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
+
+This page is where your game writes things, and what the console does with them. The short version: **use the XDG directories, save atomically, save and exit within 5 s of `SIGTERM` (Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on, a console choice that may change), keep rebuildable stuff out of the saves.** Games that do this get safe updates and a clean uninstall, and later older versions and backup. Games that do not are still handled safely (see "If your app does not follow this").
+
+*Checked against the console as of 2026-12-23. Items marked **planned** are not built yet.*
 
 ## The rule: everything is per profile
 
@@ -27,8 +51,8 @@ Use your toolkit's "user data directory" call (`QStandardPaths::AppDataLocation`
 
 | Kind | Put it in | Notes |
 |---|---|---|
-| Save games, battery saves | `$XDG_DATA_HOME/saves/` | One file or folder per slot |
-| Save states (emulators, snapshots) | `$XDG_DATA_HOME/states/` | |
+| Save games, battery saves | `$XDG_DATA_HOME/saves/` | One folder per slot, `saves/<game>/<slot>/`, when you use `ruya-saves` |
+| Save states (emulators, snapshots) | `$XDG_DATA_HOME/states/` | The same: `states/<game>/<slot>/` |
 | Screenshots you take | `$XDG_DATA_HOME/screenshots/` | |
 | Player profile, stats, unlocks, downloaded content you cannot easily re-fetch | `$XDG_DATA_HOME/profile/` or your own subfolder | Counts as saves for backup |
 | Settings (graphics, audio, controls) | `$XDG_CONFIG_HOME/` | Backed up with the saves |
@@ -38,9 +62,88 @@ The subfolder names `saves/`, `states/`, `screenshots/` and `profile/` are a con
 
 **Do not** write saves to `cache/`, to `/tmp`, next to the executable (`/app` is read-only), or to a host path. Do not ask for `--filesystem=home` or `--filesystem=host` to store saves: those permissions are shown to players as "High risk" and are not needed.
 
-## Write saves atomically
+## Save slots with ruya-saves (experimental)
 
-A console loses power at any moment: a plug pulled, a power strip switched off. The filesystem is journaled, so it stays consistent, but your file can still be half written. Do this:
+A **slot** is a place that holds one save and is written over: "Slot 1", "Autosave". The library keeps it as a folder with your bytes, whatever they are, and a small `slot.json` with what a player sees of it. Later the console's Saves app (**planned**) reads the same files, so your saves show there by name and picture with nothing more to do.
+
+**Build it.** Copy the two files into your source tree and compile `ruya-saves.c` with your own files. It is C11 for Linux; the header works from C++. From Rust, compile it with the `cc` crate. [`samples/hello-game`](../../samples/hello-game/README.md) is a whole game with it.
+
+**What a save says.** Only `slot` is required, in the form `[a-z0-9][a-z0-9._-]{0,31}`.
+
+| Field | Rule |
+|---|---|
+| `title`, `progress` | One plain line, at most 80 and 120 characters: "Harbour gate", "Chapter 3". A line break, a control or invisible character, markup (`<b`) or a web address is refused with `-EINVAL` |
+| `play_seconds` | Time played so far |
+| `autosave` | 1 when the game saved by itself |
+| `picture`, `picture_len` | A PNG of the moment, at most 1 MiB and 1280 x 720; 640 x 360 is enough. One that is no PNG or is too big is left out: the save is made and the call returns 1 |
+| `compat` | The id of the layout of your bytes, `[A-Za-z0-9._+-]{1,64}`; required in a state, see below |
+| `format_id` | A save only: `sram` when the bytes are a cartridge's raw battery memory and nothing else |
+
+**Several games in one app.** The first argument of `ruya_saves_open` is NULL for an app that is one game, else your own id for the game (`[a-z0-9][a-z0-9._-]{0,63}`), with its name in `options.game_title`. **An emulator** uses `ruya_saves_open_rom` with the SHA-1 of the ROM's record (`hashes.sha1`, see [ROMs](roms.md)): not the entry id, which changes when the player imports the ROM again, and not a hash you make yourself, which counts a copier header.
+
+**Your load screen.** `ruya_saves_list` gives the slots, newest first, without reading their data. Show one with `fits` 0 dimmed, "Made by another version", and one with `damaged` 1 as damaged. `picture_path` is good until that slot is written again.
+
+**Deleting.** `ruya_saves_remove` is final for a save made since your game started: the console will keep older versions only from after a run (**planned**). So ask the player first, with Cancel focused.
+
+**Errors.** Every call returns a negative errno and then leaves the pointer it was to fill NULL.
+
+| Answer | What happened | What to do |
+|---|---|---|
+| write `0`, `1` | The save is on the disk (`1`: without its picture) | Go on |
+| write `-ENOSPC` | The disk is full; the old save is whole | Tell the player, offer to try again |
+| write `-EBUSY` | Another thread or program is writing this slot | Try again |
+| write `-EFBIG` | A save above 256 MiB, a state above 1 GiB, or a 101st slot of that kind | Fewer or smaller saves |
+| write or read `-ENOTSUP` | A newer version of the format, or a `compat` this build does not list | Show it, do not load it; it is not written over |
+| read `1` | The last save was damaged; this is the one before it | Load it and say so |
+| read `-ENOENT` | No such slot | A new game |
+| read `-EBADMSG` | Nothing whole is in the slot | Say so; the next write replaces it |
+| `-EIO` | The disk failed. After a write the new save may be there or not, but one of the two is | Tell the player |
+
+**Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
+
+### Save states
+
+A **save** is progress in your own format, and every later version of your game reads it. A **state** is a memory image of one moment: only a build with the same layout can load it. So a state names its layout in `compat`, and a build says which ones it loads:
+
+```c
+/* sample: samples/chip8/src/main.c */
+#define COMPAT "chip8-1"
+/* ... */
+    static const char *const accepts[] = {COMPAT, NULL};
+    const ruya_saves_options options = {.accepts = accepts};
+```
+
+Use `<core>-<version of its state format>`, and raise it when that format changes. Another one is refused with `-ENOTSUP`, never handed to you; without `accepts` no state fits. The console cannot make a state of a running game, and it never loads or converts one: that is always your game's own work. Keep a real save beside your states, because a state ends with the build that made it.
+
+### The slot format (experimental)
+
+You may write the format without the library, from any language. The schema is [`api/saves/slot.schema.json`](../../api/saves/slot.schema.json), the exact rules and the order of the steps are in [the saves spec](../specs/08-saves.md), 2.2, and [`api/saves/cases/`](../../api/saves/cases/README.md) are the cases a reader must pass.
+
+```
+$XDG_DATA_HOME/saves/<game>/<slot>/      states/ for save states; <game> is main for an app that is one game
+  slot.json                              names the last write and, when it was kept, the one before it
+  data-<n>                               the bytes of write n
+  picture-<n>.png                        its picture
+```
+
+```json
+{
+  "format": 1,
+  "current": {
+    "n": 2, "saved_at": 1766480400, "size": 14, "picture": false,
+    "sha256": "58c0c0aff10559f98d8f4008e99c69cb3651fb13c7fbef707df3d79b1acb9ff8",
+    "title": "Harbour gate", "progress": "Chapter 3", "play_seconds": 4210, "auto": false
+  }
+}
+```
+
+Two things to know. New bytes always go into a new `data-<n>`, and renaming `slot.json` over the old one is the only moment a save becomes the current one. And nothing else belongs in the folder: do not add files of your own to a slot.
+
+**How much this is worth.** The library's test ends the process at every system call of a write, and checks against a model of a disk that keeps only what was `fsync`ed. It is not a test with a real plug: a drive that lies about its cache can still lose a file.
+
+## Write saves atomically (without the library)
+
+Engines with a save system of their own, and languages the library does not suit, can keep one file per save. A console loses power at any moment: a plug pulled, a power strip switched off. The filesystem is journaled, so it stays consistent, but your file can still be half written. Do this:
 
 1. Write the new save to a temporary file **in the same directory**.
 2. `fsync` it (flush file data to disk).
@@ -75,83 +178,7 @@ def save_atomic(path: str, data: bytes) -> None:
         os.close(dfd)
 ```
 
-On load: if the save is missing or fails its checksum, fall back to the `.bak`. A checksum or version field at the start of your save makes that easy. An emulator keeps one save per ROM: [`samples/chip8`](../../samples/chip8/README.md) names it by the door's entry id (`$XDG_DATA_HOME/saves/<entry id>.state`, never by the ROM's file name), holds the whole machine and a CRC-32 in it, and does not use a save made by another program.
-
-The same in C, which is **the sample game's own code** (`samples/hello-game/src/save.c`; the tests in `samples/hello-game/tests/test_game.c` cover it: a first save has no `.bak`, the second keeps the first as the `.bak`, a torn newest file falls back to the `.bak`, no temporary file is left):
-
-```c
-/* sample: samples/hello-game/src/save.c */
-int save_atomic(const char *path, const void *data, size_t len)
-{
-    char tmp[PATH_MAX], bak[PATH_MAX], dir[PATH_MAX];
-    if (snprintf(tmp, sizeof tmp, "%s.tmp-XXXXXX", path) >= (int)sizeof tmp ||
-        snprintf(bak, sizeof bak, "%s.bak", path) >= (int)sizeof bak ||
-        snprintf(dir, sizeof dir, "%s", path) >= (int)sizeof dir) {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-    } else {
-        strcpy(dir, ".");
-    }
-
-    /* 1. A temporary file in the same directory (a rename across directories is not atomic). */
-    int fd = mkstemp(tmp);
-    if (fd < 0)
-        return -1;
-    const char *p = data;
-    size_t left = len;
-    while (left > 0) {
-        ssize_t n = write(fd, p, left);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0) {
-            int e = errno ? errno : EIO;
-            close(fd);
-            unlink(tmp);
-            errno = e;
-            return -1;
-        }
-        p += n;
-        left -= (size_t)n;
-    }
-    /* 2. Flush the data to disk before it gets its final name. */
-    if (fsync(fd) != 0) {
-        int e = errno;
-        close(fd);
-        unlink(tmp);
-        errno = e;
-        return -1;
-    }
-    close(fd);
-
-    /* 3. Keep the previous save as .bak, 4. give the new one the final name (atomic). */
-    if (access(path, F_OK) == 0 && rename(path, bak) != 0) {
-        int e = errno;
-        unlink(tmp);
-        errno = e;
-        return -1;
-    }
-    if (rename(tmp, path) != 0) {
-        int e = errno;
-        unlink(tmp);
-        errno = e;
-        return -1;
-    }
-
-    /* 5. Flush the directory entry too. */
-    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (dfd >= 0) {
-        fsync(dfd);
-        close(dfd);
-    }
-    return 0;
-}
-```
-
-The format the sample writes is a text file with a version line and a CRC-32 on the last line (`game.c`: `game_serialise`, `game_parse`, `game_load`), so a half-written or damaged file is recognised and the `.bak` is used.
+On load: if the save is missing or fails its checksum, fall back to the `.bak`. A checksum or version field at the start of your save makes that easy.
 
 ## Stopping: count on five seconds
 
@@ -188,7 +215,7 @@ Apps survive suspend (the console does not stop them): they are frozen right bef
 - **Updates** never touch it. The OS can be updated or rolled back without losing a save.
 - **Uninstall** keeps it by default: the Store's uninstall has an "Also delete my data" switch that starts off, so reinstalling finds the player's progress again. Deleting the data is an explicit choice, and removes only your app's directory (of every profile; the "Keep saves?" wording and a per-profile choice are **planned**, T-215).
 - **Deleting a profile** removes that profile's whole home, including your data in it.
-- **Named slots, older versions and a Saves app** (**planned**, [the saves spec](../specs/08-saves.md)): a small library for save games and save states, and copies the console keeps by itself. What this page says goes on working without it.
+- **Older versions and a Saves app** (**planned**, [the saves spec](../specs/08-saves.md)): the console will keep the last few versions of your game's saves by itself and show your slots by name and picture. An app whose `data/` is above 1 GiB will get no older versions at first; its slots do not have this limit.
 - **Backup and restore to a USB drive** (**planned**, RUY-75): the console will copy `data/` and `config/` of your app (never `cache/`) for a profile into a `.tar.zst` archive with a `manifest.json` (app id, app version, profile name, time, sizes, SHA-256) on the player's drive, and restore it later; it restores only into an installed app and keeps the previous data aside first.
 - **Cloud saves:** not provided by the console. If your game has its own cloud sync, it works over the normal network permission.
 
@@ -207,7 +234,8 @@ find $XDG_DATA_HOME $XDG_CONFIG_HOME $XDG_CACHE_HOME -type f -mmin -5
 ## Checklist before you publish
 
 - [ ] Saves are under `$XDG_DATA_HOME` (not cache, not `/tmp`, not a host path).
-- [ ] Saves are written atomically and the previous slot is kept as `.bak`.
+- [ ] Saves are written with `ruya-saves`, or atomically with the previous one kept as `.bak`.
+- [ ] A save that cannot be written tells the player; a damaged one falls back to the one before it.
 - [ ] `SIGTERM` writes any pending save and exits (status `0`) well within 5 seconds (the player can Force quit from 5 s on; the service's `SIGKILL` comes after up to 30 s).
 - [ ] Rebuildable data is in `$XDG_CACHE_HOME`.
 - [ ] No `--filesystem=home` or `--filesystem=host` in the Flatpak manifest.
@@ -215,4 +243,4 @@ find $XDG_DATA_HOME $XDG_CONFIG_HOME $XDG_CACHE_HOME -type f -mmin -5
 
 ## Sources
 
-Checked on 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.4, 4.5a, 5 (Saves); `services/ruya-session/src/session.rs` (`STOP_GRACE`, `exit_reason`) and `systemd.rs` (stop and kill); `services/ruya-store` (`Uninstall` with `delete_data`); `shell/qml/AppDetailPage.qml` ("Also delete my data", off on open); `services/ruya-profiles` (homes in `/var/home`, mode 0700); `samples/hello-game/` (`save.c` and `tests/test_game.c` pass `make test`; SIGTERM and `flatpak kill` tried on the built Flatpak in WSL, Flatpak 1.18.4); `docs/tasks/T-215-save-backup-and-keep-data.md` (planned backup, restore, "Keep saves?").
+Checked on 2026-12-23 against: `samples/ruya-saves/` (`make test`), `samples/hello-game/` and `samples/chip8/` (their tests), `api/saves/slot.schema.json`, [`08-saves.md`](../specs/08-saves.md) sections 1 and 2 and ADR-066. On 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.4, 4.5a, 5 (Saves); `services/ruya-session/src/session.rs` (`STOP_GRACE`, `exit_reason`) and `systemd.rs` (stop and kill); `services/ruya-store` (`Uninstall` with `delete_data`); `shell/qml/AppDetailPage.qml` ("Also delete my data", off on open); `services/ruya-profiles` (homes in `/var/home`, mode 0700); SIGTERM and `flatpak kill` tried on the built sample Flatpak in WSL (Flatpak 1.18.4); `docs/tasks/T-215-save-backup-and-keep-data.md` (planned backup, restore, "Keep saves?").

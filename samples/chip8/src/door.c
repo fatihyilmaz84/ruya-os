@@ -171,6 +171,118 @@ int door_file(const char *path, struct door_rom *rom, char *message, size_t cap)
     return 0;
 }
 
+/* What this client uses of a record. */
+struct record {
+    char id[33], system[33], sha1[41], title[256];
+};
+
+/* One value "s" of a record's dict; the string is copied into `out` (cap bytes). */
+static int read_string_value(sd_bus_message *m, char *out, size_t cap)
+{
+    const char *s = NULL;
+    int r = sd_bus_message_read(m, "v", "s", &s);
+    if (r >= 0)
+        snprintf(out, cap, "%s", s);
+    return r;
+}
+
+/* The value of "hashes", a{ss}: its "sha1". */
+static int read_sha1(sd_bus_message *m, char *out, size_t cap)
+{
+    const char *algorithm = NULL, *hex = NULL;
+    int r = sd_bus_message_enter_container(m, 'v', "a{ss}");
+    if (r >= 0)
+        r = sd_bus_message_enter_container(m, 'a', "{ss}");
+    while (r >= 0 && (r = sd_bus_message_read(m, "{ss}", &algorithm, &hex)) > 0)
+        if (strcmp(algorithm, "sha1") == 0)
+            snprintf(out, cap, "%s", hex);
+    if (r >= 0)
+        r = sd_bus_message_exit_container(m);
+    return r < 0 ? r : sd_bus_message_exit_container(m);
+}
+
+/* One record, a{sv}: the keys of struct record; the others are skipped. */
+static int read_record(sd_bus_message *m, struct record *rec)
+{
+    int r = sd_bus_message_enter_container(m, 'a', "{sv}");
+    if (r < 0)
+        return r;
+    memset(rec, 0, sizeof *rec);
+    while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+        const char *key = NULL;
+        r = sd_bus_message_read(m, "s", &key);
+        if (r < 0)
+            return r;
+        if (strcmp(key, "id") == 0)
+            r = read_string_value(m, rec->id, sizeof rec->id);
+        else if (strcmp(key, "system") == 0)
+            r = read_string_value(m, rec->system, sizeof rec->system);
+        else if (strcmp(key, "title") == 0)
+            r = read_string_value(m, rec->title, sizeof rec->title);
+        else if (strcmp(key, "hashes") == 0)
+            r = read_sha1(m, rec->sha1, sizeof rec->sha1);
+        else
+            r = sd_bus_message_skip(m, "v");
+        if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0)
+            return r;
+    }
+    if (r < 0)
+        return r;
+    return sd_bus_message_exit_container(m);
+}
+
+/* Reads the ROM with the entry id `wanted`, or (NULL) the first one of `system`, that this instance
+ * holds: its record, then its bytes. 0, DOOR_NOTHING_HELD, or 1. */
+static int open_held(sd_bus *bus, const char *system, const char *wanted, struct door_rom *rom, char *message,
+                     size_t cap)
+{
+    sd_bus_message *reply = NULL;
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    const char *status = NULL;
+    struct record rec;
+    int r, found = 0, out = 1;
+
+    /* One call for every record this instance holds (at most 256). */
+    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "ListRoms", &error, &reply, "suu", "held", 0u,
+                           500u);
+    if (r >= 0)
+        r = sd_bus_message_read(reply, "s", &status);
+    if (r < 0) {
+        call_failed(&error, message, cap);
+        goto out;
+    }
+    if (strcmp(status, "ok") != 0) {
+        refused(status, "The console did not say which game this app was given.", message, cap);
+        goto out;
+    }
+    r = sd_bus_message_enter_container(reply, 'a', "a{sv}");
+    while (r >= 0 && !found && sd_bus_message_at_end(reply, 0) == 0) {
+        r = read_record(reply, &rec);
+        found = r >= 0 && valid_id(rec.id) && strcmp(wanted ? rec.id : rec.system, wanted ? wanted : system) == 0;
+    }
+    if (r < 0) {
+        say(message, cap, "The console's answer could not be read.");
+        goto out;
+    }
+    if (!found) {
+        say(message, cap, "No CHIP-8 game was given to this app.");
+        out = DOOR_NOTHING_HELD;
+        goto out;
+    }
+    out = open_rom(bus, rec.id, rom, message, cap);
+    snprintf(rom->sha1, sizeof rom->sha1, "%s", rec.sha1);
+    snprintf(rom->title, sizeof rom->title, "%s", rec.title);
+out:
+    sd_bus_error_free(&error);
+    sd_bus_message_unref(reply);
+    return out;
+}
+
+int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *message, size_t cap)
+{
+    return open_held(bus, system, NULL, rom, message, cap);
+}
+
 int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg, struct door_rom *rom,
               char *message, size_t cap)
 {
@@ -226,93 +338,14 @@ int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg
         say(message, cap, "No game was chosen, so there is nothing to play.");
         goto out;
     }
-    out = open_rom(bus, resp.id, rom, message, cap);
+    /* The answer has only the id: the record has the SHA-1 the save is named by. */
+    out = open_held(bus, system, resp.id, rom, message, cap) != 0;
 out:
     free(resp.status);
     sd_bus_slot_unref(slot);
     sd_bus_error_free(&error);
     sd_bus_message_unref(reply);
     sd_bus_message_unref(call);
-    return out;
-}
-
-/* One value "s" of a record's dict; the string is copied into `out` (cap bytes). */
-static int read_string_value(sd_bus_message *m, char *out, size_t cap)
-{
-    const char *s = NULL;
-    int r = sd_bus_message_read(m, "v", "s", &s);
-    if (r >= 0)
-        snprintf(out, cap, "%s", s);
-    return r;
-}
-
-/* One record, a{sv}: its id and system; the other keys are skipped. */
-static int read_record(sd_bus_message *m, char *id, size_t id_cap, char *system, size_t system_cap)
-{
-    int r = sd_bus_message_enter_container(m, 'a', "{sv}");
-    if (r < 0)
-        return r;
-    while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
-        const char *key = NULL;
-        r = sd_bus_message_read(m, "s", &key);
-        if (r < 0)
-            return r;
-        if (strcmp(key, "id") == 0)
-            r = read_string_value(m, id, id_cap);
-        else if (strcmp(key, "system") == 0)
-            r = read_string_value(m, system, system_cap);
-        else
-            r = sd_bus_message_skip(m, "v");
-        if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0)
-            return r;
-    }
-    if (r < 0)
-        return r;
-    return sd_bus_message_exit_container(m);
-}
-
-int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *message, size_t cap)
-{
-    sd_bus_message *reply = NULL;
-    sd_bus_error error = SD_BUS_ERROR_NULL;
-    const char *status = NULL;
-    char id[64] = "", wanted[64] = "";
-    int r, out = 1;
-
-    /* One call for every record this instance holds (at most 256). */
-    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "ListRoms", &error, &reply, "suu", "held", 0u,
-                           500u);
-    if (r >= 0)
-        r = sd_bus_message_read(reply, "s", &status);
-    if (r < 0) {
-        call_failed(&error, message, cap);
-        goto out;
-    }
-    if (strcmp(status, "ok") != 0) {
-        refused(status, "The console did not say which game this app was given.", message, cap);
-        goto out;
-    }
-    r = sd_bus_message_enter_container(reply, 'a', "a{sv}");
-    while (r >= 0 && !wanted[0] && sd_bus_message_at_end(reply, 0) == 0) {
-        char system_of[64] = "";
-        id[0] = '\0';
-        r = read_record(reply, id, sizeof id, system_of, sizeof system_of);
-        if (r >= 0 && strcmp(system_of, system) == 0 && valid_id(id))
-            snprintf(wanted, sizeof wanted, "%s", id);
-    }
-    if (r < 0) {
-        say(message, cap, "The console's answer could not be read.");
-        goto out;
-    }
-    if (!wanted[0]) {
-        say(message, cap, "No CHIP-8 game was given to this app.");
-        out = DOOR_NOTHING_HELD;
-        goto out;
-    }
-    out = open_rom(bus, wanted, rom, message, cap);
-out:
-    sd_bus_error_free(&error);
-    sd_bus_message_unref(reply);
     return out;
 }
 

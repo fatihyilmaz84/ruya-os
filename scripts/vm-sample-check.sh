@@ -51,9 +51,11 @@ wait_sig() {
     done
     return 1
 }
-# The value of a key in the save file.
-field() { sed -n "s/^$1=//p" "$slot" 2>/dev/null | head -1; }
-# Waits until the save file shows `$1` (a key) with a value for which `$2` (a test on "$v") holds.
+# save_data <slot folder>: the file with the bytes of a slot's last save, whose number slot.json has (api/saves/).
+save_data() { python3 -I -c 'import json, sys; print("%s/data-%d" % (sys.argv[1], json.load(open(sys.argv[1] + "/slot.json"))["current"]["n"]))' "$1" 2>/dev/null; }
+# The value of a key in the last save.
+field() { sed -n "s/^$1=//p" "$(save_data "$slot")" 2>/dev/null | head -1; }
+# Waits until the last save shows `$1` (a key) with a value for which `$2` (a test on "$v") holds.
 wait_field() {
     n=0
     while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
@@ -106,7 +108,7 @@ fi
 [ -n "$pid" ] && ok "profile $pid (created by the check: $created)" || { bad "no profile"; exit 1; }
 user="ruya-$pid"
 data="/var/home/$user/.var/app/$app/data"
-slot="$data/saves/slot1.sav"
+slot="$data/saves/main/slot1"
 
 echo "--- install the sample (runtime from Flathub, the game from the local repository)"
 rm -rf "$work"; mkdir -p "$work"
@@ -148,11 +150,11 @@ echo "$line" | grep -q '"quit"' && ok "reason quit (not killed)" || bad "AppExit
 [ $(( $(date +%s) - t0 )) -le 6 ] && ok "it was gone within 5 s, before the closing screen offers Force quit (6 s measured with a 1 s poll)" || bad "it needed more than 6 s (the closing screen offers Force quit after 5 s; RUY-736)"
 v="$(field played)"
 [ -n "$v" ] && [ "$v" -ge 3 ] && ok "the save written at SIGTERM holds the play time (played=$v s)" || bad "played=$v: the stop did not save"
-[ -f "$slot.bak" ] && ok "the previous save is kept as slot1.sav.bak" || bad "no .bak"
-ls -l "$data/saves"
+[ "$(ls "$slot" | grep -c '^data-')" = 2 ] && grep -q '"previous"' "$slot/slot.json" && ok "the previous save is kept in the slot" || bad "no previous save in the slot"
+ls -l "$slot"
 if journalctl -b --no-pager 2>/dev/null | grep -q "hello-game: saved (sigterm)"; then ok "the journal shows 'saved (sigterm)'"; else echo "(note: no 'saved (sigterm)' line in the journal: the app's output may not reach it)"; fi
 pgrep -u "$user" -x hello-game >/dev/null && bad "the game is still running" || ok "no game process of $user remains"
-ls "$data/saves" | grep -q 'tmp-' && bad "a temporary file was left behind" || ok "no temporary file left behind"
+[ -e "$slot/slot.json.tmp" ] && bad "a temporary file was left behind" || ok "no temporary file left behind"
 
 echo "--- second launch: it loads the save"
 out="$(launch "$app" "$pid")"; inst2="$(echo "$out" | unit_of)"
@@ -165,11 +167,11 @@ n0="$(grep -c "\"member\":\"AppExited\".*$app" "$work/signals.log")"
 n=0; while [ "$(grep -c "\"member\":\"AppExited\".*$app" "$work/signals.log")" -le "$n0" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
 grep -E "\"member\":\"AppExited\".*$app" "$work/signals.log" | tail -1 | grep -q '"quit"' && ok "second stop: reason quit" || bad "second stop was not quit"
 
-echo "--- a damaged newest save: the game starts from the .bak"
-printf 'hello-game 1\nscore=99' > "$slot"
+echo "--- a damaged newest save: the game starts from the one before it"
+printf 'hello-game 1\nscore=99' > "$(save_data "$slot")"
 out="$(launch "$app" "$pid")"; inst3="$(echo "$out" | unit_of)"
 [ -n "$inst3" ] && ok "Launch with a torn save ($inst3)" || bad "Launch: $out"
-wait_field plays '[ "$v" -ge 3 ]' 60 && ok "it came up from the .bak (plays=$(field plays))" || bad "no start from the .bak (plays=$(field plays))"
+wait_field plays '[ "$v" -ge 3 ]' 60 && ok "it came up from the save before (plays=$(field plays))" || bad "no start from the save before (plays=$(field plays))"
 stop_app "$inst3" >/dev/null
 sleep 8
 
@@ -180,7 +182,7 @@ case "$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Uninstall sb "$ap
 esac
 n=0; while flatpak list --system --app | grep -q "$app" && [ "$n" -lt 60 ]; do sleep 1; n=$((n + 1)); done
 flatpak list --system --app | grep -q "$app" && bad "the game is still installed" || ok "the game is uninstalled"
-[ -f "$slot" ] && ok "the save is still there: $slot" || bad "the save was deleted"
+[ -f "$slot/slot.json" ] && ok "the save is still there: $slot" || bad "the save was deleted"
 
 finish
 echo "--- journal of the service (warnings)"

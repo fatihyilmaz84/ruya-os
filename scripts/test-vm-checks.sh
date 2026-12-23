@@ -844,6 +844,14 @@ expect_contains "the override is reset" "$log" "override --system --reset org.ex
 expect_contains "the app is uninstalled" "$log" "uninstall --system -y --noninteractive org.example.HelloGame"
 expect_contains "the remote is deleted" "$log" "remote-delete --system --force ruyaos-hello-test"
 
+# Both checks read the sample's last save through its slot.json, not by a fixed file name (RUY-2205).
+sd="$tmp/save-data"; mkdir -p "$sd"
+printf '{ "previous": { "n": 6 }, "format": 1,\n "current": { "saved_at": 1, "n": 7 } }' > "$sd/slot.json"
+for f in vm-sample-check.sh vm-play-check.sh; do
+    got="$(eval "$(sed -n '/^save_data() {/p' "$here/$f")"; save_data "$sd"; save_data "$sd/none")"
+    [ "$got" = "$sd/data-7" ] && pass "$f: save_data names the last save's file" || fail "$f: save_data says '$got'"
+done
+
 #@@ section gaming
 # --- vm-gaming-check.sh (RUY-525, RUY-527): each assertion can fail ---------------------------------
 echo "vm-gaming-check.sh: ntsync and the two sysctls, each can fail"
@@ -4772,13 +4780,13 @@ expect_contains "samples_clean_outputs: another sample is untouched" "$left" "sa
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
 
 # The whole script in a fake repo, with a fake cargo and fake sample builds: each file's list names what it was built from.
-pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src"
+pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src" "$pv/samples/ruya-saves/tests"
 cp "$here/play-vm-files.sh" "$here/lib-samples.sh" "$pv/scripts/"
 for s in hello-play-native hello-play-wine; do
     mkdir -p "$pv/samples/$s/package"; echo "$s" > "$pv/samples/$s/package/play.json"
     printf 'cd "$(dirname "$0")" && mkdir -p package/payload && echo built > package/payload/game && echo zip > %s.play.zip\n' "$s" > "$pv/samples/$s/build.sh"
 done
-(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c; do echo "$f" > "$f"; done)
+(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h samples/ruya-saves/tests/test-saves.c; do echo "$f" > "$f"; done)
 cat > "$pv/bin/cargo" <<'EOF'
 #!/bin/bash
 mkdir -p "$CARGO_TARGET_DIR/release"; printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/ruya-pack"; chmod +x "$CARGO_TARGET_DIR/release/ruya-pack"
@@ -4790,7 +4798,7 @@ pvlist() { (cd "$pv" && sha256sum -c --quiet "output/play-vm/$1.sources" 2>&1 &&
 pvwant() { printf '%s\n' rust-toolchain.toml scripts/lib-samples.sh scripts/play-vm-files.sh services/Cargo.lock services/Cargo.toml services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs "$@" | sort | tr '\n' ' '; }
 [ "$rc" = 0 ] && [ "$(pvlist ruya-pack)" = "$(pvwant)" ] && pass "play-vm-files: ruya-pack.sources lists its sources, the toolchain and the build scripts" || fail "play-vm-files: exit $rc, ruya-pack.sources: $(pvlist ruya-pack), out: $out"
 got="$(pvlist hello-play-native.play.zip)"
-[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json)" ] && pass "play-vm-files: the native package's list adds the sample and its game, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
+[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h)" ] && pass "play-vm-files: the native package's list adds the sample, its game and the saves library, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
 got="$(pvlist hello-play-wine.play.zip)"
 [ "$got" = "$(pvwant samples/hello-play-wine/build.sh samples/hello-play-wine/package/play.json)" ] && pass "play-vm-files: the Windows package's list adds its sample" || fail "play-vm-files: hello-play-wine.play.zip.sources: $got"
 
@@ -4799,9 +4807,10 @@ echo "== C sample VM files (RUY-1531) =="
 # scripts/sample-vm-files.sh in a fake repo (a copy of the script, two sample folders) with a fake make that writes the
 # target and a fake cc and pkg-config: the files it writes, what it leaves behind, and the one-line reasons.
 sv="$tmp/sv-root"; svb="$tmp/sv-bin"
-mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$svb"
+mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/ruya-saves" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
+for f in Makefile ruya-saves.c ruya-saves.h; do echo source > "$sv/samples/ruya-saves/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -4819,11 +4828,12 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$svb/cc"
 chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
 svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
-svleft() { (cd "$sv" && find samples -type f ! -name Makefile | tr '\n' ' '); }
+svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ruya-saves.[ch]' | tr '\n' ' '); }
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
 for s in rom-reader chip8; do
-    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
+    lib=; [ "$s" != chip8 ] || lib="samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h "
+    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile ${lib}scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
         && pass "sample-vm-files: $s.sources lists its sources and the build scripts, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
 done
 [ -x "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: the copies keep the exec bit" || fail "sample-vm-files: rom-reader is not executable"
@@ -8577,7 +8587,8 @@ sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$c8/app.sh" <<'APPEOF'
 # The sample's output, one phase per call: launch (nothing yet), answer (what it played).
 d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestChip8/data"; log="$d/platform.log"; mkdir -p "$d"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
-id="$FAKE_ID"; slot="$d/saves/$id.state"; frames=60
+id="$FAKE_ID"; frames=60
+slot="$d/states/rom-$(sha1sum "$FAKE_DIR/coll/chip8/$id/test.ch8" 2>/dev/null | cut -d' ' -f1)/resume"; has by_id && slot="$d/states/$id/resume"
 [ -f "$d/frames" ] && read -r frames < "$d/frames"
 case "$1" in
 launch) : ;;
@@ -8585,14 +8596,14 @@ answer)
     has cancelled && { printf 'chip8: The player gave no game.\n' >> "$log"; exit 0; }
     echo "Register: ok" >> "$log"
     echo "ROM $id: $(wc -c < "$FAKE_DIR/coll/chip8/$id/test.ch8" | tr -d ' ') bytes" >> "$log"
-    if [ -f "$slot" ] && ! has no_restore; then echo "save: restored $slot" >> "$log"
-    else echo "save: none, a new game ($slot)" >> "$log"; fi
+    if [ -f "$slot/slot.json" ] && ! has no_restore; then echo "save: restored resume" >> "$log"
+    else echo "save: none, a new game (No such file or directory)" >> "$log"; fi
     hash=c22c935b; has wrong_hash && hash=deadbeef
     n=$frames; has wrong_frames && n=$((frames - 1))
     echo "display hash: $hash after $n frames" >> "$log"
     echo "done, saving" >> "$log"
-    if has no_save; then echo "chip8: cannot save to $slot: Read-only file system" >> "$log"
-    else mkdir -p "$d/saves"; : > "$slot"; echo "saved $slot (quit)" >> "$log"; fi ;;
+    if has no_save; then echo "chip8: cannot save: Input/output error" >> "$log"
+    else mkdir -p "$slot"; echo '{}' > "$slot/slot.json"; echo "saved resume (quit)" >> "$log"; fi ;;
 esac
 APPEOF
 sample_fake_tools "$c8"
@@ -8611,8 +8622,8 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
     rm -rf "$c8/work" "$c8/home/.var" "$c8/running" "$c8/answers" "$c8/coll/chip8"
     # STALE=1: an earlier run died and left its save and a frame count of 0 in the app's data folder.
     if [ -n "${STALE:-}" ]; then
-        mkdir -p "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves"
-        : > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
+        local stale="$c8/home/.var/app/${fixture_ns}.TestChip8/data/states/rom-8934c031e251c4b3089ded14842e59a816a1a843/resume"
+        mkdir -p "$stale"; echo '{}' > "$stale/slot.json"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
     fi
     # vmt-wait: RUY-2050 platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
@@ -8643,7 +8654,8 @@ for case in "no_listed:FAIL: the app (first) asked for nothing" \
     "cancelled:FAIL: the first run of chip8 has no 'Register: ok'" \
     "wrong_hash:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
     "wrong_frames:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
-    "no_save:FAIL: chip8 did not save under saves/$c8_id.state" \
+    "no_save:FAIL: chip8 did not save in $c8/home/.var/app/${fixture_ns}.TestChip8/data/states/rom-8934c031e251c4b3089ded14842e59a816a1a843/resume: chip8: cannot save" \
+    "by_id:FAIL: chip8 did not save in" \
     "no_restore:FAIL: chip8 did not restore its save: save: none, a new game"; do
     out="$(FAKE_BUG="${case%%:*}" platc8)"
     expect_contains "platform chip8: ${case%%:*} FAILs" "$out" "${case#*:}"

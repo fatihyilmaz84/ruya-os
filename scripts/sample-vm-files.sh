@@ -41,6 +41,9 @@ for s in $samples; do
     cp "$root/samples/$s/$s" "$out/$s"
     rm -f "$out/$s.build.log"
     make -C "$root/samples/$s" clean >/dev/null 2>&1
-    samples_stamp "$root" "$out/$s" "samples/$s" scripts/lib-samples.sh scripts/sample-vm-files.sh || die "no list of the sources of $s"
+    # chip8 is built with the saves library beside it.
+    library=; [ "$s" != chip8 ] || library="samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h"
+    # shellcheck disable=SC2086
+    samples_stamp "$root" "$out/$s" "samples/$s" $library scripts/lib-samples.sh scripts/sample-vm-files.sh || die "no list of the sources of $s"
     echo "sample-vm-files: $out/$s ($(wc -c < "$out/$s") bytes)"
 done
