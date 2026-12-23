@@ -17,7 +17,7 @@ using namespace ruya::platform1;
 namespace {
 
 // The service's limits (services/ruya-platform/src/limits.rs) that its answers depend on.
-constexpr int MaxPage = 500;       // a page, a filter's ids, Delete's ids, EntriesChanged's ids
+constexpr int MaxPage = 500;       // a page, a filter's ids, Delete's and SetSystem's ids, EntriesChanged's ids
 constexpr int MaxCandidates = 50;
 constexpr int MaxQuery = 256;      // Candidates' query, FixMatch's title (bytes)
 constexpr int MaxJobId = 64;
@@ -122,6 +122,16 @@ bool collectionOrder(const QVariantMap &a, const QVariantMap &b)
     return key(a) < key(b);
 }
 
+// An entry's members by their sha1s, sorted: two entries with the same ones are the same game.
+QStringList memberSha1s(const QVariantMap &e)
+{
+    QStringList sha1s;
+    for (const QVariant &m : e.value(QStringLiteral("members")).toList())
+        sha1s.append(m.toMap().value(QStringLiteral("hashes")).toMap().value(QStringLiteral("sha1")).toString());
+    sha1s.sort();
+    return sha1s;
+}
+
 // A file OpenArt gave: `openFiles` counts it until it is closed. No picture is made before it is read.
 class MockArtFile final : public DoorFile
 {
@@ -164,8 +174,8 @@ private:
 
 bool isAdminOnly(const QString &member)
 {
-    return member == QLatin1String("FixMatch") || member == QLatin1String("Delete") || member == QLatin1String("SetSetting")
-        || member == QLatin1String("DeleteArtwork");
+    return member == QLatin1String("FixMatch") || member == QLatin1String("SetSystem") || member == QLatin1String("Delete")
+        || member == QLatin1String("SetSetting") || member == QLatin1String("DeleteArtwork");
 }
 
 } // namespace
@@ -276,8 +286,9 @@ void MockRomsManageBackend::put(const QVariantList &records)
             continue;
         }
         const QString title = record.value(QStringLiteral("title"), id).toString();
+        const QString sha1 = id + QStringLiteral("00000000");   // its own bytes: no other entry is a copy of it
         QVariantMap fresh = romEntry(id, title, record.value(QStringLiteral("system")).toString(), QString(),
-                                     {fileMember(title + QStringLiteral(".bin"), 1024, sha('7'))}, 1, sha('7'), sha('7'));
+                                     {fileMember(title + QStringLiteral(".bin"), 1024, sha1)}, 1, sha1, sha1);
         for (auto it = record.cbegin(); it != record.cend(); ++it)
             fresh.insert(it.key(), it.value());
         m_entries.append(fresh);
@@ -466,8 +477,8 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         const QString key = fix.firstKey();
         const QString value = fix.first().toString();
         if ((key == QLatin1String("match") && (value.isEmpty() || !isPlainText(value, 64)))
-            || (key == QLatin1String("system") && !isSystem(value)) || (key == QLatin1String("title") && !isPlainText(value, MaxQuery))
-            || (key != QLatin1String("match") && key != QLatin1String("system") && key != QLatin1String("title")))
+            || (key == QLatin1String("title") && !isPlainText(value, MaxQuery))
+            || (key != QLatin1String("match") && key != QLatin1String("title")))
             return InvalidArgument;
         if (!scripted.isEmpty())
             return scripted;
@@ -487,16 +498,52 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             e->insert(QStringLiteral("region"), found->value(QStringLiteral("region")));
             if (!m_ownTitles.contains(id))
                 e->insert(QStringLiteral("title"), found->value(QStringLiteral("title")));
-        } else if (key == QLatin1String("system")) {
-            e->insert(QStringLiteral("system"), value);
-            e->insert(QStringLiteral("match"), QString());
-            e->insert(QStringLiteral("identified"), false);
-            e->remove(QStringLiteral("region"));
         } else {
             e->insert(QStringLiteral("title"), value);
             m_ownTitles.insert(id);
         }
         sendEntriesChanged(QStringList(), QStringList(), QStringList{id});
+        return Ok;
+    }
+    if (name == QLatin1String("SetSystem")) {
+        if (!isEntryIds(args.value(0)) || !isSystem(args.value(1)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        const QString system = args.value(1).toString();
+        QVariantList kept;
+        QStringList changed;
+        const QStringList ids = args.value(0).toStringList();
+        for (const QString &id : ids) {
+            QVariantMap *e = entry(id);
+            if (!e) {
+                kept.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("reason"), NotFound}});
+                continue;
+            }
+            if (e->value(QStringLiteral("system")).toString() == system)
+                continue;
+            const QStringList members = memberSha1s(*e);
+            const QVariantMap *twin = nullptr;
+            for (const QVariantMap &other : std::as_const(m_entries)) {
+                if (other.value(QStringLiteral("system")).toString() == system && memberSha1s(other) == members
+                    && (!twin || other.value(QStringLiteral("id")).toString() < twin->value(QStringLiteral("id")).toString()))
+                    twin = &other;
+            }
+            if (twin) {
+                kept.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("reason"), QStringLiteral("duplicate")},
+                                        {QStringLiteral("twin"), twin->value(QStringLiteral("id"))},
+                                        {QStringLiteral("twin_title"), twin->value(QStringLiteral("title"))}});
+                continue;
+            }
+            e->insert(QStringLiteral("system"), system);
+            e->insert(QStringLiteral("match"), QString());
+            e->insert(QStringLiteral("identified"), false);
+            e->insert(QStringLiteral("art"), QString());
+            changed.append(id);
+        }
+        values = {QVariant(kept)};
+        if (!changed.isEmpty())
+            sendEntriesChanged(QStringList(), QStringList(), changed);
         return Ok;
     }
     if (name == QLatin1String("Delete")) {

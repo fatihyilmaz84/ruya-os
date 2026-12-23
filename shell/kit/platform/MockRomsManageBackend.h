@@ -19,8 +19,10 @@ class MockDoorConnection;
 // over an in-memory collection of five entries in three systems (a three-file single ROM, a multi-disc
 // m3u set, an unidentified dump and an entry that needs a system). What the service does, the mock does:
 // - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
-//   guest (mockRole), then an admin for FixMatch, Delete, SetSetting and DeleteArtwork; anything else
-//   "not-allowed";
+//   guest (mockRole), then an admin for FixMatch, SetSystem, Delete, SetSetting and DeleteArtwork;
+//   anything else "not-allowed";
+// - SetSystem files what it can and answers the others in `kept`: an unknown entry, and a copy of an entry the
+//   system has (the same members' sha1s); a filed one loses its match and its art;
 // - DeleteArtwork empties every entry's `art` (mockPut gives one a token) and names those entries in
 //   EntriesChanged's `changed`;
 // - OpenArt gives 1 to 32 ids' covers, each id once, with the entry's token and a file, and leaves out those without;

@@ -24,6 +24,8 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit candidatesFinished(call, status, v.value(0).toList());
                 else if (member == QLatin1String("FixMatch"))
                     emit fixMatchFinished(call, status);
+                else if (member == QLatin1String("SetSystem"))
+                    emit setSystemFinished(call, status, v.value(0).toList());
                 else if (member == QLatin1String("Delete"))
                     emit deleteEntriesFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("StartImport"))
@@ -113,6 +115,11 @@ int RomsManage::candidates(const QString &id, const QString &query)
 int RomsManage::fixMatch(const QString &id, const QVariantMap &fix)
 {
     return send("FixMatch", {id, fix});
+}
+
+int RomsManage::setSystem(const QStringList &ids, const QString &system)
+{
+    return send("SetSystem", {ids, system});
 }
 
 int RomsManage::deleteEntries(const QStringList &ids)

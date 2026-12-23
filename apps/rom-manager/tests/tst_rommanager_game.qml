@@ -41,6 +41,7 @@ Item {
     SignalSpy { id: playSpy; target: RomsManage; signalName: "playFinished" }
     SignalSpy { id: hasAppSpy; target: RomsManage; signalName: "hasAppFinished" }
     SignalSpy { id: fixSpy; target: RomsManage; signalName: "fixMatchFinished" }
+    SignalSpy { id: setSystemSpy; target: RomsManage; signalName: "setSystemFinished" }
     SignalSpy { id: candidatesSpy; target: RomsManage; signalName: "candidatesFinished" }
 
     Component {
@@ -67,7 +68,7 @@ Item {
             hooks.setLanguage("en")
             Lifecycle.mockReset()
             RomsManage.mockReset()
-            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, hasAppSpy, fixSpy, candidatesSpy])
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, hasAppSpy, fixSpy, setSystemSpy, candidatesSpy])
                 spy.clear()
         }
 
@@ -970,9 +971,11 @@ Item {
             tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000, "the focus opens on it")
             rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
             press(Qt.Key_Return)
-            tryCompare(fixSpy, "count", 1)
-            compare(fixSpy.signalArguments[0][1], "ok")
-            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "megadrive" }), "exactly one key: system")
+            tryCompare(setSystemSpy, "count", 1)
+            compare(setSystemSpy.signalArguments[0][1], "ok")
+            compare(setSystemSpy.signalArguments[0][2].length, 0, "nothing kept")
+            compare(fixSpy.count, 0, "one call: SetSystem")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "megadrive" }))
             tryVerify(() => !sheet.shown, 2000)
         }
 
@@ -993,9 +996,35 @@ Item {
             compare(child(sheet, "fixSub").text, "Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.")
             rowOf(sheet, "pick", "PlayStation").forceActiveFocus()
             press(Qt.Key_Return)
-            tryCompare(fixSpy, "count", 1)
+            tryCompare(setSystemSpy, "count", 1)
+            compare(setSystemSpy.signalArguments[0][1], "ok")
+            compare(setSystemSpy.signalArguments[0][2].length, 0, "nothing kept")
+            compare(fixSpy.count, 0, "one call: SetSystem")
             compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "psx" }))
             tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // ADR-048 A36: SetSystem answers ok and names an entry it did not file: the sheet stays open with that reason, and a
+        // file that is there already is no success.
+        function test_a_system_that_kept_the_entry_is_a_refusal() {
+            const copy = "b".repeat(32)
+            const alphas = [{ name: "copy.nes", size: 40976, hashes: { sha1: "a".repeat(40) } }]
+            RomsManage.mockPut([{ id: copy, title: "Copy", system: "", members: alphas }])
+            const sheet = fixApp(copy)
+            rowOf(sheet, "pick", "Nintendo Entertainment System").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(setSystemSpy, "count", 1)
+            compare(setSystemSpy.signalArguments[0][2][0].reason, "duplicate")
+            compare(sheet.problem, "duplicate")
+            verify(sheet.shown)
+            compare(child(sheet, "fixCaption").text, "Something went wrong. Try again.")
+            RomsManage.mockFail("SetSystem", "busy")
+            press(Qt.Key_Return)
+            tryCompare(sheet, "problem", "busy")
+            RomsManage.mockFail("SetSystem", "")
+            rowOf(sheet, "pick", "PlayStation").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => !sheet.shown, 2000, "another system files it")
         }
 
         // The image's table in the systems file's order (a part of it, the first of each group): [id, name], the ids of the mock's three first.
@@ -1061,9 +1090,11 @@ Item {
             tryCompare(list, "currentIndex", at)
             compare(list.currentItem.label, "Sega 32X")
             press(Qt.Key_Return)
-            tryCompare(fixSpy, "count", 1)
-            compare(fixSpy.signalArguments[0][1], "ok")
-            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "sega32x" }), "exactly one key: system")
+            tryCompare(setSystemSpy, "count", 1)
+            compare(setSystemSpy.signalArguments[0][1], "ok")
+            compare(setSystemSpy.signalArguments[0][2].length, 0, "nothing kept")
+            compare(fixSpy.count, 0, "one call: SetSystem")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "sega32x" }))
             tryVerify(() => !sheet.shown, 2000)
         }
 
@@ -1207,7 +1238,7 @@ Item {
 
         // A refusal of the system pick is gone when Back returns to the candidates (it was said about the other list).
         function test_back_leaves_a_refusal_of_the_system_list_behind() {
-            RomsManage.mockFail("FixMatch", "busy")
+            RomsManage.mockFail("SetSystem", "busy")
             const sheet = fixApp(alpha)
             tryCompare(candidatesSpy, "count", 1)
             rowOf(sheet, "system").forceActiveFocus()

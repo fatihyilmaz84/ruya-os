@@ -41,8 +41,12 @@ public:
     Q_INVOKABLE int listEntries(const QVariantMap &filter, uint offset, uint limit);
     Q_INVOKABLE int listSystems();
     Q_INVOKABLE int candidates(const QString &id, const QString &query);
-    // An admin's. fix: exactly one of {match}, {system} or {title}.
+    // An admin's. fix: exactly one of {match} or {title}.
     Q_INVOKABLE int fixMatch(const QString &id, const QVariantMap &fix);
+    // An admin's: files 1 to 500 entries under `system` in one call (ADR-048 A36). "ok" does not say that all were filed:
+    // `kept` has {id, reason, twin, twin_title} for each one that was not, in the order of `ids`; `reason` is "duplicate"
+    // (`twin`, `twin_title`: the entry it copies), "not-found" or "failed".
+    Q_INVOKABLE int setSystem(const QStringList &ids, const QString &system);
     // Delete, an admin's request: the shell asks the player; manageResponse tells the outcome.
     Q_INVOKABLE int deleteEntries(const QStringList &ids);
     // A request: the shell's import sheet; args: {location}, optional.
@@ -126,6 +130,7 @@ signals:
     void listSystemsFinished(int call, const QString &status, const QVariantList &systems);
     void candidatesFinished(int call, const QString &status, const QVariantList &candidates);
     void fixMatchFinished(int call, const QString &status);
+    void setSystemFinished(int call, const QString &status, const QVariantList &kept);
     void deleteEntriesFinished(int call, const QString &status, const QString &request);
     void startImportFinished(int call, const QString &status, const QString &request);
     void playFinished(int call, const QString &status, const QString &request);
