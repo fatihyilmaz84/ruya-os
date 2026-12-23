@@ -358,6 +358,19 @@ static QString checkGameDataEntry()
         problem += QStringLiteral(" a missing region is not empty");
     if (!entry.value(QStringLiteral("identified")).toBool() || !entry.value(QStringLiteral("missing")).toStringList().isEmpty())
         problem += QStringLiteral(" an unserved identified or missing is flagged");
+    if (entry.value(QStringLiteral("memberSha1s")).toStringList() != QStringList(3, QStringLiteral("aa")))
+        problem += QStringLiteral(" the members' sha1s are not read");
+    // Sorted, whatever the members' order; a member without one leaves none.
+    const auto of = [](const QStringList &sha1s) {
+        QVariantList members;
+        for (const QString &sha1 : sha1s)
+            members.append(QVariantMap{{QStringLiteral("hashes"), sha1.isEmpty() ? QVariantMap() : QVariantMap{{QStringLiteral("sha1"), sha1}}}});
+        return gameDataEntry({{QStringLiteral("members"), members}}).value(QStringLiteral("memberSha1s")).toStringList();
+    };
+    if (of({QStringLiteral("cc"), QStringLiteral("aa"), QStringLiteral("cc")}) != QStringList({QStringLiteral("aa"), QStringLiteral("cc"), QStringLiteral("cc")}))
+        problem += QStringLiteral(" the members' sha1s are not sorted or one is lost");
+    if (!of({QStringLiteral("aa"), QString()}).isEmpty())
+        problem += QStringLiteral(" a member without a sha1 is not told");
     // The record's `identified` is read as it is, true or false (RUY-1767).
     QVariantMap matched = wire;
     matched.insert(QStringLiteral("identified"), true);

@@ -42,7 +42,7 @@ FocusScope {
     readonly property var tabLabels: [qsTr("Systems"), qsTr("Import"), qsTr("Settings")]
     readonly property var tabPages: [systemsTab, importTab, settingsTab]
     // The pages a page can push (RomPage.pushRequested), by kind.
-    readonly property var pageKinds: ({ system: systemPage, game: gamePage })
+    readonly property var pageKinds: ({ system: systemPage, game: gamePage, needs: needsPage })
 
     // The pages on screen, the tab's root first; only the last one is shown. `page` is that one.
     property var stack: []
@@ -201,10 +201,11 @@ FocusScope {
 
     RomSettings { id: romSettings }
 
-    Component { id: systemsTab; RomSystemsPage { library: romLibrary; u: root.u } }
+    Component { id: systemsTab; RomSystemsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: importTab; RomImportPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
+    Component { id: needsPage; RomNeedsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: gamePage; RomGamePage { library: romLibrary; settings: romSettings; u: root.u } }
 
     PageTitle {

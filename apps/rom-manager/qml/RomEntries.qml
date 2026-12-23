@@ -1,7 +1,8 @@
 import QtQuick
 import RuyaPlatform
 
-// The games of one system as the door lists them (ListEntries, RUY-1409): what the system page reads. It asks for
+// Entries as the door lists them (ListEntries, RUY-1409): the games of one system, which the system page reads, or another
+// `filter` (the files that need a system, RUY-1872). It asks for
 // pages of `pageSize` (the door's limit, 500: it answers no more than that, whatever the call asks) and keeps the rows
 // it has as one list of records; the page puts them in its grid.
 //
@@ -22,6 +23,10 @@ QtObject {
     id: entries
 
     property string systemId
+    // ListEntries' filter: one system's games; the page of the files that need a system asks for its own.
+    property var filter: ({ system: systemId })
+    // Read every page, one after another, before the list is said (a page that needs all of them): `loadMore()` has nothing to do.
+    property bool all: false
     // The records (ManageEntry), in the door's order.
     property var list: []
     // The status word of the last answer ("" before the first), as the service sent it.
@@ -40,16 +45,16 @@ QtObject {
     property int call: 0
     // What a reload has read so far (null: no reload is under way) and how many rows it is to read.
     property var gathered: null
-    property int target: 0
+    property real target: 0
 
     function ask(offset) {
-        call = RomsManage.listEntries({ system: systemId }, offset, pageSize)
+        call = RomsManage.listEntries(filter, offset, pageSize)
     }
 
     function reload() {
         settle.stop()       // a read made now covers the signals that are waiting
         gathered = []
-        target = Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
+        target = all ? Infinity : Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
         ask(0)
     }
 
@@ -58,6 +63,12 @@ QtObject {
             gathered = null
             ask(list.length)
         }
+    }
+
+    // The entries `ids` left the list by what the page did: it says so at once, the next read confirms it.
+    function drop(ids) {
+        const gone = new Set(ids)
+        list = list.filter(e => !gone.has(e.id))
     }
 
     // `rows` followed by the records it does not have yet, by id.

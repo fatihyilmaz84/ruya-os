@@ -32,7 +32,7 @@
 <context>
     <name>RomConfirmDialog</name>
     <message>
-        <location filename="../qml/RomConfirmDialog.qml" line="+30"/>
+        <location filename="../qml/RomConfirmDialog.qml" line="+33"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -45,12 +45,18 @@
 <context>
     <name>RomFixSheet</name>
     <message>
-        <location filename="../qml/RomFixSheet.qml" line="+93"/>
+        <location filename="../qml/RomFixSheet.qml" line="+100"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
+        <source>Jump</source>
+        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
+        <translation>Jump</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
@@ -60,41 +66,36 @@
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+85"/>
-        <location line="+169"/>
+        <location line="+90"/>
+        <location line="+120"/>
         <source>Search by title</source>
         <translation>Search by title</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-120"/>
         <source>Your own title</source>
         <translation>Your own title</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="-115"/>
         <source>Which system is it?</source>
         <translation>Which system is it?</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+31"/>
+        <location line="+207"/>
         <source>Fix match</source>
         <translation>Fix match</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-205"/>
         <source>This file has no system yet. Pick the one it belongs to.</source>
         <translation>This file has no system yet. Pick the one it belongs to.</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+235"/>
         <source>No game matches that. Try fewer words.</source>
         <translation>No game matches that. Try fewer words.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>No systems yet.</source>
-        <translation>No systems yet.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -112,12 +113,7 @@
         <translation>Type part of the game&apos;s name</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <source>Working…</source>
-        <translation>Working…</translation>
-    </message>
-    <message>
-        <location line="+22"/>
+        <location line="+19"/>
         <source>%1 · %2</source>
         <comment>A candidate&apos;s second line: its region, then its system</comment>
         <translation>%1 · %2</translation>
@@ -126,7 +122,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+86"/>
+        <location filename="../qml/RomGamePage.qml" line="+88"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -146,7 +142,7 @@
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+14"/>
         <source>Can&apos;t play: some of its files are missing.</source>
         <translation>Can&apos;t play: some of its files are missing.</translation>
     </message>
@@ -237,12 +233,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+280"/>
+        <location line="+281"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-272"/>
+        <location line="-273"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -272,7 +268,7 @@
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+251"/>
         <source>Identified</source>
         <translation>Identified</translation>
     </message>
@@ -549,7 +545,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+189"/>
+        <location line="+190"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -565,15 +561,212 @@
     </message>
 </context>
 <context>
+    <name>RomNeedsPage</name>
+    <message>
+        <location filename="../qml/RomNeedsPage.qml" line="+31"/>
+        <source>Needs a system</source>
+        <translation>Needs a system</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <location line="+4"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Jump</source>
+        <comment>The hint for LB and RB in the list of systems: to the next group or letter</comment>
+        <translation>Jump</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Leave out</source>
+        <comment>A hint: the file is no longer chosen</comment>
+        <translation>Leave out</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <comment>A hint: choose the file</comment>
+        <translation>Choose</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>No files need a system.</source>
+        <translation>No files need a system.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>ROM Manager can&apos;t load these files.</source>
+        <translation>ROM Manager can&apos;t load these files.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>%1 · %2</source>
+        <comment>A file&apos;s second line: its discs, then its size</comment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n disc(s)</source>
+        <comment>A game card&apos;s second line: how many discs the set has</comment>
+        <translation>
+            <numerusform>%n disc</numerusform>
+            <numerusform>%n discs</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+6"/>
+        <source>%Ln file(s)</source>
+        <comment>How many files</comment>
+        <translation>
+            <numerusform>%Ln file</numerusform>
+            <numerusform>%Ln files</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>All files</source>
+        <translation>All files</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 · %2</source>
+        <comment>All files: how many, then their size</comment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <location line="+148"/>
+        <source>Working…</source>
+        <translation>Working…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Only an admin can choose a system or delete files.</source>
+        <translation>Only an admin can choose a system or delete files.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%Ln game(s) added to %1.</source>
+        <comment>%1 is a system</comment>
+        <translation>
+            <numerusform>%Ln game added to %1.</numerusform>
+            <numerusform>%Ln games added to %1.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln file(s) were not added.</source>
+        <translation>
+            <numerusform>%Ln file was not added.</numerusform>
+            <numerusform>%Ln files were not added.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%Ln file(s) are copies of games you have.</source>
+        <translation>
+            <numerusform>%Ln file is a copy of a game you have.</numerusform>
+            <numerusform>%Ln files are copies of games you have.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>This file is a copy of a game you have.</source>
+        <translation>This file is a copy of a game you have.</translation>
+    </message>
+    <message>
+        <location line="+131"/>
+        <source>%1 / %2</source>
+        <comment>How many files are chosen, of how many</comment>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+20"/>
+        <source>%1 of %2 chosen</source>
+        <comment>How many files are chosen, of how many</comment>
+        <translation>%1 of %2 chosen</translation>
+    </message>
+    <message>
+        <location line="-15"/>
+        <source>Chosen: %1</source>
+        <comment>How many files are chosen: 0 / 22</comment>
+        <translation>Chosen: %1</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>None chosen</source>
+        <translation>None chosen</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Delete…</source>
+        <translation>Delete…</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Choose a system</source>
+        <translation>Choose a system</translation>
+    </message>
+    <message>
+        <location line="+53"/>
+        <source>Which system is it?</source>
+        <translation>Which system is it?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This file has no system yet. Pick the one it belongs to.</source>
+        <translation>This file has no system yet. Pick the one it belongs to.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Pick the one these files all belong to.</source>
+        <translation>Pick the one these files all belong to.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+34"/>
+        <source>Add %Ln file(s) to %1?</source>
+        <comment>%1 is a system</comment>
+        <translation>
+            <numerusform>Add %Ln file to %1?</numerusform>
+            <numerusform>Add %Ln files to %1?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Add</source>
+        <comment>Adds the chosen files to a system</comment>
+        <translation>Add</translation>
+    </message>
+</context>
+<context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+72"/>
+        <location filename="../qml/RomPage.qml" line="+79"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+87"/>
+        <location line="+97"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -638,12 +831,17 @@
         <translation>Still no answer. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+44"/>
+        <source>You already have this game: “%1”.</source>
+        <translation>You already have this game: “%1”.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Something went wrong. Try again.</source>
         <translation>Something went wrong. Try again.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+27"/>
         <source>Plug in a USB drive first.</source>
         <translation>Plug in a USB drive first.</translation>
     </message>
@@ -795,9 +993,40 @@
     </message>
 </context>
 <context>
+    <name>RomSheet</name>
+    <message>
+        <location filename="../qml/RomSheet.qml" line="+168"/>
+        <source>Working…</source>
+        <translation>Working…</translation>
+    </message>
+</context>
+<context>
+    <name>RomSystemList</name>
+    <message>
+        <location filename="../qml/RomSystemList.qml" line="+35"/>
+        <source>On this console</source>
+        <translation>On this console</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>All systems</source>
+        <translation>All systems</translation>
+    </message>
+    <message>
+        <location line="+149"/>
+        <source>Which system is it?</source>
+        <translation>Which system is it?</translation>
+    </message>
+    <message>
+        <location line="+61"/>
+        <source>No systems yet.</source>
+        <translation>No systems yet.</translation>
+    </message>
+</context>
+<context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+56"/>
+        <location filename="../qml/RomSystemPage.qml" line="+61"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -827,7 +1056,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+111"/>
         <source>Default app</source>
         <translation>Default app</translation>
     </message>
@@ -862,7 +1091,7 @@
         <translation>Not chosen yet</translation>
     </message>
     <message numerus="yes">
-        <location line="+67"/>
+        <location line="+66"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>
@@ -874,7 +1103,7 @@
 <context>
     <name>RomSystemsPage</name>
     <message>
-        <location filename="../qml/RomSystemsPage.qml" line="+24"/>
+        <location filename="../qml/RomSystemsPage.qml" line="+34"/>
         <source>Systems</source>
         <translation>Systems</translation>
     </message>
@@ -882,6 +1111,25 @@
         <location line="+1"/>
         <source>Open</source>
         <translation>Open</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+80"/>
+        <source>%Ln file(s) need a system</source>
+        <comment>The row over the systems</comment>
+        <translation>
+            <numerusform>%Ln file needs a system</numerusform>
+            <numerusform>%Ln files need a system</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose their system so you can play them.</source>
+        <translation>Choose their system so you can play them.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Choose its system so you can play it.</source>
+        <translation>Choose its system so you can play it.</translation>
     </message>
 </context>
 </TS>

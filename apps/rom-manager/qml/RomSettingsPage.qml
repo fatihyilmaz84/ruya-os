@@ -19,7 +19,7 @@ import RuyaKit
 //              the shell draws the confirm card over the app (the count, every profile, the drive keeps its copies), the
 //              app none. The row's value is the outcome: "Removing…", "Removed", "Admin only" (a refusal: dimmed from then
 //              on, the error cue, no card) or "Could not remove"; the player saying no is no outcome. It sits with the other
-//              admin action; the list view for these files (RUY-1872) may take it over.
+//              admin action; the page of these files (RomNeedsPage) deletes chosen ones.
 //   storage    fact rows from ListLocations' `internal` record, "–" while it has not answered: Games (the entries that have
 //              a system), Needs a system (only while some do), Space used, Free space
 //   credits    the libretro attribution

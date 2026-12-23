@@ -4274,12 +4274,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+227"/>
+        <location filename="../qml/ManageConfirm.qml" line="+266"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-121"/>
+        <location line="-132"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
@@ -4327,6 +4327,16 @@ Bu geri alınamaz.</translation>
         <location line="+11"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The games in your library stay.</source>
+        <translation>Kitaplığınızdaki oyunlar kalır.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The game in your library stays.</source>
+        <translation>Kitaplığınızdaki oyun kalır.</translation>
     </message>
     <message>
         <location line="+11"/>

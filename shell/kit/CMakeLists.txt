@@ -114,6 +114,7 @@ qt_add_qml_module(ruyakit
         qml/CoverCard.qml
         qml/SystemTile.qml
         qml/RowGrid.qml
+        qml/WholeRowsList.qml
         qml/CoverArt.qml
         qml/CoverGrid.qml
         qml/CoverRoom.qml

@@ -12,6 +12,11 @@ import RuyaShell
 // files?", since they are not games yet. RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
 // DialogButton.
 //
+// When every file is a copy of a game the library keeps (RUY-2086), the card says so: "The game in your library stays." That is a
+// promise, so the card finds the other copy itself, never from the app's word: one GameData list of the entries that hold the
+// files' primary sha1s, and each file needs one with exactly the same member sha1s that is not deleted with it. It is asked only
+// for files, before the card shows (`ready` waits for it); a list that fails leaves the sentence out.
+//
 // The card never deletes and never answers the app itself: Cancel and Back call Platform.cancelManage(requestId), the
 // danger pill Platform.confirmManage(requestId) (which asks mayManage() again, deletes through GameData and answers the
 // app with the outcome). While that delete runs (Platform.manageBusy) both calls do nothing; once the answer is sent
@@ -52,6 +57,7 @@ RomDoorDialog {
     // Platform's list changes); an answer for a request that is no longer the card's is dropped (the call number
     // changes with each ask).
     property real listCall: 0
+    property real copiesCall: 0
     property string readFor: ""
     // It reads `request` itself, never a derived property: those may not be evaluated yet while it changes.
     function read() {
@@ -61,6 +67,7 @@ RomDoorDialog {
             return
         readFor = id
         listCall = 0
+        copiesCall = 0
         if (id === "")
             return
         listCall = GameData.listManagedEntries({ ids: r.ids }, 0, Math.min(r.count, 500))
@@ -70,12 +77,24 @@ RomDoorDialog {
     Connections {
         target: GameData
         function onEntriesFinished(call, status, entries) {
+            if (call === card.copiesCall && call !== 0) {
+                card.copiesCall = 0
+                card.gameStays = status === "ok" && card.allStay(entries)
+                card.readyId = card.readFor
+                return
+            }
             if (call !== card.listCall)
                 return
             card.listCall = 0
             card.asked = card.request
             card.entries = status === "ok" ? entries : null
-            card.readyId = card.readFor
+            card.gameStays = false
+            if (card.files) {
+                const sha1s = Array.from(new Set(card.ordered.map(e => e.sha1)))
+                card.copiesCall = GameData.listEntries({ sha1s: sha1s }, 0, 500)
+            } else {
+                card.readyId = card.readFor
+            }
         }
     }
 
@@ -95,6 +114,15 @@ RomDoorDialog {
     // Every id of the request is an entry that needs a system (system ""): files, not games.
     readonly property bool files: ordered.length > 0 && ordered.length === (asked.ids ?? []).length
                                   && ordered.every(e => (e.system ?? "") === "")
+
+    // Every file has a copy that stays in the library.
+    property bool gameStays: false
+    function allStay(games) {
+        const going = new Set(asked.ids)
+        const key = e => e.memberSha1s.join(" ")
+        const stay = new Set(games.filter(e => !going.has(e.id)).map(key))
+        return ordered.every(e => e.memberSha1s.length > 0 && stay.has(key(e)))
+    }
 
     // ---- geometry (pixels): content 900 u, capped by the screen minus `spaceXl` each side; the band is DialogCard's ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
@@ -197,6 +225,17 @@ RomDoorDialog {
         textFormat: Text.PlainText
         text: qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
         color: Theme.textDim
+        font.pixelSize: Theme.typeBody * card.u
+    }
+
+    Text {
+        objectName: "manageConfirmStays"
+        visible: card.gameStays
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        text: card.several ? qsTr("The games in your library stay.") : qsTr("The game in your library stays.")
+        color: Theme.text
         font.pixelSize: Theme.typeBody * card.u
     }
 

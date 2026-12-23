@@ -50,6 +50,7 @@ Item {
             width: 1920
             height: 1080
             focus: true
+            library: RomLibrary {}
         }
     }
 
@@ -819,6 +820,21 @@ Item {
             return child(sheet, "fixRow_" + at)
         }
 
+        // The row of the system `name` in the sheet's picker, with the focus: the first one (under "On this console" when it
+        // holds games).
+        function systemRow(sheet, name) {
+            const at = sheet.systemList.rows.findIndex(r => r.name === name)
+            verify(at >= 0, name + " is a row")
+            sheet.systemList.focusRow(at)
+            const row = child(sheet, "systemRow_" + at)
+            verify(row.activeFocus)
+            return row
+        }
+
+        function systemNames(sheet) {
+            return sheet.systemList.rows.map(r => (r.head !== "" ? "[" + r.head + "] " : "") + r.name)
+        }
+
         // The text of a typed word on the on-screen keyboard's physical keys, then Done.
         function typeWord(word, done) {
             for (const ch of word)
@@ -954,22 +970,23 @@ Item {
             tryCompare(child(fixHost, "gameFact_match"), "value", "Mine", 2000)
         }
 
-        // Choose another system…: one row per system (the current marked), a pick sends {system} alone.
+        // Choose another system…: the two groups (RUY-1872), the entry's own system marked in both; the focus opens on the first
+        // row, since none was chosen yet on this visit; a pick sends {system} alone.
         function test_the_system_picker_sends_only_a_system() {
             const sheet = fixApp(alpha)
             tryCompare(candidatesSpy, "count", 1)
             rowOf(sheet, "system").forceActiveFocus()
             press(Qt.Key_Return)
             tryCompare(sheet, "mode", "system")
-            tryVerify(() => sheet.rows.length === 3)
+            compare(systemNames(sheet), ["[On this console] Nintendo Entertainment System", "Mega Drive", "PlayStation",
+                                         "[All systems] Mega Drive", "Nintendo Entertainment System", "PlayStation"])
             compare(child(sheet, "fixTitle").text, "Which system is it?")
             verify(!child(sheet, "fixSub").visible, "an entry that has a system is not told it has none")
-            compare(child(sheet, "fixRow_0").label, "Mega Drive", "by name (RUY-1876)")
-            compare(child(sheet, "fixRow_1").label, "Nintendo Entertainment System")
-            verify(child(sheet, "fixRow_1").current, "the entry's own system is marked")
-            verify(!child(sheet, "fixRow_0").current)
-            tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000, "the focus opens on it")
-            rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
+            compare(child(sheet, "systemRow_0").label, "Nintendo Entertainment System")
+            verify(child(sheet, "systemRow_0").current, "the entry's own system is marked")
+            verify(!child(sheet, "systemRow_1").current)
+            tryVerify(() => child(sheet, "systemRow_0").activeFocus, 2000, "the focus opens on the first row")
+            systemRow(sheet, "Mega Drive")
             press(Qt.Key_Return)
             tryCompare(setSystemSpy, "count", 1)
             compare(setSystemSpy.signalArguments[0][1], "ok")
@@ -987,14 +1004,14 @@ Item {
             compare(child(sheet, "fixTitle").text, "Which system is it?")
             verify(child(sheet, "fixSub").visible)
             compare(child(sheet, "fixSub").text, "This file has no system yet. Pick the one it belongs to.")
-            compare(sheet.rows.length, 3)
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on the first system")
+            compare(sheet.systemList.count, 6)
+            tryVerify(() => child(sheet, "systemRow_0").activeFocus, 2000, "the focus opens on the first system")
             wait(30)
             compare(candidatesSpy.count, 0, "no candidates without a system")
             hooks.setLanguage("tr")
             compare(child(sheet, "fixTitle").text, "Hangi sistem?")
             compare(child(sheet, "fixSub").text, "Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.")
-            rowOf(sheet, "pick", "PlayStation").forceActiveFocus()
+            systemRow(sheet, "PlayStation")
             press(Qt.Key_Return)
             tryCompare(setSystemSpy, "count", 1)
             compare(setSystemSpy.signalArguments[0][1], "ok")
@@ -1004,27 +1021,48 @@ Item {
             tryVerify(() => !sheet.shown, 2000)
         }
 
-        // ADR-048 A36: SetSystem answers ok and names an entry it did not file: the sheet stays open with that reason, and a
-        // file that is there already is no success.
+        // ADR-048 A36: SetSystem answers ok and names an entry it did not file: the sheet stays open with that reason. A copy of a
+        // game the system has names that game, its title cut at 30 characters (RUY-2086).
         function test_a_system_that_kept_the_entry_is_a_refusal() {
             const copy = "b".repeat(32)
             const alphas = [{ name: "copy.nes", size: 40976, hashes: { sha1: "a".repeat(40) } }]
             RomsManage.mockPut([{ id: copy, title: "Copy", system: "", members: alphas }])
+            RomsManage.mockPut([{ id: alpha, title: "Ironbark Knights: The Long Winter" }])
             const sheet = fixApp(copy)
-            rowOf(sheet, "pick", "Nintendo Entertainment System").forceActiveFocus()
+            systemRow(sheet, "Nintendo Entertainment System")
             press(Qt.Key_Return)
             tryCompare(setSystemSpy, "count", 1)
             compare(setSystemSpy.signalArguments[0][2][0].reason, "duplicate")
             compare(sheet.problem, "duplicate")
             verify(sheet.shown)
-            compare(child(sheet, "fixCaption").text, "Something went wrong. Try again.")
+            const caption = child(sheet, "fixCaption")
+            verify(caption.visible)
+            compare(caption.color, Theme.errorText)
+            compare(caption.text, "You already have this game: “Ironbark Knights: The Long Wi…”.")
+            hooks.setLanguage("tr")
+            compare(caption.text, "Bu oyun sizde zaten var: “Ironbark Knights: The Long Wi…”.")
+            hooks.setLanguage("en")
+            RomsManage.mockKeep([copy])
+            systemRow(sheet, "Mega Drive")
+            press(Qt.Key_Return)
+            tryCompare(sheet, "problem", "failed")
+            compare(caption.text, "Something went wrong. Try again.")
+            RomsManage.mockKeep([])
             RomsManage.mockFail("SetSystem", "busy")
             press(Qt.Key_Return)
             tryCompare(sheet, "problem", "busy")
             RomsManage.mockFail("SetSystem", "")
-            rowOf(sheet, "pick", "PlayStation").forceActiveFocus()
+            systemRow(sheet, "PlayStation")
             press(Qt.Key_Return)
             tryVerify(() => !sheet.shown, 2000, "another system files it")
+            // The picker opens on the system chosen last on this visit to the app.
+            tryVerify(() => fixHost.page.record.system === "psx")
+            child(fixHost.page, "gameFix").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "candidatesCall", 0)
+            rowOf(sheet, "system").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.systemList.rows[sheet.systemList.currentIndex].name === "PlayStation")
         }
 
         // The image's table in the systems file's order (a part of it, the first of each group): [id, name], the ids of the mock's three first.
@@ -1061,12 +1099,14 @@ Item {
             const sheet = fixApp("e5000000000000000000000000000005")      // the entry with no system: the picker opens at once
             compare(sheet.mode, "system")
             const sorted = table.map(t => t[1]).sort((a, b) => a.localeCompare(b))
-            compare(sheet.rows.length, table.length, "every system is a row, held or not")
-            compare(sheet.rows.map(r => r.name).join("|"), sorted.join("|"), "by name, not in the file's order")
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on the first row")
-            const list = sheet.list
+            const picker = sheet.systemList
+            compare(picker.rows.slice(0, 3).map(r => r.name), ["Nintendo Entertainment System", "PlayStation", "Sega Mega Drive / Genesis"], "the systems with games come first")
+            compare(picker.count, 3 + table.length, "every system is a row, held or not")
+            compare(picker.rows.slice(3).map(r => r.name).join("|"), sorted.join("|"), "by name, not in the file's order")
+            tryVerify(() => child(sheet, "systemRow_0").activeFocus, 2000, "the focus opens on the first row")
+            const list = child(sheet, "systemList")
             // Down through every row: the focused row is always inside the list's window, the list never jumps back.
-            for (let i = 1; i < table.length; ++i) {
+            for (let i = 1; i < picker.count; ++i) {
                 press(Qt.Key_Down)
                 tryCompare(list, "currentIndex", i)
                 const item = list.currentItem
@@ -1074,21 +1114,21 @@ Item {
                 verify(item.y >= list.contentY - 1 && item.y + item.height <= list.contentY + list.height + 1,
                        "row " + i + " is inside the window: y " + item.y + " h " + item.height + " contentY " + list.contentY + " h " + list.height)
             }
-            verify(list.contentY > 0, "the list scrolled")
+            verify(picker.firstRow > 0, "the list scrolled")
             press(Qt.Key_Down)
-            compare(list.currentIndex, table.length - 1, "Down at the last row does nothing")
-            for (let i = table.length - 2; i >= 0; --i) {
+            compare(list.currentIndex, picker.count - 1, "Down at the last row does nothing")
+            for (let i = picker.count - 2; i >= 0; --i) {
                 press(Qt.Key_Up)
                 tryCompare(list, "currentIndex", i)
                 verify(list.currentItem.y >= list.contentY - 1 && list.currentItem.y + list.currentItem.height <= list.contentY + list.height + 1)
             }
-            compare(list.contentY, 0, "back at the top")
+            compare(picker.firstRow, 0, "back at the top")
             // A row far down is made when the list scrolls to it (a ListView): walk the focus there with Down.
-            const at = sheet.rows.findIndex(r => r.id === "sega32x")
+            const at = picker.rows.findIndex(r => r.id === "sega32x")
             for (let i = 0; i < at; ++i)
                 press(Qt.Key_Down)
             tryCompare(list, "currentIndex", at)
-            compare(list.currentItem.label, "Sega 32X")
+            compare(list.currentItem.row.name, "Sega 32X")
             press(Qt.Key_Return)
             tryCompare(setSystemSpy, "count", 1)
             compare(setSystemSpy.signalArguments[0][1], "ok")
@@ -1208,8 +1248,8 @@ Item {
             rowOf(sheet, "system").forceActiveFocus()
             press(Qt.Key_Return)
             tryCompare(sheet, "mode", "system")
-            tryVerify(() => rowOf(sheet, "pick", "Nintendo Entertainment System").activeFocus, 2000, "the focus opens on the entry's own system")
-            compare(hintTexts(fixHost).join(), "Select,Back", "Back goes up, it does not close")
+            tryVerify(() => child(sheet, "systemRow_0").activeFocus, 2000, "the focus opens on the first system")
+            compare(hintTexts(fixHost).join(), "Select,Jump,Back", "Back goes up, it does not close")
             press(Qt.Key_Escape)
             tryCompare(sheet, "mode", "match")
             verify(sheet.shown, "the sheet stays")
@@ -1230,8 +1270,8 @@ Item {
         function test_back_on_the_picker_of_an_entry_with_no_system_closes() {
             const sheet = fixApp("e5000000000000000000000000000005")
             compare(sheet.mode, "system")
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
-            compare(hintTexts(fixHost).join(), "Select,Close")
+            tryVerify(() => child(sheet, "systemRow_0").activeFocus)
+            compare(hintTexts(fixHost).join(), "Select,Jump,Close")
             press(Qt.Key_Escape)
             tryVerify(() => !sheet.shown, 2000)
         }
@@ -1244,7 +1284,7 @@ Item {
             rowOf(sheet, "system").forceActiveFocus()
             press(Qt.Key_Return)
             tryCompare(sheet, "mode", "system")
-            rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
+            systemRow(sheet, "Mega Drive")
             press(Qt.Key_Return)
             tryCompare(sheet, "problem", "busy")
             press(Qt.Key_Escape)
@@ -1312,15 +1352,17 @@ Item {
 
         // The picker with no system to offer says so (a message, no stop) and Back still closes.
         function test_an_empty_system_list_says_so() {
-            const sheet = createTemporaryObject(fixComponent, host, { systems: [], record: { system: "", match: "" }, entryId: alpha })
+            RomsManage.mockSetSystems([])
+            const sheet = createTemporaryObject(fixComponent, host, { record: { system: "", match: "" }, entryId: alpha })
             verify(sheet, "the sheet was made")
             sheet.open()
             compare(sheet.mode, "system")
-            compare(sheet.rows.map(r => r.kind).join(), "none")
-            compare(child(sheet, "fixRow_0").label, "No systems yet.")
-            verify(!child(sheet, "fixRow_0").enabled, "a message, not a stop")
+            const none = child(sheet, "systemNone")
+            tryCompare(none, "visible", true)
+            compare(none.label, "No systems yet.")
+            verify(!none.enabled, "a message, not a stop")
             hooks.setLanguage("tr")
-            compare(child(sheet, "fixRow_0").label, "Henüz sistem yok.")
+            compare(none.label, "Henüz sistem yok.")
             hooks.setLanguage("en")
             press(Qt.Key_Escape)
             tryVerify(() => !sheet.shown, 2000, "Back closes it")
@@ -1430,25 +1472,26 @@ Item {
 
         // More rows than fit: six in view, the rest scroll by whole rows, the edge row with more beyond it at peekOpacity.
         function test_many_rows_scroll_and_the_edge_peeks() {
-            const systems = Array.from({ length: 12 }, (_, i) => ({ id: "s" + i, name: "System " + i }))
-            const sheet = createTemporaryObject(fixComponent, host, { systems: systems, record: { system: "s0", match: "" }, entryId: alpha })
+            const sheet = createTemporaryObject(fixComponent, host, { record: { system: "nes", match: "" }, entryId: alpha })
             verify(sheet, "the sheet was made")
             sheet.open()
-            sheet.mode = "system"
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000)
+            tryCompare(sheet, "candidatesCall", 0)
+            sheet.candidates = Array.from({ length: 12 }, (_, i) => ({ match: String(i), title: "Game " + i, system: "nes" }))
+            tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000)
+            verify(!sheet.little, "six rows have their room at 1080p")
             compare(sheet.list.height, 6 * sheet.list.rowStep - Theme.spaceS * sheet.u)
             tryVerify(() => child(sheet, "fixRow_5").opacity === Theme.peekOpacity, 2000, "the sixth row peeks while more lie below")
             compare(child(sheet, "fixRow_0").opacity, 1)
             for (let i = 0; i < 8; ++i)
                 press(Qt.Key_Down)
-            tryVerify(() => child(sheet, "fixRow_8").activeFocus)
+            tryVerify(() => child(sheet, "fixRow_9").activeFocus)
             verify(sheet.list.contentY > 0, "the list scrolled")
             compare(sheet.list.contentY % sheet.list.rowStep, 0, "by whole rows")
-            tryVerify(() => child(sheet, "fixRow_3").opacity === Theme.peekOpacity, 2000, "the first row in view peeks while rows lie above")
+            tryVerify(() => child(sheet, "fixRow_4").opacity === Theme.peekOpacity, 2000, "the first row in view peeks while rows lie above")
             for (let i = 0; i < 6; ++i)
                 press(Qt.Key_Down)
-            verify(child(sheet, "fixRow_11").activeFocus, "the last row is reached")
-            compare(child(sheet, "fixRow_11").opacity, 1)
+            verify(child(sheet, "fixRow_14").activeFocus, "the last row is reached")
+            compare(child(sheet, "fixRow_14").opacity, 1)
         }
 
         // ---- Play (RUY-1416) ----------------------------------------------------------------------------
@@ -1884,7 +1927,8 @@ Item {
         }
 
         function focusOnFixRow(sheet) {
-            tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+            const list = sheet.mode === "system" ? child(sheet, "systemList") : sheet.list
+            tryVerify(() => list.currentItem !== null && list.currentItem.activeFocus)
         }
 
         // Fix match… pressed and the answer in: the sheet as the player sees it.
@@ -1905,9 +1949,10 @@ Item {
         // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
         function finishFixNoSystems(app) {
             const sheet = openFixSheet(app)
-            sheet.systems = []
+            sheet.library.systems = []
+            sheet.library.allSystems = []
             tryCompare(sheet, "mode", "system")
-            tryCompare(child(sheet, "fixRow_0"), "label", "No systems yet.")
+            tryCompare(child(sheet, "systemNone"), "visible", true)
             tryVerify(() => sheet.activeFocus, 2000, "the sheet keeps the focus: Back closes it")
         }
 
@@ -1951,8 +1996,8 @@ Item {
             focusOnFixRow(sheet)
             for (let i = 0; i < 22; ++i)
                 press(Qt.Key_Down)
-            tryCompare(sheet.list, "currentIndex", 22)
-            tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+            tryCompare(sheet.systemList, "currentIndex", 22)
+            focusOnFixRow(sheet)
         }
 
         function shotSetups() {

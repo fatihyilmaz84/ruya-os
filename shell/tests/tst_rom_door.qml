@@ -540,8 +540,62 @@ Item {
             compare(text("manageConfirmDelete"), "Delete 22 files")
             verify(find("manageConfirmCancel").activeFocus, "Cancel is the safe answer")
             const lists = GameData.mockCalls().filter(c => c.op === "list")
-            compare(lists.length, 1, "one list for the request")
+            compare(lists.length, 2, "one list for the request, one for the copies")
             verify(lists[0].managed, "the manager's list, which holds the files that need a system")
+            verify(!lists[1].managed && lists[1].filter.sha1s.length === 22, "the games with the files' primary sha1s")
+            verify(!find("manageConfirmStays").visible, "no file is a copy")
+        }
+
+        // RUY-2086: every file a copy of a game that stays (the same member sha1s, whatever the files are called): the card
+        // says it, as its own finding.
+        function test_copies_of_games_say_that_the_games_stay() {
+            const [one, two] = pileIds(2)
+            start()
+            openApp(manager)
+            GameData.mockAddCopy(one, e1)
+            GameData.mockAddCopy(two, e4)
+            ask([one])
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete “file-0001”?")
+            verify(find("manageConfirmStays").visible)
+            compare(text("manageConfirmStays"), "The game in your library stays.")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => noCurrent())
+            ask([one, two])
+            waitCard()
+            compare(text("manageConfirmStays"), "The games in your library stay.")
+            verify(find("manageConfirmStays").visible)
+            DeviceSettings.language = "tr"
+            tryCompare(find("manageConfirmStays"), "text", "Kitaplığınızdaki oyunlar kalır.")
+        }
+
+        // Nothing is promised when one file has no copy, when a disc is missing from the copy, when the other copy is a file
+        // too, when a game goes with it, or when the list of the copies fails.
+        function test_nothing_stays_unless_every_file_has_its_copy_data() {
+            const [one, two] = pileIds(2)
+            return [{ tag: "one of two", copies: [[one, e1]], plain: [two], ids: [one, two] },
+                    { tag: "a disc less", copies: [[one, e4, true]], plain: [], ids: [one] },
+                    { tag: "the original goes too", copies: [[one, e1]], plain: [], ids: [one, e1] },
+                    { tag: "both are files", copies: [[one, e1], [two, e1]], plain: [], ids: [one, two], without: e1 },
+                    { tag: "the list fails", copies: [[one, e1]], plain: [], ids: [one], fail: true }]
+        }
+        function test_nothing_stays_unless_every_file_has_its_copy(data) {
+            start()
+            openApp(manager)
+            data.copies.forEach(c => GameData.mockAddCopy(c[0], c[1], c[2] ?? false))
+            GameData.mockAddNeedsSystem(data.plain)
+            if (data.without)
+                GameData.deleteEntries([data.without])
+            if (data.fail)
+                GameData.mockReplyDelay(100)
+            ask(data.ids)
+            if (data.fail) {
+                tryVerify(() => GameData.mockCalls().filter(c => c.op === "list").length === 1)
+                GameData.mockFault("failed")
+            }
+            waitCard()
+            verify(!find("manageConfirmStays").visible)
+            GameData.mockFault("")
         }
 
         // One game among them: the words stay "games".
@@ -606,6 +660,8 @@ Item {
                 GameData.mockFault("failed")
             if (mode === "files")
                 GameData.mockAddNeedsSystem(ids)
+            if (mode === "copies")
+                ids.forEach((id, i) => GameData.mockAddCopy(id, [e1, e2, e3][i]))
             start()
             openApp(manager)
             ask(ids)
@@ -622,7 +678,9 @@ Item {
                            { name: "three", ids: [e1, e2, e3], mode: "" }, { name: "long-name", ids: [e1], mode: "long" },
                            { name: "generic", ids: [e1, e2], mode: "generic" },
                            // Remove all of the ROM Manager's Settings (RUY-1907): 22 files that need a system, none listed.
-                           { name: "pile", ids: pileIds(22), mode: "files" }]
+                           { name: "pile", ids: pileIds(22), mode: "files" },
+                           // Three copies of games the library has (RUY-2086).
+                           { name: "copies", ids: pileIds(3), mode: "copies" }]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
                 host.height = v[1]

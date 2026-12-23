@@ -4299,12 +4299,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+227"/>
+        <location filename="../qml/ManageConfirm.qml" line="+266"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-121"/>
+        <location line="-132"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
     </message>
@@ -4357,6 +4357,16 @@ This can&apos;t be undone.</translation>
         <location line="+11"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The games in your library stay.</source>
+        <translation>The games in your library stay.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The game in your library stays.</source>
+        <translation>The game in your library stays.</translation>
     </message>
     <message>
         <location line="+11"/>

@@ -1,6 +1,7 @@
 # ROM import results, files that need a system, and copies
 
-Boards for three tickets, designed by RUY-2058 (2026-12-23). **Nothing here is built.** The behaviour and
+Boards for three tickets, designed by RUY-2058 (2026-12-23). **Pages 2 and 3 are built** (RUY-1872 with
+RUY-2086); page 1 is not. The behaviour and
 the numbers are in `docs/specs/04-design-system.md` §5.6 ("The result of an import", "Files that need a
 system", "A copy of a game you have"); this file lists the boards, every state's focus and Back, and the
 contract text the build tickets need.

@@ -11,7 +11,7 @@ import RuyaKit
 //               state panel's button does
 //   focusFirst()  puts the focus where the page takes it when it comes to the front, and says whether it did: a
 //               page with no focus stop answers false and the frame rests the focus on the tab pill (04 §5.6)
-//   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system" or "game"
+//   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system", "game" or "needs"
 //   leaveRequested()  Up from the page's first row, for a page whose content takes every Up itself (a SettingsPane):
 //               the frame goes to the tab pill
 //   popRequested()  the page has nothing left to show (the last game of a system went): the frame takes it away, and
@@ -32,7 +32,7 @@ import RuyaKit
 // A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
 // `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
 // for a state (the Import tab's empty state is no first run) lists them in `stateTexts`: { <state>: { sentence,
-// detail, buttonText, reason, note, caption } }, each key optional ("" is a word: no button, no note); what a state
+// detail, buttonText, reason, note, caption, icon } }, each key optional ("" is a word: no button, no note); what a state
 // leaves out is the frame's own.
 FocusScope {
     id: page
@@ -46,6 +46,10 @@ FocusScope {
     property string condition: library.problem !== "" ? library.problem : "ready"
     readonly property bool ready: condition === "ready"
     property Item firstStop: null
+    // A row of the page that stands over the state panel too (the Systems tab's, of the files that need a system): it takes the
+    // focus first, and the panel starts `panelTop` px lower. Down from it is `focusPanel()`.
+    property Item headStop: null
+    property real panelTop: 0
     property Item overlay: null
     // The app's import jobs (RomJobs), given by the frame to every page like `library`.
     property RomJobs jobs: null
@@ -69,7 +73,10 @@ FocusScope {
     readonly property var hints: {
         switch (condition) {
         case "ready": return readyHints
-        case "empty": return textOf("empty", "buttonText", buttonOf("empty")) !== "" ? [{ action: "accept", text: qsTr("Import") }] : []
+        case "empty":
+            if (headStop?.activeFocus)
+                return readyHints
+            return textOf("empty", "buttonText", buttonOf("empty")) !== "" ? [{ action: "accept", text: qsTr("Import") }] : []
         case "failed": return [{ action: "accept", text: qsTr("Try again") }]
         default: return []
         }
@@ -86,11 +93,18 @@ FocusScope {
     signal retried()
 
     function focusFirst() {
-        const stop = ready ? firstStop : panel.stop
+        const stop = ready ? firstStop : headStop ?? panel.stop
         if (!stop || !stop.visible)
             return false
         stop.forceActiveFocus()
         return true
+    }
+
+    function focusPanel() {
+        if (panel.stop) {
+            Sfx.navigate()
+            panel.stop.forceActiveFocus()
+        }
     }
 
     // The failed state's Try again: the door is asked again for what the pages show, the library and the jobs.
@@ -189,6 +203,18 @@ FocusScope {
             "not-allowed": qsTr("This profile can't import games.")
         })
     }
+    // A name from outside, cut at 30 characters with an ellipsis as the 30th (04 §5 "Names from outside").
+    function cappedName(name) {
+        return name.length > 30 ? name.slice(0, 29) + "…" : name
+    }
+    // A member's name as the door gave it, never a path: what follows the last separator.
+    function baseName(name) {
+        return name.split(/[\\/]/).pop()
+    }
+    // Why a file was not filed: the system has a game of exactly the same files (RUY-2086).
+    function twinSentence(title) {
+        return qsTr("You already have this game: “%1”.").arg(cappedName(title))
+    }
     // The words of a refusal the player cannot act on (04 §5.6 "Game page").
     readonly property string wentWrong: qsTr("Something went wrong. Try again.")
 
@@ -198,12 +224,20 @@ FocusScope {
         anchors.fill: parent
         visible: !page.ready
         enabled: !page.ready
+        Keys.onUpPressed: event => {
+            event.accepted = page.headStop !== null
+            if (page.headStop) {
+                Sfx.navigate()
+                page.headStop.forceActiveFocus()
+            }
+        }
 
         RomStatePanel {
             id: panel
             anchors.fill: parent
+            anchors.topMargin: page.panelTop
             u: page.u
-            icon: page.condition === "empty" ? "usb" : "warning"
+            icon: page.textOf(page.condition, "icon", page.condition === "empty" ? "usb" : "warning")
             iconColor: page.condition === "empty" ? Theme.text : Theme.warningText
             sentence: page.textOf(page.condition, "sentence", page.sentenceOf(page.condition))
             detail: page.textOf(page.condition, "detail", page.detailOf(page.condition))
