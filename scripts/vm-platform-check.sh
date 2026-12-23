@@ -119,7 +119,7 @@
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
-# folder first ($work/helpers; /root is not readable for them, RUY-1128).
+# folder first ($work.helpers; /root is not readable for them, RUY-1128).
 # Mode `imageinst` (RUY-1644, ADR-048 A15.6; an image with the installation `ruyaos`, RUY-1368; a signed-in profile): the
 # image's own installation, read as it is. /etc/flatpak/installations.d/ruyaos.conf is exactly the installation ruyaos at
 # /usr/lib/ruyaos/flatpak; no remote (flatpak remotes, repo/config); no overrides/; `flatpak list --installation=ruyaos
@@ -216,7 +216,8 @@ remote=ruya-platform-test
 # Under /var/lib, as vm-store-check.sh's work folders are: ruya-store has PrivateTmp=yes, so a fixture repository under
 # /var/tmp is not there for Store1.Install (RUY-1549: "unknown-app", "No cached summary").
 work="${PLAT_WORK:-/var/lib/ruya-platform-check}"
-helpers="$work/helpers"
+# Beside $work, not in it: sample_build empties $work for its repository (rt_init), and the helpers must live on.
+helpers="$work.helpers"
 # Overridable for the host tests (test-vm-checks.sh).
 proc="${PLAT_PROC:-/proc}"
 sock="${PLAT_SOCK:-/run/ruya-platform-identify.sock}"
@@ -287,7 +288,7 @@ drop_apps() {
     flatpak override --system --reset "$sf_varrun_app" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     flatpak remote-delete --system --force "$sf_remote" >/dev/null 2>&1
-    rm -rf "$work"
+    rm -rf "$work" "$helpers"
 }
 
 # emu_metainfo <app folder> <app id> <systems>: the desktop entry and the appstream metadata that make the app an emulator
@@ -341,11 +342,14 @@ signed_in() {
 # hub_opened_over_game [<since epoch>]: the shell's own lines (its journal, this start of it) that say it opened the Hub over
 # a game (Shell.qml: player 1's pad lost, or a game that slept frozen); none when nothing did. The Hub stays open over Home
 # after the game is gone (nothing closes it but a key), and then ManagePlay.canStart(app) never sees the app focus (RUY-1828).
-hub_opened_over_game() {
+hub_opened_over_game() { shell_lines "${1:-}" "ruya-shell: .*the Hub opens over" || true; }
+# shell_lines <since epoch, "" for all> <ERE>: the matching lines of the shell's own journal (this start of it), each with its
+# time, so two events can be told apart by their order; fails when there is none.
+shell_lines() {
     local spid
     spid="$(systemctl show -p MainPID --value ruya-compositor@tty1.service 2>/dev/null)"
-    [ -n "$spid" ] && [ "$spid" != 0 ] || return 0
-    journalctl -b _PID="$spid" ${1:+--since "@$1"} --no-pager -o cat 2>/dev/null | grep -a "ruya-shell: .*the Hub opens over" || true
+    [ -n "$spid" ] && [ "$spid" != 0 ] || return 1
+    journalctl -b _PID="$spid" ${1:+--since "@$1"} --no-pager -o short-precise 2>/dev/null | grep -aE "$2"
 }
 # assert_nothing_over_home: the first assertion of a check that needs the app in front (vm-rom-manager-check.sh play, manage):
 # a Hub left open by an earlier check is named here, not read as the later `failed`. `vm-goto.ps1 home` resets the console.
@@ -1253,7 +1257,8 @@ ro_clean() {
     done
     bash "$roms_check" clean >/dev/null 2>&1
 }
-# ro_allow <app> <name> <key>: root stores the player's "always" for it.
+# ro_allow <app> <name> <key>: root stores the player's "always" for it. The app must be installed: the choice is for its build
+# (RUY-2146), so SetPermission answers `failed` for one that is not.
 ro_allow() {
     local out
     out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$1" "$3" true 2>&1)"
@@ -1280,10 +1285,10 @@ check_roms() {
     [ "$n" = 128 ] && ok "the plant of $big has 128 members" || { bad "the plant of $big has $n members, want 128"; return; }
 
     echo "--- the player allowed both hashes for good: the keys stored as root"
+    setup_apps || return
     for k in "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)"; do
         ro_allow "$appa" A "rom.$k" || return
     done
-    setup_apps || return
     ro_data="$home/.var/app/$appa/data"; log="$(log_of "$appa")"
     runuser -u "$user" -- mkdir -p "$ro_data"
     printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "art": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
@@ -2432,8 +2437,8 @@ deputy)
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 perms)
     signed_in || exit 1
-    check_perm_calls
-    setup_apps && check_grant
+    # Installed first: an allow is stored for the installed build (RUY-2146).
+    setup_apps && { check_perm_calls; check_grant; }
     stop_all; drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 romlaunch)

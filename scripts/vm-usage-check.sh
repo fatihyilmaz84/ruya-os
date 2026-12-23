@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean security
+# modes: check clean fgjudge security
 # needs: no-profile check
 # Checks the play ledger of ruya-session (org.ruyaos.Session1: ReportPresence, ListSessions,
 # GetTotals, ClearHistory, UsageChanged; T-247) inside a running VM, as root, over the system bus
@@ -12,8 +12,10 @@
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-usage-check.sh [check|security|clean]
 # `check` needs an empty profile store (it creates and deletes its own profiles): the queue runs it before it signs a
 # profile in (`# needs: no-profile`, vm-queue-lib.ps1; RUY-1667).
-# The check plays the shell: it says which profile is active (Profiles1.SwitchTo) and, every 5 s,
-# that the sleeper is in front (ReportPresence). It takes about three minutes (real waits of 40 s
+# The check plays the shell: it says which profile is active (Profiles1.SwitchTo) and, every second,
+# that the sleeper is in front (ReportPresence). The live shell reports too, every 20 s, that nothing is in front, and the
+# service keeps the last report: so the counted time is judged against every report as the bus shows it (fg_judge).
+# `fgjudge <monitor.log> <instance> <end> <counted>` is for host fixtures. It takes about three minutes (real waits of 40 s
 # and 35 s: the service counts monotonic seconds, nothing to fake).
 set -u
 # The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
@@ -58,16 +60,70 @@ build_repo() {
     flatpak build-export "$work/repo" "$work/$sleeper" stable >/dev/null 2>&1 || return 1
 }
 
-# Says "the sleeper is in front and the person is there" every 5 s, as the shell does (20 s in the
-# real shell; the service accepts reports up to 75 s old).
+# Says "the sleeper is in front and the person is there" every second (the real shell every 20 s; the service accepts
+# reports up to 75 s old).
 present_loop() {
     while :; do
         as_shell busctl --system call "$svc" "$path" "$ifc" ReportPresence sss "$1" "$2" active >/dev/null 2>&1
-        sleep 5
+        sleep 1
     done
 }
 
+# fg_judge <monitor.log> <instance> <end> <counted>: PASS or FAIL: <why> for the session's foreground seconds. The log is
+# `busctl --json=short monitor` of Session1: every ReportPresence, the check's and the live shell's, and the Stop of the run.
+# The sleeper is in front from a report that says so until the next report that says anything else; what that adds up to
+# until the Stop is what the service was told. <counted> must be that, at most 3 s less (ticks of 1 s, rounding) and at
+# most 2 s more than it after the run went on to its <end> (the record's, seconds since 1970). Under 30 s told the run
+# proves nothing.
+fg_judge() {
+    python3 -I - "$@" <<'PY'
+import json, sys
+log, instance, end, counted = sys.argv[1:5]
+told = other = 0.0
+since = front = stop = None
+reports = foreign = 0
+for line in open(log, encoding="utf-8", errors="replace"):
+    try:
+        msg = json.loads(line)
+        member, data = msg.get("member"), msg["payload"]["data"]
+        at = int(msg["timestamp-realtime"]) / 1e6
+    except (ValueError, KeyError, TypeError):
+        continue
+    if msg.get("type") != "method_call" or member not in ("ReportPresence", "Stop"):
+        continue
+    if member == "Stop" and data[:1] != [instance]:
+        continue
+    if since is not None:
+        if front:
+            told += at - since
+        else:
+            other += at - since
+    if member == "Stop":
+        stop = at
+        break
+    reports += 1
+    front = data[1:] == [instance, "active"]
+    foreign += not front
+    if front or since is not None:
+        since = at
+if stop is None or not counted.isdigit() or not end.isdigit():
+    sys.exit(print("FAIL: counted '%s', end '%s', %d report(s), %s Stop on the bus" % (counted, end, reports, "no" if stop is None else "a")))
+n, tail = int(counted), max(0.0, int(end) + 1 - stop) if front else 0.0
+why = "%d s counted; the bus told %.0f s in front until the Stop, %.0f s something else (%d such report(s)), the run ended %.0f s later" % (
+    n, told, other, foreign, tail)
+if told < 30:
+    print("FAIL: this run proves nothing, under 30 s told: " + why)
+elif n < told - 3 or n > told + tail + 2:
+    print("FAIL: " + why)
+else:
+    print("PASS: " + why)
+PY
+}
+
 case "${1:-check}" in
+fgjudge)
+    fg_judge "${2:?monitor.log}" "${3:?instance}" "${4:?end}" "${5:-}"
+    exit 0 ;;
 security)
     echo "unit hardening: scripts/vm-security-check.sh (one place, with a baseline)"
     ;;
@@ -112,6 +168,8 @@ check)
     prof SwitchTo ss "$kid" "" >/dev/null
     inst="$(launch "$kid")"
     [ -n "$inst" ] && ok "Launch: $inst" || { bad "Launch failed"; exit 1; }
+    mkdir -p "$work"
+    busctl --system --json=short monitor "$svc" > "$work/presence.log" 2>/dev/null & mon=$!
     sleep 3
     present_loop "$kid" "$inst" & loop=$!
     sleep 36
@@ -124,11 +182,13 @@ check)
     sleep 6
     as_shell busctl --system call "$svc" "$path" "$ifc" Stop s "$inst" >/dev/null
     sleep 8
-    kill "$loop" 2>/dev/null
+    kill "$loop" "$mon" 2>/dev/null
     out="$(sess ListSessions sxu "$kid" 0 10)"; echo "$out" | cut -c1-400
     n="$(echo "$out" | fg_of | head -1)"
+    ended="$(echo "$out" | grep -o '"end":{"type":"x","data":[0-9]*' | head -1 | sed 's/.*://')"
     r="$(echo "$out" | reason_of | head -1)"
-    [ -n "$n" ] && [ "$n" -ge 36 ] && [ "$n" -le 52 ] && ok "foreground seconds $n (about 36-50 played with a report every 5 s)" || bad "foreground seconds: '$n'"
+    judged="$(fg_judge "$work/presence.log" "$inst" "$ended" "$n")"
+    case "$judged" in PASS:*) ok "foreground seconds: ${judged#PASS: }" ;; *) bad "foreground seconds: ${judged#FAIL: }" ;; esac
     [ "$r" = quit ] && ok "exit reason quit" || bad "exit reason: '$r'"
     echo "$out" | grep -q "\"app_id\":{\"type\":\"s\",\"data\":\"$sleeper\"" && ok "the session names the app" || bad "app id missing"
     [ -s "$store/$kid/ledger.tsv" ] && ok "the ledger file holds the session" || bad "no ledger.tsv"

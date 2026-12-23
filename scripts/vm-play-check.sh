@@ -101,7 +101,8 @@
 #          SetPlayWith: no Manage.AccessRequested for it on the bus (busctl monitor of Platform1), every RequestRomAccess
 #          of the launcher ended, five launch records with the ROM, and the port's log has the ROM's sha1 each time. An INFO
 #          line says how many starts asked before their launch record came (the race A24 closes; the others got the ROM
-#          from ListRoms("held")). Then one Session1.Launch, the port's own page, no ROM: the card comes within 3 s of the
+#          from ListRoms("held")): at least one must, so ruya-session, which sends that record, is stopped (SIGSTOP) from each
+#          start's answer until the launcher asked, at most 5 s. Then one Session1.Launch, the port's own page, no ROM: the card comes within 3 s of the
 #          launcher's request (the bus's own timestamps), so it did not wait for the 8 s deadline, and the shell answers it
 #          once. Then two copies (RUY-2110, ADR-048 A32): the package accepts a second dump too (the test ROM and one
 #          more zero byte), which becomes the second chip8 entry, and both are stored as Always (Manage.SetPermission
@@ -1617,10 +1618,30 @@ wait_signal() {
     return 1
 }
 
-# start_app <app id> <n> [<item>]: Session1.Launch as lprof (with <item>, e.g. rom:<id>: Session1.LaunchItem of it); linst is the instance once it answered ok and the
+# The RequestRomAccess calls on the monitor's log so far.
+requests_seen() { grep -c '"member":"RequestRomAccess"' "$work/signals.log" 2>/dev/null || true; }
+# hold_record <requests before the launch>: makes the race of ADR-048 A24 happen. The launch record of a start comes from
+# ruya-session once it saw the run's scope, and it has always been there before the launcher asked: so ruya-session stands
+# still (SIGSTOP) from the launch's answer until the launcher's request is on the bus, at most 5 s (the door waits 8 s for a
+# record), then goes on.
+rd_held=""
+hold_record() {
+    local n=0
+    rd_held=1
+    systemctl kill --kill-whom=main --signal=SIGSTOP ruya-session.service || { bad "cannot stop ruya-session for a moment"; return; }
+    until [ "$(requests_seen)" -gt "$1" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done   # vmt-wait: RUY-2050 a counted poll
+    release_record
+}
+release_record() {
+    [ -z "$rd_held" ] || systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service
+    rd_held=""
+}
+
+# start_app <app id> <n> [<item> [hold]]: Session1.Launch as lprof (with <item>, e.g. rom:<id>: Session1.LaunchItem of it); linst is the instance once it answered ok and the
 # n-th AppStarted of the app came.
 start_app() {
-    local out
+    local out asked=0
+    [ -z "${4:-}" ] || asked="$(requests_seen)"
     if [ -n "${3:-}" ]; then
         out="$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" LaunchItem ss "$3" "$lprof")"
     else
@@ -1628,6 +1649,7 @@ start_app() {
     fi
     linst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$linst" ] && ok "Session1.${3:+LaunchItem $3 / }Launch of $1 answered ok ($linst)" || { bad "Launch of ${3:-$1}: $out"; return 1; }
+    [ -z "${4:-}" ] || hold_record "$asked"
     wait_signal AppStarted "$1" "$2" 60 >/dev/null && ok "AppStarted arrived (launch $2)" || { bad "no AppStarted within 60 s (launch $2)"; return 1; }
 }
 
@@ -2151,6 +2173,8 @@ bundled_checks() {
 # The cleanup's part: stop what the modes started, give back the routes, remove the profile's data and
 # the profile the check made.
 launch_cleanup() {
+    # First: a check ended while ruya-session stands still (hold_record) lets it go on, the Stop below is asked of it.
+    [ -z "${rd_held:-}" ] || release_record
     [ -n "$lmon" ] && kill "$lmon" 2>/dev/null
     [ -n "$lwatch" ] && kill "$lwatch" 2>/dev/null
     [ -n "$lpad" ] && kill "$lpad" 2>/dev/null
@@ -2420,7 +2444,7 @@ rom_tile_starts() {
     t0="$(date +%s)"
     for n in 1 2 3 4 5; do
         rm -f "$log"
-        start_app "play.$appid" "$n" "rom:$id" || return 1
+        start_app "play.$appid" "$n" "rom:$id" hold || return 1
         rom_end "$n" "start $n of rom:$id ends by itself" || return 1
         out="$(rom_log_judge "$log" "$want")" && ok "start $n: the port read the ROM through its fd: sha1 $sha" || bad "start $n of rom:$id: $out"
     done
