@@ -3545,23 +3545,23 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+58"/>
+        <location filename="../qml/HomePane.qml" line="+60"/>
         <source>App row</source>
         <translation>App row</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>Move</source>
         <translation>Move</translation>
     </message>
     <message>
-        <location line="-55"/>
+        <location line="-56"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+119"/>
         <source>Hidden items</source>
         <translation>Hidden items</translation>
     </message>
@@ -3615,16 +3615,6 @@ This can&apos;t be undone.</translation>
         <source>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</source>
         <comment>%5: a row of Home, at place %1 of %2; %3 and %4: buttons</comment>
         <translation>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</translation>
-    </message>
-    <message>
-        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
-        <comment>%1: a game; %2 and %3: buttons</comment>
-        <translation type="vanished">%1, moving. Left and right to move, %2 to drop, %3 to cancel</translation>
-    </message>
-    <message>
-        <source>%1, moving. Up and down to move, %2 to drop, %3 to cancel</source>
-        <comment>%1: a row of Home; %2 and %3: buttons</comment>
-        <translation type="vanished">%1, moving. Up and down to move, %2 to drop, %3 to cancel</translation>
     </message>
 </context>
 <context>
@@ -4351,12 +4341,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+266"/>
+        <location filename="../qml/ManageConfirm.qml" line="+286"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-145"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
     </message>
@@ -4390,7 +4380,7 @@ This can&apos;t be undone.</translation>
         <translation>Delete this game?</translation>
     </message>
     <message numerus="yes">
-        <location line="+32"/>
+        <location line="+44"/>
         <source>%n of them have several discs. Every disc is deleted.</source>
         <translation>
             <numerusform>%n of them has several discs. Every disc is deleted.</numerusform>
@@ -4407,6 +4397,11 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
+        <source>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</source>
+        <translation>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</translation>
     </message>

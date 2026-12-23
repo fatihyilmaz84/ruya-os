@@ -119,6 +119,9 @@ RomDoorDialog {
     readonly property bool files: ordered.length > 0 && ordered.length === (asked.ids ?? []).length
                                   && ordered.every(e => (e.system ?? "") === "")
 
+    // One such entry of one member: the card's words are in the singular.
+    readonly property bool oneFile: files && !several && ordered[0].memberSha1s?.length === 1
+
     // Every file has a copy that stays in the library.
     property bool gameStays: false
     function allStay(games) {
@@ -239,7 +242,8 @@ RomDoorDialog {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
-        text: qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
+        text: card.oneFile ? qsTr("The file is removed from this console's ROM collection, for every profile. The drive it came from keeps its own copy. This can't be undone.")
+            : qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
         color: Theme.textDim
         font.pixelSize: Theme.typeBody * card.u
     }

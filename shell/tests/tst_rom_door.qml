@@ -624,6 +624,10 @@ Item {
             verify(!find("manageConfirmNames").visible)
             verify(find("manageConfirmSize").visible)
             compare(text("manageConfirmSize"), Storage.formatBytes(2048))
+            compare(text("manageConfirmLine"), "The file is removed from this console's ROM collection, for every profile. The drive it came from keeps its own copy. This can't be undone.")
+            DeviceSettings.language = "tr"
+            compare(text("manageConfirmLine"), "Dosya bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldiği sürücü kendi kopyasını korur. Bu geri alınamaz.")
+            DeviceSettings.language = "en"
             const name = "Ironbark Knights - The Long Winter of the Northern Marches Special Edition (Europe) (Rev 2).iso"
             card().entries = [{ id: pileIds(1)[0], system: "", title: "x", fileName: name, size: 5, discs: 1 }]
             verify(/^Delete “Iron.*….*Rev 2\).iso”\?$/.test(text("manageConfirmTitle")), text("manageConfirmTitle"))

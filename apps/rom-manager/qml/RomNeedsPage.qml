@@ -208,6 +208,8 @@ RomPage {
     // What the last answer said: { filed, failed, copies, name, refusal, deleted }; null when there is nothing to say.
     property var result: null
 
+    readonly property string oneStays: qsTr("It can't be moved back to this list.")
+
     function openPicker() {
         if (removal.open) {
             Sfx.error()
@@ -545,6 +547,8 @@ RomPage {
         title: qsTr("Which system is it?")
         file: page.picking.count === 1 ? page.picking.name : page.filesText(page.picking.count)
         sub: page.picking.count === 1 ? qsTr("This file has no system yet. Pick the one it belongs to.") : qsTr("Pick the one these files all belong to.")
+        // Two files or more are asked first, and the question says it.
+        warning: page.picking.count === 1 ? page.oneStays : ""
         working: page.working
         wanted: systems.wanted
         listHeight: systems.height
@@ -579,7 +583,7 @@ RomPage {
         z: 1
         scrimShown: false               // the sheet's own stays
         primary: true
-        detail: page.picking.count === 1 ? qsTr("It can't be moved back to this list.") : qsTr("They can't be moved back to this list.")
+        detail: page.picking.count === 1 ? page.oneStays : qsTr("They can't be moved back to this list.")
         title: qsTr("Add %Ln file(s) to %1?", "%1 is a system", page.picking.count).arg(page.target.name)
         safeText: qsTr("Cancel")
         backText: qsTr("Cancel")

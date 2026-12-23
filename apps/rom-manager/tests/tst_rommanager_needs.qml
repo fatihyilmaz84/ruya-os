@@ -241,6 +241,12 @@ Item {
             tryCompare(app.page.settings, "needsSystem", 7)
             wait(200)
             compare(locationsSpy.count, 3)
+            RomsManage.mockPut([{ id: idOf(8), system: "" }])
+            tryCompare(app.page.settings.settle, "running", true)
+            app.page.settings.readStorage()
+            tryCompare(app.page.settings, "needsSystem", 8)
+            wait(200)
+            compare(locationsSpy.count, 4, "a read made meanwhile covers the change")
         }
 
         // No game at all: the row stands over the first run's panel and has the focus.
@@ -461,6 +467,8 @@ Item {
             compare(child(sheet, "needsTitle").text, "Which system is it?")
             compare(child(sheet, "needsFile").text, "File 0001.bin")
             compare(child(sheet, "needsSub").text, "This file has no system yet. Pick the one it belongs to.")
+            verify(child(sheet, "needsWarning").visible)
+            compare(child(sheet, "needsWarning").text, "It can't be moved back to this list.", "no question says it")
             compare(hintTexts(app), "Select|Jump|Close")
             compare(focusedSystem(app), "Nintendo Entertainment System", "the first row")
             onSystem(app, "PlayStation")
@@ -491,6 +499,7 @@ Item {
             const sheet = child(app, "needsSheet"), question = child(app, "needsQuestion")
             compare(child(sheet, "needsFile").text, "3 files")
             compare(child(sheet, "needsSub").text, "Pick the one these files all belong to.")
+            verify(!child(sheet, "needsWarning").visible, "the question says it")
             onSystem(app, "Mega Drive")
             press(Qt.Key_Return)
             tryCompare(question, "shown", true)
@@ -516,7 +525,8 @@ Item {
             compare(focusedSystem(app), "Mega Drive", "the system last chosen")
             press(Qt.Key_Return)
             hooks.setLanguage("tr")
-            compare(question.titleItem.text, "Mega Drive: 3 dosya eklensin mi?")
+            compare(question.titleItem.text, "Mega Drive: 3 dosya eklensin\u00a0mi?")
+            compare(question.detailItem.text, "Dosyalar bu listeye geri taşınamaz.")
             hooks.setLanguage("en")
             press(Qt.Key_Right)
             verify(question.confirmButton.activeFocus)
@@ -1053,6 +1063,36 @@ Item {
             press(Qt.Key_Return)
             verify(child(sheet, "needsWorking").visible)
             compare(child(sheet, "needsFile").visible, data.scale === 1, "Working… takes the file's place in little room")
+        }
+
+        // One file: that it can't come back is said at every size, with a whole row of the list and its peek under it.
+        function test_one_file_is_warned_at_every_size_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080, scale: 1 }, { tag: "720p", w: 1280, h: 720, scale: 1 },
+                    { tag: "150 %", w: 1920, h: 1080, scale: 1.5 }, { tag: "200 %", w: 1920, h: 1080, scale: 2 },
+                    { tag: "720p 200 %", w: 1280, h: 720, scale: 2 }]
+        }
+        function test_one_file_is_warned_at_every_size(data) {
+            hooks.setUiScale(data.scale)
+            putFiles(1)
+            const app = openNeeds(data.w, data.h)
+            tryVerify(() => child(app.page, "needsList").activeFocus)
+            app.page.focusRow(1)
+            press(Qt.Key_Return)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            const sheet = child(app, "needsSheet"), panel = child(sheet, "needsSheetPanel"), systems = child(sheet, "needsSystems")
+            const warning = child(sheet, "needsWarning")
+            tryCompare(sheet, "opacity", 1)
+            compare(sheet.little, data.scale > 1)
+            for (const language of ["en", "tr"]) {
+                hooks.setLanguage(language)
+                verify(warning.visible && warning.lineCount === 1)
+                compare(child(sheet, "needsSub").visible, data.scale === 1)
+                verify(warning.mapToItem(app, 0, warning.height).y <= systems.mapToItem(app, 0, 0).y)
+                verify(systems.mapToItem(app, 0, systems.height).y <= panel.y + panel.height - sheet.pad + 0.5, "the list ends in the sheet")
+                verify(systems.height <= sheet.room + 0.5, "a whole row and its peek fit")
+                verify(panel.y + panel.height <= child(app, "hintBar").y, "the sheet ends over the hint bar")
+            }
         }
 
         // Without the room for the whole line, its last sentence stays whole.
