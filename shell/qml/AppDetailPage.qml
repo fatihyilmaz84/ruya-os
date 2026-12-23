@@ -245,11 +245,13 @@ Page {
         parent: page.ground
         anchors.fill: parent
         u: page.u
-        // This machine's picture has had its turn: it shows, or it cannot. Set once, as the page is one item's.
+        // This machine's picture has had its turn: it shows, or it cannot. Set once, as the page is one item's, and only by what
+        // loading answers: a change of `picture` itself must not set it, as `from` decides that.
         property bool hereDone: false
         onHasChanged: if (has) hereDone = true
-        onCoverTurnChanged: if (coverTurn) hereDone = true
-        readonly property var from: hereDone || game.behindHere.picture === "" ? game.behindBest : game.behindHere
+        onFailed: hereDone = true
+        readonly property bool hereLoads: game.behindHere.kind === "wide" || game.behindHere.kind === "pixel"
+        readonly property var from: hereLoads && !hereDone ? game.behindHere : game.behindBest
         picture: from.kind === "cover" ? "" : from.picture
         pixelArt: from.kind === "pixel"
         cover: game.isApp ? "" : (game.item.art?.cover ?? "")

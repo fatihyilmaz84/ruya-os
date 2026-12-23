@@ -418,6 +418,14 @@ Item {
             tryVerify(() => answeredSpy.count > 0, 2000)
             wait(200)
             compare(answeredSpy.signalArguments.filter(a => a[0] === "previous").length, 1)
+            // An app with an update: that it has one is known while the page is made, and is no second reason to ask.
+            Library.resetMockForTests("chess")
+            start()
+            loadedSpy.clear()
+            open({ id: "flatpak:org.example.Chess" })
+            verify(page().app.updateAvailable, "the update is what is tested")
+            wait(200)
+            compare(loadedSpy.count, 1)
         }
 
         // ---- the header's words ----
@@ -571,6 +579,33 @@ Item {
             open({ id: tc.puzzle })
             verify(!find("detailArtwork").has)
             compare(find("backdrop").shown, true)
+        }
+
+        // The item goes as its page opens, before its picture could load: the page takes the next choice, in one step
+        // (the runner fails on a binding loop).
+        function test_an_item_that_goes_before_its_picture_shows_leaves_no_artwork() {
+            Library.resetMockForTests("play")
+            start()
+            tc.shell.openPage("appDetail", { id: tc.hopper })
+            const art = find("detailArtwork")
+            verify(art.picture !== "" && !art.has, "still loading")
+            Library.mockRemoveItem(tc.hopper)
+            tryCompare(art, "picture", "")
+            tryVerify(() => slot().settled, 3000)
+            verify(!art.has)
+        }
+
+        // This machine's picture cannot be loaded: it had its turn, and the best one known is next.
+        function test_a_picture_that_fails_had_its_turn() {
+            ignoreWarning(/no-such-dir/)
+            ignoreWarning(/cannot load the artwork/)
+            Library.resetMockForTests("art:D:/no-such-dir")
+            start()
+            tc.shell.openPage("appDetail", { id: tc.puzzle })
+            const art = find("detailArtwork")
+            verify(art.picture !== "" && !art.hereDone)
+            tryCompare(art, "hereDone", true, 3000)
+            verify(!art.has)
         }
 
         // Glass over the sharp artwork is solid (04 §3.6): its tint alone does not carry text there. Over the soft one it blurs.

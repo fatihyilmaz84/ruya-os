@@ -3175,7 +3175,7 @@ Bu geri alınamaz.</translation>
         <location line="+16"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
     <message>
         <location line="+1"/>

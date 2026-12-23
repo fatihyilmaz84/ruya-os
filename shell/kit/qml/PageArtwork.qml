@@ -46,6 +46,8 @@ Item {
 
     // Artwork shows or fades in; false: the page has the console background.
     readonly property bool has: pictures.has || coverShown
+    // `picture` could not be loaded (never told while it is being set).
+    signal failed()
     // Nothing behind this item can be seen, so the owner need not draw it.
     readonly property bool covering: presence === 1 && (pictures.covering || copyOf !== "" || ground.visible
                                                         || (!blurs && depth === 1))    // the opaque veil
@@ -227,6 +229,7 @@ Item {
                 console.warn("ruyakit: cannot load the artwork", source)
                 if (!has)
                     artwork.coverTurn = true
+                artwork.failed()
             }
         }
     }
