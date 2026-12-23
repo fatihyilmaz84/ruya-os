@@ -296,6 +296,19 @@ Item {
             tryCompare(child(app, "hintShade"), "opacity", 1)
         }
 
+        // At 150 % the panel fits under the row without its glyph: no shade dims its last line.
+        function test_a_panel_that_fits_is_not_dimmed() {
+            hooks.setUiScale(1.5)
+            putFiles(3, true)
+            const app = makeApp()
+            tryVerify(() => child(app, "needsRow").activeFocus)
+            verify(!child(app.page, "stateIcon").visible)
+            compare(app.page.panelOver, 0)
+            const note = child(app.page, "stateNote")
+            verify(note.mapToItem(app, 0, note.height).y <= child(app, "hintBar").y)
+            tryCompare(child(app, "hintShade"), "opacity", 0)
+        }
+
         // ---- the list ----
 
         function test_the_list_names_every_file() {

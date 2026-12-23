@@ -68,9 +68,9 @@ FocusScope {
     // The same, of the page or of its state panel: what the frame gives the title.
     readonly property real headShown: ready ? headOpacity : Math.max(0, 1 - lift / (Theme.spaceL * u))
     // The page's content runs under the hint bar, so the frame's shade fades it. A page whose last line stands just over the bar
-    // says no, and so does a state panel scrolled to its end.
+    // says no, and so does a state panel that fits or is scrolled to its end.
     property bool hintShade: true
-    readonly property bool shadeShown: ready ? hintShade : panelOver === 0 || lift < panelOver
+    readonly property bool shadeShown: ready ? hintShade : lift < panelOver
 
     // The state panel is taller than its place (a large UI size), by `panelOver` px: it starts at the top, and scrolls up by
     // `lift` px while its button has the focus, the title giving way: to its end, but never further than its sentence's first
