@@ -3,9 +3,11 @@
 //! cue/bin set one item, the system's name from the same systems file, and the Library1 record
 //! of each with the ROM keys.
 
+use ruya_gamedata::art_folder::classify;
 use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::entry_record;
 use ruya_gamedata::index::{Filter, Index};
+use ruya_ids::ArtRole;
 use ruya_library::catalog::Source;
 use ruya_library::dbus::record;
 use ruya_library::games::{group, GameChoices};
@@ -19,6 +21,7 @@ const SET: &str = "0123456789abcdef0123456789abcdef";
 const SINGLE: &str = "fedcba9876543210fedcba9876543210";
 /// The art token GameData1 serves for the set (a stored cover's, RUY-1796).
 const ART: &str = "182e8d6ec395c799";
+const BEHIND: &str = "717e";
 
 fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
     let systems = Systems::parse(SYSTEMS).unwrap();
@@ -49,11 +52,12 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
             .iter()
             .map(|s| (s.id.as_str(), s.name.as_str())),
     );
-    // The set has box art (the token GameData1 serves as `art`), the single file has none.
+    // The set has box art and a title picture (GameData1's tokens), the single file has none.
+    let files = [(ArtRole::Cover, ART), (ArtRole::Title, BEHIND)];
+    let files = files.map(|(role, token)| ruya_ids::art_file_name(SET, role, token).unwrap());
+    let (art, _) = classify(files.map(|name| (name.into(), 1)), &|_| None);
     (
-        page.into_iter()
-            .map(|e| entry_record(e, if e.id == SET { ART } else { "" }))
-            .collect(),
+        page.into_iter().map(|e| entry_record(e, &art)).collect(),
         names,
     )
 }
@@ -114,7 +118,7 @@ fn gamedatas_records_are_one_item_per_entry() {
         !record(kart).contains_key("rom_region"),
         "no region: absent"
     );
-    // RUY-1799: the served `art` token is the item's cover, the file the art store named; the
+    // RUY-1799: the served tokens are the item's pictures, the files the art store named; the
     // entry without art lists none (the a{ss} is empty).
     let covers = |g: &ruya_library::games::Game| {
         std::collections::HashMap::<String, String>::try_from(record(g)["art"].try_clone().unwrap())
@@ -122,10 +126,16 @@ fn gamedatas_records_are_one_item_per_entry() {
     };
     assert_eq!(
         covers(game),
-        std::collections::HashMap::from([(
-            "cover".to_owned(),
-            format!("/var/lib/ruyaos/romart/{SET}-{ART}.webp")
-        )])
+        std::collections::HashMap::from([
+            (
+                "cover".to_owned(),
+                format!("/var/lib/ruyaos/romart/{SET}-cover-{ART}.webp")
+            ),
+            (
+                "title".to_owned(),
+                format!("/var/lib/ruyaos/romart/{SET}-title-{BEHIND}.webp")
+            ),
+        ])
     );
     assert!(covers(kart).is_empty());
     // RUY-1590: one file is one disc, the count GameData1 served.

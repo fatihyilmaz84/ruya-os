@@ -10,7 +10,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ruya_ids::ArtRole;
+
 use crate::art::ART_FILE_MODE;
+use crate::changes::ChangedIds;
 
 /// The open art folder: single names in it, no link followed.
 pub trait ArtFiles {
@@ -69,38 +72,69 @@ pub fn folder_at(folder: PathBuf) -> OpenFolder {
     })
 }
 
-/// Each entry's art token, as the records serve it.
+/// Each entry's art tokens by role, as the records serve them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Tokens(BTreeMap<String, String>);
+pub struct Tokens(BTreeMap<String, BTreeMap<ArtRole, String>>);
 
 impl Tokens {
-    /// The token of `entry`'s art; "" when it has none.
-    pub fn of(&self, entry: &str) -> &str {
-        self.0.get(entry).map_or("", String::as_str)
+    /// The token of `entry`'s `role` picture; "" when it has none.
+    pub fn of(&self, entry: &str, role: ArtRole) -> &str {
+        let token = self.0.get(entry).and_then(|roles| roles.get(&role));
+        token.map_or("", String::as_str)
     }
 
-    /// The entries that have art, in id order.
+    /// The entries that have a picture, in id order.
     pub fn entries(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
 
-    /// `entry`'s art is the file of `token` now.
-    pub(crate) fn set(&mut self, entry: &str, token: &str) {
-        self.0.insert(entry.to_owned(), token.to_owned());
+    /// The names of `entry`'s pictures.
+    pub fn names_of(&self, entry: &str) -> Vec<String> {
+        let roles = self.0.get(entry).into_iter().flatten();
+        roles
+            .filter_map(|(role, token)| ruya_ids::art_file_name(entry, *role, token))
+            .collect()
     }
 
-    /// The file `name` is gone: when it was its entry's art, the entry has none.
+    /// The entries whose pictures are not the same in `now`: `changed` when the cover is not, else
+    /// `behind`.
+    pub fn changed(&self, now: &Tokens) -> ChangedIds {
+        let mut ids = ChangedIds::default();
+        for (entry, roles) in &self.0 {
+            if self.of(entry, ArtRole::Cover) != now.of(entry, ArtRole::Cover) {
+                ids.changed.push(entry.clone());
+            } else if now.0.get(entry) != Some(roles) {
+                ids.behind.push(entry.clone());
+            }
+        }
+        ids
+    }
+
+    /// `entry`'s `role` picture is the file of `token` now.
+    pub(crate) fn set(&mut self, entry: &str, role: ArtRole, token: &str) {
+        let roles = self.0.entry(entry.to_owned()).or_default();
+        roles.insert(role, token.to_owned());
+    }
+
+    /// The file `name` is gone: when it was its entry's picture of its role, the entry has none.
     pub(crate) fn removed(&mut self, name: &str) {
-        if self.is_art(name) {
-            if let Some((entry, _)) = ruya_ids::parse_art_file_name(name) {
-                self.0.remove(entry);
+        if !self.is_art(name) {
+            return;
+        }
+        if let Some((entry, role, _)) = ruya_ids::parse_art_file_name(name) {
+            if let Some(roles) = self.0.get_mut(entry) {
+                roles.remove(&role);
+                if roles.is_empty() {
+                    self.0.remove(entry);
+                }
             }
         }
     }
 
-    /// Whether `name` is the file served as its entry's art.
+    /// Whether `name` is the file served as its entry's picture of its role.
     fn is_art(&self, name: &str) -> bool {
-        ruya_ids::parse_art_file_name(name).is_some_and(|(entry, token)| self.of(entry) == token)
+        ruya_ids::parse_art_file_name(name)
+            .is_some_and(|(entry, role, token)| self.of(entry, role) == token)
     }
 }
 
@@ -130,10 +164,19 @@ impl Holding {
         self.files.keys().cloned().collect()
     }
 
-    /// The files of `entry`: its art, older and temporary ones.
+    /// The files of `entry`: its pictures, older and temporary ones.
     pub fn of_entry(&self, entry: &str) -> Vec<String> {
-        // Both name forms begin with the entry id and a dash (`ruya_ids::art_file_name`).
-        let prefix = format!("{entry}-");
+        // Both name forms begin with the entry id, a dash, the role and a dash
+        // (`ruya_ids::art_file_name`).
+        self.beginning(format!("{entry}-"))
+    }
+
+    /// Those of its `role`.
+    pub fn of_role(&self, entry: &str, role: ArtRole) -> Vec<String> {
+        self.beginning(format!("{entry}-{role}-"))
+    }
+
+    fn beginning(&self, prefix: String) -> Vec<String> {
         self.files
             .range(prefix.clone()..)
             .map(|(name, _)| name)
@@ -187,8 +230,8 @@ fn is_ours(name: &str) -> bool {
 }
 
 /// What a folder of `names` (with their bytes) holds. `modified` (the mtime of a name, `None` when
-/// it cannot be read) is asked only about the files of an entry that has several: the newest is its
-/// art (no mtime is the oldest; the same mtime, the greater token).
+/// it cannot be read) is asked only about the files of an entry that has several of one role: the
+/// newest is its art (no mtime is the oldest; the same mtime, the greater token).
 pub fn classify(
     names: impl IntoIterator<Item = (OsString, u64)>,
     modified: &dyn Fn(&str) -> Option<SystemTime>,
@@ -197,21 +240,22 @@ pub fn classify(
     for (name, size) in names {
         held.add(name, size);
     }
-    let mut by_entry: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    let mut pictures: BTreeMap<(&str, ArtRole), Vec<(&str, &str)>> = BTreeMap::new();
     for name in held.files.keys() {
-        if let Some((entry, token)) = ruya_ids::parse_art_file_name(name) {
-            by_entry.entry(entry).or_default().push((token, name));
+        if let Some((entry, role, token)) = ruya_ids::parse_art_file_name(name) {
+            let files = pictures.entry((entry, role)).or_default();
+            files.push((token, name));
         }
     }
     let mut tokens = Tokens::default();
-    for (entry, files) in by_entry {
+    for ((entry, role), files) in pictures {
         let several = files.len() > 1;
         let newest = files
             .into_iter()
             .map(|(token, name)| (several.then(|| modified(name)).flatten(), token))
             .max();
         if let Some((_, token)) = newest {
-            tokens.set(entry, token);
+            tokens.set(entry, role, token);
         }
     }
     (tokens, held)
@@ -233,7 +277,7 @@ pub fn read(folder: &dyn ArtFiles) -> io::Result<(Tokens, Holding)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::art::tests::{art, A, B};
+    use crate::art::tests::{art, cover, snap, A, B};
     use std::time::Duration;
 
     /// The newest file of an entry is its art, by mtime (the same mtime: the greater token; none:
@@ -249,7 +293,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let temp = ruya_ids::art_temp_name(A, "next").unwrap();
+        let temp = ruya_ids::art_temp_name(A, ArtRole::Cover, "next").unwrap();
         let asked = std::cell::RefCell::new(Vec::new());
         let names = [
             art(A, "old"),
@@ -257,9 +301,10 @@ mod tests {
             art(A, "gone"),
             art(B, "x"),
             art(B, "y"),
+            snap(A, "behind"),
             temp.clone(),
             "readme.txt".to_owned(),
-            format!("{A}-UP.webp"),
+            format!("{A}-old.webp"),
         ];
         let (tokens, held) = classify(names.iter().map(|n| (OsString::from(n), 3)), &|n| {
             asked.borrow_mut().push(n.to_owned());
@@ -267,19 +312,23 @@ mod tests {
                 .get(n)
                 .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(*s))
         });
-        assert_eq!(tokens.of(A), "new");
-        assert_eq!(tokens.of(B), "y", "the same mtime: the greater token");
-        assert_eq!(tokens.of("0".repeat(32).as_str()), "");
+        assert_eq!(cover(&tokens, A), "new");
+        assert_eq!(cover(&tokens, B), "y", "the same mtime: the greater token");
+        assert_eq!(cover(&tokens, &"0".repeat(32)), "");
+        assert_eq!(tokens.of(A, ArtRole::Snap), "behind", "each role apart");
+        assert_eq!(tokens.names_of(A), [art(A, "new"), snap(A, "behind")]);
         let mut stale = vec![art(A, "gone"), art(A, "old"), art(B, "x"), temp.clone()];
         stale.sort();
         assert_eq!(held.stale(&tokens), stale);
         assert_eq!(
             held.odd(),
-            [OsString::from(format!("{A}-UP.webp")), "readme.txt".into()]
+            [OsString::from(format!("{A}-old.webp")), "readme.txt".into()]
         );
-        assert_eq!(held.bytes(), 24, "odd and temporary files weigh too");
+        assert_eq!(held.bytes(), 27, "odd and temporary files weigh too");
         let mut of_a = vec![art(A, "gone"), art(A, "new"), temp, art(A, "old")];
         of_a.sort();
+        assert_eq!(held.of_role(A, ArtRole::Cover), of_a, "no other role");
+        of_a.push(snap(A, "behind"));
         assert_eq!(held.of_entry(A), of_a, "nothing of another entry");
         assert!(asked
             .borrow()
@@ -289,6 +338,6 @@ mod tests {
         let (one, _) = classify([(OsString::from(art(B, "z")), 1)], &|_| {
             panic!("no mtime is read for one file")
         });
-        assert_eq!(one.of(B), "z");
+        assert_eq!(cover(&one, B), "z");
     }
 }
