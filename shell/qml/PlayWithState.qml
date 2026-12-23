@@ -53,8 +53,9 @@ PlayWithSource {
         return status === "unavailable" ? InstallationText.romPlayReason(item)
             : status === "no-app" ? statusLine : ""
     }
-    // The same rule as a code, never the translated words (ADR-048 A22; a manager app's Play is answered
-    // with it, in Platform1's words): "unavailable" (its drive is absent), "no-app" (no app plays its system) or "" (it can start).
+    // The same rule as a code, never the translated words (ADR-048 A22, A31; a manager app's Play is answered
+    // with it, in Platform1's words): "unavailable" (its drive is absent), "no-app" (no app plays the game: none of its
+    // system and no port of it) or "" (it can start).
     function blockedStatus(item) {
         return InstallationText.unavailable(item) ? "unavailable"
             : state === "none" ? "no-app" : ""

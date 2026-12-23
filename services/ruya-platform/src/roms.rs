@@ -130,12 +130,19 @@ pub enum Scope {
 /// A system id of the systems file: `invalid-argument` for another, `failed` when the file was
 /// not read (`capabilities::known_system`, the one place the systems decide).
 pub(crate) fn system_id(s: &str, systems: Option<&Systems>) -> Result<String, Status> {
+    let s = system_form(s)?;
+    known_system(&system_key(&s), systems)?;
+    Ok(s)
+}
+
+/// A system id by its form alone: whether the console knows it is for the service it is asked of.
+pub(crate) fn system_form(s: &str) -> Result<String, Status> {
     let s = arg(s, MAX_SYSTEM_ID)?;
-    if !valid_system_id(s) {
-        return Err(Status::InvalidArgument);
+    if valid_system_id(s) {
+        Ok(s.to_owned())
+    } else {
+        Err(Status::InvalidArgument)
     }
-    known_system(&system_key(s), systems)?;
-    Ok(s.to_owned())
 }
 
 fn system_key(system: &str) -> String {

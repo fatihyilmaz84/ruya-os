@@ -15,10 +15,11 @@
 //!   profile), then the role ([`Op::admin_only`]), and only then the arguments: an app that is not
 //!   admitted learns nothing of what it sent. Every refusal is `not-allowed`. The same gate, its
 //!   rate aside, runs again for every signal at send time ([`recipients`]).
-//! - **Requests** ([`request`]): `start-import`, `delete` and `play` return `(status, request)` at
-//!   once; the shell shows its card over the frozen app (none for `play`: it starts the Library
-//!   item `rom:<id>` through its own launch path), executes the action itself and answers
-//!   ([`answer`]); the door never launches anything; the app hears
+//! - **Requests** ([`request`], [`request_default_app`]): `start-import`, `delete`, `play` and
+//!   `choose-default-app` return `(status, request)` at once; the shell shows its card over the app
+//!   (none for `play`: it starts the Library item `rom:<id>` through its own launch path; its
+//!   Play-with picker for `choose-default-app`), executes the action itself and answers
+//!   ([`answer`]); the door never launches or stores anything; the app hears
 //!   `ManageResponse(request, status, job)`, never before its call replied ([`replied`]). One
 //!   request per instance across both ROM doors (`busy`, `roms::instance_busy`). A request ends
 //!   with an answer (the shell's or root's), its instance, its profile leaving the active seat (a
@@ -31,6 +32,10 @@
 //!   the door passes (the caller's profile and whether it is an admin, A12.2 point 1); the door
 //!   keeps no job map. Sets are one entry: the door checks the entry ids' form, that they are
 //!   distinct and at most [`MAX_PAGE`]; all or nothing is the executor's (GameData1).
+//! - **Which apps play** a game ([`has_app`]) or a system ([`default_app`]) is Library1's answer to
+//!   one PlayWithCandidates ([`PlayWith`]), asked with the profile the door identified the caller as:
+//!   for that very game, never for its system (ADR-048 A17.3, A31). A read that fails, or takes
+//!   longer than `builds::READ_LIMIT`, is `failed`, never "no app".
 //! - **No path, no volume**: every record and id is opaque (A12 point 2). Every record the door
 //!   serves is rebuilt from its table ([`served_record`] over the (key, signature) constants
 //!   below, A12.2 point 2): another key, or a key of another signature, is dropped. A job's `mine`
@@ -40,7 +45,8 @@
 //!   two a second per job with its final state always sent ([`JobPacer`]), each only to
 //!   [`recipients`]; a new owner of GameData1's name makes it re-read.
 //!
-//! The forwarded flows take the core's lock only between the GameData1 calls, never across one.
+//! The forwarded flows take the core's lock only between the calls of GameData1 and Library1, never
+//! across one.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,6 +59,7 @@ use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CON
 use ruya_ids::{art_ids, valid_entry_id};
 use ruya_systems::Systems;
 
+use crate::builds::within_limit;
 use crate::capabilities::{State, ROMS_MANAGE};
 use crate::door::{arg, with, Gate, Manager, Platform};
 use crate::gamedata::{
@@ -60,14 +67,15 @@ use crate::gamedata::{
     Setting, SystemCount,
 };
 use crate::identity::{parse_flatpak_info, Caller, Identity, InstanceKeys};
+use crate::library1::{LibraryRefusal, PlayApps, PlayWith};
 use crate::limits::{
     MAX_CANDIDATES, MAX_JOB_ID, MAX_MATCH, MAX_PAGE, MAX_QUERY, MAX_REQUEST, MAX_ROM_ID,
     MAX_SETTING, REQUEST_FOR,
 };
 use crate::registry::Handler;
 use crate::roms::{
-    self, instance, system_id, ArgValue, Args, EndedBy, Instance, OpenedArt, Outbox, Outgoing,
-    RequestIds,
+    self, instance, system_form, system_id, ArgValue, Args, EndedBy, Instance, OpenedArt, Outbox,
+    Outgoing, RequestIds,
 };
 use crate::Status;
 
@@ -240,6 +248,8 @@ pub enum Op {
     Delete,
     /// A request with no card: the shell starts `rom:<id>` (A12.1 point 2, RUY-1416).
     Play,
+    /// A request the shell answers with its Play-with picker for a system (A17.5, RUY-1817).
+    ChooseDefaultApp,
     /// Reserved until in-place locations exist (RUY-1155).
     Move,
     RemoveLocation,
@@ -251,10 +261,11 @@ pub enum Op {
 }
 
 impl Op {
-    pub const ALL: [Op; 9] = [
+    pub const ALL: [Op; 10] = [
         Op::StartImport,
         Op::Delete,
         Op::Play,
+        Op::ChooseDefaultApp,
         Op::Move,
         Op::RemoveLocation,
         Op::AddLocation,
@@ -263,9 +274,11 @@ impl Op {
         Op::DeleteArtwork,
     ];
 
-    /// Only an admin may: every console-wide change but an import and a launch.
+    /// Only an admin may: every console-wide change but an import. A launch is no change, and
+    /// which app plays a system is the player's own choice (who may make it for all profiles is
+    /// Library1's rule, applied to what the shell stores).
     pub fn admin_only(self) -> bool {
-        !matches!(self, Op::StartImport | Op::Play)
+        !matches!(self, Op::StartImport | Op::Play | Op::ChooseDefaultApp)
     }
 
     /// The request's `action`; `None` for a direct call.
@@ -274,6 +287,7 @@ impl Op {
             Op::StartImport => "start-import",
             Op::Delete => "delete",
             Op::Play => "play",
+            Op::ChooseDefaultApp => "choose-default-app",
             Op::Move => "move",
             Op::RemoveLocation => "remove-location",
             Op::AddLocation => "add-location",
@@ -349,6 +363,7 @@ pub enum Action {
     StartImport { location: String },
     Delete { ids: Vec<String> },
     Play { id: String },
+    ChooseDefaultApp { system: String },
 }
 
 impl Action {
@@ -357,6 +372,7 @@ impl Action {
             Action::StartImport { .. } => Op::StartImport,
             Action::Delete { .. } => Op::Delete,
             Action::Play { .. } => Op::Play,
+            Action::ChooseDefaultApp { .. } => Op::ChooseDefaultApp,
         }
     }
 
@@ -377,6 +393,9 @@ impl Action {
             }
             Action::Play { id } => {
                 args.insert("id".into(), s(id));
+            }
+            Action::ChooseDefaultApp { system } => {
+                args.insert("system".into(), s(system));
             }
         }
         args
@@ -868,7 +887,7 @@ pub(crate) fn has_open(door: &mut Platform, inst: &Instance) -> bool {
 }
 
 /// A request from `caller` (`StartImport`, `Delete`, `Play`): its id, or the status it is refused
-/// with. No GameData1 call; the shell is told at the next [`drain`].
+/// with. No call of another service; the shell is told at the next [`drain`].
 pub fn request(
     door: &mut Platform,
     caller: &Caller<'_>,
@@ -877,11 +896,54 @@ pub fn request(
 ) -> Result<String, Status> {
     let who = admit(door, caller, Some(asked.op()), now)?;
     let action = asked.parse()?;
-    if roms::instance_busy(door, &instance(&who)) {
-        return Err(Status::Busy);
-    }
+    open(door, &who, action, now)
+}
+
+/// Opens a request of the admitted caller `who`: its id, or `busy`.
+fn open(
+    door: &mut Platform,
+    who: &Identity,
+    action: Action,
+    now: Instant,
+) -> Result<String, Status> {
+    idle(door, who)?;
     let seq = door.next_sequence();
-    Ok(handler(door)?.open(&who, action, seq, now))
+    Ok(handler(door)?.open(who, action, seq, now))
+}
+
+/// `busy` while the instance of `who` has a request open on either ROM door.
+fn idle(door: &mut Platform, who: &Identity) -> Result<(), Status> {
+    if roms::instance_busy(door, &instance(who)) {
+        Err(Status::Busy)
+    } else {
+        Ok(())
+    }
+}
+
+/// `ChooseDefaultApp(system)` from `caller` (ADR-048 A17.5): the request's id, as [`request`]. That
+/// the console knows the system is Library1's to say, so one PlayWithCandidates comes first (a
+/// system without an app is fine: the shell's picker says so); the caller may have left or lost its
+/// admission meanwhile, or opened another request, so the gate is passed again before this one opens.
+pub async fn request_default_app<L: PlayWith>(
+    core: &Mutex<Platform>,
+    library: &L,
+    caller: &Caller<'_>,
+    system: &str,
+    now: Instant,
+) -> Result<String, Status> {
+    const OP: Option<Op> = Some(Op::ChooseDefaultApp);
+    let (who, system) = begin(core, caller, OP, now, |door, who| {
+        let system = system_form(system)?;
+        idle(door, who)?;
+        Ok((who.clone(), system))
+    })?;
+    system_apps(library, &who, &system).await?;
+    with(core, |door| {
+        door.still_admits(&who, caller.name, Gate::ActiveProfile)?;
+        admits(door, &who, OP)?;
+        open(door, &who, Action::ChooseDefaultApp { system }, now)
+    })
+    .ok_or(Status::Failed)?
 }
 
 /// The request's call sent its reply with `request`'s id: its response may go out with the next
@@ -1020,6 +1082,65 @@ fn served_all<V: RecordValue>(table: Table, records: Vec<Record<V>>) -> Vec<Reco
         .into_iter()
         .map(|record| served_record(table, record))
         .collect()
+}
+
+// ---- which apps play (Library1, ADR-048 A17 and A31) ----
+
+/// Library1's one answer for `item`, asked for the profile of `who`.
+async fn play_apps<L: PlayWith>(
+    library: &L,
+    who: &Identity,
+    item: &str,
+) -> Result<PlayApps, LibraryRefusal> {
+    within_limit(library.play_apps(&who.profile, item))
+        .await
+        .unwrap_or(Err(LibraryRefusal::Failed))
+}
+
+/// The apps of the system `system`; one Library1 does not know is `invalid-argument`.
+async fn system_apps<L: PlayWith>(
+    library: &L,
+    who: &Identity,
+    system: &str,
+) -> Result<PlayApps, Status> {
+    play_apps(library, who, &format!("system:{system}"))
+        .await
+        .map_err(|refusal| match refusal {
+            LibraryRefusal::Invalid => Status::InvalidArgument,
+            LibraryRefusal::Unknown | LibraryRefusal::Failed => Status::Failed,
+        })
+}
+
+/// `HasApp(id)`: whether an installed app plays the entry `id`.
+pub async fn has_app<L: PlayWith>(
+    core: &Mutex<Platform>,
+    library: &L,
+    caller: &Caller<'_>,
+    id: &str,
+    now: Instant,
+) -> Result<bool, Status> {
+    let (who, id) = begin(core, caller, None, now, |_, who| {
+        Ok((who.clone(), entry_id(id)?))
+    })?;
+    match play_apps(library, &who, &format!("rom:{id}")).await {
+        Ok(apps) => Ok(apps.installed),
+        Err(LibraryRefusal::Unknown) => Err(Status::NotFound),
+        Err(LibraryRefusal::Invalid | LibraryRefusal::Failed) => Err(Status::Failed),
+    }
+}
+
+/// `DefaultApp(system)`: Library1's answer for the system itself.
+pub async fn default_app<L: PlayWith>(
+    core: &Mutex<Platform>,
+    library: &L,
+    caller: &Caller<'_>,
+    system: &str,
+    now: Instant,
+) -> Result<PlayApps, Status> {
+    let (who, system) = begin(core, caller, None, now, |_, who| {
+        Ok((who.clone(), system_form(system)?))
+    })?;
+    system_apps(library, &who, &system).await
 }
 
 fn status_of(answer: Result<(), Status>) -> Status {
@@ -1526,6 +1647,8 @@ mod tests {
     use crate::door::tests::{App, World, APP};
     use crate::door::{Directory, Manager};
     use crate::gamedata::fake::{entry, FakeGameData, FakeManage, FakeValue};
+    use crate::library1::fake::{candidate, Library};
+    use crate::library1::DefaultApp;
     use crate::limits::MAX_ART_FDS;
     use crate::roms::{closed, ClosedNotice, Roms, INTERFACE as ROMS};
     use futures_lite::future::block_on;
@@ -1539,6 +1662,7 @@ mod tests {
     struct T {
         core: Arc<Mutex<Platform>>,
         gd: FakeManage,
+        library: Library,
         now: Instant,
         _dir: tempfile::TempDir,
     }
@@ -1614,6 +1738,7 @@ mod tests {
         let t = T {
             core: Arc::new(Mutex::new(door)),
             gd: FakeManage::default(),
+            library: Library::default(),
             now: f.now,
             _dir: f.dir,
         };
@@ -1671,6 +1796,26 @@ mod tests {
                     .set_permission(profile, app, ROMS_MANAGE, false, Manager::Root),
                 Status::Ok
             );
+        }
+
+        /// HasApp and DefaultApp, each `after` its caller's last call (the rate).
+        fn has_app(&self, a: &App, id: &str, now: Instant) -> Result<bool, Status> {
+            block_on(has_app(&self.core, &self.library, &a.caller(), id, now))
+        }
+        fn default_app(&self, a: &App, system: &str, now: Instant) -> Result<PlayApps, Status> {
+            let caller = a.caller();
+            block_on(default_app(&self.core, &self.library, &caller, system, now))
+        }
+
+        /// ChooseDefaultApp as the adapter runs it: the call, then its reply sent.
+        fn choose(&self, a: &App, system: &str, now: Instant) -> Result<String, Status> {
+            let caller = a.caller();
+            let asked = request_default_app(&self.core, &self.library, &caller, system, now);
+            let opened = block_on(asked);
+            if let Ok(id) = &opened {
+                replied(&mut self.door(), id);
+            }
+            opened
         }
 
         fn jobs(&self, a: &App) -> Result<Vec<Record<FakeValue>>, Status> {
@@ -2332,8 +2477,13 @@ mod tests {
                 Some(Status::NotAllowed)
             );
             assert_eq!(t.jobs(a).err(), Some(Status::NotAllowed));
+            let now = t.now + Duration::from_secs(5);
+            assert_eq!(t.has_app(a, "x", now), Err(Status::NotAllowed));
+            assert_eq!(t.default_app(a, "", now), Err(Status::NotAllowed));
+            assert_eq!(t.choose(a, "", now), Err(Status::NotAllowed));
         }
         assert!(t.gd.calls().is_empty(), "{:?}", t.gd.calls());
+        assert!(t.library.calls().is_empty());
         assert!(t.notices().is_empty());
         assert_eq!(
             t.ask(&apps[0], Asked::Delete(&bad)),
@@ -2622,7 +2772,7 @@ mod tests {
     #[test]
     fn the_role_table() {
         let anyone: Vec<Op> = Op::ALL.into_iter().filter(|op| !op.admin_only()).collect();
-        assert_eq!(anyone, [Op::StartImport, Op::Play]);
+        assert_eq!(anyone, [Op::StartImport, Op::Play, Op::ChooseDefaultApp]);
         let names: Vec<Option<&str>> = Op::ALL.into_iter().map(Op::action).collect();
         assert_eq!(
             names,
@@ -2630,6 +2780,7 @@ mod tests {
                 Some("start-import"),
                 Some("delete"),
                 Some("play"),
+                Some("choose-default-app"),
                 Some("move"),
                 Some("remove-location"),
                 Some("add-location"),
@@ -2822,6 +2973,212 @@ mod tests {
             (Status::NotFound, String::new(), vec![apps[0].name.clone()])
         );
         assert!(t.gd.calls().is_empty(), "no GameData1 call");
+    }
+
+    // ---- which apps play (RUY-1817, ADR-048 A17, A22 and A31) ----
+
+    const EMU: &str = "org.example.Emu";
+    const PORT: &str = "play.com.example.port";
+
+    fn emulator(origin: Option<&str>) -> Vec<crate::library1::Candidate> {
+        vec![candidate(EMU, "Example Emulator", "emulator", origin)]
+    }
+
+    fn port() -> Vec<crate::library1::Candidate> {
+        vec![candidate(PORT, "Example Port", "port", None)]
+    }
+
+    /// HasApp asks Library1 one thing, `rom:<id>`, for the profile the door identified: its set is
+    /// true with an emulator, a port or both, and false with none, whatever the system has.
+    #[test]
+    fn has_app_asks_the_game_itself_for_the_callers_profile() {
+        let (t, apps) = setup(&[(2, MANAGER, "1")]);
+        t.active("p2");
+        let both = [emulator(Some("only")), port()].concat();
+        for (n, (set, system, want)) in (1u8..).zip([
+            (port(), vec![], true),
+            (emulator(Some("only")), emulator(Some("only")), true),
+            (both, emulator(Some("only")), true),
+            (vec![], vec![], false),
+            // Never so on a console: it shows whose answer is given.
+            (vec![], emulator(Some("only")), false),
+        ]) {
+            let id = entry(n);
+            let item = format!("rom:{id}");
+            t.library.answers(&item, "ok", set);
+            t.library.answers("system:nes", "ok", system);
+            let now = t.now + Duration::from_secs(n.into());
+            assert_eq!(t.has_app(&apps[0], &id, now), Ok(want), "case {n}");
+            assert_eq!(t.library.calls(), [("p2".to_owned(), item)]);
+        }
+        assert!(t.gd.calls().is_empty(), "nothing is derived from the entry");
+    }
+
+    /// DefaultApp is the system's: a port never counts, a default nobody chose says so, and
+    /// neither the app ids nor a title that is no default get into the answer.
+    #[test]
+    fn default_app_tells_the_systems_default_and_nothing_else() {
+        let (t, apps) = setup(&[(2, MANAGER, "1")]);
+        t.active("p2");
+        let app = |name: &str, chosen| {
+            let name = name.to_owned();
+            Some(DefaultApp { name, chosen })
+        };
+        let second = candidate("org.example.Two", "Second Emulator", "emulator", None);
+        let two = |origin| [emulator(origin), vec![second.clone()]].concat();
+        // The system of an entry that only a port plays.
+        t.library
+            .answers(&format!("rom:{}", entry(1)), "ok", port());
+        assert_eq!(t.has_app(&apps[0], &entry(1), t.now), Ok(true));
+        t.library.calls();
+        for (n, (set, installed, default)) in (1u64..).zip([
+            (vec![], false, None),
+            (emulator(Some("only")), true, app("Example Emulator", false)),
+            (two(None), true, None),
+            (two(Some("system")), true, app("Example Emulator", true)),
+            (two(Some("system_all")), true, app("Example Emulator", true)),
+        ]) {
+            t.library.answers("system:nes", "ok", set);
+            let now = t.now + Duration::from_secs(n);
+            let got = t.default_app(&apps[0], "nes", now).expect("answered");
+            let told = format!("{got:?}");
+            assert_eq!(got, PlayApps { installed, default }, "case {n}");
+            for never in [EMU, PORT, "Example Port", "org.example.Two", "Second"] {
+                assert!(!told.contains(never), "{told}");
+            }
+            let asked = ("p2".to_owned(), "system:nes".to_owned());
+            assert_eq!(t.library.calls(), [asked]);
+        }
+    }
+
+    /// What is no answer is never "no app": each word of Library1 has its status, a malformed
+    /// argument is refused without a call, and a Library1 that says nothing is `failed`.
+    #[test]
+    fn a_library_that_does_not_answer_is_failed_never_no_app() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let a = &apps[0];
+        let id = entry(1);
+        let mut now = t.now;
+        let mut later = || {
+            now += Duration::from_secs(2);
+            now
+        };
+        for bad in ["", "x", "rom:1", &format!("rom:{id}"), &"A".repeat(32)] {
+            let got = t.has_app(a, bad, later());
+            assert_eq!(got, Err(Status::InvalidArgument), "{bad:?}");
+        }
+        for bad in ["", "N E S", "system:nes", &"n".repeat(300)] {
+            let refused = Status::InvalidArgument;
+            assert_eq!(t.default_app(a, bad, later()), Err(refused), "{bad:?}");
+            assert_eq!(t.choose(a, bad, later()), Err(refused), "{bad:?}");
+        }
+        assert!(t.library.calls().is_empty());
+        for (word, of_game, of_system) in [
+            ("unknown", Status::NotFound, Status::Failed),
+            ("invalid", Status::Failed, Status::InvalidArgument),
+            ("failed", Status::Failed, Status::Failed),
+            ("surprise", Status::Failed, Status::Failed),
+        ] {
+            t.library.answers(&format!("rom:{id}"), word, vec![]);
+            t.library.answers("system:nes", word, vec![]);
+            assert_eq!(t.has_app(a, &id, later()), Err(of_game), "{word}");
+            assert_eq!(t.default_app(a, "nes", later()), Err(of_system), "{word}");
+            assert_eq!(t.choose(a, "nes", later()), Err(of_system), "{word}");
+        }
+        t.library.hangs();
+        assert_eq!(t.has_app(a, &id, later()), Err(Status::Failed));
+        assert_eq!(t.default_app(a, "nes", later()), Err(Status::Failed));
+        assert_eq!(t.choose(a, "nes", later()), Err(Status::Failed));
+        assert!(t.notices().is_empty(), "no request was opened");
+    }
+
+    /// ChooseDefaultApp is a request of any admitted non-guest: Library1 is asked once whether it
+    /// knows the system, then the shell is shown it with the system, no app; its answer reaches the
+    /// app without a job.
+    #[test]
+    fn choosing_a_default_app_is_a_request_the_shell_answers() {
+        let (t, apps) = setup(&[(2, MANAGER, "1"), (3, MANAGER, "2"), (4, MANAGER, "3")]);
+        t.library.answers("system:nes", "ok", vec![]);
+        for (guest, a) in [("p3", &apps[1]), ("g1", &apps[2])] {
+            t.active(guest);
+            assert_eq!(t.choose(a, "nes", t.now), Err(Status::NotAllowed));
+        }
+        t.active("p2");
+        assert!(t.library.calls().is_empty(), "a guest costs no call");
+        let a = &apps[0];
+        let mut now = t.now;
+        for status in [Status::Ok, Status::Cancelled, Status::Failed] {
+            now += Duration::from_secs(1);
+            let request = t.choose(a, "nes", now).expect("no app is no refusal");
+            let asked = ("p2".to_owned(), "system:nes".to_owned());
+            assert_eq!(t.library.calls(), [asked]);
+            assert_eq!(t.choose(a, "nes", now), Err(Status::Busy));
+            assert!(t.library.calls().is_empty(), "busy costs no call");
+            let notices = t.notices();
+            let [Notice::Requested(p)] = &notices[..] else {
+                panic!("{notices:?}");
+            };
+            assert_eq!(
+                (p.request.as_str(), p.profile.as_str(), p.action.as_str()),
+                (request.as_str(), "p2", "choose-default-app")
+            );
+            let args: Args = [("system".to_owned(), ArgValue::Str("nes".into()))].into();
+            assert_eq!(p.args, args);
+            let answered = |job: &str| {
+                let status = status.as_str();
+                answer(&mut t.door(), &request, status, job, Manager::Shell)
+            };
+            assert_eq!(answered("job-1"), Status::InvalidArgument, "it has no job");
+            assert_eq!(answered(""), Status::Ok);
+            let heard = (status, String::new(), vec![a.name.clone()]);
+            assert_eq!(response(&t.notices()), heard);
+        }
+        assert!(t.gd.calls().is_empty(), "no GameData1 call");
+    }
+
+    /// While Library1 is asked the caller may leave, lose its launch or its profile's turn, or open
+    /// another request: nothing opens then.
+    #[test]
+    fn the_gate_is_passed_again_after_library1_answered() {
+        type Meanwhile = fn(&mut Platform, &str, Instant);
+        let cases: [(Meanwhile, Status); 4] = [
+            (
+                |door, name, now| door.name_gone(name, now),
+                Status::NotAnApp,
+            ),
+            (
+                |door, _, _| {
+                    let scope = ruya_flatpak::scope::instance_scope(MANAGER, "1").expect("valid");
+                    door.end_launch("p1", &scope).expect("ended");
+                },
+                Status::NotAllowed,
+            ),
+            (
+                |door, _, now| {
+                    door.follow_profiles(profiles(), "p2", now);
+                },
+                Status::NotAllowed,
+            ),
+            (
+                |door, name, now| {
+                    let who = door.identity_of(name).expect("known").clone();
+                    let action = Action::Play { id: entry(1) };
+                    open(door, &who, action, now).expect("opens");
+                },
+                Status::Busy,
+            ),
+        ];
+        for (n, (work, want)) in cases.into_iter().enumerate() {
+            let (t, apps) = setup(&[(1, MANAGER, "1")]);
+            t.library.answers("system:nes", "ok", vec![]);
+            let (core, name, now) = (t.core.clone(), apps[0].name.clone(), t.now);
+            t.library
+                .meanwhile(move || work(&mut core.lock().expect("core"), &name, now));
+            assert_eq!(t.choose(&apps[0], "nes", t.now), Err(want), "case {n}");
+            let shown = t.notices();
+            let chosen = |n: &Notice| matches!(n, Notice::Requested(p) if p.action != "play");
+            assert!(!shown.iter().any(chosen), "case {n}: {shown:?}");
+        }
     }
 
     // ---- arguments ----

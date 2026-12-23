@@ -25,7 +25,8 @@ class MockDoorConnection;
 //   EntriesChanged's `changed`;
 // - OpenArt gives 1 to 32 ids' covers, each id once, with the entry's token and a file, and leaves out those without;
 // - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
-// - requests (StartImport, Delete, Play) answer (status, request) at once, one open per instance ("busy");
+// - HasApp asks the game (its system's apps and its own ports), DefaultApp the system alone (setApps());
+// - requests (StartImport, Delete, Play, ChooseDefaultApp) answer (status, request) at once, one open per instance ("busy");
 //   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call
 //   replied its id;
 // - the signals reach only a connection that called Lifecycle.Register (MockDoorConnection) and still
@@ -59,16 +60,19 @@ public:
     void setHeld(const QString &member, bool held);
     // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
     // "ok" carries it out (Delete removes the entries; StartImport starts an import job; a Play changes nothing
-    // here: the shell starts the game). False when no
-    // request is open or the status is no answer.
+    // here: the shell starts the game; ChooseDefaultApp chooses the system's first app that is not the chosen one).
+    // False when no request is open or the status is no answer.
     bool answer(const QString &status);
     QString openRequest() const { return m_open.id; }
-    // The open request's action and entry ids ({action, ids}), {} when none is open.
+    // The open request's action and entry ids ({action, ids}, a ChooseDefaultApp's `system` too), {} when none is open.
     QVariantMap openAction() const
     {
         if (m_open.id.isEmpty())
             return {};
-        return {{QStringLiteral("action"), m_open.action}, {QStringLiteral("ids"), m_open.ids}};
+        QVariantMap shown{{QStringLiteral("action"), m_open.action}, {QStringLiteral("ids"), m_open.ids}};
+        if (!m_open.system.isEmpty())
+            shown.insert(QStringLiteral("system"), m_open.system);
+        return shown;
     }
     void reset();
     // Empties the collection (a first run's library): no entry, the systems stay; EntriesChanged names the
@@ -84,6 +88,9 @@ public:
     // Replaces the systems (`{id, name}` records, the systems file's order; a record with an id outside
     // `[a-z0-9_]{1,32}` or no name is ignored). Entries are kept. Tests only: the image's table has more than a hundred.
     void setSystems(const QVariantList &records);
+    // The titles of the apps of `item`: for "system:<id>" the system's, with the one a player chose; for "rom:<id>" the
+    // ports made for that game. False for an unknown item, or a choice that is not one of them.
+    bool setApps(const QString &item, const QStringList &names, const QString &chosen);
     // What OpenArt gives for `id` instead of its cover: "left-out", "newer", "broken", "huge", "300x200" (a cover of
     // that size); "": its cover.
     void setArt(const QString &id, const QString &kind);
@@ -94,8 +101,14 @@ private:
     struct Request
     {
         QString id;
-        QString action;   // "start-import" | "delete" | "play"
+        QString action;   // "start-import" | "delete" | "play" | "choose-default-app"
         QStringList ids;  // Delete's entries; Play's one id
+        QString system;   // ChooseDefaultApp's
+    };
+    struct Apps
+    {
+        QStringList names;
+        QString chosen;   // "": nobody chose
     };
     struct Response
     {
@@ -106,7 +119,9 @@ private:
 
     QString gate(const ruya::platform1::Member &member) const;
     QString handle(const QString &name, const QVariantList &args, QVariantList &values);
-    QString openRequestFor(const QString &action, const QStringList &ids, QVariantList &values);
+    QString openRequestFor(const Request &request, QVariantList &values);
+    bool isSystem(const QVariant &v) const;
+    Apps appsOf(const QString &system) const;
     // A signal of the interface to this connection, if it registered and passes the gate now.
     void send(const char *name, const QVariantList &values);
     // EntriesChanged with the contract's cap: more than MaxPage ids over the three lists send all three
@@ -124,6 +139,7 @@ private:
     QSet<QString> m_held;
     QList<QPair<QString, std::function<void()>>> m_heldReplies;   // (member, the reply to send)
     QList<QPair<QString, QString>> m_systems;   // (id, name), the systems file's order
+    QHash<QString, Apps> m_apps;                // by item, "system:<id>" or "rom:<id>"
     QList<QVariantMap> m_entries;
     QSet<QString> m_ownTitles;
     QList<QVariantMap> m_rows;                  // the identification tables' rows (Candidate records)
