@@ -15,7 +15,7 @@ CardBase {
     property bool game: facts ? facts.game : false
     picture: CoverArt.pictureOf(art, game)
     icon: art?.icon ?? ""
-    iconShare: 0.6 // token-ok: component-local, 04 §5.13 "Icon card"
+    iconShare: CoverArt.iconShare
 
     // The colour of the `detail` line, for a state that wants to be seen ("Update available").
     property color detailColor: Theme.textDim
@@ -32,9 +32,7 @@ CardBase {
     implicitHeight: artHeight + captionHeight
     artHeight: Theme.cardCoverHeight(width)
     cropKeep: 0
-    // Decoded at the size the focused card draws (not the animated scale): a cover file is several times larger.
-    decodeSize: Qt.size(Math.max(1, Math.ceil(width * Theme.focusScale * Screen.devicePixelRatio)),
-                        Math.max(1, Math.ceil(artHeight * Theme.focusScale * Screen.devicePixelRatio)))
+    decodeSize: CoverArt.decodeSize(width, artHeight, Screen.devicePixelRatio)
 
     Text {
         id: titleText

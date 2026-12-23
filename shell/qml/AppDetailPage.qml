@@ -277,7 +277,7 @@ Page {
         return ""
     }
 
-    // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
+    // Accept on a dimmed button (AppDetailHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
     // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page. A dimmed
     // Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
     function say(key) {
@@ -807,8 +807,8 @@ Page {
             event.accepted = true
         }
 
-        // ---- Header (RuyaKit's GameHeader: badges, line, buttons, status lines, art) ----
-        GameHeader {
+        // ---- Header (badges, line, buttons, status lines, art) ----
+        AppDetailHeader {
             id: header
             width: parent.width
             u: page.u

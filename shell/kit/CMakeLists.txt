@@ -121,6 +121,7 @@ qt_add_qml_module(ruyakit
         qml/TabBar.qml
         qml/DialogCard.qml
         qml/GameHeader.qml
+        qml/GameHeaderButtons.qml
         qml/PageTitle.qml
         qml/DialogButton.qml
         qml/FadeMask.qml
