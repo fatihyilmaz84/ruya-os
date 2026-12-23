@@ -5,7 +5,8 @@ import RuyaShell
 // The ROM door's cards over the app that asked (ADR-048 A11.3, A12.4; 04 §5.6 "The ROM door's shell surfaces";
 // RUY-1736, RUY-1738, RUY-1766, RUY-1770). One host in the Shell's modal layer for every request an app makes of the
 // player: it shows one card at a time and builds each card when the first request of its kind comes. The cards: the
-// manager door's delete (ManageConfirm) and start-import (ImportSheet, RUY-1740), the ROM access card (AccessCard:
+// manager door's delete (ManageConfirm), start-import (ImportSheet, RUY-1740) and choose-default-app (ManageDefaultApp,
+// RUY-1818: the Play with picker for a system), the ROM access card (AccessCard:
 // hash, system, all) and the ROM access picker (AccessPicker: pick, and a hash that several entries match, which the
 // access card reads and hands over here).
 //
@@ -21,7 +22,7 @@ import RuyaShell
 // `request` only) and says when it is `ready` (before that nothing shows: nothing flashes), whether it takes its
 // request at all (`pending`: a `pick` is the picker's, a hash the access card's until its read finds several matches,
 // then the picker's) and whether the active profile may answer it (`allowed`: a delete needs the admin who
-// asked, Platform.mayManage; an import the profile that asked, no guest, Platform.mayImport; an access request only needs to be the active profile's, guests and non-admins included).
+// asked, Platform.mayManage; an import and a default app the profile that asked, no guest; an access request only needs to be the active profile's, guests and non-admins included).
 // A card is shown only while `canShowFor(app)` (the Shell's rule: that app is `frontApp`, with no Hub, other modal,
 // close screen or screen saver over it); otherwise it is held. The app is not frozen while a card is up; the Shell routes
 // its pads to "overlay" and the card has the keys. While an app is launched, `frontApp` is that app once Session1 started
@@ -51,6 +52,8 @@ Item {
     property var guideKey: null
 
     signal released()
+    // The Play with picker's Store row (choose-default-app): the Store's apps that play `system`.
+    signal storeRequested(string system, string systemName)
 
     // The request of a door's list (oldest first) that its cards get: the oldest of the app in front, else the oldest
     // ({} for none).
@@ -58,15 +61,17 @@ Item {
         const own = host.frontApp !== "" ? requests.find(r => r.app === host.frontApp) : undefined
         return own ?? requests[0] ?? ({})
     }
-    // The manager door holds two kinds of card: the delete card and the import sheet each get the request of their
-    // action (one open request per instance, A12.4, so each kind is chosen the same way).
+    // The manager door holds three kinds of card: the delete card, the import sheet and the default app's picker each
+    // get the request of their action (one open request per instance, A12.4, so each kind is chosen the same way).
     readonly property var deleteRequest: choose(Platform.manageRequests.filter(r => r.action === "delete"))
     readonly property var importRequest: choose(Platform.manageRequests.filter(r => r.action === "start-import"))
+    readonly property var defaultAppRequest: choose(Platform.manageRequests.filter(r => r.action === "choose-default-app"))
     readonly property var accessRequest: choose(Platform.accessRequests)
 
     // Each card is built for the first request of its door, then kept (one card, reused by every request).
     property bool manageBuilt: false
     property bool importBuilt: false
+    property bool defaultAppBuilt: false
     property bool accessBuilt: false
     property bool pickerBuilt: false
     function build() {
@@ -74,6 +79,8 @@ Item {
             manageBuilt = true
         if (importRequest.request !== undefined)
             importBuilt = true
+        if (defaultAppRequest.request !== undefined)
+            defaultAppBuilt = true
         if (accessRequest.request !== undefined)
             accessBuilt = true
         if (accessRequest.scope === "pick" || severalHash !== null)
@@ -81,11 +88,13 @@ Item {
     }
     onDeleteRequestChanged: build()
     onImportRequestChanged: build()
+    onDefaultAppRequestChanged: build()
     onAccessRequestChanged: build()
     Component.onCompleted: build()
 
     readonly property ManageConfirm manageCard: manageLoader.item as ManageConfirm
     readonly property ImportSheet importSheet: importLoader.item as ImportSheet
+    readonly property ManageDefaultApp defaultAppCard: defaultAppLoader.item as ManageDefaultApp
     readonly property AccessCard accessCard: accessLoader.item as AccessCard
     readonly property AccessPicker accessPicker: pickerLoader.item as AccessPicker
     // The hash request that the access card found several matches for, with what it read: the picker's, which reads
@@ -101,7 +110,7 @@ Item {
     // The card of the request to show, or null: of the cards that take theirs, the front app's first, then the oldest.
     readonly property var current: {
         let best = null
-        for (const card of [manageCard, importSheet, accessCard, accessPicker]) {
+        for (const card of [manageCard, importSheet, defaultAppCard, accessCard, accessPicker]) {
             if (!card || !card.pending)
                 continue
             const front = host.frontApp !== "" && card.appId === host.frontApp
@@ -162,6 +171,7 @@ Item {
 
     // Counted by Shell.modalShown while a card is on screen (its fade-out too).
     visible: (manageCard ? manageCard.opacity > 0 : false) || (importSheet ? importSheet.opacity > 0 : false)
+             || (defaultAppCard ? defaultAppCard.opacity > 0 : false)
              || (accessCard ? accessCard.opacity > 0 : false) || (accessPicker ? accessPicker.opacity > 0 : false)
 
     Loader {
@@ -185,6 +195,20 @@ Item {
             u: host.u
             guideKey: host.guideKey
             request: host.importRequest
+        }
+    }
+
+    Loader {
+        id: defaultAppLoader
+        anchors.fill: parent
+        active: host.defaultAppBuilt
+        sourceComponent: ManageDefaultApp {
+            objectName: "manageDefaultApp"
+            u: host.u
+            guideKey: host.guideKey
+            guest: host.guestSeat
+            request: host.defaultAppRequest
+            onStoreRequested: (system, systemName) => host.storeRequested(system, systemName)
         }
     }
 

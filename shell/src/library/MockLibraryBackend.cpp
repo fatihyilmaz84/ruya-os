@@ -1040,6 +1040,8 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         status = QStringLiteral("invalid");
     if (status == QLatin1String("ok") && allProfiles && m_temporaryGuests.contains(profile))
         status = QStringLiteral("not_allowed");
+    if (m_failing.contains(QLatin1String("setplaywith")))
+        status = QStringLiteral("failed");
     if (status == QLatin1String("ok")) {
         QMap<QString, QString> &layer = allProfiles ? m_playWithAll : m_playWith[profile];
         if (app.isEmpty())

@@ -174,7 +174,8 @@ public:
     // (resolution keys as resolveRunner's; "package" is the item's own fields too), and which runner
     // calls ("get", "set", "resolve") answer "failed" from now on ([] none). resetMockForTests ends both.
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
-    // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683).
+    // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683), and
+    // "setplaywith": SetPlayWith does and stores nothing (RUY-1818).
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
     // Tests only, mock only (RUY-1684): which installation calls (Library1 names: "SetPreferredInstallation",
     // "LinkInstallations", "UnlinkInstallation") answer "failed" from now on ([] none); resetMockForTests ends it.

@@ -12,12 +12,17 @@ import RuyaShell
 // in the layer the picker's toggle names. Nothing signals a change of the stored choice, so the source asks again after
 // its own last "ok" (and after a refusal).
 //
+// `itemId` may also be a system ("system:<id>", ADR-048 A17.2; RUY-1818: a manager app's ChooseDefaultApp): the answers
+// are then the system's apps and its default, and a choice is stored as that default. There is no row to follow a
+// default with, and no app at all is said in the picker (`emptyLabel`).
+//
 // Every word is a binding that calls qsTr, so it follows a change of the UI language.
 PlayWithSource {
     id: playWith
 
-    // The ROM item ("rom:<entry-id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
+    // The ROM item ("rom:<entry-id>") or the system ("system:<id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
     property string itemId
+    readonly property bool ofSystem: itemId.startsWith("system:")
 
     // { status, app, origin } of PlayWith and { status, candidates } of PlayWithCandidates; null until answered.
     property var answer: null
@@ -33,9 +38,11 @@ PlayWithSource {
     readonly property string app: answer !== null && answer.status === "ok" ? answer.app : ""
     // A choice stored for this game (the profile's or the all-profiles one), which the picker can move or clear.
     readonly property bool perGame: origin === "item" || origin === "item_all"
-    readonly property bool allProfilesChoice: origin === "item_all"
-    // The Library1 key of this game's choice.
-    readonly property string key: "item:" + itemId
+    // A choice is stored under `key` itself: the game's own, or the system's default; and whether it is all profiles'.
+    readonly property bool ownChoice: ofSystem ? origin === "system" || origin === "system_all" : perGame
+    readonly property bool allProfilesChoice: origin === (ofSystem ? "system_all" : "item_all")
+    // The Library1 key of the choice.
+    readonly property string key: ofSystem ? itemId : "item:" + itemId
 
     // "loading" | "failed" | "none" (no candidate) | "choose" (candidates, nothing stored: Library1's "no_app", or the
     // only candidate, which Session1 does not start: Session1.xml LaunchItem) | "default" (the system's) | "override".
@@ -70,7 +77,7 @@ PlayWithSource {
     readonly property string defaultApp: (candidates.find(c => c.isDefault && c.origin !== "only") ?? {}).app ?? ""
     // The picker's default row, first in its list: that default when there are two or more candidates (with one,
     // choosing it stores it: the lead's decision 4 on RUY-1415).
-    readonly property string defaultRowApp: candidates.length >= 2 ? defaultApp : ""
+    readonly property string defaultRowApp: !ofSystem && candidates.length >= 2 ? defaultApp : ""
     // The row in use: the app Play uses, unless nothing is stored ("choose").
     readonly property string currentApp: state === "default" || state === "override" ? app : ""
 
@@ -91,7 +98,9 @@ PlayWithSource {
     }
     currentKey: currentApp
     layered: true
-    stored: perGame
+    stored: ownChoice
+    emptyLabel: ofSystem && state === "none" ? value : ""
+    emptyDetail: detail
     storedAll: allProfilesChoice
     busy: steps.length > 0
 
@@ -106,7 +115,7 @@ PlayWithSource {
         Library.setPlayWith(calls[0].key, calls[0].app, calls[0].all)
     }
 
-    // A row: an app is stored for this game in the layer `all` names; the default row clears the game's own choice
+    // A row: an app is stored for this game (or system) in the layer `all` names; the default row clears the game's own choice
     // (the game then follows the system's default); the row already stored there stores nothing.
     onChooseRequested: (choice, all) => {
         if (busy)
@@ -118,7 +127,7 @@ PlayWithSource {
                 settled(false)
             return
         }
-        if (choice === app && perGame && allProfilesChoice === all) {
+        if (choice === app && ownChoice && allProfilesChoice === all) {
             settled(false)
             return
         }
@@ -127,7 +136,7 @@ PlayWithSource {
     // The toggle with a choice stored: set in the new layer first, then clear the old one (the game never loses its
     // choice on the way).
     onLayerRequested: all => {
-        if (busy || !perGame || all === allProfilesChoice)
+        if (busy || !ownChoice || all === allProfilesChoice)
             return
         store([{ key: key, app: app, all: all }, { key: key, app: "", all: !all }], false)
     }

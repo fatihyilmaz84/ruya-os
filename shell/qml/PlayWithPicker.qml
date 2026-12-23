@@ -19,6 +19,8 @@ import RuyaShell
 //    it closes;
 //  - the toggle, with a choice stored for the game: the source moves it to the other layer and the picker stays open;
 //    with none it only says which layer the next choice goes to.
+// A source with no row closes the picker, or says so in a message row over the Store row (`emptyLabel`, the system's
+// default of a manager app, ManageDefaultApp: "None installed"; the toggle has nothing to say then).
 // A refusal stays open with a caption in `errorText`. A temporary guest whose game has an all-profiles choice sees it
 // checked, the other rows dimmed; Accept on a row says "Chosen for all profiles." (lead decision 3). Back closes it and
 // changes nothing.
@@ -31,14 +33,17 @@ FocusScope {
     property bool shown: false
     property Item returnTo: null
     property int visibleRows: 6
+    property var guideKey: null      // function (key) -> bool: the Guide keys are not taken, the Shell opens the Hub
     // The ROM system of the game (a systems.toml id): the "Find more apps in the Store" row shows for it.
     property string storeSystem: ""
     readonly property bool storeShown: storeSystem !== ""
+    // No row to list, and the source says so.
+    readonly property bool emptyShown: storeShown && rows.length === 0 && source !== null && source.emptyLabel !== ""
 
     // The signed-in profile is a temporary guest (Profiles.guests): no all-profiles layer for it.
     readonly property bool temporaryGuest: Profiles.guests.some(g => g.id === Library.profile)
     readonly property bool layered: source !== null && source.layered
-    readonly property bool toggleShown: layered && !temporaryGuest
+    readonly property bool toggleShown: layered && !temporaryGuest && !emptyShown
     // An all-profiles choice a guest may not change.
     readonly property bool locked: layered && temporaryGuest && source.storedAll
     // Which layer the next choice goes to while nothing is stored for the game (a stored choice's layer is the toggle).
@@ -58,6 +63,10 @@ FocusScope {
     function settleRows() {
         if (!shown)
             return
+        if (emptyShown) {
+            focusList()
+            return
+        }
         if (rows.length === 0) {
             close()
             return
@@ -117,6 +126,10 @@ FocusScope {
     }
 
     function focusList() {
+        if (emptyShown) {
+            storeRow.forceActiveFocus()
+            return
+        }
         list.forceLayout()
         if (list.currentItem)
             list.currentItem.forceActiveFocus()
@@ -228,6 +241,7 @@ FocusScope {
         ListView {
             id: list
             objectName: "playWithList"
+            visible: !picker.emptyShown
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Play with")
             width: parent.width
@@ -263,6 +277,17 @@ FocusScope {
                     picker.choose(entry.modelData)
                 }
             }
+        }
+
+        SettingRow {
+            objectName: "playWithNone"
+            visible: picker.emptyShown
+            enabled: false
+            kind: "info"
+            width: parent.width
+            u: picker.u
+            label: picker.source ? picker.source.emptyLabel : ""
+            detail: picker.source ? picker.source.emptyDetail : ""
         }
 
         SettingRow {
@@ -311,6 +336,8 @@ FocusScope {
     // Modal: every key stops here. Up/Down move between the rows, the Store row and the toggle by hand and stop at the
     // ends.
     Keys.onPressed: event => {
+        if (picker.guideKey && picker.guideKey(event.key))
+            return                          // on to the Shell: the Hub opens
         if (BackKey.isBackOrBackspace(event.key)) {
             if (!event.isAutoRepeat) {
                 Sfx.back()
@@ -336,6 +363,8 @@ FocusScope {
             if (toggleRow.activeFocus && picker.storeShown) {
                 Sfx.navigate()
                 storeRow.forceActiveFocus()
+            } else if (picker.emptyShown) {
+                // The Store row is the only one.
             } else if (toggleRow.activeFocus || storeRow.activeFocus) {
                 Sfx.navigate()
                 picker.focusList()

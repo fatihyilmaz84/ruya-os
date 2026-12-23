@@ -21,6 +21,9 @@ QtObject {
     // A choice is stored for this game (its layer is the toggle's), and whether that layer is all profiles.
     property bool stored: false
     property bool storedAll: false
+    // What the picker says when there is no row ("" none: it closes then): a label and its detail line.
+    property string emptyLabel: ""
+    property string emptyDetail: ""
     // A request is on its way: the picker asks nothing more until it ends.
     property bool busy: false
 
