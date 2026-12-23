@@ -570,7 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+198"/>
+        <location filename="../qml/AppDetailPage.qml" line="+199"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -4778,6 +4778,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Rolled back to the previous build</source>
+        <comment>Toast: the rollback finished; both builds have the same version</comment>
+        <translation>Rolled back to the previous build</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Rolled back to %1</source>
         <comment>Toast: the rollback finished; %1 is the version</comment>
         <translation>Rolled back to %1</translation>
@@ -5838,9 +5844,24 @@ This can&apos;t be undone.</translation>
         <translation>Remove</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Roll back to the previous build</source>
+        <translation>Roll back to the previous build</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Roll back to %1</source>
         <translation>Roll back to %1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Goes back to the previous build. Saved games and settings stay on this console.</source>
+        <translation>Goes back to the previous build. Saved games and settings stay on this console.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
+        <translation>Goes back to version %1. Saved games and settings stay on this console.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -7739,12 +7760,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+977"/>
+        <location line="+980"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2702"/>
+        <location line="-2705"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7869,7 +7890,7 @@ This can&apos;t be undone.</translation>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
     <message>
-        <location line="+757"/>
+        <location line="+760"/>
         <location line="+20"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7901,7 +7922,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2617"/>
+        <location line="-2620"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7928,7 +7949,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+924"/>
+        <location line="+927"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9410,12 +9431,7 @@ This can&apos;t be undone.</translation>
         <translation>Uninstall %1?</translation>
     </message>
     <message>
-        <location line="+133"/>
-        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
-        <translation>Goes back to version %1. Saved games and settings stay on this console.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+134"/>
         <source>Saved data stays on this console.</source>
         <translation>Saved data stays on this console.</translation>
     </message>

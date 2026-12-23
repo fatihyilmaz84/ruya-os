@@ -2969,7 +2969,10 @@ FocusScope {
         delete runs[appId]
         rollbackRuns = runs
         if (status === "ok") {
-            Notifications.showNamed(NamedToasts.rolledBackTo, run.version, "success", "", "", Notifications.named(run.name))
+            if (run.version === "")
+                Notifications.show(NamedToasts.rolledBack, "success", "", "", Notifications.named(run.name))
+            else
+                Notifications.showNamed(NamedToasts.rolledBackTo, run.version, "success", "", "", Notifications.named(run.name))
         } else {
             Sfx.error()
             Notifications.show(PlayCopy.notRolledBackToast(), "error", "", "", PlayCopy.rollbackStatusText(status))

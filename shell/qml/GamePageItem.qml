@@ -154,6 +154,13 @@ Item {
     // not a .play app, or not answered yet). One read when the page opens or the app changes, one after an install or a
     // rollback ends, so a page costs a read per change, never one per frame or per row.
     property var previous: null
+    // The kept build's version for the player; "" when it reads as the installed one's (only the build number orders updates,
+    // so two builds may carry the same version), and the words then say "the previous build".
+    readonly property string previousVersion: {
+        const kept = previous?.version ?? ""
+        const now = installations.find(i => i.play === true && i.id.endsWith(":" + appId))?.version ?? ""
+        return kept === now ? "" : kept
+    }
     function askPrevious() {
         if (isPlay && installed && Play.available)
             Play.readPrevious(appId)

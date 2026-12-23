@@ -61,7 +61,7 @@ Column {
         width: parent.width
         u: manage.u
         kind: "action"
-        label: PlayCopy.rollbackLabel(manage.about.previous ? manage.about.previous.version : "")
+        label: PlayCopy.rollbackLabel(manage.about.previousVersion)
         onActivated: manage.rollbackRequested()
         onActiveFocusChanged: if (activeFocus) manage.rowFocused(rollbackRow)
     }

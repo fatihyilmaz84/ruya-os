@@ -561,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+198"/>
+        <location filename="../qml/AppDetailPage.qml" line="+199"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -4745,6 +4745,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Rolled back to the previous build</source>
+        <comment>Toast: the rollback finished; both builds have the same version</comment>
+        <translation>Önceki derlemeye geri dönüldü</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Rolled back to %1</source>
         <comment>Toast: the rollback finished; %1 is the version</comment>
         <translation>Geri dönüldü: %1</translation>
@@ -5800,9 +5806,24 @@ Bu geri alınamaz.</translation>
         <translation>Kaldır</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Roll back to the previous build</source>
+        <translation>Önceki derlemeye geri dön</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Roll back to %1</source>
         <translation>%1 sürümüne geri dön</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Goes back to the previous build. Saved games and settings stay on this console.</source>
+        <translation>Önceki derlemeye geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
+        <translation>%1 sürümüne geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -7690,12 +7711,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+977"/>
+        <location line="+980"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2702"/>
+        <location line="-2705"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7820,7 +7841,7 @@ Bu geri alınamaz.</translation>
         <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
-        <location line="+757"/>
+        <location line="+760"/>
         <location line="+20"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7852,7 +7873,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2617"/>
+        <location line="-2620"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7879,7 +7900,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+924"/>
+        <location line="+927"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9357,12 +9378,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırılsın mı?</translation>
     </message>
     <message>
-        <location line="+133"/>
-        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
-        <translation>%1 sürümüne geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+134"/>
         <source>Saved data stays on this console.</source>
         <translation>Kayıtlı veriler bu konsolda kalır.</translation>
     </message>

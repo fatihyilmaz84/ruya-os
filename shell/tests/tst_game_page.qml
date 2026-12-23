@@ -709,6 +709,24 @@ Item {
             verify(find("detailUninstall").activeFocus, "and Down leaves it for Uninstall…")
         }
 
+        // `version` is free text and only the build number orders updates: two builds of one version are not told apart by it.
+        function test_a_kept_build_of_the_same_version_is_the_previous_build() {
+            keptHopper(true)
+            Play.mockSetPrevious("com.example.starhopper", 2, "1.3.0")
+            openPage({ id: tc.hopper })
+            tryVerify(() => find("detailRollback").visible, 5000)
+            compare(find("detailRollback").label, "Roll back to the previous build")
+            DeviceSettings.language = "tr"
+            compare(find("detailRollback").label, "Önceki derlemeye geri dön")
+            DeviceSettings.language = "en"
+            openRollbackCard()
+            compare(find("uninstallLine").text, "Goes back to the previous build. Saved games and settings stay on this console.")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastWith("Rolled back to the previous build") !== undefined, 15000)
+            compare(toastWith("Rolled back to the previous build").detail, page().title)
+        }
+
         function test_a_non_play_game_has_no_rollback_row() {
             start()
             openPage({ id: tc.puzzle })

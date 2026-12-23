@@ -155,9 +155,18 @@ QtObject {
 
     // ---- Rolling an updated game back to the build Play1 kept (RUY-1245, RUY-1246) ----
 
-    // The row on the game page: `version` is the kept build's own text (from its play.json), cut so the row survives it.
+    // The row on the game page: `version` is the kept build's own text (from its play.json), cut so the row survives it; ""
+    // when it does not tell the two builds apart.
     function rollbackLabel(version) {
-        return language === undefined ? "" : qsTr("Roll back to %1").arg(Notifications.named(version))
+        return language === undefined ? "" : version === "" ? qsTr("Roll back to the previous build")
+                                                            : qsTr("Roll back to %1").arg(Notifications.named(version))
+    }
+
+    // The line of the rollback's confirm card, for the same `version`.
+    function rollbackLine(version) {
+        return language === undefined ? ""
+             : version === "" ? qsTr("Goes back to the previous build. Saved games and settings stay on this console.")
+             : qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(version))
     }
 
     function notRolledBackToast() {

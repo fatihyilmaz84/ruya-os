@@ -431,6 +431,7 @@ void MockLibraryBackend::reset(const QString &scenario)
                      {QStringLiteral("cover"), bundled + QStringLiteral("lagoon.jpg")},
                      {QStringLiteral("hero"), bundled + QStringLiteral("aurora.jpg")}};
             p.play = true;
+            m_versions.insert(p.id, QStringLiteral("1.3.0"));   // build 3, by the Play mock's version rule
             p.genres = {QStringLiteral("platformer"), QStringLiteral("adventure")};
             p.playersMin = 1;
             p.playersMax = 2;

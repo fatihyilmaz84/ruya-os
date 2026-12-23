@@ -365,7 +365,7 @@ Page {
             u: page.u
             about: game
             onPermissionsRequested: page.openRequested("appPermissions", ({ appId: game.appId }))
-            onRollbackRequested: page.uninstallConfirm?.openRollback(game.appId, game.title, game.previous.version)
+            onRollbackRequested: page.uninstallConfirm?.openRollback(game.appId, game.title, game.previousVersion)
             onUninstallRequested: page.uninstallConfirm?.open(game.appId, game.title)
             onRowFocused: page.stopFocused(manageSection, false)
         }

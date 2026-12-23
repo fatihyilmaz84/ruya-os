@@ -46,7 +46,7 @@ DialogCard {
     // "uninstall" | "rollback": what the card asks (set by open() and openRollback()).
     property string mode: "uninstall"
     readonly property bool rollingBack: mode === "rollback"
-    // The kept build's version text, for a rollback.
+    // The kept build's version text, for a rollback; "" when it does not tell the two builds apart (GamePageItem).
     property string version: ""
     // A .play app: Play removes it and keeps its saved data, so the dialog offers no toggle.
     readonly property bool keepsData: Play.isPlayApp(appId)
@@ -243,7 +243,7 @@ DialogCard {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: dialog.rollingBack ? qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(dialog.version))
+            text: dialog.rollingBack ? PlayCopy.rollbackLine(dialog.version)
                                      : qsTr("Saved data stays on this console.")
             color: Theme.textDim
             font.pixelSize: Theme.typeBody * dialog.u
