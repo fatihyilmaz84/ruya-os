@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// "Who's playing?" on a wake from sleep (RUY-707, ADR-017 amendment 7, 02 §1.9 "Wake"): a resume
+// "Who's playing?" on a wake from sleep (RUY-707, ADR-017 point 13, 02 §1.9 "Wake"): a resume
 // (IdleClock's test path: the fake `slept` jumps, then `evaluate()`) while seat 1 has no connected pad
 // opens the Pick step in wake mode: the signed-in profile's card first and focused ("Continue as Ada."),
 // the others as Switches, no Guest and no Not now; Accept on Ada, Back and Guide continue (no PIN; a pad

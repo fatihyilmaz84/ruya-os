@@ -25,6 +25,9 @@ class Profiles : public QObject
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
+    // The active seat keeps nothing and may change nothing: a temporary guest (not in `profiles`, so
+    // `active` is empty), a guest-role profile, or nobody signed in.
+    Q_PROPERTY(bool activeIsGuest READ activeIsGuest NOTIFY activeProfileChanged)
     Q_PROPERTY(bool available READ isAvailable NOTIFY availableChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
@@ -38,6 +41,7 @@ public:
     QVariantList guests() const { return m_guests; }
     QString activeProfile() const { return m_active; }
     QVariantMap active() const;
+    bool activeIsGuest() const;
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
 

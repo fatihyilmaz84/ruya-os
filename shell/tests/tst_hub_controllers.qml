@@ -496,8 +496,8 @@ Item {
             compare(foreignSeen()[1], dualSense + " player-guide", "player 2's Guide asks for the players' Hub")
             verify(!find("systemPanel").open, "which does not exist yet")
             keyPress(Qt.Key_HomePage)                 // long: the power choices
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens on press")
             tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
+            tryVerify(() => find("systemActions").activeFocus, 2000)
             keyRelease(Qt.Key_HomePage)
             verify(find("systemPanel").open, "releasing after the hold does not close it")
             compare(app.keysSeen, 0, "the game never saw a Guide key")

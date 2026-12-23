@@ -202,7 +202,7 @@ FocusScope {
     RomSettings { id: romSettings }
 
     Component { id: systemsTab; RomSystemsPage { library: romLibrary; u: root.u } }
-    Component { id: importTab; RomImportPage { library: romLibrary; u: root.u } }
+    Component { id: importTab; RomImportPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
     Component { id: gamePage; RomGamePage { library: romLibrary; settings: romSettings; u: root.u } }

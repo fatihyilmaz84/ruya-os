@@ -552,6 +552,11 @@ impl Systems {
         self.systems.iter().find(|s| s.id == id)
     }
 
+    /// The display name of `id`; `id` itself when it is none of the systems.
+    pub fn name_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.get(id).map_or(id, |s| &s.name)
+    }
+
     /// The copier-header rule of `system` (ADR-048 A23): what a reader that streams a file has to
     /// know before the file's length is; [`Systems::header_len`] then says whether it has one.
     pub fn header(&self, system: &str) -> Option<Header> {
@@ -774,6 +779,8 @@ libretro = "Nintendo - Super Nintendo Entertainment System"
         );
         assert!(s.contains("snes"));
         assert!(!s.contains("n64"));
+        assert_eq!(s.name_of("snes"), s.get("snes").unwrap().name);
+        assert_eq!(s.name_of("n64"), "n64");
         assert_eq!(s.get("nes").unwrap().name, "Nintendo Entertainment System");
         assert_eq!(s.get("n64"), None);
     }
@@ -1022,6 +1029,75 @@ extensions = {ext}
             .map(|s| s.id.as_str())
             .collect();
         assert_eq!(no_dat, spec_list("Systems without a dat: "));
+    }
+
+    /// The "Recognised by" cell of the system at `n`, as docs/specs/03 5.1 writes it.
+    fn recognised_by(s: &Systems, n: usize) -> String {
+        let extensions: Vec<String> = s.list()[n]
+            .extensions
+            .iter()
+            .map(|ext| {
+                let mut cell = format!("`{ext}`");
+                if s.signed_extensions().contains(ext) {
+                    cell.push_str(" (needs its bytes)");
+                }
+                if s.for_extension(ext).len() > 1 {
+                    cell.push_str(" (shared)");
+                }
+                cell
+            })
+            .collect();
+        let mut parts = Vec::new();
+        if !extensions.is_empty() {
+            parts.push(extensions.join(", "));
+        }
+        let media = s.signatures.media(n);
+        if !media.is_empty() {
+            parts.push(format!("signature ({})", media.join(", ")));
+        }
+        if parts.is_empty() {
+            return "nothing yet".into();
+        }
+        parts.join("; ")
+    }
+
+    /// RUY-2027: the spec's table of systems is the image's file, row by row and in its order: id,
+    /// name, libretro name, dat and what a file is recognised by. The Lane column is the spec's own.
+    #[test]
+    fn the_spec_table_is_the_image_file_row_by_row() {
+        let spec = include_str!("../../../docs/specs/03-services-and-apps.md");
+        let head = "| id | System | libretro name | dat | Recognised by | Lane |";
+        let rows: Vec<String> = spec
+            .lines()
+            .skip_while(|l| *l != head)
+            .skip(2) // the head and the line under it
+            .take_while(|l| l.starts_with('|'))
+            .map(|l| {
+                let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+                assert_eq!(cells.len(), 6, "{l}");
+                format!("| {} |", cells[..5].join(" | "))
+            })
+            .collect();
+        let s = image_systems();
+        let expected: Vec<String> = s
+            .list()
+            .iter()
+            .enumerate()
+            .map(|(n, system)| {
+                format!(
+                    "| `{}` | {} | {} | {} | {} |",
+                    system.id,
+                    system.name,
+                    system.libretro,
+                    system.dat.map_or("none", DatSet::as_str),
+                    recognised_by(&s, n)
+                )
+            })
+            .collect();
+        for (row, want) in rows.iter().zip(&expected) {
+            assert_eq!(row, want, "docs/specs/03, 5.1: the row is not the file's");
+        }
+        assert_eq!(rows.len(), expected.len(), "docs/specs/03, 5.1: rows");
     }
 
     /// RUY-1876: the image's table follows its conventions: an id is the community short name

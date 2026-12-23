@@ -31,11 +31,11 @@ Page {
     // A ROM entry of the console's collection (RUY-144): no Store record; Play starts it with the app Play with names
     // (RUY-1702, 02 §1.8): the status line says which, the choose state opens the picker first, and Play is dimmed
     // (Accept says why) while its drive is absent or no app here plays its system.
-    readonly property bool isRom: hasItem && item.source === "rom"
+    readonly property bool isRom: hasItem && InstallationText.romOf(item) !== ""
     // Its Play with answer (Library1 PlayWith and PlayWithCandidates), asked each time the page is shown (open, and
     // back from the game options page, which may have stored a choice): two calls, none for any other item.
     readonly property PlayWithState romPlay: PlayWithState {
-        itemId: page.isRom ? page.item.id : ""
+        itemId: page.isRom ? InstallationText.romOf(page.item) : ""
         systemName: page.isRom ? (page.item.romSystemName ?? "") : ""
     }
     // Why Play of a ROM cannot start now ("" when it can): the drive first, then no app at all.
@@ -102,7 +102,7 @@ Page {
     readonly property bool running: rowIds.includes("close")
     readonly property bool canResume: rowIds.includes("resume")
     // (A port that needs your copy has no Play row either, and is not closing: it never ran.)
-    readonly property bool closing: hasItem && !noLaunch && !isRom && !running && !rowIds.includes("play") && portCopy.match !== "needs"
+    readonly property bool closing: hasItem && !noLaunch && !running && !rowIds.includes("play") && portCopy.match !== "needs"
 
     // The permissions are read from the service when the page opens; Install and Update wait for
     // them, because the PIN gate depends on them.
@@ -203,8 +203,6 @@ Page {
             return hasRecord && !isPlay ? "install" : ""
         if (isPort && portCopy.match === "needs")
             return portCopy.button     // "import", or "" for a guest (no button)
-        if (isRom)
-            return "play"       // dimmed while romBlockedReason says why
         if (noLaunch)
             return ""
         if (!hasItem)       // installed, but the Library does not list it (yet): nothing to start, an update is the verb
@@ -213,7 +211,7 @@ Page {
             return "closing"
         if (running)
             return canResume ? "resume" : "close"
-        return "play"
+        return "play"           // a ROM's is dimmed while romBlockedReason says why
     }
     // The secondary buttons, "|" separated: options (the gear) | update | close | retry.
     readonly property string secondaryKeys: {
@@ -816,8 +814,7 @@ Page {
             u: page.u
 
             badges: [
-                { name: "detailNeedsCopy", shown: page.isPort && page.portCopy.match === "needs",
-                  text: qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet") },
+                { name: "detailNeedsCopy", shown: page.portCopy.badgeText !== "", text: page.portCopy.badgeText },
                 { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
                   text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
                   kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },

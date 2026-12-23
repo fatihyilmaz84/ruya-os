@@ -93,7 +93,9 @@ qt_add_qml_module(ruyakit
         qml/PrimaryButton.qml
         qml/SecondaryButton.qml
         qml/HoldRing.qml
+        qml/ArtRing.qml
         qml/OptionsMark.qml
+        qml/HoldClock.qml
         qml/AcceptHold.qml
         qml/ButtonGlyph.qml
         qml/HintBar.qml
@@ -103,6 +105,9 @@ qt_add_qml_module(ruyakit
         qml/TextEntry.qml
         qml/BarChart.qml
         qml/AppArt.qml
+        qml/BlurredCopy.qml
+        qml/PictureFade.qml
+        qml/PageArtwork.qml
         qml/CardFacts.qml
         qml/CardBase.qml
         qml/ArtCard.qml
@@ -118,6 +123,7 @@ qt_add_qml_module(ruyakit
         qml/GameHeader.qml
         qml/PageTitle.qml
         qml/DialogButton.qml
+        qml/FadeMask.qml
         qml/TextSheet.qml
         qml/GlideColumn.qml
         qml/FilterChip.qml
@@ -143,15 +149,15 @@ qt_add_qml_module(ruyakit
         fonts/Inter-Bold.ttf
 )
 
-# Precompiled shaders (04 §3.8 liquid pill, T-205): GLSL 440 -> .qsb for every backend, embedded at
+# Precompiled shaders (04 §3.8 liquid pill, T-205; §5.16 text bed, RUY-2151): GLSL 440 -> .qsb for every backend, embedded at
 # qrc:/qt/qml/RuyaKit/qml/shaders/, next to the QML files. Never inline GLSL in QML.
 if(TARGET Qt6::ShaderTools)
     qt_add_shaders(ruyakit "ruyakit_shaders"
         PREFIX "/qt/qml/RuyaKit/qml"
-        FILES shaders/liquid.frag
+        FILES shaders/liquid.frag shaders/textbed.frag
     )
 else()
-    message(WARNING "Qt6 ShaderTools not found: the liquid pill falls back to the plain pill")
+    message(WARNING "Qt6 ShaderTools not found: the liquid pill falls back to the plain pill, the text bed of an artwork to a gradient")
 endif()
 
 # qmltyperegistrar includes the QML_ELEMENT headers by file name; a host includes RuyaKit.h.

@@ -12,6 +12,8 @@
 //!   the fds, is dropped right after it was read.
 //! - `GrantLaunch` (`dbus.rs`) replies before the lookup that may answer a request waiting for that
 //!   launch record ([`run_lookup`]).
+//! - `AnswerAccess` and `AnswerManage` (`dbus.rs`) reply before what the answer queued is sent.
+//!   Every "after the reply" goes through `dbus::after_reply`.
 //! - Requests, and their waits for a launch record, run out ([`watch_requests`]): the timer sleeps
 //!   until the next deadline.
 
@@ -28,7 +30,7 @@ use zbus::zvariant::{OwnedValue, Signature, Type, Value};
 use zbus::{interface, Connection};
 
 use crate::builds::AppList;
-use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
+use crate::dbus::{after_reply, as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
 use crate::door::{with, Gate};
 use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::identity::Identity;
@@ -518,28 +520,25 @@ impl<G: BusGameData> RomsIface<G> {
         }
     }
 
-    /// Once `sent` fires (the reply went out): the request's response may go (`replied`), the
-    /// outbox is sent, then the request's lookup runs and its outcome is sent.
-    fn after_reply(
+    /// `reply`, and once it was sent: the request's response may go (`replied`), the outbox is
+    /// sent, then the request's lookup runs and its outcome is sent.
+    fn then_send<R>(
         &self,
         conn: &Connection,
-        sent: impl std::future::Future<Output = ()> + Send + 'static,
+        reply: R,
         request: Option<String>,
         lookup: Option<Lookup>,
-    ) {
+    ) -> ResponseDispatchNotifier<R> {
         let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
-        self.after
-            .spawn(async move {
-                sent.await;
-                if let Some(request) = request {
-                    with(&core, |door| roms::replied(door, &request));
-                }
-                send_pending::<G>(&core, &conn).await;
-                if let Some(lookup) = lookup {
-                    run_lookup(&core, &*gd, &conn, lookup).await;
-                }
-            })
-            .detach();
+        after_reply(&self.after, reply, async move {
+            if let Some(request) = request {
+                with(&core, |door| roms::replied(door, &request));
+            }
+            send_pending::<G>(&core, &conn).await;
+            if let Some(lookup) = lookup {
+                run_lookup(&core, &*gd, &conn, lookup).await;
+            }
+        })
     }
 
     /// Who makes the call `app`, for a call that a stored permission may answer.
@@ -649,11 +648,13 @@ macro_rules! roms_interface {
                 #[zbus(connection)] conn: &Connection,
             ) -> (String, ResponseDispatchNotifier<String>) {
                 let opened = self.request(scope, &args, &header, conn).await;
-                let (request, sent) = ResponseDispatchNotifier::new(opened.request.clone());
-                if opened.status == Status::Ok {
+                let id = opened.request.clone();
+                let request = if opened.status == Status::Ok {
                     let _ = self.opened.try_send(());
-                    self.after_reply(conn, sent, Some(opened.request), opened.lookup);
-                }
+                    self.then_send(conn, id, Some(opened.request), opened.lookup)
+                } else {
+                    ResponseDispatchNotifier::new(id).0
+                };
                 (opened.status.as_str().to_owned(), request)
             }
 
@@ -667,9 +668,7 @@ macro_rules! roms_interface {
                     roms::cancel_access(door, caller, request, Instant::now())
                 })
                 .await;
-                let (reply, sent) = ResponseDispatchNotifier::new(status.as_str().to_owned());
-                self.after_reply(conn, sent, None, None);
-                reply
+                self.then_send(conn, status.as_str().to_owned(), None, None)
             }
 
             async fn list_roms(

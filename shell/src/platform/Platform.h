@@ -24,18 +24,20 @@ class GameData;
 // temporary guest keeps nothing).
 //
 // Manager requests (ADR-048 A12.4, A12.6, A12.9): an app of the manager door asks the shell to delete
-// entries of the ROM collection (`delete`, the confirm card) or to open its import sheet
-// (`start-import`, RUY-1740). The facade queues what the service announces (ManageRequested; read
+// entries of the ROM collection (`delete`, the confirm card), to open its import sheet
+// (`start-import`, RUY-1740) or to let the player choose a system's default app
+// (`choose-default-app`, the Play with picker; A17.5, RUY-1818). The facade queues what the service announces (ManageRequested; read
 // back with ListAccessRequests when the shell starts and when a profile signs in), oldest first, as
 // `manageRequests`. A request of a profile that is not the active one is
 // neither queued nor answered: the service ends it (a switch or a lock closes the profile's
 // requests, ManageClosed "profile"; RUY-1720). Another request that cannot be shown is answered at
 // once: a delete of a profile that is no admin "not-allowed", a start-import of a guest
-// "not-allowed" (mayImport), a start-import to a location other than "internal" "not-found" (v1
+// or of a choose-default-app "not-allowed" (mayImport's rule), a start-import to a location other than "internal" "not-found" (v1
 // copies to "internal" only, RUY-1420), an action the shell cannot execute "failed", ids that make
 // no request "invalid-argument". The delete card calls confirmManage(request) (the delete through
 // GameData, then the answer) or cancelManage(request); the import sheet runs the import itself
-// (ImportSession) and answers with answerImport(request, status, job).
+// (ImportSession) and answers with answerImport(request, status, job); the picker's card stores the
+// choice through Library and answers with answerDefaultApp(request, status).
 //
 // Both doors' queues are lists, not a head (RUY-1770): the card host picks which request to show
 // (RomDoorHost: the front app's oldest, else the oldest), and every answer names its request, so
@@ -69,8 +71,8 @@ class Platform : public QObject
     Q_PROPERTY(QString permissionsProfile READ permissionsProfile NOTIFY permissionsChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // The manager requests waiting for the player, oldest first: { request, profile, app, action,
-    // args, ids, count, seq, answering }, `ids` the entry ids once each (a delete; none for a
-    // start-import), `count` how many, and
+    // args, ids, count, seq, answering }, `ids` the entry ids once each (a delete; none for the
+    // others), `count` how many, and
     // `answering` true from the answer's send until the service's reply removes it (the card hides
     // then). Empty while none waits. A request whose profile left the active seat leaves the list
     // unanswered at the switch (the service closes it), so the card never shows it;
@@ -142,6 +144,10 @@ public:
     // word, a job that does not fit, a request that is not a queued start-import of the active
     // profile, or one already answered or closed.
     Q_INVOKABLE bool answerImport(const QString &request, const QString &status, const QString &job = QString());
+    // The answer to the choose-default-app `request` (sent once): "ok" (the choice is stored),
+    // "cancelled" or "failed". Returns false and sends nothing for another word, a request that is
+    // not a queued choose-default-app of the active profile, or one already answered or closed.
+    Q_INVOKABLE bool answerDefaultApp(const QString &request, const QString &status);
     // The player declined `request` (Back or Cancel): the app is answered "cancelled". Does nothing
     // as confirmManage() does.
     Q_INVOKABLE void cancelManage(const QString &request);
@@ -184,8 +190,8 @@ public:
     Q_INVOKABLE QVariantList mockManageAnswers() const;
     // The ROM door answers the shell sent, in order: { request, choice, ids, result }.
     Q_INVOKABLE QVariantList mockAccessAnswers() const;
-    // Every AnswerAccess after this answers `status` ("limit-reached", "failed", "invalid-argument");
-    // "" ends it.
+    // Every AnswerAccess after this answers `status` ("limit-reached", "too-many-held", "failed",
+    // "invalid-argument"); "" ends it.
     Q_INVOKABLE void mockAccessFault(const QString &status);
     // Every SetPermission and ClearPermission after this answers `status` ("failed", "limit-reached", ...)
     // and changes nothing; "" ends it. (The mock also keeps the store's own limits: 256 `rom.<sha1>`
@@ -194,6 +200,8 @@ public:
     // Asks for `profileId`'s list; the reply arrives after `ms` and shows the data as it is now.
     Q_INVOKABLE void mockRefreshDelayed(int ms, const QString &profileId);
     Q_INVOKABLE int mockPendingReplies() const;
+    // The requests of both doors the mock service still holds open.
+    Q_INVOKABLE int mockOpenRequests() const;
 
 signals:
     // `manageRequests` changed (a request came, was answered, closed, or its `answering` flipped).
@@ -203,12 +211,12 @@ signals:
     void accessRequestChanged();
     // The service replied to the answer of `request` (also to a "cancel" the shell gave on its own):
     // `result` is "ok", "invalid-argument" (it no longer knew the request), "not-allowed",
-    // "limit-reached" or "failed". Except for "failed" the request is gone from the list; after
+    // "limit-reached", "too-many-held" or "failed". Except for "failed" the request is gone from the list; after
     // "failed" it is still listed, no longer `answering`, and may be answered again.
     void accessAnswered(const QString &request, const QString &choice, const QString &result);
     // An "always" was granted only this time (the store's caps; AnswerAccess "limit-reached" to an
-    // "always"): once per request, for the app that asked. A "limit-reached" to another choice (the
-    // instance's cap of ROMs) is not signalled here: the app hears "failed".
+    // "always"): once per request, for the app that asked. A "limit-reached" to a "deny" is not
+    // signalled here, nor is "too-many-held" (the instance's cap of ROMs: the app hears "failed").
     void limitReached(const QString &request, const QString &app);
     // `request` was answered `status`; `result` is the service's reply ("ok", "invalid-argument":
     // it no longer knew the request, ...). The request is gone from the queue either way.
@@ -246,6 +254,11 @@ private:
     void takeManageRequest(const ManageRequestInfo &info);
     void takePlay(const ManageRequestInfo &info);
     void takeImport(const ManageRequestInfo &info);
+    void takeDefaultApp(const ManageRequestInfo &info);
+    // Answers the queued `request` when it is one of `action`, of the active profile, and not
+    // answered or closed yet; false, and nothing sent, otherwise.
+    bool answerQueued(const QString &request, const QString &action, const QString &status,
+                      const QString &job = QString());
     void closeManage(const QString &request);
     void onActiveProfileChanged();
     void onRequestsListed(const QString &status, const QList<QVariantMap> &records);

@@ -94,11 +94,12 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                     list.append(c.toVariant());
                 emit playWithCandidatesListed(item, status, list);
             });
+    connect(m_backend.get(), &LibraryBackend::romMatched, this, &Library::romMatched);
     connect(m_backend.get(), &LibraryBackend::playWithSet, this,
             [this](const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                   const QString &status) {
+                   const QString &status, quint64 call) {
                 if (profile == m_profile)
-                    emit playWithSet(key, app, allProfiles, status);
+                    emit playWithSet(key, app, allProfiles, status, call);
             });
     connect(m_backend.get(), &LibraryBackend::homeAnswered, this,
             [this](const QString &profile, const QString &status, const LibraryHome &home) {
@@ -387,9 +388,16 @@ void Library::playWithCandidates(const QString &item)
     m_backend->playWithCandidates(m_profile, item);
 }
 
-void Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+void Library::matchRom(const QString &system, const QStringList &sha1s)
 {
-    m_backend->setPlayWith(m_profile, key, app, allProfiles);
+    m_backend->matchRom(system, sha1s);
+}
+
+quint64 Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+{
+    const quint64 call = ++m_playWithCalls;
+    m_backend->setPlayWith(m_profile, key, app, allProfiles, call);
+    return call;
 }
 
 void Library::mockSetTemporaryGuests(const QStringList &guests)
@@ -555,6 +563,24 @@ void Library::mockSetRomMatches(const QString &port, const QStringList &matches,
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
         mock->setRomMatches(port, matches, labels);
+}
+
+void Library::mockAddRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->addRom(id, title, system, sha1, available);
+}
+
+void Library::mockSetCollectionRead(bool read)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setCollectionRead(read);
+}
+
+void Library::mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->matchRomDelayed(system, sha1s, ms);
 }
 
 int Library::mockPendingReplies() const

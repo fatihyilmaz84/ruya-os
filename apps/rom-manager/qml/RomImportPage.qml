@@ -11,9 +11,10 @@ import "modelSync.js" as ModelSync
 //               import door, `library.startImport()`; the shell's sheet opens over the frozen app, and the job
 //               shows here when it starts. A refusal is the caption under the row (`importProblem`, never a toast)
 //   Imports     the group label, and under it a row for each job (RomJobs.list: what runs, newest first, then the
-//               last five that ended): RomJobRow. A on a job that runs opens "Cancel this import?" (RomCancelDialog);
-//               only Cancel import asks the door (`jobs.cancel`). A on a job that ended does nothing, and the hint
-//               bar says nothing of it. A refused CancelJob is the caption under that job's row
+//               last five that ended): RomJobRow. A on a job that can be stopped (RomJobs.stoppable: it runs and the
+//               drive is still read) opens "Cancel this import?" (RomCancelDialog); only Cancel import asks the door
+//               (`jobs.cancel`). A on any other job does nothing, and the hint bar says nothing of it. A refused
+//               CancelJob is the caption under that job's row
 //   no drive, no job   the state panel with its own sentence (`stateTexts`), no button: the focus rests on the tab pill
 //   ListJobs failed    the frame's failed state (sentence, the status word, Try again); until ListJobs has answered
 //                      the list is not known and the tab shows no empty state
@@ -24,10 +25,15 @@ import "modelSync.js" as ModelSync
 // are one entry of `rowModel` each, kept in step with the list by key (not rebuilt), so a job's progress never costs
 // the focus; the caption of a refused cancel is an entry of its own under its job, chosen by a DelegateChooser.
 //
+// A job another profile started offers no Cancel to a profile that is no admin (`settings.notAdmin`): its hint and
+// A are gone, as CancelJob would refuse it.
+//
 // Up from the first row goes to the tab pill (`leaveRequested`: the pane takes every Up itself). A held A is taken
 // before the drive row sees it, so the sheet is asked for once.
 RomPage {
     id: page
+
+    required property RomSettings settings
 
     title: qsTr("Import")
     readyHints: {
@@ -37,7 +43,7 @@ RomPage {
         if (row === driveRow)
             return [{ action: "accept", text: qsTr("Import") }]
         const job = row as RomJobRow
-        return job !== null && job.running ? [{ action: "accept", text: qsTr("Cancel import") }] : []
+        return job !== null && page.cancellable(job) ? [{ action: "accept", text: qsTr("Cancel import") }] : []
     }
     modal: cancelDialog.shown
 
@@ -90,9 +96,15 @@ RomPage {
         firstStop = driveRow.visible ? driveRow : repeater.itemAt(0)
     }
 
-    // Accept on a job: one that runs asks first, one that ended does nothing.
+    // A job this profile may cancel: it can still be stopped, and it is its own or the profile has not been refused
+    // as no admin.
+    function cancellable(row) {
+        return jobs.stoppable(row.model) && (row.model.mine || !settings.notAdmin)
+    }
+
+    // Accept on a job: one that can be cancelled asks first, any other does nothing.
     function accept(row) {
-        if (!row.running)
+        if (!cancellable(row))
             return
         Sfx.select()
         cancelDialog.openFor(row.model.jobId, row.model.title, row)
@@ -105,10 +117,10 @@ RomPage {
         jobs.cancel(jobId)
     }
 
-    // The job of the dialog ended (or went) while it was open: close it, nothing is asked, and the focus lands on the
-    // job's row.
+    // The job of the dialog can no longer be stopped (the copy started, it ended or it went) while the card was open:
+    // close it, nothing is asked, and the focus lands on the job's row.
     function closeEnded() {
-        if (!cancelDialog.shown || jobs.isRunning(cancelDialog.jobId))
+        if (!cancelDialog.shown || jobs.stoppable(jobs.find(cancelDialog.jobId)))
             return
         if (!cancelDialog.close())
             focusFirst()
@@ -132,6 +144,9 @@ RomPage {
         function onCancelAnswered(jobId, status) {
             if (status === "ok" || status === "not-found")
                 return
+            // Another profile's job refused: this profile is no admin.
+            if (status === "not-allowed" && page.jobs.list.some(j => j.jobId === jobId && !j.mine))
+                page.settings.notAdmin = true
             Sfx.error()
             page.refusal = ({ jobId: jobId, status: status })
             page.sync()
@@ -146,6 +161,7 @@ RomPage {
         width: Math.min(1200 * page.u, parent.width)      // token-ok: component-local, 04 §5.6 "Import"
         height: parent.height
         u: page.u
+        exitSound: false            // Back at a tab root is silent (04 §5.6): nothing is left
         onExitRequested: {}         // Back at a tab root does nothing (the frame's rule)
 
         SettingRow {

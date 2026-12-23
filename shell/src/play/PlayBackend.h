@@ -113,6 +113,14 @@ struct PlayInfo
     bool revoked = false;
     uint installedBuild = 0;                    // 0 = not installed
     QList<PlayProblem> problems;
+    // A port that needs the player's own copy of a game (play.json requires.rom, RUY-2009): as Library1's play_rom_* of the
+    // installed port (LibraryItem), and the SHA-1s of the dumps it accepts, preferred first: for Library.matchRom, never
+    // shown or compared here. playRomSystem "" = it needs none, and then QML has none of the keys.
+    QString playRomSystem;
+    QString playRomSystemName;
+    QString playRomName;
+    qint64 playRomSize = 0;                     // 0 = the package names none
+    QStringList playRomSha1s;
 
     // The record as QML sees it (camelCase keys).
     QVariantMap toVariant() const
@@ -125,7 +133,7 @@ struct PlayInfo
                                      {QStringLiteral("path"), p.path},
                                      {QStringLiteral("message"), p.message}});
         }
-        return {
+        QVariantMap out{
             {QStringLiteral("path"), path},
             {QStringLiteral("id"), id},
             {QStringLiteral("name"), name},
@@ -156,6 +164,14 @@ struct PlayInfo
             {QStringLiteral("installedBuild"), installedBuild},
             {QStringLiteral("problems"), probs},
         };
+        if (!playRomSystem.isEmpty()) {
+            out.insert(QStringLiteral("playRomSystem"), playRomSystem);
+            out.insert(QStringLiteral("playRomSystemName"), playRomSystemName);
+            out.insert(QStringLiteral("playRomName"), playRomName);
+            out.insert(QStringLiteral("playRomSize"), playRomSize);
+            out.insert(QStringLiteral("playRomSha1s"), playRomSha1s);
+        }
+        return out;
     }
 };
 

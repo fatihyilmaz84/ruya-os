@@ -187,6 +187,7 @@ void MockRomsManageBackend::reset()
     m_systems = {{QStringLiteral("nes"), QStringLiteral("Nintendo Entertainment System")},
                  {QStringLiteral("megadrive"), QStringLiteral("Mega Drive")},
                  {QStringLiteral("psx"), QStringLiteral("PlayStation")}};
+    m_apps.clear();
     // A single file, a three-file one, a multi-disc m3u set (one entry: its descriptor first, the
     // primary is the first disc's data track), an unidentified dump and one that needs a system.
     m_entries = {
@@ -360,9 +361,10 @@ void MockRomsManageBackend::call(int call, const Member &member, const QVariantL
         status = gate(member);
     if (status.isEmpty())
         status = handle(name, args, values);
-    // A request (Delete, StartImport, Play) that opened: its response waits for this reply.
-    const bool opened = status == Ok
-        && (name == QLatin1String("Delete") || name == QLatin1String("StartImport") || name == QLatin1String("Play"));
+    // A request that opened: its response waits for this reply.
+    static const QStringList requests{QStringLiteral("Delete"), QStringLiteral("StartImport"), QStringLiteral("Play"),
+                                      QStringLiteral("ChooseDefaultApp")};
+    const bool opened = status == Ok && requests.contains(name);
     const QString request = opened ? values.value(0).toString() : QString();
     if (status != Ok)
         values.clear();
@@ -390,8 +392,7 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         for (auto it = filter.cbegin(); it != filter.cend(); ++it) {
             const QString &key = it.key();
             const QVariant &v = it.value();
-            const bool ok = (key == QLatin1String("system")
-                             && std::any_of(m_systems.cbegin(), m_systems.cend(), [&v](const auto &s) { return v.toString() == s.first && v.metaType().id() == QMetaType::QString; }))
+            const bool ok = (key == QLatin1String("system") && isSystem(v))
                             || (key == QLatin1String("ids") && isEntryIds(v)) || (key == QLatin1String("location") && isLocation(v))
                             || (key == QLatin1String("state") && v.metaType().id() == QMetaType::QString
                                 && QStringList{QStringLiteral("unidentified"), QStringLiteral("needs-system"), QStringLiteral("unavailable")}.contains(v.toString()));
@@ -464,9 +465,8 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             return InvalidArgument;
         const QString key = fix.firstKey();
         const QString value = fix.first().toString();
-        const bool knownSystem = std::any_of(m_systems.cbegin(), m_systems.cend(), [&value](const auto &s) { return s.first == value; });
         if ((key == QLatin1String("match") && (value.isEmpty() || !isPlainText(value, 64)))
-            || (key == QLatin1String("system") && !knownSystem) || (key == QLatin1String("title") && !isPlainText(value, MaxQuery))
+            || (key == QLatin1String("system") && !isSystem(value)) || (key == QLatin1String("title") && !isPlainText(value, MaxQuery))
             || (key != QLatin1String("match") && key != QLatin1String("system") && key != QLatin1String("title")))
             return InvalidArgument;
         if (!scripted.isEmpty())
@@ -504,7 +504,7 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             return InvalidArgument;
         if (!scripted.isEmpty())
             return scripted;
-        return openRequestFor(QStringLiteral("delete"), args.value(0).toStringList(), values);
+        return openRequestFor({{}, QStringLiteral("delete"), args.value(0).toStringList(), {}}, values);
     }
     if (name == QLatin1String("StartImport")) {
         const QVariantMap a = args.value(0).toMap();
@@ -512,14 +512,45 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             return InvalidArgument;
         if (!scripted.isEmpty())
             return scripted;
-        return openRequestFor(QStringLiteral("start-import"), {}, values);
+        return openRequestFor({{}, QStringLiteral("start-import"), {}, {}}, values);
     }
     if (name == QLatin1String("Play")) {
         if (!isEntryId(args.value(0)))
             return InvalidArgument;
         if (!scripted.isEmpty())
             return scripted;
-        return openRequestFor(QStringLiteral("play"), {args.value(0).toString()}, values);
+        return openRequestFor({{}, QStringLiteral("play"), {args.value(0).toString()}, {}}, values);
+    }
+    if (name == QLatin1String("HasApp")) {
+        if (!isEntryId(args.value(0)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        const QString id = args.value(0).toString();
+        const QVariantMap *e = entry(id);
+        const QString system = e ? e->value(QStringLiteral("system")).toString() : QString();
+        if (system.isEmpty())   // Library1 lists no entry that needs a system
+            return NotFound;
+        const bool port = !m_apps.value(QStringLiteral("rom:") + id).names.isEmpty();
+        values = {port || !appsOf(system).names.isEmpty()};
+        return Ok;
+    }
+    if (name == QLatin1String("DefaultApp")) {
+        if (!isSystem(args.value(0)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        const Apps apps = appsOf(args.value(0).toString());
+        const QString only = apps.names.size() == 1 ? apps.names.first() : QString();
+        values = {apps.chosen.isEmpty() ? only : apps.chosen, !apps.chosen.isEmpty(), !apps.names.isEmpty()};
+        return Ok;
+    }
+    if (name == QLatin1String("ChooseDefaultApp")) {
+        if (!isSystem(args.value(0)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor({{}, QStringLiteral("choose-default-app"), {}, args.value(0).toString()}, values);
     }
     if (name == QLatin1String("ListLocations")) {
         if (!scripted.isEmpty())
@@ -578,7 +609,9 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         // GameData1's rule: an admin any job, any other profile only the jobs it started.
         if (!j->value(QStringLiteral("mine")).toBool() && m_role != QLatin1String("admin"))
             return NotAllowed;
-        if (j->value(QStringLiteral("state")).toString() != QLatin1String("finished")) {
+        // GameData1's too: a job is stopped only while the drive is read; once copying it ends as it would.
+        if (j->value(QStringLiteral("state")).toString() != QLatin1String("finished")
+            && j->value(QStringLiteral("phase")).toString() == QLatin1String("scan")) {
             j->insert(QStringLiteral("state"), QStringLiteral("finished"));
             j->insert(QStringLiteral("status"), QStringLiteral("cancelled"));
             send("JobChanged", {*j});
@@ -634,11 +667,34 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
     return QStringLiteral("failed");
 }
 
-QString MockRomsManageBackend::openRequestFor(const QString &action, const QStringList &ids, QVariantList &values)
+bool MockRomsManageBackend::isSystem(const QVariant &v) const
+{
+    return v.metaType().id() == QMetaType::QString
+        && std::any_of(m_systems.cbegin(), m_systems.cend(), [&v](const auto &s) { return s.first == v.toString(); });
+}
+
+MockRomsManageBackend::Apps MockRomsManageBackend::appsOf(const QString &system) const
+{
+    return m_apps.value(QStringLiteral("system:") + system, {{QStringLiteral("Mock Emulator")}, QString()});
+}
+
+bool MockRomsManageBackend::setApps(const QString &item, const QStringList &names, const QString &chosen)
+{
+    const QString id = item.section(QLatin1Char(':'), 1);
+    const bool system = item.startsWith(QLatin1String("system:")) && isSystem(id);
+    const bool game = item.startsWith(QLatin1String("rom:")) && entry(id);
+    if (!(system || game) || !(chosen.isEmpty() || (system && names.contains(chosen))))
+        return false;
+    m_apps.insert(item, {names, chosen});
+    return true;
+}
+
+QString MockRomsManageBackend::openRequestFor(const Request &request, QVariantList &values)
 {
     if (!m_open.id.isEmpty())
         return Busy;   // one request per instance, across both ROM doors
-    m_open = Request{hexId(++m_nextId), action, ids};
+    m_open = request;
+    m_open.id = hexId(++m_nextId);
     values = {m_open.id};
     return Ok;
 }
@@ -662,6 +718,14 @@ bool MockRomsManageBackend::answer(const QString &status)
         }
         if (!removed.isEmpty())
             sendEntriesChanged(QStringList(), removed, QStringList());
+    } else if (status == Ok && request.action == QLatin1String("choose-default-app")) {
+        Apps apps = appsOf(request.system);
+        for (const QString &name : std::as_const(apps.names)) {
+            if (name != apps.chosen) {
+                setApps(QStringLiteral("system:") + request.system, apps.names, name);
+                break;
+            }
+        }
     } else if (status == Ok && request.action == QLatin1String("start-import")) {
         jobId = hexId(++m_nextId);
         const QVariantMap j{{QStringLiteral("id"), jobId},
@@ -670,7 +734,7 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("state"), QStringLiteral("running")},
                             {QStringLiteral("status"), QString()},
                             {QStringLiteral("reason"), QString()},
-                            {QStringLiteral("phase"), QStringLiteral("copy")},
+                            {QStringLiteral("phase"), QStringLiteral("scan")},
                             {QStringLiteral("percent"), 0u},
                             {QStringLiteral("bytes_done"), qulonglong(0)},
                             {QStringLiteral("bytes_total"), qulonglong(41024)},

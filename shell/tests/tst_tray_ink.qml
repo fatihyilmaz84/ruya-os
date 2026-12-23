@@ -259,7 +259,7 @@ Item {
         // The hero layer in front, and the hero showing a picture (the shell's own `heroArt.show`, as for a focused item).
         function front() { return find("heroArt").showB ? find("heroArtB") : find("heroArtA") }
         function showHero(picture) {
-            find("heroArt").show({ id: "test:" + picture, title: "Hero", art: { tile: picture } })
+            find("heroArt").show({ id: "test:" + picture, title: "Hero", art: { hero: picture } })
             compare(front().picture, picture)
         }
         // Every item's ink: the nav's words, the bell, the battery chips and "N more", the profile, the clock.

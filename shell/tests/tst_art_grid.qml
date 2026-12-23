@@ -119,6 +119,26 @@ Item {
             return caption.mapToItem(null, 0, caption.height).y
         }
 
+        // The grid has come to rest after a change of its room or size: the title done moving, the cursor's card in its cell, and
+        // the view on a whole row with that row among the whole ones, not past the last. "On a whole row, caption above the
+        // shade" is not enough: a layout pass before the grid's deferred scroll leaves it so with the card above the clip.
+        function atRest(grid) {
+            const rows = rowsScrolled(grid)
+            const top = Math.round(rows)
+            const row = Math.floor(grid.currentIndex / grid.columns)
+            const lowest = Math.max(0, Math.floor((grid.count - 1) / grid.columns) - grid.wholeRows + 1)
+            return (grid.headOpacity === 0 || grid.headOpacity === 1) && onWholeRow(grid)
+                && top <= lowest && row >= top && row < top + grid.wholeRows
+                && Math.abs(grid.currentItem.y - grid.originY - row * grid.cellHeight) < 0.5
+        }
+        function tryRest(grid, label) {
+            // Not tryVerify: its message is built before the wait, so it would name the rows at the start.
+            for (let waited = 0; !atRest(grid) && waited < 2000; waited += 10)
+                wait(10)
+            verify(atRest(grid), label + ": the grid comes to rest; it ended scrolled by " + rowsScrolled(grid)
+                + " rows, the cursor in row " + Math.floor(grid.currentIndex / grid.columns))
+        }
+
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
         function checkFocusedClear(grid, label) {
             const card = grid.currentItem
@@ -282,6 +302,95 @@ Item {
             checkFocusedClear(grid, "one row up")
         }
 
+        // ---- the focused card's full name (04 §5.13, RUY-2182) -----------------------------------------------------
+
+        // The focus alone tells two versions of a long name apart, at every UI size; the line lies between the focused card and
+        // the hints.
+        function test_the_focused_games_full_name_data() {
+            const rows = []
+            for (const h of [1080, 720])
+                for (const scale of [100, 125, 150, 200])
+                    rows.push({ tag: h + "p, " + scale + " %", h: h, scale: scale, lang: scale === 125 ? "tr" : "en" })
+            return rows
+        }
+        function test_the_focused_games_full_name(data) {
+            size(data.h * 16 / 9, data.h)
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            const grid = start("versions", 22, "games")
+            const name = find("focusedName"), line = findChild(name, "focusedNameLine")
+            const say = entry => {
+                grid.currentIndex = grid.ids.indexOf("rom:7a00000000000000000000000000000" + entry)
+                tryCompare(line, "fullText", grid.currentItem.fullName)
+                verify(name.visible && !line.truncated && line.contentWidth <= host.width * 0.9 + 1, "inside the safe area: " + line.text)
+                tryRest(grid, line.text)
+                checkFocusedClear(grid, line.text)
+                tryVerify(() => grid.currentItem.mapToItem(tc.shell, 0, grid.currentItem.height).y <= name.y, 2000, "under the focused card")
+                return line.text
+            }
+            const first = say("a")
+            verify(first.startsWith("Harbour Lights") && first.endsWith(" (Europe) (Rev 1)"), first)
+            // The start and the brackets, not the whole line: a "1" is narrower than a "2", so the cut may fall a letter apart.
+            const second = say("b")
+            verify(second.startsWith("Harbour Lights") && second.endsWith(" (Europe) (Rev 2)"), second)
+            verify(findChild(grid.currentItem, "artCardTitle").truncated, "the card cuts it")
+            compare(say("c"), "Usagi Story (USA)")
+            compare(grid.currentItem.Accessible.name, "Usagi Story (USA)", "a screen reader says it too")
+            fuzzyCompare(name.x, host.width * 0.05, 0.5, "from the safe edge")
+            fuzzyCompare(name.y + name.height, find("hintBar").y - 16 * tc.shell.u, 0.5, "over the hints")
+
+            // What takes the focus takes the line with it; the risen grid stays.
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => find("optionsMenu").opacity === 1 && !grid.activeFocus, 2000, "the card's menu")
+            verify(!name.visible, "a menu has the focus")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => name.visible && line.text === "Usagi Story (USA)", 2000, "back on the card")
+            tc.shell.openPage("appDetail", { id: grid.ids[grid.currentIndex] })
+            tryVerify(() => !name.visible, 2000, "the game page has its own title")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => name.visible && line.text === "Usagi Story (USA)", 2000, "back on the card")
+            grid.currentIndex = 0
+            keyClick(Qt.Key_Up)
+            verify(find("gamesFilter").activeFocus)
+            verify(!name.visible, "no card has the focus")
+        }
+
+        function test_an_apps_name_stands_there_too() {
+            size(1920, 1080)
+            const grid = start("apps", 19, "apps")
+            const line = findChild(find("focusedName"), "focusedNameLine")
+            tryVerify(() => find("focusedName").visible && line.text === grid.currentItem.title)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => line.text === grid.currentItem.title && grid.currentIndex === 1)
+        }
+
+        function test_no_name_line_under_the_launch_splash() {
+            size(1920, 1080)
+            const grid = start("versions", 22, "games")
+            const name = find("focusedName")
+            tryVerify(() => name.visible)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("launchSplash").activeFocus, 2000, "the launch splash")
+            verify(!name.visible)
+        }
+
+        // The pill of a card in the row that peeks would stand in the line's way: it comes with the row.
+        function test_a_peeking_card_draws_no_state_pill() {
+            size(1920, 1080)
+            const grid = start("versions", 22, "games")
+            const at = grid.ids.indexOf("rom:7a00000000000000000000000000000d")
+            verify(at >= grid.columns, "not in the first row")
+            grid.currentIndex = at - grid.columns
+            tryVerify(() => grid.itemAtIndex(at) !== null)
+            const card = grid.itemAtIndex(at)
+            compare(card.Accessible.name, "Tin Parade (Japan), Unavailable")
+            tryVerify(() => !findChild(card, "artCardPill").visible, 2000, "its row peeks")
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, at)
+            tryVerify(() => findChild(card, "artCardPill").visible, 2000, "its row has the focus")
+        }
+
         // ---- the room (04 §5.13 "Room") ---------------------------------------------------------------------------
 
         // Where a whole card does not fit, the grid takes the title's room (and the filter row's) while it has the focus; then
@@ -308,6 +417,7 @@ Item {
                 tryVerify(() => headsAt(room ? 0 : 1), 2000, at + ": the title and the bar give way")
                 if (room)
                     tryVerify(() => Math.abs(cardTop() - nav.y - nav.height - 40 * grid.u) < 1, 2000, at + ": the first row stands 40 under the top bar")
+                tryRest(grid, at)
                 checkFocusedClear(grid, at)
                 keyClick(Qt.Key_Down)
                 compare(grid.currentIndex, columns)
@@ -338,9 +448,11 @@ Item {
                 tryCompare(Theme, "uiScale", scale / 100)
                 tryCompare(grid, "columns", columns)
                 tryCompare(grid, "headOpacity", scale === 100 ? 1 : 0)
+                // What a rendered frame may do before the grid's deferred scroll (Linux, train 13): here on every run.
+                grid.forceLayout()
                 compare(grid.ids[grid.currentIndex], id, at)
                 verify(grid.activeFocus && grid.currentItem.focused, at + ": its card shows the focus")
-                tryVerify(() => onWholeRow(grid) && captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000, at + ": at rest on a whole row")
+                tryRest(grid, at)
                 checkFocusedClear(grid, at)
             }
         }
@@ -355,8 +467,10 @@ Item {
             const grid = start(data.scenario, data.items, data.tag)
             const title = titleOf(grid)
             tryCompare(title, "opacity", 0)
+            tryVerify(() => find("focusedName").visible, 2000, "the focused card's name")
             Library.resetMockForTests("empty")
             tryVerify(() => find(data.tag + "OpenStore").activeFocus, 2000, "Open Store has the focus")
+            verify(!find("focusedName").visible, "an empty grid has no name line")
             tryCompare(title, "opacity", 1)
         }
 
@@ -371,7 +485,7 @@ Item {
             tryVerify(() => find("optionsMenu").opacity === 1 && !grid.activeFocus, 2000, "the card's menu")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")
@@ -421,11 +535,9 @@ Item {
             checkFocusedClear(grid, "1080p row 1")
             size(1280, 720)
             tryVerify(() => grid.height < 700, 2000, "the grid follows the window")
-            tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000,
-                      "the grid scrolls the card back above the shade")
             // The grid re-aligns after the resize (`onHeightChanged` -> Qt.callLater(scrollToCurrent)): until it has run, the
             // old contentY is read against the new row height (RUY-1383: "scrolled by 1.42 rows" under load).
-            tryVerify(() => onWholeRow(grid), 2000, "the grid comes to rest on a whole row after the resize")
+            tryRest(grid, "resized to 720p")
             checkFocusedClear(grid, "resized to 720p")
             checkScrolledByWholeRows(grid, "resized to 720p")
         }
@@ -441,6 +553,20 @@ Item {
             tryCompare(grid.itemAtIndex(0), "opacity", 1)
             grid.height = second + grid.shadeReach
             tryCompare(grid.itemAtIndex(6), "opacity", 1, 2000, "clear of the shade")
+        }
+
+        // RUY-2167: the grid has keys of its own, and takes the base's Down for a short last row.
+        function test_down_reaches_the_last_card_of_a_short_last_row() {
+            const grid = createTemporaryObject(gridComponent, host, { u: 0.5, placeWidth: 900, ids: Array.from({ length: 600 }, (x, i) => "item" + i) })
+            compare(grid.columns, 6)
+            grid.ids = grid.ids.slice(0, 599)                  // the last row: 594 to 598
+            grid.forceActiveFocus()
+            grid.currentIndex = 593                            // above the empty place
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 598)
+            verify(onWholeRow(grid))
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 598)
         }
 
         // ---- a change of the list ----
@@ -670,6 +796,23 @@ Item {
             start("apps:" + artFixtures, 19, "apps")
             wait(2400)
             grabImage(tc.shell).save(shotsDir + "/artgrid-apps-ui125-1080.png")
+        }
+
+        function test_zz_screenshots_full_name_data() {
+            return [{ tag: "en-1080", h: 1080, lang: "en", scale: 100 }, { tag: "tr-720", h: 720, lang: "tr", scale: 100 },
+                    { tag: "tr-1080-125", h: 1080, lang: "tr", scale: 125 }, { tag: "en-1080-150", h: 1080, lang: "en", scale: 150 },
+                    { tag: "tr-1080-200", h: 1080, lang: "tr", scale: 200 }, { tag: "en-720-200", h: 720, lang: "en", scale: 200 }]
+        }
+        function test_zz_screenshots_full_name(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale)
+            size(data.h * 16 / 9, data.h)
+            const grid = start("versions", 22, "games")
+            grid.currentIndex = grid.ids.indexOf("rom:7a00000000000000000000000000000b")
+            wait(1500)
+            grabImage(tc.shell).save(shotsDir + "/artgrid-games-full-name-" + data.tag + ".png")
         }
 
         function test_zz_screenshots_games_daylight_720() {

@@ -1438,6 +1438,14 @@ function Test-VmCheckRunner {
             if ($three.Code -ne 1) { $problems += "exit code $($three.Code), want 1" }
             $bad = & $run $noEnd "2"
             if ($bad.Code -eq 0 -or $bad.Out -notmatch "no '#@@ section' lines or no '#@@ end' line") { $problems += "a file without '#@@ end' was not refused: exit $($bad.Code), $($bad.Out)" }
+            # RUY-2192: VMT_ONLY runs the sections it names (with their shared blocks), says PARTIAL and never ends with 0.
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "d-pass a-pass" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 3 -or $some -notmatch "ok   one shared" -or $some -notmatch "ok   four" -or $some -match "FAIL two|before the stop" -or
+                $some -notmatch "(?m)^vm-check tests: PARTIAL run, only a-pass d-pass \(VMT_ONLY\): all passed; not a test of the checks\s*$") { $problems += "VMT_ONLY of two passing sections (exit $someCode): $some" }
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "b-fail" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 1 -or $some -notmatch "PARTIAL run, only b-fail \(VMT_ONLY\): 1 failed") { $problems += "VMT_ONLY of a failing section (exit $someCode): $some" }
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "a-pass nothere" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 1 -or $some -notmatch "FAIL VMT_ONLY: there is no section 'nothere'; the sections: a-pass b-fail c-stops d-pass" -or $some -match "one shared") { $problems += "VMT_ONLY with an unknown name (exit $someCode): $some" }
             $noShared = Join-Path $fx "no-shared.sh"
             [IO.File]::WriteAllText($noShared, $real.Substring(0, $firstSection + 1) + "#@@ section e uses nothere`npass 'e'`n" + $real.Substring($endMark + 1), $enc)
             $bad = & $run $noShared "2"
@@ -1465,7 +1473,7 @@ function Test-VmCheckRunner {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL naming its last ok case and leaves no process behind, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, VMT_ONLY runs only what it names and never ends with 0, a stopped or hung section is a FAIL naming its last ok case and leaves no process behind, no '#@@ end' is refused, RUY-1393)" (-not $problems)
 }
 
 function Test-VmLintVerdict {
@@ -1478,6 +1486,7 @@ function Test-VmLintVerdict {
         @{ Name = "a quick run beside a test-vm-checks.sh summary"; Text = $full + $quick; Code = 0; Good = $false },
         @{ Name = "a run that stops before the summary line"; Text = "    ok   a thing`n"; Code = 0; Good = $false },
         @{ Name = "a full ok line without the test-vm-checks.sh summary"; Text = "    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"; Code = 0; Good = $false },
+        @{ Name = "a partial run (VMT_ONLY)"; Text = "    vm-check tests: PARTIAL run, only kit (VMT_ONLY): all passed; not a test of the checks`n    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"; Code = 0; Good = $false },
         @{ Name = "a run without the full ok line"; Text = "    vm-check tests: all passed`n    VM check lint: ok`n"; Code = 0; Good = $false }
     )
     $problems = @()
@@ -2596,21 +2605,31 @@ exit [int]($global:Case -match "red")
         $code = "$(& $Git -C $dir rev-parse HEAD)".Trim()
         & $Git init -q --bare $origin
         & $Git -C $dir remote add origin $origin
-        # push-main's Linux CI job counts as done.
-        [IO.File]::WriteAllText((Join-Path $dir "output\last-green-linux.txt"), "commit $code`n")
+        # push-main's Linux CI jobs count as done.
+        $linuxDone = { foreach ($m in "last-green-linux.txt", "last-green-linux-services.txt") { [IO.File]::WriteAllText((Join-Path $dir "output\$m"), "commit $code`n") } }
+        & $linuxDone
         # One child runs every case in turn, without a try or a trap of its own, and writes one line per case.
         $driver = Join-Path $dir "output\driver.ps1"
         Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
 param([string]$Cases, [string]$GitExe)
 $global:GitExe = $GitExe          # not the `git` on PATH ($Git above)
 $out = Split-Path -Parent $PSCommandPath
+# push-main's Linux jobs never reach the real WSL: this stands for wsl.exe and ends with the case's "wsl<code>".
+function global:wsl {
+    Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) "..\output\wsl.txt") -Value "$args"
+    $global:LASTEXITCODE = $global:WslExit
+}
+$wslFake = ${function:wsl}; $pathWas = $env:PATH
 foreach ($c in ($Cases -split ",")) {
     $gate, $global:Case = $c -split ":"
-    Remove-Item "$out\ran.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    # "nowsl": no wsl at all, neither the stand-in nor wsl.exe on the PATH.
+    if ($global:Case -match "nowsl") { Remove-Item function:wsl; $env:PATH = "" } else { Set-Item function:global:wsl $wslFake; $env:PATH = $pathWas }
+    Remove-Item "$out\ran.txt", "$out\wsl.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    $global:WslExit = if ($global:Case -match "wsl(\d+)") { [int]$Matches[1] } else { 0 }
     if ($global:Case -match "^docs") { Copy-Item "$out\earlier.txt" "$out\last-green-test.txt" }
     $with = @{}
     if ($global:Case -match "^docs" -and $gate -eq "merge-gate") { $with = @{ Worktree = (Split-Path -Parent $out) } }
-    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String) -replace "\s+", " "
+    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String -Width 2000) -replace "\s+", " "
     $code = $LASTEXITCODE
     $pushed = [bool](& $GitExe --git-dir "$out\origin.git" rev-parse -q --verify refs/heads/main)
     if ($pushed) { & $GitExe --git-dir "$out\origin.git" update-ref -d refs/heads/main }
@@ -2641,6 +2660,66 @@ foreach ($c in ($Cases -split ",")) {
         # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
         $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
         if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
+        # RUY-2192: each Linux job runs without its marker, is skipped with it, refuses the push when red (10) and only
+        # warns when it could not run.
+        $wslLog = Join-Path $dir "output\wsl.txt"
+        foreach ($job in @(@("CI shell", "last-green-linux.txt", "ci-shell-linux.sh"), @("services", "last-green-linux-services.txt", "ci-services-linux.sh"))) {
+            $name, $jobMarker, $script = $job
+            foreach ($wsl in "skip", "0", "10", "6", "7", "none") {
+                & $linuxDone
+                if ($wsl -ne "skip") { Remove-Item -LiteralPath (Join-Path $dir "output\$jobMarker") }
+                $case = "push-main:text marker $(if ($wsl -eq 'none') { 'nowsl' } else { "wsl$(if ($wsl -ne 'skip') { $wsl })" })"
+                $row = "$(& powershell.exe -NoProfile -File $driver $case $Git)"
+                $asked = if (Test-Path -LiteralPath $wslLog) { @(Get-Content -LiteralPath $wslLog) -join " ; " } else { "" }
+                $want = switch ($wsl) {
+                    "skip" { "0\|True\|test\|.*SKIPPED the Linux $name job" }
+                    "0" { "0\|True\|test\|.*Linux $name job: PASSED" }
+                    "10" { "1\|False\|test\|.*NOT PUSHED: the Linux $name job \($script\) is red" }
+                    # The warning, with its repair, is the last line after `pushed:`.
+                    "6" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit 6\).*Repair: .*build\.sh; then: wsl .*$([regex]::Escape($script))\s*$" }
+                    "7" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit 7\).*Repair: cd services; cargo fetch --locked; then: wsl .*$([regex]::Escape($script))\s*$" }
+                    "none" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit -1\).*Repair: install WSL.*$([regex]::Escape($script))\s*$" }
+                }
+                $ran = if ($wsl -in "skip", "none") { -not $asked } else { $asked -match "scripts/$([regex]::Escape($script))" -and $asked -notmatch ";" -and $asked -match "RUYA_CI_COMMIT=$code" }
+                if ($row -notmatch "\|$want" -or -not $ran) { $problems += "push-main, Linux $name job, $wsl : asked '$asked': $row" }
+            }
+        }
+        # What starts which job: a change of api\ is read by the services' tests only, one of docs\dev-setup.md by neither.
+        foreach ($change in @(@("api\x.xml", "would run the Linux services job"), @("docs\dev-setup.md", "SKIPPED the Linux services job"))) {
+            & $linuxDone
+            $file = Join-Path $dir $change[0]
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+            Set-Content -LiteralPath $file -Value "changed"
+            $null = Save-ScriptFixture $dir
+            $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+            if (-not $said.Contains($change[1]) -or -not $said.Contains("SKIPPED the Linux CI shell job")) { $problems += "push-main -DryRun after a change of $($change[0]): $said" }
+            & $Git -C $dir reset -q --hard $code
+        }
+        # The reset takes the folder it emptied along; the cases below write into it.
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "docs") | Out-Null
+        # Both jobs see a file whose name git quotes, and run when git cannot compare with the marker's commit (one
+        # whose tree this repository does not have).
+        $accented = "Pok$([char]0x00E9)mon"
+        foreach ($change in @("shell\$accented.qml", "services\$accented.rs")) {
+            & $linuxDone
+            $file = Join-Path $dir $change
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+            Set-Content -LiteralPath $file -Value "changed"
+            $null = Save-ScriptFixture $dir
+            $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+            $job = if ($change -like "shell*") { "CI shell" } else { "services" }
+            if (-not $said.Contains("would run the Linux $job job")) { $problems += "push-main -DryRun after a change of a non-ASCII file in $(Split-Path -Parent $change): $said" }
+            & $Git -C $dir reset -q --hard $code
+        }
+        $object = Join-Path $dir "output\broken-commit"
+        [IO.File]::WriteAllText($object, "tree $('1' * 40)`nauthor c <c@example.org> 0 +0000`ncommitter c <c@example.org> 0 +0000`n`nbroken`n")
+        $broken = "$(& $Git -C $dir hash-object -t commit -w $object)".Trim()
+        foreach ($m in "last-green-linux.txt", "last-green-linux-services.txt") { [IO.File]::WriteAllText((Join-Path $dir "output\$m"), "commit $broken`n") }
+        $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+        foreach ($job in "CI shell", "services") {
+            if ($said -notmatch "would run the Linux $job job .*?git cannot compare") { $problems += "push-main -DryRun, a marker git cannot compare with, $job : $said" }
+        }
+        & $linuxDone
         # RUY-2055: a green run whose HEAD moved is no red one: the merge gate says so and does not ask for a revert.
         $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved" $Git)"
         if ($said -notmatch "^merge-gate:text moved\|1\|.*NOT PROVEN: dev\.ps1 test was green, but HEAD moved during the run" -or $said -cmatch "RED:|revert") { $problems += "a green run whose HEAD moved: $said" }
@@ -2732,7 +2811,7 @@ foreach ($c in ($Cases -split ",")) {
         }
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
+    Record "gate proof self-check (the Linux jobs run, are skipped, refuse when red and warn when they cannot run; a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
 }
 
 # The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.
@@ -2742,6 +2821,15 @@ function Test-ExceptionTraps {
     Record "exception trap lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-exception-traps.ps1") -SelfTest
     Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
+}
+
+# The rules live in scripts\lint-linux-paths.ps1 (shared with CI, which runs it with pwsh): RUY-2186.
+function Test-LinuxPaths {
+    Step "Linux path lint (no script that CI runs on Linux gives .NET a path with a backslash)"
+    & (Join-Path $PSScriptRoot "lint-linux-paths.ps1")
+    Record "Linux path lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-linux-paths.ps1") -SelfTest
+    Record "Linux path lint self-test" ($LASTEXITCODE -eq 0)
 }
 
 # A script fixture whose dev.ps1 is this file with every step replaced by `Invoke-Stub '<its name>'`; $Stubs defines
@@ -3456,6 +3544,15 @@ function Test-SpecComponents {
 }
 
 # RUY-889: no new copied block of 80+ tokens in shell, services or scripts: scripts\lint-duplicates.ps1 (shared with CI).
+# The rules live in scripts\lint-adr-refs.ps1 (shared with CI, which runs it with pwsh): RUY-1921.
+function Test-AdrRefs {
+    Step "ADR reference lint (every ADR, amendment and point named in a tracked file is in 00-overview.md)"
+    & (Join-Path $PSScriptRoot "lint-adr-refs.ps1")
+    Record "ADR reference lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-adr-refs.ps1") -SelfTest
+    Record "ADR reference lint self-test" ($LASTEXITCODE -eq 0)
+}
+
 function Test-Duplicates {
     Step "duplicate-code lint (new copied blocks fail; old ones are on the baseline)"
     & (Join-Path $PSScriptRoot "lint-duplicates.ps1")
@@ -3552,6 +3649,7 @@ function Test-SourceLints {
     Test-FontCoverage
     Test-QmlTests
     Test-ExceptionTraps
+    Test-LinuxPaths
     Test-AppLintCoverage
     Test-LintCSharp
     Test-QmlMembers
@@ -3567,6 +3665,7 @@ function Test-SourceLints {
     Test-PrivateState
     Test-FlatpakGlobal
     Test-BusPolicies
+    Test-AdrRefs
 }
 
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check

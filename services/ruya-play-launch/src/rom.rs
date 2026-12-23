@@ -11,7 +11,8 @@
 //! 3. else `RequestRomAccess("hash", {system, sha1s})` and the wait for its answer (the door ends
 //!    a request at 600 s; [`ANSWER_WAIT`] adds a margin), then `ListRoms("held")` again. A
 //!    `HeldChanged` while waiting (the console bound a launch ROM) is read too: a match ends the
-//!    wait and the request is cancelled;
+//!    wait. A request the door has not answered is cancelled however the wait is left (a match
+//!    held, the time run out, an error);
 //! 4. of several matches, the one whose sha1 comes first in the package's list, then
 //!    the one with the most discs, then the lowest id;
 //! 5. `OpenRom(id)`: a single file is `/proc/self/fd/<n>`; a set is a folder of links,
@@ -130,6 +131,21 @@ fn held_match(
     Ok(pick(need, held))
 }
 
+/// A request of ours that the door has not answered. It is cancelled when it is left (dropped
+/// with its id still there), whichever way the wait ends: no return can forget it.
+struct OpenRequest<'a> {
+    door: &'a mut dyn DoorClient,
+    id: Option<String>,
+}
+
+impl Drop for OpenRequest<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            let _ = self.door.cancel_request(id);
+        }
+    }
+}
+
 /// Ask the player (a request by hash) and wait for the answer: the entry the answer gave, or the
 /// launch ROM a `HeldChanged` bound meanwhile.
 fn ask(need: &RomRequirement, door: &mut dyn DoorClient) -> Result<HeldRom, Failure> {
@@ -139,12 +155,19 @@ fn ask(need: &RomRequirement, door: &mut dyn DoorClient) -> Result<HeldRom, Fail
     if word != status::OK {
         return Err(refused(need, "RequestRomAccess", &word));
     }
+    let mut open = OpenRequest {
+        door,
+        id: Some(request),
+    };
     let deadline = Instant::now() + ANSWER_WAIT;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        match door.next_event(left).map_err(|e| door_error(need, e))? {
+        match open
+            .door
+            .next_event(left)
+            .map_err(|e| door_error(need, e))?
+        {
             None => {
-                let _ = door.cancel_request(&request);
                 return Err(failed(
                     need,
                     &format!(
@@ -154,21 +177,21 @@ fn ask(need: &RomRequirement, door: &mut dyn DoorClient) -> Result<HeldRom, Fail
                 ));
             }
             Some(DoorEvent::HeldChanged) => {
-                if let Some(entry) = held_match(need, door)? {
-                    // Bound by the console while the request was open: the request is not needed.
-                    let _ = door.cancel_request(&request);
+                // Bound by the console while the request was open: the request is not needed.
+                if let Some(entry) = held_match(need, &mut *open.door)? {
                     return Ok(entry);
                 }
             }
             Some(DoorEvent::Response {
-                request: r,
+                request,
                 status: word,
                 ..
-            }) if r == request => {
+            }) if open.id.as_ref() == Some(&request) => {
+                open.id = None; // answered: the door has ended it
                 if word != status::OK {
                     return Err(refused(need, "the request", &word));
                 }
-                return held_match(need, door)?.ok_or_else(|| {
+                return held_match(need, &mut *open.door)?.ok_or_else(|| {
                     Failure::new(
                         codes::MISMATCH,
                         format!(

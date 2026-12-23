@@ -11,12 +11,16 @@
 //! Cost: one pass over the entries to index them by SHA-1, then per port only the entries of its
 //! own SHA-1s (at most 16): no call, no file, no spawn.
 //!
+//! `matches` answers the same for a requirement alone (Library1 `MatchRom`, RUY-2009): a package that
+//! is not installed is no item.
+//!
 //! A match also carries the label the package gives its dump (ADR-039 amendment 3), read by the
 //! rank the match has already: package text for the port's own page, never part of the matching.
 
 use std::collections::{BTreeMap, HashMap};
 
-use ruya_play_format::manifest::{RomCandidate, RomRequirement};
+use ruya_play_format::limits::MAX_ROM_DUMPS;
+use ruya_play_format::manifest::{Localized, RomCandidate, RomDump, RomRequirement};
 
 use crate::catalog::{clip, Item};
 
@@ -33,11 +37,12 @@ fn label(need: &RomRequirement, entry: &Entry) -> Option<String> {
     clip(dump.label.as_deref()?)
 }
 
-/// Links the ports among `flatpak` with the entries among `roms`: every earlier link is replaced.
-/// A port's matches are in the pick order; an entry's ports in the order of `flatpak` (the Flatpak
-/// list's: title, then id). An entry without a valid primary SHA-1 matches nothing.
-pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
-    let found: Vec<(usize, Vec<Match>)> = {
+/// The entries of a collection by their primary SHA-1.
+struct BySha1<'a>(HashMap<&'a str, Vec<Entry<'a>>>);
+
+impl<'a> BySha1<'a> {
+    /// `roms`; an entry without a valid primary SHA-1 is not in it.
+    fn new(roms: &'a [Item]) -> Self {
         let mut by_sha1: HashMap<&str, Vec<Entry>> = HashMap::new();
         for (n, item) in roms.iter().enumerate() {
             if let Some(rom) = &item.rom {
@@ -52,24 +57,64 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
                 }
             }
         }
+        BySha1(by_sha1)
+    }
+
+    /// The entries `need` can use, in the pick order.
+    fn matches(&self, need: &RomRequirement) -> Vec<Entry<'a>> {
+        let candidates: Vec<Entry> = need
+            .dumps
+            .iter()
+            .filter_map(|d| self.0.get(d.sha1.as_str()))
+            .flatten()
+            .copied()
+            .collect();
+        let order = need.pick_order(candidates.iter().map(|(_, key)| *key));
+        order.into_iter().map(|i| candidates[i]).collect()
+    }
+}
+
+/// The requirement of a package that is not installed, by its system and its dumps' SHA-1s in their
+/// order: what decides the match, and no more. `None` when a `play.json` could not say it: another
+/// system id grammar, no dump, too many, a malformed SHA-1 or one named twice.
+pub fn requirement(system: &str, sha1s: &[String]) -> Option<RomRequirement> {
+    let good =
+        |(n, sha1): (usize, &String)| ruya_ids::valid_sha1(sha1) && !sha1s[..n].contains(sha1);
+    let valid = ruya_ids::valid_system_id(system)
+        && (1..=MAX_ROM_DUMPS).contains(&sha1s.len())
+        && sha1s.iter().enumerate().all(good);
+    let dump = |sha1: &String| RomDump {
+        sha1: sha1.clone(),
+        label: None,
+        size: None,
+    };
+    valid.then(|| RomRequirement {
+        system: system.to_owned(),
+        name: Localized::new(),
+        dumps: sha1s.iter().map(dump).collect(),
+    })
+}
+
+/// The ids of the entries among `roms` that `need` can use, in the pick order.
+pub fn matches(need: &RomRequirement, roms: &[Item]) -> Vec<String> {
+    let found = BySha1::new(roms).matches(need);
+    found.into_iter().map(|(n, _)| roms[n].id.clone()).collect()
+}
+
+/// Links the ports among `flatpak` with the entries among `roms`: every earlier link is replaced.
+/// A port's matches are in the pick order; an entry's ports in the order of `flatpak` (the Flatpak
+/// list's: title, then id). An entry without a valid primary SHA-1 matches nothing.
+pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
+    let found: Vec<(usize, Vec<Match>)> = {
+        let by_sha1 = BySha1::new(roms);
         flatpak
             .iter()
             .enumerate()
             .filter_map(|(p, item)| {
                 let need = &item.play.as_ref()?.requires_rom.as_ref()?.need;
-                let candidates: Vec<Entry> = need
-                    .dumps
-                    .iter()
-                    .filter_map(|d| by_sha1.get(d.sha1.as_str()))
-                    .flatten()
-                    .copied()
-                    .collect();
-                let order = need.pick_order(candidates.iter().map(|(_, key)| *key));
-                let matches = order
-                    .into_iter()
-                    .map(|i| (candidates[i].0, label(need, &candidates[i])))
-                    .collect();
-                Some((p, matches))
+                let matches = by_sha1.matches(need);
+                let labelled = matches.iter().map(|entry| (entry.0, label(need, entry)));
+                Some((p, labelled.collect()))
             })
             .collect()
     };
@@ -96,7 +141,7 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
             .as_mut()
             .and_then(|play| play.requires_rom.as_mut())
         {
-            needs.matches = matches;
+            needs.matches = Some(matches);
             needs.match_labels = match_labels;
         }
     }
@@ -108,7 +153,6 @@ pub(crate) mod tests {
     use crate::catalog::{Kind, Source};
     use crate::play::{PlayInfo, PlayRom};
     use crate::roms::RomInfo;
-    use ruya_play_format::manifest::{Localized, RomDump, RomRequirement};
 
     pub(crate) const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     pub(crate) const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -192,6 +236,7 @@ pub(crate) mod tests {
             .unwrap()
             .matches
             .clone()
+            .expect("linked")
     }
 
     fn labels(item: &Item) -> Vec<(String, String)> {
@@ -234,6 +279,54 @@ pub(crate) mod tests {
             assert_eq!(ports(r), ["flatpak:play.dx"]);
         }
         assert!(ports(&roms[3]).is_empty(), "no primary SHA-1: no link");
+    }
+
+    /// Library1 `MatchRom`: a requirement on its own matches what an installed port of it does.
+    #[test]
+    fn a_requirement_alone_matches_as_an_installed_port_does() {
+        let mut roms = vec![
+            entry(3, "megadrive", Some(B)),
+            entry(9, "megadrive", Some(A)),
+            entry(4, "megadrive", Some(A)),
+            entry(5, "nes", Some(A)),
+            entry(6, "megadrive", Some(C)),
+            entry(7, "megadrive", None),
+        ];
+        let mut installed = vec![port("dx", &[A, B])];
+        let need = |item: &Item| {
+            let play = item.play.as_ref().unwrap();
+            play.requires_rom.as_ref().unwrap().need.clone()
+        };
+        link(&mut installed, &mut roms);
+        let alone = super::matches(&need(&installed[0]), &roms);
+        assert_eq!(alone, [2, 1, 0].map(|n: usize| roms[n].id.clone()));
+        assert_eq!(alone, matches(&installed[0]));
+        let missing = "d".repeat(40);
+        assert!(super::matches(&need(&port("other", &[&missing])), &roms).is_empty());
+    }
+
+    #[test]
+    fn a_requirement_is_only_what_a_package_could_declare() {
+        let sha1s = |n: usize| -> Vec<String> { (0..n).map(|i| format!("{i:040x}")).collect() };
+        for n in [1, MAX_ROM_DUMPS] {
+            let need = requirement("megadrive", &sha1s(n)).unwrap();
+            assert_eq!(
+                (need.system.as_str(), need.sha1s()),
+                ("megadrive", sha1s(n))
+            );
+        }
+        for (system, list) in [
+            ("megadrive", sha1s(0)),
+            ("megadrive", sha1s(MAX_ROM_DUMPS + 1)),
+            ("megadrive", vec![A.to_uppercase()]),
+            ("megadrive", vec![A[1..].to_owned()]),
+            ("megadrive", vec![A.into(), B.into(), A.into()]),
+            ("", sha1s(1)),
+            ("../nes", sha1s(1)),
+            ("all", sha1s(1)),
+        ] {
+            assert!(requirement(system, &list).is_none(), "{system} {list:?}");
+        }
     }
 
     /// ADR-039 amendment 3: each match has its own dump's label, a match of a dump without one has

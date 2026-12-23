@@ -103,6 +103,9 @@ FocusScope {
         retried()
     }
 
+    // On screen: shown, in the app's active window (a page reads again what may have changed when this turns true).
+    readonly property bool onScreen: visible && Window.active
+
     // Try again was pressed and not every answer is in: the button is dimmed meanwhile (a second press asks nothing),
     // and the caption of a repeated failure is gone, so the same failure answering again is seen to answer (04 §5.6).
     property bool retrying: false

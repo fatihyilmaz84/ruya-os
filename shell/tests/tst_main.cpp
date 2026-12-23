@@ -6,6 +6,7 @@
 #include "KeySender.h"
 #include "KitUiWriter.h"
 #include "LibraryItemRecord.h"
+#include "PlayInfoRecord.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
@@ -46,7 +47,7 @@ Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one
 // colour; redblue is red on the left half and blue on the right; grey and pastel exercise the
-// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
+// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band; coverwhite, coverblack and coverbusy the ring on art. Exposed to the tests as `artFixtures` (a path); the mock library and store take
 // the first six as card art (MockArt.h).
 static QString writeArtFixtures(const QTemporaryDir &dir)
 {
@@ -134,6 +135,22 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     QImage flat(160, 90, QImage::Format_RGB32);
     flat.fill(QColor(150, 150, 150));
     flat.save(dir.filePath(QStringLiteral("greyflat.png")));
+
+    // Covers for the ring on art (RUY-2180, 04 §4): all white, all black, and a check of both with a strong colour.
+    for (const char *name : {"coverwhite", "coverblack", "coverbusy"}) {
+        const bool white = qstrcmp(name, "coverwhite") == 0;
+        QImage cover(300, 450, QImage::Format_RGB32);
+        cover.fill(white ? Qt::white : Qt::black);
+        if (qstrcmp(name, "coverbusy") == 0) {
+            QPainter painter(&cover);
+            const QColor colours[] = {Qt::white, Qt::black, QColor(230, 60, 40)};
+            for (int y = 0; y < 450; y += 15) {
+                for (int x = 0; x < 300; x += 15)
+                    painter.fillRect(x, y, 15, 15, colours[(x / 15 + y / 15) % 3]);
+            }
+        }
+        cover.save(dir.filePath(QLatin1String(name) + QStringLiteral(".png")));
+    }
     // Three pictures that cannot be mistaken for a dark failed load (RUY-856, the .play fixture's hero, card and cover): a teal
     // scene with a sun and stripes, an orange card with big circles, a portrait violet cover with a diamond.
     auto scene = [&](const char *name, int w, int h, const QColor &from, const QColor &to, const QColor &mark, int kind) {
@@ -173,6 +190,14 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     // Narrower than 0.75 x a cover card's own 2:3 (0.4): only `cropKeep` 0 keeps it from being fitted there.
     scene("boxslim", 200, 500, QColor(90, 90, 100), QColor(30, 30, 40), QColor(255, 180, 180), 2);
     scene("widehd", 1920, 1080, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
+    // A ROM's own screen (04 §5.16, RUY-2151): 256 x 224, every pixel white or black and never its neighbour's colour, so any
+    // smoothing and any pixel of another size shows.
+    QImage snap(256, 224, QImage::Format_RGB32);
+    for (int y = 0; y < snap.height(); ++y) {
+        for (int x = 0; x < snap.width(); ++x)
+            snap.setPixelColor(x, y, (x + y) % 2 == 0 ? Qt::white : Qt::black);
+    }
+    snap.save(dir.filePath(QStringLiteral("snap.png")));
     // A logo (RUY-856): white letters on a transparent ground, as a .play package's logo.webp.
     QImage logo(480, 120, QImage::Format_ARGB32);
     logo.fill(Qt::transparent);
@@ -347,11 +372,39 @@ static QString checkGameDataEntry()
     return problem.trimmed();
 }
 
+// The Inspect record of Play1 as the client reads it (RUY-2009): every play_rom_* key of a package that needs a ROM reaches
+// QML, and a package that needs none has none of them. Returns "" or what went wrong; tst_installusb.qml asserts it
+// (`playInfoCheck`).
+static QString checkPlayInfoRecord()
+{
+    const QStringList sha1s{QString(40, QLatin1Char('a')), QString(40, QLatin1Char('b'))};
+    const QVariantMap port{{QStringLiteral("id"), QStringLiteral("com.example.dx")},
+                           {QStringLiteral("play_rom_system"), QStringLiteral("megadrive")},
+                           {QStringLiteral("play_rom_system_name"), QStringLiteral("Sega Mega Drive / Genesis")},
+                           {QStringLiteral("play_rom_name"), QStringLiteral("Lanternfall")},
+                           {QStringLiteral("play_rom_size"), qulonglong(1048576)},
+                           {QStringLiteral("play_rom_sha1s"), sha1s}};
+    const QVariantMap seen = playInfoFromRecord(QStringLiteral("/x"), port).toVariant();
+    const QVariantMap want{{QStringLiteral("playRomSystem"), QStringLiteral("megadrive")},
+                           {QStringLiteral("playRomSystemName"), QStringLiteral("Sega Mega Drive / Genesis")},
+                           {QStringLiteral("playRomName"), QStringLiteral("Lanternfall")},
+                           {QStringLiteral("playRomSize"), qint64(1048576)},
+                           {QStringLiteral("playRomSha1s"), sha1s}};
+    QString problem;
+    for (auto it = want.cbegin(); it != want.cend(); ++it) {
+        if (seen.value(it.key()) != it.value())
+            problem += QStringLiteral(" %1 is not read").arg(it.key());
+        if (playInfoFromRecord(QStringLiteral("/x"), {{QStringLiteral("id"), QStringLiteral("a.b.c")}}).toVariant().contains(it.key()))
+            problem += QStringLiteral(" a package that needs no ROM has %1").arg(it.key());
+    }
+    return problem;
+}
+
 // The Item record of Library1.ListItems as the client reads it (RUY-1985 keys, RUY-1986): every play_rom_* key of a port and
 // every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
 // play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
 // installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
-// tst_library_roms.qml asserts it (`libraryItemCheck`).
+// tst_port_copy.qml asserts it (`libraryItemCheck`).
 static QString checkLibraryItemRecord()
 {
     QString problem;
@@ -377,6 +430,10 @@ static QString checkLibraryItemRecord()
     const LibraryItem unsized = libraryItemFromRecord(noSize);
     if (!unsized.requiresRom || unsized.playRomSize != 0 || !unsized.playRomMatches.isEmpty())
         problem += QStringLiteral(" a missing play_rom_size is not 0 or lost the requirement");
+    // No play_rom_matches: the collection is not read yet, which is not "no copy" (RUY-2009): QML has no such key.
+    if (unsized.playRomMatchesKnown || unsized.toVariant().contains(QStringLiteral("playRomMatches"))
+        || !item.playRomMatchesKnown || item.toVariant().value(QStringLiteral("playRomMatches")).toStringList() != matches)
+        problem += QStringLiteral(" a missing play_rom_matches reads as a list");
     // No play_rom_system: an ordinary .play game.
     QVariantMap plain = port;
     plain.remove(QStringLiteral("play_rom_system"));
@@ -786,6 +843,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
         static const QString libraryItem = checkLibraryItemRecord();
         engine->rootContext()->setContextProperty(QStringLiteral("libraryItemCheck"), libraryItem);
+        static const QString playInfo = checkPlayInfoRecord();
+        engine->rootContext()->setContextProperty(QStringLiteral("playInfoCheck"), playInfo);
         static const QString accessAnswer = checkAccessAnswerArguments();
         engine->rootContext()->setContextProperty(QStringLiteral("accessAnswerCheck"), accessAnswer);
         static const QString wallpaperCheck = checkWallpaperPersistence();

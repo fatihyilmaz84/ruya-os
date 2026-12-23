@@ -70,8 +70,9 @@ pub struct PlayRom {
     /// ([`english`], the rule `title` follows), cleaned by `catalog::clip`.
     pub name: String,
     /// The ROM items (`rom:<entry-id>`) of the collection the package can use, in the launcher's
-    /// pick order (`romlink::link`); empty when none is there.
-    pub matches: Vec<String>,
+    /// pick order (`romlink::link`); empty when none is there, `None` until the collection was
+    /// read once in this run: whether the player has a copy cannot be told then.
+    pub matches: Option<Vec<String>>,
     /// The label the package gives the dump a match is, by the match's id, cleaned by
     /// `catalog::clip` (`romlink::link`); a match of a dump without one is not here. Display only.
     pub match_labels: BTreeMap<String, String>,
@@ -80,22 +81,16 @@ pub struct PlayRom {
 impl PlayRom {
     /// The entry `need` of a package, its system named by `systems`; no match yet.
     pub fn new(need: RomRequirement, systems: Option<&Systems>) -> PlayRom {
-        let system_name = systems
-            .and_then(|s| s.get(&need.system))
-            .map_or_else(|| need.system.clone(), |s| s.name.clone());
+        let system = need.system.as_str();
+        let system_name = systems.map_or(system, |s| s.name_of(system)).to_owned();
         let name = english(&need.name).and_then(clip).unwrap_or_default();
         PlayRom {
             need,
             system_name,
             name,
-            matches: Vec::new(),
+            matches: None,
             match_labels: BTreeMap::new(),
         }
-    }
-
-    /// The size the package names for its preferred dump (the first of the list).
-    pub fn size(&self) -> Option<u64> {
-        self.need.dumps.first()?.size
     }
 }
 
@@ -342,9 +337,9 @@ mod tests {
             label: None,
             size: Some(9),
         });
-        assert_eq!(PlayRom::new(need.clone(), None).size(), None);
+        assert_eq!(PlayRom::new(need.clone(), None).need.size(), None);
         need.dumps[0].size = Some(7);
-        assert_eq!(PlayRom::new(need, None).size(), Some(7));
+        assert_eq!(PlayRom::new(need, None).need.size(), Some(7));
     }
 
     /// RUY-1985: the system's name is systems.toml's, else its id; the game's name is the English
@@ -364,7 +359,7 @@ mod tests {
         );
         assert_eq!(named.system_name, "Mega Drive");
         assert_eq!(named.name, "Lanternfall");
-        assert!(named.matches.is_empty());
+        assert!(named.matches.is_none(), "the collection was not asked");
         assert_eq!(
             PlayRom::new(need("chip8", &[("en", "Pong")]), Some(&systems)).system_name,
             "chip8",

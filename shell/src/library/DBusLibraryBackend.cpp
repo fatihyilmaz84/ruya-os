@@ -184,6 +184,7 @@ LibraryItem toItem(const QVariantMap &d)
             i.playRomSystemName = d.value(QStringLiteral("play_rom_system_name")).toString();
             i.playRomName = d.value(QStringLiteral("play_rom_name")).toString();
             i.playRomSize = d.value(QStringLiteral("play_rom_size")).toLongLong();
+            i.playRomMatchesKnown = d.contains(QStringLiteral("play_rom_matches"));
             i.playRomMatches = d.value(QStringLiteral("play_rom_matches")).toStringList();
             const QVariant labels = d.value(QStringLiteral("play_rom_match_labels"));
             if (labels.canConvert<QDBusArgument>())
@@ -377,11 +378,24 @@ void DBusLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     });
 }
 
-void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+void DBusLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
+{
+    const quint64 request = beginMatchRequest();
+    call(QStringLiteral("MatchRom"), {system, sha1s}, 2, [this, request, system, sha1s](bool ok, const QVariantList &out) {
+        if (ok)
+            deliverMatch(request, system, sha1s, out.at(0).toString(), out.at(1).toStringList());
+        else
+            deliverMatch(request, system, sha1s, QStringLiteral("failed"), {});
+    });
+}
+
+void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                                      quint64 number)
 {
     call(QStringLiteral("SetPlayWith"), {profile, key, app, allProfiles}, 1,
-         [this, profile, key, app, allProfiles](bool ok, const QVariantList &out) {
-             emit playWithSet(profile, key, app, allProfiles, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+         [this, profile, key, app, allProfiles, number](bool ok, const QVariantList &out) {
+             emit playWithSet(profile, key, app, allProfiles,
+                              ok ? out.constFirst().toString() : QStringLiteral("failed"), number);
          });
 }
 

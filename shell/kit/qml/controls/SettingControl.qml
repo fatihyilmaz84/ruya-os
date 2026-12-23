@@ -49,9 +49,10 @@ FocusScope {
     readonly property real labelRight: labelText.x + labelText.width
     // Where the label starts and how wide it wants to be, whole (SettingRow gives the value what is left, RUY-609).
     readonly property real labelLeft: labelText.x
-    // From the metrics, not from `labelText.implicitWidth`: that is the width of the text after the tail cut, which is
-    // made from the room the value leaves, which is made from this (a binding loop on `labelText.text`).
-    readonly property real labelWanted: labelMetrics.advanceWidth + tailMetrics.advanceWidth
+    // From metrics that never cut, not from `labelText.implicitWidth` (the width of the text after the tail cut) and not
+    // from the metrics that cut it: the cut is made from the room the value leaves, which is made from this (a binding
+    // loop; a TextMetrics notifies all its values when its `elideWidth` changes).
+    readonly property real labelWanted: wholeMetrics.advanceWidth + tailMetrics.advanceWidth
 
     // Optional second line under the label (RUY-39, 04 §5): `typeCaption` Regular in `text`, `spaceXxs`
     // under the label, both centred in the row together; one line, elided; appended to the accessible
@@ -239,6 +240,11 @@ FocusScope {
         font: labelText.font
         elide: Text.ElideRight
         elideWidth: Math.max(0, control.textWidth - tailMetrics.advanceWidth)
+        text: control.label
+    }
+    TextMetrics {
+        id: wholeMetrics
+        font: labelText.font
         text: control.label
     }
     TextMetrics {

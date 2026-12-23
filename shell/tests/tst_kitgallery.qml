@@ -108,7 +108,7 @@ Item {
         id: headerComponent
         GameHeader {
             width: 1728 * u
-            badges: [{ text: "PlayStation", name: "hdrSystem" }, { text: "Europe", name: "hdrRegion" },
+            badges: [{ text: "PlayStation", name: "hdrSystem", properName: true }, { text: "Europe", name: "hdrRegion" },
                      { text: "Identified", kind: "success", name: "hdrIdentified" },
                      { text: "Unavailable", name: "hdrUnavailable", shown: false }]
             line: "2 discs · 1.3 GB"
@@ -311,6 +311,62 @@ Item {
             tryCompare(bar, "activeFocus", false)
             compare(findChild(bar, "navPillFill_systems").border.width, 0, "no ring without the focus")
             tryCompare(glide, "visible", false)
+        }
+
+        // RUY-2177 (04 §5.5 "Room in the top bar"): in a short room the padding gives way first, then the row scrolls.
+        function test_tabbar_in_a_short_room() {
+            const bar = makeBar()
+            const label = findChild(bar, "navLabel_import")
+            const pill = findChild(bar, "navPill_import")
+            const padding = () => Math.round((pill.width - label.implicitWidth) / 2 / bar.u)
+            const wide = bar.width
+            compare(padding(), Theme.spaceL)
+            verify(!bar.overflows)
+            bar.maximumWidth = bar.widthAt(Theme.spaceL) - 1
+            compare(padding(), Theme.spaceM)
+            bar.maximumWidth = bar.widthAt(Theme.spaceM) - 1
+            compare(padding(), Theme.spaceS)
+            verify(!bar.overflows, "every tab still shows")
+            verify(bar.width < wide)
+            verify(!findChild(bar, "navViewport").clip)
+            // A step to another tab moves the heavier weight, never the padding.
+            bar.maximumWidth = bar.compactWidth
+            for (let i = 0; i < 3; ++i) {
+                bar.currentIndex = i
+                compare(padding(), Theme.spaceS)
+                verify(!bar.overflows, "tab " + i)
+            }
+        }
+
+        // The tab lies whole inside the bar, clear of its soft edges.
+        function tabIsWhole(bar, key) {
+            const mask = findChild(bar, "navFadeMask")
+            const pill = findChild(bar, "navPill_" + key)
+            const left = pill.mapToItem(bar, 0, 0).x
+            return left >= bar.width * mask.before - 0.5 && left + pill.width <= bar.width * (1 - mask.after) + 0.5
+        }
+        function test_tabbar_scrolls_to_the_kept_tab() {
+            const bar = makeBar()
+            bar.maximumWidth = bar.compactWidth * 0.6
+            const mask = findChild(bar, "navFadeMask")
+            const whole = key => tabIsWhole(bar, key)
+            verify(bar.overflows)
+            compare(bar.width, bar.maximumWidth, "no wider than its room")
+            verify(findChild(bar, "navViewport").clip)
+            tryVerify(() => whole("systems"), 2000)
+            compare(mask.before, 0, "nothing before the first tab")
+            verify(mask.after > 0, "more after it")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => whole("import"), 2000, "the focused tab is whole")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => whole("settings"), 2000)
+            verify(mask.before > 0)
+            compare(mask.after, 0, "nothing after the last")
+            // Without the focus the selected tab is the one that stays.
+            bar.selectedKey = "systems"
+            tryVerify(() => whole("settings"), 2000, "the focus is on Settings")
+            stage.forceActiveFocus()
+            tryVerify(() => whole("systems"), 2000, "the selected tab")
         }
 
         function test_tabbar_of_one_pill_shows_its_own_fill() {
@@ -678,6 +734,8 @@ Item {
             verify(findChild(header, "hdrSystem").visible)
             compare(findChild(header, "hdrIdentified").kind, "success")
             compare(findChild(header, "hdrSystem").kind, "neutral", "neutral by default")
+            verify(findChild(header, "hdrSystem").properName, "a name's capitals are the badge's to keep")
+            verify(!findChild(header, "hdrRegion").properName, "a word of the UI language by default")
             const missing = findChild(header, "hdrMissing")
             verify(missing && !missing.visible)
             compare(missing.color, Theme.warningText)
@@ -900,6 +958,22 @@ Item {
             tryCompare(findChild(tile, "artCardDetail"), "text", "214 oyun")
             tile.count = 1
             tryCompare(findChild(tile, "artCardDetail"), "text", "1 oyun", 2000, "Turkish has one form")
+        }
+
+        // The count's colour follows the art's fade, both ways: no jump at either end (RUY-1910).
+        function test_systemtile_count_colour_follows_the_fade() {
+            const tile = makeTile()
+            const line = findChild(tile, "artCardDetail")
+            compare(line.color, Theme.text)
+            tile.artOpacity = Theme.disabledOpacity
+            compare(line.color, Theme.textDim)
+            tile.artOpacity = (1 + Theme.disabledOpacity) / 2
+            fuzzyCompare(line.color.a, (Theme.text.a + Theme.textDim.a) / 2, 0.01)
+            fuzzyCompare(line.color.r, (Theme.text.r + Theme.textDim.r) / 2, 0.01)
+            fuzzyCompare(line.color.g, (Theme.text.g + Theme.textDim.g) / 2, 0.01)
+            fuzzyCompare(line.color.b, (Theme.text.b + Theme.textDim.b) / 2, 0.01)
+            tile.artOpacity = 1
+            compare(line.color, Theme.text)
         }
 
         function test_systemtile_elides_a_long_name_inside_the_tile() {
@@ -1245,7 +1319,7 @@ Item {
                     stage.height = size[1]
                     const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
                     const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
                     header.line = w.line
                     header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true }, { key: "fix", text: w.fix },
                                       { key: "delete", text: w.del }]
@@ -1284,7 +1358,7 @@ Item {
                     stage.height = size[1]
                     const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
                     const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
                     header.line = w.line
                     header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true },
                                       { key: "fix", text: w.fix, dimmed: true }, { key: "delete", text: w.del, dimmed: true }]

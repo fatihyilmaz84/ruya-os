@@ -153,6 +153,40 @@ Item {
                 row(rows, "badge " + kind + " on its fill", tone, fill, 4.5)
             }
 
+            // A page's artwork (04 §5.16, RUY-2151). A block's text over the blurred copy under `pageArtVeil`, on the bare veil,
+            // on glass and on a focus fill, and the ring; the floors are the spec's to its last digit (6.0, 4.8 and 7.0 there
+            // are 5.95, 4.77 and 6.98).
+            for (let i = 0; i < ends.length; ++i) {
+                const veiled = ThemeMath.over(ThemeMath.pageArtVeil(t.background), ends[i][1])
+                const where = " on the artwork's veil over " + ends[i][0]
+                row(rows, "text" + where, t.text, veiled, 8.1)
+                row(rows, "text on glass" + where, t.text, ThemeMath.over(t.glass, veiled), 5.9)
+                row(rows, "text on focusFill" + where, t.text, ThemeMath.over(t.focusFill, veiled), 4.7)
+                row(rows, "ring" + where, t.focusRing, veiled, 6.9)
+            }
+            // The header's text over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
+            // right end, short and long texts) and by height, however high its top line starts: 3.9 on that line, 5.0
+            // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
+            for (let i = 0; i < ends.length; ++i) {
+                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y, y + 42, 3.9], [y, y + 42, 702, 5]]))) {
+                    let least = null
+                    let low = 22
+                    for (const right of [600, 900, 1248]) {
+                        for (let x = 408; x <= right; x += 24) {
+                            for (let y = top; y <= foot; y += 6) {
+                                const pixel = ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop)
+                                const ratio = ThemeMath.contrast(t.text, pixel)
+                                if (ratio < low) {
+                                    low = ratio
+                                    least = pixel
+                                }
+                            }
+                        }
+                    }
+                    row(rows, "text on the shaded artwork from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
+                }
+            }
+
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
                 for (let i = 0; i < ends.length; ++i) {
@@ -199,6 +233,58 @@ Item {
             }
         }
 
+        // RUY-2180 (04 §4 "The ring on art"): whatever lies under the ring, the ring or its edge stands out from it at 3:1.
+        // Contrast knows luminance only, so the greys from black to white are every colour a picture can have.
+        function test_the_ring_on_art_stands_out_on_every_lightness_data() {
+            return Themes.all.map(s => ({ tag: s.key, key: s.key }))
+        }
+        function test_the_ring_on_art_stands_out_on_every_lightness(data) {
+            const ring = Themes.byKey(data.key).focusRing
+            const edge = ThemeMath.ringEdge(ring, Theme.inkLight, Theme.inkDark)
+            let least = 21
+            let ringAlone = 21
+            for (let i = 0; i <= 255; ++i) {
+                const art = Qt.rgba(i / 255, i / 255, i / 255, 1)
+                least = Math.min(least, Math.max(ThemeMath.contrast(ring, art), ThemeMath.contrast(edge, art)))
+                ringAlone = Math.min(ringAlone, ThemeMath.contrast(ring, art))
+            }
+            verify(least >= 3, "the worst art: " + least.toFixed(2))
+            verify(ringAlone < 1.5, "the ring alone is lost on some art: " + ringAlone.toFixed(2))
+            verify(ThemeMath.contrast(ring, edge) >= 7, "the two are far apart")
+        }
+
+        // RUY-1910 (04 §5.6 "Systems"): a system tile with no game draws its art at `disabledOpacity` over the backdrop and
+        // its count in `textDim` over the caption fade, at every hue a system's id gives. The count's glyphs lie 26 to 43 u
+        // above the foot of the 150 u fade. 4.5:1 on the ground, the gradient and each blob; the blob overlap is the
+        // pessimistic corner, held to the large-text floor like the rest of the gate (04 §7).
+        function test_the_count_of_an_empty_system_tile_reads_data() {
+            return Themes.all.map(s => ({ tag: s.key, key: s.key }))
+        }
+        function test_the_count_of_an_empty_system_tile_reads(data) {
+            const t = Themes.snapshot(Themes.byKey(data.key))
+            const samples = backdropSamples(t, t.defaultTint)
+            for (const [grounds, floor] of [[samples.strict, 4.5], [[samples.overlap], 3]]) {
+                let least = 21
+                let where = ""
+                for (let h = 0; h < 36; ++h) {
+                    for (const [saturation, light] of [[0.55, t.artLightTop], [0.6, t.artLightBottom]]) {
+                        const art = faded(ThemeMath.artColor(h / 36, saturation, light), Theme.disabledOpacity)
+                        for (let g = 0; g < grounds.length; ++g) {
+                            for (const above of [26, 43]) {
+                                const fade = faded(t.artCaptionFade, t.artCaptionFade.a * (1 - above / 150))
+                                const ratio = ThemeMath.contrast(t.textDim, ThemeMath.over(fade, ThemeMath.over(art, grounds[g])))
+                                if (ratio < least) {
+                                    least = ratio
+                                    where = "hue " + h + "/36, ground " + g + ", " + above + " u"
+                                }
+                            }
+                        }
+                    }
+                }
+                verify(least >= floor, data.key + ": " + least.toFixed(2) + " at " + where)
+            }
+        }
+
         function test_the_gate_measures_a_lot() {
             const rows = rowsOf(Themes.snapshot(Themes.byKey("dreamglass")))
             verify(rows.length >= 60, "rows: " + rows.length)
@@ -230,6 +316,11 @@ Item {
             const unreadableFact = Themes.snapshot(Themes.byKey("dreamglass"))
             unreadableFact.text = Qt.color("#586078")
             verify(failures(unreadableFact).some(f => f.indexOf("fact text") >= 0), "a fact's text on the bare backdrop")
+
+            const paleGround = Themes.snapshot(Themes.byKey("dreamglass"))
+            paleGround.background = Qt.color("#606880")         // a ground too light to veil or shade white artwork
+            verify(failures(paleGround).some(f => f.indexOf("artwork's veil") >= 0), "text on a veil that is too light")
+            verify(failures(paleGround).some(f => f.indexOf("shaded artwork") >= 0), "text on a bed that is too light")
 
             const lightOnLight = Themes.snapshot(Themes.byKey("daylight"))
             lightOnLight.glass = Qt.color("#08ffffff")      // Daylight with its frosted glass nearly clear

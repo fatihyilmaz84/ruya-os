@@ -925,6 +925,39 @@ Item {
             verify(recordOf(puzzleInstance) !== undefined)
         }
 
+        // A starting game keeps starting under the Hub and is paused as its window comes (02 §1.4b, RUY-2116).
+        function test_a_window_that_arrives_under_the_open_hub_is_frozen() {
+            start()
+            const instance = launchOther("org.example.Puzzle", "Block Puzzle")
+            openHub()
+            compare(Session.mockCalls(), [], "no app in front yet")
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => recordOf(instance).frozen === true, 2000, "it is paused as it comes")
+            verify(find("systemPanel").open && !app.activeFocus, "under the Hub")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.activeFocus && recordOf(instance).frozen === false, 2000, "and goes on with the Hub closed")
+            compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
+        }
+
+        // "Switch to" an app that runs closes the Hub at once: the app is not paused for that moment.
+        function test_switch_to_a_running_app_does_not_freeze_it() {
+            start()
+            DeviceSettings.pauseGamesInHub = false
+            playRacer()
+            launchOther("org.example.Puzzle", "Block Puzzle")
+            const other = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(other, "p2")
+            tryVerify(() => other.activeFocus, 2000)
+            tc.shell.focusApp(tc.shell.windowOf("org.example.Racer").item)
+            openHub()
+            DeviceSettings.pauseGamesInHub = true            // now: the Hub found both running
+            tc.shell.switchToApp("org.example.Puzzle")
+            tryVerify(() => other.activeFocus, 2000)
+            wait(50)
+            compare(Session.mockCalls(), [])
+        }
+
         function test_a_game_that_crashes_at_start_leaves_the_frozen_game_frozen_and_shows_home() {
             start()
             const racer = racerFrozenBehindHome()

@@ -76,7 +76,8 @@ TestCase {
     function everyMember() {
         return [
             ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
-            ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["listLocations"], ["getSettings"],
+            ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["hasApp", alpha], ["defaultApp", "nes"],
+            ["chooseDefaultApp", "nes"], ["listLocations"], ["getSettings"],
             ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"]
         ]
     }
@@ -331,7 +332,56 @@ TestCase {
         compare(ask("listEntries", {}, 0, 100)[2].length, 5)
     }
 
-    // StartImport ok: the response carries the job, which ListJobs and JobChanged follow; CancelJob ends it.
+    // RUY-1817 (ADR-048 A17.4, A31): a game has its system's apps and its own ports, so it can have an app that its
+    // system lacks; the system's default never is a port, and is chosen only when a player chose it.
+    function test_a_game_may_have_an_app_its_system_lacks() {
+        const told = () => [ask("hasApp", alpha), ask("defaultApp", "nes")].map(r => r.slice(1))
+        compare(told(), [["ok", true], ["ok", "Mock Emulator", false, true]], "at start")
+        verify(RomsManage.mockSetApps("system:nes", []))
+        compare(told(), [["ok", false], ["ok", "", false, false]], "no app")
+        verify(RomsManage.mockSetApps("rom:" + alpha, ["A Port"]))
+        compare(told(), [["ok", true], ["ok", "", false, false]], "a port of this game")
+        compare(ask("hasApp", dump)[2], false, "another game of the system has no port")
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"]))
+        compare(ask("defaultApp", "nes").slice(2), ["", false, true], "two and none chosen")
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"], "Two"))
+        compare(ask("defaultApp", "nes").slice(2), ["Two", true, true])
+
+        compare(ask("hasApp", "nope")[1], "invalid-argument")
+        compare(ask("hasApp", "f".repeat(32))[1], "not-found")
+        compare(ask("hasApp", mystery)[1], "not-found", "the Library lists no entry that needs a system")
+        compare(ask("defaultApp", "nonsense")[1], "invalid-argument")
+        RomsManage.mockFail("HasApp", "failed")
+        RomsManage.mockFail("DefaultApp", "failed")
+        compare(told(), [["failed", false], ["failed", "", false, false]])
+        for (const [item, chosen] of [["system:nonsense", ""], ["nes", ""], ["rom:nope", ""], ["system:nes", "Three"], ["rom:" + alpha, "One"]])
+            verify(!RomsManage.mockSetApps(item, ["One"], chosen), item + " " + chosen)
+    }
+
+    // ChooseDefaultApp is any admitted non-guest's request: the shell is shown the system, and an "ok" is a choice
+    // that defaultApp then tells; Back changes nothing.
+    function test_choosing_a_default_app_is_a_request() {
+        registerConnection()
+        verify(RomsManage.mockRole("standard"))
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"]))
+        compare(ask("chooseDefaultApp", "nonsense")[1], "invalid-argument")
+        compare(RomsManage.mockOpenRequest(), "", "nothing opened")
+        let heard = 0
+        for (const [answer, name, chosen] of [["cancelled", "", false], ["ok", "One", true], ["ok", "Two", true]]) {
+            const r = ask("chooseDefaultApp", "nes")
+            compare(r.slice(1), ["ok", RomsManage.mockOpenRequest()])
+            compare(RomsManage.mockOpenAction(), { action: "choose-default-app", ids: [], system: "nes" })
+            compare(ask("play", alpha)[1], "busy", "one request per instance")
+            verify(RomsManage.mockAnswer(answer))
+            tryCompare(responseSpy, "count", ++heard)
+            const response = responseSpy.signalArguments[heard - 1]
+            compare([response[0], response[1], response[2]], [r[2], answer, ""])
+            compare(ask("defaultApp", "nes").slice(2), [name, chosen, true])
+        }
+    }
+
+    // StartImport ok: the response carries the job (the drive is read first), which ListJobs and JobChanged follow;
+    // CancelJob ends it.
     function test_an_import_job_is_followed_and_cancelled() {
         registerConnection()
         ask("startImport", {})
@@ -349,6 +399,7 @@ TestCase {
                                               "mine", "not_games", "percent", "phase", "problems", "rate_bps", "reason", "started",
                                               "state", "status", "title"])
         compare([jobs[0].added, jobs[0].duplicates, jobs[0].not_games, jobs[0].problems], [0, 0, 0, 0], "counted once it finished")
+        compare(jobs[0].phase, "scan")
         compare(ask("cancelJob", job)[1], "ok")
         tryCompare(jobSpy, "count", 2)
         compare(jobSpy.signalArguments[1][0].state, "finished")
@@ -361,6 +412,16 @@ TestCase {
         verify(!("file" in done), "counts only")
         compare(ask("cancelJob", "elsewhere")[1], "not-found")
         compare(ask("cancelJob", "")[1], "invalid-argument")
+    }
+
+    // Once the files are copied in CancelJob answers "ok" and the job goes on.
+    function test_a_cancel_while_copying_changes_nothing() {
+        registerConnection()
+        verify(RomsManage.mockFire("job-changed", { id: "c1", kind: "rom-import", state: "running", phase: "copy", mine: true }))
+        tryCompare(jobSpy, "count", 1)
+        compare(ask("cancelJob", "c1")[1], "ok")
+        compare(ask("listJobs")[2][0].state, "running")
+        compare(jobSpy.count, 1, "nothing changed, nothing announced")
     }
 
     function test_a_non_admin_cancels_only_its_own_jobs() {

@@ -47,6 +47,9 @@
 //!     delete <n> <json>         -> reply <n> <status> <request>    (Delete; json: the ids array)
 //!     import <n> <json>         -> reply <n> <status> <request>    (StartImport)
 //!     play <n> <id>             -> reply <n> <status> <request>    (Play)
+//!     has-app <n> <id>          -> reply <n> <status> <b>          (HasApp; RUY-1817)
+//!     default-app <n> <system>  -> reply <n> <status> <chosen>:<installed>:<name>  (DefaultApp)
+//!     choose-app <n> <system>   -> reply <n> <status> <request>    (ChooseDefaultApp)
 //!     locations <n>             -> reply <n> <status> <ids>        (ListLocations)
 //!     settings <n>              -> reply <n> <status> artwork:<b>  (GetSettings; `?` absent)
 //!     set <n> <key> <json>      -> reply <n> <status>              (SetSetting; json: one value)
@@ -105,6 +108,9 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("delete", 3),
     ("import", 3),
     ("play", 3),
+    ("has-app", 3),
+    ("default-app", 3),
+    ("choose-app", 3),
     ("locations", 2),
     ("settings", 2),
     ("set", 4),
@@ -673,6 +679,30 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
             Err(err) => format!("error {err}"),
         },
         ["play", _, id] => door_call(conn, ROMS_MANAGE, "Play", &(*id,), requested).await,
+        ["has-app", _, id] => {
+            door_call(conn, ROMS_MANAGE, "HasApp", &(*id,), |m| {
+                let (status, has_app): (String, bool) = body(m)?;
+                Ok(format!("{status} {has_app}"))
+            })
+            .await
+        }
+        ["default-app", _, system] => {
+            door_call(conn, ROMS_MANAGE, "DefaultApp", &(*system,), |m| {
+                let (status, name, chosen, installed): (String, String, bool, bool) = body(m)?;
+                Ok(format!("{status} {chosen}:{installed}:{}", dash(&name)))
+            })
+            .await
+        }
+        ["choose-app", _, system] => {
+            door_call(
+                conn,
+                ROMS_MANAGE,
+                "ChooseDefaultApp",
+                &(*system,),
+                requested,
+            )
+            .await
+        }
         ["locations", _] => {
             door_call(conn, ROMS_MANAGE, "ListLocations", &(), |m| {
                 listed(m, id_of)

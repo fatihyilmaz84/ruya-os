@@ -189,6 +189,12 @@ QVariantMap Profiles::active() const
     return {};
 }
 
+bool Profiles::activeIsGuest() const
+{
+    const QVariantMap seat = active();
+    return seat.isEmpty() || seat.value(QStringLiteral("role")).toString() == QLatin1String("guest");
+}
+
 QString Profiles::nameOf(const QString &id) const
 {
     for (const QVariant &v : m_profiles) {

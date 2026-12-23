@@ -81,7 +81,7 @@ fn library1_item_records_have_the_documented_keys() {
     port.id = "flatpak:play.port".into();
     let matched = ruya_ids::rom_item(&ruya_ids::entry_id_from([1; ruya_ids::ENTRY_ID_BYTES]));
     port.play.as_mut().unwrap().requires_rom = Some(PlayRom {
-        matches: vec![matched.clone()],
+        matches: Some(vec![matched.clone()]),
         match_labels: [(matched, "Europe, Rev 1".to_string())].into(),
         ..PlayRom::new(
             RomRequirement {
@@ -194,6 +194,7 @@ fn the_installation_and_home_calls_are_for_the_shell_and_root() {
         "UnpinItem",
         "MovePin",
         "SetItemHidden",
+        "MatchRom",
     ] {
         let at = xml
             .find(&format!("<method name=\"{method}\">"))

@@ -193,12 +193,26 @@ Item {
             tryCompare(find("storeToolbar"), "opacity", 1)
         }
 
+        // The focused result's whole name is over the hints, the rows' is not (04 §5.13, RUY-2182).
+        function test_a_results_full_name() {
+            openStore()
+            const name = find("focusedName"), line = findChild(name, "focusedNameLine")
+            verify(cards("featured").activeFocus && !name.visible, "a row has the next row's heading there")
+            const results = search("a")
+            tryVerify(() => name.visible && line.text === results.currentItem.title)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => results.currentIndex === 1 && line.text === results.currentItem.title)
+            verify(rectOf(results.currentItem).foot <= name.y, "under the card")
+            keyClick(Qt.Key_Up)
+            verify(find("storeSearch").activeFocus && !name.visible, "the toolbar is no card")
+        }
+
         // The Hub over the page has the focus for a moment: the rows stay where they are.
         function test_the_rows_stay_up_under_the_hub() {
             openStore(150)
             const page = find("page_store")
             tryCompare(page, "headOpacity", 0)
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             wait(50)
             compare(page.headOpacity, 0)

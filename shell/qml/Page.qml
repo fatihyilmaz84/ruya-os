@@ -22,6 +22,8 @@ FocusScope {
     property real topBarFoot: 0
     readonly property real headRoom: Math.max(0, contentArea.y - topBarFoot)
     property real headOpacity: 1
+    // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
+    property string focusedName: ""
     // Another page lies over this one, or something over the pages has the focus for a moment: a menu, a dialog, the Hub, an
     // app (set by the shell). The cards of the page stay as they are then.
     property bool covered: false
@@ -102,6 +104,9 @@ FocusScope {
     // The Shell's one Play decision (Shell.playGame, RUY-1416): function (itemId, playWith, openPicker); the game page's
     // Play and a manager app's RomsManage.Play both go through it.
     property var playGame: null
+    // The Shell's one answer to Accept on a Library item (Shell.acceptItem, RUY-1703): function (itemId); the grids' cards and
+    // the package page's Play.
+    property var acceptItem: null
 
     signal backRequested()
     // Ask the shell to push another page over this one (a detail page, T-111).

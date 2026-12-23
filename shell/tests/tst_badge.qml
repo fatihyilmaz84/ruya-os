@@ -52,5 +52,19 @@ Item {
             badge.text = "Official"
             compare(findChild(badge, "badgeLabel").text, "OFFICIAL")
         }
+
+        // A product name is no word of the UI language: Turkish does not dot its I (RUY-1910).
+        function test_a_proper_name_keeps_its_i_in_turkish() {
+            DeviceSettings.language = "tr"
+            tryCompare(CapsText, "language", "tr")
+            badge.text = "PlayStation"
+            compare(findChild(badge, "badgeLabel").text, "PLAYSTATİON", "a word of the UI language")
+            badge.properName = true
+            compare(findChild(badge, "badgeLabel").text, "PLAYSTATION", "a name")
+            compare(CapsText.upper("ışık risk"), "IŞIK RİSK", "words keep the Turkish rules")
+            badge.properName = false
+            badge.text = "Official"
+            DeviceSettings.language = "en"
+        }
     }
 }
