@@ -38,12 +38,6 @@ FocusScope {
     readonly property bool scrolls: maxOffset > 0.5
     readonly property bool moreBelow: scrolls && offset < maxOffset - 0.5
 
-    // The fade's mask is soft: MultiEffect's default (threshold 0, spread 0) turns any alpha above 0 into a full
-    // step, so nothing would fade. Threshold 0.5 with spread 1 maps the mask's whole alpha 0..1 through a smoothstep
-    // (as SmoothMask does); threshold 0 would make everything from alpha 0.5 up fully opaque, a fade of one line.
-    readonly property real fadeThreshold: 0.5
-    readonly property real fadeSpread: 1.0
-
     // What the hint bar says while this is open (Shell.modalHintsOf).
     readonly property var modalHints: scrolls
         ? [{ actions: ["up", "down"], text: qsTr("Scroll") }, { action: "back", text: qsTr("Close") }]
@@ -123,8 +117,8 @@ FocusScope {
         layer.effect: MultiEffect {
             maskEnabled: true
             maskSource: fadeMask
-            maskThresholdMin: sheet.fadeThreshold
-            maskSpreadAtMin: sheet.fadeSpread
+            maskThresholdMin: fadeMask.threshold
+            maskSpreadAtMin: fadeMask.spread
         }
 
         Column {
@@ -181,19 +175,12 @@ FocusScope {
     }
 
     // Opaque down to 85 % of the viewport, then transparent at its foot.
-    Rectangle {
+    FadeMask {
         id: fadeMask
         objectName: "textSheetFadeMask"
-        visible: false
-        layer.enabled: true
-        layer.smooth: true
         width: viewport.width
         height: viewport.height
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "white" }   // token-ok: a mask, only its alpha counts
-            GradientStop { position: 0.85; color: "white" }   // token-ok: a mask, only its alpha counts
-            GradientStop { position: 1.0; color: "transparent" }
-        }
+        after: 0.15
     }
 
     Keys.onPressed: event => {
