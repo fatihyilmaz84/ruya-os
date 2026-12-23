@@ -1,4 +1,5 @@
 #include "Audio.h"
+#include "CueFile.h"
 #include "CueMixer.h"
 #include "CueOutput.h"
 #include "CueWorker.h"
@@ -643,7 +644,7 @@ static QByteArray cueWav(const QList<qint16> &samples, quint16 channels, quint32
     return wav;
 }
 
-// CueMixer and SoundTheme::readCue (RUY-2198): what the shell's cue stream is made of. Returns "" or what went
+// CueMixer and CueFile (RUY-2198): what the shell's cue stream is made of. Returns "" or what went
 // wrong; tst_sounds.qml asserts it (`cueMixerCheck`).
 static QString checkCueMixer()
 {
@@ -704,7 +705,8 @@ static QString checkCueMixer()
         if (file.open(QIODevice::WriteOnly))
             file.write(wav);
         file.close();
-        return SoundTheme::readCue(path, why);
+        CueFile::Wav read;
+        return CueFile::read(path, &read, why) ? CueFile::stereo(read) : QList<float>();
     };
     QString why;
     expect(cue(cueWav({16384, -16384}, 1, 48000), &why), {0.5f, 0.5f, -0.5f, -0.5f}, "a mono file is on both sides");

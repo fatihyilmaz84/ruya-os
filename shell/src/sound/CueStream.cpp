@@ -1,6 +1,6 @@
 #include "CueStream.h"
 
-#include "SoundThemeCheck.h"
+#include "CueFile.h"
 
 #include <QAudioDevice>
 #include <QAudioSink>
@@ -49,7 +49,7 @@ std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device)
     if (device.isNull())
         return nullptr;             // no output at all: silent until one appears
     QAudioFormat format;
-    format.setSampleRate(SoundTheme::CueSampleRate);
+    format.setSampleRate(CueFile::SampleRate);
     format.setChannelCount(CueMixer::Channels);
     format.setSampleFormat(QAudioFormat::Float);
     if (!device.isFormatSupported(format)) {

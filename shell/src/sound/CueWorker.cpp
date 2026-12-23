@@ -1,6 +1,6 @@
 #include "CueWorker.h"
 
-#include "SoundThemeCheck.h"
+#include "CueFile.h"
 
 #include <utility>
 
@@ -44,12 +44,12 @@ void CueWorker::setCue(int id, const QString &path)
     if (path.isEmpty())
         return;
     QString why;
-    QList<float> samples = SoundTheme::readCue(path, &why);
-    if (samples.isEmpty()) {
+    CueFile::Wav wav;
+    if (!CueFile::read(path, &wav, &why)) {
         qWarning("ruya-shell: UI sound %s not played: %s", qPrintable(path), qPrintable(why));
         return;
     }
-    m_cues.insert(id, std::make_shared<const QList<float>>(std::move(samples)));
+    m_cues.insert(id, std::make_shared<const QList<float>>(CueFile::stereo(wav)));
 }
 
 void CueWorker::play(int id, float gain, QDeadlineTimer startBy)

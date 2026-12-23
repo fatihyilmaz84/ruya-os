@@ -149,6 +149,7 @@ qt_add_qml_module(ruyashell
         src/art/MockArt.h
         src/sound/SoundThemeCheck.h src/sound/SoundThemeCheck.cpp
         src/sound/SoundThemes.h src/sound/SoundThemes.cpp
+        src/sound/CueFile.h src/sound/CueFile.cpp
         src/sound/CueMixer.h src/sound/CueMixer.cpp
         src/sound/CueStream.h src/sound/CueStream.cpp
         src/sound/CueWorker.h src/sound/CueWorker.cpp

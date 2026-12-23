@@ -9,8 +9,8 @@
 // "usable or not, and why". The shell calls it for the bundled theme, the copies and the folders on a
 // USB drive; `ruya-shell --check-sound-theme <folder>` (scripts/lint-sound-themes.ps1) calls the same
 // one. It reads the folder as DATA only: sizes are checked before a file is read, a cue file is read
-// whole only when it is at most MaxCueBytes, an Ogg ambient only at its head and tail, a FLAC ambient
-// whole (at most MaxAmbientBytes) and decoded by the checker's own small decoder over at most
+// whole only when it is at most CueFile::MaxBytes (CueFile.h: the cues' reader and their limits), an Ogg
+// ambient only at its head and tail, a FLAC ambient whole (at most MaxAmbientBytes) and decoded by the checker's own small decoder over at most
 // MaxMeasuredMs of its loop (no codec library), and nothing is executed. A path that leaves the folder
 // (`..`, absolute, a drive letter, a symlink) is refused.
 //
@@ -18,13 +18,9 @@
 namespace SoundTheme {
 
 constexpr qint64 MaxManifestBytes = 64 * 1024;
-constexpr qint64 MaxCueBytes = 200 * 1024;
-constexpr qint64 MaxCueMs = 1500;
 constexpr qint64 MaxAmbientBytes = 3 * 1024 * 1024;
 constexpr qint64 MinLoopMs = 5000;         // a loop shorter than this repeats too obviously
-constexpr int CueSampleRate = 48000;
 constexpr int MaxCues = 64;                // entries in the manifest's "cues"
-constexpr double PeakLimit = 0.70794578;   // -3 dBFS
 // The ambient must be heard on a TV and a 5 cm speaker (T-330), measured on the decoded loop of a FLAC
 // ambient (an Ogg one is not decoded: a warning says it was not measured).
 constexpr double LowCutHz = 150.0;
@@ -69,10 +65,6 @@ struct Result
 
 // Checks the theme in `dir` (theme.json and the files it names).
 Result check(const QString &dir);
-
-// The sound of a cue file the checker accepts (the same parser and size limit), for CueOutput: interleaved
-// stereo at CueSampleRate, -1..1, a mono file on both sides. Empty, and `why`, for any other file.
-QList<float> readCue(const QString &path, QString *why);
 
 // A fixture folder for tests and for the lint: `root` gets one sub-folder for each case below.
 struct FixtureCase
