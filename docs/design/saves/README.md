@@ -1,10 +1,9 @@
 # The Saves app and its slot picker
 
 Boards for RUY-2206 (2026-12-23), for the build tickets RUY-2209 (`SlotPicker`), RUY-147 (the app), RUY-2211 (the
-shell's cards) and RUY-2212 (restore, delete, close). **Nothing here is built.** The lead
-agrees with the proposals P1 to P12 after the UX and design reviews (2026-12-23); **the owner still looks, their word wins.** Content, copy and rules are in `docs/specs/08-saves.md` §6, the numbers in
-`docs/specs/04-design-system.md` §5.17; this file lists the boards, the focus, and where they leave the spec that was
-accepted on 2026-12-23.
+shell's cards) and RUY-2212 (restore, delete, close). **Nothing here is built.** The design, P1 to P12 included, is
+**accepted by the lead for the owner, 2026-12-23**, after the UX and design reviews. Content, copy and rules are in `docs/specs/08-saves.md` §6, the numbers in
+`docs/specs/04-design-system.md` §5.17; this file lists the boards, the focus, and what changed from the first spec.
 
 This folder is **repo only**: it is on no canvas on claude.ai. The games, apps and pictures are invented; the pictures
 are drawn by `make-art.js`.
@@ -13,7 +12,7 @@ are drawn by `make-art.js`.
 
 `Main.dc.html` draws every state (props `state`, `lang` en or tr, `size` 100, 150 or 200, `theme`). Each other board is
 one state: `-tr` is Turkish, `-720` a 1280 x 720 screen, `-150` and `-200` the UI size, `-daylight` and `-ember` a theme.
-The strip under each screen is not part of the design: it says what the board is, where it leaves the spec, the
+The strip under each screen is not part of the design: it says what the board is, what changed from the first spec, the
 **focus** order (1 is where it starts) and what **B** does.
 
 - `node render.js <png folder> [board ...]` makes pictures (headless Chrome, the kit's fonts, no network).
@@ -26,7 +25,7 @@ The strip under each screen is not part of the design: it says what the board is
 | 3 Older versions | `Versions` (focus on a deleted save, they stand first), `-down`, `-one` (of one save), `-empty`, `-only` (a game with nothing else) |
 | 4 Sheets and confirms | `Sheet-save`, `-state`, `-damaged`, `-version`, `-kept`, `-block`, `-crash`, `-lost`; `Confirm-restore`, `-game` and `-block` (one block: a game's, an emulator's), `-one`; the shell's `Shell-close`, `Shell-delete`, `Shell-delete-lost` |
 | 5 SlotPicker | `Picker-save`, `-save-over`, `-save-first`, `-delete` (its own question); `Picker-load`, `-load-unfit`, `-load-nopicture`, `-load-none`; `Picker-browse` |
-| 6 As the spec says | `Spec-page` (P4), `Spec-words` (P6), `Spec-undo` (P8), to compare |
+| 6 Not chosen | `Spec-page` (P4), `Spec-words` (P6), `Spec-undo` (P8), to compare |
 
 ## Focus and Back
 
@@ -55,11 +54,12 @@ The strip under each screen is not part of the design: it says what the board is
 | `SlotPicker` deleting, `save` and `load` | Cancel. Right: Delete, then the card that took its place | is Cancel, focus on the card |
 | `SlotPicker` `browse` | the owner of the picker says | the owner's |
 
-## Where the boards leave the accepted spec
+## Decisions that changed the first spec
 
-Each is a proposal, marked on its boards, with the reason. P4, P6 and P8 have a board of the spec's own way.
+Accepted by the lead for the owner, 2026-12-23. Each is marked on its boards. P4, P6 and P8 also have a board of the way
+that was not chosen.
 
-| # | The spec said | The boards | Why |
+| # | The first spec said | Decided | Why |
 |---|---|---|---|
 | P1 | The first page is titled "Games" | "Saves" | The console already has a Games section; the player opened Saves |
 | P2 | Last line of the list, not focusable: "Older versions use 1.2 GB." | "Older versions: 1.2 GB" at the top right, left out at 200 % | A line no focus reaches is never scrolled into view in a long list. The ROM Manager shows its size there |
@@ -76,16 +76,15 @@ Each is a proposal, marked on its boards, with the reason. P4, P6 and P8 have a 
 
 ## Changed after the reviews (2026-12-23)
 
-The restore questions say how much goes back; the picker asks before it deletes; Undo is not offered for a kept copy;
+The restore questions say how much goes back, and that saves added later stay (`08` §3.4); the picker asks before it deletes; Undo is not offered for a kept copy;
 the undo line is at most 1200 wide, cuts only the name (30 characters), and the page ends 88 higher while it shows;
 deleted saves stand first; B on a question returns to the sheet; in Turkish Keep, Kept and Don't keep are Koru,
-Korunuyor and Korumayı bırak ("Saklanıyor" read as "being saved"; **the owner's glance decides**). The Menu button's
+Korunuyor and Korumayı bırak ("Saklanıyor" read as "being saved"; **"Korunuyor" is the owner's
+word, 2026-12-23**). The Menu button's
 one named act is a rule of `02-shell.md` §1.7 now.
 
 ## Open for the build tickets
 
-- **"Go back to that day" and newer saves.** `Restore` leaves a slot alone that the version does not have (`08` §3.4),
-  so a save made in a new slot after that day stays. The question does not say so; it loses nothing.
 - **A card's name over any picture (RUY-2209).** The caption fade of `headlineCaption` (150 high) was made for drawn
   art. Over a very dark picture in Daylight, or a very light one in the dark themes, the upper part of the name falls
   under 3:1 by calculation (see `Picker-load-daylight`, "Boss door"). The build measures it with a black and a white

@@ -23,7 +23,7 @@ const pages = [
   ['picker', '5 SlotPicker', [
     ['Picker-save', 'p-save', ' tr 720 150 200 tr-200 daylight'], ['Picker-save-over', 'p-saveover', ' 200 daylight'], ['Picker-save-first', 'p-savefirst', ' 200 daylight'], ['Picker-delete', 'p-delete', ' tr 200 tr-200 daylight'],
     ['Picker-load', 'p-load', ' tr tr-720 150 200 tr-200 daylight'], ['Picker-load-unfit', 'p-unfit', ' tr 200 daylight'], ['Picker-load-nopicture', 'p-nopic', ' tr 200 daylight'], ['Picker-load-none', 'p-loadnone', ' 200 daylight'], ['Picker-browse', 'p-browse', ' 200 daylight']]],
-  ['compare', '6 As the spec says', [['Spec-page', 'x-page', ''], ['Spec-words', 'x-words', ' tr'], ['Spec-undo', 'x-undo', '']]],
+  ['compare', '6 Not chosen', [['Spec-page', 'x-page', ''], ['Spec-words', 'x-words', ' tr'], ['Spec-undo', 'x-undo', '']]],
 ];
 
 const STRIP = 190;

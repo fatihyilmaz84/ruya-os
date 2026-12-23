@@ -177,7 +177,7 @@ The console changes a game's saves only while the game is stopped (§4.3). So th
 | An emulator with its own files, RetroArch-like | Level 0: point `savefile_directory` and `savestate_directory` at `saves/` and `states/`. Level 2 is a patch in the emulator; the OS has no adapters (ADR-028) |
 | Windows game in a `.play` | Level 0 in the prefix; the package declares `data.saves` (§8) |
 
-**Kit component (SV-9a):** `SlotPicker`, for the Saves app and later a game's own Save and Load screens: a `RowGrid` of `ArtCard`s (400 x 225, `headlineCaption`: title, then date and progress; RUY-2206 proposes the date first). It takes a model and an image source, `mode` `browse`, `save` or `load`, a "New save" first card in `save`, and in `load` dims an unfit state with its reason. Whether a slot is `damaged` is a role its owner sets after a failed read, since `ruya_saves_list` reads no data. Numbers: `04` §5.17. It emits `chosen(slot)` and `removeRequested(slot)`, in `save` and `load` only after its own "Delete …?" question (in a game nothing brings a save back), and draws no page around itself.
+**Kit component (SV-9a):** `SlotPicker`, for the Saves app and later a game's own Save and Load screens: a `RowGrid` of `ArtCard`s (400 x 225, `headlineCaption`: title, then date and progress; the date first, RUY-2206). It takes a model and an image source, `mode` `browse`, `save` or `load`, a "New save" first card in `save`, and in `load` dims an unfit state with its reason. Whether a slot is `damaged` is a role its owner sets after a failed read, since `ruya_saves_list` reads no data. Numbers: `04` §5.17. It emits `chosen(slot)` and `removeRequested(slot)`, in `save` and `load` only after its own "Delete …?" question (in a game nothing brings a save back), and draws no page around itself.
 
 ### 2.9 `Platform1.Saves` (tier B, experimental, inside ADR-022's "Game data hub" line; not in the first round)
 
@@ -327,7 +327,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 
 ## 6. The Saves app (SV-6 design, SV-7a and SV-7b build)
 
-`apps/saves`, `org.ruyaos.Saves`, built as `apps/rom-manager` is: RuyaKit, `RuyaAppHost`, RuyaPlatform's `SavesManage` with a mock, `Lifecycle`. Existing tokens and components plus the parts listed in `04` §5.17, which owns the numbers. **Drawn by RUY-2206** (boards in `docs/design/saves/`, repo only). The points marked **(P1)** to **(P12)** differ from the spec accepted on 2026-12-23 and are agreed by the lead after the reviews (2026-12-23); **the owner still looks, their word wins**; the old way, the reason and three boards to compare are in that folder's README.
+`apps/saves`, `org.ruyaos.Saves`, built as `apps/rom-manager` is: RuyaKit, `RuyaAppHost`, RuyaPlatform's `SavesManage` with a mock, `Lifecycle`. Existing tokens and components plus the parts listed in `04` §5.17, which owns the numbers. **Drawn by RUY-2206** (boards in `docs/design/saves/`, repo only). The points marked **(P1)** to **(P12)** changed the spec of the morning of 2026-12-23 and are **accepted by the lead for the owner, 2026-12-23**; the old way, the reason and three boards to compare are in that folder's README.
 
 **Frame:** one page stack that starts at **Games**, no tab bar (a USB page would be the second tab; its band stays free at 100 %); `PageTitle` with the app's name beside a game's, `HintBar`, the state panel of the ROM Manager (moved to the kit when this app needs it).
 
@@ -339,7 +339,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 | **A game with nothing but versions** | The line "Its saves were deleted. They stay here for 29 more days." and the older versions |
 | **Older versions** | Row: "21 Dec, 21:40", detail the reason and the newest save in it: "After playing · Before the lighthouse" (or "Before restoring", "After a crash", "Your copy"; a block: its size), value "Kept" when kept. **A deleted save is a row of its own, and these stand first**: its title and picture, detail "Deleted 20 Dec · 29 days left". Accept: a sheet with what is in it and **Restore this version** (for a deleted save **Restore**; focused) (P6), **Keep** / **Don't keep**, **Delete…** (the shell's card: it cannot be undone) |
 | **Older versions of one save** | From the save's sheet (P5): the versions that have this save, with its progress then. The sheet is the same; Restore puts back **this save only** |
-| **Restore confirm** | `DialogCard`: "Restore the version of 21 Dec, 21:40?" and **how much goes back**: "All saves and save states of Lanternfall go back to that day. Your current ones are kept as an older version." A game's block: "All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version." An emulator's block (an app that names systems in `x-ruya-systems`): "The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version." One save: "Only this save changes. The one you have now is kept as an older version." **Cancel** (focused), **Restore**; Back and Cancel return to the sheet. A deleted save is restored without this question, unless the game has made a new save in that slot: then the one-save question comes |
+| **Restore confirm** | `DialogCard`: "Restore the version of 21 Dec, 21:40?" and **how much goes back**: "The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version." A game's block: "All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version." An emulator's block (an app that names systems in `x-ruya-systems`): "The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version." One save: "Only this save changes. The one you have now is kept as an older version." **Cancel** (focused), **Restore**; Back and Cancel return to the sheet. A deleted save is restored without this question, unless the game has made a new save in that slot: then the one-save question comes |
 | **Running** | On Restore, Delete and Keep the shell's `close-game` card comes at once, no question of the app before it (P7): "Close Snes Player first?" / "Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost." **Cancel** (focused), **Close game**; below: "Asked by Saves." Then the app reads the list again and asks the restore question |
 | **`delete-version`** (shell) | "Delete the version of 20 Dec, 22:35?" or "Delete “The old mill” for good?" / "This can't be undone. Your current saves stay." **Cancel** (focused), **Delete** |
 
@@ -359,7 +359,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 | After playing / Before restoring / After a crash / Your copy | Oyundan sonra / Geri yüklemeden önce / Çökmeden sonra / Sizin kopyanız |
 | Restore / Restore this version | Geri yükle / Bu sürümü geri yükle |
 | Restore the version of 21 Dec, 21:40? | 21 Ara 21:40 sürümü geri yüklensin mi? |
-| All saves and save states of Lanternfall go back to that day. Your current ones are kept as an older version. | Lanternfall oyununun tüm kayıtları ve anlık kayıtları o güne döner. Şimdikiler eski sürüm olarak saklanır. |
+| The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version. | Lanternfall oyununun o günkü kayıtları ve anlık kayıtları geri gelir. Sonradan eklenenler kalır. Şimdiki durum eski sürüm olarak saklanır. |
 | All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version. | Star Hopper oyununun tüm verileri, ayarlarıyla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır. |
 | Only this save changes. The one you have now is kept as an older version. | Yalnızca bu kayıt değişir. Şimdiki hâli eski sürüm olarak saklanır. |
 | The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version. | Retro Box içindeki tüm oyunların kayıtları, ayarlarla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır. |
@@ -379,7 +379,7 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 | This save is damaged. An older version may still work. | Bu kayıt bozuk. Eski bir sürümü hâlâ çalışabilir. |
 | New save / Autosave / Damaged / Made by another version | Yeni kayıt / Otomatik kayıt / Bozuk / Başka bir sürümle yapılmış |
 
-The Turkish is a draft for the owner's glance.
+"Korunuyor" is the owner's word (2026-12-23); the rest of the Turkish is a draft for the owner's glance.
 
 ## 7. Copies that leave the profile (later)
 
