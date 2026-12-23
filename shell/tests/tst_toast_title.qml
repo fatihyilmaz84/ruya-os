@@ -383,31 +383,37 @@ Item {
             compare(layer.waitingCount, data.count - data.shown)
         }
 
-        // The restart notice stays for good, so it yields when not everything fits (200 % with a 10 % safe area),
-        // and keeps its place when everything does.
-        function test_a_sticky_card_holds_nothing_back_data() {
-            return [{ tag: "everything fits", scale: 100, yields: false }, { tag: "it does not", scale: 200, yields: true }]
+        // The restart notice must never be hidden: when not everything fits it goes first, also over a full list, in the
+        // full and the compact card. When everything fits it takes its turn.
+        function test_the_restart_notice_is_never_hidden_data() {
+            return [{ tag: "everything fits", scale: 100, errors: 1, compact: false, first: false },
+                    { tag: "no room under a tall card", scale: 200, errors: 1, compact: false, first: true },
+                    { tag: "both slots taken", scale: 200, errors: 2, compact: false, first: true },
+                    { tag: "over an app, both slots taken", scale: 200, errors: 2, compact: true, first: true }]
         }
-        function test_a_sticky_card_holds_nothing_back(data) {
+        function test_the_restart_notice_is_never_hidden(data) {
             Display.setUiScale(data.scale)
             tryCompare(Theme, "uiScale", data.scale / 100)
             layer.u = data.scale / 100
             layer.marginY = 108
-            Notifications.durationMs = 1500
+            Notifications.appInFront = data.compact
+            const three = wrapping + " " + wrapping
+            for (let i = 0; i < data.errors; ++i)
+                Notifications.show("Toast " + i, "error", "", "", three,
+                                   { urgency: "critical", actions: [{ id: "settings:storage", label: "Open Settings" }] })
+            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
             Notifications.showSticky("update-restart", "Restarting in 2 minutes", "warning", "", "To finish the update",
                                      "Press any button to wait", "accept", { urgency: "critical" })
-            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
-            showTall(1)
-            const card = title => [0, 1].map(i => cardAt(i))
-                                        .find(c => c !== null && findChild(c, "toastText").text === title)
-            tryVerify(() => card("Toast 0") !== undefined && card("Toast 0").visible)
-            compare(Notifications.model.get(0).sticky, !data.yields, "the order")
-            tryCompare(layer, "waitingCount", data.yields ? 1 : 0)
-            compare(card("Restarting in 2 minutes").visible, !data.yields)
-            tryCompare(Notifications.model, "count", 1, 8000)
-            tryVerify(() => card("Restarting in 2 minutes") !== undefined && card("Restarting in 2 minutes").visible,
-                      2000, "the notice is back")
+            const list = findChild(layer, "toastList")
+            const card = title => [0, 1, 2].map(i => cardAt(i))
+                                           .find(c => !!c && findChild(c, "toastText").text === title)
+            const whole = c => c.visible && c.mapToItem(layer, 0, 0).y >= list.y - 0.5
+                               && c.mapToItem(layer, 0, c.height).y <= layer.height - layer.marginY + 0.5
+            tryVerify(() => !!card("Restarting in 2 minutes") && whole(card("Restarting in 2 minutes")), 2000,
+                      "the notice is whole on the screen")
+            compare(Notifications.model.get(0).sticky, data.first, "the order")
             Notifications.remove("update-restart")
+            tryVerify(() => !!card("Toast 0") && whole(card("Toast 0")), 2000, "the error is back")
         }
 
         // A waiting card's time starts when it is shown.

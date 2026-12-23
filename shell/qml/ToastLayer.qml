@@ -17,23 +17,20 @@ Item {
     property real shownHeight: 0
     readonly property real cardWidth: 600 * u      // the full card; over an app it is 480 u
 
-    // When not everything fits, a sticky card goes behind the cards with a time: those leave and it stays, so it
-    // would hold them back for ever. It shows again as soon as there is room.
-    function stickyLast(limit, chip) {
+    // When not everything fits, a sticky card goes first, so it always shows: the console's one sticky toast says it
+    // is about to restart, which must never be hidden. A card it displaces keeps its time (the centre has it).
+    function stickyFirst(limit, chip) {
         let height = 0
         for (let i = 0; i < list.count; ++i)
-            height += (list.itemAtIndex(i)?.height ?? 0) + (i > 0 ? list.spacing : 0)
-        if (height + (!compact && Notifications.pendingCount > 0 ? chip : 0) <= limit)
+            height += (list.itemAtIndex(i)?.height ?? limit) + (i > 0 ? list.spacing : 0)
+        if (list.count <= Notifications.maxVisible && height + (!compact && Notifications.pendingCount > 0 ? chip : 0) <= limit)
             return
-        for (let i = 0, end = list.count; i < end;) {
-            if (Notifications.model.get(i).sticky) {
-                Notifications.model.move(i, list.count - 1, 1)
-                --end
-            } else {
-                ++i
-            }
+        for (let i = 0, front = 0; i < list.count; ++i) {
+            if (Notifications.model.get(i).sticky)
+                Notifications.model.move(i, front++, 1)
         }
         list.forceLayout()
+        list.positionViewAtBeginning()
     }
 
     // Which cards show: as many as fit above the bottom safe margin, with the chip under them and their footers,
@@ -43,7 +40,7 @@ Item {
         list.forceLayout()
         const limit = height - marginY - list.y
         const chip = overflow.height + Theme.spaceS * u
-        stickyLast(limit, chip)
+        stickyFirst(limit, chip)
         let top = 0
         let bottom = 0
         let shown = 0
@@ -52,7 +49,7 @@ Item {
             if (!card)
                 break
             const more = !compact && (i < list.count - 1 || Notifications.pendingCount > 0)
-            if (i > 0 && top + card.height + (more ? chip : 0) > limit)
+            if (i > 0 && (i >= Notifications.maxVisible || top + card.height + (more ? chip : 0) > limit))
                 break
             card.fits = true
             card.started = true

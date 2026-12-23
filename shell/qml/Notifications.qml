@@ -337,8 +337,9 @@ QtObject {
     }
 
     function promote() {
-        while (model.count < maxVisible) {
-            const at = pending.findIndex(p => eligible(p))
+        while (true) {
+            // A sticky toast does not wait for a slot (the restart notice): ToastLayer puts it first.
+            const at = pending.findIndex(p => eligible(p) && (p.sticky || model.count < maxVisible))
             if (at < 0)
                 break
             const next = pending[at]
