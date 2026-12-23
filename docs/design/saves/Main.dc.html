@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Saves app and SlotPicker</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ri{font-family:var(--font-icons);font-size:40px;line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-weight:400;flex:0 0 auto;font-feature-settings:"liga" 0}
+.ri.f{font-family:var(--font-iconsfilled)}
+.ri.l{font-size:64px}
+.warn{color:var(--warningText)}
+.err{color:var(--errorText)}
+.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.abs{position:absolute}
+.head{position:absolute;display:flex;align-items:baseline;gap:24px;height:77px}
+.head h1{margin:0;font-size:64px;font-weight:300;line-height:77px;flex:0 1 auto}
+.head .by{font-size:30px;color:var(--textDim);flex:0 0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.head .rest{flex:1 1 0;min-width:0;max-width:none !important}
+.head h1:has(~ .rest){flex:0 0 auto}
+.corner{position:absolute;height:92px;display:flex;align-items:center;font-size:30px}
+.view{position:absolute;overflow:hidden}
+.col{position:absolute;display:flex;flex-direction:column}
+.r2{height:112px;border-radius:42px;flex:0 0 auto}
+.pk{opacity:var(--peekOpacity)}
+.gone{visibility:hidden}
+.thumb{width:128px;height:72px;border-radius:12px;overflow:hidden;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:var(--selectedFill);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.thumb img{width:128px;height:72px;display:block}
+.row1{display:flex;gap:24px;align-items:center;height:84px;flex:0 0 auto}
+.row1 .rw-btn{min-width:280px;padding:0 48px;box-sizing:border-box}
+.tight .rw-btn{min-width:0;padding:0 36px}
+.dimb{opacity:var(--disabledOpacity)}
+.glabel{font-size:34px;font-weight:600;line-height:41px;flex:0 0 auto}
+.para{font-size:30px;line-height:39px;color:var(--textDim)}
+.para.say{color:var(--text)}
+.fact{font-size:30px;line-height:36px}
+.grid{display:grid;gap:24px;flex:0 0 auto}
+.card{position:relative;width:400px;height:225px;border-radius:18px}
+.card .in{position:absolute;inset:0;border-radius:18px;overflow:hidden;background:var(--background)}
+.card img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.card .tint{position:absolute;inset:0;background:linear-gradient(150deg, var(--tileGames), color-mix(in srgb, var(--tileGames) 35%, var(--background)))}
+.card .mono{position:absolute;left:0;right:0;top:34px;text-align:center;font-size:96px;font-weight:300;line-height:1.15;color:var(--text)}
+.card .fade{position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(0deg,var(--artCaptionFade),transparent)}
+.card .tx{position:absolute;left:24px;right:24px;bottom:20px;color:var(--text)}
+.card .nm{font-size:34px;font-weight:600;line-height:41px}
+.card .sb{font-size:24px;line-height:29px}
+.card .rw-badge{position:absolute;left:16px;top:16px;z-index:1}
+.card .rw-badge.warning{background:var(--toastBackground)}
+.card.new .in{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.card.new .ri{position:absolute;left:0;right:0;margin:0 auto;top:50px}
+.card.unfit .img{opacity:var(--disabledOpacity)}
+.card.fo{transform:scale(1.08);z-index:3;box-shadow:0 14px 40px rgba(0,0,0,calc(.5*var(--shadowStrength)))}
+.card.fo::after{content:"";position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing), inset 0 0 0 6px color-mix(in srgb, var(--background) 90%, transparent);z-index:2}
+.shade{position:absolute;left:0;right:0;pointer-events:none}
+.line{position:absolute;display:flex;align-items:center;gap:24px;height:64px;border-radius:32px;padding:0 24px 0 36px;font-size:30px;box-sizing:border-box;z-index:5}
+.line{background:var(--panel) !important}
+.line .un{display:flex;align-items:center;gap:16px;font-size:24px;white-space:nowrap}
+.msgp{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;text-align:center}
+.msgp .msg{font-size:30px;line-height:1.3;max-width:1100px;color:var(--textDim)}
+.msgp .cap{font-size:24px;line-height:1.25}
+.msgp .rw-btn{min-width:380px;padding:0 48px;box-sizing:border-box}
+.scrimx{position:absolute;inset:0;background:var(--scrim);z-index:7}
+.sheet{position:absolute;box-sizing:border-box;z-index:8;border-radius:32px;padding:48px;display:flex;flex-direction:column;gap:24px}
+.sheet .st{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sheet .cap{font-size:24px;line-height:30px}
+.sheet .mid{display:flex;gap:36px;align-items:flex-start}
+.sheet .pic{width:400px;height:225px;border-radius:18px;overflow:hidden;flex:0 0 auto}
+.sheet .pic img{width:400px;height:225px;display:block}
+.sheet .fs{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-width:0}
+.sheet .fr{display:flex;gap:24px;font-size:30px;line-height:40px}
+.sheet .fr .k{flex:0 0 auto}
+.sheet .fr .v{flex:1 1 auto;text-align:right;font-weight:600}
+.sheet .pic ~ .fs .k{width:230px}
+.sheet .pic ~ .fs .v{text-align:left}
+.dcard{position:absolute;left:50%;transform:translate(-50%,-50%);width:1020px;box-sizing:border-box;z-index:9}
+.dcard .dt,.dcard .detail{text-wrap:balance}
+.dcard .dt{font-size:48px;font-weight:600;line-height:1.2}
+.dcard .dn{font-size:30px;line-height:1.3;max-width:900px}
+.dcard .detail{max-width:900px;line-height:1.3}
+.dcard .rw-btn{min-width:300px;padding:0 36px;box-sizing:border-box;height:76px}
+.dcard .dc{font-size:24px;color:var(--textDim)}
+.hints{position:absolute;z-index:10}
+.msgp.on .msg{color:var(--text)}
+.gamebg{position:absolute;inset:0;background-size:cover;background-position:center;filter:blur(18px);transform:scale(1.06)}
+.veil{position:absolute;inset:0;background:var(--scrimOverlay)}
+.strip{position:relative;background:#262b38;color:#e9edf5;box-sizing:border-box;font-family:Inter, sans-serif;overflow:hidden}
+.strip b{font-weight:600}
+.strip .hi{color:#ffcf7a}
+</style>
+</helmet>
+<div style="width:{{W}}px;height:{{totalH}}px;overflow:hidden">
+<div class="rw rw-screen" lang="{{lang}}" data-theme="{{theme}}" style="position:relative;width:{{W}}px;height:{{H}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+
+<sc-if value="{{game}}"><div class="gamebg" style="background-image:url(art/lighthouse.svg)"></div><div class="veil"></div></sc-if>
+
+<sc-if value="{{corner}}"><div class="corner" style="right:{{x}}px;top:{{y}}px">{{corner}}</div></sc-if>
+<sc-if value="{{head}}"><div class="head" style="left:{{x}}px;right:{{headR}}px;top:{{titleY}}px"><h1 class="one">{{head.title}}</h1><sc-if value="{{head.by}}"><span class="by {{head.rest}}" style="max-width:400px">{{head.by}}</span></sc-if></div></sc-if>
+
+<sc-if value="{{col}}">
+<div class="view" style="left:0;top:{{col.clip}}px;width:{{W}}px;height:{{col.viewH}}px;mask-image:{{viewMask}}">
+<div class="col" style="left:{{x}}px;top:{{col.top}}px;width:{{inner}}px">
+<sc-for list="{{col.items}}" as="it">
+<sc-if value="{{it.gap}}"><div style="height:{{it.gap}}px;flex:0 0 auto"></div></sc-if>
+<sc-if value="{{it.head}}"><div class="head" style="position:relative;flex:0 0 auto"><h1 class="one">{{it.head.title}}</h1><span class="by">{{it.head.by}}</span></div></sc-if>
+<sc-if value="{{it.btns}}"><div class="row1 {{it.cls}}"><sc-for list="{{it.btns}}" as="b"><span class="rw-btn secondary {{b.cls}}"><span class="{{b.dim}}">{{b.t}}</span></span></sc-for></div></sc-if>
+<sc-if value="{{it.label}}"><div class="glabel {{it.cls}}">{{it.label}}</div></sc-if>
+<sc-if value="{{it.para}}"><div class="para {{it.cls}}" style="max-width:1200px">{{it.para}}</div></sc-if>
+<sc-if value="{{it.fact}}"><div class="fact">{{it.fact}}</div></sc-if>
+<sc-if value="{{it.row}}"><div class="rw-row rw-glass r2 {{it.cls}}" style="width:{{rowW}}px"><sc-if value="{{it.pic}}"><span class="thumb"><img src="{{it.pic}}" alt=""></span></sc-if><sc-if value="{{it.ico}}"><span class="thumb"><span class="ri {{it.icoCls}}">{{it.ico}}</span></span></sc-if><div class="two"><span class="lbl">{{it.row}}</span><span class="det">{{it.det}}</span></div><sc-if value="{{it.val}}"><span class="val">{{it.val}}</span></sc-if><span class="ri" style="margin-right:-20px;margin-left:-12px">{{ic.chev}}</span></div></sc-if>
+<sc-if value="{{it.one}}"><div class="rw-row rw-glass {{it.cls}}" style="width:{{rowW}}px;flex:0 0 auto"><span class="lbl" style="{{it.st}}">{{it.one}}</span><sc-if value="{{it.val}}"><span class="val">{{it.val}}</span></sc-if></div></sc-if>
+<sc-if value="{{it.cards}}"><div class="grid {{it.cls}}" style="grid-template-columns:repeat({{cols}}, 400px)"><sc-for list="{{it.cards}}" as="c"><div class="card {{c.cls}}"><div class="in"><div class="img"><sc-if value="{{c.tint}}"><div class="tint"></div><span class="mono">{{c.letter}}</span></sc-if><sc-if value="{{c.art}}"><img src="{{c.art}}" alt=""></sc-if></div><sc-if value="{{c.ico}}"><span class="ri l">{{c.ico}}</span></sc-if><sc-if value="{{c.fade}}"><div class="fade"></div></sc-if><div class="tx"><div class="nm one">{{c.name}}</div><sc-if value="{{c.sub}}"><div class="sb one">{{c.sub}}</div></sc-if></div></div><sc-if value="{{c.pill}}"><span class="rw-badge {{c.pillCls}}">{{c.pill}}</span></sc-if></div></sc-for></div></sc-if>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{shade}}"><div class="shade" style="top:{{fadeTop}}px;height:{{shadeH}}px;background:linear-gradient(180deg, transparent, color-mix(in srgb, var(--background) 53%, transparent) 50%, var(--background))"></div><div class="shade" style="top:{{hintTop}}px;bottom:0;background:var(--background)"></div></sc-if>
+
+<sc-if value="{{panel}}">
+<div class="msgp {{panel.cls}}" style="left:{{x}}px;right:{{x}}px;top:{{contentTop}}px;height:{{panelH}}px"><sc-if value="{{panel.icon}}"><span class="ri l {{panel.icoCls}}">{{panel.icon}}</span></sc-if><span class="msg">{{panel.text}}</span><sc-if value="{{panel.cap}}"><span class="cap">{{panel.cap}}</span></sc-if><sc-if value="{{panel.btn}}"><span class="rw-btn primary is-focus">{{panel.btn}}</span></sc-if></div>
+</sc-if>
+
+<sc-if value="{{line}}"><div class="line rw-glass opaque" style="position:absolute;left:{{x}}px;top:{{shadeTop}}px;max-width:{{rowW}}px"><span class="one {{line.cls}}">{{line.t}}</span><sc-if value="{{line.undo}}"><span class="un"><span class="rw-glyph pill">Menu</span>{{line.undo}}</span></sc-if></div></sc-if>
+
+<sc-if value="{{scrim}}"><div class="scrimx" aria-hidden="true"></div></sc-if>
+
+<sc-if value="{{sheet}}">
+<div class="sheet rw-glass strong tint" style="position:absolute;left:{{sheet.x}}px;width:{{sheet.w}}px;top:{{sheet.y}}px;transform:translateY(-50%);padding:{{sheet.pad}}px;gap:{{sheet.gap}}px">
+<div class="st"><span class="t-title one">{{sheet.title}}</span><span class="cap one">{{sheet.sub}}</span></div>
+<sc-if value="{{sheet.body}}"><div class="mid"><sc-if value="{{sheet.pic}}"><div class="pic"><img src="{{sheet.pic}}" alt=""></div></sc-if><div class="fs"><sc-if value="{{sheet.say}}"><div class="{{sheet.sayCls}}" style="font-size:30px;line-height:39px">{{sheet.say}}</div></sc-if><sc-for list="{{sheet.facts}}" as="f"><div class="fr"><span class="k one">{{f.k}}</span><span class="v one">{{f.v}}</span></div></sc-for></div></div></sc-if>
+<div class="row1 {{sheet.tight}}" style="margin-top:{{sheet.mt}}px"><sc-for list="{{sheet.btns}}" as="b"><span class="rw-btn secondary {{b.cls}}">{{b.t}}</span></sc-for></div>
+</div>
+</sc-if>
+
+<sc-if value="{{card}}">
+<div class="dcard rw-dialog" style="top:{{cardY}}px;max-width:{{cardMax}}px;transform:translate(-50%,-50%) scale({{cardS}})"><span class="dt">{{card.title}}</span><sc-if value="{{card.names}}"><span class="dn">{{card.names}}</span></sc-if><sc-if value="{{card.text}}"><span class="detail">{{card.text}}</span></sc-if><div class="buttons"><sc-for list="{{card.btns}}" as="b"><span class="rw-btn {{b.cls}}">{{b.t}}</span></sc-for></div><sc-if value="{{card.by}}"><span class="dc">{{card.by}}</span></sc-if></div>
+</sc-if>
+
+<div class="hints rw-hints" style="left:{{x}}px;bottom:{{y}}px"><sc-for list="{{hints}}" as="h"><span class="rw-hint"><span class="rw-glyph {{h.pill}}">{{h.g}}</span><span>{{h.t}}</span></span></sc-for></div>
+</div>
+<div class="strip" style="height:{{stripH}}px;padding:{{sp}}px {{x}}px;font-size:{{sf}}px;line-height:{{sl}}px"><div class="one"><b>{{note.t}}</b> <span class="hi">{{note.p}}</span></div><div><b>Focus</b> {{note.f}}</div><div class="one"><b>B</b> {{note.b}}</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"text","default":"g-many"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"size":{"editor":"enum","options":["100","150","200"],"default":"100"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1270}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, st = p.state ?? 'g-many', tr = p.lang === 'tr', s = Number(p.size ?? 100) / 100;
+    const L = (en, t) => (tr ? t : en), X = (h) => String.fromCharCode(parseInt(h, 16));
+    const ic = { chev: X('e5cc'), check: X('f0be'), warn: X('f083'), pad: X('ea28'), clock: X('efd6'), again: X('f053'), pin: X('f10d'), add: X('e89c') };
+    // ---- the frame: a design pixel grid of W x H; the room of the later tab bar (110) is kept at 100 % and given up when there are fewer than 1080 units
+    const W = 1920 / s, H = 1080 / s, x = W / 20, y = H / 20, inner = W - 2 * x, titleY = y + (s === 1 ? 110 : 0), contentTop = titleY + 94;
+    const hintTop = H - y - 40, contentBottom = hintTop - 24, shadeTop = contentBottom - 64;
+    const cols = Math.floor((inner + 24) / 424), rowW = Math.min(1200, inner), big = s === 2;
+    const kind = st.split('-')[0];
+    const D = (d, m, t) => d + ' ' + m + (t ? (tr ? ' ' : ', ') + t : ''), dec = 'Dec', ara = 'Ara';
+    const dt = (d, t) => D(d, L(dec, ara), t);
+    const mb = (v) => (tr ? v.replace('.', ',') : v), pct = (n) => L(n + ' %', '%' + n);
+    const c = { open: L('Open', 'Aç'), back: L('Back', 'Geri'), close: L('Close', 'Kapat'), select: L('Select', 'Seç'), cancel: L('Cancel', 'İptal'), again: L('Try again', 'Yeniden dene'), undo: L('Undo', 'Geri al'),
+      older: L('Older versions', 'Eski sürümler'), keepNow: L('Keep a copy now', 'Şimdi bir kopya sakla'), saves: L('Saves', 'Kayıtlar'), states: L('Save states', 'Anlık kayıtlar'), data: L('Game data', 'Oyun verileri'),
+      restore: L('Restore', 'Geri yükle'), restoreThis: L('Restore this version', 'Bu sürümü geri yükle'), keep: L('Keep', 'Koru'), unkeep: L('Don’t keep', 'Korumayı bırak'), olderOne: L('Older versions of this save', 'Bu kaydın eski sürümleri'), del: L('Delete', 'Sil'), delMore: L('Delete…', 'Sil…'), kept: L('Kept', 'Korunuyor'),
+      running: L(' (running)', ' (çalışıyor)'), load: L('Load', 'Yükle'), save: L('Save', 'Kaydet') };
+    const h = (g, t, pill) => ({ g, t, pill: pill ? 'pill' : '' }), A = (t) => h('A', t), B = (t) => h('B', t);
+    let head = null, corner = '', col = null, panel = null, line = null, sheet = null, card = null, game = false, shade = true, hints = [A(c.open)], note = { t: '', p: '', f: '', b: '' };
+    const N = (t, f, b, q) => { note = { t, f, b, p: q ? 'changed from the first spec: ' + q : '' }; };
+
+    // ---- a page's column: items one under the other, `up` how far it has scrolled
+    const column = (items, up) => { const clip = up ? 0 : contentTop - 14; col = { items, clip, viewH: H - clip, top: contentTop - clip - (up || 0) }; };
+    const row = (label, det, val, o) => Object.assign({ row: label, det, val: val || '', cls: '' }, o || {});
+    // rows from `from`, 16 apart; what the hint shade cuts is a peek
+    const rowsOf = (rows, from) => { let at = from; return rows.flatMap((r, i) => { const o = { ...r, gap: i ? 16 : 0 }; at += i ? 128 : 0; if (at + 112 > shadeTop) o.cls = (o.cls || '') + ' pk'; return at > hintTop ? [] : [o]; }); };
+
+    // ---- the pictures and the slots
+    const slot = (name, date, prog, art, o) => Object.assign({ name, sub: date + (prog ? ' · ' + prog : ''), art: art ? 'art/' + art + '.svg' : '', tint: !art, letter: name[0], fade: true, cls: '', pill: '', pillCls: '', ico: '' }, o || {});
+    const saves = () => [slot(L('Before the lighthouse', 'Fenerden önce'), dt(21, '20:14'), L('World 2, ', 'Dünya 2, ') + pct(41), 'lighthouse'), slot(L('Harbour gate', 'Liman kapısı'), dt(20, '22:31'), L('World 2, ', 'Dünya 2, ') + pct(38), 'harbour'),
+      slot(L('The long bridge', 'Uzun köprü'), dt(18, '19:02'), L('World 1, ', 'Dünya 1, ') + pct(97), 'bridge', { pill: L('Autosave', 'Otomatik kayıt') })];
+    const states = () => [slot(L('Boss door', 'Son kapı'), dt(21, '21:38'), L('World 2', 'Dünya 2'), 'cave'), slot(L('Hidden room', 'Gizli oda'), dt(21, '20:55'), L('World 2', 'Dünya 2'), 'room'), slot(L('Race start', 'Yarış başı'), dt(19, '21:10'), '', 'race'), slot(L('Snow pass', 'Karlı geçit'), dt(17, '23:04'), L('World 1', 'Dünya 1'), 'snow'), slot(L('Mill yard', 'Değirmen'), dt(16, '18:40'), '', 'mill')];
+    // a name from a game in a sentence: 30 characters, the last an ellipsis (Notifications.named)
+    const cut = (n) => (n.length > 30 ? n.slice(0, 29).trimEnd() + '…' : n);
+    const by = (run) => 'Snes Player' + (run ? c.running : '');
+    const btn = (t, cls, dim) => ({ t, cls: cls || '', dim: dim ? 'dimb' : '' });
+
+    // ---- 1 Games
+    const G = (first) => rowsOf([
+      row('Lanternfall', 'Snes Player' + c.running + L(' · 3 saves · 5 save states', ' · 3 kayıt · 5 anlık kayıt'), dt(21)),
+      row('Star Hopper', L('Game data · 48 MB', 'Oyun verileri · 48 MB'), dt(21)),
+      row('Tin Parade', 'Snes Player' + c.running + L(' · Deleted, 29 days left', ' · Silindi, 29 gün kaldı'), dt(20)),
+      row('Retro Box', L('Game data of all its games · 212 MB', 'Tüm oyunlarının verileri · 212 MB'), dt(18)),
+      row('Harbour Kart', L('Not installed · 4 saves', 'Yüklü değil · 4 kayıt'), dt(2)),
+      row('Moss & Mortar', L('Game data · 6 MB', 'Oyun verileri · 6 MB'), D(29, L('Nov', 'Kas')))].map((r, i) => (i === first ? { ...r, cls: 'is-focus' } : r)), contentTop);
+    const gamesPage = () => { head = { title: c.saves, by: '' }; corner = big ? '' : L('Older versions: 1.2 GB', 'Eski sürümler: 1,2 GB'); hints = [A(c.open)]; };
+    const rootB = 'nothing: the first page is the end; Guide leaves the app, as in ROM Manager';
+    if (kind === 'g') {
+      gamesPage();
+      if (st === 'g-many') { column(G(0)); N('Games', '1 Lanternfall (newest) → Down through the rows; nothing else takes the focus', rootB, 'P1 title, P2 size at the top, P3 running and not installed beside the app, P10 names once, P11 B'); }
+      else if (st === 'g-one') { column([{ ...row('Star Hopper', L('Game data · 48 MB', 'Oyun verileri · 48 MB'), dt(21)), cls: 'is-focus' }]); corner = L('Older versions: 96 MB', 'Eski sürümler: 96 MB'); N('Games, one', '1 the row', rootB); }
+      else if (st === 'g-long') {
+        column(rowsOf([row(L('Ironbark Knights: The Long Winter of the Northern Marches, Special Edition', 'Demirkabuk Şövalyeleri: Kuzey Sınırının Uzun Kışı, Özel Sürüm'), L('Snes Player · 100 saves · 100 save states · Some saves are not listed', 'Snes Player · 100 kayıt · 100 anlık kayıt · Bazı kayıtlar listelenmiyor'), dt(21), { cls: 'is-focus' }),
+          row('Lanternfall', L('A Very Long Named Community Emulator For Living Rooms · 1 save', 'Oturma Odaları İçin Çok Uzun Adlı Topluluk Emülatörü · 1 kayıt'), dt(21)), row('Lanternfall', L('Snes Player · Only older versions', 'Snes Player · Yalnızca eski sürümler'), dt(20)), row('Glass Meridian', L('Game data · 3.4 GB · Too large to keep older versions', 'Oyun verileri · 3,4 GB · Eski sürüm için çok büyük'), D(3, L('Mar 2025', 'Mar 2025')))], contentTop));
+        N('Games: long names, one ROM in two apps, a list that was cut, a block too large, an older year', '1 the first row; label and detail are one line each and elide at the end, the date never', rootB, 'P3');
+      } else if (st === 'g-loading') { corner = ''; hints = []; column([{ fact: L('Loading…', 'Yükleniyor…') }]); shade = false; N('Games, loading', 'on the page itself, no ring; the first row takes it when the list comes', rootB, 'P12 the line of 04 §5 instead of the title alone'); }
+      else if (st === 'g-empty') { corner = ''; hints = []; panel = { icon: ic.pad, icoCls: '', text: L('No saves yet. They appear here when you play.', 'Henüz kayıt yok. Oynadıkça burada görünür.'), cap: '', btn: '' }; shade = false; N('Games, empty', 'on the page itself, no ring: there is nothing to do here', rootB); }
+      else if (st === 'g-failed') { corner = ''; hints = [A(c.select)]; panel = { icon: ic.warn, icoCls: 'warn', text: L('Saves can’t be read right now.', 'Kayıtlar şu an okunamıyor.'), cap: L('Details: failed', 'Ayrıntılar: failed'), btn: c.again }; shade = false; N('Games, failed', '1 Try again (dimmed while it asks)', rootB); }
+    }
+
+    // ---- 2 a game with slots. `on`: older | keep | s<n> | t<n>; at 200 % the title scrolls with the column
+    const slotsPage = (o) => {
+      o = Object.assign({ on: 's0', saves: saves(), states: states(), run: false, warn: '' }, o);
+      const f = (list, k) => list.map((v, i) => (o.on === k + i ? { ...v, cls: v.cls + ' fo' } : v));
+      const it = [{ btns: [btn(c.older, o.on === 'older' ? 'is-focus' : ''), btn(c.keepNow, o.on === 'keep' ? 'is-focus' : '', o.busy)] }];
+      if (o.warn) it.push({ gap: 16, fact: o.warn });
+      const lab = (t, list, k, gap) => (list.length ? [{ gap, label: t }, { gap: 16, cards: f(list, k) }] : []);
+      const cards = (list) => (o.warn && !o.up ? list : list);
+      it.push(...lab(c.saves, cards(o.saves), 's', 36), ...lab(c.states, o.states, 't', o.saves.length ? 64 : 36));
+      let up = 0; const rows = (n) => Math.ceil(n / cols), toCards = 84 + (o.warn ? 52 : 0) + 36;
+      if (o.on[0] === 't') up = toCards + (o.saves.length ? 57 + rows(o.saves.length) * 249 - 24 + 64 : 0);
+      else if (o.on[0] === 's' && (big || (s > 1 && o.line))) up = toCards;
+      if (up) { up += contentTop - (big ? y : contentTop); }
+      if (up && !big) { const clip = contentTop - 14; col = { items: it, clip, viewH: H - clip, top: 14 - up }; } else column(it, up);
+      // with the undo line the page ends 88 higher: at 200 % the heading of the block goes so that the whole card stays clear
+      if (big && o.line) { col.clip = y - 12; col.viewH = H - col.clip; col.top = contentTop - up - 57 - col.clip; }
+      head = up && big ? null : { title: o.title ?? 'Lanternfall', by: o.by ?? by(o.run) };
+      hints = [A(o.on === 'keep' ? c.select : c.open), B(c.back)];
+    };
+    const slotsF = big ? '1 Older versions (at 200 % the buttons are first, so the title is seen) → Down: the first save → Down: Save states' : '1 the newest save → Left, Right, Down by card; Down from the last row of Saves: Save states; Up from the first row: Older versions, Right: Keep a copy now';
+    const slotsB = 'to Games, on this game’s row';
+    if (kind === 's') {
+      if (st === 's-slots') { slotsPage({ on: big ? 'older' : 's0' }); N('A game with slots', slotsF, slotsB, 'P4 the two buttons at the top, P9 the date first on a card'); }
+      else if (st === 's-card') { slotsPage({ on: 's0' }); N('A game with slots: the focus on a save', 'the heading of the block in focus rests at the top, so a whole card stands clear of the hints', slotsB); }
+      else if (st === 's-states') { slotsPage({ on: 't1' }); N('A game with slots: the focus on a save state', 'Down from Saves came here; the heading of the block in focus rests at the top of the page', slotsB); }
+      else if (st === 's-nopic') { slotsPage({ saves: [slot(L('Before the lighthouse', 'Fenerden önce'), dt(21, '20:14'), L('World 2, ', 'Dünya 2, ') + pct(41)), slot(L('Harbour gate', 'Liman kapısı'), dt(20, '22:31'), L('World 2, ', 'Dünya 2, ') + pct(38)), slot(dt(18, '19:02'), '', '', '', { sub: L('World 1, ', 'Dünya 1, ') + pct(97), letter: '1' })], states: [] }); N('Saves without a picture; the third has no title either', slotsF, slotsB, 'P9 without a title the date is the title'); }
+      else if (st === 's-damaged') { const v = saves(); v[1].cls = 'unfit'; v[1].pill = L('Damaged', 'Bozuk'); v[1].pillCls = 'warning'; slotsPage({ saves: v, on: 's1' }); N('A damaged save', 'the damaged card takes the focus like any other; A opens its sheet', slotsB); }
+      else if (st === 's-running') { slotsPage({ run: true }); N('The game’s app is running', slotsF, slotsB, 'P3'); }
+      else if (st === 's-leftout') { slotsPage({ warn: L('Some saves are not listed.', 'Bazı kayıtlar listelenmiyor.') }); N('A list that was cut (more than 100 slots of a kind)', slotsF, slotsB); }
+      else if (st === 's-deleted') { slotsPage({ saves: [saves()[0], saves()[2]], on: 's1', line: true }); line = { t: L('“Harbour gate” was deleted.', '“Liman kapısı” silindi.'), undo: c.undo }; N('After Delete: the undo line', 'the card that took its place, else the one before, else Older versions; the Menu (Options) button undoes from anywhere on the page', slotsB + '; the line goes when the page or the app (Guide) is left, or the list changes', 'P8 the line, not a row'); }
+      else if (st === 's-dellong') { slotsPage({ saves: [saves()[0], saves()[2]], on: 's1', line: true }); const n = cut(L('Before the great northern gate, second try', 'Büyük kuzey kapısından önce, ikinci deneme')); line = { t: L('“' + n + '” was deleted.', '“' + n + '” silindi.'), undo: c.undo }; N('The undo line with a long name', 'only the name is cut, at 30 characters; the sentence and Undo always stand whole', slotsB, 'P8'); }
+      else if (st === 's-long') { slotsPage({ on: big ? 'older' : 's0', title: L('Ironbark Knights: The Long Winter of the Northern Marches, Special Edition', 'Demirkabuk Şövalyeleri: Kuzey Sınırının Uzun Kışı, Özel Sürüm'), by: L('A Very Long Named Community Emulator For Living Rooms', 'Oturma Odaları İçin Çok Uzun Adlı Topluluk Emülatörü') }); N('Long names: the title takes what the app’s name leaves, the app’s name at most 400', slotsF, slotsB); }
+      else if (st === 's-kept') { slotsPage({ on: 'keep' }); line = { t: L('A copy was kept.', 'Bir kopya saklandı.'), undo: '' }; N('After Keep a copy now', 'stays on Keep a copy now; nothing to undo, the copy is a row of Older versions', slotsB, 'P8'); }
+      else if (st === 's-working') { slotsPage({ on: 'keep', busy: true }); line = { t: L('Keeping a copy…', 'Kopya saklanıyor…'), undo: '' }; hints = [B(c.back)]; N('While a copy is made (the same with Deleting…, Restoring…)', 'stays; the button is dimmed and A does nothing until the answer', slotsB + '; the work goes on'); }
+      else if (st === 's-restored') { slotsPage({}); line = { t: L('Restored: ' + dt(21, '21:40'), 'Geri yüklendi: ' + dt(21, '21:40')), undo: c.undo }; N('After Restore: back on the game’s page', '1 the newest save', slotsB, 'P8'); }
+      else if (st === 's-nospace') { slotsPage({ on: 'keep' }); line = { t: L('Not enough free space. Nothing was changed.', 'Yeterli boş yer yok. Hiçbir şey değişmedi.'), undo: '', cls: 'err' }; N('No space (the same place: “Something went wrong. Nothing was changed.”)', 'stays where it was', slotsB); }
+    }
+
+    // ---- 3 older versions
+    const V = { play: [ic.clock, L('After playing', 'Oyundan sonra')], back: [ic.again, L('Before restoring', 'Geri yüklemeden önce')], crash: [ic.warn, L('After a crash', 'Çökmeden sonra')], mine: [ic.pin, L('Your copy', 'Sizin kopyanız')] };
+    const ver = (when, why, rest, o) => row(when, V[why][1] + ' · ' + rest, '', Object.assign({ ico: V[why][0], icoCls: why === 'crash' ? 'warn' : '' }, o || {}));
+    const lost = (name, art, state, day, left, o) => row(name, (state ? L('Save state · ', 'Anlık kayıt · ') : '') + L('Deleted ' + dt(day) + ' · ' + left + ' days left', 'Silindi: ' + dt(day) + ' · ' + left + ' gün kaldı'), '', Object.assign({ pic: 'art/' + art + '.svg' }, o || {}));
+    const T1 = L('Before the lighthouse', 'Fenerden önce'), T2 = L('Harbour gate', 'Liman kapısı');
+    // the deleted saves stand first, then the versions, each newest first; the list has scrolled by whole rows until row n is clear of the shade
+    const versions = (n) => [lost(L('The old mill', 'Eski değirmen'), 'mill', false, 20, 29), lost(L('Snow pass', 'Karlı geçit'), 'snow', true, 12, 21), ver(dt(21, '21:40'), 'play', T1), ver(dt(20, '22:35'), 'crash', T2), ver(dt(20, '19:12'), 'back', T2, { val: c.kept }), ver(dt(18, '19:05'), 'mine', L('The long bridge', 'Uzun köprü'), { val: c.kept })].map((r, i) => (i === n ? { ...r, cls: 'is-focus' } : r));
+    const versPage = (n) => { head = { title: c.older, rest: 'rest', by: 'Lanternfall · Snes Player' }; column(rowsOf(versions(n).slice(Math.max(0, n - Math.floor((shadeTop - 112 - contentTop) / 128))), contentTop)); hints = [A(c.open), B(c.back)]; };
+    const versB = 'to the game’s page, on Older versions';
+    const onePage = () => { head = { title: c.older, rest: 'rest', by: T1 + ' · Lanternfall · Snes Player' }; column(rowsOf([ver(dt(21, '21:40'), 'play', L('World 2, ', 'Dünya 2, ') + pct(41), { cls: 'is-focus' }), ver(dt(20, '22:35'), 'crash', L('World 2, ', 'Dünya 2, ') + pct(38)), ver(dt(18, '19:05'), 'mine', L('World 1, ', 'Dünya 1, ') + pct(97), { val: c.kept })], contentTop)); hints = [A(c.open), B(c.back)]; };
+    if (kind === 'v') {
+      if (st === 'v-list') { versPage(0); N('Older versions of a game', '1 the first row: deleted saves stand first, then the versions, newest first → Down through the rows', versB, 'P4 a page of its own, P6 “Before restoring”'); }
+      else if (st === 'v-down') { versPage(3); N('Older versions: the focus further down', 'Down through the rows; the list scrolls by whole rows', versB); }
+      else if (st === 'v-one') { onePage(); N('Older versions of one save (from its sheet)', '1 the newest', 'to the game’s page, on that save', 'P5 only this save goes back'); }
+      else if (st === 'v-empty') { head = { title: c.older, rest: 'rest', by: 'Lanternfall · Snes Player' }; panel = { icon: ic.clock, text: L('No older versions yet. The console keeps one each time you finish playing.', 'Henüz eski sürüm yok. Oyunu her bitirdiğinizde konsol bir sürüm saklar.'), cap: '', btn: '' }; shade = false; hints = [B(c.back)]; N('Older versions, none yet', 'on the page itself, no ring', versB); }
+      else if (st === 'v-only') { head = { title: 'Tin Parade', by: 'Snes Player' }; column([{ para: L('Its saves were deleted. They stay here for 29 more days.', 'Kayıtları silindi. 29 gün daha burada kalır.') }, { gap: 36, label: c.older }, { gap: 16 }, ...rowsOf([lost(L('Parade ground', 'Tören alanı'), 'race', false, 20, 29, { cls: 'is-focus' }), ver(dt(20, '18:02'), 'play', L('Parade ground', 'Tören alanı')), ver(dt(14, '21:47'), 'play', L('First steps', 'İlk adımlar'))], contentTop + 140)]); hints = [A(c.open), B(c.back)]; N('A game with nothing but versions', '1 the deleted save', slotsB); }
+    }
+
+    // ---- 4 a game as one block
+    const block = (o) => {
+      head = { title: o.title, by: '' }; const on = o.on ?? 1;
+      const it = [{ fact: o.fact }, { gap: 8, para: o.para }, { gap: 36, btns: [btn(c.keepNow, on === 0 ? 'is-focus' : '', o.dim)] }];
+      if (o.rows) it.push({ gap: 36, label: c.older }, { gap: 16 }, ...rowsOf(o.rows.map((r, i) => (i === on - 1 ? { ...r, cls: 'is-focus' } : r)), contentTop + 260));
+      if (o.end) it.push({ gap: 36, para: o.end, cls: o.endCls });
+      column(it); hints = [on === 0 ? A(c.select) : A(c.open), B(c.back)]; if (o.dim) hints = [B(c.back)];
+    };
+    const one = L('This game keeps all its saves in one piece. They are kept and restored together.', 'Bu oyun tüm kayıtlarını tek parça tutar. Hepsi birlikte saklanır ve geri yüklenir.');
+    const all = L('The saves of all its games are kept and restored together.', 'Tüm oyunlarının kayıtları birlikte saklanır ve geri yüklenir.');
+    const bv = () => [ver(dt(21, '21:52'), 'play', '48 MB'), ver(dt(20, '20:30'), 'play', '47 MB'), ver(dt(19, '23:11'), 'crash', '47 MB'), ver(dt(15, '17:26'), 'mine', '41 MB', { val: c.kept })];
+    if (kind === 'b') {
+      if (st === 'b-block') { block({ title: 'Star Hopper', fact: L('Game data · 48 MB · last changed 21 Dec, 21:52', 'Oyun verileri · 48 MB · son değişiklik: 21 Ara 21:52'), para: one, on: big ? 0 : 0, rows: bv() }); N('A game as one block', '1 Keep a copy now → Down: the older versions', slotsB, 'P10 the words of the note'); }
+      else if (st === 'b-versions') { block({ title: 'Star Hopper', fact: L('Game data · 48 MB · last changed 21 Dec, 21:52', 'Oyun verileri · 48 MB · son değişiklik: 21 Ara 21:52'), para: one, on: 1, rows: bv() }); N('A game as one block: the focus on a version', 'Down from Keep a copy now', slotsB); }
+      else if (st === 'b-emulator') { block({ title: 'Retro Box', fact: L('Game data of all its games · 212 MB · last changed 18 Dec, 22:40', 'Tüm oyunlarının verileri · 212 MB · son değişiklik: 18 Ara 22:40'), para: all, on: 0, rows: [ver(dt(18, '22:41'), 'play', '212 MB'), ver(dt(17, '21:03'), 'play', '210 MB'), ver(dt(12, '19:20'), 'back', '208 MB')] }); N('An emulator’s block', '1 Keep a copy now → Down: the older versions', slotsB, 'P10'); }
+      else if (st === 'b-large') { block({ title: 'Glass Meridian', fact: L('Game data · 3.4 GB · last changed 3 Mar 2025, 20:15', 'Oyun verileri · 3,4 GB · son değişiklik: 3 Mar 2025 20:15'), para: one, on: 0, dim: true, end: L('Too large to keep older versions. The limit for one game is 1 GB.', 'Eski sürüm saklamak için çok büyük. Bir oyunun sınırı 1 GB.'), endCls: 'say' }); N('A block too large for versions', '1 Keep a copy now, dimmed; the reason stands under it', slotsB); }
+      else if (st === 'b-none') { block({ title: 'Star Hopper', fact: L('Game data · 2 MB · last changed 21 Dec, 21:52', 'Oyun verileri · 2 MB · son değişiklik: 21 Ara 21:52'), para: one, on: 0, end: L('No older versions yet. The console keeps one each time you finish playing.', 'Henüz eski sürüm yok. Oyunu her bitirdiğinizde konsol bir sürüm saklar.') }); N('A block without older versions', '1 Keep a copy now', slotsB); }
+    }
+
+    // ---- 5 sheets and confirms
+    const midY = (y + hintTop - 24) / 2;
+    const showSheet = (o) => { const w = Math.min(1160, W - 96); sheet = Object.assign({ x: (W - w) / 2, w, y: midY, pad: big ? 36 : 48, gap: big ? 16 : 24, mt: big ? 0 : 12, pic: '', say: '', sayCls: '', facts: [], tight: big ? 'tight' : '' }, o); if (big) { sheet.pic = ''; sheet.facts = sheet.say ? [] : sheet.facts.slice(0, 3); } sheet.body = !!(sheet.pic || sheet.say || sheet.facts.length); sheet.btns = o.btns.map((t, i) => btn(t, i === 0 ? 'is-focus' : '')); hints = [A(c.select), B(c.close)]; };
+    const F = (k, v) => ({ k, v });
+    const facts = (prog, played, saved, size) => [F(L('Progress', 'İlerleme'), prog), F(L('Played', 'Oynama süresi'), played), F(L('Saved', 'Kaydedildi'), saved), F(L('Size', 'Boyut'), size)];
+    if (kind === 'h') {
+      const back = 'closes the sheet, focus back on what opened it';
+      if (st === 'h-slot' || st === 'h-state') {
+        const state = st === 'h-state'; slotsPage({ on: state ? 't0' : 's0' });
+        if (state) showSheet({ title: L('Boss door', 'Son kapı'), sub: L('Save state · Lanternfall · Snes Player', 'Anlık kayıt · Lanternfall · Snes Player'), pic: 'art/cave.svg', facts: facts(L('World 2', 'Dünya 2'), L('1 h 28 min', '1 sa 28 dk'), dt(21, '21:38'), mb('1.4 MB')), btns: [c.olderOne, c.del] });
+        else showSheet({ title: T1, sub: 'Lanternfall · Snes Player', pic: 'art/lighthouse.svg', facts: facts(L('World 2, ', 'Dünya 2, ') + pct(41), L('1 h 10 min', '1 sa 10 dk'), dt(21, '20:14'), '128 KB'), btns: [c.olderOne, c.del] });
+        N(state ? 'The sheet of a save state' : 'The sheet of a save', '1 Older versions of this save → Right: Delete (acts at once, the undo line follows)', back, 'P5 Older versions of this save');
+      } else if (st === 'h-damaged') { slotsPage({ on: 's1' }); showSheet({ title: T2, sub: 'Lanternfall · Snes Player', pic: 'art/harbour.svg', say: L('This save is damaged. An older version may still work.', 'Bu kayıt bozuk. Eski bir sürümü hâlâ çalışabilir.'), sayCls: 'c-warning', facts: [F(L('Saved', 'Kaydedildi'), dt(20, '22:31')), F(L('Size', 'Boyut'), '128 KB')], btns: [c.olderOne, c.del] }); N('The sheet of a damaged save', '1 Older versions of this save → Right: Delete', back); }
+      else if (st === 'h-version' || st === 'h-kept') {
+        const k = st === 'h-kept'; versPage(k ? 5 : 2);
+        showSheet({ title: k ? dt(18, '19:05') : dt(21, '21:40'), sub: V[k ? 'mine' : 'play'][1] + ' · Lanternfall · Snes Player · ' + mb(k ? '1.1 MB' : '2.1 MB'), facts: k ? [F(L('The long bridge', 'Uzun köprü'), L('World 1, ', 'Dünya 1, ') + pct(97)), F(c.states, L('None', 'Yok'))] : [F(T1, L('World 2, ', 'Dünya 2, ') + pct(41)), F(T2, L('World 2, ', 'Dünya 2, ') + pct(38)), F(c.states, '5')], btns: [c.restoreThis, k ? c.unkeep : c.keep, c.delMore] });
+        N(k ? 'The sheet of a kept version' : 'The sheet of a version', '1 Restore this version → Right: ' + (k ? 'Don’t keep' : 'Keep') + ' → Right: Delete…', back, 'P6 Restore');
+      } else if (st === 'h-block') { block({ title: 'Retro Box', fact: L('Game data of all its games · 212 MB · last changed 18 Dec, 22:40', 'Tüm oyunlarının verileri · 212 MB · son değişiklik: 18 Ara 22:40'), para: all, on: 1, rows: [ver(dt(18, '22:41'), 'play', '212 MB'), ver(dt(17, '21:03'), 'play', '210 MB'), ver(dt(12, '19:20'), 'back', '208 MB')] }); showSheet({ title: dt(18, '22:41'), sub: V.play[1] + ' · Retro Box · 212 MB', say: all, btns: [c.restoreThis, c.keep, c.delMore] }); N('The sheet of a block’s version', '1 Restore this version → Right: Keep → Right: Delete…', back, 'P6'); }
+      else if (st === 'h-toolarge') { versPage(3); showSheet({ title: dt(20, '22:35'), sub: V.crash[1] + ' · Lanternfall · Snes Player · 260 MB', say: L('The game crashed. Its save states were too large to keep in this version.', 'Oyun çöktü. Anlık kayıtları bu sürümde saklanamayacak kadar büyüktü.'), facts: [F(T2, L('World 2, ', 'Dünya 2, ') + pct(38))], btns: [c.restoreThis, c.keep, c.delMore] }); N('A version after a crash, without its save states', '1 Restore this version', back); }
+      else if (st === 'h-lost') { versPage(0); showSheet({ title: L('The old mill', 'Eski değirmen'), sub: L('Deleted 20 Dec · 29 days left · Lanternfall · Snes Player', 'Silindi: 20 Ara · 29 gün kaldı · Lanternfall · Snes Player'), pic: 'art/mill.svg', facts: facts(L('World 1, ', 'Dünya 1, ') + pct(64), L('38 min', '38 dk'), dt(14, '20:47'), '128 KB'), btns: [c.restore, c.keep, c.delMore] }); N('The sheet of a deleted save', '1 Restore (acts at once; when the game has made a new save in that slot, the confirm of one save comes first) → Right: Keep → Right: Delete…', back, 'P6 Restore instead of Put back'); }
+    }
+    const showCard = (o, back, b2) => { card = o; o.btns = [{ t: o.no ?? c.cancel, cls: 'secondary is-focus' }, { t: o.yes, cls: o.yesCls || 'secondary' }]; hints = [A(c.select), B(c.cancel)]; };
+    const keeps = L('Your current saves are kept as an older version.', 'Şimdiki kayıtlarınız eski sürüm olarak saklanır.');
+    if (kind === 'c' || kind === 'k') {
+      const f = (q) => '1 Cancel → Right: ' + q, asked = L('Asked by Saves.', 'İsteyen: Kayıtlar.'), forGood = L('This can’t be undone. Your current saves stay.', 'Bu geri alınamaz. Şimdiki kayıtlarınız kalır.');
+      const sheetB = 'is Cancel: back to the sheet, focus on its Restore button';
+      if (st === 'c-restore') { versPage(2); showCard({ title: L('Restore the version of 21 Dec, 21:40?', '21 Ara 21:40 sürümü geri yüklensin mi?'), text: L('The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version.', 'Lanternfall oyununun o günkü kayıtları ve anlık kayıtları geri gelir. Sonradan eklenenler kalır. Şimdiki durum eski sürüm olarak saklanır.'), yes: c.restore }); N('Confirm: a version', f('Restore'), sheetB, 'P6'); }
+      else if (st === 'c-game') { block({ title: 'Star Hopper', fact: '', para: one, on: 1, rows: bv() }); showCard({ title: L('Restore the version of 21 Dec, 21:52?', '21 Ara 21:52 sürümü geri yüklensin mi?'), text: L('All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version.', 'Star Hopper oyununun tüm verileri, ayarlarıyla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır.'), yes: c.restore }); N('Confirm: a game’s block', f('Restore'), sheetB, 'P6'); }
+      else if (st === 'c-block') { block({ title: 'Retro Box', fact: '', para: all, on: 1, rows: [ver(dt(18, '22:41'), 'play', '212 MB')] }); showCard({ title: L('Restore the version of 18 Dec, 22:41?', '18 Ara 22:41 sürümü geri yüklensin mi?'), text: L('The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version.', 'Retro Box içindeki tüm oyunların kayıtları, ayarlarla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır.'), yes: c.restore }); N('Confirm: an emulator’s block', f('Restore'), sheetB, 'P6'); }
+      else if (st === 'c-one') { onePage(); showCard({ title: L('Restore the version of 20 Dec, 22:35?', '20 Ara 22:35 sürümü geri yüklensin mi?'), names: T1, text: L('Only this save changes. The one you have now is kept as an older version.', 'Yalnızca bu kayıt değişir. Şimdiki hâli eski sürüm olarak saklanır.'), yes: c.restore }); N('Confirm: one save', f('Restore'), sheetB, 'P5, P6'); }
+      else if (st === 'k-close') { versPage(2); showCard({ title: L('Close Snes Player first?', 'Önce Snes Player kapatılsın mı?'), text: L('Saves can’t change while it is running. It may save once more when it closes. Anything it has not saved is lost.', 'Çalışırken kayıtlar değiştirilemez. Kapanırken bir kez daha kaydedebilir. Kaydetmediği her şey kaybolur.'), yes: L('Close game', 'Oyunu kapat'), yesCls: 'danger', by: asked }); N('The shell’s card: close-game', f('Close game; then the app reads the list again and asks “Restore the version of …?”'), 'is Cancel: nothing changes, the sheet is still there', 'P7 one card, and it names the app that runs'); }
+      else if (st === 'k-delete') { versPage(3); showCard({ title: L('Delete the version of 20 Dec, 22:35?', '20 Ara 22:35 sürümü silinsin mi?'), names: 'Lanternfall · Snes Player', text: forGood, yes: c.del, yesCls: 'danger', by: asked }); N('The shell’s card: delete-version', f('Delete'), 'is Cancel, focus on Delete… in the sheet'); }
+      else if (st === 'k-lost') { versPage(0); showCard({ title: L('Delete “The old mill” for good?', '“Eski değirmen” kalıcı olarak silinsin mi?'), names: 'Lanternfall · Snes Player', text: forGood, yes: c.del, yesCls: 'danger', by: asked }); N('The shell’s card: delete-version, of a deleted save', f('Delete'), 'is Cancel, focus on Delete… in the sheet'); }
+    }
+
+    // ---- 6 SlotPicker, in an invented game's own page: the game draws the ground, the title and the hint bar
+    if (kind === 'p') {
+      game = true; shade = false;
+      const pick = (title, cards, on) => {
+        const list = cards.map((v, i) => (i === on ? { ...v, cls: v.cls + ' fo' } : v)); const shown = list.slice(0, cols * 3);
+        head = { title, by: '' }; column([{ gap: 14 }, { cards: shown }]); if (s > 1) col.viewH = contentBottom - col.clip;
+      };
+      const isNew = { name: L('New save', 'Yeni kayıt'), sub: '', art: '', tint: false, letter: '', fade: false, cls: 'new', pill: '', ico: ic.add };
+      const gb = 'the game’s: back to its menu';
+      const auto = saves(); const del = h('Menu', c.del, true);
+      if (st === 'p-save') { pick(L('Save', 'Kaydet'), [isNew, ...auto], 0); hints = [A(c.save), B(c.back)]; N('SlotPicker, mode save', '1 New save → Right, Down by card', gb); }
+      else if (st === 'p-saveover') { pick(L('Save', 'Kaydet'), [isNew, ...auto], 1); hints = [A(c.save), B(c.back), del]; N('SlotPicker, mode save, on a taken slot (never dimmed here: any slot can be written over)', 'A emits chosen(slot): the game asks before it writes over it. Menu asks “Delete …?” first', gb); }
+      else if (st === 'p-delete') { pick(L('Save', 'Kaydet'), [isNew, ...auto], 2); showCard({ title: L('Delete “Harbour gate”?', '“Liman kapısı” silinsin mi?'), text: L('This can’t be undone.', 'Bu geri alınamaz.'), yes: c.del, yesCls: 'danger' }); N('SlotPicker, save and load: the picker’s own question', '1 Cancel → Right: Delete, which emits removeRequested(slot); then the card that took its place', 'is Cancel, focus on the card; in browse the picker asks nothing'); }
+      else if (st === 'p-savefirst') { pick(L('Save', 'Kaydet'), [isNew], 0); hints = [A(c.save), B(c.back)]; N('SlotPicker, mode save, the first save', '1 New save', gb); }
+      else if (st === 'p-load') { const v = states(); v[1].cls = 'unfit'; v[1].sub = L('Made by another version', 'Başka bir sürümle yapılmış'); v[3].cls = 'unfit'; v[3].pill = L('Damaged', 'Bozuk'); v[3].pillCls = 'warning'; pick(L('Load a save state', 'Anlık kayıt yükle'), v, 0); hints = [A(c.load), B(c.back), del]; N('SlotPicker, mode load, with one that does not fit and a damaged one', '1 the newest that fits → by card; a dimmed one takes the focus too', gb); }
+      else if (st === 'p-unfit') { const v = states(); v[1].cls = 'unfit'; v[1].sub = L('Made by another version', 'Başka bir sürümle yapılmış'); v[3].cls = 'unfit'; v[3].pill = L('Damaged', 'Bozuk'); v[3].pillCls = 'warning'; pick(L('Load a save state', 'Anlık kayıt yükle'), v, 1); hints = [B(c.back), del]; N('SlotPicker, mode load, on a state that does not fit', 'A plays the error sound and emits nothing, so the bar has no A', gb); }
+      else if (st === 'p-nopic') { pick(L('Load', 'Yükle'), [slot(L('Chapter 3', '3. bölüm'), dt(21, '20:14'), L('The harbour', 'Liman')), slot(L('Chapter 2', '2. bölüm'), dt(20, '22:31'), L('The mill', 'Değirmen')), slot(L('Autosave', 'Otomatik kayıt'), dt(20, '22:10'), L('Chapter 2', '2. bölüm'), '', { pill: L('Autosave', 'Otomatik kayıt') }), slot(dt(18, '19:02'), '', '', '', { sub: '', letter: '1' })], 0); hints = [A(c.load), B(c.back), del]; N('SlotPicker, mode load, a game that makes no pictures', '1 the newest', gb); }
+      else if (st === 'p-loadnone') { head = { title: L('Load', 'Yükle'), by: '' }; panel = { cls: 'on', icon: '', text: L('No saves yet.', 'Henüz kayıt yok.'), cap: '', btn: '' }; hints = [B(c.back)]; N('SlotPicker, mode load, nothing to load', 'the picker holds it itself, no ring; a game may leave Load out instead', gb); }
+      else if (st === 'p-browse') { game = false; pick('SlotPicker', [...auto, ...states().slice(3)], 1); hints = [A(c.open)]; N('SlotPicker, mode browse: the Saves app’s own', 'the owner says; A emits chosen(slot), and the app opens the sheet', 'the owner’s'); }
+    }
+
+    // ---- 7 the spec's own words and layout, where this design proposes another
+    if (kind === 'x') {
+      if (st === 'x-page') { slotsPage({}); col.items = [{ label: c.saves }, { gap: 16, cards: [...saves().map((v, i) => (i ? v : { ...v, cls: 'fo' }))] }, { gap: 64, label: c.states }, { gap: 16, cards: states() }]; N('NOT CHOSEN, the first spec’s way: Older versions and Keep a copy now under all the cards', 'they are two screens down here, and 26 presses down for a game with 100 saves', slotsB); }
+      else if (st === 'x-words') { versPage(2); showCard({ title: L('Go back to 21 Dec, 21:40?', '21 Ara 21:40 kaydına dönülsün mü?'), text: keeps, yes: L('Go back', 'Geri dön') }); N('NOT CHOSEN, the first spec’s way: Go back', '“Go back” is what the B button does everywhere else: here it is the button that changes the saves', 'is Cancel'); }
+      else if (st === 'x-undo') { slotsPage({ saves: [saves()[0], saves()[2]], on: 'x' }); col.items = [{ one: L('Deleted. Undo', 'Silindi. Geri al'), cls: 'is-focus', st: 'font-weight:600' }, { gap: 24 }, ...col.items]; N('NOT CHOSEN, the first spec’s way: “Deleted. Undo” as a row of the page', 'the page jumps to its top after every delete, and each card moves down', slotsB); }
+    }
+    return { lang: tr ? 'tr' : 'en', viewMask: game && s > 1 ? 'linear-gradient(180deg, #000 80%, transparent)' : 'none', theme: p.theme ?? 'dreamglass', W, H, x, y, inner, headR: x, titleY, contentTop, panelH: contentBottom - contentTop, shade: shade && !!col, shadeTop, fadeTop: shadeTop - (line ? 88 : 0), shadeH: hintTop - shadeTop + (line ? 88 : 0), hintTop, cols, rowW, ic, game, corner, head, col, panel, line, sheet, card, hints, note,
+      cardY: midY, cardMax: W - 96, cardS: big ? 0.86 : 1, scrim: !!(sheet || card), totalH: H + 190 / s, stripH: 190 / s, sp: 18 / s, sf: 27 / s, sl: 37 / s };
+  }
+}
+</script>
+</body>
+</html>
