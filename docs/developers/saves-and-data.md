@@ -22,6 +22,8 @@ A save game or a save state in ten lines of C, with two files to copy into your 
     ruya_saves_close(saves);
 ```
 
+Before your game saves by itself, see [Do not save over what you could not load](#do-not-save-over-what-you-could-not-load).
+
 A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
 
 This page is where your game writes things, and what the console does with them. The short version: **use the XDG directories, save atomically, save and exit within 5 s of `SIGTERM` (Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on, a console choice that may change), keep rebuildable stuff out of the saves.** Games that do this get safe updates and a clean uninstall, and later older versions and backup. Games that do not are still handled safely (see "If your app does not follow this").
@@ -97,21 +99,24 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 | write `-ENOSPC` | The disk is full; the old save is whole | Tell the player, offer to try again |
 | write `-EBUSY` | Another thread or program is writing this slot | Try again |
 | write `-EFBIG` | A save above 256 MiB, a state above 1 GiB, or a 101st slot of that kind | Fewer or smaller saves |
-| read `-ENOTSUP` | Another version made it: a `compat` this build does not list, or a newer version of the format | Show it, do not load it. A write **would** replace it when only the `compat` does not fit |
+| read `-ENOTSUP` | Another version made it: a `compat` this build does not list, or a newer version of the format | Show it, do not load it. A write **would** replace it when only the `compat` does not fit; of a newer format the list gives no `compat` (`fits` 0, `damaged` 0) |
 | write `-ENOTSUP` | The slot is of a newer version of the format; it is not written over | Use another slot |
 | write `-EINVAL` | A text or a name the rules refuse, or a state without `compat`; nothing was written | Without the player's title, try again; else a mistake in your code |
 | read `1` | The last save was damaged; this is the one before it | Load it and say so |
 | read `-ENOENT` | No such slot | A new game |
+| open `-EIO`, `-ENOMEM` | The data folder cannot be opened now; saves may be in it | As after a read that failed: ask before you write |
 | open `-ENOENT` | No data folder: `$XDG_DATA_HOME` does not exist. On the console it always does | Tell the player that nothing can be saved |
 | read `-EBADMSG` | Nothing whole is in the slot | Say so, and ask before you write there |
 | `-ENOMEM` | No memory or no file handle is left; the save is as it was | Free some, try again |
 | `-EIO` | The disk failed. After a write the new save may be there or the old one, whole either way | Tell the player |
 
-**Do not save over what you could not load.** Start a new game by itself only after `-ENOENT`. After any other error from `ruya_saves_read`, or when your own game cannot parse the bytes it got, tell the player and write that slot only when they choose to: two writes replace both the save and the one before it. The same holds when `ruya_saves_open` fails with `-ENOMEM`: the saves are there, you did not see them. `game_load` and `game_save` in [`samples/hello-game/src/game.c`](../../samples/hello-game/src/game.c) do it, and [`ask-replace.c`](../../samples/ruya-saves/ask-replace.c) is the question for a game on SDL 3. A question like that must not take a press from before it for an answer: a controller that has just been opened may report a button that is still held as a press.
-
 **Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it; call `ruya_saves_close` only after the last call in every thread has returned. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
 
 **Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`.
+
+### Do not save over what you could not load
+
+Start a new game by itself only after `-ENOENT`. After any other error from `ruya_saves_read`, or when your own game cannot parse the bytes it got, tell the player and write that slot only when they choose to: two writes replace both the save and the one before it. The same holds when `ruya_saves_open` fails with `-EIO` or `-ENOMEM`: the saves may be there, you did not see them. `game_load` and `game_save` in [`samples/hello-game/src/game.c`](../../samples/hello-game/src/game.c) do it, and [`ask-replace.c`](../../samples/ruya-saves/ask-replace.c) shows such a question; draw your own. Put the focus on keeping the save, so that a press by reflex loses nothing, and do not offer to replace a slot of a newer format: the write would refuse. The question must not take a press from before it for an answer: a controller that has just been opened may report a button that is still held as a press.
 
 ### Save states
 

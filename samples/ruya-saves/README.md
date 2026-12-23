@@ -7,10 +7,11 @@ Two samples build it from here: [hello-game](../hello-game/README.md) (one save 
 | File | What it is |
 |---|---|
 | `ruya-saves.c`, `ruya-saves.h` | The library. Copy these two |
-| `ask-replace.c`, `ask-replace.h` | The question about a save that could not be loaded, "start again and replace it" or "keep it", for a game on SDL 3. Both samples ask it; copy it, or draw your own |
+| `ask-replace.c`, `ask-replace.h` | A sample screen, not part of the library; draw your own for a shipped game. The question both samples ask about a save that could not be loaded: "keep it", which has the focus, or "start again and replace it" (SDL 3) |
 | `example.c` | The example the guide opens with |
 | `tests/test-saves.c` | The library's test: it stands between the library and every system call, and ends the process, or lets the call fail, at each of them in turn |
 | `tests/check-calls.sh` | Fails when the library calls the system in a way the test does not see |
+| `tests/temp-folder.h` | Gives a test a temporary folder and removes it, also when the test fails |
 | `tests/drive-question.h` | Plays a whole sample without a screen and answers its question with a virtual controller and with keys. The samples' own tests use it |
 | `tests/run-cases.py`, `tests/case-tool.c` | Run the case files of the format, [`api/saves/cases/`](../../api/saves/cases/README.md) |
 

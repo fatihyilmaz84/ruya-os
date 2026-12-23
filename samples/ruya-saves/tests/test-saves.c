@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "../ruya-saves.h"
+#include "temp-folder.h"
 
 #define CHECK(x) ((x) ? (void)0 : failed(__LINE__, #x))
 #define LEN(a) (sizeof(a) / sizeof *(a))
@@ -413,19 +414,13 @@ static int there(const char *path)
     return lstat(path, &st) == 0;
 }
 
-static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
-{
-    (void)st, (void)type, (void)ftw;
-    return remove(path);
-}
-
 /* Removes a file or a folder of this test: only ever one inside its own mkdtemp folder. */
 static void remove_tree(const char *path)
 {
     size_t len = strlen(work);
     CHECK(len > 0 && strncmp(path, work, len) == 0 && (path[len] == '/' || !path[len]) && !strstr(path, "/.."));
     if (there(path))
-        CHECK(nftw(path, remove_one, 16, FTW_DEPTH | FTW_PHYS) == 0);
+        CHECK(nftw(path, temp_remove, 16, FTW_DEPTH | FTW_PHYS) == 0);
 }
 
 static void new_data(void) /* an empty data folder, and an empty disk */
@@ -847,7 +842,7 @@ static void test_newer_format(void)
     CHECK(change_write(s) == -ENOTSUP && same(read_text(s, RUYA_SAVE, "slot1"), strerror(ENOTSUP)));
     CHECK(same(names(slot), "data-1 data-9 slot.json "));
     CHECK(ruya_saves_list(s, RUYA_SAVE, &list, &count) == 0 && count == 1);
-    CHECK(!list[0].fits && !list[0].damaged && same(list[0].info.slot, "slot1"));
+    CHECK(!list[0].fits && !list[0].damaged && !list[0].info.compat && same(list[0].info.slot, "slot1"));
     ruya_saves_list_free(list, count);
     ruya_saves_close(s);
 }
@@ -1160,6 +1155,32 @@ static void test_refused(void)
     ruya_saves_close(NULL);
 }
 
+/* Only a folder that is not there is "no data folder": one that cannot be opened may hold saves. */
+static void test_open_fails(void)
+{
+    static const struct { int error, answer; } on[] = {
+        {ENOENT, -ENOENT}, {ENOTDIR, -ENOENT}, {EIO, -EIO}, {EACCES, -EIO}, {EPERM, -EIO}, {ELOOP, -EIO},
+        {ESTALE, -EIO}, {ENOMEM, -ENOMEM}, {EMFILE, -ENOMEM}, {ENFILE, -ENOMEM}};
+    static char longest[2 * PATH_MAX];
+    ruya_saves *s;
+    what = "a data folder that cannot be opened";
+    new_data();
+    CHECK(setenv("XDG_DATA_HOME", in("%s/data", work), 1) == 0);
+    for (size_t n = 0; n < LEN(on); n++) {
+        memset(&t, 0, sizeof t);
+        t.fail_at = 1;
+        t.fail_errno = on[n].error;
+        t.on = 1;
+        s = (ruya_saves *)longest;
+        CHECK(ruya_saves_open(NULL, NULL, &s) == on[n].answer && !s);
+        t.on = 0;
+        CHECK(same(t.failed, "open"));
+    }
+    memset(longest, 'a', sizeof longest - 1);
+    longest[0] = '/';
+    CHECK(setenv("XDG_DATA_HOME", longest, 1) == 0 && ruya_saves_open(NULL, NULL, &s) == -EIO && !s);
+}
+
 static void test_pictures(void)
 {
     static const struct { unsigned w, h; size_t len; int kept; } size[] = {
@@ -1259,11 +1280,9 @@ static void test_short_writes(void)
     ruya_saves_close(s);
 }
 
-int main(void)
+static void test(const char *folder)
 {
-    const char *tmp = getenv("TMPDIR");
-    snprintf(work, sizeof work, "%s/ruya-saves-XXXXXX", tmp && *tmp ? tmp : "/tmp");
-    CHECK(mkdtemp(work));
+    snprintf(work, sizeof work, "%s", folder);
     snprintf(save1, sizeof save1, "%s/data/saves/main/slot1", work);
     snprintf(state1, sizeof state1, "%s/data/states/main/slot1", work);
     umask(022);
@@ -1282,11 +1301,15 @@ int main(void)
     test_no_handles();
     test_states();
     test_refused();
+    test_open_fails();
     test_pictures();
     test_list_and_limits();
     test_games();
     test_short_writes();
-    remove_tree(work);
     puts("test-saves: ok");
-    return 0;
+}
+
+int main(void)
+{
+    return in_temp_folder("ruya-saves", test);
 }

@@ -131,6 +131,11 @@ static int save_now(GameSaves *saves, const GameState *g, const char *why)
     return err >= 0;
 }
 
+static void ask(struct ask *question, const GameSaves *saves)
+{
+    ask_start(question, "Your save", saves->failed, saves->saves, RUYA_SAVE, GAME_SLOT);
+}
+
 int main(int argc, char **argv)
 {
     int windowed = 0;
@@ -199,7 +204,7 @@ int main(int argc, char **argv)
     struct ask question;
     int asking = saves.failed != 0;
     if (asking)
-        ask_start(&question, "Your save", saves.failed);
+        ask(&question, &saves);
     Uint64 last = SDL_GetTicks();
     Uint64 second = 0; /* milliseconds of play not yet added to played_s */
     int flash = 0; /* frames left of "Saved", or below 0 of "Not saved" */
@@ -236,7 +241,7 @@ int main(int argc, char **argv)
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) { /* A / Cross */
                     if (saves.failed) {
-                        ask_start(&question, "Your save", saves.failed);
+                        ask(&question, &saves);
                         asking = 1;
                     } else {
                         flash = save_now(&saves, &g, "button") ? 90 : -90;
@@ -250,7 +255,7 @@ int main(int argc, char **argv)
                     running = 0;
                 if (e.key.key == SDLK_RETURN && !e.key.repeat) {
                     if (saves.failed) {
-                        ask_start(&question, "Your save", saves.failed);
+                        ask(&question, &saves);
                         asking = 1;
                     } else {
                         flash = save_now(&saves, &g, "key") ? 90 : -90;

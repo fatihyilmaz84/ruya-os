@@ -19,14 +19,14 @@ all: example
 ruya-saves.o: ruya-saves.c ruya-saves.h
 >$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -c -o $@ ruya-saves.c
 
-example: example.c ruya-saves.o
->$(CC) $(CFLAGS) -o $@ $^
+example: example.c ruya-saves.o ruya-saves.h
+>$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^)
 
-test-saves: tests/test-saves.c ruya-saves.o
->$(CC) $(TEST_CFLAGS) $(CALLS:%=-Wl$(comma)--wrap=%) -o $@ $^
+test-saves: tests/test-saves.c ruya-saves.o ruya-saves.h tests/temp-folder.h
+>$(CC) $(TEST_CFLAGS) $(CALLS:%=-Wl$(comma)--wrap=%) -o $@ $(filter-out %.h,$^)
 
-case-tool: tests/case-tool.c ruya-saves.o
->$(CC) $(TEST_CFLAGS) -o $@ $^
+case-tool: tests/case-tool.c ruya-saves.o ruya-saves.h
+>$(CC) $(TEST_CFLAGS) -o $@ $(filter-out %.h,$^)
 
 # The library's own test, then the case files every reader of the format must pass and the guide's
 # example.

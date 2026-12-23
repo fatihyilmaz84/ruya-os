@@ -312,11 +312,11 @@ static void show_message(struct app *a, const char *message)
 
 /* The state there is could not be loaded (`err`), and may still be good: another version made it, or no
  * memory was left. So a new game does not save over it unless the player says so. 1: they do. */
-static int ask_replace(struct app *a, int err)
+static int ask_replace(struct app *a, ruya_saves *saves, int err)
 {
     struct ask question;
     enum ask_answer answer = ASK_NONE;
-    ask_start(&question, "Where you stopped", err);
+    ask_start(&question, "Where you stopped", err, saves, RUYA_STATE, STATE_SLOT);
     printf("chip8: %s could not be loaded. %s\n", question.what, question.why);
     fflush(stdout);
     while (!a->headless && answer == ASK_NONE && !g_terminate && !g_stopping) {
@@ -666,7 +666,7 @@ int main(int argc, char **argv)
         printf("save: none, a new game (%s)\n", strerror(-from));
     else
         printf("save: not loaded, a new game (%s)\n", strerror(-from));
-    may_save = from >= 0 || from == -ENOENT || ask_replace(&app, from);
+    may_save = from >= 0 || from == -ENOENT || ask_replace(&app, saves, from);
 
     if (app.headless) {
         run_headless(&app, m, frames);

@@ -3,6 +3,7 @@
  * save is the library's test (samples/ruya-saves). */
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,18 @@
 #include <unistd.h>
 
 #include "../src/game.h"
+#include "tests/temp-folder.h"
+
+/* The linker puts this in the place of the library's open(): of the data folder. */
+static int open_errno; /* not 0: it fails with this */
+int __real_open(const char *, int, ...);
+int __wrap_open(const char *path, int flags, ...)
+{
+    if (!open_errno)
+        return __real_open(path, flags);
+    errno = open_errno;
+    return -1;
+}
 
 /* While `on`, the program can open no more files: a load fails, though the save is good. */
 static void no_handles(int on)
@@ -28,6 +41,23 @@ static void play_on(GameSaves *s, int err)
     assert(s->failed == err);
     for (int i = 0; i < 3; i++)
         assert(game_save(s, &g, 1) == -ECANCELED);
+}
+
+/* The data folder cannot be opened when the game starts, and can a moment later. */
+static void test_open_fails(int error)
+{
+    GameState best = {.score = 900, .best = 900}, g = {0};
+    GameSaves s;
+    assert(game_open(&s) == 0 && game_save(&s, &best, 1) == 0);
+    game_close(&s);
+    open_errno = error;
+    assert(game_open(&s) == -EIO && !s.saves);
+    open_errno = 0;
+    play_on(&s, -EIO);
+    game_close(&s);
+    assert(game_open(&s) == 0 && game_load(&s, &g) == 0 && g.best == 900);
+    assert(ruya_saves_remove(s.saves, RUYA_SAVE, GAME_SLOT) == 0);
+    game_close(&s);
 }
 
 static void test_not_loaded(void)
@@ -68,13 +98,14 @@ static void test_not_loaded(void)
     game_close(&s);
 }
 
-int main(void)
+static void test(const char *dir)
 {
-    char dir[] = "/tmp/hello-game-test-XXXXXX", path[300];
+    char path[PATH_MAX];
     GameSaves s;
-    assert(mkdtemp(dir));
     assert(setenv("XDG_DATA_HOME", dir, 1) == 0);
     test_not_loaded();
+    test_open_fails(EIO);
+    test_open_fails(EACCES);
     assert(game_open(&s) == 0);
 
     /* A round trip keeps every field. */
@@ -114,13 +145,17 @@ int main(void)
     assert(f && fputs("hello-game 1\nscore=9", f) >= 0 && fclose(f) == 0);
     assert(game_load(&s, &g) == 1 && g.score == 3);
 
-    /* Leave nothing behind: a delete removes the slot's folder, then the empty ones go. */
+    /* A delete leaves nothing behind but the empty folders above the slot's. */
     assert(ruya_saves_remove(s.saves, RUYA_SAVE, GAME_SLOT) == 0);
     game_close(&s);
     snprintf(path, sizeof path, "%s/saves/main", dir);
     assert(rmdir(path) == 0);
     snprintf(path, sizeof path, "%s/saves", dir);
-    assert(rmdir(path) == 0 && rmdir(dir) == 0);
+    assert(rmdir(path) == 0);
     puts("hello-game tests: ok");
-    return 0;
+}
+
+int main(void)
+{
+    return in_temp_folder("hello-game-test", test);
 }

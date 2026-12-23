@@ -9,11 +9,14 @@
  * With QUESTION_SHOTS=<folder> it saves a picture of the question for the controller and the keys.
  */
 #include <dirent.h>
+#include <errno.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "ruya-saves.h"
 
+int __real_open(const char *, int, ...);
 void __real_SDL_Delay(Uint32);
 bool __real_SDL_HideCursor(void);
 bool __real_SDL_CreateWindowAndRenderer(const char *, int, int, SDL_WindowFlags, SDL_Window **, SDL_Renderer **);
@@ -30,12 +33,14 @@ struct sample {
     int asks_again; /* after "keep", its save button asks once more */
 };
 
-enum { PAD = 1, HOLD_A = 2, HOLD_ENTER = 4 }; /* what is there before the program asks */
-enum act { WAIT, SEES, SEES_NOT, SAME, PRESS, RELEASE, TAP, KEY, REPEAT, PLUG, SHOT, TERM, QUIT, END };
+/* What is there before the program asks: a controller, a button, stick or key that is held, a slot of a
+ * newer version of the format, a data folder that cannot be opened. */
+enum { PAD = 1, HOLD_A = 2, HOLD_ENTER = 4, HOLD_STICK = 8, NEWER = 16, NO_OPEN = 32, NO_ACCESS = 64 };
+enum act { WAIT, SEES, SEES_NOT, SAME, PRESS, RELEASE, TAP, STICK, OPENS, KEY, REPEAT, PLUG, SHOT, TERM, QUIT, END };
 
 struct step {
     enum act act;
-    int value; /* milliseconds, a button or a key */
+    int value; /* milliseconds, a button, the left stick up and down, or a key */
     const char *text;
 };
 
@@ -43,6 +48,7 @@ static struct {
     const struct sample *sample;
     const struct step *step;
     int setup;
+    int open_errno; /* not 0: the data folder cannot be opened */
     Uint64 wait_until;
     SDL_JoystickID pad;
     char now[2048], frame[2048]; /* the texts drawn so far, and those of the last whole picture */
@@ -110,6 +116,22 @@ static void drive_pad(int button, bool down)
     SDL_CloseJoystick(pad);
 }
 
+static void drive_stick(int value)
+{
+    SDL_Joystick *pad = SDL_OpenJoystick(drive.pad);
+    if (!SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)value))
+        drive_fail("the virtual controller:", SDL_GetError());
+    SDL_CloseJoystick(pad);
+}
+
+int __wrap_open(const char *path, int flags, ...)
+{
+    if (!drive.open_errno || strcmp(path, getenv("XDG_DATA_HOME")) != 0)
+        return __real_open(path, flags);
+    errno = drive.open_errno;
+    return -1;
+}
+
 static void drive_plug(void)
 {
     SDL_VirtualJoystickDesc desc;
@@ -165,9 +187,17 @@ void __wrap_SDL_Delay(Uint32 ms)
             drive_pad(s->value, false);
             drive.wait_until = SDL_GetTicks() + 50;
             break;
+        case STICK:
+            drive_stick(s->value);
+            drive.wait_until = SDL_GetTicks() + 50;
+            break;
+        case OPENS: /* the data folder can be opened again */
+            drive.open_errno = 0;
+            break;
         case KEY:
         case REPEAT:
             drive_key((SDL_Keycode)s->value, s->act == REPEAT);
+            drive.wait_until = SDL_GetTicks() + 50;
             break;
         case PLUG: /* a controller appears */
             drive_plug();
@@ -204,6 +234,8 @@ bool __wrap_SDL_HideCursor(void)
         drive_plug();
     if (drive.setup & HOLD_A)
         drive_pad(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    if (drive.setup & HOLD_STICK)
+        drive_stick(30000);
     if (drive.setup & HOLD_ENTER)
         drive_key(SDLK_RETURN, false);
     return __real_SDL_HideCursor();
@@ -255,6 +287,7 @@ static void drive_run(const char *what, int setup, const struct step *steps)
         while (drive.sample->argv[argc])
             argc++;
         drive.setup = setup;
+        drive.open_errno = setup & NO_OPEN ? EIO : setup & NO_ACCESS ? EACCES : 0;
         drive.step = steps;
         exit(drive.sample->main(argc, drive.sample->argv));
     }
@@ -264,16 +297,30 @@ static void drive_run(const char *what, int setup, const struct step *steps)
     }
 }
 
-/* The slot holds a save of a build this one is not, and the state the scripts compare with. */
-static void drive_unloadable(void)
+/* The slot holds a save of a build this one is not, or one of a newer version of the format, and the
+ * scripts compare with that. */
+static void drive_unloadable(int newer)
 {
     ruya_save_info info = {.kind = drive.sample->kind, .slot = drive.sample->slot, .compat = "another-build"};
     ruya_saves *s;
-    if (ruya_saves_open(drive.sample->game, NULL, &s) != 0 || ruya_saves_write(s, &info, "older", 5) != 0 ||
+    if (ruya_saves_open(drive.sample->game, NULL, &s) != 0)
+        drive_fail("cannot open the saves", NULL);
+    ruya_saves_remove(s, info.kind, info.slot); /* none the first time */
+    if (ruya_saves_write(s, &info, "older", 5) != 0 ||
         ruya_saves_write(s, &info, "precious", 8) != 0)
         drive_fail("cannot make the save", NULL);
     ruya_saves_close(s);
+    if (newer) {
+        char path[4200];
+        FILE *f;
+        snprintf(path, sizeof path, "%s/slot.json", drive.slot);
+        f = fopen(path, "w");
+        if (!f || fputs("{\"format\": 2, \"parts\": [\"data-2\"]}", f) < 0 || fclose(f) != 0)
+            drive_fail("cannot make the newer save", NULL);
+    }
     drive_files(drive.before);
+    if (!strstr(drive.before, "[slot.json]"))
+        drive_fail("the slot is not in", drive.slot); /* else nothing would be compared */
 }
 
 static void drive_expect(const char *what, int replaced)
@@ -294,73 +341,121 @@ static void drive_expect(const char *what, int replaced)
 
 #define A SDL_GAMEPAD_BUTTON_SOUTH
 #define B SDL_GAMEPAD_BUTTON_EAST
-#define ASKED {SEES, 0, "could not be loaded."}, {SEES, 0, "Keep it and play without saving"}, {SAME, 0, NULL}
+#define UP SDL_GAMEPAD_BUTTON_DPAD_UP
+#define DOWN SDL_GAMEPAD_BUTTON_DPAD_DOWN
+#define ON_KEEP {SEES, 0, "> Keep it and play without saving"}
+#define ON_REPLACE {SEES, 0, "> Start again and replace it for good"}
+#define ASKED {SEES, 0, "could not be loaded."}, ON_KEEP, {SAME, 0, NULL}
 #define READY {WAIT, ASK_DEAF_MS + 100, NULL}
-#define GONE {WAIT, 300, NULL}, {SEES_NOT, 0, "Start again and replace it"}
+#define GONE {WAIT, 300, NULL}, {SEES_NOT, 0, "could not be loaded.\n"}
+#define STOP {TERM, 0, NULL}, {END, 0, NULL}
+#define CLOSE {QUIT, 0, NULL}, {END, 0, NULL}
+#define PICTURE(name) {SHOT, 0, name}, {WAIT, 100, NULL}
 
 static void drive_question(const struct sample *sample, const char *data_home)
 {
-    static const struct step stopped[] = {ASKED, READY, {SAME, 0, NULL}, {TERM, 0, NULL}, {END, 0, NULL}};
-    static const struct step closed[] = {ASKED, READY, {QUIT, 0, NULL}, {END, 0, NULL}};
-    static const struct step b_then_term[] = {ASKED, {SEES, 0, "\nA\n"}, READY, {SHOT, 0, "controller"}, {WAIT, 100, NULL},
-                                              {TAP, B, NULL}, GONE, {SAME, 0, NULL}, {TERM, 0, NULL}, {END, 0, NULL}};
-    static const struct step b_then_quit[] = {ASKED, READY, {TAP, B, NULL}, GONE, {QUIT, 0, NULL}, {END, 0, NULL}};
-    static const struct step esc[] = {ASKED, {SEES, 0, "\nEnter\n"}, READY, {SHOT, 0, "keys"}, {WAIT, 100, NULL},
-                                      {KEY, SDLK_ESCAPE, NULL}, GONE, {SAME, 0, NULL}, {TERM, 0, NULL}, {END, 0, NULL}};
-    static const struct step again[] = {ASKED, READY, {TAP, B, NULL}, GONE, {TAP, A, NULL}, ASKED, {KEY, SDLK_RETURN, NULL},
-                                        READY, ASKED, {TAP, B, NULL}, GONE, {SAME, 0, NULL}, {QUIT, 0, NULL}, {END, 0, NULL}};
-    static const struct step a[] = {ASKED, READY, {TAP, A, NULL}, GONE, {TERM, 0, NULL}, {END, 0, NULL}};
-    static const struct step enter[] = {ASKED, READY, {KEY, SDLK_RETURN, NULL}, GONE, {QUIT, 0, NULL}, {END, 0, NULL}};
+    static const struct step stopped[] = {ASKED, READY, {SAME, 0, NULL}, STOP};
+    static const struct step closed[] = {ASKED, READY, CLOSE};
+    /* A press by reflex is on "keep". */
+    static const struct step a[] = {ASKED, {SEES, 0, "A: choose   B: keep it"}, READY, PICTURE("controller"), {TAP, A, NULL},
+                                    GONE, {SAME, 0, NULL}, STOP};
+    static const struct step enter[] = {ASKED, {SEES, 0, "Enter: choose   Esc: keep it"}, READY, PICTURE("keys"),
+                                        {KEY, SDLK_RETURN, NULL}, GONE, {SAME, 0, NULL}, CLOSE};
+    static const struct step mash[] = {ASKED, {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL},
+                                       {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL}, {TAP, A, NULL},
+                                       {TAP, A, NULL}, {TAP, A, NULL}, {SAME, 0, NULL}, STOP};
+    static const struct step b_then_stop[] = {ASKED, READY, {TAP, DOWN, NULL}, ON_REPLACE, {TAP, B, NULL}, GONE, {SAME, 0, NULL}, STOP};
+    static const struct step b_then_close[] = {ASKED, READY, {TAP, B, NULL}, GONE, CLOSE};
+    static const struct step esc[] = {ASKED, READY, {KEY, SDLK_DOWN, NULL}, ON_REPLACE, {KEY, SDLK_ESCAPE, NULL}, GONE,
+                                      {SAME, 0, NULL}, STOP};
+    static const struct step up_again[] = {ASKED, READY, {TAP, DOWN, NULL}, ON_REPLACE, {TAP, UP, NULL}, ON_KEEP,
+                                           {KEY, SDLK_DOWN, NULL}, ON_REPLACE, {KEY, SDLK_UP, NULL}, ON_KEEP,
+                                           {STICK, 30000, NULL}, ON_REPLACE, {STICK, 0, NULL}, {STICK, -30000, NULL}, ON_KEEP,
+                                           {STICK, 0, NULL}, {TAP, A, NULL}, GONE, STOP};
+    /* "Save now" asks again, and the focus is on "keep" again. */
+    static const struct step again[] = {ASKED, READY, {TAP, DOWN, NULL}, ON_REPLACE, {TAP, B, NULL}, GONE, {TAP, A, NULL}, ASKED,
+                                        {KEY, SDLK_RETURN, NULL}, READY, ASKED, {TAP, A, NULL}, GONE, {SAME, 0, NULL}, CLOSE};
+    /* The player runs down and presses "save now": the stick is not for the question. */
+    static const struct step running[] = {ASKED, READY, {TAP, A, NULL}, GONE, {STICK, 30000, NULL}, {TAP, A, NULL}, ASKED,
+                                          READY, {STICK, 29000, NULL}, {WAIT, 100, NULL}, ON_KEEP, {TAP, A, NULL}, GONE, CLOSE};
+    static const struct step down_a[] = {ASKED, READY, {TAP, DOWN, NULL}, ON_REPLACE, PICTURE("controller-replace"),
+                                         {TAP, A, NULL}, GONE, STOP};
+    static const struct step down_enter[] = {ASKED, READY, {KEY, SDLK_DOWN, NULL}, ON_REPLACE, {KEY, SDLK_RETURN, NULL}, GONE, CLOSE};
+    static const struct step stick_a[] = {ASKED, READY, {STICK, 30000, NULL}, ON_REPLACE, {STICK, 0, NULL}, {TAP, A, NULL}, GONE, STOP};
     /* Held since before the question: no answer, however long; let go and pressed again it is one. */
     static const struct step held[] = {ASKED, {WAIT, 1000, NULL}, ASKED, {RELEASE, A, NULL}, {WAIT, 100, NULL}, ASKED,
-                                       {TAP, A, NULL}, GONE, {TERM, 0, NULL}, {END, 0, NULL}};
-    static const struct step plugged[] = {ASKED, READY, {PLUG, 0, NULL}, {SEES, 0, "\nA\n"}, {PRESS, A, NULL}, {WAIT, 600, NULL}, ASKED,
-                                          {TERM, 0, NULL}, {END, 0, NULL}};
+                                       {TAP, DOWN, NULL}, {TAP, A, NULL}, GONE, STOP};
+    static const struct step plugged[] = {ASKED, READY, {PLUG, 0, NULL}, {SEES, 0, "A: choose"}, {PRESS, A, NULL}, {WAIT, 600, NULL}, ASKED, STOP};
     /* The same, of a controller that says so only in its first report, a moment after it was opened. */
     static const struct step late[] = {ASKED, {PRESS, A, NULL}, {WAIT, 1000, NULL}, ASKED, {RELEASE, A, NULL},
-                                       {WAIT, 100, NULL}, ASKED, {TAP, A, NULL}, GONE, {TERM, 0, NULL}, {END, 0, NULL}};
+                                       {WAIT, 100, NULL}, ASKED, {TAP, DOWN, NULL}, {TAP, A, NULL}, GONE, STOP};
+    static const struct step held_stick[] = {ASKED, READY, {STICK, 29000, NULL}, {WAIT, 100, NULL}, ON_KEEP, {STICK, 0, NULL},
+                                             {STICK, 30000, NULL}, ON_REPLACE, STOP};
     static const struct step held_key[] = {ASKED, {REPEAT, SDLK_RETURN, NULL}, READY, {REPEAT, SDLK_RETURN, NULL},
-                                           {REPEAT, SDLK_ESCAPE, NULL}, {WAIT, 100, NULL}, ASKED,
-                                           {TERM, 0, NULL}, {END, 0, NULL}};
+                                           {REPEAT, SDLK_ESCAPE, NULL}, {REPEAT, SDLK_DOWN, NULL}, {WAIT, 100, NULL}, ASKED, STOP};
     static const struct step others[] = {ASKED, READY, {TAP, SDL_GAMEPAD_BUTTON_WEST, NULL},
                                          {TAP, SDL_GAMEPAD_BUTTON_NORTH, NULL}, {TAP, SDL_GAMEPAD_BUTTON_START, NULL},
-                                         {TAP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, NULL}, {KEY, SDLK_SPACE, NULL},
-                                         {KEY, SDLK_A, NULL}, {WAIT, 100, NULL}, ASKED, {TERM, 0, NULL}, {END, 0, NULL}};
+                                         {TAP, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, NULL}, {KEY, SDLK_SPACE, NULL},
+                                         {KEY, SDLK_A, NULL}, {WAIT, 100, NULL}, ASKED, STOP};
+    /* No write replaces a newer version of the format, so the question does not offer it. */
+#define ONLY_KEEP ASKED, {SEES, 0, "A newer version of this game made it."}, {SEES_NOT, 0, "Start again"}, READY
+    static const struct step newer_a[] = {ONLY_KEEP, PICTURE("controller-newer"), {TAP, DOWN, NULL}, ON_KEEP, {TAP, A, NULL},
+                                          GONE, {SAME, 0, NULL}, STOP};
+    static const struct step newer_enter[] = {ONLY_KEEP, {KEY, SDLK_DOWN, NULL}, ON_KEEP, {KEY, SDLK_RETURN, NULL}, GONE, CLOSE};
+    /* The data folder cannot be opened when the program starts, and can when it saves by itself. */
+#define UNREAD ASKED, {SEES, 0, "Reading it failed. It may still be good."}, {OPENS, 0, NULL}, READY
+    static const struct step unread_stop[] = {UNREAD, STOP};
+    static const struct step unread_a[] = {UNREAD, {TAP, A, NULL}, GONE, {SAME, 0, NULL}, CLOSE};
+    static const struct step unread_replace[] = {UNREAD, {TAP, DOWN, NULL}, ON_REPLACE, {TAP, A, NULL}, GONE, STOP};
     static const struct {
         const char *what;
         int setup;
         const struct step *steps;
         int replaced;
+        int again; /* only for a sample that asks again */
     } runs[] = {
-        {"nobody answers and it is stopped", PAD, stopped, 0},
-        {"nobody answers and it is closed", 0, closed, 0},
-        {"B keeps it, then it is stopped", PAD, b_then_term, 0},
-        {"B keeps it, then it is closed: the second time", PAD, b_then_quit, 0},
-        {"Esc keeps it", 0, esc, 0},
-        {"Enter from before, or held", HOLD_ENTER, held_key, 0},
-        {"a controller that appears with A held", 0, plugged, 0},
-        {"the other buttons and keys", PAD, others, 0},
-        {"B keeps it, A asks again", PAD, again, 0},
-        {"A replaces it", PAD, a, 1},
-        {"Enter replaces it", 0, enter, 1},
-        {"A held from before", PAD | HOLD_A, held, 1},
-        {"A held from before, said late", PAD, late, 1},
+        {"nobody answers and it is stopped", PAD, stopped, 0, 0},
+        {"nobody answers and it is closed", 0, closed, 0, 0},
+        {"A alone keeps it", PAD, a, 0, 0},
+        {"Enter alone keeps it", 0, enter, 0, 0},
+        {"A again and again", PAD, mash, 0, 0},
+        {"B keeps it, then it is stopped", PAD, b_then_stop, 0, 0},
+        {"B keeps it, then it is closed", PAD, b_then_close, 0, 0},
+        {"Esc keeps it", 0, esc, 0, 0},
+        {"down and up again", PAD, up_again, 0, 0},
+        {"it asks again", PAD, again, 0, 1},
+        {"it asks again with the stick held", PAD, running, 0, 1},
+        {"Enter from before, or keys that repeat", HOLD_ENTER, held_key, 0, 0},
+        {"a controller that appears with A held", 0, plugged, 0, 0},
+        {"a stick held from before", PAD | HOLD_STICK, held_stick, 0, 0},
+        {"the other buttons and keys", PAD, others, 0, 0},
+        {"D-pad down and A replace it", PAD, down_a, 1, 0},
+        {"arrow down and Enter replace it", 0, down_enter, 1, 0},
+        {"the stick and A replace it", PAD, stick_a, 1, 0},
+        {"A held from before", PAD | HOLD_A, held, 1, 0},
+        {"A held from before, said late", PAD, late, 1, 0},
+        {"a newer format, A", PAD | NEWER, newer_a, 0, 0},
+        {"a newer format, Enter", NEWER, newer_enter, 0, 0},
+        {"EIO at the open, nobody answers", NO_OPEN, unread_stop, 0, 0},
+        {"EIO at the open, A alone", PAD | NO_OPEN, unread_a, 0, 0},
+        {"EACCES at the open, nobody answers", NO_ACCESS, unread_stop, 0, 0},
+        {"EACCES at the open, A alone", PAD | NO_ACCESS, unread_a, 0, 0},
+        {"EIO at the open, replaced", PAD | NO_OPEN, unread_replace, 1, 0},
     };
     drive.sample = sample;
     snprintf(drive.slot, sizeof drive.slot, "%s/%s/%s/%s", data_home, sample->kind == RUYA_STATE ? "states" : "saves",
              sample->game ? sample->game : "main", sample->slot);
+    setenv("XDG_DATA_HOME", data_home, 1);
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);
     setenv("SDL_RENDER_DRIVER", "software", 1);
     setenv("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1", 1); /* the dummy window may have no focus */
-    drive_unloadable();
     for (size_t i = 0; i < sizeof runs / sizeof runs[0]; i++) {
-        if (runs[i].steps == again && !sample->asks_again)
+        if (runs[i].again && !sample->asks_again)
             continue;
+        drive_unloadable(runs[i].setup & NEWER);
         fflush(stdout);
         drive_run(runs[i].what, runs[i].setup, runs[i].steps);
         drive_expect(runs[i].what, runs[i].replaced);
-        if (runs[i].replaced)
-            drive_unloadable();
     }
 }

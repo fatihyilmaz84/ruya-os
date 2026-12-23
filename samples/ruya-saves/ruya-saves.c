@@ -882,10 +882,11 @@ static int open_game(const char *game, const char *system, const char *title, co
         n = snprintf(s->base, sizeof s->base, "%s", base);
     else
         n = snprintf(s->base, sizeof s->base, "%s/.local/share", home ? home : "");
-    errno = ENOENT;
+    errno = ENAMETOOLONG;
     fd = n < (int)sizeof s->base ? open(s->base, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
     if (fd < 0) {
-        int r = fault(errno) == -ENOMEM ? -ENOMEM : -ENOENT;
+        /* Only this says that there is no folder; after any other error it may be there, with saves in it. */
+        int r = errno == ENOENT || errno == ENOTDIR ? -ENOENT : fault(errno);
         ruya_saves_close(s);
         return r;
     }

@@ -69,11 +69,14 @@ typedef struct {
     char *picture_path;  /* the PNG's path until the slot is written again, or NULL */
     int fits;            /* 1: this build can load it; 0: "Made by another version" */
     int damaged;         /* 1: its slot.json cannot be read (only `info.slot` is set, `fits` is 0) */
+    /* `fits` and `damaged` both 0 and `info.compat` NULL: a newer version of the format made it. Only
+     * `info.slot` is set, and ruya_saves_write refuses that slot. */
 } ruya_save_item;
 
 /* Opens the saves of one game. `game` is NULL when your app is one game, else your own id for it,
  * [a-z0-9][a-z0-9._-]{0,63}. `options` may be NULL. Clears what a write that was cut left behind.
- * -EINVAL, -ENOENT (no data folder: not the same as "no save"), -ENOMEM. */
+ * -EINVAL, -ENOENT (there is no data folder, so no save either), -ENOMEM, -EIO. After the last two the
+ * saves may be there and you did not see them: as after a failed read, ask before you write. */
 int ruya_saves_open(const char *game, const ruya_saves_options *options, ruya_saves **out);
 
 /* The same for a ROM: `sha1` is its record's hashes.sha1 (40 lowercase hex digits; never its entry
