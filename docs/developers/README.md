@@ -7,7 +7,7 @@ For people who make games and apps for RuyaOS, a living-room console OS: control
 | Chapter | Status | Backlog |
 |---|---|---|
 | [Getting started](getting-started.md): your first game as a Flatpak, built, installed on a RuyaOS dev machine and seen in the Games row | **written** (2026-11-06) | the Play button and the game window: T-147, T-164 |
-| [AppStream metadata](appstream-metadata.md): name, art, categories, content rating (age), controller support, the `x-ruya-*` keys | **written** (2026-11-06) | age limits: T-211; `x-ruya-launch-mode`, `x-ruya-save-paths`: not read yet |
+| [AppStream metadata](appstream-metadata.md): name, art, categories, content rating (age), controller support, the `x-ruya-*` keys | **written** (2026-11-06) | age limits: T-211; `x-ruya-launch-mode`: not read yet |
 | [Controller input](controller-input.md): what your game receives, the Guide button, hot-plug, Steam Input | **written** (2026-11-06) | pad access for profile games, InputPlumber: B-006 |
 | [Full screen and lifecycle](fullscreen-and-lifecycle.md): how your game starts, is paused by Ruya Hub (frozen), stops; screens for the sofa | **written** (2026-11-06) | display for profile apps: T-164; quick menu: T-147; profile switch: T-165 |
 | [Saves and data](saves-and-data.md): where to write saves, save states, settings and caches; atomic writes; what happens on SIGTERM; what the console backs up | **written** (2026-11-06) | backup and restore: T-215 |
