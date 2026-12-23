@@ -501,6 +501,9 @@ impl NetworkIface {
             if changes.wifi {
                 self.wifi_enabled_changed(emitter).await?;
             }
+            if changes.connected {
+                Self::connected(emitter).await?;
+            }
             Ok::<(), zbus::Error>(())
         }
         .await;
@@ -623,11 +626,15 @@ impl NetworkIface {
 
     #[zbus(signal)]
     async fn networks_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn connected(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 /// Follows NetworkManager's signals (any of them: state, devices, access points, connections)
-/// and, after a quiet moment, reads the state again and announces what changed. No polling.
-/// Runs forever.
+/// and, after a quiet moment, reads the state again and announces what changed. No polling. It
+/// reads once at the start too: what changed since the service's first reading had no follower
+/// yet. Runs forever.
 pub async fn watch_network(connection: Connection, net: SharedNet) {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -640,8 +647,7 @@ pub async fn watch_network(connection: Connection, net: SharedNet) {
         },
         Err(err) => return log::warn(&format!("cannot follow NetworkManager: {err}")),
     };
-    while stream.next().await.is_some() {
-        debounce::settle(&mut stream, debounce::QUIET, debounce::MAX_WAIT, None).await;
+    loop {
         let net = net.clone();
         match unblock(move || net.refresh()).await {
             Ok(changes) if changes.any() => {
@@ -652,10 +658,18 @@ pub async fn watch_network(connection: Connection, net: SharedNet) {
             Ok(_) => {}
             Err(err) => log::warn(&format!("reading NetworkManager failed: {err}")),
         }
+        if stream.next().await.is_none() {
+            return;
+        }
+        debounce::settle(&mut stream, debounce::QUIET, debounce::MAX_WAIT, None).await;
     }
 }
 
-async fn announce_network(connection: &Connection, changes: &network::Changes) -> zbus::Result<()> {
+/// Announces `changes`, read outside a call of the interface.
+pub async fn announce_network(
+    connection: &Connection,
+    changes: &network::Changes,
+) -> zbus::Result<()> {
     let iface = connection
         .object_server()
         .interface::<_, NetworkIface>(OBJECT_PATH)

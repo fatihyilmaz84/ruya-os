@@ -63,6 +63,8 @@ pub enum Work {
     ArtAll,
     /// Artwork was turned off: nothing is tried again by itself.
     ArtOff,
+    /// The console is connected (Devices1): a waiting try is due.
+    Connected,
 }
 
 /// What [`Shared`] tells the identification thread.
@@ -138,6 +140,11 @@ impl Shared {
     /// Tell the cover fetch that artwork was turned off. Call it with no lock held.
     pub fn wake_art_off(&self) {
         self.send(Work::ArtOff);
+    }
+
+    /// Tell the identification thread that the console is connected.
+    pub fn wake_connected(&self) {
+        self.send(Work::Connected);
     }
 
     fn send(&self, work: Work) {

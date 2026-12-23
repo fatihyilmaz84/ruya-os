@@ -35,6 +35,15 @@ use ruya_systems::System;
 /// the helper's `error timeout` arrives before this side gives up.
 pub const WAIT: Duration = Duration::from_secs(150);
 
+/// Who could not answer a request that may be answered later ([`FetchError::later`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Later {
+    /// The server: it could not be reached or wants no more requests now, for this one at least.
+    Server,
+    /// The helper: its socket failed, so no other request would get further.
+    Helper,
+}
+
 /// Why no table arrived.
 #[derive(Debug)]
 pub enum FetchError {
@@ -76,14 +85,16 @@ impl From<io::Error> for FetchError {
 }
 
 impl FetchError {
-    /// Whether the server could not be reached or wants no more requests now, so that the same
-    /// request may be answered later (ADR-048 A35 point 6): any other failure is the request's own.
-    pub fn is_for_later(&self) -> bool {
-        matches!(
-            self,
-            FetchError::Refused(Refusal::Unreachable | Refusal::Timeout | Refusal::TryLater)
-                | FetchError::Io(_)
-        )
+    /// Whether the same request may be answered later (ADR-048 A35 point 6, A38 points 1 and 2),
+    /// and who failed: `None` when the failure is the request's own.
+    pub fn later(&self) -> Option<Later> {
+        match self {
+            FetchError::Refused(Refusal::Unreachable | Refusal::Timeout | Refusal::TryLater) => {
+                Some(Later::Server)
+            }
+            FetchError::Io(_) => Some(Later::Helper),
+            _ => None,
+        }
     }
 }
 
