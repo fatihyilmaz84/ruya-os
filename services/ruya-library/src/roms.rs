@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use ruya_ids::ArtRole;
 use zbus::zvariant::Value;
 
 use crate::catalog::{self, Item, Kind, Source};
@@ -87,14 +88,21 @@ fn text<'a>(record: &'a Dict, key: &str) -> Option<&'a str> {
     <&str>::try_from(value).ok()
 }
 
-/// The art roles of entry `id`: its box art as `cover`, the file `ruya_ids::art_path` names (the
-/// record's `art` token; the shell reads the folder through its group, 01 §2). No roles when the
-/// record has no token ("") or one that is not a valid token (a hostile name never becomes a path).
-fn cover_of(id: &str, record: &Dict) -> Vec<(String, String)> {
-    text(record, "art")
-        .and_then(|token| ruya_ids::art_path(id, token))
-        .map(|path| vec![("cover".to_owned(), path)])
-        .unwrap_or_default()
+/// The art roles of entry `id`: its box art as `cover`, and the picture behind it as `snap` or
+/// `title` (ADR-048 A35 point 13), each the file `ruya_ids::art_path` names by the record's token of
+/// that role (the shell reads the folder through its group, 01 §2). A role is absent when the record
+/// has no token for it ("") or one that is not a valid token (a hostile name never becomes a path).
+fn art_of(id: &str, record: &Dict) -> Vec<(String, String)> {
+    let role = |(key, role): (&str, ArtRole)| {
+        let path = ruya_ids::art_path(id, role, text(record, key)?)?;
+        Some((role.to_string(), path))
+    };
+    let keys = [
+        ("art", ArtRole::Cover),
+        ("art_snap", ArtRole::Snap),
+        ("art_title", ArtRole::Title),
+    ];
+    keys.into_iter().filter_map(role).collect()
 }
 
 /// The Library item of one `ListEntries` record (the GameData1 Entry record), or `None` when it is
@@ -135,7 +143,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         source: Source::Rom,
         // No Play yet (RUY-453, RUY-838): nothing for Session1 to start.
         launch: String::new(),
-        art: cover_of(id, record),
+        art: art_of(id, record),
         last_played: 0,
         added: 0,
         play: None,
@@ -357,11 +365,32 @@ mod tests {
             vec![(
                 "cover".to_owned(),
                 format!(
-                    "/var/lib/ruyaos/romart/{}-182e8d6ec395c799.webp",
+                    "/var/lib/ruyaos/romart/{}-cover-182e8d6ec395c799.webp",
                     entry_id(20)
                 )
             )],
             "the folder, the entry id, the token"
+        );
+        // RUY-1952: the pictures behind it, each by its own token; a bad one leaves the others.
+        let mut r = record(20, "Covered", &["c.bin"], true);
+        for (key, token) in [("art", "a1"), ("art_snap", "b2"), ("art_title", "../x")] {
+            r.insert(key.into(), owned(Value::from(token)));
+        }
+        let path = |role, token| {
+            let path = ruya_ids::art_path(&entry_id(20), role, token).unwrap();
+            (role.to_string(), path)
+        };
+        assert_eq!(
+            item_of(&r, &names()).unwrap().art,
+            [path(ArtRole::Cover, "a1"), path(ArtRole::Snap, "b2")]
+        );
+        r.insert("art".into(), owned(Value::from("")));
+        r.insert("art_snap".into(), owned(Value::from(7u32)));
+        r.insert("art_title".into(), owned(Value::from("c3")));
+        assert_eq!(
+            item_of(&r, &names()).unwrap().art,
+            [path(ArtRole::Title, "c3")],
+            "without a cover too"
         );
         for none in [
             None,

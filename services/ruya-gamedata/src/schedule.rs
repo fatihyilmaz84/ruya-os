@@ -17,6 +17,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
+use ruya_ids::ArtRole;
+
+use crate::changes::ChangedIds;
 use crate::index::Entry;
 
 /// A moment: the time since the console started, the time it slept included.
@@ -35,20 +38,22 @@ pub const CONNECTED_EVERY: Duration = Duration::from_secs(60);
 /// The failure of a run that stops it, though the server answers in between.
 pub const RUN_FAILURES: u64 = 8;
 
-/// An entry whose picture is wanted, ordered by its title as a list shows it.
+/// An entry's wanted picture, ordered by the entry's title as a list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Wanted {
     title: String,
     pub id: String,
-    /// The picture: its system and match. Two entries may want the same.
+    pub role: ArtRole,
+    /// The picture's system and match. Two entries may want the same.
     picture: (String, String),
 }
 
-impl From<&Entry> for Wanted {
-    fn from(entry: &Entry) -> Wanted {
+impl Wanted {
+    pub fn new(entry: &Entry, role: ArtRole) -> Wanted {
         Wanted {
             title: entry.title.to_lowercase(),
             id: entry.id.clone(),
+            role,
             picture: (entry.system.clone(), entry.match_id().to_owned()),
         }
     }
@@ -63,22 +68,30 @@ pub enum Ask {
 }
 
 /// What a request asks for, whichever entry wants it: a table's system, or a picture.
-type Subject = (String, Option<String>);
+type Subject = (String, Option<(String, ArtRole)>);
 
 impl Ask {
     fn subject(&self) -> Subject {
         match self {
             Ask::Table(system) => (system.clone(), None),
-            Ask::Picture(w) => (w.picture.0.clone(), Some(w.picture.1.clone())),
+            Ask::Picture(w) => {
+                let (system, match_id) = w.picture.clone();
+                (system, Some((match_id, w.role)))
+            }
         }
+    }
+
+    /// Whether it is a snap or a title picture, which comes after every cover.
+    fn is_behind(&self) -> bool {
+        matches!(self, Ask::Picture(w) if w.role != ArtRole::Cover)
     }
 }
 
-/// The requests wanted, in the order they are made: the tables, the pictures of entries just
-/// identified or fixed, the other pictures, each by title; last those set aside before (module
-/// docs). It is never saved: what is wanted is worked out from the index, the folder and the
-/// misses. A picture that is not wanted any more when its turn comes is not asked
-/// (`Cover::NotWanted`).
+/// The requests wanted, in the order they are made: the tables, the covers of entries just
+/// identified or fixed, the other covers, the snaps and title pictures, each by title; last those
+/// set aside before, covers among them (module docs, ADR-048 A40). It is never saved: what is
+/// wanted is worked out from the index, the folder and the misses. A picture that is not wanted
+/// any more when its turn comes is not asked (`Cover::NotWanted`).
 ///
 /// A run is what is asked until the queue is empty ([`Self::end_run`]) or everything is queued
 /// again ([`Self::put_all`]).
@@ -87,6 +100,8 @@ pub struct Queue {
     tables: BTreeSet<Ask>,
     first: BTreeSet<Ask>,
     rest: BTreeSet<Ask>,
+    /// The snaps and title pictures.
+    behind: BTreeSet<Ask>,
     last: BTreeSet<(u64, Ask)>,
     /// The requests set aside that got no answer since, by the number of that failure.
     aside: HashMap<Subject, u64>,
@@ -102,11 +117,9 @@ impl Queue {
     /// aside in this run, or while a try is due (`waiting`), waits for the try.
     pub fn put_new(&mut self, asks: impl IntoIterator<Item = Ask>, waiting: bool) {
         for ask in asks {
-            match (self.aside.get(&ask.subject()), &ask) {
-                (Some(failure), _) if waiting || *failure > self.before => {}
-                (Some(failure), _) => drop(self.last.insert((*failure, ask))),
-                (None, Ask::Table(_)) => drop(self.tables.insert(ask)),
-                (None, Ask::Picture(_)) => drop(self.first.insert(ask)),
+            match self.aside.get(&ask.subject()) {
+                Some(failure) if waiting || *failure > self.before => {}
+                _ => self.place(ask, true),
             }
         }
     }
@@ -116,14 +129,26 @@ impl Queue {
         self.end_run();
         self.tables.clear();
         self.rest.clear();
+        self.behind.clear();
         self.last.clear();
         for ask in asks {
-            match (self.aside.get(&ask.subject()), &ask) {
-                (Some(failure), _) => drop(self.last.insert((*failure, ask))),
-                (None, Ask::Table(_)) => drop(self.tables.insert(ask)),
-                (None, Ask::Picture(_)) => drop(self.rest.insert(ask)),
-            }
+            self.place(ask, false);
         }
+    }
+
+    /// Puts `ask` in its place in the order; `new`: its entry was just identified or fixed.
+    fn place(&mut self, ask: Ask, new: bool) {
+        let part = match (self.aside.get(&ask.subject()), &ask) {
+            (Some(failure), _) => {
+                self.last.insert((*failure, ask));
+                return;
+            }
+            (None, Ask::Table(_)) => &mut self.tables,
+            (None, Ask::Picture(_)) if ask.is_behind() => &mut self.behind,
+            (None, Ask::Picture(_)) if new => &mut self.first,
+            (None, Ask::Picture(_)) => &mut self.rest,
+        };
+        part.insert(ask);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -131,7 +156,8 @@ impl Queue {
     }
 
     fn len(&self) -> usize {
-        self.tables.len() + self.first.len() + self.rest.len() + self.last.len()
+        let parts = [&self.tables, &self.first, &self.rest, &self.behind];
+        parts.map(BTreeSet::len).iter().sum::<usize>() + self.last.len()
     }
 
     /// The next request: the first in the order, or after a failure the one drawn. `draw(n)` is a
@@ -141,7 +167,7 @@ impl Queue {
             let drawn = draw(self.len());
             let last = self.last.iter().map(|(_, ask)| ask);
             let all = self.tables.iter().chain(&self.first).chain(&self.rest);
-            let ask = all.chain(last).nth(drawn)?.clone();
+            let ask = all.chain(&self.behind).chain(last).nth(drawn)?.clone();
             self.retain(|a| *a != ask);
             return Some(ask);
         }
@@ -149,13 +175,15 @@ impl Queue {
             .pop_first()
             .or_else(|| self.first.pop_first())
             .or_else(|| self.rest.pop_first())
+            .or_else(|| self.behind.pop_first())
             .or_else(|| self.last.pop_first().map(|(_, ask)| ask))
     }
 
     fn retain(&mut self, keep: impl Fn(&Ask) -> bool) {
-        for part in [&mut self.tables, &mut self.first, &mut self.rest] {
-            part.retain(&keep);
-        }
+        self.tables.retain(&keep);
+        self.first.retain(&keep);
+        self.rest.retain(&keep);
+        self.behind.retain(&keep);
         self.last.retain(|(_, ask)| keep(ask));
     }
 
@@ -178,6 +206,11 @@ impl Queue {
         self.in_doubt &= !asked;
     }
 
+    /// No snap and no title picture is asked any more, one set aside included.
+    pub fn drop_behind(&mut self) {
+        self.retain(|ask| !ask.is_behind());
+    }
+
     /// Nothing is asked any more.
     pub fn clear(&mut self) {
         self.retain(|_| false);
@@ -198,15 +231,22 @@ impl Queue {
 /// The arrived pictures not told of yet.
 #[derive(Debug, Default)]
 pub struct News {
-    ids: Vec<String>,
+    /// The entries a cover arrived for (`changed`), and a picture behind (`behind`).
+    ids: ChangedIds,
     due: Option<Time>,
     told: Option<Time>,
 }
 
 impl News {
-    /// The picture of `id` arrived.
-    pub fn add(&mut self, id: String, now: Time) {
-        self.ids.push(id);
+    /// The `role` picture of `id` arrived.
+    pub fn add(&mut self, id: String, role: ArtRole, now: Time) {
+        let ids = match role {
+            ArtRole::Cover => &mut self.ids.changed,
+            ArtRole::Snap | ArtRole::Title => &mut self.ids.behind,
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
         self.due.get_or_insert_with(|| {
             let after = now + NEWS_AFTER;
             self.told.map_or(after, |told| after.max(told + NEWS_EVERY))
@@ -218,12 +258,14 @@ impl News {
         self.due
     }
 
-    /// The group, told now (empty when there is none).
-    pub fn take(&mut self, now: Time) -> Vec<String> {
+    /// The group, told now (empty when there is none), each entry once.
+    pub fn take(&mut self, now: Time) -> ChangedIds {
         if self.due.take().is_some() {
             self.told = Some(now);
         }
-        std::mem::take(&mut self.ids)
+        let mut ids = std::mem::take(&mut self.ids);
+        ids.behind.retain(|id| !ids.changed.contains(id));
+        ids
     }
 }
 
@@ -296,6 +338,7 @@ impl Retry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testsupport::changed;
 
     const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_secs(60);
@@ -305,8 +348,19 @@ mod tests {
         Ask::Picture(Wanted {
             title: title.to_lowercase(),
             id: format!("id {title}"),
+            role: ArtRole::Cover,
             picture: ("nes".into(), title.into()),
         })
+    }
+
+    fn snap(title: &str) -> Ask {
+        match picture(title) {
+            Ask::Picture(w) => Ask::Picture(Wanted {
+                role: ArtRole::Snap,
+                ..w
+            }),
+            table => table,
+        }
     }
 
     fn pictures(titles: &[&str]) -> Vec<Ask> {
@@ -335,6 +389,35 @@ mod tests {
         want.insert(0, Ask::Table("nes".into()));
         assert_eq!(all_of(&mut q), want);
         assert!(q.is_empty());
+    }
+
+    /// RUY-1952 (A40 points 1 to 3): the snaps come after every cover, a new one too, and before
+    /// what was set aside, a cover among it; the request after a failure is drawn from all. A
+    /// picture set aside is one of its role.
+    #[test]
+    fn the_snaps_come_after_the_covers_and_before_what_was_set_aside() {
+        let mut q = Queue::default();
+        q.set_aside(&picture("a"));
+        q.end_run();
+        let all = [snap("a"), picture("a"), snap("b"), picture("b")];
+        q.put_all(all.clone());
+        q.put_new([snap("0"), picture("c")], false);
+        let mut want = vec![picture("c"), picture("b"), snap("0"), snap("a"), snap("b")];
+        want.push(picture("a"));
+        assert_eq!(all_of(&mut q), want);
+        q.put_all(all.clone());
+        q.set_aside(&picture("b"));
+        let drawn = q.pop(&mut |n| {
+            assert_eq!(n, 3, "both snaps and a's cover");
+            0
+        });
+        assert_eq!(drawn, Some(snap("a")));
+        q.end_run();
+        q.set_aside(&snap("a"));
+        q.end_run();
+        q.put_all(all);
+        q.drop_behind();
+        assert_eq!(all_of(&mut q), pictures(&["a", "b"]));
     }
 
     /// RUY-1442 review: what was set aside comes after all others, a table as well as a picture,
@@ -425,15 +508,20 @@ mod tests {
         let start = Time::ZERO;
         let mut news = News::default();
         assert_eq!(news.due(), None);
-        news.add("a".into(), start);
-        news.add("b".into(), start + SECOND / 2);
+        news.add("a".into(), ArtRole::Cover, start);
+        news.add("b".into(), ArtRole::Snap, start + SECOND / 2);
         assert_eq!(news.due(), Some(start + SECOND));
-        assert_eq!(news.take(start + SECOND), ["a", "b"]);
+        news.add("a".into(), ArtRole::Snap, start + SECOND / 2);
+        let told = ChangedIds {
+            behind: vec!["b".into()],
+            ..changed(&["a"])
+        };
+        assert_eq!(news.take(start + SECOND), told, "a once");
         assert_eq!(news.due(), None);
-        news.add("c".into(), start + 2 * SECOND);
+        news.add("c".into(), ArtRole::Title, start + 2 * SECOND);
         assert_eq!(news.due(), Some(start + 6 * SECOND));
         news.take(start + 6 * SECOND);
-        news.add("d".into(), start + 60 * SECOND);
+        news.add("d".into(), ArtRole::Cover, start + 60 * SECOND);
         assert_eq!(news.due(), Some(start + 61 * SECOND));
     }
 
@@ -445,12 +533,12 @@ mod tests {
         let mut groups = Vec::new();
         for n in 0..100 {
             let now = start + n * SECOND / 5;
-            news.add(format!("{n}"), now);
+            news.add(format!("{n}"), ArtRole::Cover, now);
             if news.due().is_some_and(|due| due <= now) {
-                groups.push(news.take(now));
+                groups.push(news.take(now).changed);
             }
         }
-        groups.push(news.take(start + 20 * SECOND));
+        groups.push(news.take(start + 20 * SECOND).changed);
         assert!(groups.len() <= 6, "{} groups", groups.len());
         let ids: Vec<String> = (0..100).map(|n| format!("{n}")).collect();
         assert_eq!(groups.concat(), ids);

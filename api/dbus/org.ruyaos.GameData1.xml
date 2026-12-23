@@ -63,26 +63,32 @@
   written to the index through its one writer (waiting for an import or another change to end) and
   their ids go out in EntriesChanged's `changed`.
 
-  BOX ART (ADR-048 A14, RUY-1796). An entry's box art is one WebP file in the art folder
+  BOX ART (ADR-048 A14, RUY-1796) and the picture behind a game (A35 points 10 to 12, RUY-1952). An
+  entry's pictures are WebP files, one per role, in the art folder
   /var/lib/ruyaos/romart (2750 ruya-gamedata:ruya-shell, made by tmpfiles.d/ruyaos.conf; outside the
-  collection and the service's state), named <entry-id>-<token>.webp (ruya_ids::art_file_name): the
-  token is 1 to 16 characters of [0-9a-z], a version of that entry's art, so a new file for the
+  collection and the service's state), named <entry-id>-<role>-<token>.webp
+  (ruya_ids::art_file_name). The role is "cover" (the box art), "snap" (a picture of the running
+  game) or "title" (of its title screen, only when there is no snap).
+  The token is 1 to 16 characters of [0-9a-z], a version of that picture, so a new file for the
   entry has a new name and a reader's cache of the old one is never served for it. Each file is
   written under a hidden temporary name, set to 0640 on its descriptor (the setgid folder gives it
   the group ruya-shell: the shell reads it, nobody else), flushed and renamed into place. The
   service reads the tokens from the folder's names once when it loads the index, then changes them
   with each file it writes or removes, and reads the folder again when a file operation failed or
-  for DeleteArtwork, never per record; when one entry has several files (a write
+  for DeleteArtwork, never per record; when one entry has several files of one role (a write
   cut short before its old file was removed) the newest is its art. A name that is not of that form
   is never served. Art is rebuildable: the service's start removes every temporary file and every
   older file of an entry, and, only when the index read cleanly, every file that is not the art of
   an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match`
   and SetSystem remove the entry's art (it showed another game) before they write the index, so it
   is gone also when they answer "failed" for an index that was not written, and is then fetched
-  again; a `title` fix keeps it. Art already
+  again; a `title` fix keeps it; "art" is always all three roles. Art already
   stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
-  box art of every identified entry without art is fetched by the title of its match (ADR-048 A14
-  point 3, A35), and the entries whose art arrived go out in EntriesChanged's `changed`, in groups.
+  box art of every identified entry without one is fetched by the title of its match (ADR-048 A14
+  point 3, A35), then the picture behind it by the same title, and the entries whose art arrived go
+  out in EntriesChanged, in groups: in `changed` for box art, in `behind` for a snap or title
+  picture alone. The folder holds at most 4 GiB; a snap or title
+  picture is stored only up to 3 GiB (A40).
 
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
   lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it
@@ -212,6 +218,11 @@
            art        s         the version token of the entry's box art (BOX ART above: 1 to 16
                                 characters of [0-9a-z]; OpenArt opens it); "" when it has none. A
                                 new token means new art
+           art_snap   s         the version token of its snap, as `art`; "" when it has none. The
+                                console's own, as art_title: the doors' records have neither, and
+                                OpenArt does not open them (A35 point 13)
+           art_title  s         the version token of its title picture, as `art`; "" when it has
+                                none, and never fetched when there is a snap
          Statuses: "ok", "invalid-argument", "failed". -->
     <method name="ListEntries">
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -282,8 +293,8 @@
          doors of ruya-platform. `ids` is 1 to 32 entry ids; none, more or a malformed one is
          "invalid-argument" and nothing is opened. "ok" carries one record per entry whose art was
          opened: (its id, its art token, one fd). Token and fd come from one lookup: the fd is of
-         the file `<id>-<token>.webp`, so the token names exactly these bytes, and it may be newer
-         than the one the caller knows. The records are in the order of the ids; an id given twice
+         the file `<id>-cover-<token>.webp`, so the token names exactly these bytes, and it may
+         be newer than the one the caller knows. The records are in the order of the ids; an id given twice
          is answered once, at its first place. An id is left out when no entry has it, when its
          entry has no art, or when its file could not be opened or is not one the service hands out
          (the journal says which file and why); with none left "ok" carries an empty array. Every
@@ -302,9 +313,10 @@
       <arg name="art" type="a(ssh)" direction="out"/>
     </method>
 
-    <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048
-         A14.4), and nothing else: the index, every entry's `match` and the identification tables
-         stay. The entries that had art go out in EntriesChanged's `changed` (their `art` is now "");
+    <!-- Removes every art file the service holds, snaps and title pictures too (the Settings card's
+         "Delete artwork", ADR-048 A14.4), and nothing else: the index, every entry's `match` and
+         the identification tables stay. The entries that had art go out in EntriesChanged (their tokens are now ""), in
+         `changed` one that had box art, in `behind` one that had only a snap or title picture;
          after "failed" the entries whose art was removed are still announced. A repeat call is "ok"
          with no EntriesChanged when no entry had art. It takes no actor: the caller's admin gate is
          the caller's (ruya-platform's, ADR-048 A12). With `artwork` on, art is fetched again (RUY-1797). It waits for no import (the art is
@@ -401,7 +413,7 @@
                    group, IDENTIFICATION above) and region the row's, unless the title is
                    the player's (a title fix before; the player's title wins over every later
                    match). A title fix makes the title the player's. A match that changes the
-                   entry removes its box art (BOX ART above); a title fix keeps it
+                   entry removes its art (BOX ART above); a title fix keeps it
          An entry gets its system from SetSystem alone (ADR-048 A36).
          A fix that changes nothing (the player's title again, the match the entry
          has) is "ok" and writes nothing. A changed entry's id goes out in
@@ -455,7 +467,7 @@
          as damaged: the defaults).
 
          Settings record (a{sv}), keys:
-           artwork  b  identification data and box art are fetched (true by default); false: the
+           artwork  b  identification data and art are fetched (true by default); false: the
                        service does not connect to ruya-romfetch at all (IDENTIFICATION above)
 
          Statuses: "ok", "failed". -->
@@ -501,7 +513,7 @@
          and every member are removed, never through a link; a crash at any step leaves either the
          whole entry or none of it, and the service's next start removes what the index no longer
          names. An app holding an fd of a member keeps reading it (the file goes with its last fd).
-         The removed entries' box art is removed after their folders (a crash in between: the
+         The removed entries' art is removed after their folders (a crash in between: the
          start removes art the index does not name). The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
          or another change runs it is "busy". Statuses: "ok", "invalid-argument", "busy",
          "failed". -->
@@ -792,12 +804,15 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem filed, those the
-         identification matched (IDENTIFICATION above) or those whose art DeleteArtwork removed
-         (their record's `art` changed). At most 500 ids
-         across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
-         empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
-         ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus
+         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem
+         filed, those the identification matched (IDENTIFICATION above) and those whose box art
+         arrived or was removed by DeleteArtwork. `behind` are those of which only `art_snap` or
+         `art_title` changed (ADR-048 A40 point 4): the console's own pictures, so ruya-platform
+         passes them to no app. An id is in one array only. At most 500 ids
+         across the four arrays (ADR-048 A12.2 point 5): a change of more is sent with all four
+         empty, which means "list again"; otherwise never all four empty. A hint: a follower reads
+         the records with ListEntries (ruya-library re-reads the collection on it, whatever it
+         names; ADR-048 A12 point 10). The bus
          policy lets ruya-library and ruya-platform (the manager door, RUY-1677) receive exactly this
          signal (image/security-baseline.json "service_signals" and "signal_followers"); ruya-platform
          also receives JobChanged and ImportAvailableChanged. -->
@@ -805,6 +820,7 @@
       <arg name="added" type="as"/>
       <arg name="removed" type="as"/>
       <arg name="changed" type="as"/>
+      <arg name="behind" type="as"/>
     </signal>
   </interface>
 </node>

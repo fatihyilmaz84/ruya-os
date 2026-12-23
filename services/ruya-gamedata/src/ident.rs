@@ -394,15 +394,17 @@ impl<D: DatSource> Identifier<D> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::changes::ChangedIds;
     use crate::collection::{Collection, Work};
     use crate::covers::Covers;
     use crate::fetch::{ArtSource, FetchError};
     use crate::index::Index;
     use crate::settings::{Setting, SettingsFile};
-    use crate::testsupport::{ok, World};
+    use crate::testsupport::{changed, ok, World};
     use crate::worker::tests::FakeTime;
     use crate::worker::{Draw, Worker};
     use ruya_romfetch_wire::reply::Refusal;
+    use ruya_romfetch_wire::request::ArtKind;
     use ruya_romfetch_wire::table::Row;
     use ruya_systems::{System, Systems};
     use std::sync::mpsc::Receiver;
@@ -447,12 +449,12 @@ pub(crate) mod tests {
     }
 
     /// The helper: per system the table bytes it answers (else `unreachable`, or `dat_error` for
-    /// every table), per title the cover it
-    /// answers (a WebP of the title's bytes, else `not-found`, or `art_error` for every cover);
+    /// every table), per title the picture
+    /// it answers (a WebP of the title's bytes, else `not-found`, or `art_error` for every one);
     /// every call recorded in order, `dat <system>`, `art <system> <title>` and `close` (the
     /// pictures' connection). `during` runs inside each request and
     /// is told how many of its kind were made (a wake sent mid-run); `unreachable` says so of each
-    /// cover's.
+    /// picture's. A snap's title is `snap <title>` everywhere here, a title picture's `title <title>`.
     /// `gate`, when set, makes each cover's fetch tell `started` and wait for a message on it (a
     /// fetch blocked mid-download).
     #[derive(Default)]
@@ -499,7 +501,16 @@ pub(crate) mod tests {
     }
 
     impl ArtSource for &FakeSource {
-        fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
+        fn picture(
+            &mut self,
+            system: &System,
+            kind: ArtKind,
+            title: &str,
+        ) -> Result<Vec<u8>, FetchError> {
+            let title = &match kind {
+                ArtKind::Boxart => title.to_owned(),
+                kind => format!("{} {title}", kind.as_str()),
+            };
             let n = self.ask("art ", &format!("{} {title}", system.id));
             if let Some(gate) = &self.gate {
                 gate.started.lock().unwrap().send(()).unwrap();
@@ -517,7 +528,7 @@ pub(crate) mod tests {
             if let Some(r) = self.art_error {
                 return Err(FetchError::Refused(r));
             }
-            if self.lost.as_deref() == Some(title) {
+            if self.lost.as_ref() == Some(title) {
                 return Err(FetchError::Ended);
             }
             self.covers
@@ -637,7 +648,7 @@ pub(crate) mod tests {
 
         /// Run the identification thread over `work` (and what is sent to `time`) until nothing
         /// is left to do; what it announced.
-        pub(crate) fn run(&self, source: &FakeSource, work: Vec<Work>) -> Vec<Vec<String>> {
+        pub(crate) fn run(&self, source: &FakeSource, work: Vec<Work>) -> Vec<ChangedIds> {
             self.run_with(self.covers(), source, work)
         }
 
@@ -646,16 +657,14 @@ pub(crate) mod tests {
             covers: Covers,
             source: &FakeSource,
             work: Vec<Work>,
-        ) -> Vec<Vec<String>> {
+        ) -> Vec<ChangedIds> {
             work.into_iter().for_each(|w| self.time.send(w));
             self.time.start();
             let announced = Mutex::new(Vec::new());
             let draw = Arc::clone(&self.draw);
             Worker::new(self.identifier(source), covers, self.time.clone())
                 .with_draw(Box::new(move |n| (draw.lock().unwrap())(n)))
-                .run(self.w.state.path(), |c| {
-                    announced.lock().unwrap().push(c.to_vec())
-                });
+                .run(self.w.state.path(), |c| announced.lock().unwrap().push(c));
             announced.into_inner().unwrap()
         }
 
@@ -663,10 +672,22 @@ pub(crate) mod tests {
             ok(&self.w.run(entries).unwrap())
         }
 
-        /// One NES entry imported, and a helper whose NES table knows it as "A (USA)".
+        /// The server has no picture behind the entries `ids`, as was found out before: their covers
+        /// alone are asked.
+        pub(crate) fn no_behind(&self, ids: &[String]) {
+            for id in ids {
+                let e = self.entry(id);
+                for kind in [ArtKind::Snap, ArtKind::Title] {
+                    self.missed.insert(&e.system, &e.primary().sha1, kind);
+                }
+            }
+        }
+
+        /// One NES entry imported, with no picture behind it, and a helper whose NES table knows it as "A (USA)".
         pub(crate) fn one_known_nes_entry(&mut self) -> (Vec<String>, FakeSource) {
             let staged = self.w.stage.entry(0, &[("a.nes", b"nes a")]);
             let ids = self.import(&[staged]);
+            self.no_behind(&ids);
             let source = FakeSource {
                 dats: HashMap::from([("nes".into(), encode(&[row(b"nes a", "A (USA)", "USA")]))]),
                 ..FakeSource::default()
@@ -1000,7 +1021,7 @@ pub(crate) mod tests {
                 Work::Systems(vec!["nes".to_owned(), "psx".to_owned()]),
             ],
         );
-        assert_eq!(announced, [ids]);
+        assert_eq!(announced, [changed(&ids)]);
         // The match's cover is asked next (it has none: not-found, nothing more announced).
         assert_eq!(source.calls(), ["dat nes", "art nes A (USA)"]);
     }

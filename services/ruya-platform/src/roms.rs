@@ -8,7 +8,8 @@
 //!   `rate-limited`, `failed`, `not-allowed` for a profile that is not the active one); else it
 //!   opens a request (`ok` and its id). The request then ends `ok`, `cancelled` or `failed`
 //!   ([`Notice::Response`]). For `hash`, `system` and `all` the stored keys are read first and no
-//!   GameData1 call is made before them: a stored no ends the request `cancelled` at once; an
+//!   GameData1 call is made before them: a stored no ends the request `cancelled` at once (a
+//!   `hash`: a no for each SHA-1 it names; a no for some stops those, ADR-048 A39); an
 //!   allow looks the collection up (`hash`; `system` and `all` are `ok` at once, entries or not);
 //!   an unset key asks the shell ([`Notice::Requested`]). `pick` always asks the shell. The door
 //!   calls GameData1 only after a stored allow, after the player's answer (to check its ids) or for
@@ -58,8 +59,8 @@ use ruya_ids::{
 };
 use ruya_systems::Systems;
 
-use crate::capabilities::{known_system, State};
-use crate::door::{arg, with, Gate, Manager, Platform};
+use crate::capabilities::{known_system, rom_key, State};
+use crate::door::{arg, with, Gate, Manager, Platform, Refusal};
 use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::grants::MAX_PER_INSTANCE;
 use crate::identity::{Caller, Identity};
@@ -149,10 +150,6 @@ pub(crate) fn system_form(s: &str) -> Result<String, Status> {
 
 fn system_key(system: &str) -> String {
     format!("roms.{system}")
-}
-
-fn rom_key(sha1: &str) -> String {
-    format!("rom.{sha1}")
 }
 
 const ALL_KEY: &str = "roms.all";
@@ -281,48 +278,46 @@ impl Scope {
             Scope::Pick { .. } | Scope::Hash { .. } => None,
         }
     }
-
-    /// The keys a "Don't allow" stores: one per SHA-1 of a `hash`, the library key of `system`
-    /// and `all`, none for a `pick` (a pick has no key).
-    fn deny_keys(&self) -> Vec<String> {
-        match self {
-            Scope::Hash { sha1s, .. } => sha1s.iter().map(|s| rom_key(s)).collect(),
-            _ => self.library_key().into_iter().collect(),
-        }
-    }
 }
 
 /// What the stored keys say of a request, before any GameData1 call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Probe {
-    /// A stored no: `cancelled` at once.
+    /// A stored no: `cancelled` at once. A `hash` only when each SHA-1 it names has one.
     Deny,
+    /// A `hash` with a denied SHA-1, nothing allowed and one that has no choice: `cancelled` too,
+    /// unless the instance was started with a ROM of the request that is not denied.
+    DenyUnlessStarted,
     /// A library scope allowed: `ok` at once.
     Allow,
-    /// A `hash` with no denied SHA-1 and an allowed key (one SHA-1's or a library's): look the
-    /// collection up; the keys that allow it.
+    /// A `hash` with an allowed key for a SHA-1 that is not denied (its own or a library's): look
+    /// the collection up; the keys that allow it.
     Lookup(Admit),
     /// Unset: the shell asks the player.
     Ask,
 }
 
-/// The allowed keys that admit a `hash` lookup: its allowed `rom.<sha1>` keys and the first
-/// allowed library key (`roms.<system>`, else `roms.all`).
+/// The keys that decide a `hash` lookup: its allowed and its denied `rom.<sha1>` keys and the
+/// first allowed library key (`roms.<system>`, else `roms.all`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Admit {
     roms: BTreeSet<String>,
+    denied: BTreeSet<String>,
     library: Option<String>,
 }
 
 impl Admit {
-    /// The key a matched entry is held under (A4: its withdrawal ends the id): its own
-    /// `rom.<sha1>` when that is allowed, else the library key; `None` when neither allows it.
-    fn key_for(&self, sha1: &str) -> Option<String> {
+    /// The keys a matched entry is held under (A4: the withdrawal of one ends the id): its own
+    /// `rom.<sha1>`, and the library key when that is what allows it; `None` when it is denied or
+    /// neither allows it.
+    fn keys_for(&self, sha1: &str) -> Option<Vec<String>> {
         let own = rom_key(sha1);
-        if self.roms.contains(&own) {
-            Some(own)
+        if self.denied.contains(&own) {
+            None
+        } else if self.roms.contains(&own) {
+            Some(vec![own])
         } else {
-            self.library.clone()
+            self.library.clone().map(|library| vec![own, library])
         }
     }
 }
@@ -339,24 +334,22 @@ fn probe(door: &Platform, id: &Identity, scope: &Scope) -> Result<Probe, Status>
             let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
             let states = door.use_states(id, &refs)?;
             let (roms, library) = states.split_at(sha1s.len());
-            if roms.contains(&State::Deny) {
+            let denied = |s: &State| *s == State::Deny;
+            if roms.iter().all(denied) {
                 Probe::Deny
             } else if states.iter().any(allowed) {
-                let allowed_keys = |from: &[String], states: &[State]| -> Vec<String> {
-                    from.iter()
-                        .zip(states)
-                        .filter(|(_, s)| allowed(s))
-                        .map(|(k, _)| k.clone())
-                        .collect()
+                let in_state = |state: State| {
+                    let of = keys.iter().zip(roms).filter(move |(_, s)| **s == state);
+                    of.map(|(k, _)| k.clone()).collect()
                 };
+                let mut libraries = keys[sha1s.len()..].iter().zip(library);
                 Probe::Lookup(Admit {
-                    roms: allowed_keys(&keys[..sha1s.len()], roms)
-                        .into_iter()
-                        .collect(),
-                    library: allowed_keys(&keys[sha1s.len()..], library)
-                        .into_iter()
-                        .next(),
+                    roms: in_state(State::Allow),
+                    denied: in_state(State::Deny),
+                    library: libraries.find(|(_, s)| allowed(s)).map(|(k, _)| k.clone()),
                 })
+            } else if roms.iter().any(denied) {
+                Probe::DenyUnlessStarted
             } else {
                 Probe::Ask
             }
@@ -980,10 +973,21 @@ impl Roms {
     /// The player cancelled or denied the request (`by` answered it): one more refusal of its
     /// instance.
     fn refuse(&mut self, request: &str, by: EndedBy) {
-        if let Some(r) = self.requests.get(request) {
-            *self.refusals.entry(instance(&r.who)).or_default() += 1;
+        if let Some(inst) = self.requests.get(request).map(|r| instance(&r.who)) {
+            self.count_refusal(&inst);
         }
-        self.end(request, Status::Cancelled, Vec::new(), by);
+        self.close(request, by);
+    }
+
+    fn count_refusal(&mut self, inst: &Instance) {
+        *self.refusals.entry(inst.clone()).or_default() += 1;
+    }
+
+    /// The answer that was counted did not go through: the player answers again.
+    fn uncount_refusal(&mut self, inst: &Instance) {
+        if let Some(n) = self.refusals.get_mut(inst) {
+            *n = n.saturating_sub(1);
+        }
     }
 
     /// Every request of an instance `of` holds ends without the player's answer ([`Roms::close`]).
@@ -1165,10 +1169,11 @@ fn go_on(door: &mut Platform, request: &str) -> Option<Lookup> {
 }
 
 /// [`go_on`] with the keys just read. An allowed `hash` is `ok` with the matches a key allows
-/// ([`Admit::key_for`]), granted to the instance this time (so `ListRoms("held")` and `OpenRom` see
+/// ([`Admit::keys_for`]), granted to the instance this time (so `ListRoms("held")` and `OpenRom` see
 /// them); while they are not known it waits for their lookup, which the adapter runs when it is
-/// returned. A match under an unset key is neither given nor named (A39). No allowed match goes to
-/// the shell like an unset key (the card offers Import when nothing matches at all).
+/// returned. A match under an unset or a denied key is neither given nor named (A39). With no allowed
+/// match the request is `cancelled` when a SHA-1 it names is denied, else it goes to the shell
+/// like an unset key (the card offers Import when nothing matches at all).
 fn go_on_by(door: &mut Platform, request: &str, probed: Result<Probe, Status>) -> Option<Lookup> {
     let roms = handler(door).ok()?;
     let admit = match probed {
@@ -1181,7 +1186,7 @@ fn go_on_by(door: &mut Platform, request: &str, probed: Result<Probe, Status>) -
             roms.respond(request, Status::Ok, Vec::new());
             return None;
         }
-        Ok(Probe::Deny) => {
+        Ok(Probe::Deny | Probe::DenyUnlessStarted) => {
             roms.respond(request, Status::Cancelled, Vec::new());
             return None;
         }
@@ -1197,15 +1202,19 @@ fn go_on_by(door: &mut Platform, request: &str, probed: Result<Probe, Status>) -
         Matches::Running => return None,
         Matches::Found(found) => found,
     };
-    // Each id is held under the key that admitted it: a later deny or clear of that key ends it.
-    let keyed: Vec<(String, String)> = found
+    // Each id is held under its keys: a later deny or clear of one ends it.
+    let keyed: Vec<(String, Vec<String>)> = found
         .iter()
-        .filter_map(|(id, sha1)| admit.key_for(sha1).map(|key| (id.clone(), key)))
+        .filter_map(|(id, sha1)| admit.keys_for(sha1).map(|keys| (id.clone(), keys)))
         .collect::<BTreeMap<_, _>>()
         .into_iter()
         .collect();
     if keyed.is_empty() {
-        roms.ask_shell(request);
+        if admit.denied.is_empty() {
+            roms.ask_shell(request);
+        } else {
+            roms.respond(request, Status::Cancelled, Vec::new());
+        }
         return None;
     }
     let who = r.who.clone();
@@ -1405,11 +1414,10 @@ fn lookup_done<R>(
             let rom = found
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(id, _)| id)
-                .find(|id| named.contains(id));
+                .find(|(id, _)| named.contains(id));
             match rom {
-                Some(rom) => {
-                    launch_rom_found(door, &lookup.request, rom);
+                Some((rom, sha1)) => {
+                    launch_rom_found(door, &lookup.request, rom, &sha1);
                     None
                 }
                 None => go_on(door, &lookup.request),
@@ -1421,8 +1429,8 @@ fn lookup_done<R>(
 }
 
 /// The request asks for `rom`, the ROM its instance was started with and holds: `ok` with that one
-/// (A24.4, A32.2), unless a no was stored while it waited (A4).
-fn launch_rom_found(door: &mut Platform, request: &str, rom: String) {
+/// (A24.4, A32.2), unless a `hash` names it and the player's no is about that very ROM (A39).
+fn launch_rom_found(door: &mut Platform, request: &str, rom: String, sha1: &str) {
     let Some((who, scope)) = handler(door)
         .ok()
         .and_then(|roms| roms.requests.get(request))
@@ -1430,12 +1438,17 @@ fn launch_rom_found(door: &mut Platform, request: &str, rom: String) {
     else {
         return;
     };
-    let probed = probe(door, &who, &scope);
+    let states = match scope {
+        Scope::Hash { .. } => door.use_states(&who, &[&rom_key(sha1)]),
+        _ => Ok(Vec::new()),
+    };
     let Ok(roms) = handler(door) else {
         return;
     };
-    match probed {
-        Ok(Probe::Deny) => roms.respond(request, Status::Cancelled, Vec::new()),
+    match states {
+        Ok(states) if states.contains(&State::Deny) => {
+            roms.respond(request, Status::Cancelled, Vec::new());
+        }
         Err(_) => roms.respond(request, Status::Failed, Vec::new()),
         Ok(_) => roms.respond(request, Status::Ok, vec![rom]),
     }
@@ -1473,7 +1486,11 @@ enum Step {
 /// is `invalid-argument` and grants nothing (the request stays open). `always` stores the keys
 /// through `Platform::answer_permission` (a pick has none, so it is `once`; a guest's is `once`; a
 /// key the store refuses, a 257th `rom.*` say, is `once` and answers `limit-reached`). An instance
-/// that holds as many as it may gets nothing: `too-many-held`, and the app hears `failed`.
+/// that holds as many as it may gets nothing: `too-many-held`, and the app hears `failed`. A `deny`
+/// of a `hash` looks up which of its SHA-1s the collection has ([`refused`]): the no is about those
+/// (`Platform::refuse_roms`); without a match it stores nothing. A lookup that fails answers `failed`
+/// and leaves the request open. The no outlives the request: one that ends during the lookup (the app
+/// cancels, its instance ends, its profile leaves) is stored all the same.
 pub async fn answer_access<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
@@ -1529,14 +1546,27 @@ fn answer_begin(
     if !fits {
         return Step::Done(Status::InvalidArgument);
     }
-    if ids.is_empty() {
-        return Step::Done(apply(door, request, choice, &[], &[], by));
-    }
+    let filter = match (choice, &r.scope) {
+        (Choice::Deny, Scope::Hash { system, sha1s }) => {
+            let refusal = Refusal {
+                who: r.who.clone(),
+                system: system.clone(),
+                sha1s: sha1s.clone(),
+            };
+            let filter = r.scope.filter(None);
+            roms.count_refusal(&instance(&refusal.who));
+            roms.set_phase(request, Phase::Verifying);
+            door.refusal_begins(request, refusal);
+            return Step::Verify(filter);
+        }
+        _ if ids.is_empty() => return Step::Done(apply(door, request, choice, &[], &[], by)),
+        _ => Filter {
+            ids: Some(ids.to_vec()),
+            ..Filter::default()
+        },
+    };
     roms.set_phase(request, Phase::Verifying);
-    Step::Verify(Filter {
-        ids: Some(ids.to_vec()),
-        ..Filter::default()
-    })
+    Step::Verify(filter)
 }
 
 fn answer_end<R>(
@@ -1547,6 +1577,9 @@ fn answer_end<R>(
     found: Result<Vec<Entry<R>>, GameDataStatus>,
     by: Manager,
 ) -> Status {
+    if let Some(refusal) = door.refusal_ends(request) {
+        return refused(door, request, &refusal, found, by);
+    }
     let roms = match handler(door) {
         Ok(roms) => roms,
         Err(status) => return status,
@@ -1562,11 +1595,8 @@ fn answer_end<R>(
             return Status::Failed;
         }
     };
-    let matched: BTreeSet<&str> = entries
-        .iter()
-        .filter(|e| r.scope.takes(&e.system, &e.sha1))
-        .map(|e| e.id.as_str())
-        .collect();
+    let fitting = entries.iter().filter(|e| r.scope.takes(&e.system, &e.sha1));
+    let matched: BTreeSet<&str> = fitting.map(|e| e.id.as_str()).collect();
     let asked: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
     if matched != asked {
         roms.set_phase(request, Phase::Shell);
@@ -1576,12 +1606,60 @@ fn answer_end<R>(
     apply(door, request, choice, ids, &keyed, by)
 }
 
+/// The lookup of a `hash` request the player refused is back: the no is stored for the copies there are,
+/// also when the request ended meanwhile, and then the request ends, `cancelled` for the app. It was counted when
+/// the player said it. A failed lookup leaves an open request open, not counted, for another try. With the request gone
+/// nobody can try again, so every ROM it named that has no choice of its own gets a no: the player sees rows for dumps they may not have, but
+/// what they refused stays refused.
+fn refused<R>(
+    door: &mut Platform,
+    request: &str,
+    refusal: &Refusal,
+    found: Result<Vec<Entry<R>>, GameDataStatus>,
+    by: Manager,
+) -> Status {
+    let Refusal { who, system, sha1s } = refusal;
+    let matched: BTreeSet<String> = match found {
+        Ok(entries) => entries
+            .into_iter()
+            .filter(|e| e.system == *system && sha1s.contains(&e.sha1))
+            .map(|e| e.sha1)
+            .collect(),
+        Err(_) => {
+            if let Ok(roms) = handler(door) {
+                if roms.in_phase(request, Phase::Verifying).is_some() {
+                    roms.set_phase(request, Phase::Shell);
+                    roms.uncount_refusal(&instance(who));
+                    return Status::Failed;
+                }
+            }
+            let own = match door.own_choices(who) {
+                Ok(own) => own,
+                Err(status) => return status,
+            };
+            let unset = |s: &&String| !own.contains_key(&rom_key(s));
+            sha1s.iter().filter(unset).cloned().collect()
+        }
+    };
+    let status = if door.is_guest(&who.profile) {
+        Status::Ok
+    } else {
+        door.refuse_roms(who, sha1s, &matched, by)
+    };
+    if let Ok(roms) = handler(door) {
+        roms.close(request, by.into());
+    }
+    status
+}
+
 /// Each entry's id with its `rom.<sha1>` key (the primary SHA-1's), one pair per id: what the
 /// player's answer to a `hash` request holds each id under (`grants::Grants::grant_hash_roms`) and
 /// what its `always` stores.
-fn keyed_roms<'a, R: 'a>(entries: impl Iterator<Item = &'a Entry<R>>) -> Vec<(String, String)> {
+fn keyed_roms<'a, R: 'a>(
+    entries: impl Iterator<Item = &'a Entry<R>>,
+) -> Vec<(String, Vec<String>)> {
     entries
-        .map(|e| (e.id.clone(), rom_key(&e.sha1)))
+        .map(|e| (e.id.clone(), vec![rom_key(&e.sha1)]))
         .collect::<BTreeMap<_, _>>()
         .into_iter()
         .collect()
@@ -1615,7 +1693,7 @@ fn apply(
     request: &str,
     choice: Choice,
     ids: &[String],
-    matched: &[(String, String)],
+    matched: &[(String, Vec<String>)],
     by: Manager,
 ) -> Status {
     let Ok(roms) = handler(door) else {
@@ -1633,9 +1711,9 @@ fn apply(
             Status::Ok
         }
         Choice::Deny => {
-            // Written before the answer; a refused write (the store's caps) writes nothing more and
-            // the app still hears only `cancelled`.
-            let status = store(door, &who, &scope.deny_keys(), false, by);
+            // A library's key; a pick has none. A `hash` is [`refused`]'s: its matches first.
+            let keys: Vec<String> = scope.library_key().into_iter().collect();
+            let status = store(door, &who, &keys, false, by);
             if let Ok(roms) = handler(door) {
                 roms.refuse(request, by.into());
             }
@@ -1655,7 +1733,7 @@ fn grant(
     scope: &Scope,
     choice: Choice,
     ids: &[String],
-    matched: &[(String, String)],
+    matched: &[(String, Vec<String>)],
     by: Manager,
 ) -> Status {
     let always = choice == Choice::Always && !door.is_guest(&who.profile);
@@ -1671,7 +1749,7 @@ fn grant(
                 _ => door.grants_mut().grant_roms(who, ids),
             };
             if granted && always && matches!(scope, Scope::Hash { .. }) {
-                let keys: BTreeSet<String> = matched.iter().map(|(_, k)| k.clone()).collect();
+                let keys: BTreeSet<String> = matched.iter().flat_map(|(_, k)| k.clone()).collect();
                 let keys: Vec<String> = keys.into_iter().collect();
                 status = store(door, who, &keys, true, by);
             }
@@ -2179,6 +2257,7 @@ pub(crate) mod tests {
     use crate::gamedata::fake::{entry, sha1, FakeFd, FakeGameData, FakeValue};
     use crate::gamedata::Record;
     use crate::roms_manage::IMAGE_LAUNCH_COMMIT;
+    use crate::store::MAX_COVERS;
     use futures_lite::future::block_on;
     use std::time::Duration;
 
@@ -2514,18 +2593,28 @@ pub(crate) mod tests {
         );
     }
 
-    /// One stored no among the SHA-1s is `cancelled` without a lookup, even with the others and
-    /// the system allowed; only an allow looks the collection up, and then once.
+    /// A no for each named SHA-1, or for one with nothing allowed, is `cancelled` without a
+    /// lookup, a library allow or not; only an allow looks the collection up, and then once.
     #[test]
-    fn any_stored_no_wins_and_only_an_allow_looks_up() {
+    fn a_stored_no_and_only_an_allow_looks_up() {
         let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
-        t.set("p1", APP, &rom_key(&sha1(1)), true);
         t.set("p1", APP, &rom_key(&sha1(2)), false);
-        t.set("p1", APP, "roms.snes", true);
-        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(2)]));
-        assert_eq!((opened.status, opened.lookup.clone()), (Status::Ok, None));
-        assert_eq!(response(&t.notices()).0, Status::Cancelled);
-        assert_eq!(t.gd.calls(), 0);
+        for (dumps, library) in [
+            (vec![sha1(1), sha1(2)], false),
+            (vec![sha1(2)], false),
+            (vec![sha1(2)], true),
+        ] {
+            if library {
+                t.set("p1", APP, "roms.snes", true);
+            }
+            let opened = t.request(&apps[0], "hash", &hash("snes", &dumps));
+            assert_eq!((opened.status, opened.lookup), (Status::Ok, None));
+            let notices = t.notices();
+            assert!(!requested(&notices), "{dumps:?} {library}");
+            assert_eq!(response(&notices).0, Status::Cancelled);
+            assert_eq!(t.gd.calls(), 0);
+        }
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
         let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(1)]));
         assert_eq!(t.gd.calls(), 0, "the lookup runs after the reply");
         assert!(t.notices().is_empty());
@@ -3095,7 +3184,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Don't allow stores a no for every SHA-1; at the cap it writes nothing more and the app
+    /// Don't allow stores a no for every copy; at the cap it writes nothing more and the app
     /// still hears only `cancelled`. The next request with a stored no asks nobody.
     #[test]
     fn a_deny_stores_a_no_and_stops_at_the_cap() {
@@ -3129,7 +3218,6 @@ pub(crate) mod tests {
             .map(|s| t.state("p1", OTHER, &rom_key(s)))
             .collect();
         assert_eq!(states, [State::Deny, State::Ask, State::Ask]);
-        assert_eq!(t.gd.calls(), 0);
     }
 
     /// A launch record's ROM opens, and no other, with no lookup for the other.
@@ -3926,8 +4014,16 @@ pub(crate) mod tests {
             };
             let what = format!("at the deadline: {at_deadline}");
 
+            // A no for one: the other's allow still answers (A39). A no for both, or for one with the
+            // other's allow gone, does not ask.
             let (t, a) = asked();
             t.set("p1", APP, &rom_key(&sha1(2)), false);
+            end(&t);
+            answered_with(&t, &a, &[entry(1)], &what);
+
+            let (t, a) = asked();
+            t.set("p1", APP, &rom_key(&sha1(2)), false);
+            clear(&t, 1);
             end(&t);
             let notices = t.notices();
             assert!(!requested(&notices), "{what}");
@@ -4850,6 +4946,451 @@ pub(crate) mod tests {
         assert_eq!(t.held(&apps[0]), Vec::<String>::new());
         assert_eq!(t.answer(&opened.request, "once", &[entry(1)]), Status::Ok);
         assert_eq!(response(&t.notices()).1, vec![entry(1)]);
+    }
+
+    // ---- RUY-2202 (ADR-048 A39): a no is about the copy the player was asked about ----
+
+    /// The rows of APP in p1 as the shell lists them: (key, allowed).
+    fn rows(t: &T) -> Vec<(String, bool)> {
+        let listed = t.door().list_permissions("p1").expect("listed");
+        listed.into_iter().map(|(_, key, yes)| (key, yes)).collect()
+    }
+
+    /// How the instance's request by `sha1s` ends: "ok", "cancelled" or "asks" (the app cancels
+    /// it then), and whether a lookup came first.
+    fn ends(t: &T, a: &App, sha1s: &[String]) -> (&'static str, bool) {
+        let opened = t.request(a, "hash", &hash("snes", sha1s));
+        assert_eq!(opened.status, Status::Ok);
+        let looked = opened.lookup.is_some();
+        if let Some(lookup) = opened.lookup {
+            t.look_up(lookup);
+        }
+        let notices = t.notices();
+        if requested(&notices) {
+            let cancelled = cancel_access(&mut t.door(), &a.caller(), &opened.request, t.now);
+            assert_eq!(cancelled, Status::Ok);
+            t.notices();
+            return ("asks", looked);
+        }
+        (response(&notices).0.as_str(), looked)
+    }
+
+    /// `a` asks by `sha1s` and the player says Don't allow on the card.
+    fn refused(t: &T, a: &App, sha1s: &[String]) {
+        let opened = t.request(a, "hash", &hash("snes", sha1s));
+        if let Some(lookup) = opened.lookup {
+            t.look_up(lookup);
+        }
+        assert!(requested(&t.notices()), "the card");
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+    }
+
+    /// The owner's case: two dumps named, one copy, Don't allow. One row, and the next start is
+    /// refused with no card; that row to Always gives the copy, to Ask each time brings the card.
+    #[test]
+    fn dont_allow_then_the_row_changed_decides_the_next_start() {
+        let list: Vec<(u32, &str, String)> = (1..=4).map(|n| (1, APP, n.to_string())).collect();
+        let list: Vec<_> = list.iter().map(|(n, a, i)| (*n, *a, i.as_str())).collect();
+        let (t, apps) = setup(&list);
+        let dumps = [sha1(1), sha1(99)];
+        let key = rom_key(&sha1(1));
+        refused(&t, &apps[0], &dumps);
+        assert_eq!(rows(&t), [(key.clone(), false)], "one row, for the copy");
+        assert_eq!(ends(&t, &apps[1], &dumps), ("cancelled", false));
+        t.set("p1", APP, &key, true);
+        assert_eq!(ends(&t, &apps[2], &dumps), ("ok", true));
+        assert_eq!(t.held(&apps[2]), [entry(1)]);
+        let cleared = t.door().clear_permission("p1", APP, &key, Manager::Shell);
+        assert_eq!(cleared, Status::Ok);
+        assert_eq!(ends(&t, &apps[3], &dumps), ("asks", false));
+    }
+
+    /// After one refusal the app cannot tell which of the dumps the player has: each one alone, in
+    /// the collection or not, ends the same way, and none is looked up. A change of the row
+    /// takes the covered ones along.
+    #[test]
+    fn a_refusal_does_not_tell_which_dump_is_there() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let dumps = [sha1(1), sha1(98), sha1(99)];
+        refused(&t, &apps[0], &dumps);
+        let calls = t.gd.calls();
+        for sha1 in &dumps {
+            let end = ends(&t, &apps[1], std::slice::from_ref(sha1));
+            assert_eq!(end, ("cancelled", false), "{sha1}");
+        }
+        assert_eq!(t.gd.calls(), calls, "nothing looked up");
+        // A dump the request did not name is asked about, and one imported later stays refused.
+        assert_eq!(ends(&t, &apps[1], &[sha1(97)]), ("asks", false));
+        t.gd.add(99, "snes", 1);
+        assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("cancelled", false));
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
+        for sha1 in &dumps[1..] {
+            let end = ends(&t, &apps[2], std::slice::from_ref(sha1));
+            assert_eq!(end, ("asks", false), "{sha1}");
+        }
+    }
+
+    /// A choice of its own wins over being covered, whether it was there before the refusal (then it
+    /// is not covered at all) or came after it.
+    #[test]
+    fn a_covered_dump_with_a_choice_of_its_own_is_not_refused() {
+        for before in [true, false] {
+            let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+            let own = rom_key(&sha1(99));
+            if before {
+                t.set("p1", APP, &own, true);
+            }
+            refused(&t, &apps[0], &[sha1(1), sha1(99)]);
+            t.set("p1", APP, &own, true);
+            t.gd.add(99, "snes", 1);
+            let dumps = [sha1(1), sha1(99)];
+            assert_eq!(ends(&t, &apps[1], &dumps), ("ok", true), "{before}");
+            assert_eq!(t.held(&apps[1]), [entry(99)], "{before}");
+            // Unset again: covered by the refusal only when it had no choice then.
+            let cleared = t.door().clear_permission("p1", APP, &own, Manager::Shell);
+            assert_eq!(cleared, Status::Ok);
+            let want = if before { "asks" } else { "cancelled" };
+            assert_eq!(ends(&t, &apps[1], &[sha1(99)]), (want, false), "{before}");
+        }
+    }
+
+    /// Two copies refused at once (root's answer: the shell's picker has no Don't allow): a no for
+    /// each, and changing one row leaves the other's no and what it covers.
+    #[test]
+    fn two_refused_copies_each_keep_what_they_cover() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let dumps = [sha1(1), sha1(2), sha1(99)];
+        refused(&t, &apps[0], &dumps);
+        let (one, two) = (rom_key(&sha1(1)), rom_key(&sha1(2)));
+        assert_eq!(rows(&t), [(one.clone(), false), (two, false)]);
+        t.set("p1", APP, &one, true);
+        assert_eq!(ends(&t, &apps[1], &dumps), ("ok", true));
+        assert_eq!(t.held(&apps[1]), [entry(1)], "the allowed one only");
+        assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("cancelled", false));
+    }
+
+    /// Two instances with a card open at once, each naming the same copy and another dump: the second
+    /// no keeps what the first covers, also when both name as many as they can.
+    #[test]
+    fn a_second_refusal_of_a_copy_keeps_what_the_first_covers() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let first = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(98)]));
+        let second = t.request(&apps[1], "hash", &hash("snes", &[sha1(1), sha1(99)]));
+        for opened in [first, second] {
+            assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        }
+        t.notices();
+        assert_eq!(rows(&t).len(), 1);
+        for n in [1, 98, 99] {
+            let end = ends(&t, &apps[2], &[sha1(n)]);
+            assert_eq!(end, ("cancelled", false), "dump {n}");
+        }
+
+        let ids: Vec<String> = (1..=6).map(|n| n.to_string()).collect();
+        let list: Vec<_> = ids.iter().map(|i| (1, APP, i.as_str())).collect();
+        let (t, apps) = setup(&list);
+        let full = |k: usize| [vec![sha1(1)], dumps_from(k * 15, 15)].concat();
+        let open = |k: usize| t.request(&apps[k], "hash", &hash("snes", &full(k)));
+        for opened in [open(0), open(1)] {
+            assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        }
+        t.notices();
+        // An instance has a burst of 10 calls.
+        for (i, sha1) in dumps_from(0, 30).iter().enumerate() {
+            let end = ends(&t, &apps[2 + i / 10], std::slice::from_ref(sha1));
+            assert_eq!(end, ("cancelled", false), "{sha1}");
+        }
+        let unnamed = dumps_from(30, 1);
+        assert_eq!(ends(&t, &apps[5], &unnamed), ("asks", false), "not named");
+    }
+
+    /// `n` SHA-1s the collection does not have, from the `from`th on.
+    fn dumps_from(from: usize, n: usize) -> Vec<String> {
+        (from..from + n)
+            .map(|n| format!("{:040x}", 0xabc000 + n))
+            .collect()
+    }
+
+    /// The bound: a no with a full list covers every ROM, so the app cannot tell what did not fit. A choice
+    /// of its own still wins, and changing the row ends it.
+    #[test]
+    fn a_no_that_covers_as_many_as_it_can_covers_every_rom() {
+        let ids: Vec<String> = (1..=20).map(|n| n.to_string()).collect();
+        let list: Vec<_> = ids.iter().map(|i| (1, APP, i.as_str())).collect();
+        let (t, apps) = setup(&list);
+        let cards = MAX_COVERS / 15 + 1;
+        let opened: Vec<Opened> = (0..cards)
+            .map(|k| {
+                let named = [vec![sha1(1)], dumps_from(k * 15, 15)].concat();
+                t.request(&apps[k], "hash", &hash("snes", &named))
+            })
+            .collect();
+        for opened in opened {
+            assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        }
+        t.notices();
+        assert_eq!(rows(&t), [(rom_key(&sha1(1)), false)]);
+        let last = dumps_from(cards * 15 - 1, 1);
+        let unnamed = dumps_from(cards * 15, 1);
+        for dumps in [&last, &unnamed, &vec![sha1(2)]] {
+            assert_eq!(ends(&t, &apps[18], dumps), ("cancelled", false));
+        }
+        t.set("p1", APP, &rom_key(&sha1(2)), true);
+        assert_eq!(ends(&t, &apps[18], &[sha1(2)]), ("ok", true));
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
+        for dumps in [&last, &unnamed] {
+            assert_eq!(ends(&t, &apps[18], dumps), ("asks", false));
+        }
+    }
+
+    /// The player's no counts from the moment they gave it: whatever ends the request while the
+    /// collection is looked up, it is stored, for the copy only, and meanwhile a new request does not ask.
+    /// Were the lookup to fail then, every dump named gets a no.
+    #[test]
+    fn a_request_that_ends_during_its_refusal_is_refused_all_the_same() {
+        for end in ["cancel", "ended", "profile"] {
+            for fails in [false, true] {
+                let what = format!("{end}, the lookup fails: {fails}");
+                let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+                let dumps = [sha1(1), sha1(99)];
+                let opened = t.request(&apps[0], "hash", &hash("snes", &dumps));
+                t.notices();
+                let begun = answer_begin(
+                    &mut t.door(),
+                    &opened.request,
+                    Choice::Deny,
+                    &[],
+                    Manager::Shell,
+                );
+                let Step::Verify(filter) = begun else {
+                    panic!("a deny looks up");
+                };
+                match end {
+                    "cancel" => {
+                        let status =
+                            cancel_access(&mut t.door(), &apps[0].caller(), &opened.request, t.now);
+                        assert_eq!(status, Status::Ok);
+                    }
+                    "ended" => t
+                        .door()
+                        .instance_ended("p1", &crate::door::tests::scope_of(APP, "1")),
+                    _ => {
+                        for active in ["p2", "p1"] {
+                            t.door().follow_profiles(
+                                directory(&["p1", "p2"], &[], &[]),
+                                active,
+                                t.now,
+                            );
+                        }
+                    }
+                }
+                assert_eq!(t.listed(), 0, "{what}: the request is gone");
+                t.notices();
+                assert_eq!(ends(&t, &apps[1], &dumps), ("cancelled", false), "{what}");
+                let found = if fails {
+                    Err(GameDataStatus::Failed)
+                } else {
+                    block_on(t.gd.list_entries(&filter, 0, MAX_PAGE))
+                };
+                let status = answer_end(
+                    &mut t.door(),
+                    &opened.request,
+                    Choice::Deny,
+                    &[],
+                    found,
+                    Manager::Shell,
+                );
+                assert_eq!(status, Status::Ok, "{what}");
+                assert!(t.notices().is_empty(), "{what}: the app hears nothing more");
+                let mut want = vec![(rom_key(&sha1(1)), false)];
+                if fails {
+                    want.push((rom_key(&sha1(99)), false));
+                    want.sort();
+                }
+                assert_eq!(rows(&t), want, "{what}");
+                for sha1 in &dumps {
+                    let end = ends(&t, &apps[2], std::slice::from_ref(sha1));
+                    assert_eq!(end, ("cancelled", false), "{what}");
+                }
+                // It is one of the three refusals of an instance that lives on, and of no other.
+                let counted = handler(&mut t.door())
+                    .expect("roms")
+                    .refused(&("p1".to_owned(), crate::door::tests::scope_of(APP, "1")));
+                assert_eq!(counted, u32::from(end != "ended"), "{what}");
+            }
+        }
+    }
+
+    /// The lookup failed after the request had gone: nobody knows which copy the no was about, so it is
+    /// written over no choice the player made.
+    #[test]
+    fn a_refusal_that_is_never_looked_up_keeps_the_choices_there_are() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        // Allowed, but not in the collection: the card comes.
+        t.set("p1", APP, &rom_key(&sha1(99)), true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(99)]));
+        t.look_up(opened.lookup.expect("the allow looks up"));
+        assert!(requested(&t.notices()));
+        let shell = Manager::Shell;
+        let begun = answer_begin(&mut t.door(), &opened.request, Choice::Deny, &[], shell);
+        assert!(matches!(begun, Step::Verify(_)));
+        let caller = apps[0].caller();
+        let status = cancel_access(&mut t.door(), &caller, &opened.request, t.now);
+        assert_eq!(status, Status::Ok);
+        t.notices();
+        let found: Result<Vec<Entry<FakeValue>>, _> = Err(GameDataStatus::Failed);
+        let status = answer_end(
+            &mut t.door(),
+            &opened.request,
+            Choice::Deny,
+            &[],
+            found,
+            shell,
+        );
+        assert_eq!(status, Status::Ok);
+        let mut want = vec![(rom_key(&sha1(1)), false), (rom_key(&sha1(99)), true)];
+        want.sort();
+        assert_eq!(rows(&t), want);
+        // The way out: the real copy's row to Always.
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
+        let dumps = [sha1(1), sha1(99)];
+        assert_eq!(ends(&t, &apps[1], &dumps), ("ok", true));
+    }
+
+    /// The same no set again in Settings keeps what it covers; another value, or none, drops it.
+    #[test]
+    fn the_same_no_again_keeps_what_it_covers() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let key = rom_key(&sha1(1));
+        refused(&t, &apps[0], &[sha1(1), sha1(99)]);
+        t.set("p1", APP, &key, false);
+        assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("cancelled", false));
+        t.set("p1", APP, &key, true);
+        t.set("p1", APP, &key, false);
+        assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("asks", false));
+    }
+
+    /// A no beside an unset copy asks nobody; beside an allow it stops only its own copy, also when
+    /// a library key is what allows; with the allowed one gone it is `cancelled`.
+    #[test]
+    fn a_no_stops_its_own_copy_only() {
+        let deny = |t: &T| t.set("p1", APP, &rom_key(&sha1(2)), false);
+        let dumps = [sha1(1), sha1(2)];
+        for allow in [None, Some(rom_key(&sha1(1))), Some(system_key("snes"))] {
+            let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+            deny(&t);
+            let Some(key) = allow else {
+                assert_eq!(ends(&t, &apps[0], &dumps), ("cancelled", false));
+                continue;
+            };
+            t.set("p1", APP, &key, true);
+            assert_eq!(ends(&t, &apps[0], &dumps), ("ok", true), "{key}");
+            assert_eq!(t.held(&apps[0]), [entry(1)], "{key}");
+            t.gd.remove(1);
+            assert_eq!(ends(&t, &apps[1], &dumps), ("cancelled", true), "{key}");
+        }
+        // The no ends what a library key gave, too.
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.snes", true);
+        assert_eq!(ends(&t, &apps[0], &dumps), ("ok", true));
+        assert_eq!(t.held(&apps[0]), [entry(1), entry(2)]);
+        deny(&t);
+        assert_eq!(t.held(&apps[0]), [entry(1)]);
+    }
+
+    /// The ROM the player started: a no for that very dump cancels, a no for another does not, asked
+    /// before the record or after it; without a started ROM the no beside an unset dump is
+    /// `cancelled` when the wait ends, unseen by the shell.
+    #[test]
+    fn only_a_no_for_the_started_copy_refuses_it() {
+        for early in [true, false] {
+            for (started, want) in [
+                (entry(1), Status::Ok),
+                (entry(2), Status::Cancelled),
+                (String::new(), Status::Cancelled),
+            ] {
+                let what = format!("early {early}, started with {started:?}");
+                let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+                t.set("p1", APP, &rom_key(&sha1(2)), false);
+                let ask = || {
+                    let opened = t.request(&apps[0], "hash", &both_dumps());
+                    if let Some(lookup) = opened.lookup {
+                        t.look_up(lookup);
+                    }
+                };
+                if early {
+                    ask();
+                    waits(&t, &what);
+                }
+                assert_eq!(t.launch(APP, "1", &started), Status::Ok);
+                if !early {
+                    t.notices();
+                    ask();
+                }
+                let notices = t.notices();
+                assert!(!requested(&notices), "{what}");
+                let (status, roms, _) = response(&notices);
+                assert_eq!(status, want, "{what}");
+                let given = if want == Status::Ok {
+                    vec![started]
+                } else {
+                    vec![]
+                };
+                assert_eq!(roms, given, "{what}");
+            }
+        }
+    }
+
+    /// Don't allow needs the collection: while GameData1 fails the answer is `failed`, nothing is
+    /// stored and the card stays. With no copy there it stores nothing and counts as a refusal.
+    #[test]
+    fn a_deny_that_cannot_be_looked_up_stays_open_and_one_without_a_copy_stores_nothing() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1)]));
+        t.notices();
+        *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Failed);
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Failed);
+        assert_eq!((t.notices(), t.listed()), (vec![], 1), "still open");
+        let counted = || {
+            let inst = ("p1".to_owned(), crate::door::tests::scope_of(APP, "1"));
+            handler(&mut t.door()).expect("roms").refused(&inst)
+        };
+        assert_eq!(counted(), 0, "an answer that did not go through");
+        assert!(rows(&t).is_empty());
+        *t.gd.fail.lock().expect("fake") = None;
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        assert_eq!(counted(), 1, "once");
+        assert_eq!(rows(&t), [(rom_key(&sha1(1)), false)]);
+        for _ in 0..MAX_REFUSALS {
+            refused(&t, &apps[1], &[sha1(99)]);
+        }
+        assert_eq!(rows(&t).len(), 1, "nothing more stored");
+        assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("cancelled", false));
+    }
+
+    /// ADR-064 holds for the whole record: the maker's update takes the covered dumps along, and
+    /// another maker's app is asked about each.
+    #[test]
+    fn what_a_no_covers_goes_with_its_build() {
+        let maker = Some("play:0123456789abcdef0123456789abcdef");
+        let next = "0c".repeat(32);
+        for (now, want) in [(maker, "cancelled"), (Some("remote:x"), "asks")] {
+            let (t, apps) = setup(&[(1, APP, "1")]);
+            t.library.installs(&[(APP, IMAGE_LAUNCH_COMMIT, maker)]);
+            assert!(block_on(t.apps.read(&t.core)));
+            refused(&t, &apps[0], &[sha1(1), sha1(99)]);
+            t.library.installs(&[(APP, &next, now)]);
+            assert!(block_on(t.apps.read(&t.core)));
+            // The update is the installed build now: its instance would run `next`. Back to the
+            // instance's own build, by the same maker, the record is judged once more.
+            t.library.installs(&[(APP, IMAGE_LAUNCH_COMMIT, now)]);
+            assert!(block_on(t.apps.read(&t.core)));
+            for n in [1, 99] {
+                let end = ends(&t, &apps[0], &[sha1(n)]);
+                assert_eq!(end, (want, false), "{now:?} dump {n}");
+            }
+        }
     }
 
     // ---- the door's parts ----
