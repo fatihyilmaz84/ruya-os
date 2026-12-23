@@ -162,6 +162,18 @@ void MockLibraryBackend::listRunners()
     listRunnersDelayed(0);
 }
 
+void MockLibraryBackend::listImageApps()
+{
+    const quint64 request = beginImageAppsRequest();
+    QTimer::singleShot(0, this, [this, request] { deliverImageApps(request, m_imageApps); });
+}
+
+void MockLibraryBackend::setImageApps(const QStringList &appIds)
+{
+    m_imageApps = appIds;
+    listImageApps();
+}
+
 void MockLibraryBackend::listRunnersDelayed(int ms)
 {
     const quint64 request = beginRunnersRequest();
@@ -289,6 +301,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_homes.clear();
     m_failingHome.clear();
     listRunners();
+    setImageApps(scenario == QLatin1String("firstparty") ? QStringList{QStringLiteral("org.ruyaos.RomManager")} : QStringList());
     // "art:<dir>": the default library, each item with a picture from <dir> (tests only, T-281).
     const bool withArt = scenario.startsWith(QLatin1String("art:"));
     if (scenario != QLatin1String("empty")) {

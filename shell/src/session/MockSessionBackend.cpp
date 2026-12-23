@@ -19,11 +19,13 @@ const QString RomItem = QStringLiteral("rom:");
 // The Steam Flatpak, the parent of every Steam game (ruya-session's STEAM_APP_ID).
 const QString SteamAppId = QStringLiteral("com.valvesoftware.Steam");
 
-// The mock apps, Steam, and the .play games of the mock Library (a .play game is a Flatpak app, RUY-905).
+// The mock apps, Steam, the image's own apps, and the .play games of the mock Library (a .play game is a Flatpak app,
+// RUY-905).
 bool installed(const QString &appId)
 {
     return appId == Crashy || appId == NoLaunch || appId == SteamAppId
-           || appId.startsWith(QLatin1String("org.example.")) || appId.startsWith(QLatin1String("play.com.example."));
+           || appId.startsWith(QLatin1String("org.example.")) || appId.startsWith(QLatin1String("play.com.example."))
+           || appId.startsWith(QLatin1String("org.ruyaos."));
 }
 
 // "steam:<appid>" with 1 to 10 digits, as ruya-ids' parse_item.

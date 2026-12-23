@@ -190,6 +190,20 @@ Item {
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
 
+        // Over a game the answer to a press in the Hub is on screen at once, "Don't interrupt games" or not (RUY-1877).
+        function test_the_hub_over_a_game_says_that_another_is_not_ready() {
+            start()
+            const racer = launchBare("org.example.Racer")
+            launchBare("org.example.Puzzle")
+            const app = addWindow({ pid: Session.mockPidOf(racer) })
+            tryVerify(() => app.activeFocus, 2000)
+            openHub()
+            goTo("to:org.example.Puzzle")
+            keyClick(Qt.Key_Return)
+            verify(Notifications.dontInterrupt && Notifications.appInFront)
+            verify(toastTexts().some(t => t.endsWith("is not ready")), JSON.stringify(toastTexts()))
+        }
+
         // The Hub from Home lists every running game of the profile (one of them has no window yet),
         // and Switch to opens the one with a window.
         function test_the_hub_from_home_lists_every_running_game() {

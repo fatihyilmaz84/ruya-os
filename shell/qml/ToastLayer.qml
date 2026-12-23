@@ -134,7 +134,7 @@ Item {
         }
     }
 
-    // Over an app (02-shell 1.5) the toast is the compact variant: 480 u, title only, at the safe
+    // Over a game or an app that is not the console's own (02-shell 1.5) the toast is the compact variant: 480 u, title only, at the safe
     // area (there is no top bar over an app).
     readonly property bool compact: Notifications.appInFront
     property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software   // overridable, so tests reach the GPU path offscreen

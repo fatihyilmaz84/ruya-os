@@ -238,6 +238,18 @@ FocusScope {
         return (own.id !== undefined ? own : itemOfRun(run)).kind === "game"
     }
 
+    // Something is in front that toasts keep away from (02 §5.1): any game or app, and the launch or closing splash of one, but
+    // not the console's own apps (RUY-1877, `Library.consoleApps`: the ROM Manager), where they show as over the shell. An
+    // own app that plays a ROM is that game. One expression, so that no step of a change shows a state in between.
+    readonly property bool frontHoldsToasts: {
+        if (launchState !== null)
+            return launchState.item !== "" || !Library.consoleApps.includes("flatpak:" + launchState.appId)
+        if (closeState !== null)
+            return !closeState.own
+        const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
+        return appOpen && !(run && Library.consoleApps.includes(run.item))
+    }
+
     // An app the Hub froze stays frozen until the player resumes it (T-464): it is never the front app
     // by itself, or HubPause would thaw it behind the window that took the screen. A frozen app the Hub
     // did not freeze (its profile left and ruya-session froze it, T-165; a shell restart) is thawed by
@@ -1503,7 +1515,9 @@ FocusScope {
     // The part of Close game both ways in share (the Hub's, and the Options menu's on a card): the closing
     // screen's state, the instance marked as closing and the stop asked of the service.
     function startClose(instance, appId, title, picture) {
-        closeState = { instance: instance, appId: appId, title: title, picture: picture, stuck: false, killing: false }
+        const run = Session.running.find(r => r.instance === instance)
+        closeState = { instance: instance, appId: appId, title: title, picture: picture, stuck: false, killing: false,
+                       own: run !== undefined && Library.consoleApps.includes(run.item) }
         closingInstances = closingInstances.includes(instance) ? closingInstances : closingInstances.concat([instance])
         // The pads the route holds for this game stay until it has exited (the stop hold, RUY-611); a game
         // whose pads are not held now (not frozen behind Home) has none to keep. Held before the Stop: Home
@@ -1797,18 +1811,20 @@ FocusScope {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
             const run = runOfApp(appId)
-            Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info")
+            Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info", "", "", "",
+                                    { answersPlayer: true })     // over an app: the player pressed its card in the Hub
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
         systemPanel.open = false
     }
 
-    // While an app (or the launch splash) has the screen only some toasts are drawn (Notifications.qml).
+    // While a game or an app that is not the console's own (or its splash) has the screen only some toasts are drawn
+    // (Notifications.qml).
     Binding {
         target: Notifications
         property: "appInFront"
-        value: root.appOpen || root.launching || root.closingScreen
+        value: root.frontHoldsToasts
     }
     // The Hub (or "Who's playing?") over the app: its answers are not held back by "Don't interrupt games".
     Binding {

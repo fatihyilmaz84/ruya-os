@@ -416,8 +416,10 @@ Item {
             verify(answers()[0].job.startsWith("job-"), answers()[0].job)
             compare(answers()[0].job, ImportSession.job.id, "the job Import started")
             tryVerify(() => !door().shown, 2000, "the sheet closes")
-            verify(Notifications.pending.some(t => t.text === "Importing from Ruya Stick" && t.detail === "Follow it in ROM Manager."),
-                   "the toast waits over the app: " + JSON.stringify(toastTexts()))
+            // The answer to the player's own press: on screen at once over the app (RUY-1877, `answersPlayer`).
+            verify(Notifications.dontInterrupt && Notifications.appInFront)
+            verify(toastTexts().includes("Importing from Ruya Stick / Follow it in ROM Manager."), JSON.stringify(toastTexts()))
+            verify(!Notifications.pending.some(t => t.text === "Importing from Ruya Stick"), "not held")
             tryVerify(() => open.run.app.activeFocus, 2000, "the app has the focus back")
             tryVerify(() => calls("cancelScan").length === 0 && ImportSession.state === "idle")
         }

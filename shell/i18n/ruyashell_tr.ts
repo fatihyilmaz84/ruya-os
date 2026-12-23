@@ -5257,8 +5257,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <source>Over a game, only urgent notifications show.</source>
-        <translation>Oyun sırasında yalnızca acil bildirimler görünür.</translation>
+        <source>Over a game or an app, only urgent notifications show. In RuyaOS apps, like ROM Manager, all of them do.</source>
+        <translation>Bir oyun ya da uygulama açıkken yalnızca acil bildirimler gösterilir. ROM Yöneticisi gibi RuyaOS uygulamalarında hepsi gösterilir.</translation>
     </message>
     <message>
         <location line="+7"/>

@@ -402,7 +402,7 @@ FocusScope {
                 const label = sheet.driveLabel
                 if (sheet.leave("ok", job))
                     Notifications.showNamed(NamedToasts.importingFrom, label, "info", "", "usb",
-                                            qsTr("Follow it in ROM Manager."))
+                                            qsTr("Follow it in ROM Manager."), { answersPlayer: true })
                 return
             }
             sheet.importStatus = status

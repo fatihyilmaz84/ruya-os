@@ -51,6 +51,10 @@ private:
     void homeCall(const QString &method, const QString &profile, const QString &target, const QVariantList &args,
                   bool hidden = false);
 
+private slots:
+    void listImageApps() override;
+
+private:
     QDBusConnection m_bus;
     QDBusServiceWatcher m_watcher;
 };

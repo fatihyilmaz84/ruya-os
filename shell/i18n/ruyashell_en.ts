@@ -5295,8 +5295,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <source>Over a game, only urgent notifications show.</source>
-        <translation>Over a game, only urgent notifications show.</translation>
+        <source>Over a game or an app, only urgent notifications show. In RuyaOS apps, like ROM Manager, all of them do.</source>
+        <translation>Over a game or an app, only urgent notifications show. In RuyaOS apps, like ROM Manager, all of them do.</translation>
     </message>
     <message>
         <location line="+7"/>

@@ -12,8 +12,10 @@ import RuyaShell
 // Quiet rules (02-shell 5.1):
 //   - quiet mode (NotificationCentre.quiet): no toast and no cue; the item is kept and counted (a
 //     pinned one too); a sticky toast is held and shows again when quiet mode ends, if still on;
-//   - an app in front with "Don't interrupt games" on (the default): only critical items show, as
-//     the compact toast; with it off, or with the Hub over the app, warnings, errors and critical ones;
+//   - a game or an app in front with "Don't interrupt games" on (the default): only critical items and
+//     answers to the player (`answersPlayer`) show, as the compact toast; with it off, or with the Hub over
+//     the app, warnings, errors and critical ones too;
+//   - one of the console's own apps in front (the ROM Manager, RUY-1877): as over the shell itself;
 //   - the screen saver (IdleClock.covered): a toast waits until the screen is back; it is never
 //     drawn over the saver and wakes nothing;
 //   - quiet hours (RUY-414, NotificationCentre.quietHours): the same as quiet mode while the console's
@@ -36,7 +38,8 @@ QtObject {
     // Toasts quiet mode kept off the screen (their items are in the centre).
     property int quietedCount: 0
 
-    // True while an app (or the launch splash) has the screen (set by Shell, T-147): only some toasts
+    // True while a game or an app that is not the console's own (or its launch splash) has the screen (set by
+    // Shell, `frontHoldsToasts`, T-147, RUY-1877): only some toasts
     // are drawn then (the rules above); every other toast waits in the queue until the shell is in
     // front again (02-shell 1.5). One that was on screen when the app took over goes back to the
     // head of the queue.

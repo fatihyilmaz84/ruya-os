@@ -43,6 +43,10 @@ class Library : public QObject
     // licence, sourceUrl } ("" for an absent licence or source). Read at start and whenever the
     // service appears; the mock lists the pinned GE-Proton and Wine.
     Q_PROPERTY(QVariantList runners READ runners NOTIFY runnersChanged)
+    // The console's own apps (RUY-1877: the ROM Manager), by item id ("flatpak:<app id>"): the items of kind "app" whose
+    // Flatpak is in the image's own, read-only installation (Library1 InstalledApps). No name or id of an app's choice
+    // makes it one. Empty until the service has answered.
+    Q_PROPERTY(QStringList consoleApps READ consoleApps NOTIFY consoleAppsChanged)
     // Whose library this is, and whose runner choices the choice calls read and store (Shell binds the signed-in
     // profile, as it does NotificationCentre's; "" = nobody: the console's items, and Library1 refuses the choice calls as
     // "invalid"). A change takes the profile before's Steam games and links out of `items` at once.
@@ -76,6 +80,7 @@ public:
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
     QVariantList runners() const { return m_runners; }
+    QStringList consoleApps() const { return m_consoleApps; }
     QString profile() const { return m_profile; }
     QVariantList homeRows() const { return m_homeRows; }
     QStringList pinnedIds() const { return m_home.pinned; }
@@ -179,6 +184,8 @@ public:
     Q_INVOKABLE void mockSetCollectionRead(bool read);
     // Tests only, mock only: a matchRom sent now, with the collection as it is now, whose answer takes ms.
     Q_INVOKABLE void mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms);
+    // Tests only, mock only: the app ids in the image's installation from now on. No-op with the D-Bus backend.
+    Q_INVOKABLE void mockSetImageApps(const QStringList &appIds);
     // Tests only, mock only: the runners the mock lists from now on (maps as in runners), then a
     // ListRunners whose reply arrives after ms. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockSetRunners(const QVariantList &runners, int ms = 0);
@@ -231,6 +238,7 @@ signals:
     void rescanned();
     void launchRequested(const QString &id, const QString &launchSpec);
     void runnersChanged();
+    void consoleAppsChanged();
     void profileChanged();
     // The choice signals are the signed-in profile's only.
     void runnerChoiceAnswered(const QString &id, const QString &status, const QString &choice);
@@ -278,6 +286,9 @@ private:
     QVariantList m_apps;
     QVariantList m_recent;
     QVariantList m_runners;
+    void findConsoleApps();
+    QStringList m_imageApps; // the app ids of the image's installation
+    QStringList m_consoleApps;
     QString m_profile;
     LibraryHome m_home;
     QVariantList m_homeRows; // m_home.rows as QML sees them
