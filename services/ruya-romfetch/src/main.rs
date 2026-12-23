@@ -1,6 +1,6 @@
-//! /usr/libexec/ruya-romfetch: one request of `ruya-gamedata` on the connection the socket unit
+//! /usr/libexec/ruya-romfetch: the requests of `ruya-gamedata` on the one connection the socket unit
 //! accepted (`ruya-romfetch.socket`, `Accept=yes`, `StandardInput=socket`), the steps of
-//! `serve.rs`, one journal line, exit. It runs as `ruya-romfetch` with no capability and no bus,
+//! `serve.rs`, one journal line per request, exit. It runs as `ruya-romfetch` with no capability and no bus,
 //! with network access only to the hosts its unit passes as arguments (`ruya-romfetch@.service`,
 //! ADR-048 A14). It starts no program and is not dumpable (`image/security-baseline.json`
 //! `no_exec`, held by `scripts/lint-private-state.ps1` rule 7).
@@ -23,7 +23,7 @@ mod linux {
 
     use rustix::process::{set_dumpable_behavior, DumpableBehavior};
     use ruya_romfetch::fetch::{valid_host, Client, Endpoint, Timeouts};
-    use ruya_romfetch::serve::{describe, serve};
+    use ruya_romfetch::serve::{describe, serve, Helper, Served};
     use ruya_romfetch_wire::PEER_USER;
     use ruya_seqpacket::serve::Stdin;
     use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -45,17 +45,16 @@ mod linux {
             .map_err(|e| eprintln!("ruya-romfetch: {e}"))
             .ok();
         let client = Client::new(endpoint, Timeouts::NAMED);
-        // The one peer answered is the collection's user, looked up by name, never assumed.
-        match serve(
-            &mut Stdin::default(),
-            ruya_users::uid_of(PEER_USER),
-            systems.as_ref(),
-            &client,
-        ) {
-            Ok(served) => {
-                eprintln!("ruya-romfetch: {}", describe(&served));
-                0
-            }
+        let helper = Helper {
+            // The one peer answered is the collection's user, looked up by name, never assumed.
+            peer: ruya_users::uid_of(PEER_USER),
+            systems: systems.as_ref(),
+            fetch: &client,
+            clock: &std::time::Instant::now,
+        };
+        let mut log = |served: &Served| eprintln!("ruya-romfetch: {}", describe(served));
+        match serve(&mut Stdin::default(), &helper, &mut log) {
+            Ok(()) => 0,
             Err(err) => {
                 eprintln!("ruya-romfetch: the connection failed ({:?})", err.kind());
                 1

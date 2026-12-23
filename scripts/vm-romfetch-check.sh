@@ -29,7 +29,10 @@
 #          30 s: ruya-library follows EntriesChanged), the helper's journal has the WebP's line, ruya-gamedata's journal has the stored line and names no title;
 #          then artwork off, DeleteArtwork and a restart: the cover is gone and the helper is asked for no art (0
 #          connections). Last, `art psx boxart Final Fantasy VII (USA) (Disc 1)`, a multi-disc set's first disc's
-#          raw dat title (what the service sends for an m3u set), answers a WebP (RUY-1797's Dell question)
+#          raw dat title (what the service sends for an m3u set), answers a WebP (RUY-1797's Dell question),
+#          and five requests of the nes title on one connection (box art, snap, a title with no thumbnail, title picture,
+#          box art) are answered by one helper instance (ADR-048 A35, RUY-1442); prints the seconds per picture and the
+#          vetting times of the journal
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-romfetch-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
@@ -55,6 +58,7 @@ art_dir="${ROMFETCH_ART:-/var/lib/ruyaos/romart}"
 art_tries="${ROMFETCH_ART_TRIES:-150}"
 art_pause="${ROMFETCH_ART_PAUSE:-5}"
 lib_tries="${ROMFETCH_LIB_TRIES:-30}"
+session_tries="${ROMFETCH_SESSION_TRIES:-10}"
 gd_unit=ruya-gamedata.service
 gd_dest=org.ruyaos.GameData1
 gd_path=/org/ruyaos/GameData1
@@ -69,6 +73,8 @@ prop() { tr -d '\r' | sed -n "s/^$1=//p" | head -1; }
 # expect <label> <output> <extended regex>
 expect() { if echo "$2" | grep -qE "$3"; then pass "$1"; else bad "$1: '$(echo "$2" | head -3 | tr '\n' ' ')' has no '$3'"; fi; }
 probe() { python3 -I "$helpers/vm-roms-probe.py" romfetch "$1" 2>&1 | tr -d '\r'; }
+# probe_gd <request>...: the same as ruya-gamedata's user, every request on one connection
+probe_gd() { setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "$@" 2>&1 | tr -d '\r'; }
 gd_call() { busctl --system call "$gd_dest" "$gd_path" "$gd_dest" "$@" 2>&1 | tr -d '\r'; }
 
 # lib_cover <entry id> <path>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one record
@@ -137,18 +143,18 @@ check_fetch() {
     expect "SetSetting turns artwork off" "$(gd_call SetSetting sv artwork b false)" '^s "ok"$'
     systemctl stop 'ruya-romfetch@*'
     since="$(date '+%Y-%m-%d %H:%M:%S')"
-    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "dat nes" 2>&1 | tr -d '\r')"
+    out="$(probe_gd "dat nes")"
     echo "$out" | sed 's/^/    /'
     expect "dat nes answers a table" "$out" '^HEADER ok table [1-9][0-9]*$'
     expect "and the whole table arrives" "$out" '^BODY ([0-9]+) of \1 table$'
-    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "art nes boxart $title" 2>&1 | tr -d '\r')"
+    out="$(probe_gd "art nes boxart $title")"
     echo "$out" | sed 's/^/    /'
     expect "a known boxart answers a WebP" "$out" '^HEADER ok webp [1-9][0-9]*$'
     expect "and the whole WebP arrives" "$out" '^BODY ([0-9]+) of \1 webp$'
-    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "art nes boxart $missing" 2>&1 | tr -d '\r')"
+    out="$(probe_gd "art nes boxart $missing")"
     expect "a title without a thumbnail is not-found" "$out" '^HEADER error not-found$'
     expect "and nothing follows a refusal" "$out" '^EOF$'
-    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "dat n64x" 2>&1 | tr -d '\r')"
+    out="$(probe_gd "dat n64x")"
     expect "an unknown system is refused" "$out" '^HEADER error unknown-system$'
     out="$(probe "dat nes")"
     expect "root is not the peer" "$out" '^HEADER error not-the-peer$'
@@ -156,7 +162,7 @@ check_fetch() {
     expect "nobody cannot reach the socket" "$out" '^CONNECT EACCES$'
     out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the journal has the table's line" "$out" '^ruya-romfetch: dat nes: table of [0-9]+ rows '
-    expect "and the WebP's" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes$'
+    expect "and the WebP's" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
     expect "and the refused peer" "$out" '^ruya-romfetch: refused: not-the-peer$'
     if echo "$out" | grep -qF -e "Super Mario" -e "no such game"; then bad "the helper's journal names a title: '$(echo "$out" | grep -F -e "Super Mario" -e "no such game" | head -1)'"
     else pass "the helper's journal names no title"; fi
@@ -223,6 +229,30 @@ art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-"; }
 # step is exact: journalctl --since cuts at whole seconds, and a line of the step before in the same second as the
 # mark is shown again, RUY-1854). It assumes the journal is not rotated or vacuumed between the two counts.
 helper_art_lines() { journalctl -u 'ruya-romfetch@*' -o cat --no-pager 2>&1 | tr -d '\r' | grep '^ruya-romfetch: art '; }
+
+# check_session: several pictures on one connection are one helper instance's (ADR-048 A35, RUY-1442), a picture
+# that is not there among them; prints each picture's seconds and its vetting time.
+check_session() {
+    local out lines before i n
+    # Counted lines, as helper_art_lines: `-o short` names the process of each.
+    session_lines() { journalctl -u 'ruya-romfetch@*' -o short --no-pager 2>&1 | tr -d '\r' | grep 'ruya-romfetch: art nes '; }
+    before="$(session_lines | wc -l)"
+    out="$(probe_gd "art nes boxart $title" "art nes snap $title" "art nes boxart $missing" "art nes title $title" "art nes boxart $title")"
+    echo "$out" | sed 's/^/    /'
+    n="$(echo "$out" | grep -cE '^BODY ([0-9]+) of \1 webp$')"
+    if [ "$n" = 4 ]; then pass "one connection answers 4 pictures"; else bad "one connection answered $n pictures, want 4"; fi
+    n="$(echo "$out" | grep -cxF 'HEADER error not-found')"
+    if [ "$n" = 1 ]; then pass "and the missing one between them is not-found"; else bad "$n not-found answers on the connection, want 1"; fi
+    for i in $(seq 1 "$session_tries"); do
+        lines="$(session_lines | tail -n +"$((before + 1))")"
+        [ "$(echo "$lines" | grep -c .)" -ge 5 ] && break
+        sleep 1
+    done
+    n="$(echo "$lines" | sed -n 's/^.* ruya-romfetch\[\([0-9]*\)\]: .*/\1/p' | sort | uniq -c | sed 's/^ *//' | cut -d' ' -f1 | tr '\n' ' ')"
+    if [ "$n" = "5 " ]; then pass "one helper instance answered all 5"; else bad "the 5 answers came from helper instances with '${n% }' answers each"; fi
+    echo "    seconds per picture: $(echo "$out" | sed -n 's/^SECONDS //p' | tr '\n' ' ')"
+    echo "    vetting: $(echo "$lines" | sed -n 's/^.*, vetted in \([0-9]* ms\)$/\1,/p' | tr '\n' ' ')"
+}
 
 # art_unplant: puts back what check_art planted (ruya-gamedata stopped meanwhile, then restarted) and the artwork
 # setting a mode kept. Also the exit trap.
@@ -293,7 +323,7 @@ check_art() {
     done
     if [ "$out" = PASS ]; then pass "Library1 lists rom:$art_id with the cover $art_dir/$f"; else bad "Library1 ListItems: ${out#FAIL: }"; fi
     out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
-    expect "the helper's journal has the cover's line" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes$'
+    expect "the helper's journal has the cover's line" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
     out="$(journalctl -u "$gd_unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "ruya-gamedata's journal has the stored line" "$out" "^ruya-gamedata: art: $art_id: stored, [0-9]+ bytes\$"
     if echo "$out" | grep -qF "Super Mario"; then bad "ruya-gamedata's journal names a title: '$(echo "$out" | grep -F "Super Mario" | head -1)'"
@@ -307,8 +337,9 @@ check_art() {
     if [ -z "$(art_files)" ]; then pass "artwork off: no cover is fetched again"; else bad "artwork off: a cover arrived: $(art_files | tr '\n' ' ')"; fi
     if [ "$(helper_art_lines | wc -l)" -gt "$asked" ]; then bad "artwork off: the helper was asked: '$(helper_art_lines | tail -1)'"
     else pass "artwork off: the helper is asked for no art"; fi
-    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "art psx boxart $disc_title" 2>&1 | tr -d '\r')"
+    out="$(probe_gd "art psx boxart $disc_title")"
     expect "a multi-disc set's first disc title names a thumbnail ($disc_title)" "$out" '^HEADER ok webp [1-9][0-9]*$'
+    check_session
     art_unplant
     rm -rf "${work:?}"
 }

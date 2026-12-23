@@ -12,8 +12,9 @@ ListenSequentialPacket=/run/ruya-romfetch.sock
 SocketUser=ruya-gamedata
 SocketGroup=ruya-gamedata
 SocketMode=0600
-# One helper process per request (ruya-romfetch@.service, Accept=yes). ruya-gamedata fetches one
-# system's dat or one thumbnail at a time; four is the margin for requests it gave up on, and a
+# One helper process per connection (ruya-romfetch@.service, Accept=yes): one system's dat, or up to
+# 64 thumbnails one after the other. ruya-gamedata has one open at a time; four is the margin for
+# requests it gave up on, and a
 # bound on how much network a misbehaving client can start at once.
 Accept=yes
 MaxConnections=4

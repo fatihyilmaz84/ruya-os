@@ -31,13 +31,15 @@
 //!
 //! **Refusals** ([`Missed`], `missed.rs`): `not-found` (the thumbnail does not exist) and `bad-image`
 //! (the vetting refuses it, every time: an over-2048 px box art) are remembered and never asked
-//! again until DeleteArtwork forgets them. `unreachable`, `timeout` and a connection that
-//! fails stop the run until its next wake or start (one call, not one per cover, each of which
-//! would wait out `fetch::WAIT`); they and a reply that broke the wire (a body that is no WebP
-//! included) are not remembered.
+//! again until DeleteArtwork forgets them. `unreachable`, `timeout`, `try-later` (HTTP 403, 429, 5xx)
+//! and a connection that cannot be made or times out stop the run until its next wake or start (one
+//! call, not one per cover, each of which would wait out `fetch::WAIT`) and are not remembered. A
+//! reply that is of no use (it broke the wire, a body that is no WebP included, or a new connection
+//! ended without one) skips that cover until the service's next start, and the run goes on.
 //!
 //! **The journal** names entry ids only, never a title.
 
+use std::collections::HashSet;
 use std::io;
 use std::sync::Arc;
 
@@ -50,6 +52,7 @@ use crate::art::{ArtStore, StoreError};
 use crate::collection::Shared;
 use crate::fetch::{ArtSource, FetchError};
 use crate::ident::Tables;
+use crate::index::Entry;
 use crate::missed::Missed;
 use crate::settings::SettingsStore;
 
@@ -58,13 +61,16 @@ use crate::settings::SettingsStore;
 pub enum Cover {
     /// Stored: its entry's record changed (`EntriesChanged` `changed`).
     Stored,
-    /// Not wanted (no entry, unidentified, has art, a remembered miss, no table or row), or not
-    /// stored this time (a broken reply, the precondition, a write that failed).
+    /// Not asked: no entry, unidentified, has art, a remembered miss, skipped before, no table or
+    /// row.
+    NotWanted,
+    /// Asked and not stored: no usable answer (skipped until the service's next start), the
+    /// precondition, a write that failed.
     Skipped,
     /// The helper refused it for good: remembered.
     Missed,
-    /// Artwork is off, the helper is unreachable or timed out, or the folder has no room: the run
-    /// stops until its next wake.
+    /// Artwork is off, the server cannot be reached or wants no more requests now, or the folder has
+    /// no room: the run stops until its next wake.
     Stop,
 }
 
@@ -87,6 +93,9 @@ pub struct Covers {
     settings: Arc<SettingsStore>,
     art: Arc<ArtStore>,
     missed: Arc<Missed>,
+    /// The (system, match) pairs asked in this run of the service without a usable answer: a broken
+    /// reply, a connection that ended without one. Not asked again until its next start.
+    skipped: HashSet<(String, String)>,
     random: TokenBytes,
     log: Log,
 }
@@ -105,6 +114,7 @@ impl Covers {
             settings,
             art,
             missed,
+            skipped: HashSet::new(),
             random: Box::new(crate::fsio::random_bytes::<ART_TOKEN_BYTES>),
             log: Box::new(|line| eprintln!("{line}")),
         }
@@ -138,13 +148,18 @@ impl Covers {
             .all()
             .iter()
             .filter(|e| e.identified() && !e.needs_system() && tokens.of(&e.id).is_empty())
-            .filter(|e| {
-                !self
-                    .missed
-                    .contains(&e.system, e.match_id(), ArtKind::Boxart)
-            })
+            .filter(|e| !self.answered(e))
             .map(|e| e.id.clone())
             .collect()
+    }
+
+    /// Whether the cover of `e`'s match was asked before and is not to be asked again.
+    fn answered(&self, e: &Entry) -> bool {
+        self.missed
+            .contains(&e.system, e.match_id(), ArtKind::Boxart)
+            || self
+                .skipped
+                .contains(&(e.system.clone(), e.match_id().to_owned()))
     }
 
     /// What the cover of `id` is asked by, when it is wanted (module docs); the collection's lock
@@ -157,10 +172,7 @@ impl Covers {
             if !e.identified() || e.needs_system() || has_art {
                 return None;
             }
-            if self
-                .missed
-                .contains(&e.system, e.match_id(), ArtKind::Boxart)
-            {
+            if self.answered(e) {
                 return None;
             }
             let system = c.systems_file().get(&e.system).cloned()?;
@@ -177,12 +189,12 @@ impl Covers {
 
     /// Fetch and store the cover of `id` through `source` (module docs): no lock is held while
     /// the source is asked.
-    pub fn fetch(&mut self, id: &str, source: &impl ArtSource) -> Cover {
+    pub fn fetch(&mut self, id: &str, source: &mut impl ArtSource) -> Cover {
         if !Covers::artwork_on(&self.settings) {
             return Cover::Stop;
         }
         let Some(want) = self.want(id) else {
-            return Cover::Skipped;
+            return Cover::NotWanted;
         };
         match source.boxart(&want.system, &want.title) {
             Ok(bytes) => self.store(id, &want, &bytes),
@@ -195,7 +207,9 @@ impl Covers {
                 Cover::Missed
             }
             Err(
-                e @ (FetchError::Refused(Refusal::Unreachable | Refusal::Timeout)
+                e @ (FetchError::Refused(
+                    Refusal::Unreachable | Refusal::Timeout | Refusal::TryLater,
+                )
                 | FetchError::Io(_)),
             ) => {
                 (self.log)(&format!(
@@ -204,7 +218,10 @@ impl Covers {
                 Cover::Stop
             }
             Err(e) => {
-                (self.log)(&format!("ruya-gamedata: art: {id}: {e}"));
+                (self.log)(&format!(
+                    "ruya-gamedata: art: {id}: {e}; skipped until the next start"
+                ));
+                self.skipped.insert((want.system.id, want.match_id));
                 Cover::Skipped
             }
         }
@@ -267,13 +284,12 @@ impl Covers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::art::ART_QUOTA;
     use crate::collection::Work;
     use crate::fetch::tests::webp;
     use crate::ident::tests::{encode, row, FakeSource, Gate, Ident};
-    use crate::ident::Identifier;
     use crate::manage::{self, Fix};
     use crate::missed::MISSED_FILE;
     use crate::settings::Setting;
@@ -282,7 +298,7 @@ mod tests {
 
     /// `n` NES entries imported and identified (rows "Game <i> (USA)"), and a helper that has a
     /// cover for each of them; their ids in the order imported.
-    fn identified(t: &mut Ident, n: usize) -> (Vec<String>, FakeSource) {
+    pub(crate) fn identified(t: &mut Ident, n: usize) -> (Vec<String>, FakeSource) {
         let names: Vec<(String, Vec<u8>)> = (0..n)
             .map(|i| (format!("g{i}.nes"), format!("nes {i}").into_bytes()))
             .collect();
@@ -326,21 +342,6 @@ mod tests {
         n
     }
 
-    /// Run the identification thread over `work` (the senders dropped first) and return what it
-    /// announced.
-    fn run(t: &Ident, source: &FakeSource, work: Vec<Work>) -> Vec<Vec<String>> {
-        let (tx, rx) = mpsc::channel();
-        for w in work {
-            tx.send(w).unwrap();
-        }
-        drop(tx);
-        let announced = std::sync::Mutex::new(Vec::new());
-        t.identifier(source).run(rx, t.w.state.path(), |c| {
-            announced.lock().unwrap().push(c.to_vec())
-        });
-        announced.into_inner().unwrap()
-    }
-
     /// Criterion: only identified entries are fetched, box art only, by the matched row's raw dat
     /// title: a FixMatch title is never sent; an unidentified entry and an entry whose system has
     /// no kept table are never asked. The stored WebP is the entry's art.
@@ -362,12 +363,12 @@ mod tests {
         assert_eq!(fixed, Ok(true));
         assert_eq!(t.entry(&ids[0]).title, "My Own Name");
         let mut covers = t.covers();
-        assert_eq!(covers.fetch(&unknown[0], &&source), Cover::Skipped);
+        assert_eq!(covers.fetch(&unknown[0], &mut &source), Cover::NotWanted);
         assert!(
             source.art_calls().is_empty(),
             "an unidentified entry is never asked"
         );
-        assert_eq!(covers.fetch(&ids[0], &&source), Cover::Stored);
+        assert_eq!(covers.fetch(&ids[0], &mut &source), Cover::Stored);
         assert_eq!(
             source.art_calls(),
             ["art nes Game 0 (USA)"],
@@ -379,7 +380,7 @@ mod tests {
             webp(100)
         );
         // Has art now: not asked again.
-        assert_eq!(covers.fetch(&ids[0], &&source), Cover::Skipped);
+        assert_eq!(covers.fetch(&ids[0], &mut &source), Cover::NotWanted);
         assert_eq!(source.art_calls().len(), 1);
         // No kept table for the system: no art and no fetch.
         t.w.art.remove(&ids).unwrap();
@@ -391,7 +392,7 @@ mod tests {
             Arc::clone(&t.w.art),
             Arc::clone(&t.missed),
         );
-        assert_eq!(no_table.fetch(&ids[0], &&source), Cover::Skipped);
+        assert_eq!(no_table.fetch(&ids[0], &mut &source), Cover::NotWanted);
         assert_eq!(source.art_calls().len(), 1, "no table, no fetch");
     }
 
@@ -401,11 +402,11 @@ mod tests {
     fn artwork_off_fetches_no_cover_and_keeps_serving_the_stored_one() {
         let mut t = Ident::new();
         let (ids, source) = identified(&mut t, 2);
-        assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
+        assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Stored);
         let served = token(&t, &ids[0]);
         t.settings.set(Setting::Artwork(false)).unwrap();
         assert!(t.covers().wanted().is_empty());
-        let announced = run(&t, &source, vec![Work::ArtAll, Work::Art(ids.clone())]);
+        let announced = t.run(&source, vec![Work::ArtAll, Work::Art(ids.clone())]);
         assert!(announced.is_empty());
         assert_eq!(source.art_calls().len(), 1, "off: not one more call");
         assert_eq!(token(&t, &ids[0]), served, "stored art is still served");
@@ -419,7 +420,7 @@ mod tests {
         let mut t = Ident::new();
         let (ids, mut source) = identified(&mut t, 2);
         source.covers.clear();
-        assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Missed);
+        assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Missed);
         let sha = t.entry(&ids[0]).match_id().to_owned();
         assert!(t.missed.contains("nes", &sha, ArtKind::Boxart));
         t.covers().end_run();
@@ -433,7 +434,7 @@ mod tests {
             Arc::clone(&t.w.art),
             Arc::new(again),
         );
-        assert_eq!(covers.fetch(&ids[0], &&source), Cover::Skipped);
+        assert_eq!(covers.fetch(&ids[0], &mut &source), Cover::NotWanted);
         assert_eq!(source.art_calls().len(), 1, "not asked again");
         assert!(!t.covers().wanted().contains(&ids[0]));
         let text = std::fs::read_to_string(t.w.state.path().join(MISSED_FILE)).unwrap();
@@ -447,10 +448,11 @@ mod tests {
         for (refusal, kept) in [
             (Refusal::Unreachable, false),
             (Refusal::Timeout, false),
+            (Refusal::TryLater, false),
             (Refusal::BadImage, true),
         ] {
             source.art_error = Some(refusal);
-            t.covers().fetch(&ids[1], &&source);
+            t.covers().fetch(&ids[1], &mut &source);
             t.covers().end_run();
             assert_eq!(
                 Missed::load(t.w.state.path()).contains("nes", &sha1, ArtKind::Boxart),
@@ -470,15 +472,16 @@ mod tests {
     fn a_broken_reply_stores_nothing_and_is_not_remembered() {
         struct Broken;
         impl ArtSource for Broken {
-            fn boxart(&self, _: &System, _: &str) -> Result<Vec<u8>, FetchError> {
+            fn boxart(&mut self, _: &System, _: &str) -> Result<Vec<u8>, FetchError> {
                 Err(FetchError::Wire(ruya_seqpacket::WireError(
                     "the body is not a WebP",
                 )))
             }
+            fn close(&mut self) {}
         }
         let mut t = Ident::new();
         let (ids, _) = identified(&mut t, 1);
-        assert_eq!(t.covers().fetch(&ids[0], &Broken), Cover::Skipped);
+        assert_eq!(t.covers().fetch(&ids[0], &mut Broken), Cover::Skipped);
         assert!(art_files(&t).is_empty());
         assert!(!t
             .missed
@@ -508,7 +511,7 @@ mod tests {
             covers: HashMap::from([("A (USA)".into(), webp(20)), ("B (USA)".into(), webp(30))]),
             ..FakeSource::default()
         };
-        let announced = run(&t, &source, vec![Work::Systems(vec!["nes".into()])]);
+        let announced = t.run(&source, vec![Work::Systems(vec!["nes".into()])]);
         let mut sorted = ids.clone();
         sorted.sort();
         assert_eq!(announced[0].len(), 2, "the matches");
@@ -527,7 +530,7 @@ mod tests {
         );
         // DeleteArtwork, then ArtAll: each downloads again under a token never used before.
         assert_eq!(t.w.art.delete_all().1, Ok(()));
-        run(&t, &source, vec![Work::ArtAll]);
+        t.run(&source, vec![Work::ArtAll]);
         assert_eq!(source.art_calls().len(), 4);
         assert_eq!(
             token(&t, &sorted[0]),
@@ -543,7 +546,7 @@ mod tests {
         let (ids, source) = identified(&mut t, 3);
         let unknown = t.w.stage.entry(0, &[("u.nes", b"no row")]);
         t.import(&[unknown]);
-        assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
+        assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Stored);
         t.missed
             .insert("nes", t.entry(&ids[1]).match_id(), ArtKind::Boxart);
         assert_eq!(t.covers().wanted(), [ids[2].clone()]);
@@ -561,18 +564,13 @@ mod tests {
         source
             .dats
             .insert("psx".into(), encode(&[row(b"psx a", "P (USA)", "USA")]));
-        let (tx, rx) = mpsc::channel();
-        let wake = std::sync::Mutex::new(Some(tx.clone()));
+        let time = t.time.clone();
         source.during_art = Some(Box::new(move |n| {
             if n == 1 {
-                if let Some(tx) = wake.lock().unwrap().take() {
-                    tx.send(Work::Systems(vec!["psx".into()])).unwrap();
-                }
+                time.send(Work::Systems(vec!["psx".into()]));
             }
         }));
-        tx.send(Work::ArtAll).unwrap();
-        drop(tx);
-        t.identifier(&source).run(rx, t.w.state.path(), |_| {});
+        t.run(&source, vec![Work::ArtAll]);
         let calls = source.calls();
         assert!(calls[0].starts_with("art nes Game "), "{calls:?}");
         assert_eq!(
@@ -592,10 +590,10 @@ mod tests {
         let mut t = Ident::new();
         let (_, mut source) = identified(&mut t, 4);
         source.art_error = Some(Refusal::Unreachable);
-        run(&t, &source, vec![Work::ArtAll]);
+        t.run(&source, vec![Work::ArtAll]);
         assert_eq!(source.art_calls().len(), 1);
         // The next wake runs again.
-        run(&t, &source, vec![Work::ArtAll]);
+        t.run(&source, vec![Work::ArtAll]);
         assert_eq!(source.art_calls().len(), 2);
     }
 
@@ -605,7 +603,7 @@ mod tests {
     fn no_room_refuses_logs_and_stops_the_run() {
         let mut t = Ident::new();
         let (ids, source) = identified(&mut t, 3);
-        assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
+        assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Stored);
         let kept = art_files(&t);
         let full = Arc::new(crate::art::tests::store_with(
             t.w.art_dir.path(),
@@ -625,17 +623,7 @@ mod tests {
             Box::new(|| Ok([9; ruya_ids::ART_TOKEN_BYTES])),
             Box::new(move |l| log.lock().unwrap().push(l.to_owned())),
         );
-        let (tx, rx) = mpsc::channel();
-        tx.send(Work::ArtAll).unwrap();
-        drop(tx);
-        Identifier::new(
-            Arc::clone(&t.shared),
-            Arc::clone(&t.tables),
-            Arc::clone(&t.settings),
-            &source,
-            covers,
-        )
-        .run(rx, t.w.state.path(), |_| {});
+        t.run_with(covers, &source, vec![Work::ArtAll]);
         assert_eq!(
             source.art_calls().len(),
             2,
@@ -655,7 +643,7 @@ mod tests {
     fn a_fix_match_fetches_exactly_one_cover_of_the_new_row() {
         let mut t = Ident::new();
         let (ids, source) = identified(&mut t, 2);
-        assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
+        assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Stored);
         let other = t.entry(&ids[1]).match_id().to_owned();
         let fixed = manage::fix_match(
             &t.shared,
@@ -670,7 +658,7 @@ mod tests {
         assert_eq!(token(&t, &ids[0]), "", "the old cover went");
         let work = t.take_work();
         assert_eq!(work, [Work::Art(vec![ids[0].clone()])]);
-        let announced = run(&t, &source, work);
+        let announced = t.run(&source, work);
         assert_eq!(announced, [vec![ids[0].clone()]]);
         assert_eq!(
             source.art_calls(),
@@ -685,11 +673,11 @@ mod tests {
     fn the_journal_names_no_title() {
         let mut t = Ident::new();
         let (ids, mut source) = identified(&mut t, 3);
-        t.covers().fetch(&ids[0], &&source);
+        t.covers().fetch(&ids[0], &mut &source);
         source.covers.clear();
-        t.covers().fetch(&ids[1], &&source);
+        t.covers().fetch(&ids[1], &mut &source);
         source.art_error = Some(Refusal::Unreachable);
-        t.covers().fetch(&ids[2], &&source);
+        t.covers().fetch(&ids[2], &mut &source);
         let lines = t.log.lock().unwrap().clone();
         assert_eq!(lines.len(), 3, "{lines:?}");
         for (line, id) in lines.iter().zip(&ids) {
@@ -712,7 +700,7 @@ mod tests {
         let done = std::thread::scope(|s| {
             let fetch = s.spawn(|| {
                 let mut covers = covers;
-                covers.fetch(&id, &&source)
+                covers.fetch(&id, &mut &source)
             });
             started.recv().unwrap();
             race(t, &id);
@@ -778,5 +766,31 @@ mod tests {
         assert_eq!(done, Cover::Skipped);
         assert!(art_files(&t).is_empty());
         assert_eq!(token(&t, &id), "");
+    }
+
+    /// RUY-1442 criterion: 403, 429 and 503 (`try-later`), as an unreachable server, are one call:
+    /// the run stops and nothing is remembered. A cover whose new connection ended without an
+    /// answer is skipped until the next start, and the next one is asked.
+    #[test]
+    fn try_later_stops_the_run_and_a_lost_answer_only_skips() {
+        let mut t = Ident::new();
+        let (ids, mut source) = identified(&mut t, 3);
+        source.art_error = Some(Refusal::TryLater);
+        t.run(&source, vec![Work::ArtAll]);
+        assert_eq!(source.art_calls().len(), 1);
+        assert_eq!(t.covers().wanted().len(), 3, "nothing remembered");
+        source.art_error = None;
+        source.lost = Some("Game 0 (USA)".into());
+        let mut covers = t.covers();
+        let first = covers.fetch(&ids[0], &mut &source);
+        assert_eq!(first, Cover::Skipped);
+        assert_eq!(covers.wanted().len(), 2);
+        assert_eq!(covers.fetch(&ids[0], &mut &source), Cover::NotWanted);
+        assert!(!t.w.state.path().join(MISSED_FILE).exists());
+        t.run(&source, vec![Work::ArtAll, Work::ArtAll]);
+        assert_eq!(art_files(&t).len(), 2, "the run went on");
+        let lost = source.art_calls();
+        let lost = lost.iter().filter(|c| c.ends_with("Game 0 (USA)"));
+        assert_eq!(lost.count(), 3, "once by each of the three services");
     }
 }

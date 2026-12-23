@@ -9,7 +9,8 @@
 //! Manager's settings file (`settings.rs`, RUY-1366) and its
 //! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
 //! RUY-1399), and the identification of the entries against each system's table, fetched through
-//! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418), and the import jobs
+//! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418) on the thread that also
+//! fetches the box art (`worker.rs`, RUY-1442), and the import jobs
 //! (RUY-1384): the job table and who may cancel (`jobs.rs`), one job's steps through the import
 //! helper ruya-romimport and the mover (`import.rs`), the import preview, a scan of a drive held in
 //! memory (`scan.rs`, ADR-048 A16), which Devices1 volume may be read
@@ -48,3 +49,4 @@ pub mod status;
 pub(crate) mod testsupport;
 mod twins;
 pub mod volume;
+pub mod worker;

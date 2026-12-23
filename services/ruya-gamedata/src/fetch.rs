@@ -1,7 +1,8 @@
 //! The client of the ROM fetch helper `ruya-romfetch` (ADR-048 A14, RUY-1418): one system's
-//! identification table ([`fetch_dat`]) or one identified entry's box art ([`fetch_art`],
-//! RUY-1797), each fetched on a new connection to its socket (`ruya-romfetch.socket`,
-//! `SOCK_SEQPACKET`, one request per connection). The request and the reply are the wire crate's
+//! identification table ([`fetch_dat`]), on a connection of its own to its socket
+//! (`ruya-romfetch.socket`, `SOCK_SEQPACKET`), or identified entries' box art ([`fetch_art`],
+//! RUY-1797), many on one connection, one after the other ([`Pictures`], ADR-048 A35 points 1 to 3,
+//! RUY-1442). The request and the reply are the wire crate's
 //! (`ruya_romfetch_wire`: `Request::line`, `decode_header`) and `ruya_seqpacket::body`'s; this module
 //! only exchanges them (one body loop, [`ask`]), so the service links no HTTP or TLS code and
 //! parses nothing from the network but that reply. A table is handed back as bytes: the caller
@@ -18,11 +19,12 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ruya_romfetch_wire::reply::{decode_header, Header, Refusal, MAX_WEBP};
 use ruya_romfetch_wire::request::{ArtKind, Request};
+use ruya_romfetch_wire::SESSION_REQUESTS;
 use ruya_seqpacket::body::{webp_header_ok, MAX_HEADER};
 use ruya_seqpacket::client::{Client, Exchange};
 use ruya_seqpacket::WireError;
@@ -43,6 +45,8 @@ pub enum FetchError {
     /// The reply broke the wire: a header off its grammar or over its cap, a WebP where a table
     /// was asked, a body that ended short or ran past its length, a message with a descriptor.
     Wire(WireError),
+    /// The connection ended before an answer began (`Pictures` asks a reused one's request again).
+    Ended,
     /// The connection: no socket, a refused connect, a send or a receive that failed or timed out.
     Io(io::Error),
 }
@@ -53,6 +57,7 @@ impl fmt::Display for FetchError {
             FetchError::NoDat => f.write_str("the system has no dat set"),
             FetchError::Refused(r) => write!(f, "the helper refused: {r}"),
             FetchError::Wire(e) => write!(f, "the reply broke the wire: {e}"),
+            FetchError::Ended => f.write_str("the helper closed the connection without an answer"),
             FetchError::Io(e) => write!(f, "the helper's socket: {e}"),
         }
     }
@@ -70,12 +75,11 @@ impl From<io::Error> for FetchError {
     }
 }
 
-/// Where a system's identification table comes from: the helper ([`HelperDat`]) or a fake in
-/// tests.
+/// Where a system's identification table comes from: the helper ([`Helper`]) or a fake in tests.
 pub trait DatSource {
     /// The encoded table of `system`'s dat (`ruya_romfetch_wire::table::encode`'s bytes, not
     /// decoded here).
-    fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError>;
+    fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError>;
 }
 
 /// Where an identified entry's box art comes from (RUY-1797): the helper ([`Helper`],
@@ -83,7 +87,9 @@ pub trait DatSource {
 pub trait ArtSource {
     /// The box art of `title`, a matched row's raw dat title, in `system`: a WebP that passed the
     /// wire's `MAX_WEBP` and `webp_header_ok`.
-    fn boxart(&self, system: &System, title: &str) -> Result<Vec<u8>, FetchError>;
+    fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError>;
+    /// No picture is wanted now: what was kept open for the next one is closed.
+    fn close(&mut self);
 }
 
 /// The table of `system` over `conn`: the `dat` request, then the header and the body in its
@@ -130,8 +136,12 @@ enum Kind {
 /// and the body of the kind asked for in its chunks (`Body`: the header's length is the cap and
 /// the promise). A refusal and the other kind of body are the error.
 fn ask(conn: &mut impl Exchange, request: &Request, kind: Kind) -> Result<Vec<u8>, FetchError> {
-    conn.send(request.line().as_bytes())?;
-    let header = decode_header(&conn.receive(MAX_HEADER)?)?;
+    conn.send(request.line().as_bytes()).map_err(unanswered)?;
+    let first = conn.receive(MAX_HEADER).map_err(unanswered)?;
+    if first.is_empty() {
+        return Err(FetchError::Ended);
+    }
+    let header = decode_header(&first)?;
     match (header, kind) {
         (Header::Refused(r), _) => return Err(FetchError::Refused(r)),
         (Header::Table(_), Kind::Table) | (Header::Webp(_), Kind::Webp) => {}
@@ -151,32 +161,104 @@ fn ask(conn: &mut impl Exchange, request: &Request, kind: Kind) -> Result<Vec<u8
     Ok(body.finish()?)
 }
 
-/// The helper's socket (Linux; off Linux every fetch is an `Io` error: there is no helper): one
-/// new connection per request, a table's ([`DatSource`]) or a cover's ([`ArtSource`]).
-#[derive(Debug, Clone)]
+/// An error before the answer's first message: the peer closed the connection (its unread request
+/// makes that a reset), or the socket failed.
+fn unanswered(e: io::Error) -> FetchError {
+    match e.kind() {
+        io::ErrorKind::BrokenPipe
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::NotConnected => FetchError::Ended,
+        _ => FetchError::Io(e),
+    }
+}
+
+/// The pictures' one connection (ADR-048 A35 points 1 to 3), kept open between requests: at most
+/// `SESSION_REQUESTS` on it, one after the other. The helper ends it by its own limits
+/// (`ruya_romfetch_wire`'s docs) at any time between two answers.
+pub struct Pictures<C> {
+    /// The connection and the requests it carried.
+    open: Option<(C, usize)>,
+}
+
+impl<C> Default for Pictures<C> {
+    fn default() -> Pictures<C> {
+        Pictures { open: None }
+    }
+}
+
+impl<C: Exchange> Pictures<C> {
+    /// [`fetch_art`] over the open connection, or a new one of `connect`. A reused connection that
+    /// ended before an answer began is replaced once and the same request asked again; a new one
+    /// that does is [`FetchError::Ended`]. A connection is kept only after an answer that leaves
+    /// it in step: a whole picture, or a refusal that is not of the request itself.
+    pub fn fetch(
+        &mut self,
+        connect: impl Fn() -> Result<C, FetchError>,
+        system: &System,
+        title: &str,
+    ) -> Result<Vec<u8>, FetchError> {
+        if let Some((mut conn, asked)) = self.open.take().filter(|(_, n)| *n < SESSION_REQUESTS) {
+            match fetch_art(&mut conn, system, title) {
+                Err(FetchError::Ended) => {}
+                got => return self.keep(conn, asked + 1, got),
+            }
+        }
+        let mut conn = connect()?;
+        let got = fetch_art(&mut conn, system, title);
+        self.keep(conn, 1, got)
+    }
+
+    fn keep(
+        &mut self,
+        conn: C,
+        asked: usize,
+        got: Result<Vec<u8>, FetchError>,
+    ) -> Result<Vec<u8>, FetchError> {
+        let in_step = match &got {
+            Ok(_) => true,
+            Err(FetchError::Refused(r)) => !matches!(r, Refusal::NotThePeer | Refusal::Request(_)),
+            Err(_) => false,
+        };
+        if in_step {
+            self.open = Some((conn, asked));
+        }
+        got
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+}
+
+/// The helper's socket (Linux; off Linux every fetch is an `Io` error: there is no helper): a new
+/// connection per table ([`DatSource`]), one kept for the pictures ([`ArtSource`], [`Pictures`]).
+/// The two are never open together.
 pub struct Helper {
     socket: PathBuf,
+    pictures: Pictures<Client>,
 }
 
 impl Helper {
     pub fn new(socket: impl Into<PathBuf>) -> Helper {
         Helper {
             socket: socket.into(),
+            pictures: Pictures::default(),
         }
     }
 
     /// A new connection to the socket, each send and receive bounded by [`WAIT`].
     #[cfg(target_os = "linux")]
-    fn connect(&self) -> Result<Client, FetchError> {
-        let socket = ruya_seqpacket::connect(&self.socket, WAIT)?;
+    fn connect(socket: &Path) -> Result<Client, FetchError> {
+        let socket = ruya_seqpacket::connect(socket, WAIT)?;
         Ok(Client(socket))
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn connect(&self) -> Result<Client, FetchError> {
+    fn connect(socket: &Path) -> Result<Client, FetchError> {
         Err(FetchError::Io(io::Error::new(
             io::ErrorKind::Unsupported,
-            format!("no ROM fetch helper off Linux ({})", self.socket.display()),
+            format!("no ROM fetch helper off Linux ({})", socket.display()),
         )))
     }
 }
@@ -189,14 +271,20 @@ impl Default for Helper {
 }
 
 impl DatSource for Helper {
-    fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError> {
-        fetch_dat(&mut self.connect()?, system)
+    fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError> {
+        self.pictures.close();
+        fetch_dat(&mut Helper::connect(&self.socket)?, system)
     }
 }
 
 impl ArtSource for Helper {
-    fn boxart(&self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
-        fetch_art(&mut self.connect()?, system, title)
+    fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
+        let connect = || Helper::connect(&self.socket);
+        self.pictures.fetch(connect, system, title)
+    }
+
+    fn close(&mut self) {
+        self.pictures.close();
     }
 }
 
@@ -320,7 +408,6 @@ pub(crate) mod tests {
             b"ok table 99999999\n".to_vec(),
             b"ok table\n".to_vec(),
             format!("error {}\n", "x".repeat(MAX_HEADER)).into_bytes(),
-            Vec::new(),
         ] {
             let mut f = Fake::default();
             f.replies.push_back(header.clone());
@@ -396,6 +483,138 @@ pub(crate) mod tests {
             fetch_art(&mut f, &system(true), "T"),
             Err(FetchError::Refused(Refusal::NotFound))
         ));
+    }
+
+    /// The helper's sockets for [`Pictures`]: each new connection answers its count of requests,
+    /// then ends as `ends` says.
+    struct Sockets {
+        answers: std::cell::RefCell<VecDeque<usize>>,
+        ends: Option<io::ErrorKind>,
+        /// The connection each request was sent on.
+        sent: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+        made: std::cell::Cell<usize>,
+    }
+
+    struct Socket {
+        n: usize,
+        answers: usize,
+        ends: Option<io::ErrorKind>,
+        reply: Fake,
+        sent: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+    }
+
+    impl Sockets {
+        fn new(answers: &[usize], ends: Option<io::ErrorKind>) -> Sockets {
+            Sockets {
+                answers: std::cell::RefCell::new(answers.iter().copied().collect()),
+                ends,
+                sent: std::rc::Rc::default(),
+                made: std::cell::Cell::new(0),
+            }
+        }
+
+        fn connect(&self) -> Result<Socket, FetchError> {
+            let answers = self.answers.borrow_mut().pop_front();
+            let answers = answers.ok_or_else(|| io::Error::other("refused"))?;
+            self.made.set(self.made.get() + 1);
+            Ok(Socket {
+                n: self.made.get(),
+                answers,
+                ends: self.ends,
+                reply: Fake::default(),
+                sent: self.sent.clone(),
+            })
+        }
+    }
+
+    impl Exchange for Socket {
+        fn send(&mut self, message: &[u8]) -> io::Result<()> {
+            self.sent.borrow_mut().push(self.n);
+            if self.answers > 0 {
+                self.answers -= 1;
+                self.reply = match message.ends_with(b"missing\n") {
+                    true => reply(Header::Refused(Refusal::NotFound), &[]),
+                    false => reply(Header::Webp(20), &webp(20)),
+                };
+            }
+            Ok(())
+        }
+        fn receive(&mut self, max: usize) -> io::Result<Vec<u8>> {
+            match (self.reply.replies.is_empty(), self.ends) {
+                (true, Some(kind)) => Err(kind.into()),
+                _ => self.reply.receive(max),
+            }
+        }
+    }
+
+    /// RUY-1442: the pictures share one connection, a refused one among them, up to the wire's 64
+    /// requests; after `close` the next one makes a new connection.
+    #[test]
+    fn pictures_share_a_connection_up_to_its_limit() {
+        let sockets = Sockets::new(&[1000, 1000, 1000], None);
+        let mut pictures = Pictures::default();
+        let mut ask = |title: &str| pictures.fetch(|| sockets.connect(), &system(true), title);
+        for n in 0..SESSION_REQUESTS {
+            let got = ask(if n % 3 == 1 { "missing" } else { "T" });
+            assert_eq!(got.is_err(), n % 3 == 1);
+        }
+        assert_eq!(sockets.made.get(), 1);
+        ask("T").unwrap();
+        assert_eq!(sockets.made.get(), 2, "the 65th has a new one");
+        pictures.close();
+        pictures
+            .fetch(|| sockets.connect(), &system(true), "T")
+            .unwrap();
+        assert_eq!(sockets.made.get(), 3);
+    }
+
+    /// RUY-1442 criterion: a reused connection that ends before an answer (closed, reset) is
+    /// replaced once and the request asked again; a new one that ends is `Ended`, asked once; a
+    /// connection that cannot be made is `Io`.
+    #[test]
+    fn a_reused_connection_that_ends_is_replaced_once() {
+        for ends in [None, Some(io::ErrorKind::ConnectionReset)] {
+            let sockets = Sockets::new(&[1, 1, 0, 0], ends);
+            let mut pictures = Pictures::default();
+            let mut ask = || pictures.fetch(|| sockets.connect(), &system(true), "T");
+            ask().unwrap();
+            ask().unwrap();
+            assert_eq!(
+                *sockets.sent.borrow(),
+                [1, 1, 2],
+                "asked again on a new one"
+            );
+            assert!(matches!(ask(), Err(FetchError::Ended)));
+            assert_eq!(*sockets.sent.borrow(), [1, 1, 2, 2, 3], "replaced once");
+            assert!(matches!(ask(), Err(FetchError::Ended)));
+            assert_eq!(
+                *sockets.sent.borrow(),
+                [1, 1, 2, 2, 3, 4],
+                "a new one: once"
+            );
+            assert!(matches!(ask(), Err(FetchError::Io(_))));
+        }
+    }
+
+    /// A connection whose answer broke the wire, or whose request was refused, is not used again.
+    #[test]
+    fn a_connection_out_of_step_is_dropped() {
+        for broken in [
+            reply(Header::Table(4), &[1; 4]),
+            reply(
+                Header::Refused(Refusal::Request(RequestError::BadTitle)),
+                &[],
+            ),
+        ] {
+            let mut pictures = Pictures::default();
+            let first = std::cell::Cell::new(Some(broken));
+            let connect = || {
+                let good = || reply(Header::Webp(20), &webp(20));
+                Ok(first.take().unwrap_or_else(good))
+            };
+            assert!(pictures.fetch(connect, &system(true), "T").is_err());
+            pictures.fetch(connect, &system(true), "T").unwrap();
+        }
     }
 
     #[test]

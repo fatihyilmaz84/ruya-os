@@ -1,5 +1,5 @@
 //! The helper's reply to one request (RUY-1423): `SOCK_SEQPACKET` messages on the request's
-//! connection, then the helper closes it.
+//! connection, on which the next request may follow (a session, the crate's docs).
 //!
 //! 1. **One header message**, one ASCII line of at most `MAX_HEADER` bytes:
 //!    `ok table <len>\n`, `ok webp <len>\n` or `error <word>\n` ([`Refusal`]).
@@ -36,7 +36,10 @@ pub enum Refusal {
     Unreachable,
     /// A connect, receive or overall timeout passed.
     Timeout,
-    /// The server's answer broke a rule: a status that is not 200 or 404 (a redirect included),
+    /// The server wants no more requests now, or cannot answer any (HTTP 403, 429 and 5xx,
+    /// ADR-048 A35 point 4): asked again later, not now.
+    TryLater,
+    /// The server's answer broke a rule: any other status that is not 200 or 404 (a redirect included),
     /// a Content-Encoding, a body over its cap (declared or streamed) or shorter than declared.
     BadAnswer,
     /// The dat was refused whole (`ruya-romfetch`'s `dat::parse`).
@@ -49,11 +52,12 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    const OWN: [Refusal; 8] = [
+    const OWN: [Refusal; 9] = [
         Refusal::NotThePeer,
         Refusal::NotFound,
         Refusal::Unreachable,
         Refusal::Timeout,
+        Refusal::TryLater,
         Refusal::BadAnswer,
         Refusal::BadDat,
         Refusal::BadImage,
@@ -73,6 +77,7 @@ impl Refusal {
             Refusal::NotFound => "not-found",
             Refusal::Unreachable => "unreachable",
             Refusal::Timeout => "timeout",
+            Refusal::TryLater => "try-later",
             Refusal::BadAnswer => "bad-answer",
             Refusal::BadDat => "bad-dat",
             Refusal::BadImage => "bad-image",
