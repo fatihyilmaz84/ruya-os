@@ -15,8 +15,7 @@ declare -A allowed=(
     [libruyakitplugin.so]="qt_plugin_instance qt_plugin_query_metadata_v2"
     [libruyaplatform.so]="qml_register_types_RuyaPlatform"
     [libruyaplatformplugin.so]="qt_plugin_instance qt_plugin_query_metadata_v2"
-    # RuyaAppHost is the app's API; the classes behind it are marked for tst_ruyaapphost.
-    [libruyaapphost.so]="RuyaAppHost AppSfx CuePlayer KitUiReader MixedCuePlayer PadKeys UiInputSource UiThemeSource"
+    [libruyaapphost.so]="RuyaAppHost"
 )
 
 # The names in `nm -D --defined-only -C` on stdin that are not among the arguments. What the compiler emits for the

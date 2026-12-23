@@ -1,7 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
-
 #include <QHash>
 #include <QObject>
 #include <QUrl>
@@ -14,7 +12,7 @@ class CueOutput;
 // engine's AppSfx. The default is MixedCuePlayer below; a host test hands AppSfx a recording fake.
 //
 // Experimental (ADR-022): internal to the app host until the app template (RUY-111) publishes it.
-class RUYAAPPHOST_EXPORT CuePlayer : public QObject
+class CuePlayer : public QObject
 {
     Q_OBJECT
 
@@ -34,7 +32,7 @@ public:
 //
 // It ends on aboutToQuit: the stream and its thread need the application object, and a child of the application
 // dies after it. A cue asked for later is silent.
-class RUYAAPPHOST_EXPORT MixedCuePlayer : public CuePlayer
+class MixedCuePlayer : public CuePlayer
 {
     Q_OBJECT
 

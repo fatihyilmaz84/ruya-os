@@ -11,8 +11,7 @@
 // /dev/input folder, open(2), the evdev ioctls, read(2), a QSocketNotifier per node and a QFileSystemWatcher)
 // or a test's, which plays nodes, their phys, their permissions and their events on any host
 // (shell/kit/tests/FakePadIo.h). Nothing here grabs a node or writes to one: there is no call for it. A plain
-// interface, header-only, so a test can hand its own to the app host's library (PadKeys) across the library's
-// boundary. Kit-private C++ (RuyaKitPads), not RuyaKit's API.
+// interface, header-only, so a test can hand its own to PadDevices and to the app host's PadKeys. Kit-private C++ (RuyaKitPads), not RuyaKit's API.
 class PadIo
 {
 public:

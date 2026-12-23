@@ -8,9 +8,10 @@
 # headers (ThemeSource.h).
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml)
 
-qt_add_library(ruyaapphost SHARED
+# The sources once, as objects: the library and tst_ruyaapphost take them, so nothing is exported for the test.
+qt_add_library(RuyaAppHostObjects OBJECT
     RuyaAppHostGlobal.h
-    RuyaAppHost.h RuyaAppHost.cpp
+    RuyaAppHost.h RuyaAppHost_p.h RuyaAppHost.cpp
     KitUiReader.h KitUiReader.cpp
     UiThemeSource.h UiThemeSource.cpp
     UiInputSource.h UiInputSource.cpp
@@ -18,14 +19,19 @@ qt_add_library(ruyaapphost SHARED
     CuePlayer.h CuePlayer.cpp
     AppSfx.h AppSfx.cpp
 )
-set_target_properties(ruyaapphost PROPERTIES AUTOMOC ON)
-target_compile_definitions(ruyaapphost PRIVATE RUYAAPPHOST_BUILDING)
+set_target_properties(RuyaAppHostObjects PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(RuyaAppHostObjects PUBLIC RUYAAPPHOST_BUILDING)
+target_include_directories(RuyaAppHostObjects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(RuyaAppHostObjects PUBLIC ruyakit Qt6::Gui Qt6::Qml)
+# The kit's private pad library (RUY-1784): PadKeys reads pad1 with it (RUY-1788). And its private cue player
+# (RUY-2200): MixedCuePlayer plays through it.
+target_link_libraries(RuyaAppHostObjects PUBLIC RuyaKitPads RuyaKitCues)
+
+# The library: only RuyaAppHost::install() comes out of it.
+qt_add_library(ruyaapphost SHARED RuyaAppHost.h)
+set_target_properties(ruyaapphost PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(ruyaapphost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ruyaapphost PUBLIC ruyakit Qt6::Gui Qt6::Qml)
-# The kit's private pad library (RUY-1784), taken into this one: PadKeys reads pad1 with it (RUY-1788).
-target_link_libraries(ruyaapphost PRIVATE RuyaKitPads)
-# The kit's private cue player (RUY-2200), taken into this one as well: MixedCuePlayer plays through it.
-target_link_libraries(ruyaapphost PRIVATE RuyaKitCues)
+target_link_libraries(ruyaapphost PUBLIC ruyakit Qt6::Gui Qt6::Qml PRIVATE RuyaAppHostObjects)
 # Beside the kit's library (one folder per config), where an app's build finds it (RUYAKIT_IMPORT_DIR, as
 # ruyakit and ruyaplatform) and a test executable loads it.
 set_target_properties(ruyaapphost PROPERTIES
@@ -56,7 +62,7 @@ foreach(_i RANGE ${_cue_last})
 endforeach()
 install(FILES ${_cue_files} DESTINATION ${CMAKE_INSTALL_DATADIR}/sounds/dreamglass)
 install(FILES "${_theme_dir}/LICENSE-Sounds.txt" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/ruyaos)
-target_compile_definitions(ruyaapphost PRIVATE
+target_compile_definitions(RuyaAppHostObjects PRIVATE
     RUYAAPPHOST_SOUNDS_DIR="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/sounds")
 
 # tst_ruyaapphost: the conformance tests of the ui.json providers (a good file, malformed, out of range,
@@ -68,10 +74,9 @@ if(RUYAKIT_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(tst_ruyaapphost tests/tst_ruyaapphost.cpp ../tests/FakePadIo.h)
     set_target_properties(tst_ruyaapphost PROPERTIES AUTOMOC ON RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
-    target_link_libraries(tst_ruyaapphost PRIVATE ruyaapphost ruyakit Qt6::Qml Qt6::Test)
-    # PadKeys' pad is played through FakePadIo (RUY-1788): a plain PadIo interface (header-only) handed across
-    # the library's boundary. The test links no RuyaKitPads code: only the host's one copy runs.
-    target_include_directories(tst_ruyaapphost PRIVATE ../pads ../tests)
+    target_link_libraries(tst_ruyaapphost PRIVATE RuyaAppHostObjects Qt6::Test)
+    # PadKeys' pad is played through FakePadIo (RUY-1788, ../tests).
+    target_include_directories(tst_ruyaapphost PRIVATE ../tests)
     target_compile_definitions(tst_ruyaapphost PRIVATE RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}"
                                RUYA_SOUND_SOURCE="${RUYAAPPHOST_SOUND_SOURCE}")
     add_dependencies(tst_ruyaapphost ruyakitplugin)

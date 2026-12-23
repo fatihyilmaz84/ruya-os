@@ -1,6 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
 #include "Sfx.h"
 
 #include <QPointer>
@@ -26,7 +25,7 @@ class KitUiReader;
 // - No player (defaultPlayer() found no sound server socket): every cue is silent.
 //
 // Experimental (ADR-022): internal to the app host until the app template (RUY-111) publishes it.
-class RUYAAPPHOST_EXPORT AppSfx : public Sfx
+class AppSfx : public Sfx
 {
     Q_OBJECT
 

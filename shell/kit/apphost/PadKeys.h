@@ -1,7 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
-
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -35,7 +33,7 @@ class QWindow;
 //
 // Started by RuyaAppHost::install() with the app, not per engine, and before the first window: keys are dropped
 // until there is one. Experimental (ADR-022): internal to the app host.
-class RUYAAPPHOST_EXPORT PadKeys : public QObject
+class PadKeys : public QObject
 {
     Q_OBJECT
 

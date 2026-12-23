@@ -1,5 +1,6 @@
 // RuyaAppHost's conformance tests (ADR-015 A2.3, A3.2, A4; RUY-1783), in tst_ruyakit_hooks' pattern: this
-// executable links the shared kit and the app host as an app does. Each case lays out a ui.json folder
+// executable links the shared kit as an app does and the app host's own objects, since the library exports only
+// RuyaAppHost::install() (RUY-2200). Each case lays out a ui.json folder
 // tree in a temporary directory: `ruya-a` is the app's own user's folder, `ruya-b` another profile's. A
 // KitUiReader over it drives a UiThemeSource; the last case installs the host and checks that an engine's
 // ThemeSource, and the Theme tokens over it, follow the file. Files are written as the shell's writer does
@@ -11,6 +12,7 @@
 #include "KitUiReader.h"
 #include "PadKeys.h"
 #include "RuyaAppHost.h"
+#include "RuyaAppHost_p.h"
 #include "RuyaKit.h"
 #include "UiInputSource.h"
 #include "UiJson.h"
