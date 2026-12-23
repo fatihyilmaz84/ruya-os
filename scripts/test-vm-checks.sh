@@ -127,6 +127,12 @@ fixture_ns=test.ruyaos.fixture
 # name is a FAIL that lists the names, the last line says PARTIAL and the run never ends with 0 (3 when what ran passed,
 # 1 when it failed), so no gate and no lint can take it for green.
 if [ -z "${VMT_SECTION:-}" ]; then
+    # A job is told which section it is by the environment. A setsid of another MSYS runtime (devkitPro's, first in Git
+    # Bash's PATH on a Windows host) drops it: every job would run the whole runner again, without end (RUY-1820).
+    if [ "$(VMT_PROBE=1 setsid bash -c 'echo "${VMT_PROBE:-}"' 2>/dev/null)" != 1 ]; then
+        echo "    FAIL $self: no setsid here that keeps the environment ($(command -v setsid || echo none)): run it in Linux (WSL, docs/dev-setup.md)"
+        exit 1
+    fi
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
     # A killed runner leaves no section running: each section's session gets TERM (its own traps run), then KILL.
@@ -8465,6 +8471,15 @@ expect_contains "romport remove: a removal that fails is its exit status" "$out"
 out="$(PLAY_CHIP8="$rp/none" bash "$here/vm-play-check.sh" romport install defaultapp 2>&1; echo "exit $?")"
 expect_contains "romport: the script itself skips an install without the built sample" "$out" "SKIPPED: no chip8 at $rp/none"
 expect_contains "romport: that skip is exit 2" "$out" "exit 2"
+
+#@@ section runner-setsid
+# RUY-1820: the runner refuses a setsid that drops the environment (its jobs would each start the runner again). VMT_ONLY
+# names no section, so that a runner without the refusal stops at the name instead of running anything.
+echo "== the runner: a setsid that drops the environment =="
+printf '#!/bin/sh\nexec env -i PATH="$PATH" "$@"\n' > "$tmp/setsid"; chmod +x "$tmp/setsid"
+out="$(env -u VMT_SECTION PATH="$tmp:$PATH" VMT_ONLY=no-such-section bash "$here/test-vm-checks.sh" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && expect_contains "runner: a setsid without the environment is refused" "$out" "no setsid here that keeps the environment ($tmp/setsid)" \
+    || fail "runner with a setsid without the environment: exit $rc, $out"
 
 #@@ section play-rom-tile slow uses rom-door-fake
 # RUY-1994 (ADR-048 A24): vm-play-check.sh rom-tile. Its own code (rom_tile_checks, rom_door_ready, rom_door_install,
