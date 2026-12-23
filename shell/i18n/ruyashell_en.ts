@@ -774,12 +774,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+406"/>
+        <location line="+412"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-405"/>
+        <location line="-411"/>
         <source>Steam app ID</source>
         <translation>Steam app ID</translation>
     </message>
@@ -864,7 +864,7 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+295"/>
+        <location line="+301"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -935,7 +935,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-984"/>
+        <location line="-990"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -946,13 +946,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+591"/>
+        <location line="+597"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-467"/>
-        <location line="+467"/>
+        <location line="-473"/>
+        <location line="+473"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -973,7 +973,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-628"/>
+        <location line="-634"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -1012,17 +1012,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+29"/>
-        <location line="+489"/>
+        <location line="+495"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
     <message>
-        <location line="-486"/>
+        <location line="-492"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+498"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1061,7 +1061,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="-593"/>
+        <location line="-599"/>
         <source>Download %1 · %2 on disk</source>
         <translation>Download %1 · %2 on disk</translation>
     </message>
@@ -1076,7 +1076,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 on disk</translation>
     </message>
     <message>
-        <location line="+594"/>
+        <location line="+600"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
@@ -6227,6 +6227,14 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>PortCopy</name>
+    <message>
+        <location filename="../qml/PortCopy.qml" line="+88"/>
+        <source>Connect the drive with your copy of %1.</source>
+        <translation>Connect the drive with your copy of %1.</translation>
+    </message>
+</context>
+<context>
     <name>PortCopyState</name>
     <message>
         <location filename="../qml/PortCopyState.qml" line="+156"/>
@@ -6278,12 +6286,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Connect the drive with your copy of %1.</source>
-        <translation>Connect the drive with your copy of %1.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</source>
         <translation>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</translation>
     </message>
@@ -7724,7 +7727,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+490"/>
+        <location line="+494"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7744,7 +7747,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+481"/>
+        <location line="+513"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7755,19 +7758,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+253"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-251"/>
-        <location line="+256"/>
+        <location line="-254"/>
+        <location line="+259"/>
         <location line="+991"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2718"/>
+        <location line="-2757"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7787,12 +7790,12 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+323"/>
+        <location line="+327"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1127"/>
+        <location line="+1159"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7814,14 +7817,14 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+253"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-244"/>
-        <location line="+247"/>
+        <location line="-247"/>
+        <location line="+250"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -7934,7 +7937,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2631"/>
+        <location line="-2670"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7949,13 +7952,13 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+386"/>
+        <location line="+390"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1247"/>
+        <location line="+1282"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

@@ -765,12 +765,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+406"/>
+        <location line="+412"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-405"/>
+        <location line="-411"/>
         <source>Steam app ID</source>
         <translation>Steam uygulama kimliği</translation>
     </message>
@@ -855,7 +855,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+295"/>
+        <location line="+301"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -926,7 +926,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-984"/>
+        <location line="-990"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -937,13 +937,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+591"/>
+        <location line="+597"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-467"/>
-        <location line="+467"/>
+        <location line="-473"/>
+        <location line="+473"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -964,7 +964,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-628"/>
+        <location line="-634"/>
         <source>Import from USB</source>
         <translation>USB&apos;den içe aktar</translation>
     </message>
@@ -1003,17 +1003,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+29"/>
-        <location line="+489"/>
+        <location line="+495"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
     <message>
-        <location line="-486"/>
+        <location line="-492"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+498"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -1052,7 +1052,7 @@ Bu geri alınamaz.</translation>
         <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-593"/>
+        <location line="-599"/>
         <source>Download %1 · %2 on disk</source>
         <translation>İndirme %1 · Diskte %2</translation>
     </message>
@@ -1067,7 +1067,7 @@ Bu geri alınamaz.</translation>
         <translation>Diskte %1</translation>
     </message>
     <message>
-        <location line="+594"/>
+        <location line="+600"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
@@ -6189,6 +6189,14 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>PortCopy</name>
+    <message>
+        <location filename="../qml/PortCopy.qml" line="+88"/>
+        <source>Connect the drive with your copy of %1.</source>
+        <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
+    </message>
+</context>
+<context>
     <name>PortCopyState</name>
     <message>
         <location filename="../qml/PortCopyState.qml" line="+156"/>
@@ -6239,12 +6247,7 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Connect the drive with your copy of %1.</source>
-        <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</source>
         <translation>Kopyanızı kullanmasına izin vermediniz. Bunu Ayarlar, Gizlilik, %1 bölümünden değiştirebilirsiniz.</translation>
     </message>
@@ -7675,7 +7678,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+490"/>
+        <location line="+494"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7695,7 +7698,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+481"/>
+        <location line="+513"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7706,19 +7709,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+253"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-251"/>
-        <location line="+256"/>
+        <location line="-254"/>
+        <location line="+259"/>
         <location line="+991"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2718"/>
+        <location line="-2757"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7738,12 +7741,12 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+323"/>
+        <location line="+327"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1127"/>
+        <location line="+1159"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7765,14 +7768,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+253"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-244"/>
-        <location line="+247"/>
+        <location line="-247"/>
+        <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -7885,7 +7888,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2631"/>
+        <location line="-2670"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7900,13 +7903,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+386"/>
+        <location line="+390"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1247"/>
+        <location line="+1282"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

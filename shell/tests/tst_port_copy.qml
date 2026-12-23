@@ -68,6 +68,7 @@ Item {
 
         function cleanup() {
             GameData.mockHoldJob(false)
+            Display.setUiScale(0)
             DeviceSettings.language = "en"
             host.width = 1280
             host.height = 720
@@ -578,6 +579,78 @@ Item {
             compare(launchSpy.count, 0, "nothing launches")
         }
 
+        // ---- Play while the copy's drive is absent, away from the game page (RUY-2075) ----
+
+        // The focus on what the player presses to play the port from `from`; returns the item that has it.
+        function goToPlay(from, id) {
+            if (from === "grid") {
+                openGames()
+                focusCard(id)
+                return find("gamesGrid")
+            }
+            if (!find("homeColumn").select(id)) {
+                Library.pinItem(id)                 // never played: in no row of its own
+                tryVerify(() => find("homeColumn").select(id), 2000, "it is on Home")
+            }
+            find("homeColumn").forceActiveFocus()
+            tryVerify(() => tc.shell.heroItem.id === id, 2000)
+            if (from === "card")
+                return find("homeColumn")
+            if (from === "menu") {
+                keyClick(Qt.Key_Menu)
+                tryVerify(() => find("optionsMenu").shown && find("optionsMenu").activeFocus, 2000, "the Options menu")
+                compare(find("optionsMenu").rows[0].id, "play")
+                return find("homeColumn")
+            }
+            // The hero shows the first row's game: only the row with the port stays.
+            for (const row of find("homeColumn").rows.filter(r => !r.ids.includes(id)))
+                Library.setHomeRowHidden(row.id, true)
+            tryVerify(() => find("homeColumn").rows[0].ids.includes(id) && find("homeColumn").select(id), 2000)
+            find("heroBlock").focusFirst()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "the hero's Play")
+            return find("homePlay")
+        }
+
+        function test_play_says_why_everywhere_data() {
+            const rows = []
+            for (const from of ["card", "hero", "grid", "menu"]) {
+                rows.push({ tag: from + "-en", from: from, lang: "en", title: "Blip Quest DX could not start",
+                            text: "Connect the drive with your copy of Blip Quest." })
+                rows.push({ tag: from + "-tr", from: from, lang: "tr", title: "Blip Quest DX başlatılamadı",
+                            text: "Kendi Blip Quest kopyanızın sürücüsünü takın." })
+            }
+            return rows
+        }
+        function test_play_says_why_everywhere(data) {
+            DeviceSettings.language = data.lang
+            start()
+            const back = goToPlay(data.from, tc.blip)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastTexts().includes(data.title), 2000, toastTexts().join("|"))
+            const toast = Notifications.model.get(toastTexts().indexOf(data.title))
+            compare([toast.kind, toast.detail], ["warning", data.text], "the game page's words, in the line that wraps")
+            compare(launchSpy.count, 0, "nothing starts")
+            compare(tc.shell.launchState, null)
+            verify(tc.shell.currentPage !== "appDetail")
+            tryVerify(() => back.activeFocus, 2000, "the focus stays")
+            openPage(tc.blip)
+            compare(line().text, data.text, "one text")
+        }
+
+        // Home's hero dims Play as the game page does, and lights it up when a copy is there.
+        function test_the_hero_dims_play_while_the_drive_is_absent() {
+            start()
+            const play = goToPlay("hero", tc.blip)
+            verify(play.dimmed)
+            verify(!tc.shell.hintList.some(h => h.action === "accept"), "no A verb for a dimmed Play")
+            Library.mockSetRomMatches(tc.blip, [tc.tanksRom])
+            tryCompare(play, "dimmed", false)
+            verify(play.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryCompare(launchSpy, "count", 1)
+            compare(launchSpy.signalArguments[0][0], tc.blip)
+        }
+
         // ---- Library1's record reaches the item whole (RUY-1985 review, DBusLibraryBackend::toItem) ----
 
         function test_the_client_reads_every_play_rom_and_rom_key() {
@@ -600,6 +673,9 @@ Item {
             DeviceSettings.language = data.lang
             start()
             tryVerify(() => toastTexts().length > 0, 2000, "the mock stick's toast")
+            dropToasts()
+        }
+        function dropToasts() {
             Notifications.pending = []
             while (Notifications.model.count > 0)
                 Notifications.dismiss(Notifications.model.get(0).toastId)
@@ -646,6 +722,23 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             shootPage(data, tc.blip)
             grabImage(tc.shell).save(shotsDir + "/needs-copy-absent-" + data.tag + ".png")
+        }
+
+        // Home's hero with the dimmed Play and the toast of an Accept on it.
+        function test_zz_shot_absent_home_data() {
+            return shotData().concat([{ tag: "200-tr", w: 1920, h: 1080, lang: "tr", size: 200 }])
+        }
+        function test_zz_shot_absent_home(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(data.size ?? 0)
+            startAt(data)
+            goToPlay("hero", tc.blip)
+            dropToasts()                // the hidden rows'
+            wait(1200)
+            keyClick(Qt.Key_Return)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-absent-home-" + data.tag + ".png")
         }
 
         function test_zz_shot_rom_page_data() { return shotData() }

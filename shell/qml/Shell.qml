@@ -1082,15 +1082,19 @@ FocusScope {
     // What Accept does for a Library item, the one answer for every place that names only the item (RUY-1703, 02 §1.5): a
     // card, Home's Play, the Options menu's Play and Resume, the package page. A game that runs comes back (one that closes
     // says so); one Play cannot start from here (a Steam game, a port that waits for its copy) opens its game page; a ROM
-    // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; everything else
-    // starts. Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is
-    // open; a game that runs comes back all the same (the read waits for Library1, which may hang).
+    // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; one whose files, or
+    // whose copy, are on an absent drive says so and starts nothing (PortCopy.playBlockedReason); everything else starts.
+    // Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is open; a game
+    // that runs comes back all the same (the read waits for Library1, which may hang).
     function acceptItem(id) {
         const runs = itemRunState(id) !== ""
         if (!runs && managePlay.busy)
             return
+        const reason = runs ? "" : PortCopy.playBlockedReason(Library.item(id))
         if (!runs && !PortCopy.canPlay(id))
             openPage("appDetail", { id: id })
+        else if (reason !== "")     // a warning, so that the reason wraps and is never cut
+            Notifications.showNamed(NamedToasts.couldNotStart, Library.item(id).title, "warning", "", "", reason)
         else if (!runs && InstallationText.romOf(Library.item(id)) !== "")
             managePlay.start(id)
         else
@@ -2455,7 +2459,7 @@ FocusScope {
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
             primaryShown: root.homeEmpty || root.heroRunning || root.heroClosing
                           || PortCopy.canPlay(root.heroItem.id ?? "")
-            primaryDimmed: root.heroClosing
+            primaryDimmed: root.heroClosing || root.heroBlocked
             secondaryText: root.homeBlank ? "" : qsTr("Details")
             holdEnabled: !root.homeBlank
 
@@ -2464,7 +2468,8 @@ FocusScope {
                     heroBlock.anchoredItem = null
             }
             onPrimaryAccepted: root.playHero()
-            onPrimaryBlocked: root.sayStillClosing(root.heroItem.title ?? root.heroItem.id)    // the only reason it is dimmed
+            // Dimmed while the game closes, or while its drive is absent (acceptItem says which).
+            onPrimaryBlocked: root.heroClosing ? root.sayStillClosing(root.heroItem.title ?? root.heroItem.id) : root.acceptItem(root.heroItem.id)
             onSecondaryAccepted: root.openDetails()
             onUpRequested: { Sfx.navigate(); sectionNav.forceActiveFocus() }
             onDownRequested: if (!root.homeBlank) { Sfx.navigate(); homeColumn.enter() }
@@ -2555,6 +2560,8 @@ FocusScope {
         return surface === "games" || surface === "apps"
     }
     readonly property bool heroClosing: !homeBlank && itemRunState(heroItem.id ?? "") === "closing"
+    // Play of the hero's item cannot start: its files, or the copy it plays, are on an absent drive.
+    readonly property bool heroBlocked: !homeBlank && !heroRunning && !heroClosing && PortCopy.playBlockedReason(heroItem) !== ""
     readonly property bool heroRunning: !homeBlank && itemRunState(heroItem.id ?? "") === "running"
     // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
     // hero is blank and keeps the focus for its first button, and no key acts on it.
@@ -2665,7 +2672,7 @@ FocusScope {
     // Accept on a card of Home (the hero follows the card): what the hero's Play does; a card that starts or comes back
     // pulses.
     function playCard() {
-        if (!homeBlank && (heroRunning || PortCopy.canPlay(heroItem.id)))
+        if (!homeBlank && (heroRunning || (PortCopy.canPlay(heroItem.id) && !heroBlocked)))
             homeColumn.currentCard()?.pulse()
         playHero()
     }
