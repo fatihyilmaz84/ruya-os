@@ -269,7 +269,7 @@ Item {
             Library.profile = ""
             compare(Library.homeRows, [])
             verify(!Library.homeLoaded)
-            compare(Library.mockPendingReplies(), 0, "and none is asked for")
+            compare(Library.mockPendingReplies(), 1, "nobody's list is asked for, and no Home")
         }
     }
 }

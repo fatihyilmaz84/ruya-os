@@ -308,6 +308,19 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/21-games-grid.png")
         }
 
+        // RUY-2091: no game is known yet, and the library is still read.
+        function test_zz_screenshots_loading() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Library.resetMockForTests("steamonly")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => find("gamesLoading")?.activeFocus ?? false)
+            wait(800)
+            grabImage(tc.shell).save(shotsDir + "/21c-games-loading.png")
+        }
+
         // T-386: Play on a game the service refuses.
         function test_zz_screenshots_launch_failed() {
             if (!shotsDir)
