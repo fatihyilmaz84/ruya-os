@@ -368,6 +368,12 @@ void GameData::mockAddNeedsSystem(const QStringList &ids)
         mock->addNeedsSystem(ids);
 }
 
+void GameData::mockAddCopy(const QString &id, const QString &of, bool dropped)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->addCopy(id, of, dropped);
+}
+
 QVariantMap GameData::mockEntries() const
 {
     QVariantMap out;
