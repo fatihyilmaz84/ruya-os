@@ -467,6 +467,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// The service's own draw: always below the number given, and not always the same.
+    #[test]
+    fn the_real_draw_is_below_its_number_and_varies() {
+        for below in 1..=60 {
+            assert!((0..50).all(|_| draw(below) < below), "{below}");
+        }
+        let drawn: BTreeSet<usize> = (0..200).map(|_| draw(60)).collect();
+        assert!(drawn.len() > 1, "{drawn:?}");
+    }
+
     /// When each picture of a run over `t`'s wanted ones was asked, from the first; request `n`
     /// takes `took(n)`.
     fn asked_at(t: &Ident, source: &mut FakeSource, took: fn(usize) -> Duration) -> Vec<Duration> {

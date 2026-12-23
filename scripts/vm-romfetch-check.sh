@@ -36,9 +36,13 @@
 #   offline  needs the Internet, and turns the guest's networking OFF for about a minute (ADR-048 A38, RUY-2196), so it is
 #          no part of check: with it off ruya-gamedata starts, wants the cover of art's planted entry and is refused
 #          (unreachable); with it on again the cover arrives within 2 minutes, though the timer waits for 15, as
-#          ruya-devices says Connected; the service was not restarted and the missed file never named the picture. It
-#          runs detached (offline-run in the unit ruya-romfetch-offline, which turns networking on again however it
-#          ends) and prints that run's lines when the ssh session outlives the outage; else ask for them:
+#          ruya-devices says Connected; the service was not restarted and the missed file is the same after the outage. It
+#          runs detached (offline-run in the unit ruya-romfetch-offline, which ends after 15 minutes at the latest and
+#          turns networking on again however it ends) and prints that run's lines when the ssh session outlives the
+#          outage; else ask for them with offline-result. NetworkManager keeps "off" across a reboot
+#          (NetworkManager.state, read at its start): the mode writes "on" back into that file while networking is off,
+#          so a machine that is reset in that minute comes up with its network (not tried yet: prove it in the VM before
+#          this mode runs on the Dell). What the mode planted is then put back by the next art or offline run
 #   offline-result  waits for the detached run and prints its lines; fails when it did not end passed
 #   offline-run  the detached run itself: only offline starts it
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
@@ -77,6 +81,7 @@ art_backup="${ROMFETCH_ART_BACKUP:-/var/tmp/ruya-romfetch-art-backup}"
 offline_unit=ruya-romfetch-offline.service
 offline_log="${ROMFETCH_OFFLINE_LOG:-/var/tmp/ruya-romfetch-offline.log}"
 offline_tries="${ROMFETCH_OFFLINE_TRIES:-120}"
+nm_state="${ROMFETCH_NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"
 fail=0
 pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -285,9 +290,9 @@ art_restore_files() {
 }
 
 # art_plant: an identified nes entry without a cover, $art_id, in the collection and the index, its sha1 (of the kept nes
-# table's row of $title) in $art_sha; artwork on, ruya-gamedata stopped. Fails with its reason; art_unplant undoes it.
+# table's row of $title); artwork on, ruya-gamedata stopped. Fails with its reason; art_unplant undoes it.
 art_plant() {
-    local i f table="$gd_state/dat-nes.table"
+    local i f sha table="$gd_state/dat-nes.table"
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/" || { bad "cannot copy the probe to $helpers"; return 1; }
     echo "info: this mode EMPTIES $art_dir (the planted one-entry index, then DeleteArtwork); with artwork on the covers are fetched again afterwards"
     artwork_keep || { bad "cannot read the artwork setting"; return 1; }
@@ -311,10 +316,10 @@ art_plant() {
         gd_restart || { bad "$gd_unit did not answer after the restart"; return 1; }
         for i in $(seq 1 "$art_tries"); do [ -f "$table" ] && break; sleep 1; done
     fi
-    art_sha="$(row_sha "$table" "$title" 2>&1)"
-    if ! echo "$art_sha" | grep -qE '^[0-9a-f]{40}$'; then bad "the kept nes table has no row '$title': '$art_sha'"; return 1; fi
+    sha="$(row_sha "$table" "$title" 2>&1)"
+    if ! echo "$sha" | grep -qE '^[0-9a-f]{40}$'; then bad "the kept nes table has no row '$title': '$sha'"; return 1; fi
     pass "the kept nes table has the row '$title'"
-    gd_index "$art_sha" || { bad "cannot plant the index"; return 1; }
+    gd_index "$sha" || { bad "cannot plant the index"; return 1; }
 }
 
 check_art() {
@@ -363,17 +368,24 @@ check_art() {
     rm -rf "${work:?}"
 }
 
-# gd_pid: ruya-gamedata's main process; gd_missed: whether the missed file names the planted picture.
+# gd_pid: ruya-gamedata's main process; gd_missed: the missed file's checksum ("none": there is no file).
 gd_pid() { systemctl show "$gd_unit" -p MainPID | prop MainPID; }
-gd_missed() { grep -qF "nes $art_sha " "$gd_state/missed-art" 2>/dev/null; }
+gd_missed() { if [ -e "$gd_state/missed-art" ]; then sha256sum < "$gd_state/missed-art"; else echo none; fi; }
+# nm_on_at_boot: NetworkManager starts with networking on, though it is off now (it reads the file at its start only).
+nm_on_at_boot() {
+    sed -i 's/^NetworkingEnabled=false$/NetworkingEnabled=true/' "$nm_state" && sync "$nm_state" \
+        && grep -qx 'NetworkingEnabled=true' "$nm_state"
+}
 
 check_offline() {
-    local out since pid i start
+    local out since pid i start missed
     echo "--- offline: a cover refused while the network is away arrives when it is back (ADR-048 A38; needs the Internet)"
     art_plant || return
+    missed="$(gd_missed)"
     nmcli networking off
     out="$(nmcli networking 2>&1 | tr -d '\r')"
     if [ "$out" = disabled ]; then pass "networking is off"; else bad "networking is '$out' after nmcli networking off"; return; fi
+    if nm_on_at_boot; then pass "a reset now would bring networking back"; else bad "$nm_state does not say that networking is on at the next start"; return; fi
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
     for i in $(seq 1 "$art_tries"); do
@@ -383,7 +395,6 @@ check_offline() {
     done
     expect "offline: the cover is refused and asked again later" "$out" "^ruya-gamedata: art: $art_id: the helper refused: (unreachable|timeout); asked again later\$"
     if [ -z "$(art_files)" ]; then pass "offline: no cover is stored"; else bad "offline: a cover arrived: $(art_files | tr '\n' ' ')"; fi
-    if gd_missed; then bad "offline: the missed file names the picture"; else pass "offline: the missed file does not name the picture"; fi
     pid="$(gd_pid)"
     nmcli networking on
     start="$SECONDS"
@@ -392,17 +403,17 @@ check_offline() {
     else bad "no cover $((SECONDS - start)) s after networking was turned on"; fi
     out="$(gd_pid)"
     if [ -n "$pid" ] && [ "$out" = "$pid" ]; then pass "and without a restart of $gd_unit"; else bad "$gd_unit's process was '$pid', is '$out'"; fi
-    if gd_missed; then bad "the missed file names the picture after the outage"; else pass "the missed file is as before the outage"; fi
+    if [ "$(gd_missed)" = "$missed" ]; then pass "the missed file is as before the outage"; else bad "the outage changed the missed file"; fi
     art_unplant
     rm -rf "${work:?}"
 }
 
 # offline_start: check_offline in a unit of its own, which outlives this ssh session and turns networking on again
-# however it ends.
+# however it ends, a run that hangs included (RuntimeMaxSec: more than all of the check's waits together).
 offline_start() {
     if systemctl is-active -q "$offline_unit"; then echo "FAIL: $offline_unit runs already: see offline-result"; return 1; fi
     rm -f "$offline_log"
-    systemd-run --quiet --collect --unit="$offline_unit" -p "ExecStopPost=/usr/bin/nmcli networking on" \
+    systemd-run --quiet --collect --unit="$offline_unit" -p RuntimeMaxSec=15min -p "ExecStopPost=/usr/bin/nmcli networking on" \
         -- bash -c 'exec bash "$0" offline-run > "$1" 2>&1' "$here/${0##*/}" "$offline_log" \
         || { echo "FAIL: cannot start $offline_unit"; return 1; }
     echo "info: networking goes off for about a minute; if this session ends, run: $0 offline-result"

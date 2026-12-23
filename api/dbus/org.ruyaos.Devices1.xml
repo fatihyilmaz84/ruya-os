@@ -345,10 +345,14 @@
     <signal name="NetworksChanged"/>
 
     <!--
-      The console is connected (ADR-048 A38 point 5, RUY-2196): sent whenever State becomes "connected",
-      and once when the service starts and its first reading says so. It carries nothing, so its follower
-      learns only that: ruya-gamedata, which may receive this signal and no property of this interface,
-      makes the box art's waiting try on it. Not sent when Primary, a signal strength or the list changes.
+      The console is connected (ADR-048 A38 point 5, RUY-2196): sent whenever a reading finds that State
+      became "connected", the service's first successful reading included. It is a hint that a waiting try
+      is worth making now, not a promise: the network may be gone again when it arrives, and a flapping
+      link sends it again, so a follower paces itself. A drop too short for the service to read sends
+      nothing, and a follower that was not listening gets no repeat, so a follower keeps its own timer. It
+      carries nothing: ruya-gamedata, which may receive this signal and no property of this interface, makes
+      the box art's waiting try on it. Not sent when Primary, a signal strength or the list changes while
+      State stays "connected".
     -->
     <signal name="Connected"/>
 

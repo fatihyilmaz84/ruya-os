@@ -7381,8 +7381,11 @@ if tool == "nmcli":
         print("disabled" if marked("fake-offline") else "enabled")
     elif args == ["networking", "off"] and "stays_on" not in bugs:
         mark("fake-offline")
+        # NetworkManager remembers it for its next start.
+        open(os.environ["ROMFETCH_NM_STATE"], "w").write("[main]\n%sWirelessEnabled=true\n" % ("" if "nm_other" in bugs else "NetworkingEnabled=false\n"))
     elif args == ["networking", "on"] and marked("fake-offline"):
         os.remove(os.path.join(gd, "fake-offline"))
+        shutil.copyfile(os.environ["ROMFETCH_NM_STATE"], os.path.join(gd, "fake-nm-was"))
         if "gd_dies" in bugs:
             mark("fake-died")
         if "no_signal" not in bugs:
@@ -7528,7 +7531,7 @@ romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
         ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 ROMFETCH_SESSION_TRIES=1 \
-        ROMFETCH_OFFLINE_LOG="$rf/offline.log" ROMFETCH_OFFLINE_TRIES=2 \
+        ROMFETCH_OFFLINE_LOG="$rf/offline.log" ROMFETCH_OFFLINE_TRIES=2 ROMFETCH_NM_STATE="$rf/nm.state" \
         FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 rf_setting() { cat "$rf/gd/fake-artwork"; }
@@ -7618,16 +7621,19 @@ expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
 expect_lacks "romfetch check: never turns networking off" "$(romfetch check)" "networking is off"
 out="$(romfetch offline)"; rc=$?
 for want in "PASS: networking is off" "PASS: offline: the cover is refused and asked again later" "PASS: offline: no cover is stored" \
-    "PASS: offline: the missed file does not name the picture" "s after networking was turned on, without the 15-minute wait" \
+    "PASS: a reset now would bring networking back" "s after networking was turned on, without the 15-minute wait" \
     "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed file is as before the outage" "ALL CHECKS PASSED"; do
     expect_contains "romfetch offline: $want" "$out" "$want"
 done
 [ "$rc" = 0 ] && pass "romfetch offline: exit 0" || fail "romfetch offline: exit $rc"
 expect_contains "romfetch offline: its unit turns networking on however it ends" "$(cat "$rf/gd/fake-run")" "ExecStopPost=/usr/bin/nmcli networking on"
+expect_contains "romfetch offline: its unit ends a run that hangs" "$(cat "$rf/gd/fake-run")" "RuntimeMaxSec=15min"
+[ "$(cat "$rf/gd/fake-nm-was")" = "$(printf '[main]\nNetworkingEnabled=true\nWirelessEnabled=true')" ] \
+    && pass "romfetch offline: NetworkManager's file says on while networking is off" || fail "romfetch offline: NetworkManager's file was '$(cat "$rf/gd/fake-nm-was")'"
 [ "$(cat "$rf/gd/index.json")" = "$rf_index" ] && [ -z "$(ls -A "$rf/art")" ] && [ ! -d "$rf/art-backup" ] && [ "$(rf_setting)" = true ] \
     && pass "romfetch offline: puts back what it planted" || fail "romfetch offline: leaves the index '$(cat "$rf/gd/index.json")', art '$(ls -A "$rf/art")'"
 for case in "stays_on:FAIL: networking is 'enabled' after nmcli networking off" "no_signal:FAIL: no cover " \
-    "offline_miss:FAIL: offline: the missed file names the picture" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
+    "offline_miss:FAIL: the outage changed the missed file" "nm_other:FAIL: $rf/nm.state does not say that networking is on at the next start" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
     "run_dies:FAIL: no run of offline left its lines"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch offline)"; rc=$?
     expect_contains "romfetch offline: ${case%%:*} FAILs" "$out" "${case#*:}"
