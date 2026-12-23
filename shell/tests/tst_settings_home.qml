@@ -406,7 +406,7 @@ Item {
             verify(pane.viewport.height < 4 * held.height, "the pane is too short for all")
         }
 
-        // On its way too, a cancel included: the view does not run ahead of it.
+        // On its way too, a cancel included: the view does not run ahead of it, and the row it passes glides by.
         function test_a_lifted_row_glides_inside_a_short_pane() {
             Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
             Display.setUiScale(200)
@@ -418,10 +418,18 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(held, "raise", 8 * tc.shell.u)
             Theme.motionFactor = 1.0                    // the glide is the subject
-            const passing = []
-            row("pinned").placeChanged.connect(() => passing.push(row("pinned").place))
+            const seen = ({})
+            for (const id of ["pinned", "added", puzzleRow])
+                row(id).placeChanged.connect(() => seen[id].push(row(id).place))
             for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Escape]) {
                 const was = held.y
+                const drawn = ({})
+                const at = order().indexOf("continue")
+                const passed = order()[key === Qt.Key_Down ? at + 1 : at - 1]
+                for (const id of ["pinned", "added", puzzleRow]) {
+                    seen[id] = []
+                    drawn[id] = row(id).place
+                }
                 keyClick(key)
                 tryVerify(() => held.y !== was)
                 for (let i = 0; i < 25; ++i) {
@@ -429,8 +437,9 @@ Item {
                     verify(top >= -room && top + held.height <= pane.viewport.height + room, "after key " + key + ": " + top + " of " + pane.viewport.height)
                     wait(16)
                 }
+                const end = row(passed).place
+                verify(seen[passed].some(p => (p - drawn[passed]) * (p - end) < 0), "after key " + key + " it glided: " + drawn[passed] + " " + seen[passed])
             }
-            verify(new Set(passing).size > 4, "the others pass: " + passing)
         }
 
         // Dropped, and the changed Home is not read yet: the chip is dim and picks nothing up, without a sound.
