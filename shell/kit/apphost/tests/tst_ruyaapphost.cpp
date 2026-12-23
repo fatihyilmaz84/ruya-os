@@ -790,8 +790,10 @@ private slots:
         QVERIFY(hadApplication);
         QCOMPARE(player->worker(), nullptr);
         sfx.select();                               // silent, no crash
-        player->preload(sfx.file(Sfx::Cue::Select));
-        QCOMPARE(player->worker(), nullptr);        // and opens nothing again
+        const QUrl unseen = QUrl::fromLocalFile(m_root->filePath(QStringLiteral("unseen.wav")));
+        player->preload(unseen);                    // a file it does not have yet opens nothing again
+        player->play(unseen, 1.0);
+        QCOMPARE(player->worker(), nullptr);
         delete player;
         sfx.select();
     }

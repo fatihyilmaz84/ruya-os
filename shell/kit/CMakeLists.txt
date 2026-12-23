@@ -10,6 +10,13 @@ cmake_minimum_required(VERSION 3.21)
 # An app's host for these hooks is RuyaAppHost (apphost/, A4), built beside the SHARED kit only.
 project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
 
+# Every library of the kit, the private static ones too, exports only what its source marks (RUYAKIT_EXPORT,
+# RUYAAPPHOST_EXPORT, a QML module's registration), as on Windows. Without this a class of ours is in every
+# app's symbol table, and an app's own class of the same name is called in its place (RUY-2200).
+# scripts/lint-kit-exports.sh reads the built libraries.
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
 if(PROJECT_IS_TOP_LEVEL)
     set(_ruyakit_shared_default ON)
 else()
