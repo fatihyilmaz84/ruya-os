@@ -299,7 +299,8 @@ enum Probe {
     Deny,
     /// A library scope allowed: `ok` at once.
     Allow,
-    /// A `hash` allowed: look the collection up; the keys that allow it.
+    /// A `hash` with no denied SHA-1 and an allowed key (one SHA-1's or a library's): look the
+    /// collection up; the keys that allow it.
     Lookup(Admit),
     /// Unset: the shell asks the player.
     Ask,
@@ -340,7 +341,7 @@ fn probe(door: &Platform, id: &Identity, scope: &Scope) -> Result<Probe, Status>
             let (roms, library) = states.split_at(sha1s.len());
             if roms.contains(&State::Deny) {
                 Probe::Deny
-            } else if roms.iter().all(allowed) || library.iter().any(allowed) {
+            } else if states.iter().any(allowed) {
                 let allowed_keys = |from: &[String], states: &[State]| -> Vec<String> {
                     from.iter()
                         .zip(states)
@@ -1163,10 +1164,11 @@ fn go_on(door: &mut Platform, request: &str) -> Option<Lookup> {
     go_on_by(door, request, probed)
 }
 
-/// [`go_on`] with the keys just read. An allowed `hash` is `ok` with its matches, granted to the
-/// instance this time (so `ListRoms("held")` and `OpenRom` see them); while they are not known it
-/// waits for their lookup, which the adapter runs when it is returned. No match goes to the shell
-/// like an unset key (the card offers Import).
+/// [`go_on`] with the keys just read. An allowed `hash` is `ok` with the matches a key allows
+/// ([`Admit::key_for`]), granted to the instance this time (so `ListRoms("held")` and `OpenRom` see
+/// them); while they are not known it waits for their lookup, which the adapter runs when it is
+/// returned. A match under an unset key is neither given nor named (A39). No allowed match goes to
+/// the shell like an unset key (the card offers Import when nothing matches at all).
 fn go_on_by(door: &mut Platform, request: &str, probed: Result<Probe, Status>) -> Option<Lookup> {
     let roms = handler(door).ok()?;
     let admit = match probed {
@@ -3731,7 +3733,7 @@ pub(crate) mod tests {
     }
 
     /// Every end of the wait that is not the started ROM goes on by the stored keys: an allow gives
-    /// all its matches with no card, asked before the record or after it.
+    /// all the matches it covers with no card, asked before the record or after it.
     #[test]
     fn without_a_started_copy_an_allow_gives_all_its_matches() {
         let both = [entry(1), entry(2)];
@@ -3899,7 +3901,8 @@ pub(crate) mod tests {
     }
 
     /// The keys are read again when the wait ends, by the record or the deadline: a no stored meanwhile
-    /// wins, an allow cleared meanwhile is the card, one stored meanwhile gives its matches.
+    /// wins, an allow cleared meanwhile gives nothing and with none left it is the card, one stored
+    /// meanwhile gives its matches.
     #[test]
     fn the_keys_of_the_waits_end_decide() {
         for at_deadline in [true, false] {
@@ -3931,7 +3934,14 @@ pub(crate) mod tests {
             assert_eq!(response(&notices).0, Status::Cancelled, "{what}");
             assert!(t.held(&a).is_empty(), "{what}");
 
+            // One of the two cleared: the other's allow still answers, without the cleared one (A39).
             let (t, a) = asked();
+            clear(&t, 2);
+            end(&t);
+            answered_with(&t, &a, &[entry(1)], &what);
+
+            let (t, a) = asked();
+            clear(&t, 1);
             clear(&t, 2);
             end(&t);
             assert!(requested(&t.notices()), "{what}: cleared is the card");
@@ -4768,6 +4778,78 @@ pub(crate) mod tests {
         t.look_up(opened.lookup.expect("looks up"));
         assert_eq!(response(&t.notices()).1, vec![entry(1)]);
         assert!(t.open(&apps[2], &entry(1)).is_ok());
+    }
+
+    // ---- RUY-2199 (ADR-048 A39): one allowed SHA-1 of several is enough ----
+
+    /// The owner's case: a port names two dumps and the player has one. Always for it, and the next
+    /// instance gets it with no word to the shell, until another maker's build is installed.
+    #[test]
+    fn an_always_for_the_one_copy_of_two_dumps_is_not_asked_again() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let dumps = hash("snes", &[sha1(99), sha1(1)]);
+        let opened = t.request(&apps[0], "hash", &dumps);
+        assert!(requested(&t.notices()), "unset: the card");
+        assert_eq!(t.answer(&opened.request, "always", &[entry(1)]), Status::Ok);
+        t.notices();
+        let opened = t.request(&apps[1], "hash", &dumps);
+        t.look_up(opened.lookup.expect("the one allow looks up"));
+        answered_with(&t, &apps[1], &[entry(1)], "the next instance");
+        // ADR-064: the choice was for that build. Another maker's asks, before any lookup.
+        t.library
+            .installs(&[(APP, "0c".repeat(32).as_str(), Some("remote:x"))]);
+        assert!(block_on(t.apps.read(&t.core)));
+        let opened = t.request(&apps[2], "hash", &dumps);
+        assert_eq!(opened.lookup, None);
+        assert!(requested(&t.notices()), "another maker's build: the card");
+    }
+
+    /// Two copies, one allowed: that one alone is given and named. The other can be neither listed
+    /// nor opened, and a clear or a deny of the key ends what it gave.
+    #[test]
+    fn of_two_copies_only_the_allowed_one_is_given() {
+        for deny in [false, true] {
+            let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+            let key = rom_key(&sha1(2));
+            t.set("p1", APP, &key, true);
+            let opened = t.request(&apps[0], "hash", &both_dumps());
+            t.look_up(opened.lookup.expect("looks up"));
+            answered_with(&t, &apps[0], &[entry(2)], "one of two");
+            assert_eq!(t.list(&apps[0], "held").map(|l| l.len()), Ok(1));
+            assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::NotAllowed));
+            drop(t.open(&apps[0], &entry(2)).expect("allowed"));
+            if deny {
+                t.set("p1", APP, &key, false);
+            } else {
+                let cleared = t.door().clear_permission("p1", APP, &key, Manager::Shell);
+                assert_eq!(cleared, Status::Ok);
+            }
+            assert_eq!(t.held(&apps[0]), Vec::<String>::new(), "deny {deny}");
+            assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotAllowed));
+            // The next request: a no is `cancelled` with no card, an unset key asks.
+            let opened = t.request(&apps[1], "hash", &both_dumps());
+            assert_eq!(opened.lookup, None, "deny {deny}");
+            let notices = t.notices();
+            assert_eq!(requested(&notices), !deny, "deny {deny}");
+            if deny {
+                assert_eq!(response(&notices).0, Status::Cancelled);
+            }
+        }
+    }
+
+    /// The allowed dump is not in the collection and an unset one is: the shell asks, and the app
+    /// neither holds the other nor hears of it.
+    #[test]
+    fn an_allowed_dump_that_is_not_there_asks_for_the_unset_one() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, &rom_key(&sha1(99)), true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(99), sha1(1)]));
+        t.look_up(opened.lookup.expect("looks up"));
+        let notices = t.notices();
+        assert!(matches!(notices[..], [Notice::Requested(_)]), "{notices:?}");
+        assert_eq!(t.held(&apps[0]), Vec::<String>::new());
+        assert_eq!(t.answer(&opened.request, "once", &[entry(1)]), Status::Ok);
+        assert_eq!(response(&t.notices()).1, vec![entry(1)]);
     }
 
     // ---- the door's parts ----
