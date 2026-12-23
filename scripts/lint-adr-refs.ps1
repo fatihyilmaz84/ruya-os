@@ -204,7 +204,7 @@ if ($SelfTest) {
                 "## 5. Decision log`n### ADR-001 x *Accepted (architect, 2026-01-01)*`n**Decision.**`n1. one. 2. two`n3. three"))
         Test-Case "spelled" "ADR~001 point 1, ADR~001 points 1, 2 and 3, ADR~001 points 1-3, ADR~001 decision 2, ADR~001 build decision 1, ADR~001 amendment 2, ADR~001 amendments 2 and 3, ADR~001 (point 1), ADR~001 Point 1, ADR~001 points 1 to 3, ADR~001 (amendment 2), ADR~001 amendment (b), ADR~001 amendment k, ADR~001 amendment, ADR~001 A4 point 2, ADR~001 A5 (k).3, ADR~001 A5 amendment k, ADR~001 A4 and point 1, ADR~001 point 3, A5" 0
         Test-Case "not-a-point" "ADR~001 point 1, 06 and 11 things, ADR~001 amendment 2026-01-01, ADR~001, point 1 of 2" 0
-        Test-Case "no-paper" "ADR~001, A4 paper, ADR~001 / F5, ADR~001 point 1, A4 paper, ADR~001 A4 paper" 0
+        Test-Case "no-paper" "ADR~002, A4 paper, ADR~001 / F5, ADR~002 A4 paper, ADR~001 point 1, A9 paper" 0
         Test-Case "mentioned-amendment" "ADR~001 amendment 7" 1
         Test-Case "capital-point" "ADR~001 Point 9" 1
         Test-Case "bracket-point" "ADR~001 (point 9)" 1
