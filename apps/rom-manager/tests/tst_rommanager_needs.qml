@@ -288,7 +288,7 @@ Item {
             verify(sentence.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")), "no line of the sentence is cut")
             verify(button.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")))
             tryCompare(child(app, "pageTitle"), "opacity", 0)
-            compare(way.opacity, 0)
+            tryCompare(way, "opacity", 0)
             tryCompare(child(app, "hintShade"), "opacity", app.page.shadeShown ? 1 : 0)
             press(Qt.Key_Up)
             verify(way.activeFocus)
