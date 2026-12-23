@@ -47,8 +47,8 @@ Pages, settings controls, modals from pages, text input (`TextEntry`, never a ra
 - Every `init()` starts with `verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())` (T-127: re-activates the window or fails clearly). Copy it into new test files.
 - **Test motion scale:** tests run with duration tokens at a tenth (`windowGuard`); a test whose subject is a duration sets `Theme.motionFactor = 1.0` itself, with a comment. Wait on fades with `tryVerify`/`tryCompare` or `Theme.pageMs + n`, never a literal `wait(300)`; times that are not tokens are not scaled (`PATTERNS.md`, "Test motion scale").
 - Drive the UI with `keyClick()` using only the keys listed above, unless a test is specifically about keyboard input.
-- **Test member lint** (in `test`) fails on a member QML cannot see: expose it, never silence it (`PATTERNS.md`).
-- Iterate with `dev.ps1 qml tst_x` (PARTIAL: that file only, no lints); `test` still gates.
+- **Test member lint** (in `test`, `qml` and `kit`) fails on a member QML cannot see: expose it, never silence it (`PATTERNS.md`).
+- Iterate with `dev.ps1 qml tst_x` (PARTIAL: that file, qmllint and the test member lint); `test` still gates.
 - Find elements by `objectName` (`findChild(shell, "name")`); assert focus (`activeFocus`) after every navigation step that matters.
 - Wait with `tryCompare`/`tryVerify(() => …)`, **never** `tryCompare` on a `QVariantList`'s `length` (it polls a frozen copy). `tryCompare(x, "opacity", 1)` is fuzzy: a property derived from the exact end gets its own `tryVerify` (T-421).
 - State that would leak between tests (lockouts, created profiles) gets its own `tst_*.qml` file.
