@@ -1099,9 +1099,10 @@ Item {
                                             readonly property bool focused: action.focused && menu.leaveCol === index
                                             readonly property string label: menu.labelOf(modelData)
                                             readonly property real half: (leaveRow.width - leaveRow.spacing) / 2
+                                            readonly property real padding: Theme.spaceS * menu.u
                                             // What a label asks for beyond its half.
                                             function excessOf(metrics) {
-                                                return Math.max(0, Math.ceil(metrics.advanceWidth) + 2 * Theme.spaceM * menu.u - half)
+                                                return Math.max(0, Math.ceil(metrics.advanceWidth) + 2 * padding - half)
                                             }
                                             TextMetrics { id: ownLabel; font: leaveText.font; text: leavePill.label }
                                             TextMetrics { id: otherLabel; font: leaveText.font; text: menu.labelOf(menu.leaveIds[1 - leavePill.index]) }
@@ -1118,7 +1119,7 @@ Item {
                                                 id: leaveText
                                                 objectName: "hubLeaveLabel_" + leavePill.modelData
                                                 anchors.centerIn: parent
-                                                width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceM * menu.u)
+                                                width: Math.min(implicitWidth, parent.width - 2 * leavePill.padding)
                                                 textFormat: Text.PlainText
                                                 text: leavePill.label
                                                 color: Theme.text

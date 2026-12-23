@@ -94,6 +94,9 @@ Item {
         function cleanup() {
             DeviceSettings.reducedMotion = false
             DeviceSettings.language = "en"
+            host.width = 1280
+            host.height = 720
+            Display.setUiScale(0)
             Batteries.mockReset()   // a battery test's devices must not toast low into the next test's centre
         }
 
@@ -669,7 +672,15 @@ Item {
         }
 
         // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana sayfa" and is read whole.
-        function test_a_long_leave_label_is_read_whole() {
+        // At every size: a label's width does not scale exactly with the unit.
+        function test_a_long_leave_label_is_read_whole_data() {
+            return [{ tag: "720 100", h: 720, scale: 100 }, { tag: "720 125", h: 720, scale: 125 },
+                    { tag: "1080 100", h: 1080, scale: 100 }, { tag: "1080 125", h: 1080, scale: 125 }]
+        }
+        function test_a_long_leave_label_is_read_whole(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            Display.setUiScale(data.scale)
             DeviceSettings.language = "tr"
             start()
             Session.launch("org.example.Player", "p2")
