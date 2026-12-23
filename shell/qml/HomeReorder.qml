@@ -18,6 +18,9 @@ QtObject {
 
     // The element that is lifted, "" for none.
     readonly property string lifted: move && !move.dropped ? move.id : ""
+    // Where it stands now, from 1, of `count`: what the player sees, so without what the view leaves out.
+    readonly property int place: lifted !== "" ? move.to + 1 : 0
+    readonly property int count: ids.length
     // True while the order changes by a step, a cancel or a refusal: the view glides to the new places then, and only then.
     property bool gliding: false
 
@@ -48,13 +51,14 @@ QtObject {
         return out
     }
 
-    // There is another place for element `id`.
+    // Element `id` can be picked up now: there is another place for it, no move is going on or waits for the changed Home, and
+    // the Library has everything that is shown (else a place here is none there).
     function canLift(id) {
-        return ids.length > 1 && ids.includes(id)
+        return !move && ids.length > 1 && ids.includes(id) && ids.every(i => stored.includes(i))
     }
     // Picks element `id` up; false when it cannot be moved now.
     function lift(id) {
-        if (move || !canLift(id) || !ids.every(i => stored.includes(i)))
+        if (!canLift(id))
             return false
         const at = ids.indexOf(id)
         move = { id: id, from: at, to: at, key: idsKey, dropped: false }
@@ -114,14 +118,15 @@ QtObject {
         return true
     }
 
-    readonly property var hints: [{ action: "accept", text: qsTr("Drop", "Hint: put the moved row or game down here") },
+    readonly property var hints: [{ actions: pins ? ["left", "right"] : ["up", "down"], text: qsTr("Move") },
+                                  { action: "accept", text: qsTr("Drop", "Hint: put the moved row or game down here") },
                                   { action: "back", text: qsTr("Cancel") }]
     // What a screen reader says of the lifted element `name`.
     function spoken(name) {
         const button = action => Glyphs.glyphFor(action, InputSource.activeFamily, InputSource.confirmButton).name
-        const text = pins ? qsTr("%1, moving. Left and right to move, %2 to drop, %3 to cancel", "%1: a game; %2 and %3: buttons")
-                          : qsTr("%1, moving. Up and down to move, %2 to drop, %3 to cancel", "%1: a row of Home; %2 and %3: buttons")
-        return text.arg(name).arg(button("accept")).arg(button("back"))
+        const text = pins ? qsTr("%5, moving, %1 of %2. Left and right to move, %3 to drop, %4 to cancel", "%5: a game, at place %1 of %2; %3 and %4: buttons")
+                          : qsTr("%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel", "%5: a row of Home, at place %1 of %2; %3 and %4: buttons")
+        return text.arg(place).arg(count).arg(button("accept")).arg(button("back")).arg(name)     // the name last: it may hold a "%1"
     }
 
     // For its table of the Guide keys only.

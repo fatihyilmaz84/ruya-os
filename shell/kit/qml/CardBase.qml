@@ -28,8 +28,11 @@ Item {
     // and the Hold ring. The owner sets it from the rule that puts Options in its hint bar.
     property bool optionsOffered: false
     // It is picked up to be moved (04 §5.7): larger, above every other card, over a deeper shadow, with the Moving badge in
-    // place of the state pill (a small cover has no room for both; the pill is back at the drop).
+    // place of the state pill (a small cover has no room for both; the pill is back at the drop). Internal (RUY-2077): this is
+    // the look only. The owner moves the card, keeps the focus on it, dims the others and sets the place that the badge says.
     property bool lifted: false
+    property int movePlace: 0       // from 1, of `moveCount`
+    property int moveCount: 0
     readonly property bool lit: focused || anchored || lifted
     property bool running: facts ? facts.running : false
     property bool closing: facts ? facts.closing : false    // Close game was asked and the game has not ended yet (T-458)
@@ -77,6 +80,10 @@ Item {
                                       : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected")
                                       : needsCopy ? qsTr("Copy needed", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
                                       : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
+
+    // The same as a picture, for a cover that is too narrow for the word (04 §5 Badge).
+    readonly property string stateGlyph: closing ? "close" : running ? "play_arrow" : installing ? "download"
+                                       : unavailable ? "link_off" : needsCopy ? "note_add" : unidentified ? "help" : ""
 
     scale: lifted ? Theme.liftScale : lit ? Theme.focusScale : 1.0
     z: lifted ? 2 : lit ? 1 : 0
@@ -141,9 +148,10 @@ Item {
         Badge {
             objectName: "artCardPill"
             anchors { right: parent.right; top: parent.top; margins: Theme.spaceXs * card.u }
-            // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); eliding is
-            // the safety net, and the accessible name has them whole.
-            width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceXs * card.u)
+            // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); where they do
+            // not (a large UI size) the state's glyph says it, and the accessible name has the word.
+            maxWidth: parent.width - 2 * Theme.spaceXs * card.u
+            glyph: card.stateGlyph
             u: card.u
             visible: card.pillOffered && card.stateText.length > 0 && !card.lifted
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
@@ -157,7 +165,9 @@ Item {
             active: card.lifted
             sourceComponent: MovingBadge {
                 objectName: "cardMovingBadge"
-                width: Math.min(implicitWidth, card.width - 2 * Theme.spaceXs * card.u)
+                maxWidth: card.width - (Theme.spaceXs + Theme.spaceXxs) * card.u      // the words fit a 224 u cover up to "9 of 9"
+                place: card.movePlace
+                count: card.moveCount
                 u: card.u
             }
         }

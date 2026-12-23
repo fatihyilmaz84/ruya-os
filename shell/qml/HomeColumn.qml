@@ -355,6 +355,8 @@ Item {
                 liftedId: itemId === "pinned" ? column.pinOrder.lifted : ""
                 dimmed: column.reorder !== null && !lifted && liftedId === ""
                 gliding: column.pinOrder.gliding
+                movePlace: column.reorder?.place ?? 0
+                moveCount: column.reorder?.count ?? 0
                 focused: column.activeFocus && column.currentRow === index && !column.onTitle
                 titleFocused: column.activeFocus && column.currentRow === index && column.onTitle
                 titleAnchored: column.titleOptionsOpenFor === itemId

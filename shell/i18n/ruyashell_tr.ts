@@ -3532,23 +3532,23 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+54"/>
+        <location filename="../qml/HomePane.qml" line="+58"/>
         <source>App row</source>
         <translation>Uygulama satırı</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <location line="+53"/>
+        <location line="+11"/>
+        <location line="+55"/>
         <source>Move</source>
         <translation>Taşı</translation>
     </message>
     <message>
-        <location line="-53"/>
+        <location line="-55"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+115"/>
         <source>Hidden items</source>
         <translation>Gizlenen öğeler</translation>
     </message>
@@ -3576,7 +3576,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomeReorder</name>
     <message>
-        <location filename="../qml/HomeReorder.qml" line="+117"/>
+        <location filename="../qml/HomeReorder.qml" line="+121"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Drop</source>
         <comment>Hint: put the moved row or game down here</comment>
         <translation>Bırak</translation>
@@ -3588,15 +3593,25 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
-        <comment>%1: a game; %2 and %3: buttons</comment>
-        <translation>%1, taşınıyor. Taşımak için sol ve sağ, bırakmak için %2, iptal için %3</translation>
+        <source>%5, moving, %1 of %2. Left and right to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a game, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, taşınıyor, %1. sırada, toplam %2. Taşımak için sol ve sağ, bırakmak için %3, iptal için %4</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a row of Home, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, taşınıyor, %1. sırada, toplam %2. Taşımak için yukarı ve aşağı, bırakmak için %3, iptal için %4</translation>
+    </message>
+    <message>
+        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
+        <comment>%1: a game; %2 and %3: buttons</comment>
+        <translation type="vanished">%1, taşınıyor. Taşımak için sol ve sağ, bırakmak için %2, iptal için %3</translation>
+    </message>
+    <message>
         <source>%1, moving. Up and down to move, %2 to drop, %3 to cancel</source>
         <comment>%1: a row of Home; %2 and %3: buttons</comment>
-        <translation>%1, taşınıyor. Taşımak için yukarı ve aşağı, bırakmak için %2, iptal için %3</translation>
+        <translation type="vanished">%1, taşınıyor. Taşımak için yukarı ve aşağı, bırakmak için %2, iptal için %3</translation>
     </message>
 </context>
 <context>
@@ -5526,7 +5541,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+50"/>
+        <location filename="../qml/PinPad.qml" line="+54"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5541,7 +5556,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+178"/>
         <source>PINs don&apos;t match</source>
         <translation>PIN&apos;ler eşleşmiyor</translation>
     </message>
@@ -5558,20 +5573,17 @@ Bu geri alınamaz.</translation>
         <translation>Giriş yapılamadı (%1).</translation>
     </message>
     <message>
-        <location line="+80"/>
-        <location line="+6"/>
-        <location line="+43"/>
+        <location line="-194"/>
         <source>Enter PIN for %1</source>
         <translation>%1 için PIN girin</translation>
     </message>
     <message>
-        <location line="-48"/>
-        <location line="+49"/>
+        <location line="+0"/>
         <source>Confirm PIN</source>
         <translation>PIN&apos;i onaylayın</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+389"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Çok fazla deneme. %1 sn sonra tekrar deneyin.</translation>
     </message>
@@ -5581,7 +5593,7 @@ Bu geri alınamaz.</translation>
         <translation>Tuş takımı</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>Del</source>
         <translation>Sil</translation>
     </message>
@@ -7642,7 +7654,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+943"/>
+        <location filename="../qml/Shell.qml" line="+949"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7668,7 +7680,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="+272"/>
+        <location line="+300"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
@@ -7701,7 +7713,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2690"/>
+        <location line="-2718"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7726,7 +7738,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1099"/>
+        <location line="+1127"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7868,7 +7880,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2603"/>
+        <location line="-2631"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7889,7 +7901,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1219"/>
+        <location line="+1247"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

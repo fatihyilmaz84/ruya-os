@@ -327,35 +327,108 @@ Item {
             compare(homeCallSpy.count, 0)
         }
 
-        // The names are whole up to 150 %. At 200 % the chip is a glyph, so a row shows at least the start of its name, and the
-        // badge takes the switch's place, so the lifted row shows all of it (a longer one, as in Turkish, is cut).
+        // Every name is whole, at rest and lifted: at 200 % it has a line of its own over the switch and the chip, and only a
+        // name that is wider than the row is cut.
         function test_the_names_at_every_size_data() {
-            return [{ tag: "100", scale: 100 }, { tag: "150", scale: 150 }, { tag: "200", scale: 200, narrow: true },
-                    { tag: "200 tr", scale: 200, narrow: true, lang: "tr" }]
+            const out = []
+            for (const lang of ["en", "tr"]) {
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: scale + " " + lang, scale: scale, lang: lang, narrow: scale === 200 })
+            }
+            return out
         }
         function test_the_names_at_every_size(data) {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
             Display.setUiScale(data.scale)
-            DeviceSettings.language = data.lang ?? "en"
+            DeviceSettings.language = data.lang
             start()
             open()
-            const label = id => findChild(row(id), "label")
             const u = tc.shell.u
-            for (const id of ["continue", "pinned", "added"]) {
-                verify(data.narrow ? label(id).width > 60 * u : !label(id).truncated, id + ": " + label(id).width / u)
-                verify(label(id).x + label(id).width <= findChild(row(id), "switchTrack").x)
+            const inRow = (id, item) => { const p = item.mapToItem(row(id), 0, 0); return Qt.rect(p.x / u, p.y / u, item.width / u, item.height / u) }
+            const verifyName = (id, right) => {
+                const label = findChild(row(id), "label")
+                const l = inRow(id, label)
+                const r = inRow(id, right)
+                verify(!label.truncated || data.narrow && l.x + l.width >= row(id).width / u - 37, id + " is whole: " + l)
+                if (data.narrow) {
+                    const d = inRow(id, findChild(row(id), "detail"))
+                    verify((row(id).hasDetail ? d.y + d.height : l.y + l.height) <= r.y, id + ": over it: " + l + d + r)
+                } else {
+                    verify(l.x + l.width <= r.x, id + ": before it: " + l + r)
+                }
             }
-            compare(findChild(pane, "rowHomeMoveIcon_pinned").visible, !!data.narrow)
-            keyClick(Qt.Key_Down)
+            for (const id of ["continue", "pinned", "added", puzzleRow]) {
+                const track = findChild(row(id), "switchTrack")
+                verifyName(id, track)
+                verifyName(id, chip(id))
+                const c = inRow(id, chip(id))
+                fuzzyCompare(c.x + c.width, row(id).width / u - 8, 0.01)
+                fuzzyCompare(c.height, 76, 0.01)
+                fuzzyCompare(inRow(id, track).y + 24, c.y + 38, 0.01, "on one line")
+                fuzzyCompare(row(id).height / u, (id === puzzleRow ? 112 : 84) + (data.narrow ? 56 : 0), 0.01)
+            }
+            compare(findChild(pane, "rowHomeMoveIcon_pinned").visible, data.narrow)
+            for (const id of ["continue", "pinned"]) {
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                verify(row(id).lifted)
+                const badge = findChild(pane, "rowHomeMoving_" + id)
+                verify(badge.visible && (badge.wordsShown || badge.shortShown && data.scale === 150 && id === "continue"), id + ": the words, or the numbers where the name needs the room")
+                verifyName(id, badge)
+                const b = inRow(id, badge)
+                verify(b.x + b.width <= row(id).width / u - 7)
+                const track = findChild(row(id), "switchTrack")
+                compare(track.visible, !data.narrow, "the badge is in the place of both")
+                if (track.visible)
+                    verify(inRow(id, track).x + 96 <= b.x)
+                keyClick(Qt.Key_Escape)
+                keyClick(Qt.Key_Down)
+            }
+        }
+
+        // The view follows the lifted row where a row is as high as the pane.
+        function test_a_lifted_row_stays_in_view_data() { return [{ tag: "200", scale: 200 }, { tag: "150", scale: 150 }] }
+        function test_a_lifted_row_stays_in_view(data) {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
+            Display.setUiScale(data.scale)
+            start()
+            open()
+            const held = row("continue")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
-            const badge = findChild(pane, "rowHomeMoving_pinned")
-            verify(badge.visible)
-            compare(findChild(row("pinned"), "switchTrack").visible, !data.narrow)
-            const right = badge.mapToItem(row("pinned"), badge.width, 0).x
-            const left = badge.mapToItem(row("pinned"), 0, 0).x
-            verify(right <= row("pinned").width - 7 * u && left >= label("pinned").x + label("pinned").width)
-            if (data.lang !== "tr")
-                verify(!label("pinned").truncated)
+            const inView = () => held.y >= pane.scrollY - 0.5 && held.y + held.height <= pane.scrollY + pane.viewport.height + 0.5
+            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Up, Qt.Key_Up]) {
+                const was = held.y
+                keyClick(key)
+                tryVerify(() => held.y !== was)
+                verify(inView(), "at " + order().indexOf("continue") + ": " + held.y + " in " + pane.scrollY + " + " + pane.viewport.height)
+            }
+            verify(pane.viewport.height < 4 * held.height, "the pane is too short for all")
+        }
+
+        // Dropped, and the changed Home is not read yet: the chip is dim and picks nothing up, without a sound.
+        function test_no_second_move_before_the_first_is_in() {
+            start()
+            open()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            homeCallSpy.clear()
+            Library.mockHoldHome(true)
+            keyClick(Qt.Key_Return)
+            tryCompare(homeCallSpy, "count", 1)
+            verify(chip("continue").activeFocus && !chip("continue").usable)
+            compare(hints(), "Back")
+            const selects = SoundPlayer.selectCount
+            keyClick(Qt.Key_Return)
+            verify(!row("continue").lifted)
+            compare(SoundPlayer.selectCount, selects)
+            Library.mockHomeDelayed("p2", 1)            // it is read now
+            tryVerify(() => chip("continue").usable)
+            compare(hints(), "Move,Back")
+            keyClick(Qt.Key_Return)
+            verify(row("continue").lifted)
+            compare(SoundPlayer.selectCount, selects + 1)
         }
 
         // One step passes a hidden row too: it is listed here.
@@ -370,8 +443,13 @@ Item {
             const held = row("continue")
             keyClick(Qt.Key_Return)
             verify(chip("continue").activeFocus)
-            compare(hints(), "Drop,Cancel")
-            verify(findChild(pane, "rowHomeMoving_continue").visible)
+            compare(hints(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["up", "down"])
+            const badge = findChild(pane, "rowHomeMoving_continue")
+            verify(badge.visible)
+            compare(badge.text, "Moving · 2 of 4", "the hidden row is listed here, so it counts")
+            const track = findChild(held, "switchTrack")
+            const at = track.x
             tryCompare(held, "scale", 1.02)
             tryCompare(held, "raise", 8)
             compare(findChild(held, "rowFill").border.width, 4, "the ring is the row's")
@@ -379,10 +457,12 @@ Item {
             compare(held.opacity, 1)
             tryCompare(row("added"), "opacity", Theme.peekOpacity)
             tryCompare(hiddenRow(items[0].id), "opacity", Theme.peekOpacity)
-            compare(chip("continue").Accessible.name, "Continue playing, moving. Up and down to move, A to drop, B to cancel")
+            compare(chip("continue").Accessible.name, "Continue playing, moving, 2 of 4. Up and down to move, A to drop, B to cancel")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             compare(order(), ["added", puzzleRow, "pinned", "continue"])
+            compare(badge.text, "Moving · 4 of 4")
+            compare(track.x, at, "the badge pushes nothing")
             keyClick(Qt.Key_Down)
             compare(order(), ["added", puzzleRow, "pinned", "continue"], "the last place: not into the hidden items")
             keyClick(Qt.Key_Up)
@@ -544,7 +624,8 @@ Item {
         function test_zz_shots_data() {
             return [{ tag: "1080", w: 1920, h: 1080, lang: "en" }, { tag: "tr", w: 1920, h: 1080, lang: "tr" },
                     { tag: "720", w: 1280, h: 720, lang: "en" }, { tag: "150", w: 1920, h: 1080, lang: "en", scale: 150 },
-                    { tag: "200", w: 1920, h: 1080, lang: "en", scale: 200 }]
+                    { tag: "200", w: 1920, h: 1080, lang: "en", scale: 200 },
+                    { tag: "200-tr", w: 1920, h: 1080, lang: "tr", scale: 200 }]
         }
         function test_zz_shots(data) {
             if (!shotsDir)

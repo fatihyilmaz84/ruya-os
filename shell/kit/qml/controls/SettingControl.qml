@@ -81,11 +81,17 @@ FocusScope {
     property bool anchored: false
     // The focus is on a part of the row that draws it itself (HomePane's Move chip): the row has neither the fill nor the
     // ring of the focus, and the hint bar shows `partHints` when set.
+    // Internal (RUY-2077): the owner moves the focus to the part and back, and draws the part's own ring.
     property bool partFocused: false
     property var partHints: null
     readonly property bool ringed: activeFocus && !partFocused
     // It is picked up to be moved (04 §5.7): opaque under its ring. The owner raises it.
     property bool lifted: false
+    // A row with two lines (HomePane at a large UI size): what the subtype draws at the right stands in the bottom
+    // `trailingLine` px, and the label, with its detail, has the rest over the whole width. 0: one line. Internal (RUY-2077):
+    // the owner's `height` is for both, and only a ToggleRow knows how.
+    property real trailingLine: 0
+    readonly property real trailingCenter: trailingLine > 0 ? height - trailingLine / 2 : height / 2
     // The label's colour (onPrimary on a primary action).
     property color labelColor: Theme.text
 
@@ -275,7 +281,8 @@ FocusScope {
                          : Theme.spaceL) * control.u
             verticalCenter: parent.verticalCenter
             // With a detail the pair is centred: the label moves up by half the detail and its gap.
-            verticalCenterOffset: control.hasDetail ? -(detailText.height + Theme.spaceXxs * control.u) / 2 : 0
+            verticalCenterOffset: -control.trailingLine / 2
+                                  - (control.hasDetail ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
         }
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)

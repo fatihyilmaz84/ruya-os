@@ -237,16 +237,38 @@ Item {
             verify(!findChild(card, "artCardPill").visible, "one badge: a small cover has no room for two")
             const badge = findChild(card, "cardMovingBadge")
             compare([badge.text, badge.kind, badge.solid], ["Moving", "info", true])
+            card.moveCount = 12
+            card.movePlace = 2
+            compare(badge.text, "Moving · 2 of 12")
+            compare(badge.Accessible.name, "Moving · 2 of 12")
             const at = inCard(card, badge)
             compare([at.x, at.y], [8, 8])
+            card.moveCount = 9                          // the most that fits a 224 u cover in words
             const words = findChild(badge, "badgeLabel")
             const glyph = findChild(badge, "badgeGlyph")
-            verify(words.opacity === 1 && !words.truncated && !glyph.visible)
-            card.width = 90                             // Home's cards at 200 % are this narrow: the glyph, not "..."
-            tryVerify(() => glyph.visible && words.opacity === 0)
-            verify(glyph.mapToItem(badge, glyph.width, 0).x <= badge.width)
+            const numbers = findChild(badge, "badgeGlyphText")
+            verify(words.visible && !words.truncated && !glyph.visible)
+            // As wide at every place, so nothing beside it moves; and on the card.
+            const wide = badge.width
+            for (card.movePlace = 1; card.movePlace < 9; ++card.movePlace)
+                compare(badge.width, wide, "at " + card.movePlace)
+            verify(wide <= 224 - 12)
+            card.moveCount = 12
+            card.width = 150                            // the words do not fit, the numbers do
+            verify(glyph.visible && numbers.visible && !words.visible)
+            compare(numbers.text, "9/12")
+            verify(numbers.mapToItem(badge, numbers.width, 0).x <= badge.width && badge.width <= 150 - 16)
+            const narrow = badge.width
+            card.movePlace = 1
+            compare(badge.width, narrow)
+            compare(badge.Accessible.name, "Moving · 1 of 12")
+            card.width = 90                             // Home's cards at 200 % are this narrow: the glyph, never "..."
+            verify(glyph.visible && !numbers.visible && !words.visible)
+            verify(glyph.mapToItem(badge, glyph.width, 0).x <= badge.width && badge.width <= 90 - 16)
             card.width = 224
-            tryVerify(() => !glyph.visible && words.opacity === 1)
+            verify(numbers.visible, "2 of 12")
+            card.moveCount = 9
+            verify(!glyph.visible && words.visible)
             card.lifted = false
             tryCompare(card, "scale", Theme.focusScale)
             verify(findChild(card, "artCardPill").visible)
@@ -279,21 +301,32 @@ Item {
                 compare(pill.kind, findChild(wide, "artCardPill").kind, state)
                 ++shown
                 compare(cover.Accessible.name, "Portal 2, " + pill.text)
-                verify(pill.implicitWidth <= 224 - 2 * 8, state + ": the word fits the small card: " + pill.implicitWidth)
-                verify(!findChild(pill, "badgeLabel").truncated, state + ": whole")
+                verify(pill.wordsWidth <= 224 - 2 * 8, state + ": the word fits the small card: " + pill.wordsWidth)
+                verify(findChild(pill, "badgeLabel").visible && !findChild(pill, "badgeLabel").truncated, state + ": whole")
             }
             compare(shown, 6)
             compare(cover.Accessible.role, Accessible.Button)
         }
 
-        // The safety net: on a card with less room the pill still stays on the art and its word elides.
-        function test_a_pill_without_room_elides() {
-            const card = make({ width: 120, unavailable: true })
+        // On a card with less room the pill shows the state's glyph, one for each state, never a cut word (04 §5 Badge).
+        function test_a_pill_without_room_shows_the_glyph() {
+            const card = make({ width: 90, installPercent: 100 })
             const pill = findChild(card, "artCardPill")
-            verify(pill.implicitWidth > 120 - 2 * 8)
-            compare(pill.width, 120 - 2 * 8)
-            verify(findChild(pill, "badgeLabel").truncated)
-            compare(card.Accessible.name, "Portal 2, Unavailable")
+            const glyph = findChild(pill, "badgeGlyph")
+            const seen = new Set()
+            for (const state of ["unidentified", "needsCopy", "unavailable", "installing", "running", "closing"]) {
+                card[state] = true
+                verify(glyph.visible && !findChild(pill, "badgeLabel").visible, state)
+                verify(glyph.codePoints[glyph.name] !== undefined, state + ": " + glyph.name)
+                seen.add(glyph.name)
+                const at = inCard(card, pill)
+                verify(at.x >= 8, state + ": on the art")
+                fuzzyCompare(at.x + at.width, 90 - 8, 0.01)
+                compare(card.Accessible.name, "Portal 2, " + pillWords.en[state])
+            }
+            compare(seen.size, 6)
+            card.width = 224
+            verify(!glyph.visible && findChild(pill, "badgeLabel").visible)
         }
 
         // An owner hands the item over as one object, and still may set a state by itself.

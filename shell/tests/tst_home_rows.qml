@@ -20,6 +20,7 @@ Item {
     Component { id: factsComponent; LibraryCardState {} }
     // A window of an app.
     Component { id: windowComponent; Item { property string appId } }
+    Component { id: reorderComponent; HomeReorder {} }
 
     SignalSpy { id: homeCallSpy; target: Library; signalName: "homeCallFinished" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
@@ -722,12 +723,15 @@ Item {
             const held = LiveRows.track(card("pinned", id))
             pick("move")
             verify(column().activeFocus && !column().onTitle)
-            compare(hintWords(), "Drop,Cancel")
+            compare(hintWords(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["left", "right"])
             const lifted = card("pinned", id)
             tryCompare(lifted, "scale", Theme.liftScale)
             verify(findChild(lifted, "cardMovingBadge") !== null)
             verify(!findChild(lifted, "cardOptionsMark").shown)
-            compare(column().Accessible.name, Library.item(id).title + ", moving. Left and right to move, A to drop, B to cancel")
+            compare(column().Accessible.name, Library.item(id).title + ", moving, 3 of 12. Left and right to move, A to drop, B to cancel")
+            const badge = findChild(lifted, "cardMovingBadge")
+            compare(badge.text, "Moving · 3 of 12")
             tryCompare(card("pinned", before[1]), "opacity", Theme.peekOpacity)
             compare(lifted.opacity, 1)
             compare(find("homeRowPill_pinned").opacity, 1, "its own row's title is not dimmed")
@@ -737,6 +741,8 @@ Item {
             keyClick(Qt.Key_Right)
             compare(SoundPlayer.navigateCount, moves + 2)
             compare(pinsNow(), movedIn(before, 2, 4))
+            compare(badge.text, "Moving · 5 of 12")
+            verify(column().Accessible.name.includes("moving, 5 of 12."), column().Accessible.name)
             compare(at(), "pinned:" + id, "the focus stays on it")
             compare(Library.pinnedIds, before)
             keyClick(Qt.Key_Left)
@@ -780,7 +786,11 @@ Item {
             onRow()
             pick("move")
             verify(column().activeFocus && column().onTitle)
-            compare(hintWords(), "Drop,Cancel")
+            compare(hintWords(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["up", "down"])
+            const badge = find("homeRowMoving_pinned")
+            compare(badge.text, "Moving · 2 of 3")
+            const pill = find("homeRowPill_pinned").width
             const row = find("homeRow_pinned")
             const tray = find("homeRowTray_pinned")
             tryCompare(tray, "opacity", 1)
@@ -795,7 +805,7 @@ Item {
             compare(row.currentItem.scale, 1)
             compare(row.currentItem.opacity, 1)
             verify(find("homeCards_pinned").parent.clip, "its edge cuts the cards")
-            compare(column().Accessible.name, "Pinned, moving. Up and down to move, A to drop, B to cancel")
+            compare(column().Accessible.name, "Pinned, moving, 2 of 3. Up and down to move, A to drop, B to cancel")
             tryCompare(find("homeRowPill_added"), "opacity", Theme.peekOpacity)
             keyClick(Qt.Key_Down)
             compare(rowsDrawn(), "continue,added,pinned")
@@ -804,6 +814,8 @@ Item {
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             compare(rowsDrawn(), "pinned,continue,added")
+            compare(badge.text, "Moving · 1 of 3")
+            compare(find("homeRowPill_pinned").width, pill, "the badge pushes nothing")
             compare(column().currentRowId, "pinned")
             compare(homeCallSpy.count, 0)
             tryVerify(() => "" + place() === "80,440,1760,466", 2000, "" + place())
@@ -1087,7 +1099,10 @@ Item {
             tryCompare(homeCallSpy, "count", 1)
             compare(pinsNow(), wanted)
             verify(Library.pinnedIds.indexOf(id) === 2, "not read yet")
-            pick("move")
+            menuNow()
+            verify(!menuIds().includes("move"), "not offered: " + menuIds())
+            keyClick(Qt.Key_Escape)
+            column().liftCard()
             verify(!column().reorder)
             Library.mockHomeDelayed("p2", 1)            // it is read now
             tryVerify(() => Library.pinnedIds.indexOf(id) === 3)
@@ -1106,6 +1121,7 @@ Item {
             pick("move")
             keyClick(Qt.Key_Right)
             compare(pinsNow().slice(0, 4), [pins[0], pins[1], pins[5], id])
+            compare(findChild(card("pinned", id), "cardMovingBadge").text, "Moving · 4 of 10", "what is hidden does not count")
             change(() => keyClick(Qt.Key_Return))
             compare(Library.pinnedIds, movedIn(pins, 2, 5), "after the hidden ones and the one it passed")
             pick("move")
@@ -1119,12 +1135,23 @@ Item {
             compare(column().currentRowId, "continue")
             pick("move")
             keyClick(Qt.Key_Down)
+            compare(find("homeRowMoving_continue").text, "Moving · 2 of 2")
             change(() => keyClick(Qt.Key_Return))
             compare(Library.homeRows.map(r => r.id), ["pinned", "added", "continue"], "after the hidden one and the one it passed")
             pick("move")
             keyClick(Qt.Key_Up)
             change(() => keyClick(Qt.Key_Return))
             compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"], "next to the row it passed")
+        }
+
+        // What is shown but is not in the Library's list has no index there, so nothing can be moved.
+        function test_nothing_moves_that_the_library_does_not_have() {
+            const order = createTemporaryObject(reorderComponent, host, { ids: ["a", "b", "c"], stored: ["a", "c"] })
+            verify(!order.canLift("a") && !order.lift("a"))
+            compare(order.lifted, "")
+            order.stored = ["a", "x", "b", "c"]
+            verify(order.canLift("a") && order.lift("a"))
+            compare(order.lifted, "a")
         }
 
         // A change to what Home does not show ends a move too: the index it would write counts that.

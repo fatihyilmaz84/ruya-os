@@ -27,8 +27,8 @@ SettingsPane {
     }
     readonly property var rowsDrawn: order.arrange(home.allRows.map(r => r.id))
 
-    // At a UI size of 200 % a row has no room for its name beside the switch and the worded chip: the chip is its glyph then,
-    // and while the row is lifted the Moving badge stands in the place of both.
+    // At a UI size of 200 % a row has no room for its name beside the switch and the chip. The name has a line to itself then;
+    // the switch and the chip, as its glyph, stand under it, and the Moving badge in the place of both.
     readonly property bool narrow: width < 480 * u      // token-ok: component-local, 04 §5.7
 
     // The rows follow the lists by id and stay, with the focus, when something else changes.
@@ -56,7 +56,9 @@ SettingsPane {
         u: pane.u
         label: entry.title ?? ""
         detail: itemId.startsWith("app:") ? qsTr("App row") : ""
-        height: (hasDetail ? 112 : Theme.rowHeight) * u       // token-ok: a row with a second line, 04 §5 "Setting rows"
+        trailingLine: pane.narrow ? Theme.rowHeight * u : 0
+        height: pane.narrow ? trailingLine + (hasDetail ? 84 : 56) * u        // token-ok: the name's line, component-local, 04 §5.7
+              : (hasDetail ? 112 : Theme.rowHeight) * u       // token-ok: a row with a second line, 04 §5 "Setting rows"
         cornerRadius: Theme.rowHeight * u / 2
         onToggled: checked => Library.setHomeRowHidden(itemId, !checked)
 
@@ -64,7 +66,7 @@ SettingsPane {
         trackShown: !(lifted && pane.narrow)
         partFocused: chip.activeFocus && !lifted
         partHints: lifted ? order.hints
-                 : chip.activeFocus ? [{ action: "accept", text: qsTr("Move") }, { action: "back", text: qsTr("Back") }] : null
+                 : chip.activeFocus ? (chip.usable ? [{ action: "accept", text: qsTr("Move") }] : []).concat([{ action: "back", text: qsTr("Back") }]) : null
 
         lifted: order.lifted === itemId
         onLiftedChanged: pane.soloRow = lifted ? row : null
@@ -100,10 +102,11 @@ SettingsPane {
             id: chip
             objectName: "rowHomeMove_" + row.itemId
             readonly property bool ringed: activeFocus && !row.lifted
+            // Not while a dropped row waits for the changed Home, nor for the only row.
+            readonly property bool usable: order.lifted !== "" || order.canLift(row.itemId)
 
-            anchors { right: parent.right; rightMargin: Theme.spaceXs * row.u; verticalCenter: parent.verticalCenter }
-            width: !pane.narrow ? Math.max(chipText.implicitWidth + 2 * Theme.spaceL * row.u, badge.implicitWidth)
-                 : row.lifted ? badge.implicitWidth : height
+            anchors { right: parent.right; rightMargin: Theme.spaceXs * row.u; verticalCenter: parent.top; verticalCenterOffset: row.trailingCenter }
+            width: Math.max(pane.narrow ? height : chipText.implicitWidth + 2 * Theme.spaceL * row.u, row.lifted ? badge.implicitWidth : 0)
             height: Theme.buttonHeight * row.u
             radius: height / 2
             color: row.lifted ? "transparent" : ringed ? Theme.focusFill : Theme.glass
@@ -119,7 +122,7 @@ SettingsPane {
                 anchors.centerIn: parent
                 visible: !row.lifted && !pane.narrow
                 text: qsTr("Move")
-                color: Theme.text
+                color: Qt.alpha(Theme.text, chip.usable ? 1 : Theme.disabledOpacity)
                 font.pixelSize: Theme.typeBody * row.u
             }
             Icon {
@@ -128,6 +131,7 @@ SettingsPane {
                 visible: !row.lifted && pane.narrow
                 u: row.u
                 name: "swap_vert"
+                color: chipText.color
             }
             MovingBadge {
                 id: badge
@@ -135,6 +139,11 @@ SettingsPane {
                 anchors.centerIn: parent
                 u: row.u
                 visible: row.lifted
+                place: order.place
+                count: order.count
+                // Beside the name and the switch the name comes first: the badge says it with its glyph and the numbers then.
+                maxWidth: pane.narrow ? Infinity
+                        : Math.max(shortWidth, row.width - row.labelLeft - row.labelWanted - row.trackWidth - (2 * Theme.spaceS + Theme.spaceXs) * row.u - 1)
             }
 
             onActiveFocusChanged: if (!activeFocus) order.cancel()
@@ -142,7 +151,10 @@ SettingsPane {
                 if (order.press(event))
                     return
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    ControlState.once(event, () => { Sfx.select(); order.lift(row.itemId) })
+                    ControlState.once(event, () => {
+                        if (order.lift(row.itemId))
+                            Sfx.select()
+                    })
                 } else if (event.key === Qt.Key_Left) {
                     chip.focus = false          // the row itself again
                     Sfx.navigate()

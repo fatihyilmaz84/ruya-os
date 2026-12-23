@@ -25,6 +25,8 @@ Item {
     property bool entered: false            // the player is in this row, also while a page or a menu has the focus
     property bool lifted: false             // the whole row is picked up (04 §5.7): on its tray, no card of it is lit
     property string liftedId                // the card of this row that is picked up, or ""
+    property int movePlace: 0               // where what is picked up stands, from 1, of `moveCount`
+    property int moveCount: 0
     property bool dimmed: false             // something that is not in this row is picked up
     property bool gliding: false            // a card changes its place now: the cards glide to theirs
     property bool cardsShown: true          // false: only the title is drawn (a row that waits below)
@@ -209,6 +211,8 @@ Item {
                 focused: ListView.isCurrentItem && row.focused
                 anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
                 lifted: row.liftedId === itemId
+                movePlace: row.movePlace
+                moveCount: row.moveCount
                 optionsOffered: row.optionsOffered
                 holdShown: ListView.isCurrentItem && row.holdShown
                 holdProgress: row.holdProgress
@@ -267,6 +271,8 @@ Item {
             objectName: "homeRowMoving_" + row.rowId
             u: row.u
             visible: row.lifted
+            place: row.movePlace
+            count: row.moveCount
             anchors { right: parent.right; rightMargin: titlePill.padding; verticalCenter: parent.verticalCenter }
         }
     }

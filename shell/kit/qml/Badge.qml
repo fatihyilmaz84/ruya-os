@@ -2,14 +2,21 @@ import QtQuick
 import RuyaKit
 
 // Small status pill (04 §5): one or two words in caps. kind: neutral | success | info | warning | error (RUY-802).
-// As wide as its words; an owner with less room sets a smaller `width` and the words elide (RUY-1954), or make place for
-// `glyph` when the badge names one: an Icon that says the same (RUY-2077).
+// As wide as its words. An owner with less room sets `maxWidth`, or a smaller `width`: the words elide (RUY-1954).
+// Internal (RUY-2077): a badge that names a `glyph` never elides. Where its words do not fit `maxWidth` it shows the glyph with
+// `glyphText` (the same in a few characters), or the glyph alone; the accessible name keeps the words.
 Rectangle {
     id: badge
 
     property string text
     property string kind: "neutral"
     property string glyph: ""
+    property string glyphText: ""
+    // The widest text that `text` and `glyphText` become while the badge shows (a number that counts): room is kept for it,
+    // so nothing beside the badge moves.
+    property string roomText: ""
+    property string glyphRoomText: ""
+    property real maxWidth: Infinity
     // The text is a product or brand name that is not translated: its capitals do not follow the UI language (CapsText).
     property bool properName: false
     property real u: 1
@@ -24,7 +31,14 @@ Rectangle {
                                 : kind === "error" ? Theme.toastError
                                 : Theme.textDim
 
-    implicitWidth: label.implicitWidth + 2 * Theme.spaceS * u + edge
+    readonly property real around: 2 * Theme.spaceS * u + edge
+    readonly property real wordsWidth: Math.max(label.implicitWidth, Math.ceil(roomMetrics.advanceWidth)) + around
+    readonly property real glyphWidth: Theme.typeMicro * u + around
+    readonly property real shortWidth: glyphWidth + Theme.spaceXxs * u + Math.max(shortLabel.implicitWidth, Math.ceil(shortMetrics.advanceWidth))
+    readonly property bool wordsShown: glyph === "" || wordsWidth <= maxWidth
+    readonly property bool shortShown: !wordsShown && glyphText !== "" && shortWidth <= maxWidth
+
+    implicitWidth: Math.min(maxWidth, wordsShown ? wordsWidth : shortShown ? shortWidth : glyphWidth)
     implicitHeight: label.implicitHeight + Theme.spaceXs * u
     radius: height / 2
     color: solid ? Theme.toastBackground
@@ -47,15 +61,41 @@ Rectangle {
         color: badge.tone
     }
 
-    Icon {
-        objectName: "badgeGlyph"
+    TextMetrics {
+        id: roomMetrics
+        font: label.font
+        text: CapsText.upper(badge.roomText, badge.properName)
+    }
+    TextMetrics {
+        id: shortMetrics
+        font: label.font
+        text: badge.glyphRoomText
+    }
+
+    Row {
         anchors.centerIn: parent
         anchors.horizontalCenterOffset: badge.edge / 2
-        visible: badge.glyph !== "" && label.truncated
-        u: badge.u
-        size: Theme.typeMicro
-        name: badge.glyph
-        color: badge.tone
+        visible: !badge.wordsShown
+        spacing: Theme.spaceXxs * badge.u
+
+        Icon {
+            objectName: "badgeGlyph"
+            anchors.verticalCenter: parent.verticalCenter
+            u: badge.u
+            size: Theme.typeMicro
+            name: badge.glyph
+            color: badge.tone
+        }
+        Text {
+            id: shortLabel
+            objectName: "badgeGlyphText"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: badge.shortShown
+            textFormat: Text.PlainText
+            text: badge.glyphText
+            color: badge.tone
+            font: label.font
+        }
     }
 
     Text {
@@ -64,8 +104,8 @@ Rectangle {
         anchors.horizontalCenterOffset: badge.edge / 2
         textFormat: Text.PlainText
         objectName: "badgeLabel"
-        opacity: badge.glyph !== "" && truncated ? 0 : 1
-        width: Math.min(implicitWidth, Math.ceil(badge.width - 2 * Theme.spaceS * badge.u - badge.edge))
+        visible: badge.wordsShown
+        width: Math.min(implicitWidth, Math.ceil(badge.width - badge.around))
         elide: Text.ElideRight
         text: CapsText.upper(badge.text, badge.properName)
         color: badge.tone
