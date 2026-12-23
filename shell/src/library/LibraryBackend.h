@@ -343,11 +343,12 @@ public:
     // system's default, which only the system layers answer: A17.2). playWith answers
     // with playWithAnswered (app and origin "" unless status is "ok"), playWithCandidates with
     // playWithCandidatesListed, setPlayWith (key "system:<id>" or "item:rom:<entry-id>", app "" clears, allProfiles:
-    // the console's all-profiles layer) with playWithSet. status: a Library1 status string ("ok", "no_app",
+    // the console's all-profiles layer) with playWithSet, which carries its `call`. status: a Library1 status string ("ok", "no_app",
     // "unknown", "invalid", "not_allowed", "failed").
     virtual void playWith(const QString &profile, const QString &item) = 0;
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
-    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
+    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                             quint64 call) = 0;
     // RUY-2009: which entries of the collection a package that is not installed can use (Library1 MatchRom): its system and
     // its dumps' SHA-1s, as Play1 Inspect names them. Answers with romMatched; the same for every profile.
     virtual void matchRom(const QString &system, const QStringList &sha1s) = 0;
@@ -388,7 +389,7 @@ signals:
     // entries: ROM item ids in the launcher's pick order, empty unless status is "ok" ("failed": it cannot be told now).
     void romMatched(const QString &system, const QStringList &sha1s, const QString &status, const QStringList &entries);
     void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                     const QString &status);
+                     const QString &status, quint64 call);
     // home: empty unless status is "ok".
     void homeAnswered(const QString &profile, const QString &status, const LibraryHome &home);
     void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status,

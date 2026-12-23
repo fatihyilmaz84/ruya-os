@@ -1927,6 +1927,9 @@ ListJobs ok
 CancelJob invalid-argument
 ImportAvailable ok
 Play invalid-argument
+HasApp invalid-argument
+DefaultApp invalid-argument
+ChooseDefaultApp invalid-argument
 OpenArt invalid-argument
 DeleteArtwork ok"
 # The box art folder (RUY-1834: the admin's DeleteArtwork empties it) and whether the mode seeded the collection.
@@ -2053,6 +2056,18 @@ mg_admitted() {
     local out
     out="$(mg_ask "$2" "$3" ListSystems)"
     [ "$(echo "$out" | mg_status ListSystems)" = "$4" ] && ok "$1: ListSystems is $4" || bad "$1: '$(echo $out)', want ListSystems $4"
+}
+
+# rm_launch: launches the manager through Session1 as the shell does and waits for its instance; sets inst, dir and sc
+# (vm-rom-manager-check.sh, vm-roms-check.sh default-app).
+rm_launch() {
+    local before out
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
+    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
+    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return 1; }
+    dir="$(mg_instance "$uid" "$image_app" "$before")"
+    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
+    sc="$(mg_scope "$dir")"
 }
 
 # The console's own launch: its record binds it, and its arguments are judged.
@@ -2392,7 +2407,7 @@ check_manage() {
     check_manage_standard
 }
 
-# vm-rom-manager-check.sh (RUY-1662) sources this file for the helpers above; only a run of this script dispatches a mode.
+# vm-rom-manager-check.sh (RUY-1662) and vm-roms-check.sh default-app (RUY-1817) source this file for the helpers above; only a run of this script dispatches a mode.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 mode="${1:-check}"
 case "$mode" in

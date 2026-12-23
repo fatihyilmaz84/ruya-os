@@ -95,16 +95,6 @@ rm_play() {
         n=$((n + 1)); sleep "$rm_pause"
     done
 }
-# rm_launch: launches the manager through Session1 as the shell does and waits for its instance; sets inst, dir and sc.
-rm_launch() {
-    local before out
-    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
-    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
-    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return 1; }
-    dir="$(mg_instance "$uid" "$image_app" "$before")"
-    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
-    sc="$(mg_scope "$dir")"
-}
 
 check_rom_manager_play() {
     local rom id out t0 inst dir sc game

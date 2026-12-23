@@ -288,6 +288,7 @@ qt_add_qml_module(ruyashell
         qml/PlayWithState.qml
         qml/PortCopyState.qml
         qml/GameLinkRow.qml
+        qml/ManageDefaultApp.qml
         qml/ManagePlay.qml
         qml/InstallationChoice.qml
         qml/ProfileAddFlow.qml

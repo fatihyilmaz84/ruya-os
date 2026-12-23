@@ -8,7 +8,7 @@ import RuyaShell
 // and answers the app once (Platform.answerPlay):
 //   ok         the act was taken: the game is starting (the splash, then Session1), or the Play with picker is shown
 //   not-found  the Library holds no item "rom:<id>" (when asked, and again when the answer is in)
-//   no-app     no installed app plays the game's system (PlayWithState.blockedStatus; Platform1 A22)
+//   no-app     no installed app plays the game, of its system or made for it (PlayWithState.blockedStatus; ADR-048 A31)
 //   unavailable a member's drive is absent (the same rule); neither shows a toast: the app shows the sentence
 //   failed     the app that asked is not the one the player is using (`canStart(app)`: the Shell's front-app rule,
 //              the ROM door cards' own: its window in front, not frozen, nothing over it, no launch or close, the
@@ -77,6 +77,7 @@ Item {
         app = appId
         title = record.title ?? ""
         system = record.romSystem ?? ""
+        playWith.asker = requestId
         playWith.systemName = record.romSystemName ?? ""
         playWith.itemId = item
         playWith.load()

@@ -59,7 +59,8 @@ public:
     void matchRom(const QString &system, const QStringList &sha1s) override;
     // MatchRom of the collection as it is now, answered after ms.
     void matchRomDelayed(const QString &system, const QStringList &sha1s, int ms);
-    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                     quint64 call) override;
     // RUY-1879, Home, by Library1's rules (MockHomeLayout), kept per profile in memory. What the profile's list does not
     // hold is gone: the mock's reads are always complete.
     void getHome(const QString &profile) override;

@@ -97,9 +97,9 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
     connect(m_backend.get(), &LibraryBackend::romMatched, this, &Library::romMatched);
     connect(m_backend.get(), &LibraryBackend::playWithSet, this,
             [this](const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                   const QString &status) {
+                   const QString &status, quint64 call) {
                 if (profile == m_profile)
-                    emit playWithSet(key, app, allProfiles, status);
+                    emit playWithSet(key, app, allProfiles, status, call);
             });
     connect(m_backend.get(), &LibraryBackend::homeAnswered, this,
             [this](const QString &profile, const QString &status, const LibraryHome &home) {
@@ -393,9 +393,11 @@ void Library::matchRom(const QString &system, const QStringList &sha1s)
     m_backend->matchRom(system, sha1s);
 }
 
-void Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+quint64 Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
 {
-    m_backend->setPlayWith(m_profile, key, app, allProfiles);
+    const quint64 call = ++m_playWithCalls;
+    m_backend->setPlayWith(m_profile, key, app, allProfiles, call);
+    return call;
 }
 
 void Library::mockSetTemporaryGuests(const QStringList &guests)

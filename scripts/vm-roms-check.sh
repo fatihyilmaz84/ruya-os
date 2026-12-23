@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature access manage ident art clean seed seedids seedart
-# needs: profile check policy
+# modes: check service policy fd inplace xdev import scan zips signature access manage ident art default-app clean seed seedids seedart
+# needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
 # (a formatted exFAT stick that Devices1 lists mounted: vm-queue.ps1 hot-plugs one before these modes, RUY-1762; check runs both)
@@ -164,6 +164,14 @@
 #            <file2>` plants both, two entries (vm-play-check.sh rom-tile, RUY-2110), also over a `seed chip8 <file>`
 #            `seed cover <file> <picture>` is `seed chip8 <file>` with <picture> (a WebP file) as the entry's box art
 #            (vm-rom-manager-check.sh art, RUY-1800); `clean` removes both
+#   default-app  (RUY-1817, ADR-048 A17 and A31; not part of check: it installs vm-platform-check.sh's fixture apps and
+#            sources that file for its helpers, so it needs what `vm-platform-check.sh manage` needs) ruya-platform's one
+#            call at Library1 about who plays a game: as ruya-platform PlayWithCandidates answers, SetPlayWith and
+#            PlayWith are AccessDenied; then the real ROM Manager, launched by Session1, asks the manager door over its
+#            own connection: with no emulator of the seeded nes entry HasApp is false and DefaultApp has no name,
+#            nothing chosen and installed false; with the fixture emulator HasApp and installed are true and the name is
+#            the emulator's; with the player's choice stored chosen is true; an id no entry has is not-found; each HasApp
+#            is what Library1's PlayWithCandidates of the entry, read as root, says. Everything it made is removed
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone, `seedids chip8 two` the second's behind it
 #   seedart  prints what an art call must hand out of `seed big`'s 32 covers, a line each, the single file's first:
@@ -1811,13 +1819,78 @@ check_access() {
     rm -rf "${job:?}" "$gd_run/vm-roms-probe.py"
 }
 
+# default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
+# da_candidates <item>: Library1's PlayWithCandidates of the item for the signed-in profile, read as root.
+da_candidates() { busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" "$1" 2>&1; }
+da_known() { da_candidates "$rl_item" | grep -q '^saa{sv} "ok"'; }
+da_plays() { da_candidates "$rl_item" | grep -qF "\"$appa\""; }
+da_clean() { stop_all "$image_app"; rl_clean; }
+# da_asks <label> <entry id> <want HasApp> <want DefaultApp>: the manager's two reads on its own connection, and Library1's word.
+da_asks() {
+    local out has app root=false
+    out="$(mg_ask "$user" "$dir" "HasApp=$2" DefaultApp=nes)"
+    has="$(echo "$out" | sed -n 's/^manage HasApp //p')"; app="$(echo "$out" | sed -n 's/^manage DefaultApp //p' | sed 's/ *$//')"
+    [ "$has" = "$3" ] && ok "$1: HasApp is $3" || bad "$1: HasApp is '$has' ($(echo $out)), want '$3'"
+    [ "$app" = "$4" ] && ok "$1: DefaultApp (chosen, installed, name) is $4" || bad "$1: DefaultApp is '$app' ($(echo $out)), want '$4'"
+    out="$(da_candidates "$rl_item")"
+    case "$out" in 'saa{sv} "ok" 0') ;; 'saa{sv} "ok" '*) root=true ;; *) root="$out" ;; esac
+    [ "$has" = "ok $root" ] && ok "$1: that is what Library1 says of the entry" || bad "$1: HasApp is '$has', Library1's candidates of the entry: $root"
+}
+check_default_app() {
+    local ids one out inst dir sc
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    uid="$(id -u "$user")"
+    ids="$(bash "$roms_check" seedids)"; one="${ids#* }"; rl_item="rom:$one"
+    out="$(bash "$roms_check" seed 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    wait_for "$da_wait" da_known && ok "Library1 knows $rl_item" || { bad "Library1 does not know $rl_item: $(da_candidates "$rl_item")"; return; }
+
+    echo "--- the bus: ruya-platform asks Library1 who plays a game, and nothing else of it"
+    out="$(as_door busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" system:nes 2>&1)"
+    [ "$out" = 'saa{sv} "ok" 0' ] && ok "ruya-platform may call PlayWithCandidates: system:nes, no app" || bad "PlayWithCandidates system:nes as ruya-platform: $out (another nes emulator in the image?)"
+    out="$(as_door busctl --system call "$lsvc" "$lpath" "$lsvc" SetPlayWith sssb "$pid" system:nes "$appa" false 2>&1)"
+    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-platform may not call SetPlayWith (the shell's)" || bad "SetPlayWith as ruya-platform: $out"
+    out="$(as_door busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWith ss "$pid" system:nes 2>&1)"
+    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-platform may not call PlayWith (the shell's)" || bad "PlayWith as ruya-platform: $out"
+
+    echo "--- the ROM Manager asks: no app plays nes"
+    put_helpers || { bad "cannot copy the helpers to $helpers"; return; }
+    rm_launch || return
+    da_asks "no emulator" "$one" "ok false" "ok false false"
+    out="$(mg_ask "$user" "$dir" "HasApp=$da_ghost" | sed -n 's/^manage HasApp //p')"
+    [ "$out" = "not-found false" ] && ok "HasApp of an id no entry has: not-found" || bad "HasApp of an id no entry has: '$out', want not-found"
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+
+    echo "--- an emulator of nes is installed"
+    emu_systems=nes setup_apps || return
+    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(da_candidates "$rl_item")"; return; }
+    rm_launch || return
+    da_asks "the only emulator" "$one" "ok true" "ok false true $da_name"
+    out="$(play_with_as_shell SetPlayWith sssb "$pid" system:nes "$appa" false)"
+    [ "$out" = 's "ok"' ] && ok "the player chose it for nes" || bad "SetPlayWith system:nes: $out"
+    da_asks "the chosen emulator" "$one" "ok true" "ok true true $da_name"
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+}
+
 case "$mode" in
+default-app)
+    da_wait="$roms_wait"; da_ghost="$ghost"; da_name="Test Platform Emu"   # (emu_metainfo's name)
+    # shellcheck source=vm-platform-check.sh
+    . "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
+    signed_in || exit 1
+    stop_all "$image_app"; drop_apps
+    trap da_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    check_default_app
+    da_clean; trap - EXIT TERM INT
+    left="$(mg_left | tr '\n' ' ')"
+    [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
+    if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy

@@ -31,7 +31,8 @@ public:
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
     void matchRom(const QString &system, const QStringList &sha1s) override;
-    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                     quint64 number) override;
     void getHome(const QString &profile) override;
     void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) override;
     void moveHomeRow(const QString &profile, const QString &row, uint index) override;

@@ -68,6 +68,10 @@
 #                          stored in another form, its negation refused), a scratch override left behind, a changed
 #                          global file, /run/host/root or a baseline token in the fixture's sandbox, host-root
 #                          negated by the Store and a kept entry lost under the global each can FAIL
+#   - vm-roms-check.sh     (RUY-1817) the `default-app` mode against a fake door and Library1: a refused PlayWithCandidates, a
+#                          SetPlayWith or PlayWith the bus lets through as ruya-platform, a HasApp unlike Library1's word, an
+#                          unknown entry that is not not-found, a wrong chosen, installed or name (an app id too) and a
+#                          fixture left behind each can FAIL
 #   - vm-rom-manager-check.sh (RUY-1662) `play` against a fake door and shell: the fixture is an emulator of chip8 that plays
 #                          its held ROM, Library1 lists it, the choice is stored, the real RomManager's launch record, the
 #                          manager's Play (refused, `failed` asked again up to the tries and then final, any other answer
@@ -10280,7 +10284,8 @@ UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
-        ("Play", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
+        ("Play", "invalid-argument"), ("HasApp", "invalid-argument"), ("DefaultApp", "invalid-argument"),
+        ("ChooseDefaultApp", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
 # RUY-1834: the box art folder the fake roms-check.sh seeds and the fake DeleteArtwork empties.
 ROMART = os.environ.get("FAKE_ROMART", "")
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
@@ -10751,8 +10756,192 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 15"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 18"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
+
+#@@ section roms-default-app uses door-fake
+# RUY-1817: vm-roms-check.sh default-app (ADR-048 A17, A31): ruya-platform's one call at Library1, and HasApp and DefaultApp
+# as the launched ROM Manager reads them. One fake door, Session1 and Library1 over busctl, runuser (the probe on the
+# manager's own connection), setpriv (the door's user), systemctl, journalctl, flatpak and date; FAKE_BUG breaks one fact.
+echo "== vm-roms-check.sh default-app: who plays a game, as the ROM Manager reads it (RUY-1817) =="
+dax="$tmp/defaultapp"; mkdir -p "$dax/bin"
+door_fake_lib "$dax"
+da_set=c0ffee00000000000000000000000022
+da_one=c0ffee00000000000000000000000023
+sed "s/@FIXTURE_NS@/$fixture_ns/g; s/@ONE@/$da_one/g" > "$dax/fake.py" <<'PYEOF'
+import re
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
+MANAGER, EMU, ONE = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@ONE@"
+REMOTE, UID = "ruya-platform-test", 1001
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": ""})
+def unit(app):
+    return "ruya-app-ruya-p1-%s.service" % app
+def plays(item):
+    """Library1's one set of who plays an item: the emulator of nes, for the system and its entry."""
+    return EMU in st["installed"] and st.get("emu") and item in ("system:nes", "rom:" + ONE)
+def low(*values):
+    return " ".join(str(v).lower() for v in values)
+common_tool()
+if tool == "probe":
+    user, role, rest = args[0], args[1], args[2:]
+    m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
+    if not m or not any(x["apid"] == m.group(1) for x in st["inst"].values()):
+        print("manage connect FileNotFoundError")
+        sys.exit(0)
+    for word in rest[1:]:
+        member, arg = word.split("=", 1)
+        if "library_failed" in bugs:
+            print("manage %s failed %s" % (member, low(*[False] * (1 if member == "HasApp" else 2))))
+        elif member == "HasApp" and arg != ONE:
+            print("manage HasApp " + ("ok false" if "ghost_ok" in bugs else "not-found false"))
+        elif member == "HasApp":
+            print("manage HasApp ok " + low("has_always" in bugs or ("has_never" not in bugs and bool(plays("rom:" + arg)))))
+        elif member == "DefaultApp":
+            there = bool(plays("system:" + arg))
+            chosen = there and st["choice"] == EMU or (there and "chosen_only" in bugs)
+            name = "" if not there else EMU if "app_id" in bugs else "Test Platform Emu"
+            print("manage DefaultApp ok %s %s" % (low(chosen and "chosen_lost" not in bugs, there or "installed_always" in bugs), name))
+    sys.exit(0)
+if tool == "flatpak":
+    verb = args[0]
+    if verb == "install":
+        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
+    elif verb == "uninstall":
+        st["installed"] = [a for a in st["installed"] if a not in args or (a == EMU and "emu_kept" in bugs)]
+    elif verb == "build-export" and os.path.basename(args[2]) == EMU:
+        meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
+        st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
+    elif verb == "remote-add" and REMOTE in args:
+        st["remote"] = True
+    elif verb == "remote-delete" and REMOTE in args:
+        st["remote"] = False
+    elif verb == "remotes" and st["remote"]:
+        print(REMOTE)
+    elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
+        sys.exit(1)
+    save()
+    sys.exit(0)
+if tool == "systemctl":
+    if "stop" in args:
+        for i in list(st["inst"].values()):
+            if scope(i) in args or "ruya-app-*.service" in args:
+                drop_instance(i, UID)
+    elif "list-units" in args:
+        list_units()
+    save()
+    sys.exit(0)
+# busctl; the door's user reaches it through setpriv (asdoor), as the bus policy of Library1 sees it.
+door = tool == "asdoor"
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if door and (method != "PlayWithCandidates" or "door_denied" in bugs) and method + "_open" not in bugs:
+    print("Call failed: Access denied")
+    sys.exit(1)
+if method == "Launch":
+    iid, cpid, apid = new_ids()
+    i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
+    launch_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    save()
+    print('ss "ok" "%s"' % unit(rest[1]))
+elif method == "PlayWithCandidates":
+    print('saa{sv} "ok" 1 2 "app" s "%s" "name" s "Test Platform Emu"' % EMU if plays(rest[2]) else 'saa{sv} "ok" 0')
+elif method == "PlayWith":
+    print('sss "none" "" ""')
+elif method == "SetPlayWith":
+    if rest[2] == "system:nes":
+        st["choice"] = rest[3]
+    save()
+    print('s "ok"')
+elif method == "ListRunning":
+    items = ['3 "instance" s "%s" "app_id" s "%s" "item" s ""' % (i["unit"], i["app"]) for i in st["inst"].values()]
+    print("aa{sv} %d %s" % (len(items), " ".join(items)))
+elif method == "Stop":
+    for i in list(st["inst"].values()):
+        if i["unit"] == rest[1]:
+            drop_instance(i, UID)
+    save()
+    print('s "ok"')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak systemctl journalctl busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$dax/fake.py" "$t" > "$dax/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$dax/bin/ldd"
+door_sleep "$dax/bin" "$dax/fake.py"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$dax/fake.py" > "$dax/bin/date"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$dax/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$dax/bin/id"
+# setpriv: the door's user and no other; runuser: the probe is the fake's, anything else runs as it is.
+printf '#!/bin/sh\n[ "$1 $2" = "--reuid=ruya-platform --regid=ruya-platform" ] || exit 9\nwhile [ "$1" != "--" ]; do shift; done\nshift 2\nexec "%s" "%s" asdoor "$@"\n' "$realpy" "$dax/fake.py" > "$dax/bin/setpriv"
+cat > "$dax/bin/runuser" <<SHIMEOF
+#!/bin/sh
+u=""
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift; done
+shift
+case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$dax/fake.py" probe "\$u" "\$@" ;; esac
+exec "\$@"
+SHIMEOF
+# The seeder is the script itself on an image; here its seed, ids and clean alone.
+cat > "$dax/roms-check.sh" <<SEEDEOF
+#!/bin/sh
+case "\$1" in
+seedids) echo "$da_set $da_one" ;;
+seed) case ",\${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac; mkdir -p "\$FAKE_COLL" && echo "ALL CHECKS PASSED" ;;
+clean) rm -rf "\$FAKE_COLL" ;;
+esac
+SEEDEOF
+chmod +x "$dax/bin/"*
+: > "$vmt_deadlines"   # every run passes it to the mode (ADR-058; the summary fails on a line in it)
+da_run() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
+    local rd="$1"
+    mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_ROMS_CHECK="$dax/roms-check.sh" VMT_DEADLINES="$vmt_deadlines" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$dax/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" default-app > "$rd.out" 2>&1
+    echo "exit $?" >> "$rd.out"
+}
+da_run "$dax/good" &
+for b in seed_fails door_denied SetPlayWith_open PlayWith_open library_failed has_always has_never ghost_ok installed_always chosen_only chosen_lost app_id emu_kept; do
+    FAKE_BUG="$b" da_run "$dax/bug-$b" &
+done
+wait
+out="$(cat "$dax/good.out")"
+for want in "PASS: profile p1 is signed in" "PASS: GameData1 holds the seeded nes entries" "PASS: Library1 knows rom:$da_one" \
+    "PASS: ruya-platform may call PlayWithCandidates: system:nes, no app" "PASS: ruya-platform may not call SetPlayWith" \
+    "PASS: ruya-platform may not call PlayWith (" "PASS: no emulator: HasApp is ok false" \
+    "PASS: no emulator: DefaultApp (chosen, installed, name) is ok false false" "PASS: no emulator: that is what Library1 says" \
+    "PASS: HasApp of an id no entry has: not-found" "PASS: Library1 lists the fixture as the entry's candidate" \
+    "PASS: the only emulator: HasApp is ok true" "PASS: the only emulator: DefaultApp (chosen, installed, name) is ok false true Test Platform Emu" \
+    "PASS: the only emulator: that is what Library1 says" \
+    "PASS: the chosen emulator: DefaultApp (chosen, installed, name) is ok true true Test Platform Emu" \
+    "PASS: the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "roms default-app: $want" "$out" "$want"
+done
+expect_lacks "roms default-app: no FAIL when all is well" "$out" "FAIL"
+grep -q '"installed": \[\]' "$dax/good/state.json" && grep -q '"remote": false' "$dax/good/state.json" && grep -q '"choice": ""' "$dax/good/state.json" \
+    && grep -q '"inst": {}' "$dax/good/state.json" && [ ! -e "$dax/good/coll" ] \
+    && pass "roms default-app: the fixtures, the remote, the choice, the manager and the seed are gone at the end" \
+    || fail "roms default-app: something the mode made is left: $(head -c 400 "$dax/good/state.json")"
+for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
+    "door_denied:FAIL: PlayWithCandidates system:nes as ruya-platform: Call failed: Access denied" \
+    "SetPlayWith_open:FAIL: SetPlayWith as ruya-platform: s \"ok\"" \
+    "PlayWith_open:FAIL: PlayWith as ruya-platform: sss \"none\"" \
+    "library_failed:FAIL: no emulator: HasApp is 'failed false'" \
+    "has_always:FAIL: no emulator: HasApp is 'ok true', Library1's candidates of the entry: false" \
+    "has_never:FAIL: the only emulator: HasApp is 'ok false', Library1's candidates of the entry: true" \
+    "ghost_ok:FAIL: HasApp of an id no entry has: 'ok false', want not-found" \
+    "installed_always:FAIL: no emulator: DefaultApp is 'ok false true'" \
+    "chosen_only:FAIL: the only emulator: DefaultApp is 'ok true true Test Platform Emu'" \
+    "chosen_lost:FAIL: the chosen emulator: DefaultApp is 'ok false true Test Platform Emu'" \
+    "app_id:FAIL: the only emulator: DefaultApp is 'ok false true ${fixture_ns}.TestPlatformA'" \
+    "emu_kept:FAIL: left on the VM after the mode: ${fixture_ns}.TestPlatformA"; do
+    out="$(cat "$dax/bug-${case%%:*}.out" 2>&1)"
+    expect_contains "roms default-app: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms default-app: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
 
 #@@ section rom-manager uses door-fake
 # RUY-1662: vm-rom-manager-check.sh play (ADR-048 A12): the real RomManager, launched by Session1, asks the manager door to

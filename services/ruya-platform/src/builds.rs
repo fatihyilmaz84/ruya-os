@@ -28,7 +28,8 @@ use crate::identity::{Caller, Identity};
 use crate::store::Choice;
 use crate::Status;
 
-/// The longest one read of the installed apps is waited for.
+/// The longest one read of Library1 is waited for (the installed apps here, which apps play an item
+/// in `roms_manage.rs`).
 pub const READ_LIMIT: Duration = Duration::from_secs(2);
 /// How many earlier builds of one app are remembered: an instance may still run one of them after
 /// an update.
@@ -246,7 +247,7 @@ impl AppList {
 }
 
 /// `work`'s result, or `None` after [`READ_LIMIT`].
-async fn within_limit<T>(work: impl Future<Output = T>) -> Option<T> {
+pub(crate) async fn within_limit<T>(work: impl Future<Output = T>) -> Option<T> {
     futures_lite::future::or(async { Some(work.await) }, async {
         async_io::Timer::after(READ_LIMIT).await;
         None

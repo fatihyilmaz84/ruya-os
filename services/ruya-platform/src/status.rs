@@ -16,7 +16,7 @@ pub enum Status {
     NotFound,
     /// OpenRom: the set has more members than the app's connection takes fds (ADR-048 A34).
     TooManyFds,
-    /// ManageResponse of Play: no installed app plays the entry's system (ADR-048 A22).
+    /// ManageResponse of Play: no installed app plays the entry (ADR-048 A31).
     NoApp,
     Unavailable,
     Failed,

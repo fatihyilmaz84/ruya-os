@@ -116,10 +116,11 @@ public:
     // (for a ROM item also the .play ports made for it, kind "port"; else "emulator")
     // (playWithCandidatesListed: [{ app, name, kind, chosen, isDefault, origin }], origin only on the default's
     // record). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
-    // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed").
+    // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed"); it returns
+    // the call's number, which its playWithSet carries. The answer to a profile that left never comes.
     Q_INVOKABLE void playWith(const QString &item);
     Q_INVOKABLE void playWithCandidates(const QString &item);
-    Q_INVOKABLE void setPlayWith(const QString &key, const QString &app, bool allProfiles);
+    Q_INVOKABLE quint64 setPlayWith(const QString &key, const QString &app, bool allProfiles);
 
     // RUY-2009: which ROM items a .play package that is not installed can use: `system` and `sha1s` are its playRomSystem and
     // playRomSha1s (Play's inspect record). Answers with romMatched; ask again on itemsChanged, which follows every list.
@@ -186,7 +187,8 @@ public:
     // (resolution keys as resolveRunner's; "package" is the item's own fields too), and which runner
     // calls ("get", "set", "resolve") answer "failed" from now on ([] none). resetMockForTests ends both.
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
-    // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683).
+    // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683), and
+    // "setplaywith": SetPlayWith does and stores nothing (RUY-1818).
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
     // Tests only, mock only (RUY-1684): which installation calls (Library1 names: "SetPreferredInstallation",
     // "LinkInstallations", "UnlinkInstallation") answer "failed" from now on ([] none); resetMockForTests ends it.
@@ -243,7 +245,7 @@ signals:
     // Library1 MatchRom's answer: entries (the launcher's pick order; [] = no copy) only when status is "ok"; "failed": it
     // cannot be told now (the collection is not read yet, or the service is away).
     void romMatched(const QString &system, const QStringList &sha1s, const QString &status, const QStringList &entries);
-    void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
+    void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status, quint64 call);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();
     void itemsLoadedChanged();
@@ -285,4 +287,5 @@ private:
     bool m_itemsLoaded = false;
     std::optional<LibraryHome> m_waitingHome; // the profile's Home, read before its play record
     bool m_available = false;
+    quint64 m_playWithCalls = 0; // the number of the last SetPlayWith
 };

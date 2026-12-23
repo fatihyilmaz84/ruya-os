@@ -76,7 +76,8 @@ TestCase {
     function everyMember() {
         return [
             ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
-            ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["listLocations"], ["getSettings"],
+            ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["hasApp", alpha], ["defaultApp", "nes"],
+            ["chooseDefaultApp", "nes"], ["listLocations"], ["getSettings"],
             ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"]
         ]
     }
@@ -329,6 +330,54 @@ TestCase {
         compare(responseSpy.signalArguments[1][2], "", "no job for a play")
         compare(entriesSpy.count, 0, "the collection is unchanged")
         compare(ask("listEntries", {}, 0, 100)[2].length, 5)
+    }
+
+    // RUY-1817 (ADR-048 A17.4, A31): a game has its system's apps and its own ports, so it can have an app that its
+    // system lacks; the system's default never is a port, and is chosen only when a player chose it.
+    function test_a_game_may_have_an_app_its_system_lacks() {
+        const told = () => [ask("hasApp", alpha), ask("defaultApp", "nes")].map(r => r.slice(1))
+        compare(told(), [["ok", true], ["ok", "Mock Emulator", false, true]], "at start")
+        verify(RomsManage.mockSetApps("system:nes", []))
+        compare(told(), [["ok", false], ["ok", "", false, false]], "no app")
+        verify(RomsManage.mockSetApps("rom:" + alpha, ["A Port"]))
+        compare(told(), [["ok", true], ["ok", "", false, false]], "a port of this game")
+        compare(ask("hasApp", dump)[2], false, "another game of the system has no port")
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"]))
+        compare(ask("defaultApp", "nes").slice(2), ["", false, true], "two and none chosen")
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"], "Two"))
+        compare(ask("defaultApp", "nes").slice(2), ["Two", true, true])
+
+        compare(ask("hasApp", "nope")[1], "invalid-argument")
+        compare(ask("hasApp", "f".repeat(32))[1], "not-found")
+        compare(ask("hasApp", mystery)[1], "not-found", "the Library lists no entry that needs a system")
+        compare(ask("defaultApp", "nonsense")[1], "invalid-argument")
+        RomsManage.mockFail("HasApp", "failed")
+        RomsManage.mockFail("DefaultApp", "failed")
+        compare(told(), [["failed", false], ["failed", "", false, false]])
+        for (const [item, chosen] of [["system:nonsense", ""], ["nes", ""], ["rom:nope", ""], ["system:nes", "Three"], ["rom:" + alpha, "One"]])
+            verify(!RomsManage.mockSetApps(item, ["One"], chosen), item + " " + chosen)
+    }
+
+    // ChooseDefaultApp is any admitted non-guest's request: the shell is shown the system, and an "ok" is a choice
+    // that defaultApp then tells; Back changes nothing.
+    function test_choosing_a_default_app_is_a_request() {
+        registerConnection()
+        verify(RomsManage.mockRole("standard"))
+        verify(RomsManage.mockSetApps("system:nes", ["One", "Two"]))
+        compare(ask("chooseDefaultApp", "nonsense")[1], "invalid-argument")
+        compare(RomsManage.mockOpenRequest(), "", "nothing opened")
+        let heard = 0
+        for (const [answer, name, chosen] of [["cancelled", "", false], ["ok", "One", true], ["ok", "Two", true]]) {
+            const r = ask("chooseDefaultApp", "nes")
+            compare(r.slice(1), ["ok", RomsManage.mockOpenRequest()])
+            compare(RomsManage.mockOpenAction(), { action: "choose-default-app", ids: [], system: "nes" })
+            compare(ask("play", alpha)[1], "busy", "one request per instance")
+            verify(RomsManage.mockAnswer(answer))
+            tryCompare(responseSpy, "count", ++heard)
+            const response = responseSpy.signalArguments[heard - 1]
+            compare([response[0], response[1], response[2]], [r[2], answer, ""])
+            compare(ask("defaultApp", "nes").slice(2), [name, chosen, true])
+        }
     }
 
     // StartImport ok: the response carries the job, which ListJobs and JobChanged follow; CancelJob ends it.

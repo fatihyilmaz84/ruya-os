@@ -30,7 +30,7 @@ use ruya_platform::dbus::{
     OBJECT_PATH, PROFILES_FIRST_WAIT,
 };
 use ruya_platform::identity::{Procfs, Users};
-use ruya_platform::library1::{app_list, follow_library};
+use ruya_platform::library1::{app_list, follow_library, LibraryClient};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
@@ -192,7 +192,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         server
             .at(
                 OBJECT_PATH,
-                RomsManageIface::new(core.clone(), gd.clone(), after.clone(), opened),
+                RomsManageIface::new(
+                    core.clone(),
+                    gd.clone(),
+                    Arc::new(LibraryClient::new(connection.clone())),
+                    after.clone(),
+                    opened,
+                ),
             )
             .await?;
         let (announce, announced) = async_channel::unbounded();

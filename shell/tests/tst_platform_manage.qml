@@ -404,6 +404,43 @@ Item {
             compare([answer(0).status, answer(0).job], ["busy", ""])
         }
 
+        // ---- choose-default-app (RUY-1818): the Play with picker for a system ----
+        function defaultRequest(profile, system) {
+            return Platform.mockManageRequest(profile, app, "choose-default-app", { system: system })
+        }
+
+        // Anyone admitted but a guest: queued for the picker, and answered once with one of its three words.
+        function test_a_default_app_request_is_queued_and_answered_once() {
+            signIn("p2", "")
+            const id = defaultRequest("p2", "psx")
+            waitCurrent(id)
+            compare([manageHead().action, manageHead().args.system], ["choose-default-app", "psx"])
+            verify(!Platform.answerDefaultApp(id, "not-found"), "no word of the picker's")
+            verify(!Platform.answerDefaultApp("nope", "ok"), "an unknown request")
+            verify(!Platform.answerImport(id, "cancelled", ""), "not the sheet's")
+            verify(Platform.answerDefaultApp(id, "failed"))
+            verify(!Platform.answerDefaultApp(id, "ok"), "answered once")
+            waitAnswers(1)
+            compare([answer(0).request, answer(0).status, answer(0).job, answer(0).result], [id, "failed", "", "ok"])
+            verify(noCurrent())
+            const imp = importRequest("p2")
+            waitCurrent(imp)
+            verify(!Platform.answerDefaultApp(imp, "cancelled"), "an import is not the picker's")
+        }
+
+        function test_a_default_app_request_that_cannot_be_shown_is_answered_at_once_data() {
+            return [{ tag: "a guest", profile: "p3", system: "psx", status: "not-allowed" },
+                    { tag: "no system", profile: "p2", system: "", status: "invalid-argument" },
+                    { tag: "no string", profile: "p2", system: 7, status: "invalid-argument" }]
+        }
+        function test_a_default_app_request_that_cannot_be_shown_is_answered_at_once(data) {
+            signIn(data.profile, "")
+            defaultRequest(data.profile, data.system)
+            waitAnswers(1)
+            compare(answer(0).status, data.status)
+            verify(noCurrent())
+        }
+
         // answerImport is the sheet's only: a delete request is refused, and confirmManage never runs a start-import.
         function test_the_two_kinds_keep_to_their_calls() {
             signIn("p1", "1234")
