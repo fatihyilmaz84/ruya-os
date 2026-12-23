@@ -380,7 +380,7 @@ Page {
     }
 
     readonly property real sideBleed: marginX
-    readonly property real underHints: marginY + (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real underHints: marginY + Theme.hintBand(u)
 
     hints: cancelButton.activeFocus ? [{ action: "accept", text: qsTr("Cancel") }, { action: "back", text: qsTr("Back") }]
          : shotsSection.strip.activeFocus ? shotsSection.hints
