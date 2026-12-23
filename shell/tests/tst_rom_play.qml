@@ -1298,7 +1298,7 @@ Item {
             tryVerify(() => toastTexts().includes("Ashen Odyssey crashed"), 2000, toastTexts().join("|"))
         }
 
-        // Its game page: Resume and Close while it runs, Play again after.
+        // Its game page: Resume and Close while it runs, Closing while it stops, Play again after.
         function test_the_game_page_of_a_running_rom_resumes_and_closes_it() {
             start()
             choose(tc.rom, tc.emu)
@@ -1316,9 +1316,12 @@ Item {
             sendHome(app)
             tryVerify(() => find("page_appDetail") === null, 3000, "the page is gone")
             openGame(tc.rom)
+            Session.mockStopDelay(300)
             tc.shell.runOption("page", tc.rom, "close")
+            tryCompare(find("detailPrimary"), "text", "Closing…")
+            verify(find("detailPrimary").dimmed, "nothing to press while it closes")
             tryVerify(() => Session.running.length === 0, 2000)
-            tryVerify(() => find("detailPrimary").text === "Play", 2000)
+            tryCompare(find("detailPrimary"), "text", "Play")
         }
 
         // "Your activity" of a ROM is the ROM's, also while its emulator runs it.
