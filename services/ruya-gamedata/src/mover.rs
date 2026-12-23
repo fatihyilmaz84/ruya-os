@@ -63,7 +63,7 @@
 //!    flushed, renamed to `<system>/<id>` and its parent flushed. A set that fails at any member
 //!    or at the confirm removes its hidden folder: no half set.
 //!
-//! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete and FixMatch,
+//! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete, FixMatch and SetSystem,
 //! `manage.rs`, take it too; readers never take it). The change's `pending.json` ([`Plan`](crate::pending::Plan)) is the
 //! sets an earlier change or the start-up sweep kept for the next start, then its own; when it
 //! ends, the kept ones are written back. A `pending.json` that does not read refuses the change

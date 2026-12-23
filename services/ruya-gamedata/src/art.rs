@@ -21,11 +21,11 @@
 //! One change of the folder at a time ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
 //! (`covers.rs`, RUY-1797), which passes a precondition that [`ArtStore::store`] runs under that
 //! lock, after the room check ([`room`]: at most [`ART_QUOTA`] in the folder, the free space above
-//! `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing evicted), so a Delete, a FixMatch or
-//! artwork turned off during a fetch leaves no file.
+//! `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing evicted), so a Delete, a FixMatch, a
+//! SetSystem or artwork turned off during a fetch leaves no file.
 //!
-//! **Removals**: Delete removes the art of the entries it removed, a FixMatch of `match` or
-//! `system` the art of its entry (`manage.rs`), DeleteArtwork every art file ([`ArtStore::delete_all`]),
+//! **Removals**: Delete removes the art of the entries it removed, a FixMatch of `match`
+//! the art of its entry (`manage.rs`), a SetSystem that of the entries it filed (`set_system.rs`), DeleteArtwork every art file ([`ArtStore::delete_all`]),
 //! and the start's [`ArtStore::sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
@@ -225,8 +225,8 @@ impl ArtStore {
         Ok(Some(done))
     }
 
-    /// Remove every file of the entries `ids` (their art, older and temporary files): Delete's and
-    /// FixMatch's (`manage.rs`). `Failed` (logged) when the folder does not open or a file is not
+    /// Remove every file of the entries `ids` (their art, older and temporary files): Delete's,
+    /// FixMatch's (`manage.rs`) and SetSystem's (`set_system.rs`). `Failed` (logged) when the folder does not open or a file is not
     /// removed.
     pub fn remove(&self, ids: &[String]) -> Result<(), Status> {
         if ids.is_empty() {
@@ -619,7 +619,7 @@ pub(crate) mod tests {
     }
 
     /// RUY-1442 criterion: after each change, a failed one too, the memory equals a fresh read of
-    /// the folder (Delete's and FixMatch's removal is one call, `remove`).
+    /// the folder (Delete's, FixMatch's and SetSystem's removal is one call, `remove`).
     #[test]
     fn the_memory_equals_a_fresh_read_after_every_change() {
         let dir = tempfile::tempdir().unwrap();

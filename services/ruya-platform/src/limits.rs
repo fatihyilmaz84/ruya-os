@@ -207,8 +207,8 @@ pub const MAX_IDENTIFIED: usize = 4096;
 /// ends `cancelled` at once until it ends.
 pub const MAX_REFUSALS: u32 = 3;
 
-/// The manager door's limits (ADR-048 A12.8; `roms_manage.rs`). Its pages and `Delete`'s ids are
-/// [`MAX_PAGE`].
+/// The manager door's limits (ADR-048 A12.8; `roms_manage.rs`). Its pages and the ids of `Delete`
+/// and `SetSystem` are [`MAX_PAGE`].
 /// A job id (`CancelJob`, `AnswerManage`'s `job`): GameData1 makes it; this bounds the text.
 pub const MAX_JOB_ID: usize = 64;
 /// `Candidates`' records.

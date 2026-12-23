@@ -103,6 +103,8 @@ public:
     Q_INVOKABLE void mockSetEntries(const QVariantMap &entries);
     // One entry that needs a system for each id (only listManagedEntries holds them).
     Q_INVOKABLE void mockAddNeedsSystem(const QStringList &ids);
+    // The entry `id`, which needs a system and has the files of the entry `of` (`dropped`: all but its last).
+    Q_INVOKABLE void mockAddCopy(const QString &id, const QString &of, bool dropped = false);
     Q_INVOKABLE QVariantMap mockEntries() const;
     // The calls that reached the service, in order: { op: "delete", ids }, { op: "count", filter },
     // { op: "list", filter, offset, limit }, { op: "systems" }, { op: "scan", volume },

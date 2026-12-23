@@ -1,9 +1,10 @@
 //! The mover's fakes around a real collection and state folder (`World`), shared with the tests of
-//! the mover, Delete and FixMatch (`manage.rs`), the identification and the bus (RUY-1809: moved out
+//! the mover, Delete and FixMatch (`manage.rs`), SetSystem (`set_system.rs`), the identification and the bus (RUY-1809: moved out
 //! of `mover.rs`).
 
 use std::collections::BTreeMap;
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use crate::collection::{Collection, Shared};
@@ -11,6 +12,7 @@ use crate::fsio::{
     CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
 };
 use crate::index::{Index, MAX_INDEX};
+use crate::layout;
 use crate::mover::{copy_hashing, import, Job, Moved, Outcome, StagedEntry, StagedMember};
 use crate::pending::{parse_pending, sweep, PendingSet, Swept};
 use crate::status::Status;
@@ -130,7 +132,8 @@ impl Staging for FakeStage {
 
 /// What can go wrong around the real collection folder: a create that fails, or a panic (the
 /// process dies) at the n-th member create, a cleanup that cannot remove; a panic at the n-th
-/// set removal (a Delete), before or after a set's move (a FixMatch), a move that fails (once).
+/// set removal (a Delete), before or after the n-th move of a set (a SetSystem) or before the flush
+/// of the moves, moves and a flush that fail (once).
 pub(crate) struct Faulty {
     inner: CollectionDir,
     creates: usize,
@@ -139,11 +142,16 @@ pub(crate) struct Faulty {
     pub(crate) cleanup_fails: bool,
     removes: usize,
     pub(crate) die_at_remove: Option<usize>,
-    pub(crate) die_before_move: bool,
-    pub(crate) die_after_move: bool,
-    pub(crate) move_fails: bool,
+    /// The process dies before the n-th move (1: the first).
+    pub(crate) die_before_move: Option<usize>,
+    /// The process dies after the n-th move.
+    pub(crate) die_after_move: Option<usize>,
+    pub(crate) die_at_flush: bool,
+    /// How often moves were to be flushed.
+    pub(crate) flushes: usize,
+    fail_flushes_at: Vec<usize>,
     moves: usize,
-    fail_move_at: Option<usize>,
+    fail_moves_at: Vec<usize>,
 }
 
 impl Faulty {
@@ -156,17 +164,24 @@ impl Faulty {
             cleanup_fails: false,
             removes: 0,
             die_at_remove: None,
-            die_before_move: false,
-            die_after_move: false,
-            move_fails: false,
+            die_before_move: None,
+            die_after_move: None,
+            die_at_flush: false,
+            flushes: 0,
+            fail_flushes_at: Vec::new(),
             moves: 0,
-            fail_move_at: None,
+            fail_moves_at: Vec::new(),
         }
     }
 
     /// The n-th move from now fails (1: the next), and only that one.
     pub(crate) fn fail_next_move(&mut self, n: usize) {
-        self.fail_move_at = Some(self.moves + n);
+        self.fail_moves_at.push(self.moves + n);
+    }
+
+    /// The n-th flush of moves from now fails (1: the next), and only that one.
+    pub(crate) fn fail_next_flush(&mut self, n: usize) {
+        self.fail_flushes_at.push(self.flushes + n);
     }
 
     /// The process dies at the n-th set removal from now (1: the next).
@@ -212,20 +227,28 @@ impl CollectionFs for Faulty {
         self.inner.remove_set(dir, name)
     }
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
-        if self.die_before_move {
-            panic!("the process dies before the move");
-        }
         self.moves += 1;
-        if self.move_fails || self.fail_move_at == Some(self.moves) {
-            // Once: the take-back after it renames.
-            self.move_fails = false;
+        if self.die_before_move == Some(self.moves) {
+            panic!("the process dies before move {}", self.moves);
+        }
+        if self.fail_moves_at.contains(&self.moves) {
             return Err(io::Error::other("cannot rename"));
         }
         self.inner.move_set(from, to, id)?;
-        if self.die_after_move {
-            panic!("the process dies after the move");
+        if self.die_after_move == Some(self.moves) {
+            panic!("the process dies after move {}", self.moves);
         }
         Ok(())
+    }
+    fn flush_moves(&mut self, dirs: &std::collections::BTreeSet<&str>) -> io::Result<()> {
+        if self.die_at_flush {
+            panic!("the process dies before the moves are flushed");
+        }
+        self.flushes += 1;
+        if self.fail_flushes_at.contains(&self.flushes) {
+            return Err(io::Error::other("cannot flush"));
+        }
+        self.inner.flush_moves(dirs)
     }
 }
 
@@ -234,6 +257,8 @@ impl CollectionFs for Faulty {
 pub(crate) struct Store {
     inner: StateDir,
     pub(crate) index_fails: bool,
+    /// How often index.json was to be written.
+    pub(crate) index_writes: usize,
     pub(crate) index_dies: bool,
     /// The index is written, then its flush reports an error.
     pub(crate) index_flush_fails: bool,
@@ -254,6 +279,7 @@ impl Store {
 
 impl StateStore for Store {
     fn write_index(&mut self, text: &str) -> io::Result<()> {
+        self.index_writes += 1;
         if self.index_dies {
             panic!("the process dies before the index is written");
         }
@@ -308,7 +334,7 @@ pub(crate) struct World {
     pub(crate) index_cap: u64,
     /// The import's groups (`Wanted::Every` unless a test chooses).
     pub(crate) wanted: Wanted,
-    /// The box art folder and its store (Delete's and FixMatch's removals, `manage.rs`).
+    /// The box art folder and its store (Delete's, FixMatch's and SetSystem's removals).
     pub(crate) art_dir: tempfile::TempDir,
     pub(crate) art: std::sync::Arc<crate::art::ArtStore>,
     /// The jobs' journal lines.
@@ -330,6 +356,7 @@ impl World {
         let store = Store {
             inner: StateDir::open(state.path()).unwrap(),
             index_fails: false,
+            index_writes: 0,
             index_dies: false,
             index_flush_fails: false,
             index_unreadable: false,
@@ -464,4 +491,74 @@ pub(crate) fn problems(moved: &Moved) -> Vec<&'static str> {
             Outcome::Dropped => "dropped",
         })
         .collect()
+}
+
+/// A world with a needs-system cue set of three members (`.cue` names no system in the tests'
+/// systems) and a single nes file; their ids.
+pub(crate) fn planted() -> (World, String, String) {
+    let mut w = World::new();
+    let set = w.stage.entry(
+        1,
+        &[
+            ("Disc.cue", b"cue"),
+            ("Disc (Track 1).bin", b"one"),
+            ("Disc (Track 2).bin", b"two"),
+        ],
+    );
+    let one = w.stage.entry(0, &[("Game.nes", b"rom")]);
+    let ids = ok(&w.run(&[set, one]).unwrap());
+    (w, ids[0].clone(), ids[1].clone())
+}
+
+pub(crate) fn crashed(f: impl FnOnce()) {
+    assert!(
+        catch_unwind(AssertUnwindSafe(f)).is_err(),
+        "the step did not die"
+    );
+}
+
+/// The members of every entry of the index are in its folder and nothing else is below the
+/// collection (no hidden folder, no folder the index does not name); the plan is empty. The
+/// entries the index has, as (id, system).
+pub(crate) fn agrees(w: &World) -> Vec<(String, String)> {
+    let index = w.reread();
+    let mut want: Vec<String> = Vec::new();
+    for e in index.all() {
+        let dir = layout::folder_of(&e.system);
+        want.push(dir.to_owned());
+        want.push(format!("{dir}/{}", e.id));
+        for m in &e.members {
+            want.push(format!("{dir}/{}/{}", e.id, m.name));
+        }
+    }
+    let mut tree: Vec<String> = w.tree();
+    // An empty system folder may stay (a folder of no entry, never a set).
+    tree.retain(|p| p.contains('/') || want.contains(p));
+    want.sort();
+    want.dedup();
+    tree.sort();
+    assert_eq!(tree, want, "the collection is not what the index says");
+    assert!(w.pending().is_empty(), "the plan was not ended");
+    assert_eq!(
+        w.collection.read().unwrap().index().unwrap(),
+        &index,
+        "memory and file differ"
+    );
+    index
+        .all()
+        .iter()
+        .map(|e| (e.id.clone(), e.system.clone()))
+        .collect()
+}
+
+/// Plant art for `ids` in the world's art folder (one file each, token "t1") and read it in.
+pub(crate) fn with_art(w: &World, ids: &[&String]) {
+    for id in ids {
+        crate::art::tests::plant(w.art_dir.path(), &crate::art::tests::art(id, "t1"), 1);
+    }
+    w.art.load();
+}
+
+pub(crate) fn art_of(w: &World, id: &str) -> String {
+    w.art.tokens().unwrap().of(id).to_owned()
 }

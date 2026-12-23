@@ -21,8 +21,8 @@ use ruya_platform::registry::Registry;
 use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
 use ruya_platform::roms_dbus::{request_record, BusFd, Dict, GameDataClient, RomsIface};
 use ruya_platform::roms_manage::{
-    ManagePending, Table, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, LOCATION_KEYS, MANAGE_REQUEST_KEYS,
-    SETTINGS_KEYS,
+    ManagePending, Table, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, KEPT_KEYS, LOCATION_KEYS,
+    MANAGE_REQUEST_KEYS, SETTINGS_KEYS,
 };
 use ruya_platform::roms_manage_dbus::{
     manage_request_record, BusManage, ManageRecord, RomsManageIface,
@@ -134,6 +134,9 @@ impl GameDataManage for NoGameData {
     async fn fix_match(&self, _: &str, _: &Fix) -> Result<(), GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
+    async fn set_system(&self, _: &[String], _: &str) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
     async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
@@ -230,7 +233,7 @@ fn the_manager_door_is_tagged_and_declares_no_cancel_manage() {
     let members = &parse(&xml).expect("the contract parses")[ROMS_MANAGE];
     let stability = member_annotations(&xml, "org.ruyaos.Stability").expect("parses");
     let since = member_annotations(&xml, "org.ruyaos.Since").expect("parses");
-    assert_eq!(members.len(), 26, "the manager door's elements");
+    assert_eq!(members.len(), 27, "the manager door's elements");
     for key in members.keys() {
         let element = format!(
             "{ROMS_MANAGE}.{}",
@@ -272,6 +275,7 @@ fn every_served_table_equals_its_record_block() {
         ("Location", LOCATION_KEYS),
         ("Candidate", CANDIDATE_KEYS),
         ("Settings", SETTINGS_KEYS),
+        ("KeptEntry", KEPT_KEYS),
         ("ManageJob", JOB_KEYS),
         ("Entry", ROM_KEYS),
     ] {
@@ -287,6 +291,7 @@ fn every_served_table_equals_its_record_block() {
         ("ManageEntry", ENTRY_KEYS),
         ("Location", LOCATION_KEYS),
         ("Candidate", CANDIDATE_KEYS),
+        ("KeptEntry", KEPT_KEYS),
         ("Settings", SETTINGS_KEYS),
     ] {
         assert_eq!(
@@ -685,6 +690,8 @@ fn every_rom_member_documents_its_statuses() {
         ("ListSystems", with(&[])),
         ("Candidates", with(&[InvalidArgument, NotFound])),
         ("FixMatch", with(&[InvalidArgument, NotFound, Busy])),
+        // Its "not-found" is a reason of `kept`, never its status.
+        ("SetSystem", with(&[InvalidArgument, NotFound, Busy])),
         ("Delete", with(&[InvalidArgument, Busy])),
         ("StartImport", with(&[InvalidArgument, Busy])),
         ("ListLocations", with(&[])),

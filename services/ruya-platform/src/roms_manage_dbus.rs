@@ -99,7 +99,6 @@ fn manage_filter_dict(filter: &ManageFilter) -> HashMap<&'static str, Value<'sta
 fn fix_dict(fix: &Fix) -> HashMap<&'static str, Value<'static>> {
     let (key, value) = match fix {
         Fix::Match(m) => ("match", m),
-        Fix::System(s) => ("system", s),
         Fix::Title(t) => ("title", t),
     };
     HashMap::from([(key, Value::from(value.clone()))])
@@ -135,6 +134,14 @@ impl GameDataManage for GameDataClient {
             "FixMatch",
             &self.call("FixMatch", &(id, fix_dict(fix))).await?,
         )
+    }
+    async fn set_system(
+        &self,
+        ids: &[String],
+        system: &str,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        let body = (ids, system);
+        reply_value("SetSystem", &self.call("SetSystem", &body).await?)
     }
     async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
         reply_value("GetSettings", &self.call("GetSettings", &()).await?)
@@ -563,6 +570,18 @@ macro_rules! roms_manage_interface {
                 status.as_str().to_owned()
             }
 
+            async fn set_system(
+                &self,
+                ids: Vec<String>,
+                system: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<ManageRecord>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::set_system(&self.core, &*self.gd, &caller, &ids, system, Instant::now())
+                }))
+            }
+
             /// The id is replied first; everything of the request is sent after that reply.
             async fn delete(
                 &self,
@@ -966,7 +985,6 @@ mod tests {
         assert!(manage_filter_dict(&ManageFilter::default()).is_empty());
         for (fix, key) in [
             (Fix::Match("m".into()), "match"),
-            (Fix::System("nes".into()), "system"),
             (Fix::Title("t".into()), "title"),
         ] {
             let dict = fix_dict(&fix);

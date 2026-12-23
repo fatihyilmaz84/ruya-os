@@ -17,7 +17,7 @@
 //! (`fetch::fetch_art`, the one check) is stored under a new token (`ruya_ids::art_token_from` of
 //! fresh random bytes; the store refuses the current one) when the store's precondition holds
 //! under the art writer's lock ([`Covers::store`]): the entry still exists, its system and match
-//! are still the ones the fetch used, and artwork is still on. So a Delete, a FixMatch or artwork
+//! are still the ones the fetch used, and artwork is still on. So a Delete, a FixMatch, a SetSystem or artwork
 //! turned off while a cover downloads leaves no file and no token. The room check comes first
 //! (`art::room`: `art::ART_QUOTA` and `ruya_ids::ROM_RESERVE_BYTES`): refused and logged, nothing
 //! evicted, and the run stops.
@@ -25,7 +25,7 @@
 //! **Locks** (the order is `collection.rs`'s, ADR-056): no lock is held across the helper
 //! connection; the index is read under the collection's read lock before the fetch and again in
 //! the store's precondition, which runs under the art writer's lock (art writer, then the
-//! collection's lock: the order Delete and FixMatch keep, as they write the index before they take
+//! collection's lock: the order Delete, FixMatch and SetSystem keep, as they write the index before they take
 //! the art writer). `Shared::job` is never taken here, so a Delete or a FixMatch during a download
 //! answers at once instead of `busy`. The missed set's lock is a leaf.
 //!
@@ -367,7 +367,6 @@ pub(crate) mod tests {
             &t.shared,
             &t.tables,
             &t.w.art,
-            &mut t.w.fs,
             &mut t.w.store,
             &ids[0],
             &Fix::Title("My Own Name".into()),
@@ -663,7 +662,6 @@ pub(crate) mod tests {
             &t.shared,
             &t.tables,
             &t.w.art,
-            &mut t.w.fs,
             &mut t.w.store,
             &ids[0],
             &Fix::Match(other),
@@ -758,7 +756,6 @@ pub(crate) mod tests {
                 &t.shared,
                 &t.tables,
                 &t.w.art,
-                &mut t.w.fs,
                 &mut t.w.store,
                 id,
                 &Fix::Match(other.sha1.clone()),
