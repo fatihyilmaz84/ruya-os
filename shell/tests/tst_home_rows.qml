@@ -85,6 +85,19 @@ Item {
             tryCompare(launchedSpy, "count", n + 1)
         }
 
+        // A card of a row says the game's region too (CardBase.fullName, RUY-2182): the row has no name line.
+        function test_a_cards_accessible_name_has_the_region() {
+            start("versions")
+            const id = "rom:7a00000000000000000000000000000c"
+            Library.pinItem(id)                     // a game never played is in no row of its own
+            tryVerify(() => column().rows.some(r => r.ids.includes(id)), 2000, "the game is in a row")
+            const row = column().rows.find(r => r.ids.includes(id))
+            const card = () => find("homeCard_" + row.id + "_" + id)
+            find("homeCards_" + row.id).positionViewAtIndex(row.ids.indexOf(id), ListView.Contain)
+            tryVerify(() => card() !== null, 2000, "its card")
+            compare(card().Accessible.name, "Usagi Story (USA)")
+        }
+
         // ---- the places ----
 
         function test_the_drawn_places_at_1080p() {

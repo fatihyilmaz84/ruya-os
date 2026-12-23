@@ -11,6 +11,7 @@ Page {
 
     title: qsTr("Apps")
     headOpacity: grid.headOpacity
+    focusedName: grid.focusedName
 
     // Ids of the apps in order. Running (or closing) ones come first; the rest keep the library's order (last used,
     // then title). A string key: the grid is given a new list only when the order changes, not at every Session1 update.

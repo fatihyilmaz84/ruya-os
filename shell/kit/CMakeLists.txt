@@ -93,6 +93,7 @@ qt_add_qml_module(ruyakit
         qml/PrimaryButton.qml
         qml/SecondaryButton.qml
         qml/HoldRing.qml
+        qml/ArtRing.qml
         qml/OptionsMark.qml
         qml/AcceptHold.qml
         qml/ButtonGlyph.qml

@@ -14,6 +14,7 @@ CardFacts {
     readonly property string runStateNow: runState ? runState(itemId) : ""
 
     title: entry.title ?? ""
+    region: entry.romRegion ?? ""
     running: runStateNow === "running"
     closing: runStateNow === "closing"
     // Its files are absent (a ROM game, RUY-144), or the player's copy a port plays is (RUY-1986).

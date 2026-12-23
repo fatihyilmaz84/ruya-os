@@ -121,6 +121,11 @@ QtObject {
         return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
     }
 
+    // The edge of a ring that lies on a picture (04 §4 "The ring on art"): of the two inks, the one further from the ring.
+    function ringEdge(ring, inkLight, inkDark) {
+        return contrast(inkDark, ring) >= contrast(inkLight, ring) ? inkDark : inkLight
+    }
+
     // --- The top bar's ink (RUY-1136, 04 §5.5) ---
 
     // The ink of the top bar's text over a band of light (`band`: { high, low } relative luminances of what lies

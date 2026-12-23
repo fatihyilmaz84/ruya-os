@@ -82,7 +82,7 @@ The page has to do these things itself:
 
 What you get from it: the columns that fit, the first one in line with the title; scrolling by whole rows, with the next row dimmed as a hint; the focused card's scale, ring and glow; and the rule for large UI sizes below. `CoverCard` also draws the state pills (`running`, `installing`, `unavailable`, ...) and a second line (`detail`).
 
-**Only what this chapter names is meant for apps:** of `CoverGrid` `u`, `model`, `delegate`, `cardSize`, `headRoom`, `headOpacity`, `keepRaised`, `itemWidth`, `captionLines`, `opacityOf()` and `changeList()`; of `CoverCard` the properties in the page above, `detail` and the state pills; and `PageTitle`, `HintShade`, `Theme.uiScale`, `Theme.safeArea` and `ControlState.once()`. Everything else in these files is internal and can change without notice.
+**Only what this chapter names is meant for apps:** of `CoverGrid` `u`, `model`, `delegate`, `cardSize`, `headRoom`, `headOpacity`, `keepRaised`, `itemWidth`, `captionLines`, `opacityOf()` and `changeList()`; of `CoverCard` the properties in the page above, `detail` and the state pills; and `PageTitle`, `HintShade`, `Theme.uiScale`, `Theme.safeArea` and `ControlState.once()`. Everything else in these files is internal and can change without notice. The line with the focused card's full name (`FocusedName`, `CoverGrid.focusedName`) is the console's own.
 
 ## Which picture a card shows
 

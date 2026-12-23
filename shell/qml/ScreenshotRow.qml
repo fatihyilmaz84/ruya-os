@@ -218,13 +218,12 @@ Column {
                         }
                     }
 
-                    Rectangle {
+                    ArtRing {
                         objectName: "screenshotRing"
                         anchors.fill: art
                         radius: art.radius
-                        color: "transparent"
-                        border.width: cell.lit ? Theme.focusRingWidth * root.u : 0
-                        border.color: Theme.focusRing
+                        u: root.u
+                        shown: cell.lit
                     }
                 }
             }

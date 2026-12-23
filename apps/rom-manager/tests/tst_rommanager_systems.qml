@@ -25,9 +25,9 @@ Item {
     Component {
         id: nameComponent
         Item {
-            property alias line: line
+            property alias name: name
             HintBar { id: hints }
-            FocusedName { id: line; hintBar: hints }
+            FocusedName { id: name; hintBar: hints }
         }
     }
 
@@ -568,14 +568,14 @@ Item {
             hooks.setUiScale(data.scale)
             seedVersions()
             const app = systemsApp(data.w, data.h)
-            const line = child(app, "focusedName")
-            verify(!line.visible, "a tile is no game")
+            const name = child(app, "focusedName"), line = findChild(name, "focusedNameLine")
+            verify(!name.visible, "a tile is no game")
             const grid = openSystem(app, "psx")
             const u = data.h / 1080 * data.scale
             const say = (n) => {
                 grid.currentIndex = grid.indexOfKey("entryId", idOf(n))
                 tryVerify(() => line.visible && line.fullText === grid.currentItem.fullName)
-                verify(!line.truncated && line.contentWidth <= line.width + 1, "inside the safe area")
+                verify(!line.truncated && line.contentWidth <= name.width + 1, "inside the safe area")
                 return line.text
             }
             const first = say(600)
@@ -588,12 +588,12 @@ Item {
             compare(say(603), "Tin Parade (Japan)")
             compare(grid.currentItem.Accessible.name, "Tin Parade (Japan)", "a screen reader says it too")
 
-            fuzzyCompare(line.x, data.w * 0.05, 0.5, "from the safe edge")
-            fuzzyCompare(line.height, 30 * u, 1)
-            fuzzyCompare(line.y + line.height, child(app, "hintBar").y - 16 * u, 0.5, "over the hints")
+            fuzzyCompare(name.x, data.w * 0.05, 0.5, "from the safe edge")
+            fuzzyCompare(name.height, 30 * u, 1)
+            fuzzyCompare(name.y + name.height, child(app, "hintBar").y - 16 * u, 0.5, "over the hints")
             const card = grid.currentItem
             tryCompare(card, "scale", Theme.focusScale)
-            tryVerify(() => card.mapToItem(app, 0, card.height).y <= line.y, 2000, "under the focused card")
+            tryVerify(() => card.mapToItem(app, 0, card.height).y <= name.y, 2000, "under the focused card")
 
             press(Qt.Key_Return)
             tryVerify(() => app.stack.length === 3)
@@ -612,14 +612,14 @@ Item {
             const words = ["Harbour", "Lights", "Chronicles", "and", "the", "Will", "o'", "Wisp", "Keeper", "of", "North"]
             const tail = " (Europe) (Rev 1)"
             const page = createTemporaryObject(nameComponent, host)
-            const line = page.line
+            const line = findChild(page, "focusedNameLine")
             let cut = 0
             for (const [width, u] of [[1728, 1], [1728, 1.25], [1728, 1.5], [1728, 2], [1152, 2 / 3], [1152, 4 / 3], [701, 1]]) {
                 page.width = width
-                line.u = u
+                page.name.u = u
                 for (let n = 0; n < 60; ++n) {
                     const full = Array.from({ length: 24 }, (_, i) => words[(n * 3 + i * (n % 5 + 1)) % words.length]).join(" ") + " " + n + tail
-                    line.fullName = full
+                    page.name.fullName = full
                     const label = width + " px, u " + u + ": " + line.text
                     verify(!line.truncated && line.implicitWidth <= width, label)
                     if (line.text === full)
