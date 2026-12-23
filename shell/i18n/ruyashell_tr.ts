@@ -868,7 +868,7 @@ Bu geri alınamaz.</translation>
         <location line="+57"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
     <message>
         <location line="+139"/>
@@ -3380,7 +3380,7 @@ Bu geri alınamaz.</translation>
         <location line="+65"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
 </context>
 <context>
@@ -6191,7 +6191,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopy</name>
     <message>
-        <location filename="../qml/PortCopy.qml" line="+88"/>
+        <location filename="../qml/PortCopy.qml" line="+89"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
     </message>
@@ -6199,7 +6199,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+192"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>
@@ -7678,7 +7678,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+494"/>
+        <location line="+497"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7698,7 +7698,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+513"/>
+        <location line="+516"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7709,19 +7709,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+253"/>
+        <location line="+255"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+259"/>
+        <location line="-256"/>
+        <location line="+261"/>
         <location line="+991"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2757"/>
+        <location line="-2765"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7741,12 +7741,12 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+330"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1159"/>
+        <location line="+1162"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7768,7 +7768,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+253"/>
+        <location line="+255"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -7888,7 +7888,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2670"/>
+        <location line="-2678"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7903,13 +7903,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+390"/>
+        <location line="+393"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1282"/>
+        <location line="+1287"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

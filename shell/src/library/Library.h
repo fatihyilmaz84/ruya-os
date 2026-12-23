@@ -169,6 +169,8 @@ public:
     // Library1 serves them after an import brought a copy or a removal took it; itemsChanged follows. A no-op with the
     // D-Bus backend. `labels` (an id to the package's label of that dump) are added to those the matches have already.
     Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels = {});
+    // Tests only, mock only (RUY-2075): the name of the game whose copy the port `port` plays (play_rom_name).
+    Q_INVOKABLE void mockSetRomName(const QString &port, const QString &name);
     // Tests only, mock only (RUY-2009): the collection gets the ROM entry `id` ("rom:<entry-id>") of `system` whose file has
     // `sha1`, as after an import (`available` false: on an absent drive); and whether the service has read the collection
     // since it started (false: a port has no playRomMatches and matchRom answers "failed"). itemsChanged follows both.

@@ -21,6 +21,7 @@ Item {
     }
 
     SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
+    SignalSpy { id: pulseSpy; signalName: "runningChanged" }
     SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
     SignalSpy { id: entriesSpy; target: GameData; signalName: "entriesFinished" }
 
@@ -689,11 +690,16 @@ Item {
             DeviceSettings.language = data.lang
             start()
             const back = goToPlay(data.from, tc.blip)
+            const card = data.from === "grid" ? back.currentItem : find("homeColumn").currentCard()
+            pulseSpy.target = findChild(card, "pulseAnimation")
+            verify(pulseSpy.valid)
+            pulseSpy.clear()
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes(data.title), 2000, toastTexts().join("|"))
             const toast = Notifications.model.get(toastTexts().indexOf(data.title))
             compare([toast.kind, toast.detail], ["warning", data.text], "the game page's words, in the line that wraps")
             compare(launchSpy.count, 0, "nothing starts")
+            compare(pulseSpy.count, 0, "so no card pulses, on Home and in Games")
             compare(tc.shell.launchState, null)
             verify(tc.shell.currentPage !== "appDetail")
             tryVerify(() => back.activeFocus, 2000, "the focus stays")
@@ -701,14 +707,41 @@ Item {
             compare(line().text, data.text, "one text")
         }
 
+        // A name from outside is capped in a toast (04 §6), so what to do is whole there; Home's line has the name whole.
+        function test_a_long_name_never_cuts_what_to_do_data() { return [{ tag: "en", rest: "Connect the drive with your copy of " }, { tag: "tr", rest: " kopyanızın sürücüsünü takın." }] }
+        function test_a_long_name_never_cuts_what_to_do(data) {
+            const name = "The Extraordinarily Long Adventures of the Lighthouse Keeper"
+            DeviceSettings.language = data.tag
+            start()
+            Library.mockSetRomName(tc.blip, name)
+            goToPlay("hero", tc.blip)
+            verify(find("heroNote").text.includes(name) && find("heroNote").text.includes(data.rest), find("heroNote").text)
+            compare(find("heroNote").text, PortCopy.playBlockedReason(Library.item(tc.blip)))
+            dropToasts()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count > 0)
+            const detail = Notifications.model.get(0).detail
+            verify(detail.includes(Notifications.named(name)) && detail.includes(data.rest) && !detail.includes(name), detail)
+            tryVerify(() => findChild(tc.shell, "toastDetail") !== null)
+            verify(!findChild(tc.shell, "toastDetail").truncated, "every word is on the card")
+        }
+
         // Home's hero dims Play as the game page does, and lights it up when a copy is there.
         function test_the_hero_dims_play_while_the_drive_is_absent() {
             start()
             const play = goToPlay("hero", tc.blip)
             verify(play.dimmed)
+            const note = find("heroNote")
+            verify(note.visible && !note.truncated, "and says why at once (RUY-2075)")
+            compare(note.text, "Connect the drive with your copy of Blip Quest.")
+            const top = find("heroTitle").mapToItem(tc.shell, 0, find("heroTitle").height).y
+            verify(note.mapToItem(tc.shell, 0, 0).y >= top && note.mapToItem(tc.shell, 0, note.height).y < play.mapToItem(tc.shell, 0, 0).y,
+                   "between the title and the buttons")
             verify(!tc.shell.hintList.some(h => h.action === "accept"), "no A verb for a dimmed Play")
             Library.mockSetRomMatches(tc.blip, [tc.tanksRom])
             tryCompare(play, "dimmed", false)
+            verify(!note.visible)
+            compare(find("heroBlock").height, 218 * tc.shell.u, "the hero is its own height again")
             verify(play.activeFocus)
             keyClick(Qt.Key_Return)
             tryCompare(launchSpy, "count", 1)

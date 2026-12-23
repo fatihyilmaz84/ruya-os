@@ -694,6 +694,15 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
     emit itemsChanged();
 }
 
+void MockLibraryBackend::setRomName(const QString &port, const QString &name)
+{
+    for (LibraryItem &i : m_items) {
+        if (i.id == port)
+            i.playRomName = name;
+    }
+    emit itemsChanged();
+}
+
 void MockLibraryBackend::addRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
                                 bool available)
 {

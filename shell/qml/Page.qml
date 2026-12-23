@@ -104,7 +104,7 @@ FocusScope {
     // The Shell's one Play decision (Shell.playGame, RUY-1416): function (itemId, playWith, openPicker); the game page's
     // Play and a manager app's RomsManage.Play both go through it.
     property var playGame: null
-    // The Shell's one answer to Accept on a Library item (Shell.acceptItem, RUY-1703): function (itemId); the grids' cards and
+    // The Shell's one answer to Accept on a Library item (Shell.acceptItem, RUY-1703): function (itemId), true when it starts or comes back; the grids' cards and
     // the package page's Play.
     property var acceptItem: null
 

@@ -6229,7 +6229,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopy</name>
     <message>
-        <location filename="../qml/PortCopy.qml" line="+88"/>
+        <location filename="../qml/PortCopy.qml" line="+89"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Connect the drive with your copy of %1.</translation>
     </message>
@@ -6237,7 +6237,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+192"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Needs your copy</translation>
@@ -7727,7 +7727,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+494"/>
+        <location line="+497"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7747,7 +7747,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+513"/>
+        <location line="+516"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7758,19 +7758,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+253"/>
+        <location line="+255"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+259"/>
+        <location line="-256"/>
+        <location line="+261"/>
         <location line="+991"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2757"/>
+        <location line="-2765"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7790,12 +7790,12 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+330"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1159"/>
+        <location line="+1162"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7817,7 +7817,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+253"/>
+        <location line="+255"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -7937,7 +7937,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2670"/>
+        <location line="-2678"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7952,13 +7952,13 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+390"/>
+        <location line="+393"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1282"/>
+        <location line="+1287"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

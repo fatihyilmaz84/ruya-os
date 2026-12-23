@@ -83,15 +83,16 @@ QtObject {
     }
 
     // What the player does about a port whose copies are all on an absent drive: the game page's status line, and the toast
-    // wherever its dimmed Play is accepted.
-    function absentText(item) {
-        return language === undefined ? "" : qsTr("Connect the drive with your copy of %1.").arg(item?.playRomName ?? "")
+    // wherever its dimmed Play is accepted. `forToast`: the game's name is capped there (04 §6), so what to do is never cut.
+    function absentText(item, forToast) {
+        const name = item?.playRomName ?? ""
+        return language === undefined ? "" : qsTr("Connect the drive with your copy of %1.").arg(forToast ? Notifications.named(name) : name)
     }
     // Why Play of `item` cannot start now, for a surface that knows only the Library's record: its files, or the copy it
-    // plays, are on an absent drive; "" when nothing the Library knows stops it. Home's hero dims Play with it, and every
-    // Accept on the item says it (Shell.acceptItem). Which app plays a ROM is PlayWithState's (it asks Library1).
-    function playBlockedReason(item) {
-        return matchState(item) === "absent" ? absentText(item) : InstallationText.romPlayReason(item)
+    // plays, are on an absent drive; "" when nothing the Library knows stops it. Home's hero dims Play with it and
+    // says it, and so does every Accept on the item (Shell.acceptItem, `forToast`). Which app plays a ROM is PlayWithState's (it asks Library1).
+    function playBlockedReason(item, forToast) {
+        return matchState(item) === "absent" ? absentText(item, forToast) : InstallationText.romPlayReason(item)
     }
 
     // Play (or Open) is offered for the item on Home and in its Options menu, and Accept on its card takes it: Session1 can

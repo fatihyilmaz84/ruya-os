@@ -1085,12 +1085,14 @@ FocusScope {
     // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; one whose files, or
     // whose copy, are on an absent drive says so and starts nothing (PortCopy.playBlockedReason); everything else starts.
     // Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is open; a game
-    // that runs comes back all the same (the read waits for Library1, which may hang).
+    // that runs comes back all the same (the read waits for Library1, which may hang). True when the item starts or comes
+    // back: its card pulses.
     function acceptItem(id) {
-        const runs = itemRunState(id) !== ""
+        const state = itemRunState(id)
+        const runs = state !== ""
         if (!runs && managePlay.busy)
-            return
-        const reason = runs ? "" : PortCopy.playBlockedReason(Library.item(id))
+            return false
+        const reason = runs ? "" : PortCopy.playBlockedReason(Library.item(id), true)
         if (!runs && !PortCopy.canPlay(id))
             openPage("appDetail", { id: id })
         else if (reason !== "")     // a warning, so that the reason wraps and is never cut
@@ -1099,6 +1101,7 @@ FocusScope {
             managePlay.start(id)
         else
             playGame(id, null, null)
+        return state === "running" || (!runs && reason === "" && PortCopy.canPlay(id))
     }
 
     // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice), a manager app's
@@ -2026,6 +2029,7 @@ FocusScope {
                 if (!front.blank && front.picture === next.picture && (next.picture !== "" || front.appId === next.id)) {
                     front.retry()
                     return
+                }
                 const to = showB ? artA : artB
                 to.blank = false
                 to.appId = next.id
@@ -2461,7 +2465,9 @@ FocusScope {
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
             primaryShown: root.homeEmpty || root.heroRunning || root.heroClosing
                           || PortCopy.canPlay(root.heroItem.id ?? "")
-            primaryDimmed: root.heroClosing || root.heroBlocked
+            primaryDimmed: root.heroClosing || root.heroBlockedReason !== ""
+            note: root.heroBlockedReason
+            noteLines: homeColumn.inRows ? 1 : 2      // under the top bar there is room for one (04 §5.7)
             secondaryText: root.homeBlank ? "" : qsTr("Details")
             holdEnabled: !root.homeBlank
 
@@ -2563,7 +2569,7 @@ FocusScope {
     }
     readonly property bool heroClosing: !homeBlank && itemRunState(heroItem.id ?? "") === "closing"
     // Play of the hero's item cannot start: its files, or the copy it plays, are on an absent drive.
-    readonly property bool heroBlocked: !homeBlank && !heroRunning && !heroClosing && PortCopy.playBlockedReason(heroItem) !== ""
+    readonly property string heroBlockedReason: homeBlank || heroRunning || heroClosing ? "" : PortCopy.playBlockedReason(heroItem)
     readonly property bool heroRunning: !homeBlank && itemRunState(heroItem.id ?? "") === "running"
     // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
     // hero is blank and keeps the focus for its first button, and no key acts on it.
@@ -2654,29 +2660,29 @@ FocusScope {
     function playHero() {
         if (libraryEmpty) {
             openSection("store")
-            return
+            return false
         }
         if (homeEmpty && !notGuest) {   // a guest cannot change the Home (02 §1.10): the games are in Games all the same
             openSection("games")
-            return
+            return false
         }
         if (homeEmpty) {                // where the player shows it again
             Sfx.page()
             openPage("settings", { category: "home" })
-            return
+            return false
         }
         if (homeBlank)
-            return
+            return false
         Sfx.select()
-        acceptItem(heroItem.id)           // the splash is the feedback (launchApp)
+        return acceptItem(heroItem.id)    // the splash is the feedback (launchApp)
     }
 
     // Accept on a card of Home (the hero follows the card): what the hero's Play does; a card that starts or comes back
     // pulses.
     function playCard() {
-        if (!homeBlank && (heroRunning || (PortCopy.canPlay(heroItem.id) && !heroBlocked)))
-            homeColumn.currentCard()?.pulse()
-        playHero()
+        const card = homeColumn.currentCard()
+        if (playHero())
+            card?.pulse()
     }
 
     function openDetails() {

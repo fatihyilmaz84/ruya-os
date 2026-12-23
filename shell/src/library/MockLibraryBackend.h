@@ -122,6 +122,7 @@ public:
     // was removed: what the profiles chose about it goes too, as in Library1 (ADR-064, "Removed apps").
     void removeItem(const QString &id);
     void setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels);
+    void setRomName(const QString &port, const QString &name);
     void addRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available);
     void setCollectionRead(bool read);
     // The mock Store removed this Flatpak app: the mock Library drops its item, as the real one does once it rescans (RUY-524).

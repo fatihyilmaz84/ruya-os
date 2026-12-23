@@ -30,7 +30,7 @@ CoverGrid {
     property var optionRows: null
     // The Shell's function (itemId) -> "running" | "closing" | "" (Page.itemRunState): the card's pill.
     property var runState: null
-    // The Shell's function (itemId) that does what Accept does (Page.acceptItem).
+    // The Shell's function (itemId) that does what Accept does (Page.acceptItem); true: the card pulses.
     property var acceptItem: null
 
     readonly property real cardWidth: itemWidth * u
@@ -57,10 +57,10 @@ CoverGrid {
     function acceptCurrent() {
         if (currentIndex < 0)
             return
-        (currentItem as CardBase)?.pulse()
+        const card = currentItem as CardBase
         Sfx.select()
-        if (acceptItem)
-            acceptItem(ids[currentIndex])
+        if (acceptItem && acceptItem(ids[currentIndex]))
+            card?.pulse()
     }
 
     // The cursor follows its item to a new place, and with it the open Options menu; when its item left, the next card takes
