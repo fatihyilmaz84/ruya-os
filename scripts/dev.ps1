@@ -3704,7 +3704,7 @@ function Test-KitBoundary {
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
     Record "kit boundary lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
-    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a QtMultimedia include outside the app host, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a QtMultimedia include outside the cue player, a cue player include in the kit, an app or a sample, a SoundEffect, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
 }
 
 # RUY-1733: the hint bar's dimmed rule lives in ControlState.resolveHints only (ADR-054): scripts\lint-hint-resolver.ps1
@@ -4088,7 +4088,7 @@ $KitRunners = [ordered]@{
     "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
     "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
     "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
-    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled and a changed output, the player's thread)"
+    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled, a changed and a failed output, the player's thread)"
     "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
     "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     "tst_boxart" = "RuyaPlatform box art (tst_boxart: the loader's batches, rate and refusals, the cache, the picture checks)"

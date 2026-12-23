@@ -11999,6 +11999,11 @@ def tick():
         a["theme"] = theme
         if "no_theme_log" not in bugs and not ("stale_after_refresh" in bugs and st["b"]):
             applog("ruya-apphost: theme %s" % theme)
+    for bug, line in (("other_thread", "QSocketNotifier: Socket notifiers cannot be enabled or disabled from another thread"),
+                      ("bad_socket", "QSocketNotifier: Invalid socket 27 and type 'Read', disabling...")):
+        if bug in bugs and not a.get(bug):
+            applog(line)
+            a[bug] = True
     nodes = pad1_nodes()
     fd = "%s/%s/fd" % (proc, i["apid"])
     os.makedirs(fd, exist_ok=True)
@@ -12080,14 +12085,32 @@ if tool == "pwdump":
     # Like pw-dump --monitor: the graph at once (the console's own stream: ruya-shell's client, not a pulse server's; another
     # app's stream on the same pulse server, ruya-pulse@ruya-p1, pid 5151), then, once the pad tapped, what the tap added: when
     # it was the Accept, the app's cue, a stream of the pulse server's client too (its pipewire.sec.pid is the server's, never
-    # the app's), whose binary is the app's exe. It ends after that (the real one goes on until it is ended), or after 60 s
-    # without a tap.
+    # the app's), whose binary is the app's exe. The app's stream is there before the tap, as its player opens it at the app's
+    # start: suspended, or (late_cue) still running for an earlier cue for a moment; the Accept makes it run, and it is
+    # suspended again after. never_runs: the Accept does not reach the server; ran_before: only the earlier cue ran.
+    # It ends after that (the real one goes on until it is ended), or after 60 s without a tap.
     doc = ui_doc()
     objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
             {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}},
             {"id": 32, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
             {"id": 33, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 32, "application.process.binary": "other-app"}}}]
-    print(json.dumps(objs), flush=True)
+    i = app()
+    cue = []
+    if i and "no_stream" not in bugs:
+        pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
+        binary = "other-app" if "other_binary" in bugs else "rom-manager"
+        cue = [{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": pulse}}},
+               {"id": 41, "type": "PipeWire:Interface:Node", "info": {"state": "suspended", "props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": binary}}}]
+    def turn(state):
+        if cue:
+            cue[1]["info"]["state"] = state
+            print(json.dumps(cue[1:]), flush=True)
+    if cue and bugs & {"ran_before", "late_cue", "never_rests"}:
+        cue[1]["info"]["state"] = "running"
+    print(json.dumps(objs + cue), flush=True)
+    if bugs & {"ran_before", "late_cue"}:
+        time.sleep(0.5)
+        turn("suspended")
     end = time.monotonic() + 60
     while not os.path.exists(KX + "/tapped") and time.monotonic() < end:
         time.sleep(0.05)
@@ -12095,12 +12118,9 @@ if tool == "pwdump":
         tapped = open(KX + "/tapped").read().strip()
     except OSError:
         tapped = ""
-    i = app()
-    if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
-        pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
-        binary = "other-app" if "other_binary" in bugs else "rom-manager"
-        print(json.dumps([{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": pulse}}},
-                          {"id": 41, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": binary}}}]))
+    if tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and not bugs & {"never_runs", "ran_before"}:
+        turn("running")
+        turn("suspended")
     sys.exit(0)
 if tool == "systemctl":
     if "stop" in args:
@@ -12287,13 +12307,13 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
         PATH="$kx/bin:$shims:$PATH" timeout -k 10 "${KIT_RUN_LIMIT:-300}" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
-kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens no_app_gone gain0 delete_fails"
+kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary never_runs ran_before never_rests other_thread bad_socket no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens no_app_gone gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 # The runs that must pass wait as long as the check itself does (a loaded host); a bug variant ends on these deadlines.
 # vmt-wait: RUY-1975 kit: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
 for b in $kit_bugs; do FAKE_BUG="$b" PLAT_MG_WAIT=3 KIT_WAIT=20 kitrun "$kx/bug-$b" & done
-for v in quit_ignored leftover; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
+for v in quit_ignored leftover late_cue; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 FAKE_BUG=late_prompt kitrun "$kx/stale" &
 KIT_RUN_LIMIT=1 kitrun "$kx/limit" &
@@ -12320,7 +12340,7 @@ for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is e
     "PASS: the stand-in gone, the app reads the one ruya-input/pad1 again" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad" \
     "PASS: the real pad1 node has the access ACL user:ruya-p1:rw-" \
     "PASS: the stand-in /dev/input/event51 has the same owner, group, mode, context and ACL as the real pad1 /dev/input/event50" \
-    "stream_binary=41 rom-manager" "PASS: an output stream of ruya-pulse@ruya-p1 (pid 5151, the client's pipewire.sec.pid) whose application.process.binary is rom-manager played" \
+    "stream_binary=41 rom-manager" "stream_state=41 suspended ran=yes" "PASS: the app's log has no object used from another thread" "PASS: an output stream of ruya-pulse@ruya-p1 (pid 5151, the client's pipewire.sec.pid) whose application.process.binary is rom-manager played" \
     "PASS: the shell is at Home with no Hub: it opened none over the app since the check began" "PASS: profile B (p2) is deleted" \
     "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "kit: $want" "$out" "$want"
@@ -12348,6 +12368,11 @@ expect_contains "kit: leftover ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "kit: leftover: no FAIL" "$out" "FAIL"
 [ -e "$kx/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$kx/bug-leftover/run/.later" ] \
     && pass "kit: leftover: the dead folder stayed and the held-back folder was written" || fail "kit: leftover: the dead folder went or a folder was never written"
+# late_cue (no bug): an earlier cue still sounds when the monitor starts; the tap waits for its end.
+out="$(cat "$kx/bug-late_cue.out")"
+expect_contains "kit: a cue that sounds before the tap is waited out, the tap's own is found" "$out" "whose application.process.binary is rom-manager played"
+expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
 # A pad that does not take the quit is killed: nothing is left either.
 [ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
     || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
@@ -12387,6 +12412,11 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "never_runs:FAIL: the output stream of ruya-pulse@ruya-p1 (pid 5151) whose application.process.binary is rom-manager was not running in the 20 s after the Accept" \
+    "ran_before:FAIL: the output stream of ruya-pulse@ruya-p1 (pid 5151) whose application.process.binary is rom-manager was not running in the 20 s after the Accept" \
+    "never_rests:FAIL: a stream of rom-manager still runs 20 s before the Accept" \
+    "other_thread:FAIL: the app's log has 1 lines of the fault that hung the shell (RUY-2198): QSocketNotifier: Socket notifiers cannot be enabled or disabled from another thread" \
+    "bad_socket:FAIL: the app's log has 1 lines of the fault that hung the shell (RUY-2198): QSocketNotifier: Invalid socket 27" \
     "no_pulse:FAIL: ruya-pulse@ruya-p1 has no MainPID ('0')" "no_exe:FAIL: cannot read the binary of the app's process" \
     "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
     "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
@@ -12451,10 +12481,40 @@ expect_lacks "pw probe: another pulse server's pid lists no stream line" "$out" 
 out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/monitor.json" 5151)"
 expect_contains "pw probe: a monitor's later chunk adds a stream" "$out" "stream_binary=22 cue-player"
 expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,22"
+# A stream that ran and rests again: `ran` remembers it, and only from the given byte on.
+from=$(wc -c < "$pw/dump.json")
+{ cat "$pw/dump.json"
+  for s in running suspended; do echo '[{"id": 20, "type": "PipeWire:Interface:Node", "info": {"state": "'$s'", "props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "ruya-check-tone"}}}]'; done; } > "$pw/ran.json"
+expect_contains "pw probe: a stream that was running and rests again is remembered" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/ran.json" 5151 "$from")" "stream_state=20 suspended ran=yes"
+expect_contains "pw probe: a stream that ran only before the given byte did not run after it" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/ran.json" 5151 "$(($(wc -c < "$pw/ran.json") - 10))")" "stream_state=20 suspended ran=no"
+expect_contains "pw probe: a stream without a state in the dump did not run" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 5151)" "stream_state=20 ? ran=no"
 expect_contains "pw probe: the first dump's streams are still there after later chunks" "$out" "stream_binary=20 ruya-check-tone"
 grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" \
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
+
+#@@ section sounds-qt
+# RUY-2200: vm-sounds-check.sh's NOTE when both Qts have the fix that lets QSoundEffect come back (ADR-015's A4.3 amendment).
+echo "== vm-sounds-check.sh: the note about QSoundEffect's return (RUY-2200) =="
+sq="$tmp/sounds-qt"
+sqnote() { # <image's version or -> <runtime's version or ->
+    local d v
+    rm -rf "$sq"; mkdir -p "$sq/image" "$sq/runtime"
+    for d in image runtime; do
+        v="$1"; shift
+        [ "$v" = - ] || touch "$sq/$d/libQt6Multimedia.so.$v" "$sq/$d/libQt6Multimedia.so.6" "$sq/$d/libQt6MultimediaQuick.so.6.99.0"
+    done
+    bash -c "$(sed -n '/^qt_multimedia() /p; /^qt_has_fix() /p; /^qsoundeffect_note() {/,/^}/p' "$here/vm-sounds-check.sh"); qsoundeffect_note \"\$@\"" _ "$sq/image" "$sq/runtime"
+}
+expect_contains "sounds: both 6.12.2: a NOTE names the amendment" "$(sqnote 6.12.2 6.12.2)" "NOTE: the image's Qt 6.12.2 and the app runtime's Qt 6.12.2 both have the fix of QTBUG-151895: ADR-015's A4.3 amendment"
+expect_contains "sounds: both newer (compared as versions): a NOTE" "$(sqnote 6.12.10 7.0.0)" "NOTE:"
+for pair in "6.11.3 6.11.2" "6.12.2 6.12.1" "6.9.9 6.12.2" "6.12.2 -" "- 6.12.2"; do
+    out="$(sqnote $pair)"
+    expect_lacks "sounds: $pair: no NOTE" "$out" "NOTE"
+    expect_contains "sounds: $pair: both versions are named" "$out" "image $(echo "${pair% *}" | sed 's/^-$/not found/'), app runtime $(echo "${pair#* }" | sed 's/^-$/not found/')"
+done
+grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
+    && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
 
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and

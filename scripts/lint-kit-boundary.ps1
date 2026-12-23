@@ -22,15 +22,17 @@
 #       under shell/ outside shell/kit/apphost (shell/src, shell/compositor, shell/tests, and the rest of the
 #       kit: src, platform, testsupport, tests): RuyaAppHost is the app's host, the shell never links it and
 #       RuyaKit and RuyaPlatform never include it. Only an app (apps/) includes RuyaAppHost.h. Its other half
-#       (RUY-1785): a QtMultimedia header (`<QSoundEffect>`, `<QtMultimedia/...>`, `<QMediaPlayer>`, ...) in a
-#       kit .h/.cpp outside shell/kit/apphost: the kit stays player-free (A4), AppSfx is the app's player.
-#       The shell's own player (SoundPlayer.qml) is the shell's, not a kit file.
+#       (RUY-1785, RUY-2200): a QtMultimedia header (`<QSoundEffect>`, `<QtMultimedia/...>`, `<QMediaPlayer>`, ...)
+#       in a kit .h/.cpp outside shell/kit/cues, the one cue player (ADR-015 A4.3 amendment); and a header of
+#       shell/kit/cues included in the kit outside cues, apphost and tests, or in an app or a sample: the player
+#       is the shell's and the app host's own part, the kit stays player-free and an app plays through Sfx.
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, GameHeaderButtons, MovingBadge, PictureFade; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
-#   (i) QtMultimedia's SoundEffect in the shell (the QML type under shell/qml, <QSoundEffect> in shell/src or
-#       shell/compositor): it can destroy a finished cue on the audio thread and hang the shell (RUY-2198,
-#       QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this rule goes). The shell plays a cue with SoundCue; shell/kit/cues/CueOutput.h says why.
+#   (i) QtMultimedia's SoundEffect, the QML type or <QSoundEffect>, in the shell (shell/qml, shell/src,
+#       shell/compositor), the kit, an app or a sample: it can destroy a finished cue on the audio thread and hang
+#       the program (RUY-2198, QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this
+#       rule goes). The shell plays a cue with SoundCue, an app through Sfx; shell/kit/cues/CueOutput.h says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -184,13 +186,30 @@ function Invoke-Lint([string]$repo) {
     }
 
     # (g) the app host is the app's: no include of one of its headers anywhere else under shell/, and the rest of
-    # the kit includes no QtMultimedia header (A4: only the app host plays).
-    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and (Get-Rel $_.FullName $repo) -notmatch '^shell/kit/(apphost|cues)/' })) {
+    # the kit includes no QtMultimedia header (A4: only the cue player, shell/kit/cues, plays).
+    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and (Get-Rel $_.FullName $repo) -notlike "shell/kit/cues/*" })) {
         $code = [IO.File]::ReadAllText($f.FullName)
         foreach ($m in $IncludeRe.Matches($code)) {
             $inc = $m.Groups[2].Value
             if ($MultimediaRe.IsMatch($inc) -or $MultimediaRe.IsMatch((Split-Path -Leaf $inc))) {
-                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes $inc, a QtMultimedia header; the kit stays player-free, only the app host (shell/kit/apphost, AppSfx) plays")
+                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes $inc, a QtMultimedia header; the kit stays player-free, only its cue player (shell/kit/cues) plays")
+            }
+        }
+    }
+    # (g) the cue player's headers: the shell's, the app host's and the tests' only.
+    $cues = Join-Path $kit "cues"
+    $cueHeaders = @{}
+    if (Test-Path $cues) { foreach ($h in Get-ChildItem $cues -Recurse -File -Filter *.h) { $cueHeaders[$h.Name] = $true } }
+    $noCues = @($kitFiles | Where-Object { (Get-Rel $_.FullName $repo) -notmatch '^shell/kit/(cues|apphost|tests)/' })
+    foreach ($d in "apps", "samples") {
+        $dir = Join-Path $repo $d
+        if (Test-Path $dir) { $noCues += @(Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' }) }
+    }
+    foreach ($f in ($noCues | Where-Object { $_.Extension -eq ".h" -or $_.Extension -eq ".cpp" })) {
+        $code = [IO.File]::ReadAllText($f.FullName)
+        foreach ($m in $IncludeRe.Matches($code)) {
+            if ($cueHeaders.ContainsKey((Split-Path -Leaf $m.Groups[2].Value))) {
+                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes the cue player's header $($m.Groups[2].Value); only the shell, the app host (shell/kit/apphost) and the kit's tests do, a component and an app play through Sfx")
             }
         }
     }
@@ -252,11 +271,14 @@ function Invoke-Lint([string]$repo) {
             }
         }
     }
-    # (i) the shell's cues do not go through QtMultimedia's sound effect.
-    foreach ($d in "qml", "src", "compositor") {
-        $dir = Join-Path $shell $d
+    # (i) no cue goes through QtMultimedia's sound effect. (A kit C++ file outside cues is (g)'s: it may include no
+    # QtMultimedia header at all.)
+    foreach ($d in "shell/qml", "shell/src", "shell/compositor", "shell/kit", "apps", "samples") {
+        $dir = Join-Path $repo $d
         if (-not (Test-Path $dir)) { continue }
-        foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
+        foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' -and $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
+            $rel = Get-Rel $f.FullName $repo
+            if ($f.Extension -in @(".h", ".cpp") -and $rel -like "shell/kit/*" -and $rel -notlike "shell/kit/cues/*") { continue }
             $text = [IO.File]::ReadAllText($f.FullName)
             if ($f.Extension -in @(".qml", ".js")) {
                 $code = [regex]::Replace((ConvertTo-CodeOnly $text), '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
@@ -266,7 +288,7 @@ function Invoke-Lint([string]$repo) {
                 $hits = @($IncludeRe.Matches($code) | Where-Object { $SoundEffectHeaderRe.IsMatch($_.Groups[2].Value) })
             }
             foreach ($m in $hits) {
-                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): uses QtMultimedia's SoundEffect, which can hang the shell (QTBUG-151895); play a cue with SoundCue (shell/src/sound)")
+                $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses QtMultimedia's SoundEffect, which can hang the program (QTBUG-151895); play a cue with SoundCue in the shell (shell/src/sound) and through Sfx in an app")
             }
         }
     }
@@ -304,8 +326,12 @@ if ($SelfTest) {
         # (g) The app host includes the kit; an app includes the app host.
         Write-Fx "shell/kit/apphost/RuyaAppHost.h" "#pragma once`n#include `"Kit.h`"`n"
         Write-Fx "shell/kit/apphost/RuyaAppHost.cpp" "#include `"RuyaAppHost.h`"`n"
-        # (g) The app host plays: its QtMultimedia includes are legal.
-        Write-Fx "shell/kit/apphost/CuePlayer.cpp" "#include <QSoundEffect>`n#include <QtMultimedia/QMediaDevices>`n"
+        # (g) The cue player's QtMultimedia includes are legal, and its header is for the app host, the shell and the kit's tests.
+        Write-Fx "shell/kit/cues/CueOutput.h" "#pragma once`n#include <QtMultimedia/QMediaDevices>`n"
+        Write-Fx "shell/kit/cues/CueStream.cpp" "#include <QAudioSink>`n"
+        Write-Fx "shell/kit/apphost/CuePlayer.cpp" "#include `"CueOutput.h`"`n"
+        Write-Fx "shell/src/sound/SoundCue.cpp" "#include `"CueOutput.h`"`n"
+        Write-Fx "shell/kit/tests/tst_kitcues.cpp" "#include `"CueOutput.h`"`n"
     }
     $cases = [ordered]@{
         "a member access on a shell singleton" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nQtObject { readonly property real s: Display.uiScaleFactor }`n" }, 'reads Display\.\*')
@@ -338,6 +364,15 @@ if ($SelfTest) {
         "an internal kit type in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FocusedName {} TailText {} ArtRing {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses ArtRing, an internal type')
         "a SoundEffect in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`n// a SoundEffect in prose is fine`nItem { SoundEffect {} }`n" }, '^shell/qml/Bad\.qml:4: uses QtMultimedia''s SoundEffect')
         "a QSoundEffect include in the shell" = @({ Write-Fx "shell/src/sound/Bad.cpp" "// QSoundEffect in prose is fine`n#include <QtMultimedia/QSoundEffect>`n" }, '^shell/src/sound/Bad\.cpp:2: uses QtMultimedia''s SoundEffect')
+        "a QSoundEffect include in the app host" = @({ Write-Fx "shell/kit/apphost/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/apphost/Bad\.cpp:1: includes QSoundEffect, a QtMultimedia header')
+        "a QSoundEffect include in the cue player" = @({ Write-Fx "shell/kit/cues/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/cues/Bad\.cpp:1: uses QtMultimedia''s SoundEffect')
+        "a cue player include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"CueOutput.h`"`n" }, '^shell/kit/src/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
+        "a cue player include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.cpp" "#include `"../cues/CueOutput.h`"`n" }, '^shell/kit/platform/Bad\.cpp:1: includes the cue player''s header \.\./cues/CueOutput\.h')
+        "a cue player include in an app" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"CueOutput.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
+        "a cue player include in a sample" = @({ Write-Fx "samples/demo/Bad.cpp" "#include <CueOutput.h>`n" }, '^samples/demo/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
+        "a SoundEffect in the kit's QML" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^shell/kit/qml/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
+        "a SoundEffect in an app" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
+        "a SoundEffect in a sample" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^samples/demo/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {
@@ -360,7 +395,7 @@ if ($SelfTest) {
     exit 0
 }
 
-foreach ($d in "shell/qml", "shell/src", "shell/compositor", "shell/tests", "shell/kit", "shell/kit/apphost", "apps") { Assert-Read @(Get-ChildItem -LiteralPath (Join-Path $Root $d) -Recurse -File).Count "files in $d" }
+foreach ($d in "shell/qml", "shell/src", "shell/compositor", "shell/tests", "shell/kit", "shell/kit/apphost", "shell/kit/cues", "apps", "samples") { Assert-Read @(Get-ChildItem -LiteralPath (Join-Path $Root $d) -Recurse -File).Count "files in $d" }
 foreach ($f in "shell/CMakeLists.txt", "shell/kit/CMakeLists.txt") { Get-Item -LiteralPath (Join-Path $Root $f) | Out-Null }
 $found = @(Invoke-Lint ([IO.Path]::GetFullPath($Root)))
 foreach ($f in $found) { Write-Host "    $f" -ForegroundColor Yellow }

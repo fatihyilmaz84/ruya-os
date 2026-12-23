@@ -17,6 +17,8 @@ How sound gets from your game to the speakers, what the console does with the ou
 
 ## Example: SDL 3
 
+**A Qt app: do not use `SoundEffect` (`QSoundEffect`).** In every Qt before 6.12.2, the console's runtime included, it can end a finished sound on the wrong thread; the app's event loop then spins for ever and the app hangs (QTBUG-151895). For your own sounds use `QAudioSink` with a mixer of yours, SDL audio or another library. The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file.
+
 A short sound effect, with no failure when there is no device (from `samples/hello-game/src/main.c`):
 
 ```c
