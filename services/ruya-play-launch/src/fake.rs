@@ -491,8 +491,9 @@ pub struct FakeDoor {
     pub held: VecDeque<Result<(String, Vec<HeldRom>), DoorError>>,
     /// The answer of `RequestRomAccess`.
     pub request: Result<(String, String), DoorError>,
-    /// The signals in turn; when none is left, a wait runs out (`None`).
-    pub events: VecDeque<DoorEvent>,
+    /// The signals in turn, or the error a wait ends with; when none is left, a wait runs out
+    /// (`None`).
+    pub events: VecDeque<Result<DoorEvent, DoorError>>,
     /// The answer of `OpenRom`.
     pub opened: Result<(String, Vec<(String, i32)>), DoorError>,
 }
@@ -570,7 +571,7 @@ impl DoorClient for FakeDoor {
 
     fn next_event(&mut self, _within: Duration) -> Result<Option<DoorEvent>, DoorError> {
         self.calls.push(DoorCall::Wait);
-        Ok(self.events.pop_front())
+        self.events.pop_front().transpose()
     }
 
     fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {

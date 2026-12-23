@@ -159,11 +159,14 @@
          mock's GameData1 announces reaches the door's one follower of GameData1, the service's
          own code.
 
-         The shell's answer to the manage request `request` (StartImport, Delete or Play), with the
+         The shell's answer to the manage request `request` (StartImport, Delete, Play or
+         ChooseDefaultApp), with the
          GameData1 side the shell carries out first: with "ok", a delete takes the request's entries
          out of the collection (EntriesChanged `removed`), a start-import starts an import job
          owned by the request's profile (state "running", JobChanged), whose id `job` is answered and
-         reaches the app in ManageResponse, and a play changes nothing (it has no GameData1 side;
+         reaches the app in ManageResponse, a choose-default-app chooses the system's first app
+         that is not the chosen one (DefaultApp then names it; without one nothing changes), and a
+         play changes nothing (it has no GameData1 side;
          on a console the shell starts the game, here nothing is launched); then exactly Manage.AnswerManage(request, status, job),
          through the same code, with the same answer. Another status only answers. "ok",
          "invalid-argument" (no such request, a status that is no answer). -->
@@ -201,6 +204,27 @@
          ImportAvailableChanged. "ok". -->
     <method name="SetImportAvailable">
       <arg name="available" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Which apps the mock's Library1 has for `item` (RUY-1817; HasApp, DefaultApp and
+         ChooseDefaultApp ask it), by title. For "system:<id>": the system's apps, and the one a
+         player chose ("" for none); until this is called every system has the one app
+         "Mock Emulator", chosen by nobody. For "rom:<entry id>": the ports made for that game,
+         none at start, which it has beside its system's apps (`chosen` is ""), so a game can have
+         an app that its system lacks. At most 16 distinct names of at most 128 bytes. "ok",
+         "invalid-argument", "not-found" (no such entry, or one that needs a system). -->
+    <method name="SetPlayApps">
+      <arg name="item" type="s" direction="in"/>
+      <arg name="names" type="as" direction="in"/>
+      <arg name="chosen" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Library1 does not answer (true) or answers again (false, as at the start): HasApp,
+         DefaultApp and ChooseDefaultApp are "failed" meanwhile. "ok". -->
+    <method name="StopLibrary">
+      <arg name="stopped" type="b" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 

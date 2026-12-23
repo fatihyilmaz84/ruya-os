@@ -85,7 +85,10 @@ fn the_tree_on_disk_has_its_modes_links_and_copies_and_an_update_keeps_the_games
         b"map v1"
     );
     // A write outside the writable folders fails, as under /app/payload.
-    assert!(fs::write(g.join("Maps/new.unr"), "x").is_err());
+    assert!(
+        fs::write(g.join("Maps/new.unr"), "x").is_err(),
+        "written into a 0500 folder: run the tests as a user that is not root"
+    );
     assert!(fs::write(g.join("System/UT.log"), "log").is_ok());
     assert_eq!(state.game_build, Some(1));
 

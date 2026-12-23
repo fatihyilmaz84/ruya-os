@@ -876,7 +876,7 @@ FocusScope {
             return true
         for (let i = 0; i < modalLayer.children.length; ++i) {
             const c = modalLayer.children[i]
-            if (!c || !c.visible || c === except)
+            if (!c || c === except || !c.visible)       // `except` first: its own coming and going is nobody's dependency here
                 continue
             // A pane's lazily built modal sits here in a Loader that is "visible" even when it
             // holds nothing (T-349): only what it has loaded counts.
@@ -3168,6 +3168,12 @@ FocusScope {
         canShowFor: appId => root.romDoorFront(appId)
         titleOf: appId => root.titleOfApp(appId)
         guideKey: key => root.isGuideKey(key)
+        // The default app picker's Store row (RUY-1818): the shell comes in front of the app that asked, then the page.
+        onStoreRequested: (system, systemName) => {
+            if (root.appOpen)
+                root.sendAppsHome()
+            root.openPage("storeSystem", { system: system, systemName: systemName })
+        }
         // The card went away: the focus goes back to the app (or what is on top now) unless something took it
         // (the Hub, another modal).
         onReleased: {

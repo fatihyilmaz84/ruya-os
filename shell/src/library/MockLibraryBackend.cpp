@@ -1089,7 +1089,8 @@ void MockLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     });
 }
 
-void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                                      quint64 call)
 {
     // Library1's checks in its order: the profile, the key's grammar, its system (or its game), the app, the guest rule.
     static const QRegularExpression itemKey(QRegularExpression::anchoredPattern(QStringLiteral("item:(rom:[0-9a-f]{32})")));
@@ -1109,6 +1110,8 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         status = QStringLiteral("invalid");
     if (status == QLatin1String("ok") && allProfiles && m_temporaryGuests.contains(profile))
         status = QStringLiteral("not_allowed");
+    if (m_failing.contains(QLatin1String("setplaywith")))
+        status = QStringLiteral("failed");
     if (status == QLatin1String("ok")) {
         QMap<QString, QString> &layer = allProfiles ? m_playWithAll : m_playWith[profile];
         if (app.isEmpty())
@@ -1116,8 +1119,8 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         else
             layer.insert(key, app);
     }
-    QTimer::singleShot(m_playWithSetDelayMs, this, [this, profile, key, app, allProfiles, status] {
-        emit playWithSet(profile, key, app, allProfiles, status);
+    QTimer::singleShot(m_playWithSetDelayMs, this, [this, profile, key, app, allProfiles, status, call] {
+        emit playWithSet(profile, key, app, allProfiles, status, call);
     });
 }
 

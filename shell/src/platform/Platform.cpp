@@ -301,6 +301,10 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         takeImport(info);
         return;
     }
+    if (info.action == QLatin1String("choose-default-app")) {
+        takeDefaultApp(info);
+        return;
+    }
     // What the shell cannot execute is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
         answerManage(info.request, QStringLiteral("failed"));
@@ -331,6 +335,23 @@ void Platform::takeImport(const ManageRequestInfo &info)
     // place the sheet can import to.
     if (info.args.value(QStringLiteral("location")).toString() != QLatin1String("internal")) {
         answerManage(info.request, QStringLiteral("not-found"));
+        return;
+    }
+    m_manage.queue.append({++m_seq, info, {}});
+    emit manageRequestChanged();
+}
+
+void Platform::takeDefaultApp(const ManageRequestInfo &info)
+{
+    // A17.5: anyone admitted but a guest, as an import. The door checked the system with Library1;
+    // the picker's own read says whether it still stands.
+    const QVariant system = info.args.value(QStringLiteral("system"));
+    if (system.metaType().id() != QMetaType::QString || system.toString().isEmpty()) {
+        answerManage(info.request, QStringLiteral("invalid-argument"));
+        return;
+    }
+    if (!mayImport(info.profile)) {
+        answerManage(info.request, QStringLiteral("not-allowed"));
         return;
     }
     m_manage.queue.append({++m_seq, info, {}});
@@ -468,12 +489,26 @@ bool Platform::answerImport(const QString &request, const QString &status, const
         qWarning("ruya-shell: a start-import answered '%s' with a job that does not fit refused", qUtf8Printable(status));
         return false;
     }
+    return answerQueued(request, QStringLiteral("start-import"), status, job);
+}
+
+bool Platform::answerDefaultApp(const QString &request, const QString &status)
+{
+    static const QStringList words{QStringLiteral("ok"), QStringLiteral("cancelled"), QStringLiteral("failed")};
+    if (!words.contains(status)) {
+        qWarning("ruya-shell: a choose-default-app answered '%s' refused", qUtf8Printable(status));
+        return false;
+    }
+    return answerQueued(request, QStringLiteral("choose-default-app"), status);
+}
+
+bool Platform::answerQueued(const QString &request, const QString &action, const QString &status, const QString &job)
+{
     const int index = m_manage.indexOf(request);
     if (index < 0)
         return false;
     const ManageEntry &entry = m_manage.queue.at(index);
-    if (entry.info.action != QLatin1String("start-import") || m_manage.handled(request)
-        || !isOfActiveProfile(entry.info.profile))
+    if (entry.info.action != action || m_manage.handled(request) || !isOfActiveProfile(entry.info.profile))
         return false;
     answerManage(request, status, job);
     return true;
