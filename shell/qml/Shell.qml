@@ -77,6 +77,7 @@ FocusScope {
         page.uninstallConfirm = uninstallConfirm
         page.runOption = (itemId, action) => root.runOption("page", itemId, action)
         page.playGame = (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
+        page.acceptItem = itemId => root.acceptItem(itemId)
         page.optionsOpenFor = Qt.binding(() => root.optionsOn && root.optionsPage === page ? root.optionsItemId : "")
         page.optionsRequested.connect((surface, itemId, anchor, kind) => root.openOptions(surface, itemId, anchor, kind, page))
         page.upFromTop.connect(root.focusNav)
@@ -218,17 +219,15 @@ FocusScope {
     }
 
     // The app in front is a game (RUY-1856): the Library item of what its instance runs has kind "game". The
-    // instance's own `item` first ("steam:<appid>" of a Steam child, "rom:<id>" of a played ROM, "flatpak:<id>"),
-    // else the item that owns its application id (any installation, RUY-137). An instance no Library item names,
-    // or a window with no instance, is not a game: nothing is shown over what the shell cannot name. The
-    // Library kind is the only test, no application id is listed here. Reads `Library.items`, so it follows the list.
+    // instance's own `item` first (also the "steam:<appid>" of a Steam child, which the cards show as Steam), else the
+    // item it is shown as (`itemOfRun`). An instance no Library item names, or a window with no instance, is not a game:
+    // nothing is shown over what the shell cannot name. The Library kind is the only test, no application id is listed here. Reads `Library.items`, so it follows the list.
     readonly property bool frontIsGame: {
         const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
         if (!run || Library.items.length === 0)
             return false
         const own = Library.item(run.item)
-        const found = own.id !== undefined ? own : Library.itemForApp(run.appId)
-        return found.kind === "game"
+        return (own.id !== undefined ? own : itemOfRun(run)).kind === "game"
     }
 
     // An app the Hub froze stays frozen until the player resumes it (T-464): it is never the front app
@@ -989,9 +988,10 @@ FocusScope {
     // and offers Close (that count pauses while a ROM door card is up over the splash and starts afresh
     // after it: the card keeps the keys, RUY-1940). One launch at a time: a second Accept while one is pending is ignored. An item
     // with no Session1 path (a Steam game: `Library.sessionAppId` is "") is never offered Play, so
-    // nothing asks for it. A ROM (a "rom:" item, PW-3b) takes the same path: Library1 PlayWith names the
+    // nothing asks for it. A ROM (InstallationText.romOf, PW-3b) takes the same path: Library1 PlayWith names the
     // app first (the splash is up meanwhile), then the pads, then Session1.LaunchItem, which starts only a
-    // stored choice. The pending launch is { appId ("" while a ROM's app is asked), item (the ROM, else ""),
+    // stored choice. A game that runs goes by its instance (`runOf`): its own window comes back, whatever Play with
+    // names now. The pending launch is { appId ("" while a ROM's app is asked), item (the ROM, else ""),
     // title, picture, profile, ok, instance, slow, restore, started (Session was asked, after the pads:
     // RUY-837) }; its toasts name `title`, the request's own, never the raw launch spec.
     property var launchState: null
@@ -1006,16 +1006,18 @@ FocusScope {
         target: Library
         function onLaunchRequested(id, launchSpec) {
             const item = Library.item(id)
-            if (id.startsWith("rom:")) {
-                root.launchApp("", item.title ?? id, ArtRoles.wide(item.art), id)
-                return
-            }
-            const appId = root.gameAppIn(id, root.runningAppIds.concat(root.closingAppIds)) || Library.sessionAppId(id)
-            if (appId === "") {
+            const run = root.runOf(id)
+            const appId = run ? run.appId : Library.sessionAppId(id)
+            const rom = run ? InstallationText.romId(run.item) : InstallationText.romOf(item)
+            if (appId === "" && rom === "") {
                 console.warn("ruya-shell: no Session1 launch path for", id, "(" + launchSpec + ")")
                 return
             }
-            root.launchApp(appId, item.title ?? id, ArtRoles.wide(item.art))
+            if (!run && appId !== "" && root.runOfApp(appId)) {     // an emulator that plays a ROM: not its own window
+                root.sayBusy(appId)
+                return
+            }
+            root.launchApp(appId, item.title ?? id, ArtRoles.wide(item.art), rom)
         }
         // PlayWith's answer for the ROM being launched (the facade passes the signed-in profile's only): its
         // app gets the pads, then LaunchItem; no app chosen, or no answer, ends the launch as Session1 would.
@@ -1037,19 +1039,66 @@ FocusScope {
         }
     }
 
+    // The app runs, but not with what was asked for (one instance of an app per profile, Session1): it closes, it plays
+    // the ROM its run names, or it was opened by itself. A run or a title that is not known names no game.
+    function sayBusy(appId) {
+        const title = titleOfApp(appId)
+        if (closingAppIds.includes(appId)) {
+            sayStillClosing(title)
+            return
+        }
+        const run = runOfApp(appId)
+        if (run && InstallationText.romId(run.item) === "") {
+            Notifications.showNamed(NamedToasts.alreadyOpen, title, "info", "", "", NamedToasts.closeFirst)
+            return
+        }
+        const game = Notifications.named(run ? itemOfRun(run).title ?? "" : "")
+        Notifications.showNamed(NamedToasts.busy, title, "info", "", "",
+                                game === "" ? NamedToasts.stillPlaying : NamedToasts.closeGameFirst.arg(game), { detailSubject: game })
+    }
+
+    // Where the player presses Play: the profile and the page on top (null: Home), not the focus on it. A late answer (Play
+    // with, a launch that ends with no app) acts only while the player is still there and sees it (`stillAt`, RUY-1703).
+    function playersPlace() {
+        return { profile: Profiles.activeProfile, page: pageStack[pageStack.length - 1] ?? null }
+    }
+    function stillAt(place) {
+        const now = playersPlace()
+        return now.profile === place.profile && now.page === place.page && !appOpen && frontUncovered()
+            && !notificationSheet.shown && !hasAncestor(Window.activeFocusItem, modalLayer)
+    }
+
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
     function sayStillClosing(title) {
         Notifications.showNamed(NamedToasts.stillClosing, title, "info")
     }
 
-    // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice) and a manager app's
-    // RomsManage.Play (ManagePlay) call it, so both start a game the same way. `playWith`: the ROM's PlayWithState when
-    // its answer counts (the game page's Play of a ROM, a manager's Play), else null. A ROM that cannot start says why
-    // (its drive, no app at all), as a toast: a manager's Play never gets here with such a game (ManagePlay answers it
-    // first, ADR-048 A22); one with nothing chosen ("choose") opens the Play with picker (`openPicker`) and starts
-    // on the choice; anything else starts through Library.launch (launchApp: the splash, PlayWith, the pads, Session1).
-    // True when the act was taken: the picker is open or the launch is on its way.
-    property int playDecisions: 0           // how often it decided (tests: both callers come through here)
+    // What Accept does for a Library item, the one answer for every place that names only the item (RUY-1703, 02 §1.5): a
+    // card, Home's Play, the Options menu's Play and Resume, the package page. A game that runs comes back (one that closes
+    // says so); one Play cannot start from here (a Steam game, a port that waits for its copy) opens its game page; a ROM
+    // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; everything else
+    // starts. Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is
+    // open; a game that runs comes back all the same (the read waits for Library1, which may hang).
+    function acceptItem(id) {
+        const runs = itemRunState(id) !== ""
+        if (!runs && managePlay.busy)
+            return
+        if (!runs && !PortCopy.canPlay(id))
+            openPage("appDetail", { id: id })
+        else if (!runs && InstallationText.romOf(Library.item(id)) !== "")
+            managePlay.start(id)
+        else
+            playGame(id, null, null)
+    }
+
+    // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice), a manager app's
+    // RomsManage.Play (ManagePlay) and `acceptItem` call it, so all start a game the same way. `playWith`: the ROM's
+    // PlayWithState when its answer counts (the game page's Play of a ROM, a manager's Play, `acceptItem`), else null. A ROM
+    // that cannot start says why (its drive, no app at all), as a toast: a manager's Play never gets here with such a game
+    // (ManagePlay answers it first, ADR-048 A22); one with nothing chosen ("choose") opens the Play with picker
+    // (`openPicker`) and starts on the choice; anything else starts through Library.launch (launchApp: the splash,
+    // PlayWith, the pads, Session1). True when the act was taken: the picker is open or the launch is on its way.
+    property int playDecisions: 0           // how often it decided (tests: every caller comes through here)
     function playGame(itemId, playWith, openPicker) {
         playDecisions += 1
         const reason = playWith ? playWith.blockedReason(Library.item(itemId)) : ""
@@ -1066,7 +1115,8 @@ FocusScope {
         return launchState !== null && launchState !== before
     }
 
-    // `item`: a ROM's item id, with appId "" (PlayWith names the app, onPlayWithAnswered); omitted otherwise.
+    // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
+    // omitted otherwise.
     function launchApp(appId, title, picture, item) {
         if (!signedIn || launchState)
             return
@@ -1079,10 +1129,9 @@ FocusScope {
         // From the Hub or over another app the place stays: the game started from Home may come in front again.
         const fromHome = !systemPanel.open && !focusedApp
         if (fromHome)
-            gameReturn = homePlaceOf(rom !== "" ? rom : Library.itemForApp(appId).id)
-        // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
-        // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
-        // tells (launchAnswered).
+            gameReturn = homePlaceOf({ item: rom, appId: appId })
+        // Already on screen behind Home or the menu: bring it back. A ROM that does not run has no app here: its app's
+        // window may be playing another ROM, and LaunchItem's "already-running" tells (launchAnswered).
         const open = windowOf(appId)
         if (open) {
             focusApp(open.item)
@@ -1090,12 +1139,12 @@ FocusScope {
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
                         ok: false, instance: "", slow: false, restore: playersItem(), started: false,
-                        fromHome: fromHome }
+                        fromHome: fromHome, place: playersPlace() }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
         // the game starts (padsPrepared below), whatever the answer. A ROM's app is asked first.
-        if (rom !== "")
+        if (appId === "")
             Library.playWith(rom)
         else
             Input.preparePads(appId, Profiles.activeProfile)
@@ -1136,18 +1185,25 @@ FocusScope {
                 gameReturn = place          // the game is in front after all
                 focusApp(open.item)
             } else if (st.item !== "" && !run)
-                Notifications.showNamed(NamedToasts.busy, titleOfApp(st.appId),
-                                        "info", "", "", NamedToasts.stillPlaying)
+                sayBusy(st.appId)
             else
                 Notifications.showNamed(NamedToasts.running, st.title, "info")
             return
         }
         if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
             return
+        // Nothing chosen: the ROM's game page says so and asks the player (PW-3b-2). It opens when the launch came from
+        // another place where the player still is (`stillAt`), and reads the answer itself; else the launch ends quietly.
+        const itsPage = currentPage === "appDetail" && currentParams.id === PortCopy.itemHolding(st.item).id
+        if (status === "no-app" && !itsPage) {
+            if (stillAt(st.place))
+                openPage("appDetail", { id: PortCopy.itemHolding(st.item).id ?? st.item })
+            return
+        }
         // The choice LaunchItem found is not PlayWith's any more: ask again, so the game page shows the answer.
         if ((status === "no-app" || status === "unknown-app") && st.started && st.item !== "")
             Library.playWith(st.item)
-        if (status === "no-app")            // nothing chosen: the game page asks the player (PW-3b-2)
+        if (status === "no-app")
             return
         // Critical (RUY-413): the game the player asked for is not running, so there is nothing to
         // interrupt; the error shows even while its window is still in front.
@@ -1197,6 +1253,14 @@ FocusScope {
             return found.title
         return Store.app(appId).name || appId
     }
+    // The title of what an instance plays (`run`: a Session record, or its item and appId): its item's, else its app's.
+    function titleOfRun(run) {
+        return itemOfRun(run).title ?? titleOfApp(run.appId)
+    }
+    // The same for an instance that ends: Session still lists it when it says so; else its app's title.
+    function titleOfInstance(instance, appId) {
+        return titleOfRun(Session.running.find(r => r.instance === instance) ?? { item: "", appId: appId })
+    }
 
     Connections {
         target: Session
@@ -1241,10 +1305,10 @@ FocusScope {
             root.launchFailure = null
             const st = root.launchState
             const waiting = st !== null && st.appId !== "" && st.appId === appId && (st.instance === "" || st.instance === instance)
-            const title = waiting ? st.title : root.titleOfApp(appId)
+            const title = waiting ? st.title : root.titleOfInstance(instance, appId)
             if (waiting)
                 root.endLaunch(true)
-            root.closeEnded(instance, appId, reason)
+            root.closeEnded(instance, title, reason)
             if (reason !== "crashed" && reason !== "launch-failed")
                 return
             const why = reason === "launch-failed" && failure !== null && failure.instance === instance
@@ -1288,9 +1352,11 @@ FocusScope {
         const record = recordOf(focusedApp)
         const run = runningFor(record)
         const appId = (run ? run.appId : "") || (record ? record.appId : "")
-        const found = Library.items.length >= 0 ? Library.itemForApp(appId) : ({})   // reads items: follows the list
+        const played = run ?? { item: "", appId: appId }
+        const found = Library.items.length >= 0 ? itemOfRun(played) : ({})      // reads items: follows the list
         return { appId: appId,
-                 title: appId !== "" ? titleOfApp(appId) : qsTr("Running app"),
+                 itemId: found.id ?? "",
+                 title: appId !== "" ? titleOfRun(played) : qsTr("Running app"),
                  picture: found.id !== undefined ? ArtRoles.wide(found.art) : "",
                  started: run ? run.started : Date.now() / 1000,
                  instance: run ? run.instance : "",
@@ -1308,35 +1374,34 @@ FocusScope {
         for (const run of Session.running) {
             if (run.profile !== Profiles.activeProfile || run.state === "stopping" || run.instance === frontRun)
                 continue
-            rows.push({ appId: run.appId, title: titleOfApp(run.appId), picture: cardArtOfApp(run.appId), hasWindow: windowOf(run.appId) !== undefined })
+            rows.push({ appId: run.appId, title: titleOfRun(run), picture: cardArtOfRun(run), hasWindow: windowOf(run.appId) !== undefined })
         }
         for (const r of shownApps) {
             const id = appIdOf(r)
             if (r.item !== focusedApp && id !== "" && id !== frontId && !rows.some(x => x.appId === id))
-                rows.push({ appId: id, title: titleOfApp(id), picture: cardArtOfApp(id), hasWindow: true })
+                rows.push({ appId: id, title: titleOfApp(id), picture: cardArtOfRun({ item: "", appId: id }), hasWindow: true })
         }
         return rows
     }
-    // A running app's picture in the Hub's strip: its Library card's art (the tile role, ArtRoles), "" when
+    // A running game's or app's picture in the Hub's strip: its Library card's art (the tile role, ArtRoles), "" when
     // the Library does not know it (the strip shows the tint and the initial).
-    function cardArtOfApp(appId) {
-        const found = Library.itemForApp(appId)
+    function cardArtOfRun(run) {
+        const found = itemOfRun(run)
         return found.id !== undefined ? ArtRoles.tile(found.art) : ""
     }
 
     // Home from the quick menu: the apps keep running behind it and lose the focus. Home comes back as the player left it
-    // when the app in front was started there (`gameReturn`); else the focus is on that app's card.
+    // when the app in front was started there (`gameReturn`); else the focus is on that game's or app's card.
     function sendAppsHome() {
-        const appId = quickMenuApp ? quickMenuApp.appId : ""
+        const itemId = quickMenuApp ? quickMenuApp.itemId : ""
         while (pageOpen)
             closePage()
         if (!returnGameInFront())
             gameReturn = null
-        const found = Library.itemForApp(appId)
         appsBehindHome = true
         focusedApp = null
         endWindowGap()
-        homeSavedFocus = !gameReturn && found.id !== undefined && homeColumn.select(found.id) ? homeColumn : null
+        homeSavedFocus = !gameReturn && itemId !== "" && homeColumn.select(itemId) ? homeColumn : null
         systemPanel.open = false        // -> focusCurrent(): Home
     }
 
@@ -1423,8 +1488,7 @@ FocusScope {
     // screen the card is on (Home or a page), which keeps the focus on the card. A card whose app has no
     // instance of the signed-in profile (it ended meanwhile) stops nothing and says so.
     function closeCardApp(appId, title, picture) {
-        const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.appId === appId)
-        const run = mine.find(r => r.state !== "stopping") ?? mine[0]
+        const run = runOfApp(appId)
         if (!run) {
             Notifications.showNamed(NamedToasts.couldNotClose, title, "warning")
             return
@@ -1535,12 +1599,12 @@ FocusScope {
 
     // AppExited for an instance Close asked to stop ends the screen; "killed" is checked once the list has
     // been refreshed (the kill itself needs no message, an instance still listed after it does).
-    function closeEnded(instance, appId, reason) {
+    function closeEnded(instance, title, reason) {
         releaseStopHold(instance)       // the game has exited: its pads may go
         if (closeState && closeState.instance === instance)
             endClose()
         if (reason === "killed" && closingInstances.includes(instance)) {
-            killChecks = killChecks.concat([{ instance: instance, title: titleOfApp(appId) }])
+            killChecks = killChecks.concat([{ instance: instance, title: title }])
             killCheckTimer.restart()
         }
     }
@@ -1675,7 +1739,8 @@ FocusScope {
     function switchToApp(appId) {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
-            Notifications.showNamed(NamedToasts.notReady, titleOfApp(appId), "info")
+            const run = runOfApp(appId)
+            Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info")
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
@@ -2365,37 +2430,62 @@ FocusScope {
         hiddenIds: Library.hiddenItemIds
         nowMs: TimeZone.nowMs       // ticks with the clock on the screen: an item leaves Recently added in the minute its time is up
     }
-    // Running apps of the signed-in profile (T-147): their application ids, and the library items they
-    // are (a string, so that the row is made again only when this set changes, not on every Session1
-    // state change).
-    readonly property var runningAppIds: Session.running.filter(r => r.profile === Profiles.activeProfile).map(r => r.appId)
-    readonly property string runningItemKey: {
-        const ids = runningAppIds.map(app => Library.itemForApp(app).id)
-        return ids.length === 0 ? "" : Library.items.filter(i => ids.includes(i.id)).map(i => i.id).join("|")
+    // The Library item an instance plays ({} when the Library does not list it): the one answer for the pill, Resume, Close,
+    // the Hub and the place on Home (RUY-1703). By the instance's own `item`, not its app: an emulator that plays a ROM is
+    // that ROM, not another one and not the emulator; an installation is the game that holds it (RUY-137). A Steam game (a
+    // child) is shown as Steam, which its window and its Close belong to. `run`: a Session record, or its item and appId (a
+    // window with no record has item ""). Reads `Library.items`, so a binding follows the list.
+    function itemOfRun(run) {
+        return run.item !== "" && (run.parent ?? "") === "" ? PortCopy.itemHolding(run.item) : Library.itemForApp(run.appId)
     }
-    // The app id of game `id` that is in `appIds`, whichever of its installations it is (RUY-137): the one
-    // answer for running, closing, Resume and Close, so a game started from an installation Play no longer
-    // uses still reads as running. "" when none. Reads `Library.items` so a binding follows the list.
-    function gameAppIn(id, appIds) {
-        if (Library.items.length === 0 || (appIds ?? []).length === 0)
-            return ""
-        return Library.sessionAppIds(id).find(a => appIds.includes(a)) ?? ""
+    // Every item that runs with an instance: the one it plays and, when its app is a .play port made for that ROM
+    // (RUY-2095), the port, which is the same game: its own card runs too. An emulator is no such app.
+    function itemsOfRun(run) {
+        const played = itemOfRun(run)
+        const app = Library.itemForApp(run.appId)
+        return (PortCopy.playsRom(app, run.item) && app.id !== played.id ? [played, app] : [played]).filter(i => i.id !== undefined)
     }
+    // The instance of app `appId` for the signed-in profile (Session1 runs one at a time; the newer one while one stops),
+    // whatever it plays, or undefined.
+    function runOfApp(appId) {
+        const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.appId === appId && (r.parent ?? "") === "")
+        return mine.find(r => r.state !== "stopping") ?? mine[0]
+    }
+    // The running games and apps of the signed-in profile (T-147): item id -> the record of its instance. One pass per change
+    // of Session's list, a lookup per card. With two installations of a game running, one that closes comes first, then
+    // the one Play uses.
+    readonly property var itemRuns: {
+        const out = ({})
+        for (const run of Session.running) {
+            if (run.profile !== Profiles.activeProfile || (run.parent ?? "") !== "")
+                continue
+            for (const item of itemsOfRun(run)) {
+                const rank = r => closingInstances.includes(r.instance) ? 2 : r.appId === Library.sessionAppId(item.id) ? 1 : 0
+                if (!out[item.id] || rank(run) > rank(out[item.id]))
+                    out[item.id] = run
+            }
+        }
+        return out
+    }
+    // The record of the instance that plays item `id`, or undefined.
+    function runOf(id) {
+        return itemRuns[id]
+    }
+    // The items that run, in the Library's order (a string, so that the row is made again only when this set changes, not on
+    // every Session1 state change).
+    readonly property string runningItemKey: Library.items.filter(i => itemRuns[i.id] !== undefined).map(i => i.id).join("|")
     // "running", "closing" or "" for item `id` of the signed-in profile (any installation): a card's pill, and the Apps page
     // lists running ones first (`Page.itemRunState`). Reads the same lists as the bindings of Home's row.
     function itemRunState(id) {
-        return gameAppIn(id, closingAppIds) !== "" ? "closing" : gameAppIn(id, runningAppIds) !== "" ? "running" : ""
+        const run = runOf(id)
+        return !run ? "" : closingInstances.includes(run.instance) ? "closing" : "running"
     }
     // A surface whose items are the cards of an `ArtGrid` page (the Games and the Apps page).
     function isGridSurface(surface) {
         return surface === "games" || surface === "apps"
     }
-    // The game runs or closes for the signed-in profile (any installation).
-    function gameBusy(id) {
-        return gameAppIn(id, runningAppIds.concat(closingAppIds)) !== ""
-    }
-    readonly property bool heroClosing: !homeBlank && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
-    readonly property bool heroRunning: !homeBlank && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
+    readonly property bool heroClosing: !homeBlank && itemRunState(heroItem.id ?? "") === "closing"
+    readonly property bool heroRunning: !homeBlank && itemRunState(heroItem.id ?? "") === "running"
     // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
     // hero is blank and keeps the focus for its first button, and no key acts on it.
     readonly property bool homeBlank: homeColumn.empty
@@ -2435,11 +2525,12 @@ FocusScope {
     onFocusedAppChanged: endReturnWithItsGame()
     onLaunchStateChanged: endReturnWithItsGame()
 
-    // The place of the player's focus on Home for a launch of `item`; null when the launch is not Home's: another item, or
-    // a page other than the game page that Home's own Details opened.
-    function homePlaceOf(item) {
+    // The place of the player's focus on Home for a launch of `run` (its item and appId); null when the launch is not
+    // Home's: another item, or a page other than the game page that Home's own Details opened.
+    function homePlaceOf(run) {
         const onHome = home.shown
-        if (item === undefined || item !== heroItem.id || (!onHome && (!pageOpen || pageStack[0].key !== "appDetail")))
+        const item = heroItem.id
+        if (!itemsOfRun(run).some(i => i.id === item) || (!onHome && (!pageOpen || pageStack[0].key !== "appDetail")))
             return null
         const f = onHome ? playersItem() : homeSavedFocus
         if (f === homeColumn)
@@ -2450,7 +2541,7 @@ FocusScope {
     }
     // `run`: a Session record (or its item and appId).
     function isReturnGame(run) {
-        return run.item === gameReturn.item || Library.itemForApp(run.appId).id === gameReturn.item
+        return itemsOfRun(run).some(i => i.id === gameReturn.item)
     }
     // The app in front is the game `gameReturn` is about. A game that is stopping counts (Close asks after its Stop).
     function returnGameInFront() {
@@ -2483,22 +2574,17 @@ FocusScope {
             openSection("store")
             return
         }
-        const id = heroItem.id ?? ""
-        if (!PortCopy.canPlay(id))
-            return                      // no Play for it (the button is not drawn); see playCard
+        if (homeBlank)
+            return
         Sfx.select()
-        Library.launch(id)              // the splash is the feedback (launchApp); a running app comes back
+        acceptItem(heroItem.id)           // the splash is the feedback (launchApp)
     }
 
-    // Accept on a card of Home: the card pulses, then the game starts (the hero follows the card). A
-    // card with no launch path opens its details instead.
+    // Accept on a card of Home (the hero follows the card): what the hero's Play does; a card that starts or comes back
+    // pulses.
     function playCard() {
-        if (!homeBlank && !PortCopy.canPlay(heroItem.id)) {
-            Sfx.select()
-            openDetails()
-            return
-        }
-        homeColumn.currentCard()?.pulse()
+        if (!homeBlank && (heroRunning || PortCopy.canPlay(heroItem.id)))
+            homeColumn.currentCard()?.pulse()
         playHero()
     }
 
@@ -2524,13 +2610,12 @@ FocusScope {
         if (!item)
             return []
         const appId = Library.sessionAppId(id)
-        const closing = gameAppIn(id, closingAppIds) !== ""
-        const runApp = closing ? "" : gameAppIn(id, runningAppIds)
-        const running = runApp !== ""
+        const closing = itemRunState(id) === "closing"
+        const running = itemRunState(id) === "running"
         const rows = []
-        if (appId !== "" && !running && !closing && !PortCopy.needsCopy(id))
+        if (!running && !closing && PortCopy.canPlay(id))
             rows.push({ id: "play", label: item.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"), icon: "play_arrow" })
-        if (running && windowOf(runApp) !== undefined)
+        if (running && windowOf(runOf(id).appId) !== undefined)
             rows.push({ id: "resume", label: qsTr("Resume"), icon: "play_arrow" })
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
@@ -2552,7 +2637,7 @@ FocusScope {
             }
         }
         const suggestions = []
-        const others = running || closing ? [] : (item.suggestions ?? []).map(s => Library.item(s)).filter(o => o.id !== undefined && !gameBusy(o.id))
+        const others = running || closing ? [] : (item.suggestions ?? []).map(s => Library.item(s)).filter(o => o.id !== undefined && itemRunState(o.id) === "")
         for (const other of others.slice(0, 2)) {
             suggestions.push({ id: "link:" + other.id, icon: "check_circle",
                                label: qsTr("Same game as the %1 version?", "Options: link two installations; %1 the other one's source (.play, Flatpak, Steam)").arg(InstallationText.name(InstallationText.preferredOf(other.installations))) })
@@ -2635,14 +2720,15 @@ FocusScope {
         const item = Library.items.find(i => i.id === id)
         if (!item)
             return
-        const appId = gameAppIn(id, runningAppIds.concat(closingAppIds)) || Library.sessionAppId(id)
+        const run = runOf(id)
+        const appId = Library.sessionAppId(id)
         switch (action) {
         case "play":
         case "resume":
-            Library.launch(id)
+            acceptItem(id)
             break
         case "close":
-            closeCardApp(appId, item.title, ArtRoles.wide(item.art))
+            closeCardApp(run ? run.appId : appId, item.title, ArtRoles.wide(item.art))
             break
         case "details":
             openPage("appDetail", { id: id })
@@ -2650,9 +2736,12 @@ FocusScope {
         case "gameOptions":
             openPage("gameOptions", { id: id })
             break
-        case "activity":
-            openPage("activityGame", { appId: appId !== "" ? appId : id })
+        case "activity": {
+            // The installation that runs, else Play's; a ROM has its own, never its emulator's.
+            const own = run && Library.sessionAppIds(id).includes(run.appId) ? run.appId : appId
+            openPage("activityGame", { appId: own !== "" ? own : id })
             break
+        }
         case "uninstall":
             uninstallConfirm.open(appId, item.title, { itemId: id, surface: surface, title: item.title })
             break
@@ -3234,13 +3323,18 @@ FocusScope {
         const run = romDoorRun
         return appId !== "" && run !== null && appId === run.appId
             && !Session.running.some(r => r.instance === run.instance && r.frozen === true)
-            && !overlayUp() && !IdleClock.covered && !modeConfirm.shown
-            && !powerConfirm.shown && !closingScreen && !modalShown(romDoor)
+            && frontUncovered() && !modalShown(romDoor)
+    }
+    // No Hub, "Who's playing?", resolution or power question, screen saver or close screen is over what is in front.
+    function frontUncovered() {
+        return !overlayUp() && !IdleClock.covered && !modeConfirm.shown && !powerConfirm.shown && !closingScreen
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
     // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).
     // Only the app in front may start one, by the ROM door's front-app rule (consent follows a player act): an app
-    // behind a game or Home, under the Hub, or under a covered screen is answered failed.
+    // behind a game or Home, under the Hub, or under a covered screen is answered failed. The shell's own Play of a ROM
+    // (acceptItem, RUY-1703; app "") is read and decided here too, so there is one at a time: it goes on only while the
+    // player is still where Accept was pressed (`stillAt`).
     ManagePlay {
         id: managePlay
         objectName: "managePlay"
@@ -3249,7 +3343,10 @@ FocusScope {
         height: parent ? parent.height : 0
         u: root.u
         play: (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
-        canStart: appId => root.romDoorFront(appId) && !root.launching     // never during a launch, its own app's included
+        // Never during a launch, its own app's included.
+        canStart: appId => !root.launching && root.romDoorFront(appId)
+        placeNow: () => root.playersPlace()
+        canGoOn: place => !root.launching && root.stillAt(place)
         toFront: () => {
             if (root.appOpen)
                 root.sendAppsHome()
@@ -3260,6 +3357,7 @@ FocusScope {
                 root.focusApp(open.item)
         }
         onStoreRequested: (system, systemName) => root.openPage("storeSystem", { system: system, systemName: systemName })
+        onDetailsRequested: itemId => root.openPage("appDetail", { id: itemId })
     }
     // While it is open its rows follow the item's state and the note follows the Store.
     Binding {
@@ -3442,7 +3540,7 @@ FocusScope {
         const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
         if (homeBlank && !libraryEmpty && heroBlock.activeFocus)
             return [sections]
-        const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
+        const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens") }
         if (homeOptionsAvailable) {
             return [accept,
                     { action: "options", text: qsTr("Options") },

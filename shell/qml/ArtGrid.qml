@@ -4,16 +4,15 @@ import RuyaShell
 
 // The grid of cover cards of the Games and Apps pages (spec 02 §1, 04 §5.2, §5.9, §5.13): 2:3 covers in the page's
 // `cardSize`, as many columns as fit the place (6 medium ones at 1080p), from the left edge, cards `cardGap` apart.
-// One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys, the launch rule and the
-// state of a card, so a page only says which ids it lists, where the grid sits and what Up from its top row does.
+// One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys and the state of a card, so a
+// page only says which ids it lists, where the grid sits and what Up from its top row does.
 //
 // The size and room of the cards are the kit's `CoverGrid`, the columns, the glow room and the scroll by whole rows (with
 // the peek cue) its base `RowGrid`, which the ROM Manager uses too; this file adds what the shell's pages need: the ids, the
-// keys, the launch rule and the state of a card.
+// keys and the state of a card.
 //
-// Accept starts the item (Library.launch; the shell shows the launch splash and starts it, T-147, or resumes a running
-// one); an item with no launch path through Session1 (a Steam game), or a port that still needs the player's copy
-// (PortCopy, RUY-1986), has no Play, so Accept asks for its details (`detailsRequested`). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
+// Accept is the Shell's to answer (`acceptItem`, Shell.acceptItem: it starts, comes back or opens its game page). A long
+// Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
 CoverGrid {
     id: grid
 
@@ -31,6 +30,8 @@ CoverGrid {
     property var optionRows: null
     // The Shell's function (itemId) -> "running" | "closing" | "" (Page.itemRunState): the card's pill.
     property var runState: null
+    // The Shell's function (itemId) that does what Accept does (Page.acceptItem).
+    property var acceptItem: null
 
     readonly property real cardWidth: itemWidth * u
     readonly property real cardHeight: itemHeight * u
@@ -43,18 +44,9 @@ CoverGrid {
     readonly property bool currentRunning: activeFocus && currentIndex >= 0 && runState !== null
         && runState(ids[currentIndex] ?? "") === "running"
 
-    signal detailsRequested(string id)
     signal optionsRequested(string id, Item anchor)
     // Up from the top row.
     signal topReached()
-
-    function launch(id) {
-        Sfx.select()
-        if (!PortCopy.canPlay(id))
-            grid.detailsRequested(id)
-        else
-            Library.launch(id)
-    }
 
     function openOptions() {
         forceLayout()
@@ -66,7 +58,9 @@ CoverGrid {
         if (currentIndex < 0)
             return
         (currentItem as CardBase)?.pulse()
-        launch(ids[currentIndex])
+        Sfx.select()
+        if (acceptItem)
+            acceptItem(ids[currentIndex])
     }
 
     // The cursor follows its item to a new place, and with it the open Options menu; when its item left, the next card takes

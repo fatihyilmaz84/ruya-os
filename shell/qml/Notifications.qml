@@ -28,7 +28,7 @@ QtObject {
     property int durationMs: NotificationCentre.toastSeconds * 1000
 
     // Toasts on screen, oldest first: { toastId, text, kind, iconText, iconName, detail, footer,
-    // footerAction, footerIcon, sticky, key, urgency, subject }.
+    // footerAction, footerIcon, sticky, key, urgency, subject, detailSubject }.
     readonly property ListModel model: ListModel {}
     readonly property int pendingCount: pending.length
     readonly property int shownCount: shown        // toasts that have appeared, ever
@@ -153,7 +153,7 @@ QtObject {
     function entryOf(t) {
         return { text: t.text, kind: t.kind, iconText: t.iconText, iconName: t.iconName, detail: t.detail,
                  footer: t.footer, footerAction: t.footerAction, footerIcon: t.footerIcon, sticky: t.sticky,
-                 key: t.key, urgency: t.urgency, subject: t.subject, answersPlayer: t.answersPlayer }
+                 key: t.key, urgency: t.urgency, subject: t.subject, detailSubject: t.detailSubject, answersPlayer: t.answersPlayer }
     }
     function requeue() {
         const back = []
@@ -249,8 +249,8 @@ QtObject {
     // fact); `detail` (RUY-412) is an optional second line. Both are drawn as plain text. `options`:
     // see keep(), `answersPlayer` (RUY-1772: the toast answers the player's own action from a moment ago, so
     // it is no interruption and shows at once over an app with "Don't interrupt games" on; not `urgency:
-    // "critical"`, which means the system is at risk), and `subject`: the part of `text` that is a name from outside, which the toast shortens
-    // when the line is too narrow (use showNamed).
+    // "critical"`, which means the system is at risk), and `subject`: the part of `text` that is a name from
+    // outside, which the toast shortens when the line is too narrow (use showNamed); `detailSubject`: the same of `detail`.
     function show(text, kind, iconText, iconName, detail, options) {
         const k = normalKind(kind)
         const o = options ?? {}
@@ -261,7 +261,7 @@ QtObject {
         enqueue({ text: text, kind: k, iconText: iconText ?? "", iconName: iconName ?? "",
                   detail: detail ?? "", footer: link, footerAction: "", footerIcon: link !== "" ? "notifications" : "",
                   sticky: false, key: "", urgency: o.urgency ?? "normal", subject: o.subject ?? "",
-                  answersPlayer: o.answersPlayer === true })
+                  detailSubject: o.detailSubject ?? "", answersPlayer: o.answersPlayer === true })
     }
 
     // A title about one named thing ("%1 is busy", "Could not close %1"): `format` is the translated title
@@ -337,7 +337,7 @@ QtObject {
                            iconName: next.iconName, detail: next.detail, footer: next.footer,
                            footerAction: next.footerAction, footerIcon: next.footerIcon, sticky: next.sticky,
                            key: next.key, urgency: next.urgency, subject: next.subject ?? "",
-                           answersPlayer: next.answersPlayer === true })
+                           detailSubject: next.detailSubject ?? "", answersPlayer: next.answersPlayer === true })
             shown += 1
             if (!NotificationCentre.sounds)
                 continue

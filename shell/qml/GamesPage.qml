@@ -25,7 +25,7 @@ Page {
     // A on a card opens the game (resumes it while it runs), the verb the Apps page uses (RUY-1337); the empty page
     // has the Store button to select.
     readonly property string acceptVerb: Library.games.length === 0 ? qsTr("Select")
-        : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app")
+        : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens")
     hints: filterRow.activeFocus ? filterRow.hints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
          : grid.optionsOffered ? [{ action: "accept", text: page.acceptVerb },
                                   { action: "options", text: qsTr("Options") },
@@ -102,7 +102,7 @@ Page {
                 optionsOpenFor: page.optionsOpenFor
                 optionRows: page.optionRows
                 runState: page.itemRunState
-                onDetailsRequested: id => page.openRequested("appDetail", { id: id })
+                acceptItem: page.acceptItem
                 onOptionsRequested: (id, anchor) => page.optionsRequested("games", id, anchor, "card")
                 onTopReached: {
                     Sfx.navigate()
