@@ -56,8 +56,7 @@ Page {
         const own = item.art ? (item.art.icon ?? "") : ""
         const app = own === "" ? Store.catalogue.find(a => a.id === appId) : null
         const path = own !== "" ? own : app ? (app.icon ?? "") : ""
-        // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
-        return path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
+        return CoverArt.urlOf(path)
     }
 
     function lastPlayedText(unix) {

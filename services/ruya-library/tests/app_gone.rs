@@ -7,7 +7,7 @@ use ruya_library::dbus::{Forgot, LibraryIface, Sources};
 use ruya_library::installed::Announcer;
 
 mod common;
-use common::{steam_read, Lister};
+use common::{listed, steam_read, Lister};
 
 const RACER: &str = "org.example.Racer";
 const NOTES: &str = "org.example.Notes";
@@ -205,7 +205,6 @@ fn the_changed_list_and_homes_are_told() {
         return;
     };
     let lib = &library.lib;
-    lib.activate("p1").unwrap();
     let mut announcer = Announcer::default();
     let nothing = Some(Forgot::default());
     assert_eq!(lib.follow_apps(&mut announcer, true), nothing);
@@ -224,10 +223,10 @@ fn the_changed_list_and_homes_are_told() {
         homes(false, &["p1", "p2"])
     );
     library.console.remove(RACER);
-    assert_eq!(lib.list().len(), 3);
+    assert_eq!(listed(lib, "p1").len(), 3);
     assert_eq!(
         lib.follow_apps(&mut announcer, true),
         homes(true, &["p1", "p2"])
     );
-    assert_eq!(lib.list().len(), 4, "the link is gone");
+    assert_eq!(listed(lib, "p1").len(), 4, "the link is gone");
 }

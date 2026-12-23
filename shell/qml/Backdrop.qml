@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 import RuyaKit
 
 // Stand-in for hero artwork: slow-drifting soft colour fields tinted by the focused tile.
@@ -105,7 +104,7 @@ Item {
         }
     }
 
-    // The blurred copy (04 §3.6): a quarter-size texture of the fields, blurred, faded in over the
+    // The blurred copy (04 §3.6, `BlurredCopy`): a quarter-size texture of the fields, blurred, faded in over the
     // sharp fields while a page is open. It replaces them as the L0 that the page's glass and the
     // glass pills see; one full-screen blur, as with a wallpaper (which hides this backdrop).
     Loader {
@@ -114,45 +113,20 @@ Item {
         anchors.fill: parent
         active: backdrop.shown && Theme.blurMax > 0
         sourceComponent: Item {
-            id: blurHost
-            // The blur works at a quarter of the screen size and is drawn scaled up (T-434): its passes
-            // ran at full size before, about 12 % of the Dell's GPU while the blobs drift on a page.
-            readonly property int reducedWidth: Math.max(1, Math.round(backdrop.width / 4))
-            readonly property int reducedHeight: Math.max(1, Math.round(backdrop.height / 4))
-
-            ShaderEffectSource {
-                id: reduced
-                objectName: "backdropReduced"
-                visible: false
-                sourceItem: fields
-                textureSize: Qt.size(blurHost.reducedWidth, blurHost.reducedHeight)
-                // Re-rendered only while the copy is shown or fading (T-434): off pages (Home, the profile
-                // picker) the drifting blobs would redraw this texture every frame for nothing.
-                live: backdrop.blurActive || pageBlur.opacity > 0
-                // Once the opaque blurred copy covers them, the sharp fields are not drawn on screen as
-                // well (still into this texture): about 8 % of the Dell's GPU while they drift (T-421).
-                hideSource: pageBlur.opacity >= 1
-            }
-            MultiEffect {
+            BlurredCopy {
                 id: pageBlur
                 objectName: "backdropBlur"
-                width: blurHost.reducedWidth
-                height: blurHost.reducedHeight
-                transform: Scale {
-                    xScale: backdrop.width / pageBlur.width
-                    yScale: backdrop.height / pageBlur.height
-                }
-                source: reduced
+                sourceItem: fields
                 visible: opacity > 0
                 opacity: backdrop.blurActive ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-                autoPaddingEnabled: false
-                blurEnabled: true
-                blur: 1.0
-                // blurMax is in the effect's own pixels. At a quarter size a third of the tier's value
-                // matched the old full-size blur best in the shots (T-434: a mean difference under one
-                // level of 255 over the screen; a quarter was visibly tighter, a half far softer).
-                blurMax: Math.round(Theme.blurMax / 3)
+                texture.objectName: "backdropReduced"
+                // Re-rendered only while the copy is shown or fading (T-434): off pages (Home, the profile
+                // picker) the drifting blobs would redraw this texture every frame for nothing.
+                texture.live: backdrop.blurActive || pageBlur.opacity > 0
+                // Once the opaque blurred copy covers them, the sharp fields are not drawn on screen as
+                // well (still into this texture): about 8 % of the Dell's GPU while they drift (T-421).
+                texture.hideSource: pageBlur.opacity >= 1
             }
         }
     }

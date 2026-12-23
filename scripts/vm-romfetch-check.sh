@@ -80,14 +80,14 @@ gd_call() { busctl --system call "$gd_dest" "$gd_path" "$gd_dest" "$@" 2>&1 | tr
 # lib_cover <entry id> <path>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one record
 # of the id "rom:<entry id>" and its `art` is {"cover": <path>}; else "FAIL: <why>".
 lib_cover() {
-    runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems 2>&1 \
+    runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" 2>&1 \
         | python3 -I -c '
 import json, sys
 entry, path = sys.argv[1:3]
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or ["", []])[1]]
 except (ValueError, AttributeError):
     print("FAIL: no ListItems reply")
     sys.exit(0)

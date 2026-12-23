@@ -2419,8 +2419,7 @@ FocusScope {
     }
     // The rows of Home (02 §1.10). None until the Home is read (Library.homeLoaded), so nothing shows that the player has
     // hidden or moved, and the games do not change places once they are on the screen. They do
-    // not wait for the profile's own list, which may never come (Library1 was not told who signed in): the items that are
-    // nobody's in particular show at once, and the Steam games join them.
+    // not wait for the whole list (`Library.itemsLoaded`): the items known so far show at once, and the Steam games join them.
     HomeRowModel {
         id: homeModel
         items: Library.items

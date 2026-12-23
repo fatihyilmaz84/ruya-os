@@ -47,10 +47,12 @@ const CONSOLE_FORMAT: u64 = 2;
 /// The most bytes of either file: `play_with::MAX_KEYS` choices with their builds and a full Home.
 pub const MAX_BYTES: u64 = 1024 * 1024;
 
-/// The answer of a choice call, and of the root-only calls (Library1 status strings).
+/// The answer of a choice call, of `ListItems` and of the root-only call (Library1 status strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
+    /// `ListItems`: a first read of the profile's library has not ended (`first_reads.rs`).
+    Reading,
     /// No item (an installation, or a game for SetPreferredInstallation; a ROM item for the Play
     /// with calls) with that id is installed; for the Home calls also a row or a pin the layout
     /// does not hold.
@@ -64,7 +66,7 @@ pub enum Status {
     Invalid,
     /// The choice could not be stored.
     Failed,
-    /// A root-only call (PutProfileItems, SetActiveProfile) from a caller whose uid is not 0; an
+    /// The root-only call (PutProfileItems) from a caller whose uid is not 0; an
     /// all-profiles SetPlayWith from a temporary guest.
     NotAllowed,
     /// PlayWith: no app plays the item.
@@ -75,6 +77,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Ok => "ok",
+            Status::Reading => "reading",
             Status::Unknown => "unknown",
             Status::NotPlay => "not_play",
             Status::Invalid => "invalid",
@@ -85,8 +88,12 @@ impl Status {
     }
 }
 
-/// The Flatpak id of the `.play` item `id` in `items`: the key its choice is stored under.
+/// The Flatpak id of the `.play` item `id` among the Flatpak items `items`: the key its choice is
+/// stored under. An item of another source is no `.play` app, whoever has it.
 pub fn play_app(items: &[Item], id: &str) -> Result<String, Status> {
+    if matches!(parse_item(id), Some(ItemId::Steam(_) | ItemId::Rom(_))) {
+        return Err(Status::NotPlay);
+    }
     let item = items.iter().find(|i| i.id == id).ok_or(Status::Unknown)?;
     if item.play.is_none() {
         return Err(Status::NotPlay);

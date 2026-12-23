@@ -5,9 +5,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use ruya_library::catalog::{scan, Item, Kind, Scan, Source};
-use ruya_library::dbus::{LibraryIface, OBJECT_PATH};
+use ruya_library::dbus::{Dict, LibraryIface, OBJECT_PATH};
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
@@ -48,6 +49,11 @@ pub fn list(root: &Path, rows: &str) -> HashMap<String, Item> {
         .into_iter()
         .map(|i| (i.id.clone(), i))
         .collect()
+}
+
+/// The records ListItems serves `profile` now.
+pub fn listed(lib: &LibraryIface, profile: &str) -> Vec<Dict> {
+    lib.list(profile, Instant::now()).1
 }
 
 /// `lib` served at one end of a connected pair without a bus, and the connection of its caller.

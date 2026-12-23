@@ -18,13 +18,12 @@ public:
     explicit DBusLibraryBackend(QObject *parent = nullptr);
 
     bool isMock() const override { return false; }
-    void listItems() override;
-    void rescan() override;
+    void listItems(const QString &profile) override;
+    void rescan(const QString &profile) override;
     void listRunners() override;
     void getRunnerChoice(const QString &profile, const QString &id) override;
     void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void resolveRunner(const QString &id, const QString &choice) override;
-    QString activeProfile() const override { return m_activeProfile; }
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
@@ -41,14 +40,7 @@ public:
     void movePin(const QString &profile, const QString &item, uint index) override;
     void setItemHidden(const QString &profile, const QString &item, bool hidden) override;
 
-private slots:
-    void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
-
 private:
-    // Reads ActiveProfile (at start and whenever the service appears).
-    void fetchActive();
-    void setActive(const QString &profile);
-
     // Calls a Library1 method with args; done gets whether it answered with at least outArgs
     // arguments, and those arguments (a failure is logged with the method's name).
     using Answer = std::function<void(bool ok, const QVariantList &out)>;
@@ -61,5 +53,4 @@ private:
 
     QDBusConnection m_bus;
     QDBusServiceWatcher m_watcher;
-    QString m_activeProfile;
 };

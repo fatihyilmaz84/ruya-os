@@ -11,7 +11,7 @@ use ruya_library::catalog::Scan;
 use ruya_library::dbus::{Dict, LibraryIface, Sources};
 
 mod common;
-use common::{rom, steam_read, Lister};
+use common::{listed, rom, steam_read, Lister};
 
 struct Run {
     lister: Lister,
@@ -31,7 +31,7 @@ impl Run {
     /// A service starting on `state`: its first scan, at the clock's time.
     fn start(&self, state: &Path) -> LibraryIface {
         let now = self.now.clone();
-        let lib = LibraryIface::with_clock(
+        LibraryIface::with_clock(
             Sources {
                 lister: Box::new(self.lister.clone()),
                 play_root: "/nonexistent".into(),
@@ -40,9 +40,7 @@ impl Run {
                 systems: None,
             },
             move || now.load(Ordering::SeqCst),
-        );
-        lib.activate("p1").unwrap();
-        lib
+        )
     }
 
     fn at(&self, secs: i64) {
@@ -55,10 +53,9 @@ fn steam(appids: &[&str]) -> Scan {
     steam_read(appids, &[], true)
 }
 
-/// What ListItems serves as `added`, by item id.
-fn added(lib: &LibraryIface) -> Vec<(String, i64)> {
-    let mut seen: Vec<(String, i64)> = lib
-        .list()
+/// What ListItems serves `profile` as `added`, by item id.
+fn added(lib: &LibraryIface, profile: &str) -> Vec<(String, i64)> {
+    let mut seen: Vec<(String, i64)> = listed(lib, profile)
         .iter()
         .map(|rec: &Dict| {
             let id = String::try_from(rec["id"].try_clone().unwrap()).unwrap();
@@ -71,7 +68,11 @@ fn added(lib: &LibraryIface) -> Vec<(String, i64)> {
 }
 
 fn of(lib: &LibraryIface, id: &str) -> i64 {
-    added(lib)
+    of_profile(lib, "p1", id)
+}
+
+fn of_profile(lib: &LibraryIface, profile: &str, id: &str) -> i64 {
+    added(lib, profile)
         .into_iter()
         .find(|(i, _)| i == id)
         .unwrap_or_else(|| panic!("{id} is not served"))
@@ -186,11 +187,11 @@ fn steam_has_a_baseline_per_profile() {
     // Another profile's first list is its own baseline, whatever p1 knows.
     run.at(3000);
     lib.put_steam("p2", steam(&["11", "12"]));
-    lib.activate("p2").unwrap();
-    assert_eq!(of(&lib, "steam:11"), 0);
+    assert_eq!(of_profile(&lib, "p2", "steam:11"), 0);
+    assert_eq!(of(&lib, "steam:11"), 2000, "p1's");
     run.at(4000);
     lib.put_steam("p2", steam(&["11", "12", "13"]));
-    assert_eq!(of(&lib, "steam:13"), 4000);
+    assert_eq!(of_profile(&lib, "p2", "steam:13"), 4000);
     // A restart keeps p1's.
     drop(lib);
     run.at(5000);
