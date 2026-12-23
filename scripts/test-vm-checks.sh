@@ -3443,6 +3443,24 @@ expect_contains "vm-library-check.sh readsjudge: ok at once fails" "$(rds ok)" "
 expect_contains "vm-library-check.sh readsjudge: reading without an end fails" "$(rds reading reading)" "FAIL: ListItems said 'reading'"
 expect_contains "vm-library-check.sh readsjudge: reading that comes back fails" "$(rds reading ok reading ok)" "FAIL: ListItems said 'reading ok reading ok'"
 expect_contains "vm-library-check.sh readsjudge: no answer fails" "$(rds "")" "FAIL: ListItems said ''"
+rdms() { printf 'ok\nok\n' | bash "$here/vm-library-check.sh" readsjudge "$1" 2>&1; }
+expect_contains "vm-library-check.sh readsjudge: ok at once passes when the reader was over in 150 ms" "$(rdms 150)" "PASS"
+expect_contains "vm-library-check.sh readsjudge: ok at once fails when the reader took 3 s" "$(rdms 3150)" "FAIL: ListItems said 'ok' and the reader took '3150' ms"
+# The reader's drop-in: it is the user's, and nothing of it stays but what was there before.
+rdi="$tmp/readerdropin"; mkdir -p "$rdi/run/7/systemd" "$rdi/run/8/systemd/user/run-.service.d"; touch "$rdi/run/8/systemd/user/run-.service.d/own.conf"
+sed -n '/^# --- reader drop-in begin/,/^# --- reader drop-in end/p' "$here/vm-library-check.sh" > "$rdi/block.sh"
+[ -s "$rdi/block.sh" ] && pass "vm-library-check.sh has the reader drop-in block" || fail "no reader drop-in block in vm-library-check.sh"
+rdrun() { # <uid> <after the drop-in is made>
+    READER_RUN="$rdi/run" RDI="$rdi" RD_UID="$1" bash -c 'id() { echo "$RD_UID"; }; systemctl() { echo "$*" >> "$RDI/systemctl"; }
+        runuser() { echo "$2 $4" >> "$RDI/runuser"; shift 3; "$@"; }
+        . "$RDI/block.sh"; reader_slow ruya-p1 0; reader_slow ruya-p1 1; eval "$1"; reader_mend' _ "$2"
+}
+out="$(rdrun 7 'cat "$READER_RUN/7/systemd/user/run-.service.d/ruya-check.conf"')"
+expect_contains "vm-library-check.sh reader drop-in: the reader waits and then fails" "$out" "ExecStartPre=/usr/bin/sh -c 'sleep 3; exit 1'"
+[ -d "$rdi/run/7/systemd" ] && [ ! -e "$rdi/run/7/systemd/user" ] && pass "vm-library-check.sh reader drop-in: the folders it made are gone, the one it found stays" || fail "vm-library-check.sh reader drop-in left: $(find "$rdi/run/7")"
+[ "$(sort -u "$rdi/runuser" | tr '\n' ' ')" = "ruya-p1 mkdir ruya-p1 tee " ] && pass "vm-library-check.sh reader drop-in: made as the user" || fail "vm-library-check.sh reader drop-in was made by: $(cat "$rdi/runuser")"
+rdrun 8 ''
+[ "$(ls -A "$rdi/run/8/systemd/user/run-.service.d")" = own.conf ] && pass "vm-library-check.sh reader drop-in: another drop-in stays" || fail "vm-library-check.sh reader drop-in: $(find "$rdi/run/8")"
 # RUY-137: installjudge reads ListItems (busctl --json=short): one game of two installations, or two games.
 ij_inst() { # <id> <preferred true|false>
     printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"launch":{"type":"s","data":"flatpak:%s"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":%s}}' "$1" "${1#flatpak:}" "$2"

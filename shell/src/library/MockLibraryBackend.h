@@ -175,6 +175,7 @@ private:
     bool m_holdHome = false;                         // GetHome gets no answer
     bool m_holdList = false;                         // ListItems gets no answer
     bool m_failList = false;                         // ListItems fails
+    QStringList m_sameKey;                           // installations that are one game by their key, the game's id first
     QSet<QString> m_heldReads;                       // profiles whose first Steam read has not ended
     QSet<QString> m_failedReads;                     // profiles whose Steam read failed
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers

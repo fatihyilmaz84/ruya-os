@@ -270,6 +270,10 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_holdList = false;
     m_failList = false;
     m_heldReads.clear();
+    // "samekey": two Flatpak apps that name the same key, one game for every profile.
+    m_sameKey.clear();
+    if (scenario == QLatin1String("samekey"))
+        m_sameKey = {QStringLiteral("flatpak:org.example.Racer"), QStringLiteral("flatpak:org.example.Player")};
     m_failedReads.clear();
     m_links.clear();
     m_preferred.clear();
@@ -784,6 +788,10 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
     // Each link's installations that are here are one game, under the first of them (its anchor while it is
     // installed).
     QMap<QString, QString> gameOf;
+    if (!m_sameKey.isEmpty() && std::all_of(m_sameKey.cbegin(), m_sameKey.cend(), [&](const QString &id) { return here.contains(id); })) {
+        for (const QString &id : m_sameKey)
+            gameOf.insert(id, m_sameKey.constFirst());
+    }
     const QMap<QString, QStringList> links = m_links.value(profile);
     for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
         QStringList ids;
@@ -813,7 +821,8 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         }
         LibraryItem game = members.at(preferred);
         game.id = it.key();
-        game.confidence = members.size() > 1 ? QStringLiteral("confirmed") : QStringLiteral("single");
+        game.confidence = members.size() < 2 ? QStringLiteral("single")
+            : m_sameKey.contains(it.key()) ? QStringLiteral("id") : QStringLiteral("confirmed");
         for (int n = 0; n < members.size(); ++n) {
             const LibraryItem &m = members.at(n);
             game.lastPlayed = std::max(game.lastPlayed, m.lastPlayed);

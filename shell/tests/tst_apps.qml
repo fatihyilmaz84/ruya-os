@@ -133,6 +133,21 @@ Item {
             compare([find("appsLoading").visible, find("appsEmpty").visible], [false, true])
         }
 
+        // The list call fails while "Loading…" has the focus: `itemsLoaded` is all that changes.
+        function test_a_list_that_fails_ends_the_loading() {
+            Library.resetMockForTests("empty")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            openApps()
+            tryVerify(() => find("appsLoading").activeFocus)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            Library.mockFailList(true)
+            Library.mockListDelayed(0)
+            tryCompare(Library, "itemsLoaded", true)
+            tryVerify(() => find("appsOpenStore").activeFocus, 2000)
+            verify(!find("appsLoading").visible)
+        }
+
         function test_lb_lands_on_the_first_card() {
             start("")
             openApps()

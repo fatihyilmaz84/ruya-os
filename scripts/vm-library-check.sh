@@ -56,15 +56,15 @@
 #             ruya-shell is AccessDenied; ruya-library keeps ProtectHome=yes; after
 #             `systemctl restart ruya-library` the items come back without a sign-in: ListItems is
 #             "reading" first and then "ok" (ADR-065), ItemsChanged follows, and "ok" still comes, without
-#             the games, when the reader cannot start (a drop-in for the profile's run-*.service, removed
-#             after); a unit with the
+#             the games, when the reader fails (a drop-in for the profile's run-*.service makes it wait 3 s, so
+#             that a poll sees "reading", and then fail; removed after); a unit with the
 #             reader's properties starts in the profile's manager, with its systemd-analyze --user
 #             security; and as the reader's unit (RUY-1102) a write to the home and to /run/user/<uid>
 #             fails on a read-only file system and socket() of every family ends the process.
 #             Needs a profile (vm-goto.ps1 home, admin PIN 1234); makes a second one when there is
 #             none and removes it, and the folder, after (also on a failure).
 #             `steamids` prints the steam: ids of a ListItems reply (busctl's text) on stdin (host fixtures);
-#             `readsjudge` judges the statuses of ListItems after a restart, one a line, on stdin (host fixtures);
+#             `readsjudge [reader's ms]` judges the statuses of ListItems after a restart, one a line, on stdin (host fixtures);
 #             `scanjudge` judges the sandbox probe's output on stdin (host fixtures)
 #   installations  RUY-137: one game, two installations. Installs the test game (Flatpak, through Store1) and the
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
@@ -710,26 +710,50 @@ statuses() {
     done
     return 1
 }
-# reads_judge: those statuses on stdin. PASS when the first answers are "reading" and then one is "ok"; else FAIL: <why>.
+# reader_ms <profile> <since>: how long ruya-session says the profile's last reader since then took or needed to fail, in
+# ms; "" when it says nothing.
+reader_ms() {
+    journalctl --sync
+    journalctl -b -u ruya-session --since "@$2" --no-pager -o cat | sed -nE "s/.*the Steam reader of $1 (took|failed after) ([0-9]+) ms.*/\2/p" | tail -1
+}
+# reads_judge [reader's ms]: those statuses on stdin. PASS when the first answers are "reading" and then one is "ok", and
+# also when all are "ok" while the journal says that the reader ended in under a second: it was over before the first poll,
+# so no poll could see "reading". Else FAIL: <why>.
 reads_judge() {
     local seen
     seen="$(uniq | tr '\n' ' ')"
-    [ "$seen" = "reading ok " ] && echo PASS || { echo "FAIL: ListItems said '${seen% }', want 'reading ok'"; return 1; }
+    [ "$seen" = "reading ok " ] && { echo PASS; return 0; }
+    [ "$seen" = "ok " ] && [[ "${1:-}" =~ ^[0-9]+$ ]] && [ "$1" -lt 1000 ] && { echo PASS; return 0; }
+    echo "FAIL: ListItems said '${seen% }' and the reader took '${1:-}' ms, want 'reading ok'"
+    return 1
 }
-# A drop-in for each unit systemd-run names in $1's manager (the reader is one): it fails before it starts.
-reader_broken=""
-reader_break() {
-    reader_broken="$1"
-    mkdir -p "/run/user/$(id -u "$1")/systemd/user/run-.service.d"
-    printf '[Service]\nExecStartPre=/usr/bin/false\n' > "/run/user/$(id -u "$1")/systemd/user/run-.service.d/ruya-check.conf"
+# --- reader drop-in begin (test-vm-checks.sh runs this block)
+# reader_slow <user> <exit code>: a drop-in for each unit systemd-run names in the user's manager (the reader is one): 3 s
+# pass before it starts, so polls see "reading"; with an exit code other than 0 it then fails. Made as the user, so nothing in
+# the user's runtime folder is root's.
+reader_user=""
+reader_made=()   # the folders that were not there, outermost first
+reader_slow() {
+    local dir
+    [ "$reader_user" = "$1" ] || reader_mend
+    reader_user="$1"
+    dir="${READER_RUN:-/run/user}/$(id -u "$1")/systemd"
+    for dir in "$dir" "$dir/user" "$dir/user/run-.service.d"; do
+        [ -d "$dir" ] || { runuser -u "$1" -- mkdir "$dir" && reader_made+=("$dir"); }
+    done
+    printf "[Service]\nExecStartPre=/usr/bin/sh -c 'sleep 3; exit %s'\n" "$2" | runuser -u "$1" -- tee "$dir/ruya-check.conf" >/dev/null
     systemctl --user --machine="$1@.host" daemon-reload
 }
+# reader_mend: removes the drop-in and the folders made for it (one that is in use by now stays, the user's own).
 reader_mend() {
-    [ -n "$reader_broken" ] || return 0
-    rm -rf "/run/user/$(id -u "$reader_broken")/systemd/user/run-.service.d"
-    systemctl --user --machine="$reader_broken@.host" daemon-reload
-    reader_broken=""
+    local n
+    [ -n "$reader_user" ] || return 0
+    rm -f "${READER_RUN:-/run/user}/$(id -u "$reader_user")/systemd/user/run-.service.d/ruya-check.conf"
+    for ((n = ${#reader_made[@]} - 1; n >= 0; n--)); do rmdir "${reader_made[$n]}" 2>/dev/null; done
+    systemctl --user --machine="$reader_user@.host" daemon-reload
+    reader_made=(); reader_user=""
 }
+# --- reader drop-in end
 steam_manifest() { # <appid> <name> <StateFlags>
     printf '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n\t"StateFlags"\t\t"%s"\n\t"LastPlayed"\t\t"1700000000"\n}\n' "$1" "$2" "$3"
 }
@@ -742,7 +766,7 @@ steam_clean() {
     profile_unmake
 }
 steam_check() {
-    local ids me other user home apps out before t0 s want
+    local ids me other user home apps out before t0 s want seen
     ids="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"')"
     me="$(echo "$ids" | head -1)"; other="$(echo "$ids" | grep -v "^$me\$" | head -1)"
     [ -n "$me" ] || { bad "a profile is needed (vm-goto.ps1 home)"; exit 1; }
@@ -797,10 +821,12 @@ steam_check() {
     echo "--- a restarted ruya-library gets $me's items back without a sign-in"
     out="$(sign_in "$me")"
     wait_steam "$want" 40 "$me" >/dev/null || bad "$me's items did not come back on the sign-in"
+    reader_slow "$user" 0
     before="$(signals)"
     t0="$(date +%s)"
     systemctl restart ruya-library
-    out="$(statuses "$me" 60 | reads_judge)"
+    seen="$(statuses "$me" 60)"
+    out="$(echo "$seen" | reads_judge "$(reader_ms "$me" "$t0")")"
     [ "$out" = PASS ] && ok "after the restart ListItems is reading, then ok" || bad "after the restart: ${out#FAIL: }"
     s="$(wait_steam "$want" 5 "$me")" && ok "the two games are back with it, no sign-in" || bad "after the restart: $(list_items "$me" | steam_ids | tr '\n' ' ')"
     sleep 1
@@ -808,11 +834,12 @@ steam_check() {
     journalctl -b -u ruya-session --since "@$t0" --no-pager -o cat | grep -a -E "Steam reader|Steam items" | tail -3
 
     echo "--- a reader that fails: ok still comes, with what is known"
-    reader_break "$user"
+    reader_slow "$user" 1
     before="$(signals)"
     t0="$(date +%s)"
     systemctl restart ruya-library
-    out="$(statuses "$me" 40 | reads_judge)"   # under the 45 s after which the service ends a read by itself
+    seen="$(statuses "$me" 40)"   # under the 45 s after which the service ends a read by itself
+    out="$(echo "$seen" | reads_judge "$(reader_ms "$me" "$t0")")"
     [ "$out" = PASS ] && ok "ListItems is reading, then ok" || bad "with a reader that fails: ${out#FAIL: }"
     [ -z "$(list_items "$me" | steam_ids)" ] && ok "without the games nobody could read" || bad "Steam items from a reader that failed: $(list_items "$me" | steam_ids | tr '\n' ' ')"
     sleep 1
@@ -1849,7 +1876,7 @@ steamids)
     steam_ids; exit 0 # ids only, no verdict line
     ;;
 readsjudge)
-    reads_judge || fail=1
+    reads_judge "${2:-}" || fail=1
     ;;
 scanjudge)
     scan_judge || fail=1

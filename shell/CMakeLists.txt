@@ -365,18 +365,6 @@ target_link_libraries(ruyashell PUBLIC ruyakit)
 # PUBLIC: EmergencyReader.h, a header of this module, includes PadDevices.h.
 target_link_libraries(ruyashell PUBLIC RuyaKitPads)
 
-# Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
-# English is the source language, but its .ts carries the plural forms ("1 attempt left").
-# RuyaKit's strings have their own catalogue (kit/i18n/ruyakit_<lang>.ts, kit/CMakeLists.txt).
-# To add a language: add i18n/ruyashell_<code>.ts here and kit/i18n/ruyakit_<code>.ts there, add the code to DeviceSettings::isValidLanguage
-# and to the language rows (SystemPane.qml, Setup.qml). Refresh the .ts files with:
-#   cmake --build build-win --config Release --target update_translations
-qt_add_translations(ruyashell
-    TS_FILES i18n/ruyashell_en.ts i18n/ruyashell_tr.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_OPTIONS -locations relative
-)
-
 # Visual Studio generators skip qmltyperegistrar on the first build after a header changed, so a
 # new QML_ELEMENT type is "not defined" until the second build, and a removed one breaks the
 # compile (T-116). Other generators order these steps correctly.
@@ -440,3 +428,18 @@ if(RUYA_BUILD_TESTS)
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")
 endif()
+
+# Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
+# English is the source language, but its .ts carries the plural forms ("1 attempt left").
+# RuyaKit's strings have their own catalogue (kit/i18n/ruyakit_<lang>.ts, kit/CMakeLists.txt).
+# To add a language: add i18n/ruyashell_<code>.ts here and kit/i18n/ruyakit_<code>.ts there, add the code to DeviceSettings::isValidLanguage
+# and to the language rows (SystemPane.qml, Setup.qml). Refresh the .ts files with:
+#   cmake --build build-win --config Release --target update_translations
+# The last call of this file and IMMEDIATE_CALL: it reads the targets above (their sources are the catalogue), and Qt's own
+# deferral comes too late with Visual Studio, where update_translations is made before it and then lacks this catalogue.
+qt_add_translations(ruyashell
+    IMMEDIATE_CALL
+    TS_FILES i18n/ruyashell_en.ts i18n/ruyashell_tr.ts
+    RESOURCE_PREFIX /i18n
+    LUPDATE_OPTIONS -locations relative
+)

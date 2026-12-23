@@ -174,6 +174,22 @@ Item {
             Profiles.lock()
         }
 
+        // The list call fails while "Loading…" has the focus: `itemsLoaded` is all that changes.
+        function test_a_list_that_fails_ends_the_loading() {
+            Library.resetMockForTests("empty")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesLoading").activeFocus)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            Library.mockFailList(true)
+            Library.mockListDelayed(0)
+            tryCompare(Library, "itemsLoaded", true)
+            tryVerify(() => find("gamesOpenStore").activeFocus, 2000)
+            verify(!find("gamesLoading").visible)
+        }
+
         function test_empty_library_hint_says_select() {
             start("empty")
             tryVerify(() => find("gamesOpenStore").activeFocus, 2000)

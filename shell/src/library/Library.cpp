@@ -164,8 +164,9 @@ void Library::setProfile(const QString &profile)
     if (profile == m_profile)
         return;
     m_profile = profile;
-    // What the last list holds of the profile before leaves at once: its Steam games, and the games its links made.
-    m_listed.removeIf([](const LibraryItem &i) { return i.hasSteam() || i.confidence == QLatin1String("confirmed"); });
+    // What the last list holds of the profile before leaves at once: its Steam games, and every game of more than one
+    // installation (its links made it, or it is drawn and started as the installation that profile prefers).
+    m_listed.removeIf([](const LibraryItem &i) { return i.hasSteam() || i.installations.size() > 1; });
     for (LibraryItem &i : m_listed)
         i.suggestions.clear();
     setItemsLoaded(false);      // first: a Home without rows and a library that is whole read as an empty one

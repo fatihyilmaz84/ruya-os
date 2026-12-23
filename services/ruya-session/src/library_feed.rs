@@ -117,7 +117,8 @@ fn scan(profile: &str) -> Option<String> {
     let ran = run_capped(&args, SCAN_LIMIT, MAX_DOCUMENT)?;
     if ran.code != Some(0) {
         eprintln!(
-            "ruya-session: the Steam reader of {profile} failed ({:?})",
+            "ruya-session: the Steam reader of {profile} failed after {} ms ({:?})",
+            started.elapsed().as_millis(),
             ran.code
         );
         return None;

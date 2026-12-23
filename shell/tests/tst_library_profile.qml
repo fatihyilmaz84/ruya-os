@@ -80,6 +80,25 @@ Item {
             verify(Library.item(b).id)
         }
 
+        // One game for every profile (an identical key), but played as each profile prefers.
+        function test_the_preferred_installation_of_the_profile_before_leaves_with_it_data() {
+            return [{ tag: "the new list comes", fails: false }, { tag: "it fails", fails: true }]
+        }
+        function test_the_preferred_installation_of_the_profile_before_leaves_with_it(data) {
+            const game = "flatpak:org.example.Racer"   // the lower id, Player, is the standard installation
+            Library.resetMockForTests("samekey")
+            tryVerify(() => Library.mockPendingReplies() === 0 && Library.item(game).confidence === "id")
+            const standard = Library.item(game).launch
+            Library.setPreferredInstallation(game, game)
+            tryVerify(() => Library.item(game).launch !== standard)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            Library.mockFailList(data.fails)
+            Library.profile = "p4"
+            compare(Library.item(game), {}, "not as p1 plays it")
+            tryCompare(Library, "itemsLoaded", true)
+            compare(Library.item(game).launch, data.fails ? undefined : standard)
+        }
+
         function test_reading_shows_what_is_known_and_is_not_loaded() {
             Library.mockHoldFirstRead("p2", true)
             Library.profile = "p2"
