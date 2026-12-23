@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// "Information" on the game page (02 §1.8): the item's facts in two columns of flat rows, each a focus stop.
+// "Information" on the game page (02 §1.8): the item's facts in two columns of flat rows, one where the page is narrow, each a focus stop.
 GlideBlock {
     id: info
 
@@ -53,11 +53,14 @@ GlideBlock {
     }
     readonly property string factKeys: facts.map(f => f.id).join("|")
 
-    // The rows of focus stops: the facts two by two.
+    // Two columns while each has room for an app's ID beside its label.
+    readonly property int columns: width >= 1300 * u ? 2 : 1 // token-ok: component-local, 04 §5.16 "Larger UI"
+
+    // The rows of focus stops, as they stand.
     function stopRows() {
         const rows = []
-        for (let i = 0; i < repeater.count; i += 2)
-            rows.push([repeater.itemAt(i), repeater.itemAt(i + 1)].filter(f => f))
+        for (let i = 0; i < repeater.count; i += columns)
+            rows.push(info.rows.slice(i, Math.min(i + columns, repeater.count)).filter(f => f))
         return rows
     }
 
@@ -65,7 +68,7 @@ GlideBlock {
 
     Grid {
         width: parent.width
-        columns: 2
+        columns: info.columns
         columnSpacing: Theme.spaceM * info.u
 
         Repeater {
@@ -77,7 +80,7 @@ GlideBlock {
                 required property string modelData
                 readonly property var shown: info.facts.find(f => f.id === modelData) ?? ({})
                 objectName: "fact_" + modelData
-                width: (info.width - Theme.spaceM * info.u) / 2
+                width: (info.width - Theme.spaceM * info.u * (info.columns - 1)) / info.columns
                 u: info.u
                 kind: "info"
                 ruleBelow: true

@@ -64,7 +64,7 @@ Item {
             Profiles.switchTo(id ?? "p2", "")
             tryCompare(Profiles, "activeProfile", id ?? "p2")
             tryVerify(() => Library.items.length > 0 && Store.available && Store.catalogue.length > 0)
-            tryVerify(() => find("homePlay").activeFocus, 2000)
+            tryVerify(() => find("homePlay")?.activeFocus || find("homeDetails")?.activeFocus, 2000)    // a port without its copy has Details
         }
         function open(params, focusName) {
             tc.shell.openPage("appDetail", params)
@@ -196,7 +196,7 @@ Item {
             open({ id: tc.hopper })
             const art = find("detailArtwork")
             const header = part("detailHeader")
-            verify(art.has)
+            tryVerify(() => art.has, 3000)
             verify(!art.blockFocused, "in the header the artwork is sharp")
             const info = part("detailInformation")
             for (let i = 0; i < 12 && !info.stopRows().some(r => r.some(s => s.activeFocus)); ++i)
@@ -212,6 +212,21 @@ Item {
             compare(page().offset, 0)
             verify(!art.blockFocused, "and sharp again")
             tryCompare(header.cover, "opacity", 1)
+        }
+
+        // The buttons are one block for Up and Down: left as from the first and entered on it, also over a row of two.
+        function test_the_buttons_are_left_and_entered_on_the_first() {
+            Library.resetMockForTests("roms")
+            start()
+            open({ id: "rom:fedcba9876543210fedcba9876543210" })
+            keyClick(Qt.Key_Right)
+            verify(part("detail_options").activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(part("fact_source").activeFocus, "from the gear to the first fact")
+            keyClick(Qt.Key_Right)
+            verify(part("fact_system").activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(part("detailPrimary").activeFocus, "from the second fact to Play")
         }
 
         // No button in the header (04 §5.16): the page put the focus on the first block, and stays at rest until Down.
@@ -315,6 +330,23 @@ Item {
             tryVerify(() => header.titleLabel.visible, 2000, "a logo that cannot load leaves the title")
         }
 
+        // Information: two columns, and one where two are too narrow for an app's ID (04 §5.16 "Larger UI"); Down walks what stands.
+        function test_information_has_one_column_in_a_narrow_page_data() {
+            return [{ tag: "100 %", ui: 100, columns: 2 }, { tag: "125 %", ui: 125, columns: 2 }, { tag: "150 %", ui: 150, columns: 1 },
+                    { tag: "200 %", ui: 200, columns: 1 }]
+        }
+        function test_information_has_one_column_in_a_narrow_page(data) {
+            Display.setUiScale(data.ui)
+            start()
+            open({ id: tc.puzzle })
+            tryVerify(() => part("fact_source") !== null && part("fact_appId") !== null)
+            tryCompare(part("fact_source"), "y", data.columns === 2 ? part("fact_developer").y : part("fact_developer").y + part("fact_developer").height)
+            verify(part("fact_appId").holdsValue(part("fact_appId").width), "the ID is whole")
+            const rows = part("detailInformation").stopRows()
+            compare(rows[0].length, data.columns)
+            compare(rows.reduce((n, r) => n + r.length, 0), part("detailInformation").facts.length, "every fact is a stop")
+        }
+
         // ---- what is behind it ----
 
         // One background at a time, and one blurred copy (04 §3.6): the artwork covers, so the console's own is not drawn.
@@ -366,6 +398,16 @@ Item {
             const layer = find("modalLayer")
             tryVerify(() => find("detailArtwork").has, 2000)
             compare(layer.glassSource, null)
+            // A sheet made before the artwork came looks again when it opens: over the sharp picture its ground is solid.
+            const signer = find("detailSigner")
+            const glass = find("signerSheet")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            tryCompare(signer, "shown", true)
+            compare(glass.source, null)
+            compare(glass.fillColor, Theme.glassOpaque)
+            keyClick(Qt.Key_Escape)
+            tryCompare(signer, "shown", false)
             for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Down)
             verify(!page().atRest)
@@ -384,6 +426,10 @@ Item {
             verify(ArtRoles.behind(item).picture !== "")
             open({ id: tc.hopper })
             tryVerify(() => find("detailArtwork").has, 2000)
+            // Two rules that differ: a game with only a cover and a screenshot; and the page's own picture before the item's.
+            compare(tc.shell.splashPicture({ id: "x", kind: "game", art: { cover: "cover" }, playScreenshots: ["shot"] }), "shot")
+            find("detailArtwork").picture = item.art.cover
+            verify(item.art.cover !== ArtRoles.behind(item).picture)
             const picture = find("detailArtwork").picture
             keyClick(Qt.Key_Return)
             tryVerify(() => tc.shell.launchState !== null, 2000)
@@ -394,10 +440,10 @@ Item {
 
         // `mock` the Library's scenario; `go` after the page stands (its focus is on `focus`).
         readonly property var shotStates: [
-            { name: "play", mock: "play", params: { id: tc.hopper } },
-            { name: "play-shots", mock: "play", params: { id: tc.hopper }, go: () => down(1) },
-            { name: "play-information", mock: "play", params: { id: tc.hopper }, go: () => downTo("fact_appId") },
-            { name: "play-manage", mock: "play", params: { id: tc.hopper }, go: () => downTo("detailUninstall") },
+            { name: "play", mock: "playart:" + artFixtures, params: { id: tc.hopper } },
+            { name: "play-shots", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => down(1) },
+            { name: "play-information", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("fact_appId") },
+            { name: "play-manage", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("detailUninstall") },
             { name: "installed", mock: "art:" + artFixtures, params: { id: tc.puzzle } },
             { name: "activity", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => downTo("detailActivity") },
             { name: "not-installed", mock: "", params: { appId: "org.example.Racer" } },
@@ -405,6 +451,10 @@ Item {
                 Store.install("org.example.Racer")
                 tryVerify(() => Store.jobs["org.example.Racer"] !== undefined, 2000)
                 Store.mockPauseJobs(true)
+            } },
+            { name: "running", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => {
+                Session.launch("org.example.Puzzle", "p2")
+                tryVerify(() => part("detailRunning").visible, 2000)
             } },
             { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
             { name: "steam", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source" },
