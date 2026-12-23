@@ -648,6 +648,15 @@ Item {
             const viewport = child(app, "gameViewport")
             tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
             verify(files.activeFocus, "and once the page is laid out")
+            // Nothing is half cut at the top (04 §5.16): a fact that starts above the safe area has faded out.
+            let gone = 0
+            for (const key of app.page.factModel) {
+                const fact = child(app, "gameFact_" + key)
+                const cut = fact.mapToItem(app, 0, 0).y < app.marginY - 0.5
+                gone += cut ? 1 : 0
+                tryCompare(fact, "opacity", cut ? 0 : 1, 2000, key)
+            }
+            verify(gone > 0, "some facts are above the safe area")
             hooks.setLanguage("tr")
             tryVerify(() => !isPolishScheduled(viewport.column))
             verify(files.activeFocus, "and in the other language")

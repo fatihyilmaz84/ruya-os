@@ -484,7 +484,7 @@ RomPage {
         bleedTop: page.bleedTop
         bleedBottom: page.bleedBottom
         shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
-        restAt: page.safeTop + Theme.spaceXxl * page.u
+        safeTop: page.safeTop
         scrollTo: page.scrollTarget
         focusStop: page.scrollStop === "files" ? filesBlock : page.scrollStop === "fact" ? factRepeater.itemAt(page.lastFact) : null
 
@@ -499,8 +499,6 @@ RomPage {
             id: header
             objectName: "gameHeader"
             width: parent.width
-            opacity: viewport.passed(header) ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Theme.glideMs } }
             u: page.u
             topEdge: page.safeTop + Theme.spaceM * page.u
             shadeTop: viewport.viewHeight
@@ -540,24 +538,13 @@ RomPage {
             }
         }
 
-        Column {
+        GlideBlock {
             id: details
             objectName: "gameDetails"
-            width: parent.width
-            opacity: viewport.passed(details) ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Theme.glideMs } }
-            spacing: Theme.spaceS * page.u
+            u: page.u
+            heading: qsTr("Details")
+            rows: page.factModel.map((key, i) => factRepeater.count > i ? factRepeater.itemAt(i) : null)
             visible: reader.loaded
-
-            Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: Theme.typeHeadline * page.u
-                font.weight: Theme.weightDemiBold
-                elide: Text.ElideRight
-                text: qsTr("Details")
-            }
 
             Item {
                 id: factArea
@@ -596,22 +583,12 @@ RomPage {
             }
         }
 
-        Column {
+        GlideBlock {
             id: filesSection
             objectName: "gameFiles"
-            width: parent.width
-            spacing: Theme.spaceS * page.u
+            u: page.u
+            heading: qsTr("Files in this set")
             visible: reader.loaded && page.isSet
-
-            Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: Theme.typeHeadline * page.u
-                font.weight: Theme.weightDemiBold
-                elide: Text.ElideRight
-                text: qsTr("Files in this set")
-            }
 
             SettingControl {
                 id: filesBlock

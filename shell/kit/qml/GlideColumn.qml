@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQml.Models
 import RuyaKit
 
 // A page's column of blocks that scrolls to the focused block (04 §5 "Glide column", RUY-1410; the game page's
@@ -10,8 +11,13 @@ import RuyaKit
 //
 //   scrollTo       a block of the column (a direct child): its top goes to `restAt`. null: the column's top, moved up by
 //                  `topOffset`
-//   restAt         how far under the viewport's top that is: 0, or for a view that is the whole screen the line where a
-//                  heading may stand (04 §5.16). `passed(block)`, for a direct child: the block lies above that line; the page fades it out
+//   safeTop        for a view that is the whole screen: the safe area's top in it, else 0. Nothing is half cut there (04 §5.16):
+//                  in a scrolled column a part that starts above it fades out over `glideMs`, and so does a block that lies above
+//                  `restAt` as a whole. The parts are a block's `glideParts` (GlideBlock: its heading and each of its rows;
+//                  GameHeader: its cover, words and buttons); a block without that list goes only as a whole. What holds
+//                  `focusStop` never fades. The column owns the `opacity` of its blocks and their parts
+//   restAt         how far under the viewport's top a block's heading rests: 0, or `spaceXxl` under `safeTop`.
+//                  `passed(block)`, for a direct child: the block lies above that line
 //   focusStop      the item that has the focus, anywhere inside the column, or null. Only while `scrollTo` is set: the column
 //                  stops where this item is whole between the resting line and `viewHeight` (a large UI size: a block is taller than the
 //                  view); one that is taller than that room shows its top
@@ -36,7 +42,8 @@ Item {
     property Item scrollTo: null
     property Item focusStop: null
     property real topOffset: 0
-    property real restAt: 0
+    property real safeTop: 0
+    property real restAt: safeTop > 0 ? safeTop + Theme.spaceXxl * u : 0
     property real bleedSide: 0
     property real bleedTop: 0
     property real bleedBottom: 0
@@ -51,16 +58,63 @@ Item {
     function withStop(goal) {
         if (!focusStop)
             return goal
-        // By the items' own `y`, not mapToItem: a binding follows those.
-        let top = 0
-        for (let item = focusStop; item && item !== column; item = item.parent)
-            top += item.y
+        const top = topOf(focusStop)
         const least = top + focusStop.height + Theme.spaceS * u - viewHeight
         return Math.min(Math.max(goal, least), top - restAt)
     }
 
+    // Where an item of the column starts in it. By the items' own `y`, not mapToItem: a binding follows those.
+    function topOf(item) {
+        let top = 0
+        for (let at = item; at && at !== column; at = at.parent)
+            top += at.y
+        return top
+    }
+
     function passed(block) {
         return block.y + block.height - offset <= restAt
+    }
+
+    // ---- what fades out at the top ----
+
+    readonly property var parts: {
+        const all = []
+        for (const block of column.children)
+            all.push(...partsOf(block))
+        return all
+    }
+    function partsOf(block) {
+        return [{ item: block, whole: true }].concat(Array.from(block.glideParts ?? []).filter(item => item).map(item => ({ item: item, whole: false })))
+    }
+    function holdsFocus(item) {
+        for (let at = focusStop; at && at !== column; at = at.parent) {
+            if (at === item)
+                return true
+        }
+        return false
+    }
+    function gone(part) {
+        if (offset <= 0 || !part.item || holdsFocus(part.item))
+            return false
+        return part.whole ? passed(part.item) : topOf(part.item) - offset < safeTop - 0.5
+    }
+
+    Instantiator {
+        model: scroller.parts
+        // An animation writes past a Behavior the part may have on its own opacity (a setting row's).
+        delegate: NumberAnimation {
+            id: fade
+            required property var modelData
+            readonly property real goal: scroller.gone(modelData) ? 0 : 1
+            target: modelData.item
+            property: "opacity"
+            duration: Theme.glideMs
+            onGoalChanged: {
+                to = goal
+                restart()
+            }
+            Component.onCompleted: modelData.item.opacity = goal
+        }
     }
 
     anchors {

@@ -17,6 +17,8 @@ import RuyaKit
 //               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
 //               `glideMs`; nothing moves
 //
+//   logo      a picture of the title (a .play app's), drawn in the title's place once it has loaded; the title stays its
+//             accessible name, and a logo that cannot load leaves the title
 //   itemId, title, art, game   the item, as `CoverCard` takes it: `CoverArt.pictureOf` picks the cover, else the icon, else
 //             the id's tint and the title's first letter. A picture is an absolute path or a full URL. `game`
 //             true lets a game's wide picture stand in for a missing cover
@@ -46,6 +48,8 @@ import RuyaKit
 //   textTop       the top of the highest line: a y of the screen, as all of the header's
 //   textWidth     how wide a line may be
 //
+//   glideParts    what fades out one by one at the top of a scrolled GlideColumn
+//
 //   actionAccepted(key)   Accept on a button that is not dimmed
 //   actionBlocked(key)    Accept on a dimmed button, primary or secondary
 //   actionFocused(item)   a button took the active focus (the page scrolls to the header, picks its hints)
@@ -63,6 +67,7 @@ Item {
 
     property string itemId
     property string title
+    property string logo
     property var art: null
     property bool game: false
     property var badges: []
@@ -77,6 +82,8 @@ Item {
     readonly property alias titleLabel: titleText
     readonly property alias factsLabel: factsText
     readonly property alias summaryLabel: summaryText
+    readonly property alias logoImage: logoPicture
+    readonly property var glideParts: [coverArt, lines, buttons]
 
     signal actionAccepted(string key)
     signal actionBlocked(string key)
@@ -96,7 +103,9 @@ Item {
     readonly property real textWidth: Math.min(840 * u, width - textX) // token-ok: component-local, 04 §5.16 (the text column)
 
     readonly property real textTop: lines.y
-    readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleText.contentWidth,
+    readonly property bool logoShown: logo !== "" && logoPicture.status === Image.Ready
+    readonly property real titleWidth: logoShown ? logoPicture.paintedWidth : titleText.contentWidth
+    readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleWidth,
         factsText.visible ? factsText.contentWidth : 0, summaryText.visible ? summaryText.contentWidth : 0,
         extrasSlot.implicitHeight > 0 ? extrasSlot.implicitWidth : 0, actions.length > 0 ? buttons.width : 0,
         ...latest.map(i => (statusLines.itemAt(i) as Text)?.contentWidth ?? 0))
@@ -145,7 +154,7 @@ Item {
 
     // Whether `overlay` lies over the title or a badge, by where their words stand.
     readonly property bool titleCovered: {
-        if (overlay.width <= 0 || overlay.height <= 0 || overlay.x >= textX + Math.max(titleText.contentWidth, badgeRow.visible ? badgeRow.width : 0)
+        if (overlay.width <= 0 || overlay.height <= 0 || overlay.x >= textX + Math.max(titleWidth, badgeRow.visible ? badgeRow.width : 0)
             || overlay.x + overlay.width <= textX)
             return false
         const top = badgeRow.visible ? lines.y : lines.y + titleBox.y
@@ -165,6 +174,7 @@ Item {
     GlassShadow {
         anchors.fill: coverArt
         visible: coverArt.visible
+        opacity: coverArt.opacity
         u: header.u
         radius: coverArt.radius
         kind: "lift"
@@ -251,9 +261,23 @@ Item {
             width: parent.width
             height: titleText.oneLine ? titleText.lineHeight : header.titleLines * titleText.lineHeight
 
+            Image {
+                id: logoPicture
+                objectName: "gameHeaderLogo"
+                visible: header.logoShown
+                anchors.fill: parent
+                horizontalAlignment: Image.AlignLeft
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                source: CoverArt.urlOf(header.logo)
+                sourceSize.height: Math.ceil(110 * header.u * Screen.devicePixelRatio) // token-ok: component-local, 04 §5.16 "Title" (line box)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: header.title
+            }
             Text {
                 id: titleText
                 objectName: "gameHeaderTitle"
+                visible: !header.logoShown
                 readonly property bool large: header.heroTitle && header.roomStep < 2
                 readonly property bool oneLine: large || header.roomStep >= 2
                 anchors.verticalCenter: parent.verticalCenter

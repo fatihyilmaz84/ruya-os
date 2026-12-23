@@ -3,7 +3,7 @@ import QtQuick
 import RuyaKit
 
 // A game header's button row (04 §5 "Game header"): the primary ones first, `rowHeight` high, in an order and with widths that
-// fit `room`. Internal, a part of GameHeader; the shell's AppDetailHeader uses it too until RUY-2153 deletes that.
+// fit `room`. Internal, a part of GameHeader.
 Item {
     id: row
 

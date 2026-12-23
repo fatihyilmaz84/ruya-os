@@ -126,6 +126,7 @@ qt_add_qml_module(ruyakit
         qml/DialogButton.qml
         qml/FadeMask.qml
         qml/TextSheet.qml
+        qml/GlideBlock.qml
         qml/GlideColumn.qml
         qml/FilterChip.qml
         qml/FilterSheet.qml
