@@ -1077,6 +1077,7 @@ Item {
                 compare(menuIds()[0], "play", "Play is its first row")
                 return find("homeColumn")
             }
+            keyClick(Qt.Key_Up)                 // the row's title
             keyClick(Qt.Key_Up)
             const play = find("homePlay")
             tryVerify(() => play.activeFocus, 2000, "the hero's Play")
@@ -1299,6 +1300,41 @@ Item {
 
         function hintWords() { return tc.shell.hintList.map(h => h.text).join(",") }
 
+        function chooseRow(id) {
+            for (let i = 0; i < 8 && menu().currentId !== id; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu().currentId, id)
+            keyClick(Qt.Key_Return)
+        }
+
+        // A ROM's menu has Play and the rows of the player's Home, like any game's, and they are about the ROM (RUY-1882).
+        function test_the_home_rows_of_a_roms_menu() {
+            start()
+            choose(tc.rom, tc.emu)
+            goTo("menu", tc.rom)
+            compare(menuIds(), ["play", "details", "gameOptions", "activity", "pin", "hide"])
+            chooseRow("pin")
+            tryVerify(() => Library.pinnedIds.includes(tc.rom), 2000, "pinned")
+            tryVerify(() => find("homeColumn").activeFocus && !menu().visible, 2000)
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => menu().shown && menu().activeFocus, 2000)
+            compare(menuIds().slice(-2), ["unpin", "hide"])
+            chooseRow("hide")
+            tryVerify(() => Library.hiddenItemIds.includes(tc.rom), 2000, "hidden")
+            tryVerify(() => find("homeColumn").rows.every(r => !r.ids.includes(tc.rom)), 2000, "Home does not show it")
+            compare(tc.shell.gameRows(tc.rom).map(r => r.id), ["play", "details", "gameOptions", "activity", "show"])
+            compare(itemSpy.count, 0, "nothing was started")
+        }
+
+        // Its window has not come: there is no Resume, and Close asks nothing, so Details is first (04 §5.7).
+        function test_close_is_not_first_for_a_rom_without_a_window() {
+            start()
+            choose(tc.rom, tc.emu)
+            Library.launch(tc.rom)
+            tryVerify(() => tc.shell.itemRunState(tc.rom) === "running", 5000)
+            compare(tc.shell.gameRows(tc.rom).map(r => r.id), ["details", "close", "gameOptions", "activity", "pin", "hide"])
+        }
+
         // Only the ROM being played runs: its card, the hero, its menu and the Hub; not another ROM the same emulator plays, not
         // the emulator. Accept brings its window back, whatever Play with names by now.
         function test_only_the_rom_being_played_runs() {
@@ -1324,7 +1360,7 @@ Item {
             tryVerify(() => find("homeCard_" + column.currentRowId + "_" + tc.rom)?.running === true, 2000, "the pill")
             compare(find("homePlay").text, "Resume")
             compare(hintWords(), "Resume,Options,Sections")
-            compare(tc.shell.gameRows(tc.rom).map(r => r.id).slice(0, 3), ["resume", "close", "details"])
+            compare(tc.shell.gameRows(tc.rom).map(r => r.id), ["resume", "close", "details", "gameOptions", "activity", "pin", "hide"])
             compare([tc.second, emulator].map(i => tc.shell.gameRows(i)[0].id), ["play", "play"])
             compare(tc.shell.quickMenuOthers.map(o => o.title), ["Ashen Odyssey"], "the Hub's strip")
 

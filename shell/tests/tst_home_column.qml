@@ -23,6 +23,7 @@ Item {
             heroRoom: 242
             topLimit: 170
             clearBottom: 898
+            titleStops: true
             onTopReached: above.forceActiveFocus()
             onLastRowGone: above.forceActiveFocus()
         }
@@ -38,6 +39,7 @@ Item {
 
     SignalSpy { id: acceptedSpy; signalName: "accepted" }
     SignalSpy { id: optionsSpy; signalName: "optionsRequested" }
+    SignalSpy { id: titleSpy; signalName: "titleOptionsRequested" }
     SignalSpy { id: leftSpy; signalName: "lastRowGone" }
 
     TestCase {
@@ -64,7 +66,7 @@ Item {
             tc.column = createTemporaryObject(columnComponent, host, Object.assign({ rows: rows ?? threeRows() }, props ?? {}))
             verify(tc.column)
             above.column = tc.column
-            for (const spy of [acceptedSpy, optionsSpy, leftSpy]) {
+            for (const spy of [acceptedSpy, optionsSpy, titleSpy, leftSpy]) {
                 spy.target = tc.column
                 spy.clear()
             }
@@ -95,6 +97,9 @@ Item {
             for (let i = 0; i < (times ?? 1); ++i)
                 keyClick(key)
         }
+
+        // Up from a row's cards, past its title: to the row above, or to the hero.
+        function goUp() { press(Qt.Key_Up, 2) }
 
         // ---- the places ----
 
@@ -127,7 +132,7 @@ Item {
             keyClick(Qt.Key_Down)
             rest("three", 456)
             rest("two", -2)
-            keyClick(Qt.Key_Up)
+            goUp()
             rest("two", 456)
         }
 
@@ -144,7 +149,7 @@ Item {
             verify(row("three").visible)
             verify(!list("three").visible)
             Theme.motionFactor = 4                      // a glide long enough to look into on a loaded machine
-            keyClick(Qt.Key_Up)
+            goUp()
             verify(row("one").opacity < 1, "the row above fades in")
             tryCompare(row("one"), "opacity", 1)
             rest("one", 456)
@@ -192,7 +197,7 @@ Item {
             keyClick(Qt.Key_Down)
             rest("two", 456)
             restOffset("one", 232, "from another row")
-            keyClick(Qt.Key_Up)
+            goUp()
             compare(at(), "one:a7")
             restOffset("one", 232, "and back")
         }
@@ -221,11 +226,11 @@ Item {
             press(Qt.Key_Down, 6)
             compare(at(), "three:c0", "a held Down stops at the last row")
             wait(40)
-            keyClick(Qt.Key_Up)
+            goUp()
             wait(40)
             keyClick(Qt.Key_Down)
             wait(40)
-            keyClick(Qt.Key_Up)
+            goUp()
             compare(at(), "two:b0")
             rest("two", 456)
             tryCompare(row("two"), "opacity", 1)
@@ -248,7 +253,7 @@ Item {
             verify(tc.column.heroFits)
             keyClick(Qt.Key_Down)
             rest("two", 456)
-            press(Qt.Key_Up, 2)
+            press(Qt.Key_Up, 4)
             verify(above.activeFocus)
             rest("one", 670)
             compare(tc.column.lift, 0)
@@ -297,7 +302,7 @@ Item {
             tc.column.clearBottom = 844
             rest("one", 402)
             compare(card("one", "a0").width, 224)
-            keyClick(Qt.Key_Up)
+            goUp()
             verify(above.activeFocus)
             rest("one", 616)
             tc.column.clearBottom = 600                 // no room for the covers either: under the hero, never on it
@@ -331,11 +336,11 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Down)
             compare(at(), "three:c3", "nothing below")
-            keyClick(Qt.Key_Up)
+            goUp()
             compare(at(), "two:b2", "Up: the card the row last had")
-            keyClick(Qt.Key_Up)
+            goUp()
             compare(at(), "one:a5")
-            keyClick(Qt.Key_Up)
+            goUp()
             verify(above.activeFocus, "Up from the first row")
             verify(!card("one", "a5").focused)
             tc.column.enter()
@@ -352,6 +357,125 @@ Item {
             tryCompare(optionsSpy, "count", 2, 2000)
             keyRelease(Qt.Key_Return)
             compare(acceptedSpy.count, 1, "the release of a long press is no tap")
+        }
+
+        // ---- the title as a stop (RUY-1882) ----
+
+        function pill(id) { return findChild(tc.column, "homeRowPill_" + id) }
+        // Exactly one thing is lit: this row's title.
+        function verifyOnTitle(id) {
+            verify(tc.column.activeFocus && tc.column.onTitle)
+            compare(tc.column.currentRowId, id)
+            compare(["one", "two", "three"].filter(r => row(r) && row(r).titleFocused), [id])
+            verify(!list(id).currentItem.focused, "its card is not lit")
+            compare(pill(id).border.width, Theme.focusRingWidth)
+            tryCompare(pill(id), "color", Theme.focusFill)
+        }
+
+        function test_up_stops_at_the_title() {
+            make()
+            press(Qt.Key_Right, 3)
+            keyClick(Qt.Key_Down)
+            compare(at(), "two:b2")
+            verify(!tc.column.onTitle, "the title is skipped on the way down")
+            keyClick(Qt.Key_Up)
+            verifyOnTitle("two")
+            rest("two", 456)
+            compare(at(), "two:b2", "the hero keeps the row's card")
+            press(Qt.Key_Left)
+            press(Qt.Key_Right)
+            verifyOnTitle("two")
+            compare(at(), "two:b2", "Left and Right do nothing")
+            keyClick(Qt.Key_Down)
+            compare(at(), "two:b2", "back to the card")
+            verify(card("two", "b2").focused && !tc.column.onTitle)
+            compare(pill("two").border.width, 0)
+            press(Qt.Key_Up, 2)
+            compare(at(), "one:a3")
+            verify(card("one", "a3").focused, "the cards of the row above, at its own card")
+            keyClick(Qt.Key_Up)
+            verifyOnTitle("one")
+            compare(tc.column.lift, 1, "the rows are up")
+            keyClick(Qt.Key_Up)
+            verify(above.activeFocus)
+            verify(!tc.column.onTitle)
+            rest("one", 670)
+            tc.column.enter()
+            verify(card("one", "a3").focused, "Down from the hero enters the cards")
+        }
+
+        function test_the_title_opens_its_menu_on_the_press() {
+            make()
+            keyClick(Qt.Key_Up)
+            keyPress(Qt.Key_Return)
+            compare(titleSpy.count, 1, "on the press")
+            wait(Theme.longPressMs + 100)
+            keyRelease(Qt.Key_Return)
+            keyClick(Qt.Key_Menu)
+            compare(titleSpy.count, 2)
+            compare([acceptedSpy.count, optionsSpy.count], [0, 0], "nothing for the card")
+            tc.column.titleOptionsOpenFor = "one"
+            elsewhere.forceActiveFocus()                // the menu
+            compare(pill("one").border.width, 0, "anchored: no ring")
+            verify(!findChild(tc.column, "homeRowMark_one").visible, "and no mark")
+            tryCompare(pill("one"), "color", Theme.selectedFill)
+            tc.column.titleOptionsOpenFor = ""
+            tc.column.forceActiveFocus()
+            verifyOnTitle("one")
+        }
+
+        function test_a_title_without_a_menu_is_no_stop() {
+            make(undefined, { titleStops: false })
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            compare(at(), "one:a0")
+            verify(card("one", "a0").focused)
+            keyClick(Qt.Key_Up)
+            verify(above.activeFocus)
+        }
+
+        function test_the_pill_of_a_title() {
+            make([{ id: "one", title: "One", ids: host.a }, { id: "two", title: "A very long title ".repeat(12), ids: host.b }])
+            rest("one", 456)
+            const title = findChild(tc.column, "homeRowTitle_one")
+            const mark = findChild(tc.column, "homeRowMark_one")
+            compare(pill("one").width, title.width + 48)
+            compare(pill("one").mapToItem(host, 0, 0), Qt.point(96, 456))
+            compare(pill("one").height, 60)
+            compare(pill("one").radius, 30)
+            verify(!mark.visible)
+            keyClick(Qt.Key_Up)
+            verify(mark.visible, "the options mark, after the text")
+            compare(mark.mapToItem(pill("one"), 0, 0).x, title.x + title.width + Theme.spaceS)
+            compare(pill("one").width, title.width + 48 + Theme.spaceS + mark.width, "the pill holds it")
+            compare(title.mapToItem(host, 0, 0).x, 120, "the text stays")
+            compare(tc.column.Accessible.name, "One, row 1 of 2")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(findChild(tc.column, "homeRowTitle_two").truncated)
+            keyClick(Qt.Key_Up)
+            compare(pill("two").width, 1728, "with the mark as wide as the safe area")
+        }
+
+        // The rows change while the player is on a title.
+        function test_a_title_when_the_rows_change() {
+            make()
+            press(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            without("two", "b0")
+            verifyOnTitle("two")
+            compare(at(), "two:b1", "the next card takes over under it")
+            tc.column.rows = [tc.column.rows[1], tc.column.rows[0], tc.column.rows[2]]
+            verifyOnTitle("two")
+            tc.column.rows = tc.column.rows.slice(1)
+            compare(at(), "one:a0", "the row below takes its place")
+            verify(card("one", "a0").focused && !tc.column.onTitle, "on its cards, not on its title")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            verifyOnTitle("three")
+            tc.column.rows = tc.column.rows.slice(0, 1)
+            verify(above.activeFocus, "none below: the hero")
+            verify(!tc.column.onTitle)
         }
 
         // Two rows may hold the same item: only the one the player is in lights up.

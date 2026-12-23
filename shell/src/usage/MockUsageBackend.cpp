@@ -28,6 +28,7 @@ void MockUsageBackend::reset()
     m_failLastPlayed = false;
     m_heldFor.clear();
     m_lastPlayedReads = 0;
+    m_lastPlayedDelayMs = 0;
     m_presence.clear();
     m_presenceCount = 0;
     m_reads = 0;
@@ -128,7 +129,7 @@ void MockUsageBackend::readLastPlayed(const QString &profile)
     const QString status = m_failLastPlayed ? QStringLiteral("failed") : QStringLiteral("ok");
     const QHash<QString, qint64> times = m_failLastPlayed ? QHash<QString, qint64>() : lastPlayedOf(profile);
     ++m_pending;
-    QTimer::singleShot(0, this, [this, request, profile, status, times] {
+    QTimer::singleShot(std::exchange(m_lastPlayedDelayMs, 0), this, [this, request, profile, status, times] {
         --m_pending;
         deliverLastPlayed(request, profile, status, times);
     });

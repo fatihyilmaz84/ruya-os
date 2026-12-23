@@ -1290,10 +1290,43 @@ Context: the ROM Manager must file many entries at once and say why one was not 
 7. **No focus stealing:** the shell shows it only over the asking app and only while that app is in front, as for Play; else it answers `failed` and nothing waits. ManageResponse is `ok` when the player closes it. The request rules hold: one per instance, 600 s, closed with its instance or profile.
 8. **No names to the app:** the shell reads JobProblems itself. Neither the answer nor ManageResponse carries a name or count.
 9. **Problems for want of space come first** (lead, 2026-12-23; amends A21.7 point 3's order): JobProblems puts `no-space` rows before the others and keeps the job's order within each group, so that its 16 rows never hide that the console is full.
+10. **The old artwork goes before the index write** (architect, 2026-12-23; to be built by RUY-2197). SetSystem and a FixMatch of `match` take the art writer's lock, remove the entries' art, flush the art folder once and write the index before they release the lock. A crash in between leaves an entry without art, which the start asks for again. If the index is not written, the cover fetch is woken for those entries. Art that cannot be removed is logged and does not stop the change.
+
+SetSystem cannot be undone by a second call: the match (one chosen with FixMatch too) and the artwork are dropped, the title and region stay as they were, and no call takes an entry back to needing a system.
 
 *As built, points 1 to 5 (RUY-1872; host-tested, VM checks pending: `vm-roms-check.sh manage`, `vm-platform-check.sh manage`):* `set_system.rs` in ruya-gamedata. The folders moved between are flushed once per call, after the last rename and before the index write; a flush that fails is taken back like an index write that failed. Whether the chosen system takes a file's extension is not checked, as FixMatch never did: the player decides.
 
 Consequences: 500 files cost one call. An app can open a read-only shell sheet over itself, which the player closes with B.
+
+**A37. A file keeps its hash under every header rule** (amends A23.1, A23.4, A23.6 and A36.4; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-2197*
+
+Context: SetSystem kept the header and sha1 made under the old system, so a headered dump filed later matched no dat and no twin.
+
+1. For an entry of one file the mover hashes, in its one copy pass, the whole file and the body after each distinct header that any system's rule finds for that length. `ruya-systems` gives those lengths beside `header_len`, from the same rule. The helper, its wire and the integrity check (A27) do not change.
+2. With more than one reading, the index entry keeps them as `dumps`, a list of `{header, sha1}` with distinct headers, 0 among them. The entry's own header and sha1 must be one of the pairs, else the entry is left out. A set has none (A23.3). `dumps` is in no record.
+3. SetSystem takes the reading the new system's rule names, in both directions. It opens no file. Sha1, header and system change in the one index write, so a crash leaves all old or all new.
+4. `SameEntries` compares the reading under the target system, also between entries of one call.
+5. The entry id stays, and with it what is keyed by it (Play with, history). `requires.rom` matches follow the new sha1. A stored `rom.<sha1>` consent is never carried over: the app asks again.
+6. If a rule added after the import names a reading the entry lacks, it is filed with the whole file's hash and header 0, and the journal says so. No migration: import again.
+
+Rejected: reading the files in SetSystem (500 files of any size against the door's 10 s) or at identification (the twin check is wrong until then).
+
+Consequences: SetSystem stays quick. An import may still file a headered file with no system beside its clean twin; SetSystem then answers `duplicate`. Entries imported earlier have no `dumps`.
+
+**A38. A refused picture costs no wait, and a returning network makes the try due** (answers RUY-2196; amends A35.4, A35.6 and A35.7; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-2196*
+
+Context: one picture the server refuses ended a run and cost the whole wait, and covers missed while the network was away waited for the timer.
+
+1. After `unreachable`, `timeout` or `try-later` the request is set aside for this run, and the next request is one drawn at random from the queue. If that one does not fail this way, the run goes on in its order. If it does, or the queue is empty, the run stops. A dead server gets at most two requests per try.
+2. A run also stops at its eighth such failure, so a server that limits requests is not pressed. A failure of the helper's own socket stops it at once.
+3. A run that set anything aside makes a try due when it ends or stops: after 15 minutes, doubled up to 4 hours only while tries get no answer. What was set aside is asked last, the longest waiting first. The random request at each start goes: point 1 does its work.
+4. Only `not-found` and `bad-image` are misses, kept until DeleteArtwork. What point 1 names is never written to disk and is forgotten when the service stops. An unusable answer is skipped until the next start, as before.
+5. Devices1.Network gains the signal `Connected`, without arguments, sent whenever State becomes `connected`, the service's first reading included. ruya-gamedata may receive exactly this signal and reads no network property.
+6. On it a waiting try is due at once and the wait is 15 minutes again; at most one try a minute starts this way. With no try waiting it does nothing (artwork off, no room, nothing failed). The timer stays, so a lost signal costs time only.
+
+Rejected: following State's PropertiesChanged (its receive rule would show every Devices1 property on the path, the SSID and IP included); NetworksChanged (it follows signal strength); storing failures (an evening offline would look like missing covers); a retry button.
+
+Consequences: ruya-gamedata keeps `PrivateNetwork=yes` and learns only that the console is connected.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
