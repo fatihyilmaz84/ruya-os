@@ -6,14 +6,15 @@
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
 # (it must fail and say why); (RUY-1308) rom-reader's `make test-libraries` (its folder helper's test, then
 # the reader and a client on libdbus and one on QtDBus against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
-# core's test, then the player headless against the mock) and the same with no mock. Run it in
+# core's test, then the player headless against the mock) and the same with no mock; (RUY-2205) `make test` of ruya-saves
+# and hello-game. Run it in
 # Fedora 44 (the CI container, or WSL: FedoraLinux-44):
 #
 #     bash scripts/ci-samples-linux.sh
 #
 # It installs nothing. Packages (the same line as the `samples` job in .github/workflows/ci.yml):
 #     gcc SDL3-devel pkgconf-pkg-config mingw64-gcc mingw32-gcc cargo rust findutils make
-#     systemd-devel dbus-daemon dbus-devel qt6-qtbase-devel gcc-c++
+#     systemd-devel dbus-daemon dbus-devel qt6-qtbase-devel gcc-c++ python3
 # CARGO_TARGET_DIR overrides where ruya-pack, the mock and the runner are built (default:
 # services/target-samples).
 set -eu
@@ -98,6 +99,19 @@ else
     printf '%s\n' "$absent"
 fi
 make -C "$root/samples/rom-reader" clean > /dev/null
+
+# RUY-2205: the saves library: its kill, fault and case-file tests, then the two samples built on it (hello-game's
+# save here, chip8 below).
+for s in ruya-saves hello-game; do
+    targets=test; [ "$s" != hello-game ] || targets="test test-window" # the second needs SDL 3
+    # shellcheck disable=SC2086
+    if make -C "$root/samples/$s" $targets; then
+        summary="${summary}$s: make $targets ok\n"
+    else
+        summary="${summary}$s: FAILED (make $targets)\n"; fail=1
+    fi
+    make -C "$root/samples/$s" clean > /dev/null
+done
 
 # RUY-1315: the CHIP-8 emulator, which plays a ROM it gets through the same door.
 if make -C "$root/samples/chip8" test; then

@@ -1549,13 +1549,14 @@ c8_rom() {
         && [ "$(stat -c %s "$1")" = "$c8_bytes" ]
 }
 check_chip8() {
-    local id out log line rom
+    local id out log line rom sha1 state
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     # A save or a frame count an earlier run left would make the first start a restore (the end clean-up may not have run).
     rm -rf "$home/.var/app/$c8_app"
     rom="$work/test.ch8"
     c8_rom "$rom" && ok "the test ROM is $c8_bytes bytes, made from its text" \
         || { bad "the test ROM made from $c8_hex is '$(stat -c %s "$rom" 2>&1)' bytes, want $c8_bytes"; return; }
+    sha1="$(sha1sum "$rom" | cut -d' ' -f1)" # before the seed, which moves the file into the collection
     id="$(bash "$roms_check" seedids chip8)"
     out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry" \
@@ -1563,16 +1564,18 @@ check_chip8() {
     c8_build && ok "the chip8 fixture is built (its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
     sample_install "$c8_app" chip8 || return
     log="$(log_of "$c8_app")"
+    # The sample's save state: named by the SHA-1 of the ROM's record, never by the entry id (08-saves.md 2.2).
+    state="$(dirname "$log")/states/rom-$sha1/resume"
 
     echo "--- the player picks the test ROM, only this time: 60 frames, a hash, a save"
     c8_run first "$id" || return
     for line in "Register: ok" "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 60 frames"; do
         grep -qxF "$line" "$log" && ok "$line" || bad "the first run of chip8 has no '$line': $(tr '\n' ' ' < "$log" | cut -c1-300)"
     done
-    grep -qE "^save: none, a new game \(.*/saves/$id\.state\)$" "$log" && ok "save: none, a new game" \
+    grep -qE "^save: none, a new game \(" "$log" && ok "save: none, a new game" \
         || bad "chip8 did not start a new game: $(grep '^save:' "$log" | tr '\n' ' ')"
-    grep -qE "^saved .*/saves/$id\.state \(quit\)$" "$log" && ok "the save is written under its own data folder" \
-        || bad "chip8 did not save under saves/$id.state: $(grep '^saved' "$log" | tr '\n' ' ')"
+    grep -qxF "saved resume (quit)" "$log" && [ -s "$state/slot.json" ] && ok "the save is written under its own data folder, by the ROM's SHA-1" \
+        || bad "chip8 did not save in $state: $(grep -E '^(saved|chip8: cannot)' "$log" | tr '\n' ' ')"
     stop_app "$c8_inst"
 
     echo "--- started again (another pick, 0 frames): the save is restored and the display is the same"
@@ -1581,7 +1584,7 @@ check_chip8() {
     for line in "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 0 frames"; do
         grep -qxF "$line" "$log" && ok "$line" || bad "the restart of chip8 has no '$line': $(tr '\n' ' ' < "$log" | cut -c1-300)"
     done
-    grep -qE "^save: restored .*/saves/$id\.state$" "$log" && ok "the save is restored" \
+    grep -qxF "save: restored resume" "$log" && ok "the save is restored" \
         || bad "chip8 did not restore its save: $(grep '^save:' "$log" | tr '\n' ' ')"
 }
 

@@ -23,13 +23,16 @@
 #define DOOR_MESSAGE 160
 
 struct door_rom {
-    char id[33]; /* the entry id, 32 lowercase hex: the key of its save */
+    char id[33];     /* the entry id, 32 lowercase hex: what OpenRom takes. It is random, so never the
+                      * name of a save: a ROM deleted and imported again gets another one */
+    char sha1[41];   /* the record's hashes.sha1: the name of its saves; "" for a ROM from a path */
+    char title[256]; /* the record's title */
     uint8_t bytes[DOOR_MAX_BYTES];
     size_t len;
 };
 
 /* Reads the ROM from a path (a file, or /proc/self/fd/<n>, which is how the launcher hands a port
- * its ${rom}: docs/developers/roms.md). No bus: 0 with the bytes in `rom` (`rom->id` is not set),
+ * its ${rom}: docs/developers/roms.md). No bus: 0 with the bytes in `rom` (which has no record then),
  * or 1 with `message` saying why it cannot be played (cannot open it, too big, empty). */
 int door_file(const char *path, struct door_rom *rom, char *message, size_t cap);
 

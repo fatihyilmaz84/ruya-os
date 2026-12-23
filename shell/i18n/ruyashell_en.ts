@@ -580,7 +580,7 @@ This can&apos;t be undone.</translation>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+77"/>
+        <location line="+79"/>
         <source>Your copy</source>
         <translation>Your copy</translation>
     </message>
@@ -590,7 +590,7 @@ This can&apos;t be undone.</translation>
         <translation>Games that use this copy</translation>
     </message>
     <message>
-        <location line="-158"/>
+        <location line="-160"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
@@ -4894,12 +4894,6 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Last update undone</source>
-        <comment>Toast: the rollback finished; both builds have the same version</comment>
-        <translation>Last update undone</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Rolled back to %1</source>
         <comment>Toast: the rollback finished; %1 is the version</comment>
         <translation>Rolled back to %1</translation>
@@ -6242,7 +6236,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+187"/>
+        <location filename="../qml/PlayWithState.qml" line="+199"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -7889,12 +7883,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1001"/>
+        <location line="+1002"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2793"/>
+        <location line="-2794"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8029,7 +8023,13 @@ This can&apos;t be undone.</translation>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+99"/>
+        <source>Last update undone</source>
+        <comment>Toast: the rollback finished; both builds have the same version</comment>
+        <translation>Last update undone</translation>
+    </message>
+    <message>
+        <location line="+669"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8061,7 +8061,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2706"/>
+        <location line="-2707"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8088,7 +8088,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+943"/>
+        <location line="+944"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>

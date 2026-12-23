@@ -1,29 +1,14 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 #include "game.h"
 
-#include <limits.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-
-#include "save.h"
 
 #define SPEED 700.0f      /* pixels per second */
 #define PLAYER_SIZE 48.0f
 #define COIN_SIZE 32.0f
-
-uint32_t crc32_of(const void *data, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    const unsigned char *p = data;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int k = 0; k < 8; k++)
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-    return ~crc;
-}
 
 static void place_coin(GameState *g, uint32_t rnd)
 {
@@ -62,7 +47,7 @@ int game_step(GameState *g, float dx, float dy, float dt, uint32_t rnd)
     return 0;
 }
 
-/* One line per value, the CRC of all lines before it on the last line. */
+/* One line per value. No checksum: ruya-saves keeps the SHA-256 of these bytes and checks it. */
 size_t game_serialise(const GameState *g, char *out, size_t cap)
 {
     int n = snprintf(out, cap,
@@ -70,22 +55,11 @@ size_t game_serialise(const GameState *g, char *out, size_t cap)
                      "score=%d\nbest=%d\nplays=%d\nplayed=%u\n"
                      "px=%.1f\npy=%.1f\ncx=%.1f\ncy=%.1f\n",
                      g->score, g->best, g->plays, g->played_s, g->px, g->py, g->cx, g->cy);
-    if (n < 0 || (size_t)n >= cap)
-        return 0;
-    int m = snprintf(out + n, cap - (size_t)n, "crc=%08x\n", (unsigned)crc32_of(out, (size_t)n));
-    if (m < 0 || (size_t)(n + m) >= cap)
-        return 0;
-    return (size_t)(n + m);
+    return n < 0 || (size_t)n >= cap ? 0 : (size_t)n;
 }
 
 int game_parse(const char *text, GameState *g)
 {
-    const char *crc_line = strstr(text, "crc=");
-    if (!crc_line || strncmp(text, "hello-game 1\n", 13) != 0)
-        return -1;
-    unsigned want = 0;
-    if (sscanf(crc_line, "crc=%8x", &want) != 1 || want != crc32_of(text, (size_t)(crc_line - text)))
-        return -1;
     GameState t = *g;
     int got = sscanf(text,
                      "hello-game 1\nscore=%d\nbest=%d\nplays=%d\nplayed=%u\n"
@@ -97,32 +71,58 @@ int game_parse(const char *text, GameState *g)
     return 0;
 }
 
-static int load_one(const char *path, GameState *g)
+int game_open(GameSaves *s)
 {
-    char *text = save_read(path, NULL);
-    if (!text)
-        return -1;
-    int rc = game_parse(text, g);
-    free(text);
-    return rc;
+    int err = ruya_saves_open(NULL, NULL, &s->saves); /* one game, no options */
+    s->failed = err == -ENOENT ? 0 : err;             /* no data folder: there is no save in it */
+    return err;
 }
 
-int game_load(const char *path, GameState *g)
+static int load(ruya_saves *saves, GameState *g)
 {
-    if (load_one(path, g) == 0)
-        return 0;
-    char bak[PATH_MAX];
-    snprintf(bak, sizeof bak, "%s.bak", path);
-    if (load_one(bak, g) == 0)
-        return 1;
-    return 2;
+    char text[GAME_TEXT];
+    void *data;
+    size_t len;
+    int err = ruya_saves_read(saves, RUYA_SAVE, GAME_SLOT, &data, &len);
+    if (err < 0)
+        return err;
+    snprintf(text, sizeof text, "%.*s", (int)(len < sizeof text ? len : 0), (const char *)data);
+    free(data);
+    return game_parse(text, g) == 0 ? err : -EBADMSG;
 }
 
-int game_save(const char *path, const GameState *g)
+int game_load(GameSaves *s, GameState *g)
 {
-    char buf[512];
-    size_t n = game_serialise(g, buf, sizeof buf);
-    if (n == 0)
-        return -1;
-    return save_atomic(path, buf, n);
+    int err = load(s->saves, g);
+    s->failed = err < 0 && err != -ENOENT ? err : 0;
+    return err;
+}
+
+int game_save(GameSaves *s, const GameState *g, int autosave)
+{
+    char text[GAME_TEXT], title[40], progress[40];
+    size_t len = game_serialise(g, text, sizeof text);
+    ruya_save_info info = {.kind = RUYA_SAVE, .slot = GAME_SLOT, .title = title, .progress = progress,
+                           .play_seconds = g->played_s, .autosave = autosave};
+    int err = 0;
+    if (len == 0)
+        return -EINVAL;
+    if (s->failed && autosave)
+        return -ECANCELED;
+    if (!s->saves) /* it could not be opened at the start */
+        err = ruya_saves_open(NULL, NULL, &s->saves);
+    if (err < 0)
+        return err;
+    snprintf(title, sizeof title, "Coins %d", g->score);
+    snprintf(progress, sizeof progress, "Best %d", g->best);
+    err = ruya_saves_write(s->saves, &info, text, len);
+    if (err >= 0)
+        s->failed = 0;
+    return err;
+}
+
+void game_close(GameSaves *s)
+{
+    ruya_saves_close(s->saves);
+    s->saves = NULL;
 }

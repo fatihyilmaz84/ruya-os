@@ -309,6 +309,19 @@ Item {
             rest("one", 412)
         }
 
+        // The hero with one line of reason under its title is all the room there is over the rows (04 §5.7): it stays, and one
+        // pixel more does not fit.
+        function test_the_hero_with_a_line_of_reason_just_fits_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_the_hero_with_a_line_of_reason_just_fits(data) {
+            const room = (218 + 8 + 36 + 24) * data.u       // the hero, `spaceXs`, the line box, `spaceM`
+            make(undefined, { u: data.u, topLimit: 170 * data.u, clearBottom: 898 * data.u, heroRoom: room })
+            verify(tc.column.heroFits, "the hero stays")
+            tc.column.heroRoom = room + 1
+            verify(!tc.column.heroFits, "one pixel more and it fades")
+        }
+
         function test_it_stays_up_while_a_menu_has_the_focus() {
             make(undefined, { clearBottom: 844 })
             press(Qt.Key_Down)

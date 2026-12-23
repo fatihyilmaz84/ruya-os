@@ -571,7 +571,7 @@ Bu geri alınamaz.</translation>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+77"/>
+        <location line="+79"/>
         <source>Your copy</source>
         <translation>Kopyanız</translation>
     </message>
@@ -581,7 +581,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kopyayı kullanan oyunlar</translation>
     </message>
     <message>
-        <location line="-158"/>
+        <location line="-160"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
@@ -4859,12 +4859,6 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Last update undone</source>
-        <comment>Toast: the rollback finished; both builds have the same version</comment>
-        <translation>Son güncelleme geri alındı</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Rolled back to %1</source>
         <comment>Toast: the rollback finished; %1 is the version</comment>
         <translation>Geri dönüldü: %1</translation>
@@ -6202,7 +6196,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+187"/>
+        <location filename="../qml/PlayWithState.qml" line="+199"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -7838,12 +7832,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1001"/>
+        <location line="+1002"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2793"/>
+        <location line="-2794"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7978,7 +7972,13 @@ Bu geri alınamaz.</translation>
         <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
-        <location line="+767"/>
+        <location line="+99"/>
+        <source>Last update undone</source>
+        <comment>Toast: the rollback finished; both builds have the same version</comment>
+        <translation>Son güncelleme geri alındı</translation>
+    </message>
+    <message>
+        <location line="+669"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -8010,7 +8010,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2706"/>
+        <location line="-2707"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8037,7 +8037,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+943"/>
+        <location line="+944"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
