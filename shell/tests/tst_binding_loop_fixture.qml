@@ -22,15 +22,22 @@ Item {
         name: "BindingLoopFixture"
         when: windowShown
 
-        function initTestCase() {
-            if (windowGuard.fixtureEnabled)
-                createTemporaryObject(looping, this.parent)
-        }
-
         function test_a_binding_loop_fails_the_test() {
             if (!windowGuard.fixtureEnabled)
                 skip("fixture: set RUYA_ACTIVATION_FIXTURE=1 to run it (it fails by design)")
             verify(createTemporaryObject(looping, this.parent) !== null)
         }
+    }
+
+    // On its own: a red initTestCase() ends its TestCase.
+    TestCase {
+        name: "BindingLoopFixtureInit"
+        when: windowShown
+
+        function initTestCase() {
+            if (windowGuard.fixtureEnabled)
+                createTemporaryObject(looping, this.parent)
+        }
+        function test_nothing() {}
     }
 }
