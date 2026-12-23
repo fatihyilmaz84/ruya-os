@@ -477,7 +477,7 @@ cmake -S shell -B shell/build -G Ninja && cmake --build shell/build && shell/bui
 ## Known limits on this host
 - QEMU on Windows renders through software (`MESA-EGL: failed to create dri2 screen` is expected), so FPS numbers there mean nothing.
 - Gamepad passthrough into QEMU on Windows is unreliable. Test controllers on hardware or a Linux host (`-device usb-host,...`).
-- `smoke-test.ps1` boots without a sound card unless asked (`-Audio`, see "Audio in the VM"). Without one the shell logs `QSoundEffect: playback of this format is not supported` once per cue and nothing plays. With one, the same three lines still appear at the first shell start of a session (a start-up race, benign: the cues play), but not when the shell restarts later.
+- `smoke-test.ps1` boots without a sound card unless asked (`-Audio`, see "Audio in the VM"). Without one the UI cues stay silent: their stream has no output to open (`shell/src/sound/CueStream.cpp`).
 
 ## Free disk space
 C: holds the WSL disk (`C:\wsl\ext4.vhdx`, since 2026-12-13), F: the Dell's oci archive, D: holds `output/` and is nearly full; `build.sh`/`make-disk.sh` refuse with under 15 GiB free on `/mnt/c` or `/mnt/f` (`scripts/lib-diskguard.sh`); and a full drive breaks `make-disk.sh` ("Cannot allocate memory"). After a session with image builds:
