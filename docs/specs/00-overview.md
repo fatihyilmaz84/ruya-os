@@ -784,7 +784,7 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
 
 **A11 — request flow, import helper, limits and the shell contract (*Accepted (architect, 2026-11-28, lead-55 focused review; wins over A1, A2, A4, A5 and A7 where they differ; answers RUY-1296 and RUY-1302*).**
 1. **What a request may reveal.** `RequestRomAccess(scope, args) -> (status, request)` only says whether the request was opened (`ok` plus a request id). The `args` dict is bounded (RUY-1369): at most 2 keys, a key of at most 16 bytes, a string or array element of at most 64 bytes and an array of at most 16 elements, else `invalid-argument`. It answers at once only for reasons that do not depend on the collection: `not-an-app`, `invalid-argument`, `busy`, `rate-limited`, `failed`, and `not-allowed` when the caller's profile is not the active one. `RomAccessResponse(request, status, roms)` then carries one of only three statuses: `ok`, `cancelled` or `failed`. `cancelled` covers all of these, so the app cannot tell them apart: the player cancelled; the player chose Don't allow; a stored deny; no match, and the player did not import one; the instance's earlier cancellations (below); the time ran out. `not-found` is no longer a request answer.
-   - **Order, for `hash`, `system` and `all`.** (1) Check the stored key (`rom.<sha1>` for every given sha1, else `roms.<system>` / `roms.all`), **before any GameData1 call**. A deny (any one of the sha1s) answers `cancelled` without UI. (2) On an allow, look up the collection. A match answers `ok` without UI, and `system` / `all` answer `ok` even with no entries yet. A `hash` allow with no match goes to the shell like an unset key. (3) With the key unset, the shell always shows the card. For `hash` the card shows the match, or offers Import from USB when nothing matches (ADR-039 (2)).
+   - **Order, for `hash`, `system` and `all`.** (1) Check the stored key (`rom.<sha1>` for every given sha1, else `roms.<system>` / `roms.all`), **before any GameData1 call**. A deny (any one of the sha1s) answers `cancelled` without UI. (*Amended by A39: for `hash` an allow of **at least one** given sha1 is enough, and only the allowed matches are given.*) (2) On an allow, look up the collection. A match answers `ok` without UI, and `system` / `all` answer `ok` even with no entries yet. A `hash` allow with no match goes to the shell like an unset key. (3) With the key unset, the shell always shows the card. For `hash` the card shows the match, or offers Import from USB when nothing matches (ADR-039 (2)).
    - **`pick`** always opens the shell's picker; stored keys play no part. The picker's empty state offers Import from USB.
    - **Time and nagging.** A request ends as `cancelled` after 600 s, or when its instance ends. After the player has cancelled or denied three requests of one instance, every further request of that instance answers `cancelled` at once until it ends. This does not depend on the collection either.
    - **Other calls.** ListRoms, OpenRom and OpenRomArt outside a grant answer `not-allowed`, whether or not the id exists. `not-found` is left only for OpenRom/OpenRomArt of an id the instance holds whose entry has since been deleted. `unavailable` is for a held id whose drive is absent. *As built (RUY-1798):* OpenRomArt adds `no-art` (a granted entry whose record's `art` is ""); GameData1's OpenArt looks the id up in its whole index, entries that need a system included, so the door first looks the id up in the app's view (`ListEntries` with that id, what ListRoms lists) whatever the grant, and only then asks OpenArt: an entry that needs a system answers as a missing id even under `roms.all`. *A33 (RUY-2140):* OpenRomArt takes a list and has no `not-found` or `no-art` any more; it leaves out what it does not give.
@@ -1303,7 +1303,9 @@ Context: the ROM Manager must file many entries at once and say why one was not 
 7. **No focus stealing:** the shell shows it only over the asking app and only while that app is in front, as for Play; else it answers `failed` and nothing waits. ManageResponse is `ok` when the player closes it. The request rules hold: one per instance, 600 s, closed with its instance or profile.
 8. **No names to the app:** the shell reads JobProblems itself. Neither the answer nor ManageResponse carries a name or count.
 9. **Problems for want of space come first** (lead, 2026-12-23; amends A21.7 point 3's order): JobProblems puts `no-space` rows before the others and keeps the job's order within each group, so that its 16 rows never hide that the console is full.
-10. **The old artwork goes before the index write** (architect, 2026-12-23; to be built by RUY-2197). SetSystem and a FixMatch of `match` take the art writer's lock, remove the entries' art, flush the art folder once and write the index before they release the lock. A crash in between leaves an entry without art, which the start asks for again. If the index is not written, the cover fetch is woken for those entries. Art that cannot be removed is logged and does not stop the change.
+10. **The old artwork goes before the index write** (architect, 2026-12-23; built by RUY-2197). SetSystem and a FixMatch of `match` take the art writer's lock, remove the entries' art, flush the art folder once and write the index before they release the lock. A crash in between leaves an entry without art, which the start asks for again. If the index is not written, the cover fetch is woken for those entries. Art that cannot be removed is logged and does not stop the change.
+
+    *As built (RUY-2197; host-tested, VM check pending: `vm-roms-check.sh manage`):* `ArtStore::write_index_without` (`art.rs`), the one path of both. When it cannot be told whether the index was written (point 5), the fetch is not woken: the old index is in memory and the new one may be on disk, so a cover fetched now could outlive the restart as the wrong one; the next start asks. A fetch that already runs, or a later DeleteArtwork or artwork switch, still goes by the old index and can store that cover: accepted, very rare.
 
 SetSystem cannot be undone by a second call: the match (one chosen with FixMatch too) and the artwork are dropped, the title and region stay as they were, and no call takes an entry back to needing a system.
 
@@ -1311,7 +1313,7 @@ SetSystem cannot be undone by a second call: the match (one chosen with FixMatch
 
 Consequences: 500 files cost one call. An app can open a read-only shell sheet over itself, which the player closes with B.
 
-**A37. A file keeps its hash under every header rule** (amends A23.1, A23.4, A23.6 and A36.4; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-2197*
+**A37. A file keeps its hash under every header rule** (amends A23.1, A23.4, A23.6 and A36.4; wins where they differ). *Accepted (architect, 2026-12-23); built by RUY-2197*
 
 Context: SetSystem kept the header and sha1 made under the old system, so a headered dump filed later matched no dat and no twin.
 
@@ -1321,10 +1323,13 @@ Context: SetSystem kept the header and sha1 made under the old system, so a head
 4. `SameEntries` compares the reading under the target system, also between entries of one call.
 5. The entry id stays, and with it what is keyed by it (Play with, history). `requires.rom` matches follow the new sha1. A stored `rom.<sha1>` consent is never carried over: the app asks again.
 6. If a rule added after the import names a reading the entry lacks, it is filed with the whole file's hash and header 0, and the journal says so. No migration: import again.
+7. The importer knows a single-file entry by its own reading and by its whole file's, so a file imported again is a duplicate whatever system it was filed under since (lead, 2026-12-23, from the review).
 
 Rejected: reading the files in SetSystem (500 files of any size against the door's 10 s) or at identification (the twin check is wrong until then).
 
 Consequences: SetSystem stays quick. An import may still file a headered file with no system beside its clean twin; SetSystem then answers `duplicate`. Entries imported earlier have no `dumps`.
+
+*As built (RUY-2197; host-tested, VM check pending: `vm-roms-check.sh manage`):* `Systems::header_lens` in ruya-systems, `dumps` in `index.rs` (`Entry::with_dumps`, `Entry::filed`). An entry without `dumps` whose header is not 0 (imported before this amendment) has no hash of its whole file, so point 6 cannot apply to it: it keeps the header and sha1 it has, a true pair of its file, and the journal says so. Point 7 (`Entry::whole_sha1`, `Known::of`) is for a file that comes in with no system; one whose name gives it a system is compared only with entries of that system and of none, as before (A18.7).
 
 **A38. A refused picture costs no wait, and a returning network makes the try due** (answers RUY-2196; amends A35.4, A35.6 and A35.7; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-2196*
 
@@ -1340,6 +1345,22 @@ Context: one picture the server refuses ended a run and cost the whole wait, and
 Rejected: following State's PropertiesChanged (its receive rule would show every Devices1 property on the path, the SSID and IP included); NetworksChanged (it follows signal strength); storing failures (an evening offline would look like missing covers); a retry button.
 
 Consequences: ruya-gamedata keeps `PrivateNetwork=yes` and learns only that the console is connected.
+
+**A39. One allowed dump of several is enough** (answers RUY-2199; amends A11's "Order, for `hash`, `system` and `all`" and what A32.4 calls "all its matches"; wins where they differ). *Accepted (lead, 2026-12-23), built RUY-2199*
+
+Context: a port names every dump it can use, and the player mostly has one. A stored allow counted only when every given sha1 had one, but the card's Always stores the key of the one matched copy. So with two dumps named and one in the collection the condition was never met, and "Always allow" was asked again at every start.
+
+1. **When a `hash` is admitted.** At least one given sha1 has a stored allow, or a library key (`roms.<system>`, `roms.all`) does, and no given sha1 has a stored deny. A deny of any one still answers `cancelled` without UI.
+2. **What it gives.** `ok` with the matches that their own key or a library key allows, and only those, each held under the key that allowed it (A4). A match with an unset key is neither given nor named.
+3. **When it asks.** None of the allowed dumps is in the collection: the shell asks, as for an unset key, also when an unset dump is there.
+4. **No card for an unset second copy.** The player has already said which copy this app may always use. Asking anyway would bring the picker back at every start, since it answers `once` and stores nothing (04 §5.6); only the card for one match offers Always. The player reaches the other copy from its own tile (A32), or by clearing the choice in Settings > Privacy. An app that needs two different games asks for each.
+5. **What remains.** With two or more of the dumps in the collection and no stored allow for any of them, the picker comes at every start (04 §5.6, "`once` only"). Whether it should offer Always is an open question (RUY-2199).
+6. **Unchanged:** the ROM the player started is still the whole answer (A32), and a stored allow still counts only for its build and maker (ADR-064).
+7. **When drives hold entries.** `available` is always true today. Once it can be false, an allowed copy on an absent drive must not win over a present one: the door then counts only available entries as matches, or asks.
+
+Rejected: Always storing the keys of all given sha1s (the player would allow dumps the card never showed).
+
+Consequences: no signature or status changes. An allow the player gave for one ROM now counts whatever other sha1s the request names; the app gets nothing the player did not allow.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 

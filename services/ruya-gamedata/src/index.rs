@@ -23,8 +23,16 @@
 //!
 //! `header` (absent: 0) is the bytes before the dump in a single file, its copier header (ADR-048
 //! A23): the value the mover hashed the file with, so the member's `sha1` is of the bytes after it.
-//! It is never computed again from systems.toml. Only an entry of one member has one, and it is
-//! shorter than the file.
+//! Only an entry of one member has one, and it is shorter than the file.
+//!
+//! `dumps` (absent: one reading) is the file's sha1 under every copier-header rule of systems.toml
+//! when it was imported (ADR-048 A37): `[{"header": 0, "sha1": "<of the whole file>"}, {"header":
+//! 512, "sha1": "<of the bytes after them>"}]`, for a file whose length some system's rule finds a
+//! header in. Only an entry of one member has it: two or more readings of distinct headers, each
+//! shorter than the file, 0 among them, and the entry's own `header` and `sha1` are one of them.
+//! It is what [`Entry::filed`] takes the new system's hash from, so no file is read again; it is in
+//! no record and no log. An entry without it (imported before A37, or a file of one reading) keeps
+//! its own header and sha1 under every system.
 //!
 //! `match` (absent: unidentified) is the sha1 of the identification table's row the entry matched
 //! (ADR-048 A14, RUY-1418, `ident.rs`): the row of its primary member's sha1, or the one FixMatch
@@ -46,7 +54,8 @@
 //! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), no `discs` or one its members
 //! cannot hold (`ruya_ids::check_disc_count`), a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
-//! a sha1, a `header` a set has or that is not shorter than its file) is left out alone, and the reason is logged; it is kept as the file wrote it and
+//! a sha1, a `header` a set has or that is not shorter than its file, `dumps` that break their rules
+//! above or are not of their shape) is left out alone, and the reason is logged; it is kept as the file wrote it and
 //! written back unchanged, so no write of the index drops it (RUY-1310 review: a system
 //! systems.toml stops listing comes back). The index keeps no crc32 or md5 (identification matches
 //! the primary member's sha1 alone): a record's hashes hold the sha1 only.
@@ -89,6 +98,13 @@ pub struct Member {
     pub sha1: String,
 }
 
+/// The sha1 of a file's bytes after its first `header` (ADR-048 A37): one reading of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dump {
+    pub header: u32,
+    pub sha1: String,
+}
+
 /// One entry of the collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -104,6 +120,8 @@ pub struct Entry {
     discs: usize,
     /// The bytes before the dump in its one file (module docs), 0 for none and for a set.
     header: u32,
+    /// Its one file's hash under every header rule (module docs); empty for one reading and a set.
+    dumps: Vec<Dump>,
     /// When the mover copied it in, seconds since the epoch.
     pub added: u64,
     /// The sha1 of the identification table's row it matched (module docs); `None`: unidentified.
@@ -202,6 +220,7 @@ impl Entry {
                 primary: shape.primary,
                 discs: Some(shape.discs),
                 header: shape.header,
+                dumps: None,
                 added,
                 matched: None,
                 own_title: false,
@@ -229,6 +248,13 @@ impl Entry {
             primary: self.primary,
             discs: Some(self.discs),
             header: self.header,
+            dumps: (!self.dumps.is_empty()).then(|| {
+                let doc = |d: &Dump| DumpDoc {
+                    header: d.header,
+                    sha1: d.sha1.clone(),
+                };
+                DumpsDoc::Read(self.dumps.iter().map(doc).collect())
+            }),
             added: self.added,
             matched: self.matched.clone(),
             own_title: self.own_title,
@@ -253,14 +279,52 @@ impl Entry {
         check_entry(doc, systems)
     }
 
+    /// This entry with the readings the mover made of its file (`dumps`, module docs): kept when
+    /// there is more than one. `Err` says which rule of the file it breaks.
+    pub fn with_dumps(&self, dumps: Vec<Dump>, systems: &Systems) -> Result<Entry, String> {
+        let mut doc = self.doc();
+        let read = |d: Dump| DumpDoc {
+            header: d.header,
+            sha1: d.sha1,
+        };
+        doc.dumps =
+            (dumps.len() > 1).then(|| DumpsDoc::Read(dumps.into_iter().map(read).collect()));
+        check_entry(doc, systems)
+    }
+
     /// This entry filed under `system` (SetSystem, ADR-048 A36): its match is dropped, as it
     /// named a row of the other system's table, so the entry is unidentified there until it
-    /// matches again; title and region stay. `Err` says which rule of the file it breaks.
+    /// matches again; title and region stay. Its header and sha1 become the reading the rule of
+    /// `system` names (A37 point 3), from `dumps`: no file is read. One `dumps` lacks (a rule newer
+    /// than the import) is the whole file's; an entry without `dumps` keeps its own
+    /// ([`Entry::read_by_rule`] is then false). `Err` says which rule of the file it breaks.
     pub fn filed(&self, system: &str, systems: &Systems) -> Result<Entry, String> {
         let mut doc = self.doc();
         doc.system = system.to_owned();
         doc.matched = None;
+        let named = header_of(systems, system, &self.members);
+        let reading = |header| self.dumps.iter().find(|d| d.header == header);
+        if let (Some(dump), [file]) = (
+            reading(named).or_else(|| reading(0)),
+            doc.members.as_mut_slice(),
+        ) {
+            doc.header = dump.header;
+            file.sha1.clone_from(&dump.sha1);
+        }
         check_entry(doc, systems)
+    }
+
+    /// The sha1 of its whole file when its own is of the bytes after a header; `None` when its own is
+    /// the whole file's, or when no such reading was made (no `dumps`).
+    pub fn whole_sha1(&self) -> Option<&str> {
+        let whole = self.dumps.iter().find(|d| d.header == 0)?;
+        (self.header != 0).then_some(whole.sha1.as_str())
+    }
+
+    /// Its header is the one the rule of its system names for its file. False when its import made
+    /// no such reading (ADR-048 A37 point 6).
+    pub fn read_by_rule(&self, systems: &Systems) -> bool {
+        self.header == header_of(systems, &self.system, &self.members)
     }
 
     /// This entry matched to `row` of its system's identification table (ADR-048 A14, RUY-1418):
@@ -290,9 +354,30 @@ impl Entry {
         self.discs > 1
     }
 
-    /// The bytes this entry adds to the index file (its JSON and the comma before it).
-    pub fn encoded_len(&self) -> u64 {
-        serde_json::to_vec(&EntryOut::of(self)).map_or(u64::MAX, |v| v.len() as u64 + 1)
+    /// The bytes this new entry adds to the index file (its JSON and the comma before it) once its
+    /// file is read after each of `headers` ([`Entry::with_dumps`]): known before the copy, as every
+    /// sha1 is as long as the one it has.
+    pub fn encoded_len(&self, headers: &[u32]) -> u64 {
+        let mut out = EntryOut::of(self);
+        if headers.len() > 1 {
+            let sha1 = &self.primary().sha1;
+            let dump = |header: &u32| DumpOut {
+                header: *header,
+                sha1,
+            };
+            out.dumps = headers.iter().map(dump).collect();
+        }
+        serde_json::to_vec(&out).map_or(u64::MAX, |v| v.len() as u64 + 1)
+    }
+}
+
+/// The copier header of an entry of `system` with these members (ADR-048 A23): a single file's by
+/// the one rule (`Systems::header_len`), none for a set (point 3).
+pub(crate) fn header_of(systems: &Systems, system: &str, members: &[Member]) -> u32 {
+    match members {
+        // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
+        [one] => systems.header_len(system, one.size) as u32,
+        _ => 0,
     }
 }
 
@@ -370,12 +455,30 @@ struct EntryDoc {
     discs: Option<usize>,
     #[serde(default)]
     header: u32,
+    #[serde(default)]
+    dumps: Option<DumpsDoc>,
     added: u64,
     #[serde(default, rename = "match")]
     matched: Option<String>,
     #[serde(default)]
     own_title: bool,
     members: Vec<MemberDoc>,
+}
+
+/// `dumps` as written. One of another shape leaves its entry out alone (module docs), where the
+/// type alone would make the whole file unusable.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DumpsDoc {
+    Read(Vec<DumpDoc>),
+    Damaged(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // a reading
+struct DumpDoc {
+    header: u32,
+    sha1: String,
 }
 
 #[derive(Deserialize)]
@@ -412,12 +515,20 @@ struct EntryOut<'a> {
     discs: usize,
     #[serde(skip_serializing_if = "is_zero")]
     header: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dumps: Vec<DumpOut<'a>>,
     added: u64,
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     matched: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     own_title: bool,
     members: Vec<MemberOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct DumpOut<'a> {
+    header: u32,
+    sha1: &'a str,
 }
 
 #[derive(Serialize)]
@@ -441,6 +552,14 @@ impl<'a> EntryOut<'a> {
             primary: e.primary,
             discs: e.discs,
             header: e.header,
+            dumps: e
+                .dumps
+                .iter()
+                .map(|d| DumpOut {
+                    header: d.header,
+                    sha1: &d.sha1,
+                })
+                .collect(),
             added: e.added,
             matched: e.matched.as_deref(),
             own_title: e.own_title,
@@ -498,6 +617,49 @@ fn fault_sentence(fault: &EntryFault, members: &[MemberRef<'_>]) -> String {
     }
 }
 
+/// The checked `dumps` of an entry of these members and this `header` (module docs), or which of
+/// their rules they break.
+fn check_dumps(
+    dumps: Option<DumpsDoc>,
+    header: u32,
+    members: &[MemberDoc],
+) -> Result<Vec<Dump>, String> {
+    let dumps = match dumps {
+        None => return Ok(Vec::new()),
+        Some(DumpsDoc::Read(dumps)) => dumps,
+        Some(DumpsDoc::Damaged(_)) => return Err("its dumps are not a list of readings".into()),
+    };
+    let [file] = members else {
+        return Err("it is a set and has dumps".into());
+    };
+    let mut headers = std::collections::HashSet::new();
+    for d in &dumps {
+        if !ruya_ids::valid_sha1(&d.sha1) {
+            return Err("one of its dumps has no valid sha1".into());
+        }
+        if d.header > 0 && u64::from(d.header) >= file.size {
+            return Err("one of its dumps has a header not shorter than its file".into());
+        }
+        if !headers.insert(d.header) {
+            return Err("two of its dumps have one header".into());
+        }
+    }
+    if dumps.len() < 2 || !headers.contains(&0) {
+        return Err("its dumps are not the whole file's and another".into());
+    }
+    if !dumps
+        .iter()
+        .any(|d| d.header == header && d.sha1 == file.sha1)
+    {
+        return Err("its header and sha1 are none of its dumps".into());
+    }
+    let dump = |d: DumpDoc| Dump {
+        header: d.header,
+        sha1: d.sha1,
+    };
+    Ok(dumps.into_iter().map(dump).collect())
+}
+
 /// Why one entry of the file is left out.
 fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     if !ruya_ids::valid_entry_id(&doc.id) {
@@ -542,6 +704,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
             _ => return Err("it is a set and has a header".into()),
         }
     }
+    let dumps = check_dumps(doc.dumps, doc.header, &doc.members)?;
     let members: Vec<Member> = doc
         .members
         .into_iter()
@@ -560,6 +723,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         primary: doc.primary,
         discs,
         header: doc.header,
+        dumps,
         added: doc.added,
         matched: doc.matched,
         own_title: doc.own_title,
@@ -1213,7 +1377,7 @@ pub(crate) mod tests {
             &s,
         )
         .unwrap();
-        let len = added.encoded_len();
+        let len = added.encoded_len(&[0]);
         let grown = index.with_change(Change {
             added: vec![added.clone()],
             ..Change::default()
@@ -1542,7 +1706,157 @@ pub(crate) mod tests {
         assert_eq!(e.header(), 512);
         assert_eq!(index.get(&id(2)).unwrap().header(), 0);
         assert_eq!(e.titled("U", &s).unwrap().header(), 512);
-        assert_eq!(e.filed("psx", &s).unwrap().header(), 512);
+        // No `dumps` (imported before A37): the only hash there is goes along.
+        let filed = e.filed("psx", &s).unwrap();
+        assert_eq!((filed.header(), &filed.primary().sha1), (512, &sha(1)));
+        assert!(!filed.read_by_rule(&s));
+    }
+
+    fn dump(header: u32, sha1: String) -> Dump {
+        Dump { header, sha1 }
+    }
+
+    /// An entry of `system` of one file of `size` bytes, its header and sha1 the last of `dumps`.
+    fn dumped(system: &str, size: u64, dumps: Vec<Dump>, systems: &Systems) -> Entry {
+        let own = dumps.last().unwrap();
+        let shape = Shape {
+            header: own.header,
+            ..Shape::SINGLE
+        };
+        let members = vec![Member {
+            name: "a.bin".into(),
+            size,
+            sha1: own.sha1.clone(),
+        }];
+        Entry::new(id(1), system.into(), "T".into(), shape, members, 0, systems)
+            .and_then(|e| e.with_dumps(dumps, systems))
+            .unwrap()
+    }
+
+    /// ADR-048 A37: the readings are written and read back, every change of the entry keeps them,
+    /// and one reading is none.
+    #[test]
+    fn the_dumps_are_kept_by_the_file_and_by_every_change() {
+        let s = crate::testsupport::image_systems();
+        let readings = vec![dump(0, sha(1)), dump(512, sha(2))];
+        let e = dumped("snes", 1536, readings.clone(), &s);
+        let len = e.encoded_len(&[0, 512]);
+        let index = Index::default().with_change(Change {
+            added: vec![e.clone()],
+            ..Change::default()
+        });
+        let text = index.to_json();
+        assert_eq!(
+            text.len() as u64 + 1,
+            Index::default().to_json().len() as u64 + len
+        );
+        let (back, left_out) = Index::parse(&text, &s).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(back.get(&id(1)), Some(&e));
+        let row = Row {
+            sha1: sha(2),
+            crc32: None,
+            title: "Saga (Europe)".into(),
+            region: "Europe".into(),
+            serial: String::new(),
+        };
+        for changed in [
+            e.titled("U", &s),
+            e.matched(&row, &s),
+            e.filed("nes", &s),
+            e.filed("", &s),
+        ] {
+            assert_eq!(changed.unwrap().dumps, readings);
+        }
+        let one = dumped("snes", 1024, vec![dump(0, sha(1))], &s);
+        assert!(one.dumps.is_empty());
+        assert!(one.read_by_rule(&s));
+    }
+
+    /// A37 point 7: the whole file's reading is the one of header 0, among several others too; an
+    /// entry whose own it is, or that has no `dumps`, names none.
+    #[test]
+    fn the_whole_files_sha1_is_the_reading_of_header_0() {
+        let s = crate::testsupport::image_systems();
+        let three = vec![dump(16, sha(3)), dump(0, sha(1)), dump(512, sha(2))];
+        let e = dumped("snes", 1536, three, &s);
+        assert_eq!(e.whole_sha1(), Some(sha(1).as_str()));
+        assert_eq!(e.filed("psx", &s).unwrap().whole_sha1(), None);
+        let one = dumped("snes", 1536, vec![dump(512, sha(2))], &s);
+        assert_eq!(one.whole_sha1(), None);
+    }
+
+    /// A37 point 6: a reading the new system's rule names and the import did not make is the whole
+    /// file's, whatever the entry's own is.
+    #[test]
+    fn a_reading_the_import_did_not_make_is_the_whole_files() {
+        let s = crate::testsupport::image_systems();
+        // 1536 bytes: snes finds 512; the import knew a rule of 16 alone.
+        let e = dumped("nes", 1536, vec![dump(0, sha(1)), dump(16, sha(2))], &s);
+        let filed = e.filed("snes", &s).unwrap();
+        assert_eq!((filed.header(), &filed.primary().sha1), (0, &sha(1)));
+        assert!(!filed.read_by_rule(&s));
+    }
+
+    /// A37 point 2: `dumps` that break a rule or are not of their shape leave out their entry alone,
+    /// which is written back as it was.
+    #[test]
+    fn damaged_dumps_leave_out_their_entry_alone() {
+        let s = systems();
+        let (a, b) = (sha(1), sha(9));
+        let whole = format!(r#"{{"header": 0, "sha1": "{a}"}}"#);
+        let body = format!(r#"{{"header": 4, "sha1": "{b}"}}"#);
+        // One file of 9 bytes, whose own reading is the whole file's.
+        let entry = |dumps: &str| {
+            entry_json(1, "nes", "A", 1)
+                .replace(r#""size": 0"#, r#""size": 9"#)
+                .replace(r#""discs""#, &format!(r#""dumps": {dumps}, "discs""#))
+        };
+        let (index, left_out) = parse(&doc(&[entry(&format!("[{whole}, {body}]"))]));
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(index.get(&id(1)).unwrap().dumps.len(), 2);
+        let set = entry_json(1, "nes", "A", 2).replace(
+            r#""discs""#,
+            &format!(r#""dumps": [{whole}, {body}], "discs""#),
+        );
+        for (damaged, why) in [
+            (entry("7"), "not a list"),
+            (entry(r#"{"0": 1}"#), "not a list"),
+            (entry(r#"[{"header": 0}]"#), "not a list"),
+            (
+                entry(&format!("[{whole}, {{\"header\": -4, \"sha1\": \"{b}\"}}]")),
+                "not a list",
+            ),
+            (
+                entry(&format!("[{whole}, {}]", body.replace(&b, "xyz"))),
+                "no valid sha1",
+            ),
+            (
+                entry(&format!("[{whole}, {}]", body.replace('4', "9"))),
+                "not shorter",
+            ),
+            (entry(&format!("[{whole}, {body}, {body}]")), "one header"),
+            (entry("[]"), "and another"),
+            (entry(&format!("[{whole}]")), "and another"),
+            (
+                entry(&format!("[{body}, {}]", body.replace('4', "5"))),
+                "and another",
+            ),
+            (
+                entry(&format!("[{}, {body}]", whole.replace(&a, &b))),
+                "none of its dumps",
+            ),
+            (set, "it is a set"),
+        ] {
+            let text = doc(&[damaged.clone(), entry_json(2, "nes", "B", 1)]);
+            let (index, left_out) = parse(&text);
+            assert_eq!(left_out.len(), 1, "{damaged}");
+            assert!(left_out[0].contains(why), "{damaged}: {left_out:?}");
+            assert!(index.get(&id(2)).is_some());
+            assert!(index.to_json().contains(&damaged), "kept as written");
+            let again = Index::parse(&index.to_json(), &s).unwrap();
+            assert_eq!(again.0, index);
+        }
     }
 
     fn sample() -> Index {

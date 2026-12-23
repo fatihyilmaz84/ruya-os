@@ -154,6 +154,11 @@ impl Known {
         };
         for e in index.all() {
             known.add(&e.system, &e.id, &e.members, None);
+            // Its whole file too (ADR-048 A37 point 7): the same file that needs a system comes in by
+            // that hash. No other reading: it could be another file's.
+            if let Some(whole) = e.whole_sha1() {
+                known.twins.remember(&e.system, None, &[whole.to_owned()]);
+            }
         }
         // A left-out entry's id stays its own: it is written back and may be read again.
         known.ids.extend(index.kept_ids().iter().cloned());

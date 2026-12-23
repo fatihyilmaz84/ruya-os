@@ -1808,6 +1808,44 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "one-allowed-dump-of-several-is-enough",
+        covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A39: the app names several dumps. Always for one of them answers its next
+            // request without the player, with that one only.
+            let (allowed, unset) = (primary_sha1(SET3)?, primary_sha1(BIG)?);
+            let absent = "ab".repeat(20);
+            let dumps =
+                |a: &str, b: &str| format!(r#"{{"system":"{SET3_SYSTEM}","sha1s":["{a}","{b}"]}}"#);
+            // The other dump: one the player has no copy of, then one they have and never allowed.
+            for other in [&absent, &unset] {
+                let hash = dumps(other, &allowed);
+                let mut app = ctx.launched()?;
+                ctx.granted(&mut app, "hash", &hash, "always", &[SET3])?;
+                let request = ctx.request(&mut app, "hash", &hash)?;
+                ctx.response(&mut app, &request, Status::Ok, &[SET3])?;
+                let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+                if held != SET3 {
+                    return Err(format!("ListRoms held: {held}, expected {SET3}"));
+                }
+                let open = format!("open-rom 0 {BIG}");
+                ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+                // A no for the other dump refuses the whole request, with no card.
+                let set = ctx.set_key(&app, &format!("rom.{other}"), false)?;
+                ctx.expect(SET, &set, Status::Ok)?;
+                let request = ctx.request(&mut app, "hash", &hash)?;
+                ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            }
+            // The allowed dump is not in the collection, the unset one is: the player is asked.
+            let mut app = ctx.launched()?;
+            let set = ctx.set_key(&app, &format!("rom.{absent}"), true)?;
+            ctx.expect(SET, &set, Status::Ok)?;
+            let request = ctx.request(&mut app, "hash", &dumps(&absent, &unset))?;
+            ctx.answer(&request, "once", &[BIG], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[BIG])
+        },
+    },
+    Case {
         name: "a-library-request-never-waits-for-the-launch-record",
         covers: &[REQUEST, RESPONSE],
         run: |ctx| {
