@@ -90,7 +90,8 @@ Item {
         }
         onFailed: source => {
             console.warn("ruya-shell: cannot load the wallpaper", layer.wallpaper)
-            if (source !== layer.readBefore)
+            // Only the picture that is wanted: the old one can fail while the new one fades in over it.
+            if (source === pictures.wanted && source !== layer.readBefore)
                 layer.failed(layer.wallpaper, "load")
         }
     }

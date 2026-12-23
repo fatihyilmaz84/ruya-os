@@ -784,6 +784,15 @@ Item {
             tryVerify(() => toastTexts().includes("Wallpaper could not be loaded"))
         }
 
+        function test_an_old_wallpaper_that_fails_does_not_cost_the_new_one() {
+            setWallpaper("dusk")
+            const pictures = find("wallpaperPictures")
+            compare(find("wallpaperLayer").has, true)
+            pictures.failed("file:///an/older/one.png")      // it was fading out under this one
+            compare(DeviceSettings.wallpaper, "dusk", "the choice stays")
+            compare(toastTexts().length, 0)
+        }
+
         function test_unsafe_ids_are_rejected() {
             DeviceSettings.wallpaper = "dusk"
             ignoreWarning("ruya-shell: rejecting invalid wallpaper '../../etc/passwd'")
