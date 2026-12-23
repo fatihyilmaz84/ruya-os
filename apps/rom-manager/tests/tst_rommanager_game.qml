@@ -2156,6 +2156,14 @@ Item {
             focusOnFixRow(sheet)
         }
 
+        // Down to the page's end, once it is laid out and shown; the glide has landed.
+        function finishDownToTheEnd(app) {
+            tryCompare(child(app, "gameDetails"), "opacity", 1)
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
+        }
+
         // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
         function finishFixNoSystems(app) {
             const sheet = openFixSheet(app)
@@ -2241,12 +2249,7 @@ Item {
                 // The way down to its end: at 200 % the last file is only seen there.
                 { name: "set-files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
-                  finish: app => {
-                      tryCompare(child(app, "gameDetails"), "opacity", 1)      // the page is laid out and shown
-                      for (let i = 0; i < 8; ++i)
-                          press(Qt.Key_Down)
-                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
-                  } },
+                  finish: app => finishDownToTheEnd(app) },
                 { name: "gone", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
                   finish: app => {} },
