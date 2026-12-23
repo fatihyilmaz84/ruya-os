@@ -140,9 +140,9 @@ Item {
             compare(child(page, "gamePlay").text, "Play")
             compare(child(page, "gameFix").text, "Fix match…")
             compare(child(page, "gameDelete").text, "Delete…")
-            const facts = ["file", "match", "size", "region", "fingerprint", "added"]
-            const labels = ["File", "Matched as", "Size", "Region", "Fingerprint", "Added"]
-            const values = ["Alpha Quest (Europe).nes", "Alpha Quest", "41 kB", "Europe", "SHA-1 4F1A 09C2 … C2E9", "1 Dec 2025"]
+            const facts = ["file", "match", "size", "region", "added", "fingerprint"]
+            const labels = ["File", "Matched as", "Size", "Region", "Added", "Fingerprint"]
+            const values = ["Alpha Quest (Europe).nes", "Alpha Quest", "41 kB", "Europe", "1 Dec 2025", "SHA-1 4F1A 09C2 … C2E9"]
             facts.forEach((key, i) => {
                 compare(child(page, "gameFact_" + key).label, labels[i])
                 compare(child(page, "gameFact_" + key).value, values[i])
@@ -458,18 +458,18 @@ Item {
             press(Qt.Key_Down)
             verify(child(page, "gameFact_region").activeFocus)
             press(Qt.Key_Down)
-            verify(child(page, "gameFact_added").activeFocus, "the last row has one fact")
+            verify(child(page, "gameFact_fingerprint").activeFocus, "the last row has one fact")
             press(Qt.Key_Down)
-            verify(child(page, "gameFact_added").activeFocus, "Down at the last stop does nothing")
+            verify(child(page, "gameFact_fingerprint").activeFocus, "Down at the last stop does nothing")
             press(Qt.Key_Right)
-            verify(child(page, "gameFact_added").activeFocus)
+            verify(child(page, "gameFact_fingerprint").activeFocus)
             // The last row of facts scrolls on to the end of the column: the set's flat Files rows below it are seen, the fact too.
             compare(viewport.offset, viewport.column.height - viewport.viewHeight, "the column went on to its end")
             tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
             const files = child(page, "gameFilesBlock")
             verify(files.mapToItem(viewport, 0, files.height).y <= viewport.viewHeight + 0.5, "the Files rows are in view")
-            const added = child(page, "gameFact_added")
-            verify(added.mapToItem(viewport, 0, 0).y >= 0, "and so is the fact the focus is on")
+            const last = child(page, "gameFact_fingerprint")
+            verify(last.mapToItem(viewport, 0, 0).y >= 0, "and so is the fact the focus is on")
             compare(app.stack.length, 2)
             for (let i = 0; i < 4; ++i)
                 press(Qt.Key_Up)
@@ -613,7 +613,7 @@ Item {
                 for (let i = 0; i < Math.min(6, data.files); ++i)
                     filesSeen[i] = filesSeen[i] || inView(child(app, "gameMember_" + i))
             }
-            verify(seen.includes("gameFact_added"), seen.join(", "))
+            verify(seen.includes("gameFact_fingerprint"), seen.join(", "))
             for (let i = 0; i < Math.min(6, data.files); ++i)
                 verify(filesSeen[i], "file " + i + " of " + data.files + ": " + seen.join(", "))
         }
@@ -633,7 +633,24 @@ Item {
             press(Qt.Key_Escape)
             tryVerify(() => files.activeFocus)
             hooks.setUiScale(1)
-            tryVerify(() => child(app, "gameFact_added").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+            tryVerify(() => child(app, "gameFact_fingerprint").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+        }
+
+        // Down, faster than the page is laid out: the focus stays on the files, also when the language changes.
+        function test_the_files_keep_the_focus() {
+            hooks.setUiScale(2)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            const files = child(app, "gameFilesBlock")
+            verify(files.activeFocus)
+            const viewport = child(app, "gameViewport")
+            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
+            verify(files.activeFocus, "and once the page is laid out")
+            hooks.setLanguage("tr")
+            tryVerify(() => !isPolishScheduled(viewport.column))
+            verify(files.activeFocus, "and in the other language")
         }
 
         // The fingerprint is whole at every UI size: beside another fact, or in a row of its own.
@@ -648,17 +665,17 @@ Item {
             const added = child(app, "gameFact_added")
             verify(!findChild(fact, "value").truncated)
             fuzzyCompare(fact.width, data.wide ? child(app, "gameDetails").width : region.width, 0.5)
-            const places = ["file", "match", "size", "region", "fingerprint", "added"].map(k => child(app, "gameFact_" + k))
+            const places = ["file", "match", "size", "region", "added", "fingerprint"].map(k => child(app, "gameFact_" + k))
             for (const a of places)
                 for (const b of places)
                     verify(a === b || a.y !== b.y || a.x + a.width <= b.x || b.x + b.width <= a.x, a.objectName + " over " + b.objectName)
             region.forceActiveFocus()
             press(Qt.Key_Down)
-            verify(data.wide ? fact.activeFocus : added.activeFocus)
+            verify(data.wide ? added.activeFocus : fact.activeFocus)
             press(Qt.Key_Down)
-            verify(added.activeFocus, "Down ends on the last row")
+            verify(fact.activeFocus, "Down ends on the last row")
             press(Qt.Key_Up)
-            verify(data.wide ? fact.activeFocus : region.activeFocus)
+            verify(data.wide ? added.activeFocus : region.activeFocus)
         }
 
         // The focused tab bar over the title or a badge: those fade out, by where they really stand; Down brings them back.
@@ -2187,11 +2204,15 @@ Item {
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]),
-                  finish: app => { child(app, "gameFact_added").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                  finish: app => { child(app, "gameFact_fingerprint").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
                 // The way down to its end: at 200 % the last file is only seen there.
                 { name: "set-files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
-                  finish: app => { for (let i = 0; i < 8; ++i) press(Qt.Key_Down) } },
+                  finish: app => {
+                      for (let i = 0; i < 8; ++i)
+                          press(Qt.Key_Down)
+                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
+                  } },
                 { name: "gone", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
                   finish: app => {} },

@@ -81,10 +81,8 @@ RomPage {
     readonly property int shownMembers: 6
     readonly property bool filesCut: members.length > shownMembers
     readonly property bool filesStop: isSet && (filesCut || !filesFit)
-    readonly property bool filesFit: {
-        const last = factRepeater.count > 0 ? factRepeater.itemAt(factRepeater.count - 1) : null
-        return !last || filesSection.y + filesSection.height - details.y - factArea.y - last.y <= viewport.viewHeight - viewport.restAt
-    }
+    // From heights, not from where the items stand: those are wrong until the column is laid out, and the focus would be sent away.
+    readonly property bool filesFit: (Theme.rowHeight + Theme.spaceXxl) * u + filesSection.height <= viewport.viewHeight - viewport.restAt
     readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
     readonly property bool notAdmin: settings.notAdmin
 
@@ -176,8 +174,8 @@ RomPage {
         rows.push({ key: "match", label: qsTr("Matched as"), value: identified ? (record.title ?? "") : qsTr("No match"), warn: !identified })
         rows.push({ key: "size", label: qsTr("Size"), value: Format.bytes(totalBytes) })
         rows.push({ key: "region", label: qsTr("Region"), value: record.region ?? "—" })
-        rows.push({ key: "fingerprint", label: qsTr("Fingerprint"), value: fingerprint() })
         rows.push({ key: "added", label: qsTr("Added"), value: addedText() })
+        rows.push({ key: "fingerprint", label: qsTr("Fingerprint"), value: fingerprint() })     // last: it may take a whole row
         return rows
     }
     readonly property string factKeys: reader.loaded ? facts.map(f => f.key).join("|") : ""
