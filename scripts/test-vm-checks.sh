@@ -8727,7 +8727,8 @@ has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # Every line is on the bus before the check looks for it: its polls and the monitor's settling time need no real time.
-sleep() { :; }
+# Each sleep is noted, so a hold of ruya-session can be told apart: ended on the request, or ran out its polls.
+sleep() { echo >> "$work/sleeps"; }
 bus_now=1000000000
 bus_msg() { # <type> <member> <data...>, at $bus_now (microseconds)
     local ts="\"timestamp-realtime\":$bus_now,"
@@ -8802,8 +8803,8 @@ launcher_ends() {
 systemctl() {
     echo "$*" >> "$work/systemctl"
     case "$*" in
-        *SIGSTOP*ruya-session*) [ ! -f "$work/pending" ] || launcher_asks ;;
-        *SIGCONT*ruya-session*) [ ! -f "$work/pending" ] || launcher_ends ;;
+        *SIGSTOP*ruya-session*) : > "$work/sleeps"; [ ! -f "$work/pending" ] || launcher_asks ;;
+        *SIGCONT*ruya-session*) echo "held $(wc -l < "$work/sleeps") polls" >> "$work/systemctl"; [ ! -f "$work/pending" ] || launcher_ends ;;
     esac
     return 0
 }
@@ -8817,10 +8818,10 @@ FAKEEOF
 printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [ -x "$2/payload/run" ] && cp "$2/play.json" "$4"\n' > "$ti/bin/ruya-pack"; chmod +x "$ti/bin/ruya-pack"
 {
     cat "$ti/fakes.sh"
-    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal requests_seen hold_record release_record start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_starts rom_tile_checks rom_tile_two; do
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal hold_record release_record start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_starts rom_tile_checks rom_tile_two; do
         sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
     done
-    sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
+    sed -n '/^requests_seen() /p; /^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
     echo 'set -u'
     echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice="" rd_always="" rd_held=""'
     echo 'appid=org.example.hello'
@@ -8829,7 +8830,7 @@ printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [
     echo 'signals() { [ ! -f "$work/pending" ] || launcher_ends >/dev/null; bus_read "$@"; }'
     echo 'rom_tile_checks; echo "fail=$fail"'
 } | sed "s|/var/home|$ti/home|g" > "$ti/run.sh"
-for f in rom_tile_checks rom_tile_two rom_tile_starts rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+for f in rom_tile_checks rom_tile_two rom_tile_starts rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage requests_seen hold_record release_record; do
     grep -q "^$f() " "$ti/run.sh" || fail "rom-tile fixture: $f is not taken from vm-play-check.sh"
 done
 romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the fake one), $2: the ldd that names its libraries
@@ -8856,6 +8857,8 @@ want="$(for i in $ti_id $ti_id2; do printf 'LaunchItem rom:%s\n' $i $i $i $i $i;
 [ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself, for each of the two copies" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
 [ "$(grep -c SIGSTOP "$ti/work/systemctl")" = 10 ] && [ "$(grep -c SIGCONT "$ti/work/systemctl")" = 10 ] \
     && pass "rom-tile: ruya-session is held for each of the ten tile starts and let go again" || fail "rom-tile: $(tr '\n' ';' < "$ti/work/systemctl")"
+[ "$(grep -c '^held 0 polls$' "$ti/work/systemctl")" = 10 ] && pass "rom-tile: each hold ends on the launcher's request, not on the last poll" \
+    || fail "rom-tile: the holds ran out: $(grep '^held' "$ti/work/systemctl" | tr '\n' ';')"
 expect_contains "rom-tile: the monitor hears Platform1 too" "$(cat "$ti/work/monitored")" "org.ruyaos.Session1 org.ruyaos.Platform1"
 out="$(FAKE_BUG=cancels,wait_stuck romtile)"
 expect_contains "rom-tile: a request the launcher cancelled itself has ended" "$out" "five starts from the tile: 5 request(s), each ended, no card"

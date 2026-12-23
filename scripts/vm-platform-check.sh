@@ -119,7 +119,7 @@
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
-# folder first ($work/helpers; /root is not readable for them, RUY-1128).
+# folder first ($work.helpers; /root is not readable for them, RUY-1128).
 # Mode `imageinst` (RUY-1644, ADR-048 A15.6; an image with the installation `ruyaos`, RUY-1368; a signed-in profile): the
 # image's own installation, read as it is. /etc/flatpak/installations.d/ruyaos.conf is exactly the installation ruyaos at
 # /usr/lib/ruyaos/flatpak; no remote (flatpak remotes, repo/config); no overrides/; `flatpak list --installation=ruyaos
