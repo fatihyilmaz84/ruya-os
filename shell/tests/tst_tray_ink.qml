@@ -442,6 +442,46 @@ Item {
             checkHalos("a white hero", ["navInk"])
         }
 
+        // The limit of one ink for the nav (04 §5.5): over all-white hero art its worst point, at the far left under the
+        // current pill, is under 3:1, but every word without a surface of its own reads there at 3:1 or better.
+        function test_every_nav_word_reads_over_white_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_every_nav_word_reads_over_white(data) {
+            DeviceSettings.language = data.tag
+            signIn()
+            showHero(path("brighttop"))
+            settledOn(path("brighttop"))
+            const ink = find("navInk")
+            const nav = find("sectionNav")
+            compare(nav.currentKey, "home")
+            for (const key of ["games", "apps", "media", "store", "settings"]) {
+                const pill = nav.pillOf(key)
+                const at = pill.mapToItem(tc.shell, 0, 0)
+                const band = ThemeMath.bandThroughGlass(ink.light.bandAt(at.x / tc.shell.width, (at.x + pill.width) / tc.shell.width,
+                                                                         ink.span.top, ink.span.bottom), Theme.glassStrong)
+                const worst = ThemeMath.trayInk(band, "", Theme)[ink.pick.ink]
+                verify(worst >= 3, data.tag + " " + key + ": " + worst.toFixed(2) + " in " + ink.pick.ink)
+            }
+        }
+
+        // The nav's items are measured at their glyphs' height, not at the pill's, at every UI size (RUY-2076): a pill reaches
+        // further down, into art that is not behind the word.
+        function test_the_nav_is_measured_at_its_glyphs() {
+            signIn()
+            showHero(path("dark"))
+            settledOn(path("dark"))
+            for (const size of [100, 125, 150, 200]) {
+                setUiSize(size)
+                for (const name of ["navInk", "bellInk"]) {
+                    const ink = find(name)
+                    tryVerify(() => Math.abs((ink.span.bottom - ink.span.top) * tc.shell.height - Theme.iconM * tc.shell.u) < 0.5, 2000,
+                              name + " at " + size + ": " + (ink.span.bottom - ink.span.top) * tc.shell.height)
+                    const middle = ink.under.mapToItem(tc.shell, 0, ink.under.height / 2).y
+                    verify(Math.abs((ink.span.bottom + ink.span.top) / 2 * tc.shell.height - middle) < 0.5, name + ": in the pill's middle")
+                    verify(ink.under.height > Theme.iconM * tc.shell.u + 1, "the pill is higher")
+                }
+            }
+        }
+
         // A patch edge through an item makes it busy (RUY-1159): clockedge is white from sample column 30 of 32 (x 0.9375, 1800
         // px at 1080p), the clock is over 1724..1824 px, so its centre rule alone sees only black columns while its last
         // digit stands on white. The clock is busy, with the halo; every other item is as before.
@@ -534,6 +574,7 @@ Item {
             const ink = find("clockInk")
             showHero(path("dark"))
             settledOn(path("dark"))
+            tryCompare(find("heroArt"), "fading", false)     // else the next picture waits for the fade, and may be measured first
             const fresh = fileUrl("white")       // a picture not measured yet
             showHero(fresh)
             compare(ink.band, null, "not measured yet")
@@ -574,7 +615,6 @@ Item {
             setUiSize(data.size)
             Batteries.mockPopulate()
             signIn()
-            tryCompare(find("heroArt"), "fading", false)     // else the next picture waits for the fade, and may be measured first
             for (const art of data.art) {
                 showHero(path(art))
                 settledOn(path(art))
