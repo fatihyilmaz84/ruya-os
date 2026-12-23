@@ -636,7 +636,7 @@ Item {
             tryVerify(() => child(app, "gameFact_fingerprint").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
         }
 
-        // Down, faster than the page is laid out: the focus stays on the files, also when the language changes.
+        // At 200 % quick presses end on the files, and the focus stays there, also when the language changes.
         function test_the_files_keep_the_focus() {
             hooks.setUiScale(2)
             RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue"]) }])
@@ -2192,7 +2192,8 @@ Item {
                 { name: "tabs", id: gamma, title: "Lanternfall",
                   prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]); RomsManage.mockArt(gamma, "600x900") },
                   finish: app => { tryVerify(() => child(app.page, "gameHeader").cover.picture !== "")
-                                   press(Qt.Key_Up); tryCompare(child(app, "tabBar"), "opacity", 1) } },
+                                   press(Qt.Key_Up); tryCompare(child(app, "tabBar"), "opacity", 1)
+                                   tryCompare(child(app, "gameHeaderTitleBox"), "opacity", child(app, "gameHeader").titleCovered ? 0 : 1) } },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
                 { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},
@@ -2209,6 +2210,7 @@ Item {
                 { name: "set-files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
                   finish: app => {
+                      tryCompare(child(app, "gameDetails"), "opacity", 1)      // the page is laid out and shown
                       for (let i = 0; i < 8; ++i)
                           press(Qt.Key_Down)
                       tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)

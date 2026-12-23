@@ -81,7 +81,7 @@ RomPage {
     readonly property int shownMembers: 6
     readonly property bool filesCut: members.length > shownMembers
     readonly property bool filesStop: isSet && (filesCut || !filesFit)
-    // From heights, not from where the items stand: those are wrong until the column is laid out, and the focus would be sent away.
+    // The last fact's row, the gap and the Files section, in the room between the resting line and the hint shade.
     readonly property bool filesFit: (Theme.rowHeight + Theme.spaceXxl) * u + filesSection.height <= viewport.viewHeight - viewport.restAt
     readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
     readonly property bool notAdmin: settings.notAdmin
