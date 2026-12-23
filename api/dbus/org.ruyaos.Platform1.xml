@@ -231,21 +231,27 @@
          `system` is a system id of the image's systems file. For "hash", "system" and "all" the
          player's stored choices are read first, before the collection is looked at: a stored no
          ends the request as cancelled (RomAccessResponse), an allow grants it without asking, and
-         unset asks the player. For a "hash" a no for any one of the sha1s is a no, and an allow for
-         at least one of them, or for the system or the whole collection, is enough: it ends as "ok"
+         unset asks the player. For a "hash" an allow for
+         at least one of the sha1s, or for the system or the whole collection, is enough: it ends as "ok"
          with the matching entries that an allow covers, and only those (except the next rule). A
          match that no stored allow covers is neither granted nor named; to get it, name only that
-         game's sha1s. When no allowed entry is in the collection the player is asked as for an unset key
-         (ADR-048 A39). "pick" reads no stored choice and opens the
+         game's sha1s. A no for a sha1 stops that entry only, also when the system or the whole
+         collection is allowed. When no allowed entry is in the collection the request ends as
+         cancelled if there is a no for any of the sha1s, and the player is asked as for an unset
+         key if there is none (ADR-048 A39). A no the player gave to an earlier "hash" stands for
+         every sha1 that request named and that had no choice of its own, whether the collection
+         has it or not. Don't allow is offered only when an entry matched, so such a no tells the app
+         that at least one of the sha1s it named was there, never which. "pick" reads no stored choice and opens the
          picker, except for a request that waited for the launch record and got a ROM of its system
-         (next). Every "hash" without a stored no, a stored allow's too, and every "pick" waits,
+         (next). Every "hash", a stored allow's too, unless there is a no for each of its sha1s, and every "pick" waits,
          shown to nobody and with nothing granted, while the console does not know yet what it
          started the instance with, at most 8 s from the instance's first call, and then for that
          ROM's lookup, normally at once (ADR-048 A24, A32;
          an app the console did not start waits the full 8 s, also for a stored allow). Started
          with a ROM that fits the request ("hash": its system and one of the sha1s; "pick": its
          system), it ends as "ok" with that one id and no card or picker, also with `several`, and
-         also when a stored allow has more matches: no other entry is granted. Else it goes on by
+         also when a stored allow has more matches: no other entry is granted; a "hash" ends as cancelled
+         when there is a no for that very ROM, not for a no on another. Else it goes on by
          the stored choices as they are then. A "hash" made after the record came is answered the
          same way, without the wait; a "pick" made after it opens the picker. So call
          ListRoms("held") first and ask only when it holds nothing that fits; an app that wants
@@ -1169,7 +1175,10 @@
          keys of the request, "rom.<sha1>" of each chosen entry's primary hash, "roms.<system>" or
          "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
          guest's), "once" (only this time: kept in memory for this instance, never written),
-         "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
+         "deny" (stored as a no: "roms.<system>" or "roms.all"; for a "hash" "rom.<sha1>" of each entry
+         that matches now, looked up with GameData1, and nothing when none does; the no also stands for
+         the other sha1s of the request that have no choice of their own, until that choice is changed or
+         cleared, and ListPermissions lists the matched keys only; a "pick" stores nothing) or "cancel" (nothing
          stored). What is stored is for the build of the app that asked (Permissions above). An
          "always" for an instance of a build that is not the installed one is "ok" but not stored when
          the installed app has its own choice for that key: it counts only this time. `ids` are the entries the player picked ("pick") or confirmed ("hash"), each

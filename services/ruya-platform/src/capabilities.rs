@@ -91,6 +91,11 @@ impl Family {
 
 /// The family of one ROM by its primary hash, the keys capped per (profile, app) (`store.rs`).
 pub const ROM: &str = "rom.<sha1>";
+/// The key of the ROM with the primary SHA-1 `sha1`, of [`ROM`].
+pub fn rom_key(sha1: &str) -> String {
+    format!("rom.{sha1}")
+}
+
 /// The family of one system's keys (`roms.nes`): the systems of the image's systems file
 /// (`known_system`).
 pub const ROMS_SYSTEM: &str = "roms.<system>";

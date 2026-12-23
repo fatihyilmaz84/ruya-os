@@ -124,8 +124,8 @@ impl Builds {
             None => app.cloned(),
         };
         Some(Choice {
-            allowed: choice.allowed,
             build,
+            ..choice.clone()
         })
     }
 

@@ -3,7 +3,7 @@
 //! calls (`Manage`) read, set and clear the permissions and take launch records. Pure apart from
 //! the injected reads (`identity.rs`) and the permission files (`store.rs`); time is passed in.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -17,7 +17,9 @@ pub use ruya_profiles_client::Directory;
 use ruya_systems::Systems;
 
 use crate::builds::{Apps, Builds};
-use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES, ROMS_SYSTEM};
+use crate::capabilities::{
+    family, known_system, rom_key, state_of, Family, State, FAMILIES, ROMS_SYSTEM,
+};
 use crate::grants::{Bound, Grants, Recorded};
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
 use crate::limits::{
@@ -411,14 +413,25 @@ impl Platform {
             || self.grants.keys(id).any(system_key))
     }
 
-    /// The player's choices that count for the instance `id`: those for the build it runs.
+    /// The player's choices that count for the instance `id`: those for the build it runs, and a no
+    /// for each ROM such a no covers that has none of its own (`Choice::covers`, ADR-048 A39).
     fn counting_choices(&self, id: &Identity) -> Result<BTreeMap<String, bool>, Status> {
+        let own = self.own_choices(id)?;
+        let mut choices: BTreeMap<String, bool> = own
+            .iter()
+            .map(|(key, choice)| (key.clone(), choice.allowed))
+            .collect();
+        for sha1 in own.values().flat_map(|choice| &choice.covers) {
+            choices.entry(rom_key(sha1)).or_insert(false);
+        }
+        Ok(choices)
+    }
+
+    /// The choices the player made for the build the instance `id` runs, key by key.
+    fn own_choices(&self, id: &Identity) -> Result<BTreeMap<String, Choice>, Status> {
         let mut choices = self.app_choices(&id.profile, &id.app_id)?;
         choices.retain(|_, choice| self.builds.counts(choice, &id.app_id, id.commit()));
-        Ok(choices
-            .into_iter()
-            .map(|(key, choice)| (key, choice.allowed))
-            .collect())
+        Ok(choices)
     }
 
     /// The player's choices for (profile, app), whatever build they were for; a file that cannot be
@@ -618,7 +631,12 @@ impl Platform {
         by: Manager,
     ) -> Status {
         let build = self.builds.installed(app_id).cloned();
-        self.change_permission(profile, app_id, capability, Choice { allowed, build }, by)
+        let choice = Choice {
+            allowed,
+            build,
+            covers: BTreeSet::new(),
+        };
+        self.change_permission(profile, app_id, capability, choice, by)
     }
 
     /// The player's answer to a request of the instance `who`: the choice is for the build that
@@ -630,6 +648,46 @@ impl Platform {
         allowed: bool,
         by: Manager,
     ) -> Status {
+        self.store_answer(who, capability, allowed, BTreeSet::new(), by)
+    }
+
+    /// The player's no to a `hash` request of the instance `who` that named `sha1s`, `matched` of them
+    /// in the collection: a no for each matched one, which covers the others that have no choice of
+    /// their own (ADR-048 A39). The first refusal of the store stops the writes and is answered.
+    pub fn refuse_roms(
+        &mut self,
+        who: &Identity,
+        sha1s: &[String],
+        matched: &BTreeSet<String>,
+        by: Manager,
+    ) -> Status {
+        let own = match self.own_choices(who) {
+            Ok(own) => own,
+            Err(status) => return status,
+        };
+        let covers: BTreeSet<String> = sha1s
+            .iter()
+            .filter(|s| !matched.contains(*s) && !own.contains_key(&rom_key(s)))
+            .cloned()
+            .collect();
+        for sha1 in matched {
+            let status = self.store_answer(who, &rom_key(sha1), false, covers.clone(), by);
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        Status::Ok
+    }
+
+    /// Stores an answer for the build the instance `who` runs.
+    fn store_answer(
+        &mut self,
+        who: &Identity,
+        capability: &str,
+        allowed: bool,
+        covers: BTreeSet<String>,
+        by: Manager,
+    ) -> Status {
         let build = who.commit().map(|commit| {
             let known = self.builds.of_commit(&who.app_id, commit);
             known.cloned().unwrap_or_else(|| Build {
@@ -637,7 +695,11 @@ impl Platform {
                 maker: None,
             })
         });
-        let choice = Choice { allowed, build };
+        let choice = Choice {
+            allowed,
+            build,
+            covers,
+        };
         self.change_permission(&who.profile, &who.app_id, capability, choice, by)
     }
 
@@ -1243,6 +1305,7 @@ pub(crate) mod tests {
         let yes = Choice {
             allowed: true,
             build: Some(build(IMAGE_LAUNCH_COMMIT, None)),
+            covers: BTreeSet::new(),
         };
         for n in 0..crate::store::MAX_APP_KEYS - 1 {
             door.store
