@@ -82,6 +82,17 @@ Item {
             keyClick(key)
         }
 
+        // Waits until everything handed to Qt.callLater so far has run: this one is behind it.
+        property bool calledLater: false
+        function onCalledLater() {
+            calledLater = true
+        }
+        function passCallLater() {
+            calledLater = false
+            Qt.callLater(onCalledLater)
+            tryVerify(() => calledLater)
+        }
+
         function hintTexts(app) {
             return app.hints.map(h => h.text)
         }
@@ -634,6 +645,27 @@ Item {
             tryVerify(() => files.activeFocus)
             hooks.setUiScale(1)
             tryVerify(() => child(app, "gameFact_fingerprint").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+        }
+
+        // The set shrinks to two files while its sheet is open, so the block under it is no stop any more: the sheet keeps the
+        // focus and its Back closes it alone; the block cannot take the focus back, so the page's first button has it.
+        function test_the_page_changing_under_the_sheet_leaves_it_the_focus() {
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b", "c", "d", "e", "f", "g"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const files = child(app, "gameFilesBlock")
+            tryVerify(() => files.enabled)
+            files.forceActiveFocus()
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFilesSheet")
+            tryVerify(() => sheet.activeFocus)
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b"]) }])
+            tryVerify(() => !files.enabled)
+            passCallLater()
+            verify(sheet.activeFocus, "the open sheet keeps the focus")
+            press(Qt.Key_Escape)
+            verify(!sheet.shown)
+            compare(app.stack.length, 2, "Back closed the sheet, not the page")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the block is gone: the focus goes to the page's first button")
         }
 
         // At 200 % quick presses end on the files, and the focus stays there, also when the language changes.
@@ -2124,6 +2156,14 @@ Item {
             focusOnFixRow(sheet)
         }
 
+        // Down to the page's end, once it is laid out and shown; the glide has landed.
+        function finishDownToTheEnd(app) {
+            tryCompare(child(app, "gameDetails"), "opacity", 1)
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
+        }
+
         // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
         function finishFixNoSystems(app) {
             const sheet = openFixSheet(app)
@@ -2209,12 +2249,7 @@ Item {
                 // The way down to its end: at 200 % the last file is only seen there.
                 { name: "set-files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
-                  finish: app => {
-                      tryCompare(child(app, "gameDetails"), "opacity", 1)      // the page is laid out and shown
-                      for (let i = 0; i < 8; ++i)
-                          press(Qt.Key_Down)
-                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
-                  } },
+                  finish: app => finishDownToTheEnd(app) },
                 { name: "gone", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
                   finish: app => {} },
