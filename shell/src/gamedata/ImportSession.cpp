@@ -37,31 +37,35 @@ ImportSession *ImportSession::create(QQmlEngine *qmlEngine, QJSEngine *)
                              qmlEngine->singletonInstance<Profiles *>("RuyaShell", "Profiles"));
 }
 
-qint64 ImportSession::toCopyBytes() const
+qint64 ImportSession::sumOfChosen(const QString &key) const
 {
-    qint64 bytes = 0;
+    qint64 sum = 0;
     for (const QVariant &system : m_systems) {
         const QVariantMap group = system.toMap();
         if (m_selected.contains(group.value(QStringLiteral("system")).toString()))
-            bytes += group.value(QStringLiteral("bytes")).toLongLong();
+            sum += group.value(key).toLongLong();
     }
-    return bytes;
+    return sum;
+}
+
+qint64 ImportSession::toCopyBytes() const
+{
+    return sumOfChosen(QStringLiteral("bytes"));
 }
 
 int ImportSession::toCopyGames() const
 {
-    int games = 0;
-    for (const QVariant &system : m_systems) {
-        const QVariantMap group = system.toMap();
-        if (m_selected.contains(group.value(QStringLiteral("system")).toString()))
-            games += group.value(QStringLiteral("games")).toInt();
-    }
-    return games;
+    return int(sumOfChosen(QStringLiteral("games")));
+}
+
+qint64 ImportSession::neededBytes() const
+{
+    return sumOfChosen(QStringLiteral("room"));
 }
 
 bool ImportSession::enoughSpace() const
 {
-    return m_free < 0 || toCopyBytes() <= m_free;
+    return m_free < 0 || neededBytes() <= m_free;
 }
 
 QVariantMap ImportSession::job() const

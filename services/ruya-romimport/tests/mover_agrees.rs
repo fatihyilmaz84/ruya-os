@@ -43,6 +43,10 @@ impl Staging for JobFolder {
         Ok((Cursor::new(bytes), stat))
     }
 
+    fn share(&mut self, _: &Cursor<Vec<u8>>, _: &std::fs::File) -> io::Result<bool> {
+        Ok(false)
+    }
+
     fn remove(&mut self, id: u32) -> io::Result<()> {
         self.0.remove(id)
     }

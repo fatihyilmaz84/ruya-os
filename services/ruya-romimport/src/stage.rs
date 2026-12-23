@@ -96,12 +96,16 @@ pub fn drain(
     copy(src, &mut io::sink(), &mut |_| {}, check)
 }
 
-/// The free-space rule (ADR-048 A11 point 5): writing `more` bytes must leave
-/// [`crate::limits::RESERVE_BYTES`] free.
-pub fn space_left(stage: &dyn Stage, more: u64) -> Result<(), Halt> {
+/// The free-space rule (ADR-048 A11 point 5): how many bytes may be written before the next look,
+/// which leaves [`crate::limits::RESERVE_BYTES`] free: at most
+/// [`crate::limits::SPACE_CHECK_BYTES`]. `no-space` when that is less than `next`.
+pub fn space_left(stage: &dyn Stage, next: u64) -> Result<u64, Halt> {
     match stage.free_bytes() {
-        Ok(free) if free >= crate::limits::RESERVE_BYTES.saturating_add(more) => Ok(()),
-        Ok(_) => Err(Halt::Failure(Failure::NoSpace)),
+        Ok(free) => free
+            .checked_sub(crate::limits::RESERVE_BYTES)
+            .filter(|left| *left >= next)
+            .map(|left| left.min(crate::limits::SPACE_CHECK_BYTES))
+            .ok_or(Halt::Failure(Failure::NoSpace)),
         Err(_) => Err(Halt::Failure(Failure::StageFailed)),
     }
 }
@@ -265,10 +269,13 @@ mod tests {
     fn space_is_kept_free() {
         let stage = MemoryStage::new();
         stage.memory().free = crate::limits::RESERVE_BYTES + 10;
-        assert!(space_left(&stage, 10).is_ok());
+        assert!(matches!(space_left(&stage, 10), Ok(10)));
         assert!(matches!(
             space_left(&stage, 11),
             Err(Halt::Failure(Failure::NoSpace))
         ));
+        stage.memory().free = u64::MAX;
+        let most = crate::limits::SPACE_CHECK_BYTES;
+        assert!(matches!(space_left(&stage, 1), Ok(n) if n == most));
     }
 }

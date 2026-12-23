@@ -5,7 +5,7 @@ import RuyaShell
 // The import sheet (ADR-048 A12.6, A16; 04 §5.6 "The ROM door's shell surfaces", "Import sheet"; RUY-1740): what a
 // manager app's `start-import` request opens over that app. RomDoorHost shows it, one request at a time, only while the
 // app is in front, as the other cards of the ROM door. The sheet is UI only: the ImportSession singleton holds the scan,
-// its result, the chosen groups, their sums and the free space, and sends Import; the drives are Storage's volumes
+// its result, the chosen groups, their sums, the room the import needs and the free space, and sends Import; the drives are Storage's volumes
 // (removable and mounted). The drive is read only after the sheet showed (ADR-020 (6)): more than one drive is the
 // choose step, one is scanned at once, none is the "unplugged" message.
 //
@@ -863,6 +863,19 @@ FocusScope {
                             textFormat: Text.PlainText
                             text: sheet.freeText()
                             color: ImportSession.enoughSpace ? Theme.text : Theme.errorText
+                            font.pixelSize: Theme.typeCaption * sheet.u
+                        }
+                        // More than "To copy": the games in the library already are copied too, to compare them.
+                        Text {
+                            objectName: "importSheetNeeds"
+                            visible: !ImportSession.enoughSpace
+                                     && Storage.formatBytes(ImportSession.neededBytes) !== Storage.formatBytes(ImportSession.toCopyBytes)
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            text: qsTr("The import needs %1 while it runs, with the games you already have.")
+                                  .arg(Storage.formatBytes(ImportSession.neededBytes))
+                            color: Theme.text
                             font.pixelSize: Theme.typeCaption * sheet.u
                         }
                         Text {

@@ -3741,14 +3741,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+836"/>
+        <location line="+849"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-829"/>
+        <location line="-842"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -3872,19 +3872,19 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+7"/>
         <location line="+453"/>
-        <location line="+190"/>
+        <location line="+203"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-642"/>
+        <location line="-655"/>
         <location line="+16"/>
-        <location line="+834"/>
+        <location line="+847"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-848"/>
+        <location line="-861"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3902,12 +3902,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+620"/>
+        <location line="+633"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
-        <location line="-488"/>
+        <location line="-501"/>
         <source>Follow it in ROM Manager.</source>
         <translation>ROM Yöneticisi’nde izleyin.</translation>
     </message>
@@ -3934,17 +3934,22 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+286"/>
+        <location line="+299"/>
         <source>Show problems</source>
         <translation>Sorunları göster</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-265"/>
         <source>To copy</source>
         <translation>Kopyalanacak</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+33"/>
+        <source>The import needs %1 while it runs, with the games you already have.</source>
+        <translation>İçe aktarma sürerken, sizde zaten olan oyunlarla birlikte %1 yer gerekir.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz.</translation>
     </message>
@@ -6191,7 +6196,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+192"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>

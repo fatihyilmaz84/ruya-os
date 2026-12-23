@@ -68,9 +68,9 @@ pub const WALK_TIME: Duration = Duration::from_secs(600);
 /// The largest 7z header (the archive's file list) read; 4096 entries with long names fit in
 /// well under 1 MiB.
 pub const MAX_7Z_HEADER: u64 = 4 << 20;
-/// Free space is looked at before each file and again after this many bytes of it were written,
-/// and each time this many bytes more than [`RESERVE_BYTES`] must be free: the reserve is never
-/// written into between two looks.
+/// Free space is looked at before each file and again after this many bytes of it were written, or
+/// as many as were free above [`RESERVE_BYTES`] when that is less: the reserve is never written
+/// into between two looks, and an import that just fits is not refused.
 pub const SPACE_CHECK_BYTES: u64 = 256 << 20;
 /// Progress is told at most this often.
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(1);

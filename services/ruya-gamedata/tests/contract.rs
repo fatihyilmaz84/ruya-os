@@ -1342,6 +1342,7 @@ fn found() -> Summary {
                 multi_disc: 1,
                 bytes: 1000,
                 unchecked: 0,
+                room: 8192,
             },
             SystemRow {
                 system: String::new(),
@@ -1349,6 +1350,7 @@ fn found() -> Summary {
                 multi_disc: 0,
                 bytes: 234,
                 unchecked: 1,
+                room: 4096,
             },
         ],
         incomplete: vec![ScanIncomplete {
@@ -1403,6 +1405,7 @@ fn the_scan_records_have_the_documented_keys() {
     );
     assert_eq!(<&str>::try_from(&*systems[1]["system"]).unwrap(), "");
     assert_eq!(u32::try_from(&*systems[1]["unchecked"]).unwrap(), 1);
+    assert_eq!(u64::try_from(&*systems[0]["room"]).unwrap(), 8192);
     assert_record_served(
         FILE,
         "ScanIncomplete",

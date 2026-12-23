@@ -5984,6 +5984,13 @@ if tool == "busctl":
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2203 (ntfs)
             row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", 256), "unchecked": var("u", 0)}
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [] if "ntfs_empty" in bugs else [row], [], []])))
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes")):
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2204 (room)
+            size = os.path.getsize(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes"))
+            row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", size), "unchecked": var("u", 0)}
+            if "room_no_key" not in bugs:
+                row["room"] = var("t", size)
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [row], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -6061,7 +6068,13 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if kind == "ntfs":
+                if kind == "ntfs" and os.path.isdir(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room")):
+                    # RUY-2204 (room): the mover fills the set's hidden folder until the check looked at the used space
+                    # (ListJobs below; room_unseen: it is never there).
+                    doc["entries"].append(one("8" * 32, "nes", "Big.nes"))
+                    if "room_unseen" not in bugs:
+                        os.makedirs(os.path.join(rt, "coll", "nes", "." + "8" * 32), exist_ok=True)
+                elif kind == "ntfs":
                     doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
                 elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
                     # RUY-2060: the entries of the groups `systems` names, every one without it (systems_lost: as if the
@@ -6096,7 +6109,11 @@ if tool == "busctl":
     elif member == "ListJobs" and "--json=short" not in args:
         print('sa(sa{sv}) "ok" 0')
     elif member == "ListJobs":
-        rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "finished"),
+        filing = os.path.join(rt, "coll", "nes", "." + "8" * 32)
+        seen = os.path.join(rt, "room-seen")
+        if os.path.isdir(filing) and os.path.exists(seen):
+            os.rmdir(filing)
+        rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "running" if os.path.isdir(filing) else "finished"),
                "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
                "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
         if "mine_served" in bugs:
@@ -6621,6 +6638,19 @@ case ",\$FAKE_BUG,:\$1" in
     *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
 esac
 SHIMEOF
+# RUY-2204 (room): the collection's file system: 100 MiB used, a 1 GiB game more while it is filed (room_two_copies: twice
+# that, a mover that writes it again); room_full: too little is free.
+cat > "$rt/bin/df" <<SHIMEOF
+#!/bin/sh
+echo "a header"
+case ",\$FAKE_BUG,:\$*" in
+    *,room_full,*=avail*) echo " 3000M" ;;
+    *=avail*) echo " 90000M" ;;
+    *) if [ ! -d "$rt/coll/nes/.88888888888888888888888888888888" ]; then echo " 100M"
+       else case ",\$FAKE_BUG," in *,room_two_copies,*) echo " 2148M" ;; *) echo " 1124M" ;; esac; : > "$rt/room-seen"; fi ;;
+esac
+SHIMEOF
+chmod +x "$rt/bin/df"
 cat > "$rt/bin/lsblk" <<SHIMEOF
 #!/bin/sh
 echo "/dev/sdb Portable_SSD"
@@ -6668,7 +6698,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7238,6 +7268,22 @@ for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_ker
 done
 # The player's own drive with that label: not one file written to it (its folder is the fake's until the disk goes).
 expect_lacks "roms ntfs: another drive with the label is never scanned or written to" "$(FAKE_BUG=ntfs_other_disk roms ntfs)" "Scan of the"
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
+#@@ section roms-room uses roms-fake
+# RUY-2204: room, a big game's import measured while the mover files it.
+out="$(roms room)"
+for want in "PASS: the scan's row says the room its import needs" "PASS: the import of the big game finished ok" \
+    "PASS: while the game was filed /var used 1024 MiB more: one copy" "ALL CHECKS PASSED"; do
+    expect_contains "roms room: $want" "$out" "$want"
+done
+expect_lacks "roms room: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/room-peak" ] && pass "roms room: the disk and the measure are gone afterwards" || fail "roms room: left the disk or its measure"
+for case in "room_two_copies:FAIL: while the game was filed /var used 2048 MiB more, want at most 1280: a second copy" \
+    "room_unseen:FAIL: the mover was never seen filing the game" "room_no_key:FAIL: the scan's row says the room its import needs" \
+    "room_full:FAIL: less than 3584 MiB free" "job_failed:FAIL: the import of the big game finished ok"; do
+    roms_case room "$case"
+done
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 
 #@@ section roms-manage uses roms-fake

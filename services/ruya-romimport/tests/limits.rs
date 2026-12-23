@@ -14,7 +14,6 @@ use ruya_romimport::header7z;
 use ruya_romimport::import::Ended;
 use ruya_romimport::limits::{
     Limits, MAX_7Z_HEADER, MAX_DEPTH, MAX_DICTIONARY, MAX_NAME, MAX_PATH, RESERVE_BYTES,
-    SPACE_CHECK_BYTES,
 };
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::stage::MemoryStage;
@@ -560,9 +559,13 @@ fn the_job_ends_when_the_staging_folder_runs_out_of_space_or_fails() {
         run.messages.last(),
         Some(&Message::Failed(Failure::NoSpace))
     );
-    // A file may write `SPACE_CHECK_BYTES` before the next look, so that much more is asked.
+    // An import that just fits above the reserve is staged whole; one byte less ends it.
     let stage = MemoryStage::new();
-    stage.memory().free = RESERVE_BYTES + SPACE_CHECK_BYTES - 1;
+    stage.memory().free = RESERVE_BYTES + 200;
+    let run = run_with(&drive, stage);
+    assert_eq!(run.entries().len(), 2);
+    let stage = MemoryStage::new();
+    stage.memory().free = RESERVE_BYTES + 199;
     let run = run_with(&drive, stage);
     assert_eq!(run.ended, Ended::Failed(Failure::NoSpace));
     let stage = MemoryStage::new();

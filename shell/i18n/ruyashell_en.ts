@@ -3761,7 +3761,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+836"/>
+        <location line="+849"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3769,7 +3769,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-829"/>
+        <location line="-842"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3894,19 +3894,19 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+7"/>
         <location line="+453"/>
-        <location line="+190"/>
+        <location line="+203"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-642"/>
+        <location line="-655"/>
         <location line="+16"/>
-        <location line="+834"/>
+        <location line="+847"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-848"/>
+        <location line="-861"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3924,12 +3924,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+620"/>
+        <location line="+633"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-488"/>
+        <location line="-501"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
@@ -3956,17 +3956,22 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+286"/>
+        <location line="+299"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-265"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+33"/>
+        <source>The import needs %1 while it runs, with the games you already have.</source>
+        <translation>The import needs %1 while it runs, with the games you already have.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>The drive is not changed, and nothing on it is run.</translation>
     </message>
@@ -6229,7 +6234,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+192"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Needs your copy</translation>

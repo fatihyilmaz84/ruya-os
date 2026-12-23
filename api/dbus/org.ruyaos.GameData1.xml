@@ -574,6 +574,11 @@
                           them (a disc image in an archive, ADR-048 A25). The import files each under
                           its system, leaves it needing one, or drops it (its Job record's
                           not_games). Only in the "" row; 0 in a system's
+           room        t  the bytes its import needs free at its peak, against `free` of ListLocations:
+                          every file of the row is copied before the first game is filed, also of
+                          the entries `duplicates` counts (the copy tells whether they are), each in
+                          whole blocks. The rows' add up. An archive that holds a set is unpacked
+                          with the files beside it, which are not in here
          One per group with a game, systems.toml's order, "" last.
          ScanIncomplete record (a{sv}), keys:
            title       s  the set descriptor's file stem

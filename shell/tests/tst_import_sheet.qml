@@ -336,6 +336,28 @@ Item {
             verify(row("needs").activeFocus, "the focus stays where the player is")
         }
 
+        // RUY-2204: too little space for a reason "To copy" does not show (the games already there are copied too) is said.
+        function test_the_room_an_import_needs_is_said() {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, room: 900 * mib },
+                                             { system: "psx", games: 1, multi_disc: 0, bytes: 50 * mib }],
+                                   result: { files: 30, duplicates: 28 } })
+            GameData.mockSetFree(500 * mib)
+            ask()
+            waitView("preview")
+            tryVerify(() => row("snes").activeFocus)
+            compare(text("importSheetToCopy"), Storage.formatBytes(54 * mib))
+            verify(find("importSheetNeeds").visible)
+            compare(text("importSheetNeeds"), "The import needs " + Storage.formatBytes(950 * mib)
+                    + " while it runs, with the games you already have.")
+            verify(find("importSheetImport").dimmed)
+            keyClick(Qt.Key_Return)                 // Super Nintendo off: 50 MiB
+            verify(!find("importSheetImport").dimmed)
+            verify(!find("importSheetNeeds").visible)
+        }
+
         // One group only and too big: no system to turn off.
         function test_one_group_too_big_says_free_some_space() {
             start()
@@ -976,6 +998,10 @@ Item {
                           { system: "", games: 3, multi_disc: 2, bytes: 2.9e9 }]
             const preview = { systems: four, result: { files: 51, folders: 6, duplicates: 2, not_games: 14, incomplete: 1 },
                               incomplete: [{ title: "Hollow Lantern", missing: ["Hollow Lantern (Disc 2).chd"] }] }
+            // Little to copy, much to compare: the games already in the library.
+            const known = { systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: 4e6, room: 38e6 },
+                                      { system: "psx", games: 1, multi_disc: 0, bytes: 7e8, room: 9.3e9 }],
+                            result: { files: 40, folders: 6, duplicates: 37 } }
             const many = { systems: ["snes", "n64", "psx", "megadrive", "gba", ""].map((s, i) => ({ system: s, games: 9 + i, multi_disc: 0, bytes: (i + 1) * 40e6 })),
                            result: { files: 120, folders: 9 } }
             const named = [{ file: "zip/Locked.zip", member: "", reason: "unsupported", code: "unsupported-archive" },
@@ -995,6 +1021,7 @@ Item {
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
                 { name: "i-needs", drives: ["vol-stick"], view: "preview", scan: preview, keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down] },
                 { name: "i-space", drives: ["vol-stick"], view: "preview", scan: preview, free: 1.1e9 },
+                { name: "i-space-room", drives: ["vol-stick"], view: "preview", scan: known, free: 1.1e9 },
                 { name: "i-many-top", drives: ["vol-stick"], view: "preview", scan: many, keys: [Qt.Key_Left] },
                 { name: "i-many", drives: ["vol-stick"], view: "preview", scan: many,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },

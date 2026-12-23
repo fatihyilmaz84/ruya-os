@@ -156,7 +156,7 @@ pub(crate) fn set_file_mode(_file: &File, _bits: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// A byte copy: there is no reflink here.
-pub(crate) fn copy_bytes(from: &mut File, to: &mut File) -> io::Result<()> {
-    io::copy(from, to).map(drop)
+/// There is no reflink here.
+pub(crate) fn share_bytes(_from: &File, _to: &File) -> io::Result<bool> {
+    Ok(false)
 }

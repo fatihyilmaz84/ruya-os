@@ -255,6 +255,22 @@ Item {
             compare(calls("import")[0].args.systems, [""])
         }
 
+        // RUY-2204: whether it fits goes by the rows' `room` (the duplicates are copied too), "to copy" by their games.
+        function test_the_room_counts_the_games_already_there() {
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, room: 400 * mib },
+                                             { system: "psx", games: 1, multi_disc: 0, bytes: 50 * mib }],
+                                   result: { duplicates: 9 } })
+            GameData.mockSetFree(449 * mib)
+            scanTo("ready")
+            tryCompare(ImportSession, "free", 449 * mib)
+            compare(ImportSession.toCopyBytes, 54 * mib)
+            compare(ImportSession.neededBytes, 450 * mib)
+            verify(!ImportSession.enoughSpace)
+            ImportSession.toggle("psx")
+            compare(ImportSession.neededBytes, 400 * mib)
+            verify(ImportSession.enoughSpace)
+        }
+
         // The chosen groups' sums, and enough space against `free` (ListLocations, net of the reserve).
         function test_the_chosen_groups_and_the_space_they_need() {
             GameData.mockSetFree(500 * mib)
