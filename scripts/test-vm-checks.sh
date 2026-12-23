@@ -122,7 +122,10 @@ fixture_ns=test.ruyaos.fixture
 # each section is a session of its own, ended when it is over or the runner is killed, so no process a section started outlives
 # it, unless it made a session of its own) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
-# `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
+# `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs (internal: on the whole file it runs everything).
+# `VMT_ONLY="<name> [<name>...]"` runs only those sections, with their shared blocks, for work on one of them: an unknown
+# name is a FAIL that lists the names, the last line says PARTIAL and the run never ends with 0 (3 when what ran passed,
+# 1 when it failed), so no gate and no lint can take it for green.
 if [ -z "${VMT_SECTION:-}" ]; then
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
@@ -156,6 +159,15 @@ if [ -z "${VMT_SECTION:-}" ]; then
         else shared_from[$cur]="$no"; fi
     done < <(grep -n '^#@@ ' "$self")
     if [ "${#names[@]}" = 0 ] || [ "$endmark" = 0 ]; then echo "    FAIL $self has no '#@@ section' lines or no '#@@ end' line"; exit 1; fi
+    read -r -a only <<< "${VMT_ONLY:-}"
+    for n in "${only[@]}"; do
+        case " ${names[*]} " in *" $n "*) ;; *) echo "    FAIL VMT_ONLY: there is no section '$n'; the sections: ${names[*]}"; exit 1 ;; esac
+    done
+    if [ "${#only[@]}" != 0 ]; then
+        for i in "${!names[@]}"; do
+            case " ${only[*]} " in *" ${names[$i]} "*) ;; *) unset "names[$i]" "starts[$i]" "ends[$i]" "slows[$i]" "uses[$i]" ;; esac
+        done
+    fi
     order=()
     for i in "${!names[@]}"; do
         n="${names[$i]}"
@@ -210,6 +222,10 @@ if [ -z "${VMT_SECTION:-}" ]; then
     echo "    ${#names[@]} sections, $jobs at a time, $((SECONDS - started)) s; slowest: $(printf '%s\n' "${slow[@]}" | sort -nr | head -3 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd, - | sed 's/,/, /g')"
     [ -z "${VMT_TIMES:-}" ] || printf '    %s\n' "${slow[@]}"   # every section's seconds, in the file's order
     echo
+    if [ "${#only[@]}" != 0 ]; then
+        echo "vm-check tests: PARTIAL run, only ${names[*]} (VMT_ONLY): $([ "$total" = 0 ] && echo "all passed" || echo "$total failed"); not a test of the checks"
+        exit $(( total > 0 ? 1 : 3 ))
+    fi
     if [ "$total" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $total failed"; fi
     exit $(( total > 0 ))
 fi

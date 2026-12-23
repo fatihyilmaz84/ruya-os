@@ -1438,6 +1438,14 @@ function Test-VmCheckRunner {
             if ($three.Code -ne 1) { $problems += "exit code $($three.Code), want 1" }
             $bad = & $run $noEnd "2"
             if ($bad.Code -eq 0 -or $bad.Out -notmatch "no '#@@ section' lines or no '#@@ end' line") { $problems += "a file without '#@@ end' was not refused: exit $($bad.Code), $($bad.Out)" }
+            # RUY-2192: VMT_ONLY runs the sections it names (with their shared blocks), says PARTIAL and never ends with 0.
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "d-pass a-pass" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 3 -or $some -notmatch "ok   one shared" -or $some -notmatch "ok   four" -or $some -match "FAIL two|before the stop" -or
+                $some -notmatch "(?m)^vm-check tests: PARTIAL run, only a-pass d-pass \(VMT_ONLY\): all passed; not a test of the checks\s*$") { $problems += "VMT_ONLY of two passing sections (exit $someCode): $some" }
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "b-fail" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 1 -or $some -notmatch "PARTIAL run, only b-fail \(VMT_ONLY\): 1 failed") { $problems += "VMT_ONLY of a failing section (exit $someCode): $some" }
+            $some = (Invoke-LinuxBash $standIn @{ VMT_ONLY = "a-pass nothere" } | Out-String); $someCode = $LASTEXITCODE
+            if ($someCode -ne 1 -or $some -notmatch "FAIL VMT_ONLY: there is no section 'nothere'; the sections: a-pass b-fail c-stops d-pass" -or $some -match "one shared") { $problems += "VMT_ONLY with an unknown name (exit $someCode): $some" }
             $noShared = Join-Path $fx "no-shared.sh"
             [IO.File]::WriteAllText($noShared, $real.Substring(0, $firstSection + 1) + "#@@ section e uses nothere`npass 'e'`n" + $real.Substring($endMark + 1), $enc)
             $bad = & $run $noShared "2"
@@ -1465,7 +1473,7 @@ function Test-VmCheckRunner {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL naming its last ok case and leaves no process behind, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, VMT_ONLY runs only what it names and never ends with 0, a stopped or hung section is a FAIL naming its last ok case and leaves no process behind, no '#@@ end' is refused, RUY-1393)" (-not $problems)
 }
 
 function Test-VmLintVerdict {
@@ -1478,6 +1486,7 @@ function Test-VmLintVerdict {
         @{ Name = "a quick run beside a test-vm-checks.sh summary"; Text = $full + $quick; Code = 0; Good = $false },
         @{ Name = "a run that stops before the summary line"; Text = "    ok   a thing`n"; Code = 0; Good = $false },
         @{ Name = "a full ok line without the test-vm-checks.sh summary"; Text = "    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"; Code = 0; Good = $false },
+        @{ Name = "a partial run (VMT_ONLY)"; Text = "    vm-check tests: PARTIAL run, only kit (VMT_ONLY): all passed; not a test of the checks`n    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"; Code = 0; Good = $false },
         @{ Name = "a run without the full ok line"; Text = "    vm-check tests: all passed`n    VM check lint: ok`n"; Code = 0; Good = $false }
     )
     $problems = @()
