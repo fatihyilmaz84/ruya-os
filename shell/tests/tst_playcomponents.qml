@@ -250,7 +250,9 @@ Item {
             const row = createTemporaryObject(rowComponent, host, {
                 info: record({ tier: "developer", signerName: "A very long developer name that goes on and on and on and on and on and on", signerKeyId: host.key32 }) })
             verify(row.width <= 960 * host.u + 0.5, "width " + row.width)
-            verify(findChild(row, "trustLine").truncated)
+            const line = findChild(row, "trustLine")
+            verify(line.text.endsWith("… · key 0123…cdef"), "the name is cut and the key stays whole: " + line.text)
+            verify(line.width <= line.maxWidth + 0.5)
         }
 
         // ---- the signer sheet ----

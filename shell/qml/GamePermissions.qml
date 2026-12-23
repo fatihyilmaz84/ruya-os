@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// "This game can" ("This app can") on the game page (02 §1.8): the Store's words for the record's permissions in two columns, one focus stop;
+// "This game can" ("This app can") on the game page (02 §1.8): the Store's words for the record's permissions in two columns (one in a narrow page), one focus stop;
 // a sentence and no stop while there are none.
 // `adds` says first what an update would add: the header may have no room for it (04 §5.16 "Room").
 GlideBlock {
@@ -53,7 +53,7 @@ GlideBlock {
                 visible: perms.permissions.length > 0
                 width: parent.width
                 u: perms.u
-                columns: 2
+                columns: perms.width >= 1300 * perms.u ? 2 : 1 // token-ok: component-local, 04 §5.16 "Larger UI"
                 shellWords: false       // the Store's words (PermissionText), not the .play table
                 entries: perms.permissions.map(id => ({
                     key: id, words: PermissionText.words(id),

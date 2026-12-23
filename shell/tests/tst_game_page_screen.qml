@@ -391,6 +391,8 @@ Item {
             verify(added.text.startsWith("The update adds: "), added.text)
             verify(Qt.colorEqual(added.color, Theme.warningText))
             readsBelow("detailPermissions", added)
+            const words = findChild(part("permission_all-devices"), "permissionWords")
+            verify(words.width > 0 && !words.truncated, "the permission itself is whole too")
         }
 
         // One question per opening to each service (04 §5.16).
@@ -666,6 +668,8 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const state = data.state
+            while (Notifications.model.count > 0)       // the state before may have said something
+                Notifications.dismiss(Notifications.model.get(0).toastId)
             host.width = data.w
             host.height = data.h
             Display.setUiScale(data.ui)
