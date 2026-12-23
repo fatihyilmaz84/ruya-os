@@ -35,7 +35,7 @@ FocusScope {
     // The current hash request that several entries match, with what the access card read for it (the host's):
     // { request, matches, systems }, or null.
     property var severalHash: null
-    // The active profile keeps no choice (the host's rule, RomDoorHost.guestSeat).
+    // The active profile keeps no choice (Profiles.activeIsGuest).
     property bool guest: false
 
     // ---- the host's side ----

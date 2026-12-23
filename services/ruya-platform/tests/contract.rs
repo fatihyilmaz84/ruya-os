@@ -655,7 +655,14 @@ fn every_rom_member_documents_its_statuses() {
         (
             MANAGE,
             "AnswerAccess",
-            &[Ok, InvalidArgument, NotAllowed, LimitReached, Failed],
+            &[
+                Ok,
+                InvalidArgument,
+                NotAllowed,
+                LimitReached,
+                TooManyHeld,
+                Failed,
+            ],
         ),
         (MANAGE, "ListAccessRequests", &[Ok, NotAllowed, Failed]),
         (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),

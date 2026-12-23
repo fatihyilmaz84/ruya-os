@@ -103,9 +103,6 @@ Item {
                                        ? { request: accessCard.requestId, matches: accessCard.matches, systems: accessCard.systems }
                                        : null
     onSeveralHashChanged: build()
-    // The active profile keeps no choice of the ROM door (a temporary guest or a guest-role profile, Platform.mayChange's
-    // rule): no Always allow on the card, no Import in the picker's empty message.
-    readonly property bool guestSeat: Object.keys(Profiles.active).length === 0 || Profiles.active.role === "guest"
 
     // The card of the request to show, or null: of the cards that take theirs, the front app's first, then the oldest.
     readonly property var current: {
@@ -206,7 +203,7 @@ Item {
             objectName: "manageDefaultApp"
             u: host.u
             guideKey: host.guideKey
-            guest: host.guestSeat
+            guest: Profiles.activeIsGuest
             request: host.defaultAppRequest
             onStoreRequested: (system, systemName) => host.storeRequested(system, systemName)
         }
@@ -220,7 +217,7 @@ Item {
             objectName: "accessCard"
             u: host.u
             guideKey: host.guideKey
-            guest: host.guestSeat
+            guest: Profiles.activeIsGuest
             request: host.accessRequest
         }
     }
@@ -233,7 +230,7 @@ Item {
             objectName: "accessPicker"
             u: host.u
             guideKey: host.guideKey
-            guest: host.guestSeat
+            guest: Profiles.activeIsGuest
             severalHash: host.severalHash
             request: host.accessRequest
         }

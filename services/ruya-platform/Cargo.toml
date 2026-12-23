@@ -58,3 +58,4 @@ required-features = ["dev-mock"]
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: ManageIface over a connected pair, no bus (the order of reply and notices, RUY-1392)

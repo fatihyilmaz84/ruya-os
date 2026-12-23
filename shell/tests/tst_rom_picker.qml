@@ -860,16 +860,16 @@ Item {
             tryVerify(() => run.app.activeFocus, 2000)
         }
 
-        // A pick at the instance's cap of ROMs is answered limit-reached (the app hears failed): no toast.
+        // A pick at the instance's cap of ROMs is answered too-many-held (the app hears failed): no toast.
         function test_a_pick_at_the_cap_shows_no_toast() {
             start()
             openApp(retro)
             askPick("psx")
             waitPicker()
-            Platform.mockAccessFault("limit-reached")
+            Platform.mockAccessFault("too-many-held")
             keyClick(Qt.Key_Return)
             tryVerify(() => answers().length === 1)
-            compare(answers()[0].result, "limit-reached")
+            compare(answers()[0].result, "too-many-held")
             tryVerify(() => !door().shown)
             tryVerify(() => noCurrent())
             wait(50)
