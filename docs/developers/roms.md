@@ -31,7 +31,7 @@ For a `hash` with several `sha1s` (ADR-048 A39):
 
 - A Don't allow for any one of them ends the request as `cancelled`.
 - An Always for at least one of them, for the system or for the whole collection is enough. The request ends as `ok` with the matching entries an Always covers, or only the one the player started your app with ([below](#the-wait-for-the-launch-record)). So name every dump you can use: the player who allowed their copy is not asked again.
-- A match the player made no choice about is not in the answer, and nothing tells you it exists. If your app needs two different games, ask for each in a request of its own.
+- A match that no stored Always covers is not in the answer, and nothing tells you it exists. If your app needs two different games, ask for each in a request of its own, with all the dumps of that game and none of the other's.
 - When none of the allowed ones is in the collection, the player is asked as for an unset choice.
 
 ### The wait for the launch record
@@ -41,8 +41,8 @@ For a `hash` with several `sha1s` (ADR-048 A39):
 A `hash` made **after** the record came is answered the same way, without the wait. A `pick` made after it opens the picker as usual. So:
 
 - Call `ListRoms("held")` first, and ask only when it holds nothing that fits.
-- If your app names several `sha1s`, check which ids came back: a request for two different ROMs can end as `ok` with one id, the started one or the only one the player allowed. Ask again for the other, by its `sha1` alone.
-- If your app wants another copy than the one the player started, or a second, different ROM, name only that one's `sha1` in a `hash`: it does not fit the started ROM, so the player's choices decide. Or call `pick` once `ListRoms("held")` has the first ROM: the record is there then, so the picker opens.
+- If your app names several `sha1s`, check which ids came back: a request for two different ROMs can end as `ok` with one id, the started one or the only one the player allowed. Ask again for the other, naming only that game's `sha1`s.
+- If your app wants another copy than the one the player started, or a second, different ROM, name only the `sha1`s of that copy or that game in a `hash`: the started ROM does not fit them, so the player's choices decide. Or call `pick` once `ListRoms("held")` has the first ROM: the record is there then, so the picker opens.
 
 While it waits the request is open: another one answers `busy`, `CancelRomAccess` ends it, and its 600 s run. `RequestRomAccess` itself replies at once; the answer comes within 600 s, so give your own timeout for it a little more (the samples wait 660 s). `system` and `all` never wait: a ROM the player started is no answer for a library.
 

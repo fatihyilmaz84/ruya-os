@@ -1343,13 +1343,15 @@ Consequences: ruya-gamedata keeps `PrivateNetwork=yes` and learns only that the 
 
 **A39. One allowed dump of several is enough** (answers RUY-2199; amends A11's "Order, for `hash`, `system` and `all`" and what A32.4 calls "all its matches"; wins where they differ). *Accepted (lead, 2026-12-23), built RUY-2199*
 
-Context: a port names every dump it can use, and the player mostly has one. A stored allow counted only when every given sha1 had one, but the card's Always stores the key of the chosen copy alone. So the condition was never met and "Always allow" was asked again at every start.
+Context: a port names every dump it can use, and the player mostly has one. A stored allow counted only when every given sha1 had one, but the card's Always stores the key of the one matched copy. So with two dumps named and one in the collection the condition was never met, and "Always allow" was asked again at every start.
 
 1. **When a `hash` is admitted.** At least one given sha1 has a stored allow, or a library key (`roms.<system>`, `roms.all`) does, and no given sha1 has a stored deny. A deny of any one still answers `cancelled` without UI.
 2. **What it gives.** `ok` with the matches that their own key or a library key allows, and only those, each held under the key that allowed it (A4). A match with an unset key is neither given nor named.
 3. **When it asks.** None of the allowed dumps is in the collection: the shell asks, as for an unset key, also when an unset dump is there.
-4. **No card for an unset second copy.** The picker stores only the chosen copy's key, so asking would come back at every start. The player reaches the other copy from its own tile (A32), or by clearing the choice in Settings > Privacy. An app that needs two different games asks for each.
-5. **Unchanged:** the ROM the player started is still the whole answer (A32), and a stored allow still counts only for its build and maker (ADR-064).
+4. **No card for an unset second copy.** The player has already said which copy this app may always use. Asking anyway would bring the picker back at every start, since it answers `once` and stores nothing (04 §5.6); only the card for one match offers Always. The player reaches the other copy from its own tile (A32), or by clearing the choice in Settings > Privacy. An app that needs two different games asks for each.
+5. **What remains.** With two or more of the dumps in the collection and no stored allow for any of them, the picker comes at every start (04 §5.6, "`once` only"). Whether it should offer Always is an open question (RUY-2199).
+6. **Unchanged:** the ROM the player started is still the whole answer (A32), and a stored allow still counts only for its build and maker (ADR-064).
+7. **When drives hold entries.** `available` is always true today. Once it can be false, an allowed copy on an absent drive must not win over a present one: the door then counts only available entries as matches, or asks.
 
 Rejected: Always storing the keys of all given sha1s (the player would allow dumps the card never showed).
 

@@ -234,8 +234,8 @@
          unset asks the player. For a "hash" a no for any one of the sha1s is a no, and an allow for
          at least one of them, or for the system or the whole collection, is enough: it ends as "ok"
          with the matching entries that an allow covers, and only those (except the next rule). A
-         match whose own choice is unset is neither granted nor named; to get it, name its sha1
-         alone. When no allowed entry is in the collection the player is asked as for an unset key
+         match that no stored allow covers is neither granted nor named; to get it, name only that
+         game's sha1s. When no allowed entry is in the collection the player is asked as for an unset key
          (ADR-048 A39). "pick" reads no stored choice and opens the
          picker, except for a request that waited for the launch record and got a ROM of its system
          (next). Every "hash" without a stored no, a stored allow's too, and every "pick" waits,
