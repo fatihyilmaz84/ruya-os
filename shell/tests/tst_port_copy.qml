@@ -748,6 +748,25 @@ Item {
             compare(launchSpy.signalArguments[0][0], tc.blip)
         }
 
+        // On a card in the rows the line is one line high, and the hero still stands whole under the top bar.
+        function test_the_reason_fits_over_the_rows_data() { return shotData() }
+        function test_the_reason_fits_over_the_rows(data) {
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            const column = goToPlay("card", tc.blip)
+            tryCompare(column, "lift", 1, 2000)
+            const note = find("heroNote")
+            verify(note.visible && !note.truncated && note.lineCount === 1, note.text + " in " + note.lineCount + " lines")
+            verify(column.heroFits, "the hero does not fade: " + (column.rowsTop - column.heroRoom) + " of " + column.topLimit)
+            compare(find("heroBlock").opacity, 1)
+            Library.mockSetRomName(tc.blip, "The Extraordinarily Long Adventures of a Very Small Blip and All of Its Friends: Special Edition")
+            tryVerify(() => note.truncated, 1000, "a long name is cut there, the whole line is on the hero and the game page")
+            compare(note.lineCount, 1)
+            verify(column.heroFits)
+        }
+
         // ---- Library1's record reaches the item whole (RUY-1985 review, DBusLibraryBackend::toItem) ----
 
         function test_the_client_reads_every_play_rom_and_rom_key() {
