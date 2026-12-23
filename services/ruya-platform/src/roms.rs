@@ -3371,10 +3371,11 @@ pub(crate) mod tests {
                 "EndLaunch" => assert_eq!(end_launch(&mut t.door(), "p1", &scope), Status::Ok),
                 _ => t.set("p1", APP, &rom_key(&sha1(2)), false),
             }
-            if end == "deny" {
-                t.look_up(lookup);
-            }
-            assert_eq!(response(&t.notices()).0, Status::Cancelled, "{end}");
+            // The answer that arrives after the end grants nothing and asks nothing.
+            t.look_up(lookup);
+            let notices = t.notices();
+            assert_eq!(response(&notices).0, Status::Cancelled, "{end}");
+            assert!(!requested(&notices), "{end}");
             assert_eq!(next_deadline(&mut t.door()), None, "{end}");
         }
     }
