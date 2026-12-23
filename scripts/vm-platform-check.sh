@@ -177,7 +177,8 @@
 # nothing, and neither the door nor ruya-gamedata holds an fd more after them; the admin's DeleteArtwork is ok,
 # the manager (its probe's connection registered) hears EntriesChanged with the single file in `changed`, its OpenArt of the 32 is
 # then ok and nothing, and /var/lib/ruyaos/romart is empty; the seed is removed. The mode's DeleteArtwork (the `invalid` calls
-# too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again).
+# too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again;
+# artwork is off for the mode, so none comes back behind a DeleteArtwork, and is put back on every exit, also by `clean`).
 # (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
 # /var copy shadows the image's); the conf is restored. A standard profile made for the check, signed in, launches the
@@ -189,7 +190,7 @@
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
 #   (chip8 also: the queue copies chip8 and test.ch8.hex; by hand: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
 # The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
@@ -198,6 +199,7 @@ fixture_ns=test.ruyaos.fixture
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # BASH_SOURCE: also right when a fixture sources this file
 # wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
 . "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
+. "$here/lib/vm-artwork.sh" || { echo "FAIL: lib/vm-artwork.sh must be next to this script"; exit 1; }
 dest=org.ruyaos.Platform1
 opath=/org/ruyaos/Platform1
 manage=org.ruyaos.Platform1.Manage
@@ -651,6 +653,10 @@ item_as_shell() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" LaunchI
 lsvc=org.ruyaos.Library1
 lpath=/org/ruyaos/Library1
 play_with_as_shell() { as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" "$@" 2>&1; }
+# candidates_of <item>: Library1's PlayWithCandidates of the item for the signed-in profile, read as root.
+# library_knows <item>: Library1 has the item, with or without an app that plays it.
+candidates_of() { busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" "$1" 2>&1; }
+library_knows() { candidates_of "$1" | grep -q '^saa{sv} "ok"'; }
 # The door's journal since $1: how many launch records with ROM $2 ruya-session sent (RUY-1455).
 grants_since() { door_since "$1" | grep -F ": launch record of " | grep -cF "(rom $2)"; }
 rl_item=""
@@ -2360,6 +2366,7 @@ mg_clean() {
     mg_std_drop >/dev/null
     drop_apps
     [ -n "$mg_seeded" ] && bash "$roms_check" clean >/dev/null 2>&1 && mg_seeded=""
+    artwork_restore || fail=1
 }
 # mg_left: what the mode left on the VM, one word each: a fixture ref, the /var copy or extension, the remote, or a running
 # instance (scope) of the manager or a test app; nothing when it is clean.
@@ -2387,6 +2394,10 @@ check_manage() {
     role="$(role_of "$pid")"
     [ "$role" = admin ] && ok "$pid is an admin (the admin's Delete below)" || bad "$pid is '$role': the mode needs the admin vm-goto.ps1 signs in"
     var_app="$image_app"
+    # Off until mg_clean: the mode's DeleteArtwork calls empty the box art folder, and a fetch would fill it again.
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
+    [ "$(artwork_call SetSetting sv artwork b false)" = 's "ok"' ] && ok "artwork is off for the mode" \
+        || { bad "cannot turn artwork off"; return; }
     setup_apps || return
     # B adds match rules for the manager door's and Manage's signals (vm-platform-probe.py reads "match" beside its log).
     runuser -u "$user" -- sh -c 'mkdir -p "$1" && printf "%s\n" "$2" "$3" > "$1/match"' _ "$(dirname "$(log_of "$appb")")" \
@@ -2412,7 +2423,7 @@ check_manage() {
 mode="${1:-check}"
 case "$mode" in
 clean)
-    image_ext_clean; drop_apps; echo "removed the Platform1 test apps"; exit 0 ;;
+    image_ext_clean; drop_apps; artwork_restore || exit 1; echo "removed the Platform1 test apps"; exit 0 ;;
 identity)
     put_helpers; signed_in; check_identity; check_door_user
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;

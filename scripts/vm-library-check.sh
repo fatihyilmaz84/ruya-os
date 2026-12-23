@@ -7,7 +7,7 @@
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
 # Library1 over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-library-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (check, play, firstparty, home)
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/   (check, play, firstparty, home)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-library-check.sh [check|seed|security|clean]
 #   check     the whole cycle (install, title, update without Rescan, ItemsChanged, uninstall,
 #             refused callers), cleans up after (also when it stops early: an exit trap, T-193).

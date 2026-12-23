@@ -154,7 +154,7 @@ Item {
         function test_running_strip_picture_is_the_tile_role_data() { return artData() }
         function test_running_strip_picture_is_the_tile_role(data) {
             start()
-            compare(tc.shell.cardArtOfApp(Library.sessionAppId(data.id)), data.art)
+            compare(tc.shell.cardArtOfRun({ item: "", appId: Library.sessionAppId(data.id) }), data.art)
         }
 
         function test_home_recent_card_data() { return artData() }

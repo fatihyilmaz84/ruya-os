@@ -397,7 +397,7 @@ Item {
 
         Component { id: signalSpyComponent; SignalSpy {} }
 
-        // ---- a game that runs from an installation Play does not use (Shell.gameAppIn) ----
+        // ---- a game that runs from an installation Play does not use (Shell.itemRuns) ----
 
         function runningFromThePlay() {
             start()
@@ -460,7 +460,7 @@ Item {
             const started = launchedSpy.count
             Session.launch("play.com.example.racer", "p2")
             tryCompare(launchedSpy, "count", started + 1)
-            tryVerify(() => tc.shell.runningAppIds.includes("play.com.example.racer"), 2000)
+            tryVerify(() => Session.running.some(r => r.appId === "play.com.example.racer"), 2000)
             tryCompare(tc.shell.heroItem, "id", racer)
             verify(tc.shell.heroRunning, "the game runs from its .play")
             tryVerify(() => find("homePlay").visible, 2000, "the hero's button is shown")
@@ -525,7 +525,7 @@ Item {
             const n = launchedSpy.count
             Session.launch("play.com.example.racer", "p2")
             tryCompare(launchedSpy, "count", n + 1)
-            tryVerify(() => tc.shell.runningAppIds.includes("play.com.example.racer"), 2000)
+            tryVerify(() => Session.running.some(r => r.appId === "play.com.example.racer"), 2000)
             // The running .play game comes first in the Recent row; the Flatpak game's card is further on.
             for (let i = 0; i < 8 && tc.shell.heroItem.id !== racer; ++i)
                 keyClick(Qt.Key_Right)

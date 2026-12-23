@@ -34,7 +34,7 @@ Page {
 
     // The empty page has the Store button to select; else A opens the app (resumes it while it runs).
     hints: (page.loading ? [] : [{ action: "accept", text: page.noApps ? qsTr("Select")
-                                    : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }])
+                                    : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens") }])
         .concat(grid.optionsOffered ? [{ action: "options", text: qsTr("Options") }] : [])
         .concat([{ action: "back", text: qsTr("Back") }, { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
 
@@ -76,7 +76,7 @@ Page {
             optionsOpenFor: page.optionsOpenFor
             optionRows: page.optionRows
             runState: page.itemRunState
-            onDetailsRequested: id => page.openRequested("appDetail", { id: id })
+            acceptItem: page.acceptItem
             onOptionsRequested: (id, anchor) => page.optionsRequested("apps", id, anchor, "card")
             onTopReached: page.upFromTop()
         }

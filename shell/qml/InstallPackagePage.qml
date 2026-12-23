@@ -156,12 +156,8 @@ Page {
     }
 
     function play() {
-        if (!libraryItem)
-            return
-        if (PortCopy.canPlay(libraryItem.id))
-            Library.launch(libraryItem.id)
-        else
-            page.openRequested("appDetail", { id: libraryItem.id })
+        if (libraryItem && acceptItem)
+            acceptItem(libraryItem.id)
     }
 
     // The Flatpak id of the installed app (the key of its Remove job).

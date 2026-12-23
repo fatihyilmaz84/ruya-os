@@ -50,6 +50,15 @@ QtObject {
         return preferred !== undefined && preferred.available === false
     }
 
+    // The ROM entry Play of `item` starts ("rom:<entry-id>": its preferred installation), "" for any other game: the one
+    // rule for "Play goes through Play with" (RUY-1703). `romId`: an item or installation id that is one, else "".
+    function romOf(item) {
+        return romId(preferredOf(item?.installations)?.id ?? item?.id ?? "")
+    }
+    function romId(id) {
+        return id.startsWith("rom:") ? id : ""
+    }
+
     // An installation's name: a .play app says .play (it is a Flatpak underneath).
     function name(installation) {
         if (!installation)
