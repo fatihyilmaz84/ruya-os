@@ -103,7 +103,8 @@ pub enum DoorEvent {
 pub enum DoorError {
     /// No bus, no talk line to the door, or the door is not on the bus: the call was not answered.
     Bus(String),
-    /// The door answered something its contract does not allow (a reply of another shape).
+    /// The door is there but gave no usable answer: a reply of another shape than its contract's,
+    /// or none in time.
     Reply(String),
 }
 
