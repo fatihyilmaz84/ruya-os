@@ -1803,24 +1803,34 @@ extensions = {ext}
         assert!(err.contains("\"iso\" names no single system"), "{err}");
     }
 
-    /// ADR-048 A23 over the image's table: only `snes` has a rule, the SWC/FIG header, and its
-    /// system is one its files' names alone decide (point 3).
+    /// ADR-048 A23 over the image's table: the systems with a rule are those whose dat lists
+    /// headerless hashes (docs/specs/03, 5.1), and each is one its files' names alone decide
+    /// (point 3).
     #[test]
-    fn only_snes_has_a_header_rule_in_the_image() {
+    fn the_images_header_rules_are_the_proven_ones() {
         let s = image_systems();
-        let ruled: Vec<&System> = s.list().iter().filter(|x| x.header.is_some()).collect();
-        assert_eq!(ruled.len(), 1);
-        let snes = ruled[0];
-        let rule = Header {
-            size: 512,
-            size_mod: 1024,
-        };
-        assert_eq!((snes.id.as_str(), snes.header), ("snes", Some(rule)));
-        let n = s.list().iter().position(|x| x.id == "snes").unwrap();
-        assert!(!s.signatures.signs(n));
-        for ext in &snes.extensions {
-            let name = format!("Game.{ext}");
-            assert_eq!(s.group(&name, &name), Group::System("snes"), "{ext}");
+        let ruled: Vec<(&str, u32, u32)> = s
+            .list()
+            .iter()
+            .filter_map(|x| Some((x.id.as_str(), x.header?.size, x.header?.size_mod)))
+            .collect();
+        assert_eq!(
+            ruled,
+            [
+                ("nes", 16, 1024),
+                ("snes", 512, 1024),
+                ("fds", 16, 65500),
+                ("atari7800", 128, 1024),
+                ("lynx", 64, 1024),
+            ]
+        );
+        for (id, ..) in ruled {
+            let n = s.list().iter().position(|x| x.id == id).unwrap();
+            assert!(!s.signatures.signs(n), "{id}");
+            for ext in &s.list()[n].extensions {
+                let name = format!("Game.{ext}");
+                assert_eq!(s.group(&name, &name), Group::System(id), "{ext}");
+            }
         }
     }
 
@@ -1834,7 +1844,7 @@ extensions = {ext}
             ("snes", 1000, 0),
             ("snes", 512, 0),
             ("snes", 0, 0),
-            ("nes", 1536, 0),
+            ("gb", 1536, 0),
             ("", 1536, 0),
             ("nosuch", 1536, 0),
         ] {
