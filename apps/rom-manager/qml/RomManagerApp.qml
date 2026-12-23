@@ -162,7 +162,8 @@ FocusScope {
     // the focus back to may be gone.
     function settleFocus(item) {
         Qt.callLater(() => {
-            if (item !== root.page || item.modal)
+            // `root` is null when the app went before the call came.
+            if (!root || item !== root.page || item.modal)
                 return
             const focused = root.Window.activeFocusItem
             if (focused === item || (!tabBar.activeFocus && !item.activeFocus))
