@@ -47,8 +47,12 @@ FocusScope {
 
     // Where the label ends, so a subtype can place text after it (SliderRow's caption, T-312).
     readonly property real labelRight: labelText.x + labelText.width
-    // Where the label starts and how wide it wants to be, whole (SettingRow gives the value what is left, RUY-609).
-    readonly property real labelLeft: labelText.x
+    // How far from the row's leading edge the label starts (an action's is centred instead) and how wide it wants to be, whole
+    // (SettingRow gives the value what is left, RUY-609). Not `labelText.x`: in a mirrored layout that follows from the
+    // label's width, which is made from this (a binding loop, RUY-2070).
+    readonly property real labelLeft: (hasSwatch ? Theme.spaceXxxl
+                                       : hasIcon || hasGlyph ? Theme.spaceL + Theme.iconM + Theme.spaceS
+                                       : Theme.spaceL) * u
     // From metrics that never cut, not from `labelText.implicitWidth` (the width of the text after the tail cut) and not
     // from the metrics that cut it: the cut is made from the room the value leaves, which is made from this (a binding
     // loop; a TextMetrics notifies all its values when its `elideWidth` changes).
@@ -252,7 +256,7 @@ FocusScope {
 
     // Room for the label and the detail between their left edge and the trailing content.
     readonly property real textWidth: control.centered ? Math.max(0, width - 2 * (Theme.spaceL + (hasIcon ? Theme.iconM + Theme.spaceS : 0)) * u)
-                                                       : Math.max(0, width - labelText.x - trailingWidth - Theme.spaceL * u)
+                                                       : Math.max(0, width - labelLeft - trailingWidth - Theme.spaceL * u)
 
     // Not a TailText: its `implicitWidth` is the elided width, but `labelWanted` (SettingRow's room for the value,
     // RUY-609) needs the label's whole width. The same cut at the end of the name, tail kept (TailText's rule).
@@ -281,9 +285,7 @@ FocusScope {
         anchors {
             left: control.centered ? undefined : parent.left
             horizontalCenter: control.centered ? parent.horizontalCenter : undefined
-            leftMargin: (control.hasSwatch ? Theme.spaceXxxl
-                         : control.hasIcon || control.hasGlyph ? Theme.spaceL + Theme.iconM + Theme.spaceS
-                         : Theme.spaceL) * control.u
+            leftMargin: control.labelLeft
             verticalCenter: parent.verticalCenter
             // With a detail the pair is centred: the label moves up by half the detail and its gap.
             verticalCenterOffset: -control.trailingLine / 2

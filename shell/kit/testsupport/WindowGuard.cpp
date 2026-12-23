@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QtTest/QTest>
 
 WindowGuard::WindowGuard(QObject *parent)
@@ -73,6 +74,8 @@ void WindowGuard::endSimulation()
 QString WindowGuard::ensureActive()
 {
     applyTestMotion();
+    // Counts for the test function that begins with this call (Qt Test forgets it at its end).
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop detected")));
     QQuickWindow *win = nullptr;
     const auto windows = QGuiApplication::topLevelWindows();
     for (QWindow *w : windows) {

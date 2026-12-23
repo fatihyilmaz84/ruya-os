@@ -599,10 +599,16 @@ Page {
             romPlay.ask()
             portCopy.refresh()      // the Privacy page above may have changed a choice
         }
-        if (enabled && closeWhenShown) {
-            closeWhenShown = false
-            backRequested()
-        }
+        // Later in this turn, before a frame: closing the page disables its slot, which is only just being enabled
+        // (a binding loop on the slot's `enabled`, RUY-2070).
+        if (enabled && closeWhenShown)
+            Qt.callLater(closeUncovered)
+    }
+    function closeUncovered() {
+        if (!enabled || !closeWhenShown)
+            return
+        closeWhenShown = false
+        backRequested()
     }
 
     // The Uninstall dialog is the Shell's (the Options menu uses it too, RUY-499; `Page.uninstallConfirm`).

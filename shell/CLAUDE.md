@@ -44,7 +44,7 @@ Pages, settings controls, modals from pages, text input (`TextEntry`, never a ra
 
 ## Tests (required for every behaviour you add)
 
-- Every `init()` starts with `verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())` (T-127: re-activates the window or fails clearly). Copy it into new test files.
+- Every `init()` starts with `verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())` (T-127: re-activates the window or fails clearly; a binding loop warning then fails the test, RUY-2070). Copy it into new test files.
 - **Test motion scale:** tests run with duration tokens at a tenth (`windowGuard`); a test whose subject is a duration sets `Theme.motionFactor = 1.0` itself, with a comment. Wait on fades with `tryVerify`/`tryCompare` or `Theme.pageMs + n`, never a literal `wait(300)`; times that are not tokens are not scaled (`PATTERNS.md`, "Test motion scale").
 - Drive the UI with `keyClick()` using only the keys listed above, unless a test is specifically about keyboard input.
 - **Test member lint** (in `test`, `qml` and `kit`) fails on a member QML cannot see: expose it, never silence it (`PATTERNS.md`).

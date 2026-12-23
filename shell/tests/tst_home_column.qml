@@ -646,6 +646,31 @@ Item {
             compare(faults.join("; "), "")
         }
 
+        // The current card stands where the scroll says at every moment, also when cards come and go at its front while it scrolls: the
+        // list then moves its `originX`, and the place follows at once (RUY-2070).
+        function test_the_scroll_keeps_its_place_when_the_cards_change_on_the_way() {
+            const ids = Array.from({ length: 24 }, (_, i) => "i" + i)
+            const faults = []
+            for (let step = 0; step < 24; ++step) {
+                make([{ id: "one", title: "One", ids: ids }])
+                const list = findChild(tc.column, "homeCards_one")
+                row("one").show(step % 2 ? 23 : 12)
+                wait(step % 4 < 2 ? 0 : 300)
+                row("one").show(step % 2 ? 2 : 20)
+                wait(step * 6)
+                tc.column.rows = [{ id: "one", title: "One", ids: moved(ids, 23, 0) }]
+                for (let i = 0; i < 20; ++i) {
+                    const card = row("one").currentCard()
+                    const off = card.x - list.contentX - (row("one").marginX + list.currentIndex * 248 - list.shown)
+                    if (Math.abs(off) > 0.5)
+                        faults.push(step + "/" + i + ": " + off.toFixed(1))
+                    wait(8)
+                }
+                tc.column.destroy()
+            }
+            compare(faults.join(", "), "")
+        }
+
         // What arrives in front of the first card while the player is on the hero is what the hero shows.
         function test_a_row_at_its_first_card_stays_there_while_the_player_is_not_in_it() {
             make()
