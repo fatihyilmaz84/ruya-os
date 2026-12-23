@@ -15,6 +15,7 @@ SettingControl {
     Accessible.checked: checked
 
     hintKind: "toggle"
+    trailingWidth: track.width + Theme.spaceS * u       // a long label (an app's name) ends before the switch
 
     // The outline carries the state in both positions (RUY-512): `text` on the row is 3.6:1 or better on every
     // theme (04 §7), where the old glass track was 1.0 to 1.3:1. Off: empty; on: `primaryFill`, the knob `onPrimary`.

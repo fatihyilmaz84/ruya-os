@@ -18,6 +18,7 @@ FocusScope {
     readonly property alias logoImage: logoImage
     readonly property alias playButton: play
     readonly property alias detailsButton: details
+    readonly property alias drawn: drawn       // the place of what it really draws: its title or logo and its buttons, not its whole width
     // The item has an Options menu (02 §1.7): Accept acts on release and a long press opens the menu
     // (`optionsRequested`, with the focused button); false (an empty library): Accept acts on press.
     property bool holdEnabled: false
@@ -57,6 +58,7 @@ FocusScope {
         Accessible.name: hero.title
     }
     Text {
+        id: titleText
         objectName: "heroTitle"
         visible: !hero.logoShown
         width: parent.width
@@ -71,7 +73,14 @@ FocusScope {
         maximumLineCount: 1
         elide: Text.ElideRight
     }
+    Item {
+        id: drawn
+        readonly property real buttonsWidth: buttons.width + (Theme.focusRingOffset + Theme.focusRingWidth) * hero.u     // with a focus ring
+        width: Math.max(buttonsWidth, hero.logoShown ? logoImage.paintedWidth : titleText.contentWidth)
+        height: parent.height
+    }
     Row {
+        id: buttons
         y: hero.buttonsTop
         spacing: Theme.spaceM * hero.u
 

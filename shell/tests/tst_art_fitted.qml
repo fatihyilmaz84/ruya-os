@@ -308,6 +308,7 @@ Item {
             fuzzyCompare(box().x + box().width, 1824, 0.5)
             compare([f.x, f.y, f.width, f.height, f.sourceSize.height], laidOut)
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             tryVerify(() => find("homeColumn").lift === 0)
             fuzzyCompare(box().height, 476, 0.5)
             f.statusChanged.disconnect(count)
@@ -328,6 +329,7 @@ Item {
             tryVerify(() => shown() !== undefined && fitImageOf(shown()).opacity === 0, 3000, "no picture under the row")
             compare(find("heroBlock").opacity, 0)
             compare(shown().fillClear, false, "the ground stays")
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => shown() !== undefined && fitImageOf(shown()).opacity === 1, 3000, "back with the hero")
         }
