@@ -132,7 +132,7 @@ Item {
             compare(kart.detail, "")
             verify(!findChild(kart, "artCardDetail").visible)
             compare(kart.stateText, "Unavailable")
-            compare(kart.Accessible.name, "Cosmic Kart, Unavailable")
+            compare(kart.Accessible.name, "Cosmic Kart (Europe), Unavailable")
             DeviceSettings.language = "tr"
             compare(set.detail, "", "also in Turkish")
             verify(!findChild(set, "artCardDetail").visible)
