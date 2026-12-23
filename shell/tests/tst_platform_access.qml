@@ -569,6 +569,7 @@ Item {
             compare(answeredSpy.signalArguments[0][2], data.result)
             tryVerify(() => noCurrent())
             compare(limitSpy.count, 0, "no limitReached")
+            compare(Platform.mockOpenRequests(), 0, "the service ended the request")
         }
 
         // The ids and the choice leave as the service reads them (D-Bus is not run off Linux: the

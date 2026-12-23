@@ -710,3 +710,9 @@ int Platform::mockPendingReplies() const
     auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
     return mock ? mock->pendingReplies() : 0;
 }
+
+int Platform::mockOpenRequests() const
+{
+    auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
+    return mock ? mock->openRequestCount() : 0;
+}

@@ -200,6 +200,8 @@ public:
     // Asks for `profileId`'s list; the reply arrives after `ms` and shows the data as it is now.
     Q_INVOKABLE void mockRefreshDelayed(int ms, const QString &profileId);
     Q_INVOKABLE int mockPendingReplies() const;
+    // The requests of both doors the mock service still holds open.
+    Q_INVOKABLE int mockOpenRequests() const;
 
 signals:
     // `manageRequests` changed (a request came, was answered, closed, or its `answering` flipped).

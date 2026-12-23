@@ -761,6 +761,7 @@ mod tests {
     use crate::roms_manage;
     use crate::roms_manage::tests::{import, setup as manage_setup, MANAGER};
     use futures_lite::{future, StreamExt};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use zbus::connection::socket::Channel;
     use zbus::connection::Builder;
     use zbus::message::{Flags, Message, Type};
@@ -827,6 +828,29 @@ mod tests {
             panic!("no {until} within 10 s");
         };
         zbus::block_on(after.run(future::or(read, late)))
+    }
+
+    #[test]
+    fn after_reply_runs_only_once_the_reply_is_gone() {
+        let after = Executor::new();
+        let ran = Arc::new(AtomicBool::new(false));
+        let then = ran.clone();
+        let reply = after_reply(
+            &after,
+            (),
+            async move { then.store(true, Ordering::SeqCst) },
+        );
+        while after.try_tick() {}
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "ran while the reply was still unsent"
+        );
+        drop(reply);
+        while after.try_tick() {}
+        assert!(
+            ran.load(Ordering::SeqCst),
+            "did not run after the reply was dropped"
+        );
     }
 
     #[test]
