@@ -12033,13 +12033,18 @@ esac
 case "$*" in
     *"cp -a /root/.cargo"*) echo "rustc 1.2.3 (fake)"; exit "${FAKE_PREP_RC:-0}" ;;
     *"cargo fetch"*) printf '%s\n' "${FAKE_FETCH_OUT:-}"; exit "${FAKE_FETCH_RC:-0}" ;;
-    *"cargo test"*) printf '%s\n' "${FAKE_TEST_OUT:-test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured}"; exit "${FAKE_TEST_RC:-0}" ;;
+    *"cargo test"*) printf '%s\n' "${FAKE_TEST_OUT:-test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured}"
+        # Another run of this checkout writes its own log meanwhile.
+        [ -z "${FAKE_OTHER_LOG:-}" ] || printf '%s\n' "$FAKE_OTHER_LOG" > "$CIS/repo/output/ci-services-linux.log"
+        [ -z "${FAKE_HANG:-}" ] || exec /usr/bin/sleep 120
+        exit "${FAKE_TEST_RC:-0}" ;;
 esac
 exit 99
 CISEOF
 printf '#!/bin/sh\nexit "${FAKE_BUILD:-1}"\n' > "$cis/bin/pgrep"
 chmod +x "$cis/bin/"*
-export CIS="$cis"
+mkdir -p "$cis/work"
+export CIS="$cis" RUYA_CI_WORK_ROOT="$cis/work"
 marker="$cis/repo/output/last-green-linux-services.txt"
 # <name> <exit code> <needle in the output>, the fake's variables from the caller's prefix
 cis_case() {
@@ -12054,12 +12059,17 @@ cis_case() {
     else
         [ ! -e "$marker" ] && pass "ci-services $1: no marker" || fail "ci-services $1: wrote a marker"
     fi
-    work="$(grep -o '/var/tmp/ruya-ci-services\.[^:/]*' "$cis/calls" 2>/dev/null | head -1)"
+    work="$(grep -o "$cis/work/ruya-ci-services\.[^:/]*" "$cis/calls" 2>/dev/null | head -1)"
     if [ -n "$work" ]; then
         [ ! -e "$work" ] && pass "ci-services $1: its work folder is gone" || { fail "ci-services $1: left $work"; rm -rf "$work"; }
     fi
 }
-other="$(mktemp -d /var/tmp/ruya-ci-services.XXXXXX)"
+# A day-old folder of a killed run goes; a young one, one a run holds and one of another name stay.
+other="$cis/work/ruya-ci-services.young1"
+left="$cis/work/ruya-ci-services.killed"; held="$cis/work/ruya-ci-services.held01"; foreign="$cis/work/ruya-ci-shell.older1"
+mkdir -p "$other" "$left/target" "$held" "$foreign"
+touch -d '2 days ago' "$left" "$held" "$foreign"
+exec 8<"$held"; flock -n 8 || fail "ci-services: the fixture could not lock its folder"
 cis_case "green" 0 "tests: 7 passed, 0 failed, 1 ignored"
 runs="$(grep '^run ' "$cis/calls")"
 [ "$(grep -c . <<<"$runs")" = 3 ] && [ "$(grep -c -- '--network=none' <<<"$runs")" = 3 ] \
@@ -12067,13 +12077,25 @@ runs="$(grep '^run ' "$cis/calls")"
 [ "$(grep -c -- '--user 1000:1000 .* cargo \(fetch\|test\) --.*' <<<"$runs")" = 2 ] \
     && pass "ci-services green: cargo runs as uid 1000" || fail "ci-services green: cargo not as uid 1000: $runs"
 expect_contains "ci-services green: CI's test line, offline" "$runs" "cargo test --features ruya-platform/dev-mock --locked --offline --no-fail-fast -j 6"
-[ -d "$other" ] && pass "ci-services green: another run's folder stays" || fail "ci-services green: removed a folder it did not make"
-rmdir "$other"
+[ -d "$other" ] && pass "ci-services green: another run's young folder stays" || fail "ci-services green: removed a young folder of another run"
+[ ! -e "$left" ] && pass "ci-services green: a killed run's day-old folder is removed" || fail "ci-services green: a day-old leftover stayed"
+[ -d "$held" ] && pass "ci-services green: a day-old folder a run holds stays" || fail "ci-services green: removed a folder that is in use"
+[ -d "$foreign" ] && pass "ci-services green: a folder of another name stays" || fail "ci-services green: removed a folder of another name"
+exec 8<&-
 FAKE_TEST_RC=101 FAKE_TEST_OUT=$'test a::b ... FAILED\ntest result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test" 10 "test a::b ... FAILED"
 FAKE_TEST_RC=101 FAKE_TEST_OUT='error[E0425]: cannot find value' cis_case "a build error" 10 "E0425"
 FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: failed to write x: No space left on device\n' cis_case "a full disk" 4 "out of disk or memory"
 FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: No space left on device\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test that names a full disk" 10 "RED"
 FAKE_TEST_RC=137 cis_case "a killed container" 4 "ended with 137"
+FAKE_TEST_RC=137 FAKE_TEST_OUT=$'test a::b ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test, then a killed container" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='test a::b ... FAILED' cis_case "a failed test of a binary that was killed" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='error[E0425]: cannot find value' cis_case "a compile error, then a killed container" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='error: could not compile `x` (lib)' cis_case "a syntax error, then a killed container" 10 "RED"
+FAKE_TEST_RC=101 FAKE_TEST_OUT='error: expected `;`' FAKE_OTHER_LOG='error: No space left on device' cis_case "another run's log" 10 "RED"
+expect_contains "ci-services another run's log: the kept log is this run's" "$(cat "$cis/repo/output/ci-services-linux.log")" 'error: expected `;`'
+FAKE_HANG=1 RUYA_CI_LIMIT_SECS=5 cis_case "a hung test" 4 "the time limit of"
+grep -q '^rm -f ruya-ci-services-' "$cis/calls" && pass "ci-services a hung test: the container is ended" || fail "ci-services a hung test: no podman rm: $(cat "$cis/calls")"
+FAKE_HANG=1 RUYA_CI_LIMIT_SECS=5 FAKE_TEST_OUT='test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test, then a hang" 10 "RED"
 FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: no matching package named `x` found' cis_case "a missing crate" 7 "a crate is missing offline"
 FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: cannot update the lock file x because --locked was passed to prevent this' cis_case "a stale Cargo.lock" 10 "RED"
 FAKE_FETCH_RC=125 cis_case "a container that does not start" 4 "cargo fetch ended with 125"

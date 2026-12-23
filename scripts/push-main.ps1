@@ -16,8 +16,9 @@
 # Linux CI jobs (RUY-549, RUY-2192): the `shell` job (ci-shell-linux.sh) runs when shell/**, ci.yml or that script
 # differ from the commit in output\last-green-linux.txt; the `services` job's tests (ci-services-linux.sh) when what they
 # read (test-parts.json's `rust` inputs, ci.yml, the script) differs from output\last-green-linux-services.txt. Without
-# a marker the job runs. A red job (exit 10) refuses the push; a job that could not run (no WSL or podman, a missing image
-# or crate, a running image build) is one warning, then the push. -DryRun only says whether they would run.
+# a marker, or when git cannot compare, the job runs. A red job (exit 10) refuses the push; a job that could not run (no
+# WSL or podman, a missing image or crate, a running image build, the time limit) is a warning with the command that
+# repairs it, repeated as the last line, and the push goes on. -DryRun only says whether they would run.
 param([switch]$DryRun)
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
@@ -90,12 +91,17 @@ function Invoke-LinuxJob([string]$Name, [string]$Script, [string]$MarkerName, [s
         }
         if ($known) {
             $match = ConvertTo-GlobRegex $Inputs
-            $changed = @(& $git diff --name-only --no-renames $sha $head | Where-Object { $match.IsMatch($_) })
-            if ($changed.Count -eq 0) {
+            # quotepath off: a non-ASCII path is otherwise quoted and escaped, which no glob matches.
+            $diff = @(& $git -c core.quotepath=false diff --name-only --no-renames $sha $head 2>$null)
+            $compared = ($LASTEXITCODE -eq 0)
+            $changed = @($diff | Where-Object { $match.IsMatch($_) })
+            if (-not $compared) {
+                $why = "git cannot compare HEAD with the last Linux green $($sha.Substring(0, 10))"
+            } elseif ($changed.Count -eq 0) {
                 Say "SKIPPED the Linux $Name job: $($sha.Substring(0, 10)) passed it and $InputsText are unchanged since"
                 return
             }
-            $why = "$($changed.Count) of $InputsText changed since the last Linux green $($sha.Substring(0, 10)) (first: $($changed[0]))"
+            if ($compared) { $why = "$($changed.Count) of $InputsText changed since the last Linux green $($sha.Substring(0, 10)) (first: $($changed[0]))" }
         } else {
             $why = "the Linux green marker output\$MarkerName names no commit this repository has"
         }
@@ -108,13 +114,28 @@ function Invoke-LinuxJob([string]$Name, [string]$Script, [string]$MarkerName, [s
     $drive = $Repo.Substring(0, 1).ToLower()
     $wslRepo = "/mnt/$drive" + ($Repo.Substring(2) -replace '\\', '/')
     $tree = "$(& $git rev-parse "$head^{tree}")".Trim()
-    $out = & wsl -d FedoraLinux-44 -u root env "RUYA_CI_COMMIT=$head" "RUYA_CI_TREE=$tree" @Vars bash "$wslRepo/scripts/$Script" 2>&1 | Out-String
-    $code = $LASTEXITCODE
-    ($out -split "`n") | Where-Object { $_.Trim() -ne "" } | Select-Object -Last 15 | ForEach-Object { Write-Host "    $($_.TrimEnd())" }
+    # A missing wsl.exe would end the script in the trap; it is one more "could not run".
+    $code = -1
+    if (Get-Command wsl -ErrorAction SilentlyContinue) {
+        $out = & wsl -d FedoraLinux-44 -u root env "RUYA_CI_COMMIT=$head" "RUYA_CI_TREE=$tree" @Vars bash "$wslRepo/scripts/$Script" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        ($out -split "`n") | Where-Object { $_.Trim() -ne "" } | Select-Object -Last 15 | ForEach-Object { Write-Host "    $($_.TrimEnd())" }
+    }
     if ($code -eq 10) { Stop-Push "the Linux $Name job ($Script) is red: fix it, CI would fail on GitHub" }
-    if ($code -eq 0) { Say "Linux $Name job: PASSED" }
-    else { Write-Host "push-main: WARNING the Linux $Name job could not run (exit ${code}: its summary above says why); pushing, CI on GitHub is the check" -ForegroundColor Yellow }
+    if ($code -eq 0) { Say "Linux $Name job: PASSED"; return }
+    $repair = switch ($code) {
+        -1 { "install WSL (docs\dev-setup.md)" }
+        3 { "wait for the image build to end" }
+        5 { "wsl -d FedoraLinux-44 -u root dnf -y install podman" }
+        6 { "wsl -d FedoraLinux-44 -u root --cd `"$wslRepo`" bash scripts/build.sh" }
+        7 { "cd services; cargo fetch --locked" }
+        default { "read the job's summary above" }
+    }
+    $again = "wsl -d FedoraLinux-44 -u root env $($Vars -join ' ') bash $wslRepo/scripts/$Script" -replace "env  bash", "bash"
+    $script:notRun += "push-main: WARNING the Linux $Name job could not run (exit $code), CI on GitHub is the only check of it. Repair: $repair; then: $again"
+    Write-Host $script:notRun[-1] -ForegroundColor Yellow
 }
+$script:notRun = @()
 
 Invoke-LinuxJob "CI shell" "ci-shell-linux.sh" "last-green-linux.txt" @("shell/**", ".github/workflows/ci.yml", "scripts/ci-shell-linux.sh") `
     "shell/**, ci.yml, ci-shell-linux.sh" "clean build, about 7-10 min, 20-40 with a rebuilt image"
@@ -142,3 +163,5 @@ if ($LASTEXITCODE -ne 0) { Stop-Push "git push was rejected (someone else pushed
 Write-Host "pushed: $(& $git log --oneline -1 origin/main)" -ForegroundColor Green
 # What dev.ps1 test cannot see (red CI on 2026-11-07: clippy 1.92 casts, Fedora qmllint property-override).
 Write-Host "CI is NOT verified here: it runs the pinned (rust-toolchain.toml) clippy on Linux and Fedora's Qt (qmllint --max-warnings 0, the .qsb shaders). Watch it: gh run list -L 3, then gh run watch <id> (gh is signed in on this host since 2026-11-10)." -ForegroundColor Yellow
+# Last, so that it is not lost above the push: what did not run here.
+$script:notRun | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }

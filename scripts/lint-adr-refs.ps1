@@ -27,13 +27,13 @@ $refRx = [regex]"\bADR-(\d+)"
 # What may follow an ADR's number, one after the other (\G: right where the last one ended): a label ("A18", "A15.2"),
 # "A15 (l).7" or "(k).6", "A15 amendment k", "point 4", "points 1, 4 and 6", "points 2-3", "(build) decision 4",
 # "amendment 3", "amendments 3 and 6f", "amendment (b)". Between them: ",", "/", "and", "or", or blanks.
-$join = "(?:'s)?(?:$gap)?(?:(?:,|/|\band\b|\bor\b)(?:$gap)?)?"
-$numbers = "$number(?:(?:,|$gap(?:and|or)\b|-|\u2013)(?:$gap)?$number)*"
-$itemRx = [regex]("\G(?<join>$join)(?:" +
-    "(?<label>$label)\b(?:$gap\((?<sub>[a-n])\)(?:\.(?<subpoint>$number))?)?" +
+$join = "(?:'s)?(?:$gap)?(?:(?<sep>,|/|\band\b|\bor\b)(?:$gap)?)?"
+$numbers = "$number(?:(?:,|$gap(?:and|or|to)\b|-|\u2013)(?:$gap)?$number)*"
+$itemRx = [regex]("\G$join(?:" +
+    "(?<label>$label)\b(?!$gap(?:paper|sheets?|pages?)\b)(?:$gap\((?<sub>[a-n])\)(?:\.(?<subpoint>$number))?)?" +
     "|\((?<sub>[a-n])\)(?:\.(?<subpoint>$number))?" +
-    "|(?:(?:build|owner)$gap)?(?<kind>points?|decisions?)$gap(?<numbers>$numbers)" +
-    "|(?<amend>amendments?)\b(?:$gap(?:(?<an>[1-9]\d?[a-z]?(?![\w-])(?:(?:$gap(?:and|or)\b|,)$gap[1-9]\d?[a-z]?(?![\w-]))*)|(?:\((?<letter>[a-n])\)|(?<letter>[a-n])(?![\w']))(?:\.(?<subpoint>$number))?))?" +
+    "|\(?(?:(?i:build|owner)$gap)?(?<kind>(?i:points?|decisions?))$gap(?<numbers>$numbers)" +
+    "|\(?(?<amend>(?i:amendments?))\b(?:$gap(?:(?<an>[1-9]\d?[a-z]?(?![\w-])(?:(?:$gap(?:and|or)\b|,)$gap[1-9]\d?[a-z]?(?![\w-]))*)|(?:\((?<letter>[a-n])\)|(?<letter>[a-n])(?![\w']))(?:\.(?<subpoint>$number))?))?" +
     ")")
 
 # The overview's ADRs: number -> @{ heading; labels = what a reference may name: "A15", "A15.2" (a point of an
@@ -60,9 +60,11 @@ function Get-Adrs([string]$text) {
                 $adr.labels[$amendment] = $true
                 $adr.labels["amendment"] = $true
             }
-            # "amendment 7" in the ADR's own text, and its "**Amendment" headings.
-            foreach ($m in [regex]::Matches($line, '[Aa]mendments? (\d{1,2}[a-z]?)(?![\w-])')) { $adr.labels["amendment $($m.Groups[1].Value)"] = $true }
-            if ($line -match '^(?:- )?\*\*Amendment\b') { $adr.labels["amendment"] = $true }
+            # Its "**Amendment" and "**Amendment 2" headings. A mention in its text makes none.
+            if ($line -match '^(?:- )?\*\*Amendment\b(?: (\d{1,2}[a-z]?)(?![\w-]))?') {
+                $adr.labels["amendment"] = $true
+                if ($Matches[1]) { $adr.labels["amendment $($Matches[1])"] = $true }
+            }
             # A lettered part: "- **(a) Point 1", "   k. **The record", "**(m) ...".
             if ($line -cmatch '^\s*(?:- )?(?:\*\*\(([a-n])\)|([a-n])\. \*\*)') {
                 $letter = "$($Matches[1])$($Matches[2])"
@@ -85,7 +87,11 @@ function Get-Adrs([string]$text) {
 # The names (as in Get-Adrs' labels) that the text after "ADR-<n>" at $at refers to.
 function Get-RefNames([string]$text, [int]$at) {
     $last = ""          # the label the next "point N", "(k)" or "amendment k" belongs to
+    $first = $true
     while (($m = $itemRx.Match($text, $at)).Success) {
+        # Right after the number a label follows blanks only: "ADR-n, F5 reloads" names none.
+        if ($first -and $m.Groups["label"].Success -and $m.Groups["sep"].Success) { break }
+        $first = $false
         $at = $m.Index + $m.Length
         $sub = "$($m.Groups["sub"].Value)$($m.Groups["letter"].Value)"
         $point = $m.Groups["subpoint"].Value
@@ -176,7 +182,7 @@ if ($SelfTest) {
                 "**A3 x.** Decision: 1. The one. 2. The other, on Qt 6.",
                 "**A4. Four** text", "1. one", "2. two", "**A4.9, second sentence:** quoted",
                 "**A5 five.** text", "k. **The record.** text", "   3. **A re-grant.** text", "- **(b) Where.** text",
-                "**Amendment 2: the launcher.** text (amendment 7, RUY-707)",
+                "**Amendment 2: the launcher.** text (amendment 7, RUY-707)", "**Amendment 3: more.** text",
                 "### ADR~002 x *Accepted (architect, 2026-01-01, RUY-5)*",
                 "### ADR~003 x *Accepted (architect, 2026-01-01), answers RUY-6; amends ADR~001*",
                 "### ADR~004 x *Accepted (architect, 2026-01-01), answers RUY-7; built (RUY-8)*",
@@ -196,13 +202,18 @@ if ($SelfTest) {
         # ADR~001's own points are 1 to 3 here, A4's are 1 and 2; its amendments 2 and 7; its parts (b) and (k).
         Write-Fixture $Overview ([IO.File]::ReadAllText((Join-Path $tmp $Overview)).Replace("## 5. Decision log`n### ADR~001 x *Accepted (architect, 2026-01-01)*".Replace("~", "-"),
                 "## 5. Decision log`n### ADR-001 x *Accepted (architect, 2026-01-01)*`n**Decision.**`n1. one. 2. two`n3. three"))
-        Test-Case "spelled" "ADR~001 point 1, ADR~001 points 1, 2 and 3, ADR~001 points 1-3, ADR~001 decision 2, ADR~001 build decision 1, ADR~001 amendment 2, ADR~001 amendments 2 and 7, ADR~001 amendment (b), ADR~001 amendment k, ADR~001 amendment, ADR~001 A4 point 2, ADR~001 A5 (k).3, ADR~001 A5 amendment k, ADR~001 A4 and point 1, ADR~001 point 3, A5" 0
+        Test-Case "spelled" "ADR~001 point 1, ADR~001 points 1, 2 and 3, ADR~001 points 1-3, ADR~001 decision 2, ADR~001 build decision 1, ADR~001 amendment 2, ADR~001 amendments 2 and 3, ADR~001 (point 1), ADR~001 Point 1, ADR~001 points 1 to 3, ADR~001 (amendment 2), ADR~001 amendment (b), ADR~001 amendment k, ADR~001 amendment, ADR~001 A4 point 2, ADR~001 A5 (k).3, ADR~001 A5 amendment k, ADR~001 A4 and point 1, ADR~001 point 3, A5" 0
         Test-Case "not-a-point" "ADR~001 point 1, 06 and 11 things, ADR~001 amendment 2026-01-01, ADR~001, point 1 of 2" 0
+        Test-Case "no-paper" "ADR~001, A4 paper, ADR~001 / F5, ADR~001 point 1, A4 paper, ADR~001 A4 paper" 0
+        Test-Case "mentioned-amendment" "ADR~001 amendment 7" 1
+        Test-Case "capital-point" "ADR~001 Point 9" 1
+        Test-Case "bracket-point" "ADR~001 (point 9)" 1
+        Test-Case "range-in-words" "ADR~001 points 1 to 9" 1
         Test-Case "no-such-point" "ADR~001 point 9" 1
         Test-Case "no-such-in-list" "ADR~001 points 1, 9 and 3" 1
         Test-Case "no-such-range-end" "ADR~001 points 1-9" 1
         Test-Case "no-decision" "ADR~001 decision 9" 1
-        Test-Case "no-numbered-amendment" "ADR~001 amendment 3" 1
+        Test-Case "no-numbered-amendment" "ADR~001 amendment 4" 1
         Test-Case "no-lettered-amendment" "ADR~001 amendment (c)" 1
         Test-Case "no-part" "ADR~001 A4 amendment k" 1
         Test-Case "no-part-point" "ADR~001 A5 (k).9" 1

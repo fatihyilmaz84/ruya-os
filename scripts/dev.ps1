@@ -2619,14 +2619,17 @@ function global:wsl {
     Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) "..\output\wsl.txt") -Value "$args"
     $global:LASTEXITCODE = $global:WslExit
 }
+$wslFake = ${function:wsl}; $pathWas = $env:PATH
 foreach ($c in ($Cases -split ",")) {
     $gate, $global:Case = $c -split ":"
+    # "nowsl": no wsl at all, neither the stand-in nor wsl.exe on the PATH.
+    if ($global:Case -match "nowsl") { Remove-Item function:wsl; $env:PATH = "" } else { Set-Item function:global:wsl $wslFake; $env:PATH = $pathWas }
     Remove-Item "$out\ran.txt", "$out\wsl.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
     $global:WslExit = if ($global:Case -match "wsl(\d+)") { [int]$Matches[1] } else { 0 }
     if ($global:Case -match "^docs") { Copy-Item "$out\earlier.txt" "$out\last-green-test.txt" }
     $with = @{}
     if ($global:Case -match "^docs" -and $gate -eq "merge-gate") { $with = @{ Worktree = (Split-Path -Parent $out) } }
-    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String) -replace "\s+", " "
+    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String -Width 2000) -replace "\s+", " "
     $code = $LASTEXITCODE
     $pushed = [bool](& $GitExe --git-dir "$out\origin.git" rev-parse -q --verify refs/heads/main)
     if ($pushed) { & $GitExe --git-dir "$out\origin.git" update-ref -d refs/heads/main }
@@ -2662,19 +2665,22 @@ foreach ($c in ($Cases -split ",")) {
         $wslLog = Join-Path $dir "output\wsl.txt"
         foreach ($job in @(@("CI shell", "last-green-linux.txt", "ci-shell-linux.sh"), @("services", "last-green-linux-services.txt", "ci-services-linux.sh"))) {
             $name, $jobMarker, $script = $job
-            foreach ($wsl in "skip", "0", "10", "6", "7") {
+            foreach ($wsl in "skip", "0", "10", "6", "7", "none") {
                 & $linuxDone
                 if ($wsl -ne "skip") { Remove-Item -LiteralPath (Join-Path $dir "output\$jobMarker") }
-                $case = "push-main:text marker wsl$(if ($wsl -ne 'skip') { $wsl })"
+                $case = "push-main:text marker $(if ($wsl -eq 'none') { 'nowsl' } else { "wsl$(if ($wsl -ne 'skip') { $wsl })" })"
                 $row = "$(& powershell.exe -NoProfile -File $driver $case $Git)"
                 $asked = if (Test-Path -LiteralPath $wslLog) { @(Get-Content -LiteralPath $wslLog) -join " ; " } else { "" }
                 $want = switch ($wsl) {
                     "skip" { "0\|True\|test\|.*SKIPPED the Linux $name job" }
                     "0" { "0\|True\|test\|.*Linux $name job: PASSED" }
                     "10" { "1\|False\|test\|.*NOT PUSHED: the Linux $name job \($script\) is red" }
-                    default { "0\|True\|test\|.*WARNING the Linux $name job could not run \(exit $wsl" }
+                    # The warning, with its repair, is the last line after `pushed:`.
+                    "6" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit 6\).*Repair: .*build\.sh; then: wsl .*$([regex]::Escape($script))\s*$" }
+                    "7" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit 7\).*Repair: cd services; cargo fetch --locked; then: wsl .*$([regex]::Escape($script))\s*$" }
+                    "none" { "0\|True\|test\|.*pushed: .*WARNING the Linux $name job could not run \(exit -1\).*Repair: install WSL.*$([regex]::Escape($script))\s*$" }
                 }
-                $ran = if ($wsl -eq "skip") { -not $asked } else { $asked -match "scripts/$([regex]::Escape($script))" -and $asked -notmatch ";" -and $asked -match "RUYA_CI_COMMIT=$code" }
+                $ran = if ($wsl -in "skip", "none") { -not $asked } else { $asked -match "scripts/$([regex]::Escape($script))" -and $asked -notmatch ";" -and $asked -match "RUYA_CI_COMMIT=$code" }
                 if ($row -notmatch "\|$want" -or -not $ran) { $problems += "push-main, Linux $name job, $wsl : asked '$asked': $row" }
             }
         }
@@ -2691,6 +2697,28 @@ foreach ($c in ($Cases -split ",")) {
         }
         # The reset takes the folder it emptied along; the cases below write into it.
         New-Item -ItemType Directory -Force -Path (Join-Path $dir "docs") | Out-Null
+        # Both jobs see a file whose name git quotes, and run when git cannot compare with the marker's commit (one
+        # whose tree this repository does not have).
+        $accented = "Pok$([char]0x00E9)mon"
+        foreach ($change in @("shell\$accented.qml", "services\$accented.rs")) {
+            & $linuxDone
+            $file = Join-Path $dir $change
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+            Set-Content -LiteralPath $file -Value "changed"
+            $null = Save-ScriptFixture $dir
+            $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+            $job = if ($change -like "shell*") { "CI shell" } else { "services" }
+            if (-not $said.Contains("would run the Linux $job job")) { $problems += "push-main -DryRun after a change of a non-ASCII file in $(Split-Path -Parent $change): $said" }
+            & $Git -C $dir reset -q --hard $code
+        }
+        $object = Join-Path $dir "output\broken-commit"
+        [IO.File]::WriteAllText($object, "tree $('1' * 40)`nauthor c <c@example.org> 0 +0000`ncommitter c <c@example.org> 0 +0000`n`nbroken`n")
+        $broken = "$(& $Git -C $dir hash-object -t commit -w $object)".Trim()
+        foreach ($m in "last-green-linux.txt", "last-green-linux-services.txt") { [IO.File]::WriteAllText((Join-Path $dir "output\$m"), "commit $broken`n") }
+        $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+        foreach ($job in "CI shell", "services") {
+            if ($said -notmatch "would run the Linux $job job .*?git cannot compare") { $problems += "push-main -DryRun, a marker git cannot compare with, $job : $said" }
+        }
         & $linuxDone
         # RUY-2055: a green run whose HEAD moved is no red one: the merge gate says so and does not ask for a revert.
         $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved" $Git)"
