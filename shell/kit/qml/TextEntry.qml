@@ -16,6 +16,8 @@ import RuyaKit
 // so after the user has typed on a physical keyboard (until the next D-pad key) Return means
 // Done and Escape means Cancel.
 // The layout is data (layoutFor): rows of keys with a width in key units.
+// At a large UI size the whole keyboard is drawn in a smaller unit, `du`, so it lies between the top safe edge and
+// the hint bar and within the screen width less 96 u (04 §5.15, RUY-2126). The item must fill the screen.
 FocusScope {
     id: entry
 
@@ -66,10 +68,19 @@ FocusScope {
     Accessible.description: backDeletes ? qsTr("Press Back to delete, Back on an empty field to cancel")
                                         : qsTr("Press Back to cancel")
 
-    // Geometry, in design px (times u).
+    // Geometry, in design px (times du).
     readonly property real keyUnit: 98
     readonly property real keyGap: 10
     readonly property real keyHeight: 84
+    readonly property int keyRows: 5
+    readonly property real keysWidth: 10 * (keyUnit + keyGap) - keyGap
+
+    // The keyboard's height at `u`, from the same numbers it is drawn with; `du` is `u` times what makes it fit.
+    readonly property real naturalHeight: (title !== "" ? titleProbe.implicitHeight + Theme.spaceM * u : 0)
+        + (Theme.rowHeight + Theme.spaceM + keyRows * keyHeight + (keyRows - 1) * keyGap) * u
+    readonly property real fit: Math.min(Theme.bandFit(height, u, naturalHeight),
+                                         u > 0 && width > 0 ? (width - 96 * u) / (keysWidth * u) : 1) // token-ok: 04 §5.15
+    readonly property real du: u * fit
 
     signal accepted(string text)
     signal cancelled()
@@ -308,25 +319,38 @@ FocusScope {
         color: Theme.scrim
     }
 
+    // The title's line at `u`: the drawn one is this times `fit` (a font's pixel size is whole, so its own height is not).
+    Text {
+        id: titleProbe
+        visible: false
+        text: "Ig"
+        font.pixelSize: Theme.typeHeadline * entry.u
+        font.weight: Theme.weightDemiBold
+        Accessible.ignored: true
+    }
+
     Column {
         id: content
         anchors.centerIn: parent
-        spacing: Theme.spaceM * entry.u
+        anchors.verticalCenterOffset: Theme.bandShift(entry.height, entry.u, height)
+        spacing: Theme.spaceM * entry.du
 
         // The title is often a name from outside (a device's): one line, as wide as the keys at most, the name cut
         // at its end and never inside `titleTail`. The full title is the accessible name of the entry.
         TailText {
             id: entryTitle
             objectName: "entryTitle"
-            readonly property real cap: (10 * (entry.keyUnit + entry.keyGap) - entry.keyGap) * entry.u
+            readonly property real cap: entry.keysWidth * entry.du
             readonly property bool hasTail: entry.titleTail !== "" && entry.title.endsWith(entry.titleTail)
             anchors.horizontalCenter: parent.horizontalCenter
             maxWidth: cap
             width: Math.min(implicitWidth, cap)
+            height: titleProbe.implicitHeight * entry.fit
+            verticalAlignment: Text.AlignVCenter
             name: hasTail ? entry.title.slice(0, entry.title.length - entry.titleTail.length) : entry.title
             tail: hasTail ? entry.titleTail : ""
             color: Theme.text
-            font.pixelSize: Theme.typeHeadline * entry.u
+            font.pixelSize: Theme.typeHeadline * entry.du
             font.weight: Theme.weightDemiBold
         }
 
@@ -335,32 +359,32 @@ FocusScope {
             id: field
             objectName: "entryField"
             anchors.horizontalCenter: parent.horizontalCenter
-            width: (10 * (entry.keyUnit + entry.keyGap) - entry.keyGap) * entry.u
-            height: Theme.rowHeight * entry.u
-            radius: Theme.radiusM * entry.u
+            width: entry.keysWidth * entry.du
+            height: Theme.rowHeight * entry.du
+            radius: Theme.radiusM * entry.du
             color: Theme.glass
-            border.width: Theme.hairlineAt(entry.u)
+            border.width: Theme.hairlineAt(entry.du)
             border.color: Theme.glassBorder
             clip: true
 
             Row {
                 id: fieldRow
                 anchors.verticalCenter: parent.verticalCenter
-                x: Math.min(28 * entry.u, field.width - 28 * entry.u - width)
+                x: Math.min(28 * entry.du, field.width - 28 * entry.du - width)
                 Text {
                     objectName: "entryDisplay"
                     textFormat: Text.PlainText
                     text: entry.displayText
                     color: Theme.text
-                    font.pixelSize: Theme.typeHeadline * entry.u
+                    font.pixelSize: Theme.typeHeadline * entry.du
                     font.weight: Theme.weightDemiBold
                 }
                 Rectangle {
                     id: caret
                     objectName: "entryCaret"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(2, 3 * entry.u)
-                    height: 46 * entry.u
+                    width: Math.max(2, 3 * entry.du)
+                    height: 46 * entry.du
                     color: Theme.text
                     SequentialAnimation on opacity {
                         id: blink
@@ -378,7 +402,7 @@ FocusScope {
             id: grid
             objectName: "entryKeys"
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: entry.keyGap * entry.u
+            spacing: entry.keyGap * entry.du
 
             Repeater {
                 model: entry.rows
@@ -389,7 +413,7 @@ FocusScope {
                     required property var modelData
 
                     width: field.width
-                    height: entry.keyHeight * entry.u
+                    height: entry.keyHeight * entry.du
 
                     Repeater {
                         model: rowItem.modelData.keys
@@ -409,8 +433,8 @@ FocusScope {
                             Accessible.checkable: modelData.kind === "shift"
                             Accessible.checked: active
 
-                            x: modelData.x * (entry.keyUnit + entry.keyGap) * entry.u
-                            width: (modelData.w * (entry.keyUnit + entry.keyGap) - entry.keyGap) * entry.u
+                            x: modelData.x * (entry.keyUnit + entry.keyGap) * entry.du
+                            width: (modelData.w * (entry.keyUnit + entry.keyGap) - entry.keyGap) * entry.du
                             height: rowItem.height
                             z: focused ? 1 : 0
                             scale: pressed ? 0.92 : focused ? 1.06 : 1.0
@@ -418,10 +442,10 @@ FocusScope {
 
                             Rectangle {
                                 anchors.fill: parent
-                                radius: Theme.radiusS * entry.u
+                                radius: Theme.radiusS * entry.du
                                 color: keyItem.focused ? Theme.entryKeyFocusFill
                                      : keyItem.active ? Theme.entryKeyActiveFill : Theme.glass
-                                border.width: keyItem.focused ? Theme.focusRingWidth * entry.u : Theme.hairlineAt(entry.u)
+                                border.width: keyItem.focused ? Theme.focusRingWidth * entry.du : Theme.hairlineAt(entry.du)
                                 border.color: keyItem.focused ? Theme.focusRing : Theme.glassBorder
                                 opacity: keyItem.dimmed ? 0.4 : 1
 
@@ -429,7 +453,7 @@ FocusScope {
                                     anchors.centerIn: parent
                                     text: entry.labelFor(keyItem.modelData)
                                     color: Theme.text
-                                    font.pixelSize: (keyItem.modelData.kind === "char" && keyItem.modelData.label.length === 1 ? Theme.typeHeadline : Theme.typeBody) * entry.u
+                                    font.pixelSize: (keyItem.modelData.kind === "char" && keyItem.modelData.label.length === 1 ? Theme.typeHeadline : Theme.typeBody) * entry.du
                                     font.weight: (keyItem.modelData.kind === "char" && keyItem.modelData.label.length === 1) ? Theme.weightDemiBold : Theme.weightRegular
                                 }
                             }

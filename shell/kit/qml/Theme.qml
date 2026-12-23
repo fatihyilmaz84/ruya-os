@@ -224,6 +224,19 @@ QtObject {
     function badgeFill(c) { return Qt.rgba(c.r, c.g, c.b, badgeFillAlpha) }
 
     readonly property real safeArea: ThemeSource.safeArea   // fraction of width/height
+    // The band a modal part lives in (04 §5.15), on a screen `height` high: from the top safe edge down to `spaceM`
+    // over the hint bar (`hintBand` over the bottom safe edge). `u` is the screen's unit, not a fitted one.
+    function hintBand(u) { return (glyphSize + spaceM) * u }
+    function bandTop(height) { return height * safeArea }
+    function bandBottom(height, u) { return height - height * safeArea - hintBand(u) }
+    // A part centred on the screen that may not fit the band: it draws in `u * bandFit(..)` (`part`: its height at
+    // `u`; never up, exactly 1 when it fits) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the
+    // centred part already lies inside).
+    function bandFit(height, u, part) { return part > 0 ? Math.min(1, (bandBottom(height, u) - bandTop(height)) / part) : 1 }
+    function bandShift(height, u, part) {
+        const centred = (height - part) / 2
+        return Math.max(bandTop(height), Math.min(centred, bandBottom(height, u) - part)) - centred
+    }
     // UI size (T-198, 04 §2): a factor on the 1080p unit (height / 1080). The owner's choice
     // (100, 125, 150, 200 %) or, on Auto, what the screen's physical size asks for: 1 on a TV read
     // from the sofa, less on a smaller, nearer monitor. Shell.u multiplies it in.
