@@ -1644,7 +1644,8 @@ FocusScope {
     // opens when the prompt closes, if seat 1 is still held then (RUY-122 round 2).
     // A game that ended keeps its window for a moment (Session1 and the compositor tell it in no order), so no
     // Hub opens over one, and a Hub the lost pad opened closes when its game leaves Session.running, unless the
-    // player has gone into a panel or the power choices (it works over Home too, and B closes it).
+    // player has gone into a panel or the power choices (it works over Home too, and B closes it), or another
+    // running app would come to the front with the pad still gone (the Hub is then that app's).
     property bool player1Held: false
     property bool lostPadHubPending: false
     property string lostPadHubInstance: ""    // the game the lost-pad Hub opened over, while that Hub is open
@@ -1655,7 +1656,8 @@ FocusScope {
         if (front && front.instance !== "" && !Session.running.some(r => r.instance === front.instance))
             return                              // the game has ended: only its window is left
         console.info("ruya-shell: player 1's controller is gone: the Hub opens over the game")
-        lostPadHubInstance = quickMenuApp ? quickMenuApp.instance : ""
+        const run = instanceOfWindow(front)     // a stopping game's too, and never a guess at the newest one
+        lostPadHubInstance = run ? run.instance : ""
         systemPanel.open = true
     }
     function closeLostPadHubOfEndedGame() {
@@ -1663,7 +1665,11 @@ FocusScope {
         if (instance === "" || Session.running.some(r => r.instance === instance))
             return
         lostPadHubInstance = ""
-        if (systemPanel.panelId === "" && !systemPanel.powerMode)
+        // Closing would put another running app in front of a player with no pad: the Hub stays, as that app's.
+        const next = player1Held && !appsBehindHome ? shownApps.slice().reverse().find(r => !appFrozen(r) && instanceOfWindow(r) !== undefined) : undefined
+        if (next)
+            lostPadHubInstance = instanceOfWindow(next).instance
+        else if (systemPanel.panelId === "" && !systemPanel.powerMode)
             systemPanel.open = false
     }
     Connections {

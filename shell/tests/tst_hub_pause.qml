@@ -207,6 +207,75 @@ Item {
             tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
         }
 
+        // Launches `appId` and waits until it runs; returns its instance.
+        function launchRunning(appId) {
+            const n = launchedSpy.count
+            Session.launch(appId, "p2")
+            tryCompare(launchedSpy, "count", n + 1)
+            const instance = launchedSpy.signalArguments[n][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            return instance
+        }
+
+        function test_the_lost_pad_hub_over_a_stopping_game_closes_when_it_ends() {
+            const run = playRacerOnPad()
+            Session.mockStopDelay(60000)
+            Session.stop(run.instance)
+            tryVerify(() => recordOf(run.instance).state === "stopping", 2000, "it is being stopped")
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens over it")
+            endGame(run)
+            tryVerify(() => !find("systemPanel").open, 2000, "the Hub closes with its game")
+        }
+
+        function test_a_lost_pad_hub_over_an_unknown_window_does_not_take_another_apps_instance() {
+            const run = playRacerOnPad()
+            launchRunning("org.example.Puzzle")
+            const newest = launchRunning("org.example.Painter")     // two apps without a window: no guess is safe
+            const unknown = createTemporaryObject(appComponent, host, { appId: "" })
+            tc.shell.addApp(unknown, "p2")
+            tryVerify(() => unknown.activeFocus, 2000, "the unknown window is in front")
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
+            Session.mockEndFromOutside(newest)
+            tryVerify(() => recordOf(newest) === undefined, 2000)
+            verify(find("systemPanel").open, "the newest app's end does not close it")
+        }
+
+        // Ada's Racer behind a Puzzle in front, both with windows Session1 knows; the pad lost: the Puzzle's Hub.
+        function loseThePadOverASecondApp() {
+            const racer = playRacerOnPad()
+            const instance = launchRunning("org.example.Puzzle")
+            const app = createTemporaryObject(pidAppComponent, host,
+                                              { appId: "org.example.Puzzle", pid: Session.mockPidOf(instance) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the second app is in front")
+            tryVerify(() => tc.shell.apps.length === 2 && tc.shell.apps[1].instance === instance, 2000)
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
+            return { racer: racer, puzzle: { app: app, instance: instance } }
+        }
+
+        function test_the_lost_pad_hub_stays_for_the_app_behind_an_ended_game() {
+            const both = loseThePadOverASecondApp()
+            endGame(both.puzzle)
+            verify(find("systemPanel").open, "no pad: the Hub stays over the app behind")
+            both.puzzle.app.destroy()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
+            endGame(both.racer)             // it is now that app's Hub
+            tryVerify(() => !find("systemPanel").open, 2000, "and closes with it")
+        }
+
+        function test_the_lost_pad_hub_closes_onto_the_app_behind_when_the_pad_is_back() {
+            tryVerify(() => Input.devices.some(d => d.id === host.xbox), 2000, "the Xbox pad is listed")
+            const record = JSON.parse(JSON.stringify(Input.devices.find(d => d.id === host.xbox)))
+            const both = loseThePadOverASecondApp()
+            Input.mockAddDevice(record)
+            tryVerify(() => Input.players[0].held === false, 2000, "the seat is the pad's again")
+            endGame(both.puzzle)
+            tryVerify(() => !find("systemPanel").open, 2000, "the Hub closes")
+        }
+
         function cleanup() {
             Input.mockResetDevices()
             Performance.frameSource = null
