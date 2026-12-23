@@ -410,8 +410,8 @@ RomPage {
             u: page.u
 
             badges: [
-                { name: "gameSystem", shown: reader.loaded && page.record.system !== "", text: page.systemName(page.record.system ?? "") },
-                { name: "gameRegion", shown: reader.loaded && (page.record.region ?? "") !== "", text: page.record.region ?? "" },
+                { name: "gameSystem", shown: reader.loaded && page.record.system !== "", text: page.systemName(page.record.system ?? ""), properName: true },
+                { name: "gameRegion", shown: reader.loaded && (page.record.region ?? "") !== "", text: page.record.region ?? "", properName: true },
                 { name: "gameIdentified", shown: reader.loaded, kind: page.identified ? "success" : "warning",
                   text: page.identified ? qsTr("Identified") : qsTr("Not identified") },
                 { name: "gameUnavailable", shown: page.unavailable, text: qsTr("Unavailable", "A game's badge: some of its files are not connected") }

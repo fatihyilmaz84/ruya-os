@@ -28,6 +28,12 @@ Item {
         SignalSpy { }
     }
 
+    // Takes the activation from the app's window, as another app does.
+    Component {
+        id: otherWindowComponent
+        Window { transientParent: null; width: 200; height: 100; visible: true }
+    }
+
     SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
     SignalSpy { id: systemsSpy; target: RomsManage; signalName: "listSystemsFinished" }
     SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
@@ -127,6 +133,7 @@ Item {
             compare(page.title, "Alpha Quest")
             compare(textOf(page, "gameSystem"), "Nintendo Entertainment System")
             compare(textOf(page, "gameRegion"), "Europe")
+            verify(child(page, "gameSystem").properName && child(page, "gameRegion").properName, "names keep their own capitals")
             compare(textOf(page, "gameIdentified"), "Identified")
             compare(child(page, "gameIdentified").kind, "success")
             verify(!shownIn(page, "gameUnavailable"), "a complete game has no Unavailable badge")
@@ -645,6 +652,24 @@ Item {
             tryCompare(entry, "status", "ok")
             verify(!shownIn(app.page, "gameRefusal"), "the caption went")
             verify(child(app.page, "gamePlay").activeFocus)
+        }
+
+        // A stale page is read again when the player comes back to the app: its window is active again (RUY-1627).
+        function test_a_stale_page_is_read_again_when_the_app_is_back() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const entry = page.entry
+            entry.retryAfterMs = 100000                // the automatic read is not what this test is about
+            const other = createTemporaryObject(otherWindowComponent, host)
+            other.requestActivate()
+            tryVerify(() => !page.Window.active, 2000, "another window is the active one")
+            RomsManage.mockFail("ListEntries", "busy")
+            entry.reload()
+            tryCompare(entry, "status", "busy")
+            RomsManage.mockFail("ListEntries", "")
+            other.close()
+            host.Window.window.requestActivate()
+            tryCompare(entry, "status", "ok", 2000, "read again on the way back")
         }
 
         // One automatic read for a refusal, no loop; showing the page again reads once more. "not-allowed" is not read

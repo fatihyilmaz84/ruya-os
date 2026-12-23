@@ -958,6 +958,22 @@ Item {
             tryCompare(findChild(tile, "artCardDetail"), "text", "1 oyun", 2000, "Turkish has one form")
         }
 
+        // The count's colour follows the art's fade, both ways: no jump at either end (RUY-1910).
+        function test_systemtile_count_colour_follows_the_fade() {
+            const tile = makeTile()
+            const line = findChild(tile, "artCardDetail")
+            compare(line.color, Theme.text)
+            tile.artOpacity = Theme.disabledOpacity
+            compare(line.color, Theme.textDim)
+            tile.artOpacity = (1 + Theme.disabledOpacity) / 2
+            fuzzyCompare(line.color.a, (Theme.text.a + Theme.textDim.a) / 2, 0.01)
+            fuzzyCompare(line.color.r, (Theme.text.r + Theme.textDim.r) / 2, 0.01)
+            fuzzyCompare(line.color.g, (Theme.text.g + Theme.textDim.g) / 2, 0.01)
+            fuzzyCompare(line.color.b, (Theme.text.b + Theme.textDim.b) / 2, 0.01)
+            tile.artOpacity = 1
+            compare(line.color, Theme.text)
+        }
+
         function test_systemtile_elides_a_long_name_inside_the_tile() {
             const tile = makeTile({ name: "Sega Genesis and Mega Drive Collection, Special Edition" })
             const name = findChild(tile, "artCardTitle")
