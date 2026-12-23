@@ -401,31 +401,48 @@ Item {
 
         // ---- screenshots ----------------------------------------------------------------------------------
 
+        // Its functions stand here, not in the test: a nested one blinds the member lint.
+        function inLanguage(en, tr) { return DeviceSettings.language === "tr" ? tr : en }
+        function shotStates() {
+            return {
+                play: { title: "Starfall Drift", art: { cover: tc.portrait }, facts: ["Northlight", tc.inLanguage("Last played yesterday", "Son oynama: dün"), tc.inLanguage("12 h 40 min", "12 sa 40 dk")],
+                               actions: buttons([tc.inLanguage("Play", "Oyna"), "gear"]) },
+                rom: { title: "Tin Harbor", art: { cover: tc.portrait }, facts: ["Super Nintendo", tc.inLanguage("Last played 3 days ago", "Son oynama: 3 gün önce")],
+                              actions: buttons([tc.inLanguage("Play", "Oyna"), "gear"]),
+                              status: [{ text: tc.inLanguage("Plays with Snes9x, the default for Super Nintendo games.", tc.sentences[0]) }] },
+                long: { title: "The Long Road Home: Tales of the Ninth Lantern", art: null, facts: ["PlayStation", tc.inLanguage("2 discs", "2 disk")],
+                               actions: buttons([tc.inLanguage("Play", "Oyna"), "gear"]),
+                               status: [{ text: tc.inLanguage("Plays with DuckStation, chosen for this game.", "DuckStation ile oynanır; bu oyun için seçildi.") }] },
+                store: { title: "Harbor Lights", art: { cover: tc.portrait }, facts: ["Quay Studio"], actions: buttons([tc.inLanguage("Install", "Kur")]),
+                                summary: tc.inLanguage("Sail, trade and light the lamps of a small coast town, one evening at a time.",
+                                           "Küçük bir kıyı kasabasında yelken açın, ticaret yapın ve her akşam lambaları yakın."),
+                                status: [{ text: tc.inLanguage("Download 1.2 GB · 3.4 GB on disk", "İndirme 1,2 GB · Diskte 3,4 GB") }] },
+                running: { title: "Starfall Drift", art: { cover: tc.portrait }, facts: ["Northlight", tc.inLanguage("Last played today", "Son oynama: bugün")],
+                                  badges: [{ text: tc.inLanguage("Running", "Çalışıyor"), kind: "success" }, { text: tc.inLanguage("Unverified", "Doğrulanmamış"), kind: "error" }],
+                                  actions: buttons([tc.inLanguage("Resume", "Devam et"), tc.inLanguage("Close game", "Oyunu kapat"), tc.inLanguage("Try again", "Yeniden dene"), "gear"]),
+                                  status: [{ text: tc.inLanguage("Store details are unavailable right now.", "Mağaza ayrıntıları şu an kullanılamıyor.") }] }
+            }
+        }
+        function shoot(files, name, width, ui, picture) {
+            const screen = make({ width: width, height: width * 9 / 16, ui: ui, picture: picture },
+                                Object.assign({ art: null, badges: [], status: [], summary: "" }, shotStates()[name]))
+            const cover = screen.header.cover
+            if (cover.visible && cover.picture !== "")
+                tryVerify(() => cover.pictureShown, 20000)
+            const art = findChild(screen, "pageArtShade").parent
+            if (picture !== "" || cover.picture !== "")
+                tryVerify(() => art.presence === 1, 20000, "the artwork is in")
+            screen.header.actionItems()[0].forceActiveFocus()
+            wait(Theme.tintMs + 50)
+            grabImage(screen).save(files + `${name}${picture === "" ? "-only-cover" : ""}-${DeviceSettings.language}-${width * 9 / 16}-${ui * 100}.png`)
+            screen.destroy()
+        }
         // The states of the boards Play, Rom-*, Running and Size-*: at 1080p in English and Turkish, at 720p and at 125 to 200 %.
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            const T = (en, tr) => DeviceSettings.language === "tr" ? tr : en
-            const states = {
-                play: () => ({ title: "Starfall Drift", art: { cover: tc.portrait }, facts: ["Northlight", T("Last played yesterday", "Son oynama: dün"), T("12 h 40 min", "12 sa 40 dk")],
-                               actions: buttons([T("Play", "Oyna"), "gear"]) }),
-                rom: () => ({ title: "Tin Harbor", art: { cover: tc.portrait }, facts: ["Super Nintendo", T("Last played 3 days ago", "Son oynama: 3 gün önce")],
-                              actions: buttons([T("Play", "Oyna"), "gear"]),
-                              status: [{ text: T("Plays with Snes9x, the default for Super Nintendo games.", tc.sentences[0]) }] }),
-                long: () => ({ title: "The Long Road Home: Tales of the Ninth Lantern", art: null, facts: ["PlayStation", T("2 discs", "2 disk")],
-                               actions: buttons([T("Play", "Oyna"), "gear"]),
-                               status: [{ text: T("Plays with DuckStation, chosen for this game.", "DuckStation ile oynanır; bu oyun için seçildi.") }] }),
-                store: () => ({ title: "Harbor Lights", art: { cover: tc.portrait }, facts: ["Quay Studio"], actions: buttons([T("Install", "Kur")]),
-                                summary: T("Sail, trade and light the lamps of a small coast town, one evening at a time.",
-                                           "Küçük bir kıyı kasabasında yelken açın, ticaret yapın ve her akşam lambaları yakın."),
-                                status: [{ text: T("Download 1.2 GB · 3.4 GB on disk", "İndirme 1,2 GB · Diskte 3,4 GB") }] }),
-                running: () => ({ title: "Starfall Drift", art: { cover: tc.portrait }, facts: ["Northlight", T("Last played today", "Son oynama: bugün")],
-                                  badges: [{ text: T("Running", "Çalışıyor"), kind: "success" }, { text: T("Unverified", "Doğrulanmamış"), kind: "error" }],
-                                  actions: buttons([T("Resume", "Devam et"), T("Close game", "Oyunu kapat"), T("Try again", "Yeniden dene"), "gear"]),
-                                  status: [{ text: T("Store details are unavailable right now.", "Mağaza ayrıntıları şu an kullanılamıyor.") }] })
-            }
             const shots = []
-            for (const name of Object.keys(states))
+            for (const name of Object.keys(shotStates()))
                 shots.push([name, 1920, 1, tc.wide])
             shots.push(["rom", 1920, 1, ""], ["rom", 1280, 1, ""], ["running", 1280, 1, tc.wide])
             for (const ui of [1.25, 1.5, 2])
@@ -433,19 +450,8 @@ Item {
             shots.push(["store", 1920, 2, tc.wide])
             for (const lang of ["en", "tr"]) {
                 DeviceSettings.language = lang
-                for (const [name, width, ui, picture] of shots) {
-                    const screen = make({ width: width, height: width * 9 / 16, ui: ui, picture: picture }, Object.assign({ art: null, badges: [], status: [], summary: "" }, states[name]()))
-                    const cover = screen.header.cover
-                    if (cover.visible && cover.picture !== "")
-                        tryVerify(() => cover.pictureShown, 20000)
-                    const art = findChild(screen, "pageArtShade").parent
-                    if (picture !== "" || cover.picture !== "")
-                        tryVerify(() => art.presence === 1, 20000, "the artwork is in")
-                    screen.header.actionItems()[0].forceActiveFocus()
-                    wait(Theme.tintMs + 50)
-                    grabImage(screen).save(shotsDir + "/game-header-" + `${name}${picture === "" ? "-only-cover" : ""}-${lang}-${width * 9 / 16}-${ui * 100}.png`)
-                    screen.destroy()
-                }
+                for (const shot of shots)
+                    shoot(shotsDir + "/game-header-", ...shot)
             }
         }
     }
