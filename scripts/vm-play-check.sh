@@ -14,6 +14,8 @@
 #          `flatpak uninstall` leaves the build recorded, and the next install of that build is refused
 #          build.not_newer). Exit 0 when the job finishes ok or the app is not installed; vm-library-check.sh
 #          calls it, so copy this script next to that one. Every cleanup here goes through it too
+#          First every queued or running job of the app is cancelled and waited for (RUY-1820, 300 s): an interrupted
+#          install would arrive after the Remove; a job that does not end is a FAIL that says the app may stay
 #   helper the helper's sandbox only: systemd-analyze security of ruya-play.service and of a probe
 #          unit started with the helper's own properties (ruya-play --helper-argv), no network and
 #          no write outside its state folder from inside it, reading a USB source and an incoming/
@@ -324,6 +326,14 @@ elif what == "job":
         if val(j.get("id")) == arg:
             print(val(j.get("state")), val(j.get("status")))
             break
+elif what == "active":
+    # the jobs queued or running of the app arg; an install names no app until its manifest is read, so those of a
+    # check'"'"'s own package (the file or the drive) count too
+    for j in (data[0] if data else []):
+        app, path = val(j.get("app")), val(j.get("path")) or ""
+        ours = path.rsplit("/", 1)[-1].startswith("vm-") or path.startswith("/run/media/ruya-shell/PLAY")
+        if val(j.get("state")) != "finished" and (app == arg or not app and val(j.get("kind")) == "install" and ours):
+            print(val(j.get("id")))
 elif what == "sources":
     for s in (data[0] if data else []):
         print(val(s.get("path")))
@@ -1381,11 +1391,28 @@ override_text() { flatpak override --system --show "$1" 2>&1 | tr '\n' ' '; }
 # Remove <app id> as an admin and wait for the job (RUY-816).
 remove_wait() { job_wait "$(call Remove 'sa{sv}' "$1" 1 admin_approved b true)"; }
 
+# settle_jobs <flatpak app id>: no job of the app is queued or running afterwards. Remove answers unknown-app while the
+# app's install job is still on the way (a check interrupted, or past install_wait), and the app arrives later: each job
+# is cancelled and waited for, 300 s by the clock.
+settle_jobs() {
+    local jobs job end=$((SECONDS + 300))
+    while :; do
+        jobs="$(call ListJobs | parse active "$1")" || { bad "Play1.ListJobs did not answer: $1 may stay installed"; return 1; }
+        [ -n "$jobs" ] || return 0
+        [ "$SECONDS" -lt "$end" ] || break
+        for job in $jobs; do call Cancel s "$job" >/dev/null 2>&1; done
+        sleep 1
+    done
+    bad "the job $(echo $jobs) of $1 did not end: the app may stay installed"
+    return 1
+}
+
 # remove_app <flatpak app id> (RUY-1001): the one way a check removes a .play app, the `removeapp` mode:
 # through Play1.Remove and the job's end, so ruya-play forgets the build too. An app that is not
-# installed is nothing to remove.
+# installed is nothing to remove, once no job of it is left (settle_jobs).
 remove_app() {
     local st job
+    settle_jobs "$1" || return 1
     read -r st job _ <<< "$(remove_wait "$1")"
     case "$st $job" in
         "ok ok" | "unknown-app -") return 0 ;;

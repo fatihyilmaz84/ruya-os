@@ -3401,6 +3401,50 @@ out="$(FAKE_REMOVE='{"type":"ss","data":["busy",""]}' rmrun)"; rc=$?
 [ "$rc" != 0 ] && expect_contains "play: a refused Remove is a FAIL line" "$out" "FAIL: Play1.Remove of play.com.example.hello: busy -" || fail "play: a refused Remove exited 0"
 out="$(FAKE_REMOVE='{"type":"ss","data":["unknown-app",""]}' rmrun)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q FAIL && pass "play: removeapp of an app that is not installed is nothing to remove" || fail "play: removeapp of an unknown app: exit $rc, '$out'"
+# RUY-1820: an install job still on the way (the check interrupted, or past install_wait) has the app not installed yet:
+# Remove would answer unknown-app and the app arrive afterwards. The job is cancelled and waited for first. This fake's job
+# runs for $FAKE_POLLS answers of ListJobs (its app "" until the manifest is read), then it is finished; Remove answers
+# unknown-app until then. Beside it, always running, the player's own install from a drive. `sleep` moves the clock on.
+rml="$tmp/removelate"; mkdir -p "$rml"
+cp "$rm/id" "$rm/runuser" "$rml/"
+cat > "$rml/busctl" <<'SHIMEOF'
+#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+polls=$(cat "$FAKE_LOG.polls" 2>/dev/null || echo 0)
+job() { # <id> <state> <app> <path>
+    printf '{"id":{"type":"s","data":"%s"},"kind":{"type":"s","data":"install"},"state":{"type":"s","data":"%s"},"status":{"type":"s","data":"ok"},"app":{"type":"s","data":"%s"},"path":{"type":"s","data":"%s"}}' "$@"
+}
+case "$*" in
+    *" ListJobs"*)
+        state=running; [ "$polls" -lt "$FAKE_POLLS" ] || state=finished
+        echo $((polls + 1)) > "$FAKE_LOG.polls"
+        echo "{\"type\":\"aa{sv}\",\"data\":[[$(job job-7 $state "$FAKE_APP" /var/lib/ruya-play/incoming/vm-play-check.play.zip),$(job job-8 running "" /run/media/ruya-shell/MYSTICK/game.play.zip),$(job job-9 finished play.com.example.hello "")]]}" ;;
+    *" Cancel s "*) echo '{"type":"s","data":["ok"]}' ;;
+    *" Remove "*) if [ "$polls" -gt "$FAKE_POLLS" ]; then echo '{"type":"ss","data":["ok","job-9"]}'; else echo '{"type":"ss","data":["unknown-app",""]}'; fi ;;
+esac
+SHIMEOF
+chmod +x "$rml/busctl"
+rmlate() { # <polls the job runs> <the app its record names>
+    rm -f "$tmp/removelate.log" "$tmp/removelate.log.polls"
+    (
+        sleep() { SECONDS=$((SECONDS + 100)); }
+        export -f sleep
+        FAKE_LOG="$tmp/removelate.log" FAKE_POLLS="$1" FAKE_APP="$2" PATH="$rml:$PATH" bash "$here/vm-play-check.sh" removeapp play.com.example.hello 2>&1
+    )
+}
+for named in play.com.example.hello ""; do
+    out="$(rmlate 2 "$named")"; rc=$?
+    what="its app '$named'"
+    [ "$rc" = 0 ] && ! echo "$out" | grep -q FAIL && pass "play: removeapp of a job that ends late is exit 0 ($what)" || fail "play: removeapp of a late job ($what): exit $rc, '$out'"
+    got="$(grep -oE ' (Cancel s job-[0-9]+|Remove sa\{sv\} play[^ ]*|ListJobs)' "$tmp/removelate.log" | sed 's/^ //; s/ sa{sv}//' | tr '\n' ',')"
+    [ "$got" = "ListJobs,Cancel s job-7,ListJobs,Cancel s job-7,ListJobs,Remove play.com.example.hello,ListJobs," ] \
+        && pass "play: removeapp cancels the job, waits for its end, then removes; the player's install is not touched ($what)" \
+        || fail "play: removeapp of a late job ($what) called: $got"
+done
+out="$(rmlate 1000 play.com.example.hello)"; rc=$?
+[ "$rc" != 0 ] && expect_contains "play: a job that never ends is a FAIL line saying the app may stay" "$out" "FAIL: the job job-7 of play.com.example.hello did not end: the app may stay installed" \
+    || fail "play: removeapp of a job that never ends exited 0: $out"
+grep -q ' Remove ' "$tmp/removelate.log" && fail "play: removeapp removed while the job was still running" || pass "play: removeapp calls no Remove while the job runs"
 ! grep -v '^ *#' "$here/vm-play-check.sh" | grep -q 'flatpak uninstall' && pass "vm-play-check.sh removes no .play app with flatpak uninstall" || fail "vm-play-check.sh: a flatpak uninstall"
 grep -q 'remove_app "play.$appid"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: the cleanup removes the app through remove_app" || fail "vm-play-check.sh: the cleanup does not use remove_app"
 ! sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'flatpak uninstall' && sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'vm-play-check.sh" removeapp' && pass "vm-library-check.sh play_clean removes the sample through vm-play-check.sh removeapp" || fail "vm-library-check.sh play_clean: not through removeapp"
