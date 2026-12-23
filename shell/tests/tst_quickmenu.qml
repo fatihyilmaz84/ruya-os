@@ -24,6 +24,8 @@ Item {
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
 
+    Component { id: probeComponent; PointerProbe {} }
+
     // A window of an app that takes every key, like a game.
     Component {
         id: appComponent
@@ -639,6 +641,18 @@ Item {
 
         // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
         // over an app; the row key stays `closeGame`.
+        function test_the_open_hub_keeps_the_mouse_and_touch_from_the_game() {
+            start()
+            const probe = createTemporaryObject(probeComponent, playRacer())
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            compare(probe.poke(tc, tc.shell), "1 moves 2")
+            openHub()
+            compare(probe.poke(tc, tc.shell), "0 still 0")
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("systemPanel"), "visible", false)
+            compare(probe.poke(tc, tc.shell), "1 moves 2", "and do again once it is closed")
+        }
+
         function test_the_leave_pill_says_game_over_a_game() {
             start()
             playRacer()

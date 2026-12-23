@@ -700,6 +700,13 @@ Item {
         color: Theme.scrimOverlay
     }
 
+    // Nothing of the mouse or touch reaches the app or the page under the open menu.
+    PointerCatcher {
+        objectName: "hubCatcher"
+        anchors.fill: parent
+        visible: menu.open
+    }
+
     // The panel slides in from the left over overlayMs.
     Item {
         id: slide
