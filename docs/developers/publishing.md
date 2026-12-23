@@ -63,11 +63,11 @@ Run the Behaviour and Tested items too. A `.play` package has no Flatpak manifes
 
 - [ ] No game data in the package. A port that needs the player's ROM says so in `requires.rom` ([Ports that need the player's ROM](play-packages.md#ports-that-need-the-players-rom)), with the hashes the console records ([Which hash to list](play-packages.md#which-hash-to-list)).
 - [ ] With `${rom}`: the program opens the path as it is given, never canonicalised ([the same chapter](play-packages.md#ports-that-need-the-players-rom)).
-- [ ] The build opens its window with what the console gives it ([How your game is started](fullscreen-and-lifecycle.md#how-your-game-is-started)): `SDL_VIDEODRIVER` and `XDG_SESSION_TYPE` are `wayland`, or `x11` in X11 mode, and `run.env` cannot set them ([field reference](play-packages.md#field-reference)). The console sets no variable for full screen (it [does that itself](fullscreen-and-lifecycle.md#full-screen-is-not-optional)) and none that names the player's pad.
+- [ ] The build opens its window with what the console gives it ([How your game is started](fullscreen-and-lifecycle.md#how-your-game-is-started)): `SDL_VIDEODRIVER` and `XDG_SESSION_TYPE` are `wayland`, or `x11` in X11 mode, and `run.env` cannot set them ([field reference](play-packages.md#field-reference)). SDL 2 and SDL 3 both follow the `SDL_VIDEODRIVER` the console sets (SDL 3 reads `SDL_VIDEO_DRIVER` first, then this one), so the port does not override it: its launcher script and its code choose no video driver. The console sets no variable for full screen (it [does that itself](fullscreen-and-lifecycle.md#full-screen-is-not-optional)) and none that names the player's pad.
 - [ ] `controller` in `play.json` says what is true ([Controller input](controller-input.md#checklist)).
 - [ ] The game ends within 5 s of `SIGTERM` with status 0 ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)). It needs no exit button of its own ([checklist](fullscreen-and-lifecycle.md#checklist)). If a normal end of yours has another exit code, declare it in `run.exit_codes` ([How your game ends](play-packages.md#how-your-game-ends)).
 - [ ] Every save is listed in `data.saves` ([field reference](play-packages.md#field-reference)); a game that writes next to its program declares `run.writable` ([that chapter](windows-games.md#a-game-that-writes-next-to-its-program)).
-- [ ] Tested as far as [Testing on a console](play-packages.md#testing-on-a-console) says is possible today.
+- [ ] Installed and started on a console ([Testing on a console](play-packages.md#testing-on-a-console)).
 
 ## Sources
 
