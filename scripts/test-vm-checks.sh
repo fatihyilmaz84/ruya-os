@@ -6647,14 +6647,16 @@ case "\$*" in
 esac
 SHIMEOF
 # RUY-2203 (ntfs): scsi_debug's disk is the file \$rt/ntfs-disk while the module is loaded (ntfs_no_module: no such module;
-# ntfs_stuck: it does not unload); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
+# ntfs_stuck: it does not unload; ntfs_busy: only at the third try, as ntfs-3g closes the disk after umount); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
 # ntfs_dirty reads: the boot sector and record 3 of the MFT (cluster 1) and of its mirror (cluster 2).
 cat > "$rt/bin/modprobe" <<SHIMEOF
 #!/bin/sh
 echo "\$*" >> "$rt/modprobe-log"
 case ",\$FAKE_BUG,:\$1" in
     *,ntfs_no_module,*) exit 1 ;;
-    *,ntfs_stuck,*:-r) exit 1 ;;
+    *,ntfs_stuck,*:-r) echo "withheld: Module scsi_debug is in use." >&2; exit 1 ;;
+    *,ntfs_busy,*:-r) if [ "\$(grep -c '^-r' "$rt/modprobe-log")" -le 2 ]; then echo "modprobe: FATAL: Module scsi_debug is in use." >&2; exit 1; fi
+        rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
 esac
@@ -7280,13 +7282,22 @@ expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
     || fail "roms ntfs: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
 [ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
     && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
+out="$(FAKE_BUG=ntfs_busy roms ntfs)"
+expect_contains "roms ntfs: a module in use at first goes a moment later, and the dirty half runs" "$out" "PASS: the dirty volume's game is in the index under nes"
+expect_contains "roms ntfs: a module in use at first is no failure" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms ntfs: the first tries are not shown" "$out" "in use"
+[ "$(grep -c '^-r' "$rt/modprobe-log")" = 4 ] && pass "roms ntfs: the module was tried again until it went" || fail "roms ntfs: modprobe -r ran $(grep -c '^-r' "$rt/modprobe-log") times, want 4"
+# Who keeps the module: one process with the disk open.
+mkdir -p "$rt/proc/4242/fd"; echo mount.ntfs-3g > "$rt/proc/4242/comm"; ln -sfn "$rt/ntfs-disk" "$rt/proc/4242/fd/3"
 for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
     "ntfs_other_disk:FAIL: the volume labelled RUYANTFS at" \
     "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
     "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
-    "ntfs_stuck:FAIL: scsi_debug stays loaded"; do
+    "ntfs_no_module:FAIL: the dirty volume was not tried" "ntfs_stuck:FAIL: the dirty volume was not tried" \
+    "ntfs_stuck:FAIL: scsi_debug stays loaded (withheld: Module scsi_debug is in use.); $rt/ntfs-disk: mount.ntfs-3g (4242) has it open"; do
     roms_case ntfs "$case"
 done
+rm -rf "$rt/proc/4242"
 # The player's own drive with that label: not one file written to it (its folder is the fake's until the disk goes).
 expect_lacks "roms ntfs: another drive with the label is never scanned or written to" "$(FAKE_BUG=ntfs_other_disk roms ntfs)" "Scan of the"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"

@@ -1590,10 +1590,27 @@ ntfs_plug() {
         || { bad "cannot make an NTFS image at $img"; return 1; }
     [ "$1" = clean ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
     ntfs_loaded=1
-    modprobe scsi_debug dev_size_mb=64 removable=1 && wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
+    modprobe scsi_debug dev_size_mb=64 removable=1 || { ntfs_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
+    wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
     disk="$(ntfs_disk)"
     dd if="$img" of="$disk" bs=1M conv=fsync 2>/dev/null || { bad "cannot write the volume to $disk"; return 1; }
     rm -f "$img"
+}
+# ntfs_module_off: scsi_debug is unloaded; else false, and why in ntfs_held (also true, with ntfs_held set, on a host
+# fake's "withheld:").
+ntfs_module_off() {
+    ntfs_held="$(modprobe -r scsi_debug 2>&1)" && { ntfs_held=""; return 0; }
+    ntfs_held="${ntfs_held:-modprobe -r failed}"
+    [[ "$ntfs_held" == withheld:* ]]
+}
+# ntfs_holders <disk>: who has it open or still sees it mounted (its own mount namespace), at most five, on one line.
+ntfs_holders() {
+    local p who
+    who="$(for p in "$proc"/[0-9]*; do
+        if [ -n "$(find "$p/fd" -lname "$1" 2>/dev/null | head -1)" ]; then echo "$(cat "$p/comm" 2>/dev/null) (${p##*/}) has it open"
+        elif grep -qF -- " $1 " "$p/mountinfo" 2>/dev/null; then echo "$(cat "$p/comm" 2>/dev/null) (${p##*/}) has it mounted"; fi
+    done | head -5 | paste -sd, | sed 's/,/, /g')"
+    echo "${who:-no process has it open or mounted}"
 }
 # ntfs_unplug: the drive goes, with what is on it; nothing when the mode made none.
 ntfs_unplug() {
@@ -1603,7 +1620,9 @@ ntfs_unplug() {
     disk="$(ntfs_disk)"
     [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
     udevadm settle 2>/dev/null   # udev may still read the disk, which keeps the module in use
-    modprobe -r scsi_debug || { bad "scsi_debug stays loaded"; return 1; }
+    # umount returns before ntfs-3g has closed the disk, and the module is in use until then.
+    wait_for "$roms_wait" ntfs_module_off
+    [ -z "$ntfs_held" ] || { bad "scsi_debug stays loaded ($ntfs_held); ${disk:-its disk}: $(ntfs_holders "${disk:-/dev/none}")"; return 1; }
     ntfs_loaded=0
 }
 
@@ -1622,30 +1641,34 @@ ntfs_ready() {
     else bad "the volume labelled $ntfs_label at $ntfs_mp is not on the check's own disk; nothing is written to it"; ntfs_unplug; return 1; fi
 }
 
+# ntfs_volume_imports clean|dirty: such a volume's game is scanned and imported; false when the mode cannot go on.
+ntfs_volume_imports() {
+    local kind="$1" vid mp s out before job added
+    ntfs_ready "$kind" || return 1
+    vid="$ntfs_vid"; mp="$ntfs_mp"
+    expect "the $kind volume is a fuseblk mount" "$(findmnt -n -o FSTYPE "$mp")" '^fuseblk$'
+    { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
+    sync
+    s="$(scan_as_shell "$vid")"
+    if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
+    else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; return; fi
+    expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
+    before="$(index_entries)"
+    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+    added="$(index_entries | grep -vxF -f <(echo "$before"))"
+    expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    ntfs_unplug
+}
+
 check_ntfs() {
-    local kind vid mp s out before job added
     echo "--- ntfs: an NTFS drive, mounted by ntfs-3g (RUY-2203)"
-    for kind in clean dirty; do
-        ntfs_ready "$kind" || return
-        vid="$ntfs_vid"; mp="$ntfs_mp"
-        expect "the $kind volume is a fuseblk mount" "$(findmnt -n -o FSTYPE "$mp")" '^fuseblk$'
-        { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
-        sync
-        s="$(scan_as_shell "$vid")"
-        if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
-        else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; continue; fi
-        expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
-        before="$(index_entries)"
-        out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
-        job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
-        expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
-            '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
-        added="$(index_entries | grep -vxF -f <(echo "$before"))"
-        expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
-        # shellcheck disable=SC2046 # the added ids, split on purpose
-        [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
-        ntfs_unplug || return
-    done
+    ntfs_volume_imports clean || { bad "the dirty volume was not tried: the clean one stopped the mode"; return; }
+    ntfs_volume_imports dirty
 }
 
 # room: the MiB used on the collection's file system, and whether the mover fills a set folder of $sys now (hidden until
