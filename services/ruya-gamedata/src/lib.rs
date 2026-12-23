@@ -2,7 +2,7 @@
 //! and tested on any host: the systems (`ruya-systems`, the data file `/usr/share/ruyaos/systems.toml`),
 //! the layout of the collection (`layout.rs`), the index of its entries and its pages
 //! (`index.rs`; the shape rules of an entry's members, which the mover shares, are
-//! `entry_rules.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
+//! `entry_rules.rs`) and the calls
 //! (`collection.rs`), and the mover that copies an import's staged sets in and writes the index
 //! (`mover.rs`, RUY-1310; its plan and sweep `pending.rs`, the storage traits and their folders
 //! `fsio.rs`, RUY-1809; the duplicate rule `twins.rs`, RUY-1930), the ROM
@@ -18,8 +18,9 @@
 //! `ruya_seqpacket::client`. The box art store (`art.rs`, RUY-1796): the art folder's writes and
 //! removals, and OpenArt's lookup, over what the folder holds in memory (`art_folder.rs`,
 //! RUY-1442); the cover fetch of identified entries (`covers.rs`, RUY-1797) and the pictures refused
-//! for good (`missed.rs`). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
-//! through the read-only view, is Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
+//! for good (`missed.rs`). Every fd the service hands out comes from the crate
+//! `ruya-fd-door` (the rule, and the open through the read-only view; `open.rs` holds the view's path
+//! and the service's descriptor limit); the D-Bus front end is `dbus.rs`.
 
 pub mod art;
 pub mod art_folder;
@@ -29,7 +30,6 @@ pub mod covers;
 pub mod dbus;
 pub mod devices;
 pub mod entry_rules;
-pub mod fdrule;
 pub mod fetch;
 pub mod fsio;
 pub mod ident;

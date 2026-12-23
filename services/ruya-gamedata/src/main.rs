@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use ruya_fd_door::open::ViewOpener;
 use ruya_gamedata::art;
 use ruya_gamedata::collection::{Collection, Shared, Work};
 use ruya_gamedata::covers::Covers;
@@ -33,7 +34,7 @@ use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
-use ruya_gamedata::open::{self, ViewOpener};
+use ruya_gamedata::open;
 use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
 use ruya_gamedata::settings::{SettingsFile, SettingsStore};

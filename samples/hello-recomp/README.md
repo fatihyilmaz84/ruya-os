@@ -30,7 +30,7 @@ This is the whole way for any port you build yourself (RuyaOS ships no third-par
 6. **Import your copy.** Open the ROM Manager and choose Import from USB: pick the stick, look at the preview (a `.ch8` file is CHIP-8) and import. Your copy is now in the collection.
 7. **Play it.** Start it from Games: until a matching copy is in the collection its page says "It plays your own copy of ... Import it from a USB drive."; with one it says "Uses your copy of ...", and Play asks you once whether the port may use it, then starts the port with your copy.
 
-`vm-play-check.sh rom-door` checks step 7 on an image (RUY-1973); it does not run steps 5 and 6 (it installs the package through `incoming/` and seeds the copy as root: no USB install or import runs). The port reads your copy from the fd the console opened and keeps its save in `$XDG_DATA_HOME/saves/` like any `.play` game.
+`vm-play-check.sh rom-door` checks step 7 on an image (RUY-1973); it does not run steps 5 and 6 (it installs the package through `incoming/` and seeds the copy as root: no USB install or import runs). The port reads your copy from the fd the console opened and keeps its save state in `$XDG_DATA_HOME/states/` like any `.play` game.
 
 ## Layout
 

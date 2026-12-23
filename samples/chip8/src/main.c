@@ -8,7 +8,7 @@
  *    fallback; it never sees the Guide button (the console pauses the game itself);
  *  - the ROM from the door: the one it was started with, else a pick of the player (only when
  *    nothing is held: a held read that fails ends it with its sentence);
- *  - one save per ROM in $XDG_DATA_HOME/saves/, written atomically with a .bak;
+ *  - one save state per ROM, through ruya-saves (samples/ruya-saves), named by the record's SHA-1;
  *  - Platform1.Lifecycle: it registers, saves and answers SaveDone on Stopping; SIGTERM saves too.
  *
  *     chip8                  the ROM it was started with (--held), else ask the player (--pick)
@@ -43,7 +43,8 @@
 
 #include "chip8.h"
 #include "door.h"
-#include "save.h"
+#include "ask-replace.h"
+#include "ruya-saves.h"
 
 #define PLATFORM "org.ruyaos.Platform1"
 #define PLATFORM_PATH "/org/ruyaos/Platform1"
@@ -134,61 +135,59 @@ static void lifecycle_save_done(sd_bus *bus)
     sd_bus_message_unref(reply);
 }
 
-/* --- The save: one file per ROM, named by its entry id -------------------------------------- */
+/* --- The save: one state per ROM -------------------------------------------------------------- */
 
-/* $XDG_DATA_HOME/saves/<id>.state; inside Flatpak the variable points into ~/.var/app/<id>/data.
- * The id is 32 lowercase hex (door.c checked it), never a path. */
-static void slot_path(const char *id, char *out, size_t cap)
+/* It is a state, not a save: a copy of the whole machine, which only a build with the same layout can
+ * load. COMPAT names that layout; raise its number when chip8_serialise changes. */
+#define STATE_SLOT "resume"
+#define COMPAT "chip8-1"
+
+/* The states of this ROM. The name is the record's SHA-1, never the entry id (random) and never a hash
+ * made here (the record's leaves a copier header out). A ROM from a path has no record: its folder is
+ * the app's own id for it, the CRC-32 of its bytes. */
+static int open_states(const struct door_rom *rom, const Chip8 *m, ruya_saves **saves)
 {
-    const char *base = getenv("XDG_DATA_HOME");
-    char fallback[512], dir[600];
-    if (!base || !*base) {
-        const char *home = getenv("HOME");
-        snprintf(fallback, sizeof fallback, "%s/.local/share", home ? home : ".");
-        base = fallback;
-    }
-    snprintf(dir, sizeof dir, "%s/saves", base);
-    save_mkdirs(dir);
-    snprintf(out, cap, "%s/%s.state", dir, id);
+    static const char *const accepts[] = {COMPAT, NULL};
+    const ruya_saves_options options = {.accepts = accepts};
+    char game[16];
+    snprintf(game, sizeof game, "crc-%08x", (unsigned)m->rom_crc);
+    return rom->sha1[0] ? ruya_saves_open_rom(rom->sha1, SYSTEM_ID, rom->title, &options, saves)
+                        : ruya_saves_open(game, &options, saves);
 }
 
-static int load_one(const char *path, Chip8 *m)
+/* Restores the state of this ROM into `m`: 0, 1 (the last one was damaged: the one before it) or a
+ * negative errno, when `m` is as it was. */
+static int load_state(ruya_saves *saves, Chip8 *m)
 {
-    size_t len = 0;
-    char *bytes = save_read(path, &len);
     Chip8 saved;
-    int r = -1;
-    if (!bytes)
-        return -1;
-    if (chip8_restore(&saved, (const uint8_t *)bytes, len) == 0 && saved.rom_crc == m->rom_crc &&
-        saved.rom_len == m->rom_len) {
+    void *data = NULL;
+    size_t len = 0;
+    int r = ruya_saves_read(saves, RUYA_STATE, STATE_SLOT, &data, &len);
+    if (r >= 0 && (chip8_restore(&saved, data, len) != 0 || saved.rom_crc != m->rom_crc || saved.rom_len != m->rom_len))
+        r = -EBADMSG; /* whole, but not a machine of this ROM */
+    if (r >= 0) {
         saved.keys = 0;
         *m = saved;
-        r = 0;
     }
-    free(bytes);
+    free(data);
     return r;
 }
 
-/* Restores the save of this ROM: the file, else its .bak. A save of another ROM, or a damaged
- * one, is not used. 0 (the file), 1 (the .bak) or 2 (none: `m` is a new game). */
-static int load_state(const char *slot, Chip8 *m)
-{
-    char bak[720];
-    snprintf(bak, sizeof bak, "%s.bak", slot);
-    if (load_one(slot, m) == 0)
-        return 0;
-    return load_one(bak, m) == 0 ? 1 : 2;
-}
-
-static void save_state(const char *slot, const Chip8 *m, const char *why)
+static void save_state(ruya_saves *saves, const struct door_rom *rom, const Chip8 *m, const char *why)
 {
     uint8_t buf[CHIP8_SAVE_SIZE];
     size_t n = chip8_serialise(m, buf, sizeof buf);
-    if (n > 0 && save_atomic(slot, buf, n) == 0)
-        printf("saved %s (%s)\n", slot, why);
+    ruya_save_info info = {.kind = RUYA_STATE, .slot = STATE_SLOT, .title = "Where you stopped", .autosave = 1,
+                           .compat = COMPAT};
+    ruya_saves *again = NULL;
+    int err = saves ? 0 : open_states(rom, m, &again); /* it could not be opened at the start */
+    if (err == 0)
+        err = ruya_saves_write(saves ? saves : again, &info, buf, n);
+    ruya_saves_close(again);
+    if (err >= 0)
+        printf("saved %s (%s)\n", STATE_SLOT, why);
     else
-        fprintf(stderr, "chip8: cannot save to %s: %s\n", slot, strerror(errno));
+        fprintf(stderr, "chip8: cannot save: %s\n", strerror(-err));
     fflush(stdout);
 }
 
@@ -309,6 +308,34 @@ static void show_message(struct app *a, const char *message)
         }
         SDL_Delay(50);
     }
+}
+
+/* The state there is could not be loaded (`err`), and may still be good: another version made it, or no
+ * memory was left. So a new game does not save over it unless the player says so. 1: they do. */
+static int ask_replace(struct app *a, ruya_saves *saves, int err)
+{
+    struct ask question;
+    enum ask_answer answer = ASK_NONE;
+    ask_start(&question, "Where you stopped", err, saves, RUYA_STATE, STATE_SLOT);
+    printf("chip8: %s could not be loaded. %s\n", question.what, question.why);
+    fflush(stdout);
+    while (!a->headless && answer == ASK_NONE && !g_terminate && !g_stopping) {
+        SDL_Event e;
+        while (answer == ASK_NONE && SDL_PollEvent(&e)) {
+            handle_pad_event(a, &e);
+            if (e.type == SDL_EVENT_QUIT)
+                g_terminate = 1;
+            answer = ask_event(&question, &e);
+        }
+        ask_draw(a->renderer, &question, a->pad != NULL);
+        SDL_RenderPresent(a->renderer);
+        if (a->bus) {
+            while (sd_bus_process(a->bus, NULL) > 0)
+                ;
+        }
+        SDL_Delay(10);
+    }
+    return answer == ASK_REPLACE;
 }
 
 /* The ROM, from the door. 0 with the ROM, 1 with `message`. */
@@ -539,13 +566,14 @@ int main(int argc, char **argv)
 {
     enum mode mode = MODE_DEFAULT;
     struct app app;
-    struct door_rom *rom = malloc(sizeof *rom);
+    struct door_rom *rom = calloc(1, sizeof *rom);
+    ruya_saves *saves = NULL;
     Chip8 *m = malloc(sizeof *m);
-    char message[DOOR_MESSAGE], slot[700];
+    char message[DOOR_MESSAGE];
     long frames = 0;
     const char *rom_path = NULL;
     struct sigaction sa;
-    int i, from, answered = 0;
+    int i, from, may_save, answered = 0;
 
     memset(&app, 0, sizeof app);
     app.headless = 0;
@@ -573,8 +601,8 @@ int main(int argc, char **argv)
     if (!rom || !m)
         return 1;
     if (rom_path) {
-        /* The file first: a port that cannot read its ROM fails before it opens a window. The save
-         * is named by the file's content (a path or an fd number says nothing about the game). */
+        /* The file first: a port that cannot read its ROM fails before it opens a window. Its id here
+         * is made from the file's content (a path or an fd number says nothing about the game). */
         if (door_file(rom_path, rom, message, sizeof message) != 0) {
             fprintf(stderr, "chip8: %s\n", message);
             return 1;
@@ -627,22 +655,30 @@ int main(int argc, char **argv)
         goto out;
     }
 
-    slot_path(rom->id, slot, sizeof slot);
-    from = load_state(slot, m);
+    from = open_states(rom, m, &saves);
     if (from == 0)
-        printf("save: restored %s\n", slot);
+        from = load_state(saves, m);
+    if (from == 0)
+        printf("save: restored %s\n", STATE_SLOT);
     else if (from == 1)
-        printf("save: %s is missing or damaged, restored the backup\n", slot);
+        printf("save: %s is damaged, restored the one before it\n", STATE_SLOT);
+    else if (from == -ENOENT)
+        printf("save: none, a new game (%s)\n", strerror(-from));
     else
-        printf("save: none, a new game (%s)\n", slot);
+        printf("save: not loaded, a new game (%s)\n", strerror(-from));
+    may_save = from >= 0 || from == -ENOENT || ask_replace(&app, saves, from);
 
     if (app.headless) {
         run_headless(&app, m, frames);
     } else if (run_window(&app, m) != 0) {
         goto out; /* the ROM stopped itself: nothing worth saving */
     }
-    printf("%s, saving\n", g_stopping ? "Stopping" : g_terminate ? "SIGTERM" : "done");
-    save_state(slot, m, g_stopping ? "stopping" : g_terminate ? "sigterm" : "quit");
+    if (may_save) {
+        printf("%s, saving\n", g_stopping ? "Stopping" : g_terminate ? "SIGTERM" : "done");
+        save_state(saves, rom, m, g_stopping ? "stopping" : g_terminate ? "sigterm" : "quit");
+    } else {
+        printf("not saved: %s could not be loaded and is kept\n", STATE_SLOT);
+    }
     if (app.bus && g_stopping) {
         lifecycle_save_done(app.bus);
         answered = 1;
@@ -651,6 +687,7 @@ out:
     /* A Stopping that found nothing to save (no ROM yet) is answered all the same. */
     if (app.bus && g_stopping && !answered)
         lifecycle_save_done(app.bus);
+    ruya_saves_close(saves);
     sd_bus_flush_close_unref(app.bus);
     if (!app.headless) {
         if (app.pad)

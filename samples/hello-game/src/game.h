@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ruya-saves.h"
+
 /* The world is 1920 x 1080; the window scales it to the real screen. */
 #define WORLD_W 1920.0f
 #define WORLD_H 1080.0f
@@ -27,18 +29,36 @@ void game_new(GameState *g, uint32_t rnd);
 /* Moves the player by (dx, dy) in -1..1 units per second. Returns 1 if a coin was collected. */
 int game_step(GameState *g, float dx, float dy, float dt, uint32_t rnd);
 
-/* The save file's text, with a CRC-32 of everything before the last line. Returns its length. */
+/* The one slot of this game, and the most text its save has. */
+#define GAME_SLOT "slot1"
+#define GAME_TEXT 512
+
+/* The save's own bytes: a version line, then one line per value. Returns their length. */
 size_t game_serialise(const GameState *g, char *out, size_t cap);
 
-/* Parses that text. Returns 0, or -1 if it is damaged, from another version, or its CRC fails. */
+/* Parses that text. Returns 0, or -1 if it is not this version's (`g` is unchanged). */
 int game_parse(const char *text, GameState *g);
 
-/* Loads `path`, else `path.bak`. Returns 0 (path), 1 (the .bak) or 2 (neither: `g` is unchanged). */
-int game_load(const char *path, GameState *g);
+/* The game's saves, and what became of the load. */
+typedef struct {
+    ruya_saves *saves;
+    int failed; /* 0, or why the save that is there could not be loaded: a negative errno */
+} GameSaves;
 
-/* Saves atomically (save_atomic). Returns 0, or -1 with errno set. */
-int game_save(const char *path, const GameState *g);
+/* Opens the saves. 0, or a negative errno of ruya_saves_open. */
+int game_open(GameSaves *s);
 
-uint32_t crc32_of(const void *data, size_t len);
+/* Loads the slot: 0, 1 (the last save was damaged: this is the one before it) or a negative errno,
+ * when `g` is unchanged. Only -ENOENT means that there is no save. After any other one the save may
+ * still be good (a newer version made it, no memory was left), so `failed` is set and the game does
+ * not save over it by itself. */
+int game_load(GameSaves *s, GameState *g);
+
+/* Saves the slot. `autosave`: the game does it by itself, not the player; -ECANCELED then while
+ * `failed` is set. When the player does it, they chose to replace that save, and `failed` is cleared.
+ * Any negative errno means it is not saved. */
+int game_save(GameSaves *s, const GameState *g, int autosave);
+
+void game_close(GameSaves *s);
 
 #endif

@@ -9,7 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ruya-ids = { path = "../ruya-ids" }  # the system-id and entry-id rules (RUY-1276)
 ruya-systems = { path = "../ruya-systems" }  # the systems file: the one parser, shared with ruya-platform (RUY-1295)
-ruya-accounts = { path = "../ruya-accounts" }  # may_be_profile_uid: the uids an app can run as, the owners the fd rule refuses
+ruya-fd-door = { path = "../ruya-fd-door" }  # the fd rule, the opener through the read-only view and ViewFd (RUY-2213)
 ruya-fs = { path = "../ruya-fs" }  # the collection's writes (0700 folders, never through a link) and the capped read of the index
 serde = { version = "1", features = ["derive"] }  # the index, unknown fields refused (already in the tree)
 serde_json = { version = "1", features = ["raw_value"] }  # the index file; raw_value keeps a left-out entry as written (a feature, no crate)
@@ -26,8 +26,7 @@ ruya-romimport-wire = { path = "../ruya-romimport-wire" }  # the import helper's
 ruya-users = { path = "../ruya-users" }  # the import helper's uid by name, the owner of every staged file (RUY-1384)
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# The view root's open and fstat of the fd door (ADR-048 A10; the member's open is ruya-fs's
-# open_file_on_mount), and the non-dumpable process; already in the tree
+# The volume check and the free room (`fs`), and the non-dumpable process; already in the tree
 # (ruya-fs, ruya-profiles), the features add no crate. `time`: the clock that counts the time the
 # console slept (worker.rs, RUY-1442).
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "time"] }

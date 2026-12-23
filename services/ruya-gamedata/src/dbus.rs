@@ -1,5 +1,5 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs`,
+//! `layout.rs`, `ruya-fd-door`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs`,
 //! `volume.rs`, `scan.rs` and `art.rs`; this file converts the filters, the records and the id
 //! lists, runs Delete, FixMatch, SetSystem, DeleteArtwork and an import's or a scan's start off the bus's
 //! executor, starts an import
@@ -18,6 +18,7 @@ use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
+use ruya_fd_door::open::ViewOpener;
 use ruya_ids::ArtRole;
 
 use crate::art::{ArtStore, Tokens};
@@ -30,7 +31,6 @@ use crate::index::{Entry, EntryState, Filter, ManageFilter};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
-use crate::open::ViewOpener;
 use crate::refusals::NamedProblem;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
 use crate::set_system::{set_system, Kept, Reason};

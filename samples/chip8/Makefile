@@ -5,12 +5,16 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
 
+# The saves library: this repository's one copy. An emulator of your own has the two files beside its own.
+SAVES ?= ../ruya-saves
+
 all: chip8
 
 # SDL3 (the window, the controller, the beep) and sd-bus (libsystemd: the ROM door and the
 # lifecycle events), both in the freedesktop runtime.
-chip8: src/main.c src/door.c src/chip8.c src/save.c
->$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
+HEADERS = src/door.h src/chip8.h $(SAVES)/ruya-saves.h $(SAVES)/ask-replace.h
+chip8: src/main.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c $(HEADERS)
+>$(CC) $(CFLAGS) -I$(SAVES) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $(filter %.c,$^) $(shell pkg-config --libs sdl3 libsystemd)
 
 # The test ROM is text in the repository (rom/test.ch8.hex) and a binary only here, git-ignored.
 hex2bin: tools/hex2bin.c
@@ -20,18 +24,26 @@ tests/test.ch8: rom/test.ch8.hex hex2bin
 >./hex2bin rom/test.ch8.hex $@
 
 # The machine needs no SDL and no bus: its own test, run on any Linux with a C compiler.
-test-core: tests/test-core.c src/chip8.c
->$(CC) $(CFLAGS) -o $@ $^
+test-core: tests/test-core.c src/chip8.c src/chip8.h
+>$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
-# The core's test, then the player against the developer mock on a private bus (tests/run.sh).
-test: chip8 test-core tests/test.ch8
+# The player without a screen, and its question about a state it cannot load. Its test includes src/main.c.
+WRAPPED = open SDL_Delay SDL_PollEvent SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
+comma = ,
+QUESTION = tests/test-question.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
+test-question: $(QUESTION) src/main.c $(HEADERS) $(SAVES)/tests/drive-question.h $(SAVES)/tests/temp-folder.h
+>$(CC) $(CFLAGS) -D_GNU_SOURCE -U_FORTIFY_SOURCE -I$(SAVES) $(shell pkg-config --cflags sdl3 libsystemd) $(WRAPPED:%=-Wl$(comma)--wrap=%) -o $@ $(QUESTION) $(shell pkg-config --libs sdl3 libsystemd)
+
+# The core's test, its question, then the player against the developer mock on a private bus (tests/run.sh).
+test: chip8 test-core test-question tests/test.ch8
 >./test-core tests/test.ch8
+>./test-question
 >sh tests/run.sh
 
 install: chip8
 >install -Dm755 chip8 $(DESTDIR)$(PREFIX)/bin/chip8
 
 clean:
->rm -f chip8 test-core hex2bin tests/test.ch8
+>rm -f chip8 test-core test-question hex2bin tests/test.ch8
 
 .PHONY: all test install clean
