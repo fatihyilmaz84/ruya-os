@@ -4,6 +4,7 @@
 //! [`Stdin`] is the Linux socket.
 
 use std::io;
+use std::time::Duration;
 
 /// One message as the socket gave it.
 #[derive(Debug, Default)]
@@ -19,6 +20,18 @@ impl Message {
     /// The bytes, `None` for a message that was cut or came with a descriptor.
     pub fn plain(self) -> Option<Vec<u8>> {
         (!self.truncated && self.fds == 0).then_some(self.data)
+    }
+}
+
+/// The descriptors are counted and closed here.
+#[cfg(target_os = "linux")]
+impl From<crate::Received> for Message {
+    fn from(got: crate::Received) -> Message {
+        Message {
+            data: got.data,
+            fds: got.fds.len(),
+            truncated: got.truncated,
+        }
     }
 }
 
@@ -47,6 +60,13 @@ pub trait Connection {
     }
 }
 
+/// A connection that carries several requests, one after the other (`ruya-romfetch`'s session).
+pub trait Session: Connection {
+    /// [`Connection::receive`], waiting at most `within`: `None` when nothing came in that time.
+    /// The end of the connection is a message without a byte.
+    fn receive_within(&mut self, max: usize, within: Duration) -> io::Result<Option<Message>>;
+}
+
 /// The connection on standard input.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
@@ -61,19 +81,22 @@ impl Connection for Stdin {
 
     fn receive(&mut self, max: usize) -> io::Result<Message> {
         use std::os::fd::AsFd as _;
-        // Room for one descriptor, so a message that brings any is seen; they are counted and
-        // closed here.
-        let got = crate::receive(io::stdin().as_fd(), max, 1)?;
-        Ok(Message {
-            data: got.data,
-            fds: got.fds.len(),
-            truncated: got.truncated,
-        })
+        // Room for one descriptor, so a message that brings any is seen.
+        crate::receive(io::stdin().as_fd(), max, 1).map(Message::from)
     }
 
     fn send(&mut self, message: &[u8]) -> io::Result<()> {
         use std::os::fd::AsFd as _;
         crate::send(io::stdin().as_fd(), message)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Session for Stdin {
+    fn receive_within(&mut self, max: usize, within: Duration) -> io::Result<Option<Message>> {
+        use std::os::fd::AsFd as _;
+        let got = crate::receive_within(io::stdin().as_fd(), max, 1, within)?;
+        Ok(got.map(Message::from))
     }
 }
 
