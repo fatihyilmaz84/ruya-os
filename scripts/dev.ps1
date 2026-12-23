@@ -180,7 +180,8 @@ function Invoke-Native([string]$Name, [scriptblock]$Block) {
 # loop is the watchdog: a step whose files stay the same size for RUYA_STALL_MINUTES (default 10) prints one
 # STALLED line naming the step; it never kills anything (the wait goes on), unless the caller gives -LimitMin.
 # -LimitMin (RUY-2197): past it the step and every process it started are ended, also one whose own parent is gone
-# (Git Bash leaves such: a kill by parent and child misses them), through a job object. LimitHit says so.
+# (Git Bash leaves such: a kill by parent and child misses them), through a job object. LimitHit says so,
+# Survivors names what was still there 30 s later (it is printed too).
 function Get-StallMinutes {
     $n = 0.0
     if ($env:RUYA_STALL_MINUTES -and [double]::TryParse($env:RUYA_STALL_MINUTES, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -gt 0) { return $n }
@@ -207,6 +208,7 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
         throw "$Tag could not be put into a job object, so its time limit would not hold"
     }
     $limitHit = $false
+    $survivors = @()
     $stepName = if ($script:StepName) { $script:StepName } else { $Tag }
     $stallMin = Get-StallMinutes
     $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
@@ -220,8 +222,8 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
         $now = & $Clock
         if ($job -and $now -ge $LimitMin) {
             $limitHit = $true
-            $null = [RuyaOS.ProcessJob]::TerminateJobObject($job, 1)
-            $p.WaitForExit()
+            $survivors = @(Stop-ProcessJob $job)
+            if ($survivors) { Write-Host "NOT ENDED: $Tag is past its limit of $LimitMin min and these are still there: $($survivors -join ', ')" -ForegroundColor Yellow }
             break
         }
         $size = 0L
@@ -238,7 +240,8 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
     }
     $text = ((Read-SharedText $outFile) + (Read-SharedText $errFile)).TrimEnd()
     if ($job) { $null = [RuyaOS.ProcessJob]::CloseHandle($job) }
-    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text; LimitHit = $limitHit }
+    $exitCode = if ($p.HasExited) { $p.ExitCode }   # none for a step that survived its end
+    [pscustomobject]@{ ExitCode = $exitCode; Text = $text; LimitHit = $limitHit; Survivors = $survivors }
 }
 
 # A Windows job object: what a process in it starts is in it too, whatever becomes of the parents.
@@ -248,12 +251,39 @@ function New-ProcessJob {
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateJobObject(IntPtr security, string name);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool QueryInformationJobObject(IntPtr job, int what, IntPtr buffer, int length, IntPtr used);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);
 '@
     }
     $job = [RuyaOS.ProcessJob]::CreateJobObject([IntPtr]::Zero, $null)
     if ($job -eq [IntPtr]::Zero) { throw "no job object: a time limit would not hold" }
     return $job
+}
+
+# The pids of the processes in the job (the first 500).
+function Get-ProcessJobPids([IntPtr]$Job) {
+    $m = [Runtime.InteropServices.Marshal]
+    $size = 8 + 500 * [IntPtr]::Size
+    $buffer = $m::AllocHGlobal($size)
+    try {
+        # 3 = JobObjectBasicProcessIdList: two counts (assigned, listed), then the pids. 234 = more than fit: the list is good.
+        if (-not [RuyaOS.ProcessJob]::QueryInformationJobObject($Job, 3, $buffer, $size, [IntPtr]::Zero)) {
+            $why = $m::GetLastWin32Error()
+            if ($why -ne 234) { throw "the job's processes cannot be listed (error $why)" }
+        }
+        $n = $m::ReadInt32($buffer, 4)
+        for ($i = 0; $i -lt $n; $i++) { [int]$m::ReadIntPtr($buffer, 8 + $i * [IntPtr]::Size) }
+    } finally { $m::FreeHGlobal($buffer) }
+}
+
+# Ends every process in the job and waits up to 30 s for them; returns what is still there, "name pid" each.
+function Stop-ProcessJob([IntPtr]$Job) {
+    if (-not [RuyaOS.ProcessJob]::TerminateJobObject($Job, 1)) {
+        Write-Host "    the job was not ended (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" -ForegroundColor Yellow
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (($left = @(Get-ProcessJobPids $Job)) -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
+    foreach ($id in $left) { "$((Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName) $id" }
 }
 
 # One cargo-deny call: its report goes into the log, the exit code is returned.
@@ -3806,17 +3836,26 @@ function Test-NativeCaptureLimit {
     [IO.File]::WriteAllText($top, ($start -f "-File `"$($middle -replace "'", "''")`"") + "`$c.WaitForExit(); 'middle gone'; Start-Sleep 120`n", $utf8)
     $topOut = Join-Path $Repo "output\native-capture-limit.out.txt"
     $clock = { if ((Read-SharedText $topOut) -match "middle gone") { 5 } else { 0 } }
-    $orphan = $null
+    $orphan = $null; $one = $null
     try {
         $r = Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$top`"") "native-capture-limit" $clock -LimitMin 5
         $orphanPid = [int](Get-Content -LiteralPath $pidFile)
         $orphan = Get-Process -Id $orphanPid -ErrorAction SilentlyContinue
         $orphanGone = -not $orphan -or $orphan.WaitForExit(10000)
         $quick = Invoke-NativeCaptured $ps @("-NoProfile", "-Command", "`"exit 3`"") "native-capture-limit" -LimitMin 5
-        $ok = $r.LimitHit -and $orphanGone -and -not $quick.LimitHit -and $quick.ExitCode -eq 3
-        if (-not $ok) { Write-Host "    limit hit $($r.LimitHit), orphan gone $orphanGone; a quick step: limit hit $($quick.LimitHit), exit $($quick.ExitCode)" -ForegroundColor Yellow }
+        # The list of survivors is read from the job: it names a process that is there, and none once it is ended.
+        $job = New-ProcessJob
+        $one = Start-Process $ps -ArgumentList "-NoProfile", "-Command", "Start-Sleep 120" -NoNewWindow -PassThru
+        $null = $one.Handle
+        $null = [RuyaOS.ProcessJob]::AssignProcessToJobObject($job, $one.Handle)
+        $listed = @(Get-ProcessJobPids $job) -contains $one.Id
+        $left = @(Stop-ProcessJob $job)
+        $null = [RuyaOS.ProcessJob]::CloseHandle($job)
+        $ok = $r.LimitHit -and $orphanGone -and $r.Survivors.Count -eq 0 -and $listed -and $left.Count -eq 0 -and $one.HasExited `
+            -and -not $quick.LimitHit -and $quick.ExitCode -eq 3
+        if (-not $ok) { Write-Host "    limit hit $($r.LimitHit), orphan gone $orphanGone, survivors '$($r.Survivors -join ', ')'; one process: listed $listed, left '$($left -join ', ')', exited $($one.HasExited); a quick step: limit hit $($quick.LimitHit), exit $($quick.ExitCode)" -ForegroundColor Yellow }
     } finally {
-        if ($orphan -and -not $orphan.HasExited) { $orphan.Kill() }
+        foreach ($q in $orphan, $one) { if ($q -and -not $q.HasExited) { $q.Kill() } }
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     Record "native capture limit self-check (a step past its limit ends with a process whose parent is gone; one inside it keeps its exit code)" $ok
