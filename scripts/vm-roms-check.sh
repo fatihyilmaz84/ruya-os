@@ -167,14 +167,19 @@
 #            <file2>` plants both, two entries (vm-play-check.sh rom-tile, RUY-2110), also over a `seed chip8 <file>`
 #            `seed cover <file> <picture>` is `seed chip8 <file>` with <picture> (a WebP file) as the entry's box art
 #            (vm-rom-manager-check.sh art, RUY-1800); `clean` removes both
-#   default-app  (RUY-1817, ADR-048 A17 and A31; not part of check: it installs vm-platform-check.sh's fixture apps and
+#   default-app  (RUY-1817 and RUY-1820, ADR-048 A17 and A31; not part of check: it installs vm-platform-check.sh's fixture apps and
 #            sources that file for its helpers, so it needs what `vm-platform-check.sh manage` needs) ruya-platform's one
 #            call at Library1 about who plays a game: as ruya-platform PlayWithCandidates answers, SetPlayWith and
 #            PlayWith are AccessDenied; then the real ROM Manager, launched by Session1, asks the manager door over its
 #            own connection: with no emulator of the seeded nes entry HasApp is false and DefaultApp has no name,
 #            nothing chosen and installed false; with the fixture emulator HasApp and installed are true and the name is
 #            the emulator's; with the player's choice stored chosen is true; an id no entry has is not-found; each HasApp
-#            is what Library1's PlayWithCandidates of the entry, read as root, says. Everything it made is removed
+#            is what Library1's PlayWithCandidates of the entry, read as root, says. Last (RUY-1820, A31) a ROM only a port
+#            plays: the chip8 test ROM and vm-play-check.sh rom-door's sample (romport) installed; HasApp of the entry is true,
+#            DefaultApp of chip8 says installed false, and after the port's removal HasApp is false. That step needs
+#            vm-play-check.sh next to this script and chip8, test.ch8.hex, hello-recomp-package.zip and ruya-pack as rom-door
+#            does (without them it says SKIP). Everything it made is removed; the player's choice for nes is only touched when
+#            the fixture is the one app that plays it
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone, `seedids chip8 two` the second's behind it
 #   seedart  prints what an art call must hand out of `seed big`'s 32 covers, a line each, the single file's first:
@@ -1830,16 +1835,33 @@ check_access() {
 }
 
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
-da_plays() { candidates_of "$rl_item" | grep -qF "\"$appa\""; }
-da_clean() { stop_all "$image_app"; rl_clean; }
-# da_asks <label> <entry id> <want HasApp> <want DefaultApp>: the manager's two reads on its own connection, and Library1's word.
+# da_chose: the mode stored its own choice for nes, which the clean-up takes back; without it the player's stays. da_port:
+# the id part of the port the mode installed (vm-play-check.sh romport), "" when there is none to remove.
+da_chose=""
+da_port=""
+da_lists() { candidates_of "$1" | grep -qF "\"$2\""; }
+da_no_app() { [ "$(candidates_of "$1")" = 'saa{sv} "ok" 0' ]; }
+da_port_remove() {
+    local out
+    [ -n "$da_port" ] || return 0
+    out="$(bash "$da_play" romport remove "$da_port" 2>&1)" || { bad "the port was not removed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return 1; }
+    da_port=""
+}
+da_clean() {
+    stop_all "$image_app"
+    da_port_remove
+    [ -n "$da_chose" ] || rl_item=""   # rl_clean clears the choices only for an item
+    rl_clean
+}
+# da_asks <label> <entry id> <want HasApp> <want DefaultApp> [<system, default nes>]: the manager's two reads on its own
+# connection, and Library1's word on the entry.
 da_asks() {
     local out has app root=false
-    out="$(mg_ask "$user" "$dir" "HasApp=$2" DefaultApp=nes)"
+    out="$(mg_ask "$user" "$dir" "HasApp=$2" "DefaultApp=${5:-nes}")"
     has="$(echo "$out" | sed -n 's/^manage HasApp //p')"; app="$(echo "$out" | sed -n 's/^manage DefaultApp //p' | sed 's/ *$//')"
     [ "$has" = "$3" ] && ok "$1: HasApp is $3" || bad "$1: HasApp is '$has' ($(echo $out)), want '$3'"
     [ "$app" = "$4" ] && ok "$1: DefaultApp (chosen, installed, name) is $4" || bad "$1: DefaultApp is '$app' ($(echo $out)), want '$4'"
-    out="$(candidates_of "$rl_item")"
+    out="$(candidates_of "rom:$2")"
     case "$out" in 'saa{sv} "ok" 0') ;; 'saa{sv} "ok" '*) root=true ;; *) root="$out" ;; esac
     [ "$has" = "ok $root" ] && ok "$1: that is what Library1 says of the entry" || bad "$1: HasApp is '$has', Library1's candidates of the entry: $root"
 }
@@ -1870,18 +1892,54 @@ check_default_app() {
 
     echo "--- an emulator of nes is installed"
     emu_systems=nes setup_apps || return
-    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(candidates_of "$rl_item")"; return; }
+    wait_for "$da_wait" da_lists "$rl_item" "$appa" && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(candidates_of "$rl_item")"; return; }
     rm_launch || return
     da_asks "the only emulator" "$one" "ok true" "ok false true $da_name"
-    out="$(play_with_as_shell SetPlayWith sssb "$pid" system:nes "$appa" false)"
-    [ "$out" = 's "ok"' ] && ok "the player chose it for nes" || bad "SetPlayWith system:nes: $out"
-    da_asks "the chosen emulator" "$one" "ok true" "ok true true $da_name"
+    # Only with the fixture alone: with another emulator of nes a choice of the player's could be stored, and lost.
+    out="$(candidates_of system:nes)"
+    case "$out" in
+    'saa{sv} "ok" 1 '*)
+        da_chose=1
+        out="$(play_with_as_shell SetPlayWith sssb "$pid" system:nes "$appa" false)"
+        [ "$out" = 's "ok"' ] && ok "the player chose it for nes" || bad "SetPlayWith system:nes: $out"
+        da_asks "the chosen emulator" "$one" "ok true" "ok true true $da_name" ;;
+    *) bad "another app plays nes, the player's choice for it is left alone: $out" ;;
+    esac
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+    check_default_port
+}
+# The port (RUY-1820, ADR-048 A31): a chip8 ROM that only a .play plays, which is vm-play-check.sh rom-door's sample. HasApp
+# of the ROM counts the port, DefaultApp of its system does not. Without the built sample the step says SKIP.
+check_default_port() {
+    local rom id out rc app
+    echo "--- a ROM only a port plays"
+    [ -f "$da_play" ] || { bad "vm-play-check.sh must be next to this script"; return; }
+    [ -f "$c8_hex" ] || { echo "SKIP: the port step: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; return; }
+    rom="$work/test.ch8"
+    c8_rom "$rom" || { bad "the test ROM made from $c8_hex is not $c8_bytes bytes"; return; }
+    id="$(bash "$roms_check" seedids chip8)"
+    out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id" || { bad "the chip8 seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    wait_for "$da_wait" library_knows "rom:$id" || { bad "Library1 does not know rom:$id: $(candidates_of "rom:$id")"; return; }
+    da_port=defaultapp
+    out="$(bash "$da_play" romport install "$da_port" 2>&1)"; rc=$?
+    if [ "$rc" = 2 ]; then da_port=""; echo "SKIP: the port step: $(echo "$out" | sed -n 's/^SKIPPED: //p')"; return; fi
+    [ "$rc" = 0 ] || { bad "the port is not installed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    app="$(echo "$out" | tail -n 1)"
+    wait_for "$da_wait" da_lists "rom:$id" "$app" && ok "Library1 lists the port $app as the ROM's candidate" || { bad "Library1 does not list $app for rom:$id: $(candidates_of "rom:$id")"; return; }
+    rm_launch || return
+    da_asks "only a port" "$id" "ok true" "ok false false" chip8
+    if da_port_remove; then
+        wait_for "$da_wait" da_no_app "rom:$id" || bad "Library1 still lists an app for rom:$id: $(candidates_of "rom:$id")"
+        da_asks "the port uninstalled" "$id" "ok false" "ok false false" chip8
+    fi
     stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
 }
 
 case "$mode" in
 default-app)
     da_wait="$roms_wait"; da_ghost="$ghost"; da_name="Test Platform Emu"   # (emu_metainfo's name)
+    da_play="${PLAT_PLAY_CHECK:-$here/vm-play-check.sh}"
     # shellcheck source=vm-platform-check.sh
     . "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
     signed_in || exit 1
