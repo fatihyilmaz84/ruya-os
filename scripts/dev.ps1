@@ -69,6 +69,9 @@ if ($refusal) {
     exit $HostLockNotRunExit
 }
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
+# A build ends its MSBuild nodes (RUY-2197): the reused ones stayed, 11 per build and about 140 MB each, for 1 to 3 s
+# saved on the next build. cmake --build passes the variable on to MSBuild.
+$env:MSBUILDDISABLENODEREUSE = "1"
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
 $KitBuild = Join-Path $Repo "shell\build-kit-win"
