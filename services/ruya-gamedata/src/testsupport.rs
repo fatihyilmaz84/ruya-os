@@ -47,9 +47,8 @@ pub(crate) fn chd(tag: &[u8]) -> Vec<u8> {
 
 pub(crate) fn sha1_of(bytes: &[u8]) -> String {
     let mut sink = Vec::new();
-    copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64, 0)
-        .unwrap()
-        .1
+    let (_, dumps) = copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64, &[0]).unwrap();
+    dumps[0].sha1.clone()
 }
 
 /// The staged files of one job, in memory: number -> bytes and what fstat says.
@@ -149,6 +148,8 @@ pub(crate) struct Faulty {
     pub(crate) die_at_flush: bool,
     /// How often moves were to be flushed.
     pub(crate) flushes: usize,
+    /// How often a member of the collection was opened.
+    pub(crate) opens: usize,
     fail_flushes_at: Vec<usize>,
     moves: usize,
     fail_moves_at: Vec<usize>,
@@ -168,6 +169,7 @@ impl Faulty {
             die_after_move: None,
             die_at_flush: false,
             flushes: 0,
+            opens: 0,
             fail_flushes_at: Vec::new(),
             moves: 0,
             fail_moves_at: Vec::new(),
@@ -211,6 +213,7 @@ impl CollectionFs for Faulty {
         self.inner.finish(file)
     }
     fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.opens += 1;
         self.inner.open_member(set, name)
     }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
@@ -496,7 +499,12 @@ pub(crate) fn problems(moved: &Moved) -> Vec<&'static str> {
 /// A world with a needs-system cue set of three members (`.cue` names no system in the tests'
 /// systems) and a single nes file; their ids.
 pub(crate) fn planted() -> (World, String, String) {
-    let mut w = World::new();
+    planted_in(systems())
+}
+
+/// [`planted`] in a world with `systems`.
+pub(crate) fn planted_in(systems: Systems) -> (World, String, String) {
+    let mut w = World::with_systems(systems);
     let set = w.stage.entry(
         1,
         &[

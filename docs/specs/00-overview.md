@@ -1313,6 +1313,8 @@ Rejected: reading the files in SetSystem (500 files of any size against the door
 
 Consequences: SetSystem stays quick. An import may still file a headered file with no system beside its clean twin; SetSystem then answers `duplicate`. Entries imported earlier have no `dumps`.
 
+*As built (RUY-2197; host-tested, VM check pending: `vm-roms-check.sh manage`):* `Systems::header_lens` in ruya-systems, `dumps` in `index.rs` (`Entry::with_dumps`, `Entry::filed`). An entry without `dumps` whose header is not 0 (imported before this amendment) has no hash of its whole file, so point 6 cannot apply to it: it keeps the header and sha1 it has, a true pair of its file, and the journal says so.
+
 **A38. A refused picture costs no wait, and a returning network makes the try due** (answers RUY-2196; amends A35.4, A35.6 and A35.7; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-2196*
 
 Context: one picture the server refuses ended a run and cost the whole wait, and covers missed while the network was away waited for the timer.

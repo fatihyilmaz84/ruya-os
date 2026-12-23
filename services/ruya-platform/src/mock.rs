@@ -925,6 +925,15 @@ fn take_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
     Ok(())
 }
 
+/// The header the rule of `system` finds in the file `bytes`, and the SHA-1 of what follows it
+/// (ADR-048 A23).
+fn reading_of(systems: &Systems, system: &str, bytes: &[u8]) -> (u32, String) {
+    let header = systems.header_len(system, bytes.len() as u64);
+    let dump = ruya_systems::after_header(bytes, 0, header);
+    // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
+    (header as u32, sha1_hex(dump))
+}
+
 /// The SHA-1 of `bytes` in lowercase hex, as GameData1's records spell it.
 pub fn sha1_hex(bytes: &[u8]) -> String {
     use sha1::{Digest, Sha1};
@@ -960,11 +969,14 @@ impl MockGameData {
                 std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
                 read_only(&path)?;
                 // A set's member has no header (ADR-048 A23 point 3).
-                if e.members.len() == 1 {
-                    header = systems.header_len(&e.system, bytes.len() as u64);
-                }
-                let dump = ruya_systems::after_header(&bytes, 0, header);
-                members.push((m.name.clone(), bytes.len() as u64, sha1_hex(dump)));
+                let sha1 = if e.members.len() == 1 {
+                    let reading = reading_of(&systems, &e.system, &bytes);
+                    header = reading.0;
+                    reading.1
+                } else {
+                    sha1_hex(&bytes)
+                };
+                members.push((m.name.clone(), bytes.len() as u64, sha1));
             }
             let mut entry = MockEntry {
                 id: e.id.clone(),
@@ -973,8 +985,7 @@ impl MockGameData {
                 region: e.region.clone(),
                 primary: e.primary,
                 discs: u32::try_from(e.discs).unwrap_or(u32::MAX),
-                // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
-                header: header as u32,
+                header,
                 members,
                 matched: None,
                 art: None,
@@ -1300,7 +1311,9 @@ impl GameDataManage for MockGameData {
 
     /// GameData1's rule (ADR-048 A36): an entry it has not is `not-found`, one of the same members
     /// (by their SHA-1s, in any order) as an entry of `system` is that one's `duplicate`; the
-    /// others are filed, without their match and cover, and announced together.
+    /// others are filed, without their match and cover, and announced together. A single file has
+    /// the header and SHA-1 of the rule of `system` there (A37; GameData1 has them in its index,
+    /// the mock reads its small file again).
     async fn set_system(
         &self,
         ids: &[String],
@@ -1309,6 +1322,7 @@ impl GameDataManage for MockGameData {
         if self.importing()? {
             return Err(GameDataStatus::Busy);
         }
+        let systems = image_systems().map_err(|_| GameDataStatus::Failed)?;
         let mut entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
         let (mut kept, mut changed) = (Vec::new(), Vec::new());
         for id in ids {
@@ -1325,7 +1339,21 @@ impl GameDataManage for MockGameData {
             if entries[at].system == system {
                 continue;
             }
-            let members = entries[at].member_sha1s();
+            let reading = match entries[at].members.as_slice() {
+                [(name, ..)] => match std::fs::read(self.dir.join(id).join(name)) {
+                    Ok(bytes) => Some(reading_of(&systems, system, &bytes)),
+                    Err(err) => {
+                        eprintln!("ruya-platform-mock: the file of {id} is not read: {err}");
+                        kept.push(record_of(refused("failed")));
+                        continue;
+                    }
+                },
+                _ => None,
+            };
+            let members = match &reading {
+                Some((_, sha1)) => vec![sha1.as_str()],
+                None => entries[at].member_sha1s(),
+            };
             let twin = entries
                 .iter()
                 .filter(|e| e.system == system && e.member_sha1s() == members)
@@ -1345,6 +1373,10 @@ impl GameDataManage for MockGameData {
             }
             entry.system = system.to_owned();
             entry.matched = None;
+            if let (Some((header, sha1)), [file]) = (reading, entry.members.as_mut_slice()) {
+                entry.header = header;
+                file.2 = sha1;
+            }
             changed.push(id.clone());
         }
         drop(entries);
@@ -3317,6 +3349,50 @@ mod tests {
         // All are there already or kept: nothing is announced.
         assert_eq!(block_on(gd.set_system(&[new], "nes")), Ok(vec![]));
         assert_eq!(told(&gd), [""; 0]);
+    }
+
+    /// ADR-048 A37: a headered file has the header and SHA-1 of the system it is filed under, and
+    /// is the duplicate of its clean dump there.
+    #[test]
+    fn set_system_takes_the_reading_of_the_new_system() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file: Vec<u8> = (0..1536u32).map(|i| (i % 251) as u8).collect();
+        let [headered, clean] = ["a", "b"].map(|d| d.repeat(32));
+        let mut v = with_entries();
+        for (id, system, name, bytes) in [
+            (&headered, "", "Game.dsk", &file[..]),
+            (&clean, "snes", "Game.sfc", &file[512..]),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).expect("written");
+            v["entries"]
+                .as_array_mut()
+                .expect("entries")
+                .push(serde_json::json!(
+                    {"id": id, "system": system, "members": [{"name": name, "file": name}]}
+                ));
+        }
+        std::fs::write(dir.path().join("solo.bin"), b"solo bytes").expect("written");
+        let scenario = Scenario::parse(&v.to_string()).expect("valid");
+        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("served");
+        let served = |gd: &MockGameData| {
+            let entries = gd.entries.lock().expect("the entries");
+            let e = entries.iter().find(|e| e.id == headered).expect("there");
+            (e.header, e.members[0].2.clone())
+        };
+        let ids = std::slice::from_ref(&headered);
+        let kept = block_on(gd.set_system(ids, "snes")).expect("answered");
+        assert_eq!(
+            kept[0].get("twin").and_then(RecordValue::text),
+            Some(clean.as_str())
+        );
+        assert_eq!(served(&gd), (0, sha1_hex(&file)));
+        assert_eq!(block_on(gd.set_system(&[clean], "gb")), Ok(vec![]));
+        assert_eq!(block_on(gd.set_system(ids, "snes")), Ok(vec![]));
+        assert_eq!(served(&gd), (512, sha1_hex(&file[512..])));
+        assert_eq!(block_on(gd.set_system(ids, "psx")), Ok(vec![]));
+        assert_eq!(served(&gd), (0, sha1_hex(&file)));
     }
 
     /// The bytes of `id`'s cover through the mock's OpenArt, under the token its record has; `None`
