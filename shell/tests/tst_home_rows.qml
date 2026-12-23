@@ -1114,16 +1114,37 @@ Item {
             compare(pinsNow().slice(0, 4), [pins[0], pins[1], id, pins[5]])
             // Rows: Pinned is hidden between the other two.
             change(() => Library.setHomeRowHidden("pinned", true))
-            keyClick(Qt.Key_Up)
-            compare(at().split(":")[0], "added")
-            pick("move")
-            keyClick(Qt.Key_Up)
-            change(() => keyClick(Qt.Key_Return))
-            compare(Library.homeRows.map(r => r.id), ["added", "continue", "pinned"])
+            for (let i = 0; i < 4 && !(column().onTitle && column().currentRowId === "continue"); ++i)
+                keyClick(Qt.Key_Up)
+            compare(column().currentRowId, "continue")
             pick("move")
             keyClick(Qt.Key_Down)
             change(() => keyClick(Qt.Key_Return))
-            compare(Library.homeRows.map(r => r.id), ["continue", "added", "pinned"], "next to the row it passed")
+            compare(Library.homeRows.map(r => r.id), ["pinned", "added", "continue"], "after the hidden one and the one it passed")
+            pick("move")
+            keyClick(Qt.Key_Up)
+            change(() => keyClick(Qt.Key_Return))
+            compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"], "next to the row it passed")
+        }
+
+        // A change to what Home does not show ends a move too: the index it would write counts that.
+        function test_a_change_to_what_is_hidden_ends_a_move_data() { return [{ tag: "card" }, { tag: "row" }] }
+        function test_a_change_to_what_is_hidden_ends_a_move(data) {
+            const card = data.tag === "card"
+            let hidden = "added"
+            if (card)
+                onPin()
+            else
+                onRow()
+            if (card)
+                hidden = pinsNow()[4]
+            change(() => card ? Library.setItemHidden(hidden, true) : Library.setHomeRowHidden(hidden, true))
+            const shown = card ? pinsNow() : rowsNow()
+            pick("move")
+            verify(column().reorder)
+            change(() => card ? Library.movePin(hidden, 0) : Library.moveHomeRow(hidden, 0))
+            verify(!column().reorder)
+            compare(card ? pinsNow() : rowsNow(), shown)
         }
 
         // The tray lies between the top bar and the hint bar at every size.
