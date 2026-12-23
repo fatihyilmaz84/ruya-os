@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+56"/>
+        <location filename="../qml/CardBase.qml" line="+74"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -41,7 +41,7 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+57"/>
+        <location filename="../qml/ControlState.qml" line="+66"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, unavailable</translation>
@@ -304,9 +304,18 @@
     </message>
 </context>
 <context>
+    <name>MovingBadge</name>
+    <message>
+        <location filename="../qml/MovingBadge.qml" line="+8"/>
+        <source>Moving</source>
+        <comment>A badge: this game or row is picked up and is being moved to another place</comment>
+        <translation>Moving</translation>
+    </message>
+</context>
+<context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+95"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+103"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -316,7 +325,7 @@
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -363,7 +372,7 @@
 <context>
     <name>SystemTile</name>
     <message numerus="yes">
-        <location filename="../qml/SystemTile.qml" line="+18"/>
+        <location filename="../qml/SystemTile.qml" line="+20"/>
         <source>%n game(s)</source>
         <comment>A system tile: how many games the system holds</comment>
         <translation>
@@ -442,7 +451,7 @@
 <context>
     <name>TextSheet</name>
     <message>
-        <location filename="../qml/TextSheet.qml" line="+49"/>
+        <location filename="../qml/TextSheet.qml" line="+43"/>
         <source>Scroll</source>
         <translation>Scroll</translation>
     </message>

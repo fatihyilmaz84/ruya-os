@@ -2,12 +2,14 @@ import QtQuick
 import RuyaKit
 
 // Small status pill (04 §5): one or two words in caps. kind: neutral | success | info | warning | error (RUY-802).
-// As wide as its words; an owner with less room sets a smaller `width` and the words elide (RUY-1954).
+// As wide as its words; an owner with less room sets a smaller `width` and the words elide (RUY-1954), or make place for
+// `glyph` when the badge names one: an Icon that says the same (RUY-2077).
 Rectangle {
     id: badge
 
     property string text
     property string kind: "neutral"
+    property string glyph: ""
     // The text is a product or brand name that is not translated: its capitals do not follow the UI language (CapsText).
     property bool properName: false
     property real u: 1
@@ -45,12 +47,24 @@ Rectangle {
         color: badge.tone
     }
 
+    Icon {
+        objectName: "badgeGlyph"
+        anchors.centerIn: parent
+        anchors.horizontalCenterOffset: badge.edge / 2
+        visible: badge.glyph !== "" && label.truncated
+        u: badge.u
+        size: Theme.typeMicro
+        name: badge.glyph
+        color: badge.tone
+    }
+
     Text {
         id: label
         anchors.centerIn: parent
         anchors.horizontalCenterOffset: badge.edge / 2
         textFormat: Text.PlainText
         objectName: "badgeLabel"
+        opacity: badge.glyph !== "" && truncated ? 0 : 1
         width: Math.min(implicitWidth, Math.ceil(badge.width - 2 * Theme.spaceS * badge.u - badge.edge))
         elide: Text.ElideRight
         text: CapsText.upper(badge.text, badge.properName)

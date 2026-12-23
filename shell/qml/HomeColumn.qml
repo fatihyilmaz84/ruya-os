@@ -26,6 +26,35 @@ Item {
     property bool titleStops: false     // a row's title has a menu, so Up from its cards stops there
     property string titleOptionsOpenFor // the row whose title's menu is open, or ""
     property var runState: null         // Shell.itemRunState
+    // The Library's own lists behind the rows, for a move (HomeReorder): every row's id and every pinned game's, with those
+    // that Home does not show.
+    property var storedRows: []
+    property var storedPins: []
+
+    // The rows as they are drawn: without the empty ones, and with what the player moves at its new place.
+    readonly property var shownRows: {
+        const shown = rows.filter(r => r.ids.length > 0)
+        return rowOrder.arrange(shown.map(r => r.id)).map(id => shown.find(r => r.id === id))
+            .map(r => r.id === "pinned" ? Object.assign({}, r, { ids: pinOrder.arrange(r.ids) }) : r)
+    }
+    // Reorder mode (02 §1.10): the player has picked up the current row, or the current card of Pinned. It ends with a drop
+    // or a cancel, and is cancelled when the focus leaves the column or the list changes under it.
+    property HomeReorder rowOrder: HomeReorder {
+        ids: column.rows.filter(r => r.ids.length > 0).map(r => r.id)
+        stored: column.storedRows
+    }
+    property HomeReorder pinOrder: HomeReorder {
+        pins: true
+        ids: column.rows.find(r => r.id === "pinned")?.ids ?? []
+        stored: column.storedPins
+        previousKey: column.LayoutMirroring.enabled ? Qt.Key_Right : Qt.Key_Left
+        nextKey: column.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
+    }
+    // The one that has something lifted, or null.
+    readonly property HomeReorder reorder: rowOrder.lifted !== "" ? rowOrder : pinOrder.lifted !== "" ? pinOrder : null
+    // The current card can be moved: a pinned one, in the Pinned row, that is not alone there. And the current row.
+    readonly property bool cardMoves: currentRowId === "pinned" && pinOrder.canLift(currentId)
+    readonly property bool rowMoves: rowOrder.canLift(currentRowId)
 
     readonly property bool empty: rowIds.count === 0
     // The player is in the rows. It stays so while a page or a menu that opened from a card has the focus.
@@ -133,6 +162,17 @@ Item {
         return currentRowItem ? currentRowItem.currentCard() : null
     }
 
+    // Pick up the current card, or the current row by its title.
+    function liftCard() {
+        followed = null
+        if (cardMoves)
+            pinOrder.lift(currentId)
+    }
+    function liftRow() {
+        followed = null
+        rowOrder.lift(currentRowId)
+    }
+
     function setRow(index) {
         currentRow = index
         currentRowItem = rowViews.itemAt(index) as HomeRow
@@ -148,9 +188,10 @@ Item {
     }
 
     // The rows changed. The current row stays the current one wherever it is now, without a scroll. When it left, the row
-    // that was below it takes its place; with none below, the player is sent back up to the hero.
+    // that was below it takes its place; with none below, the player is sent back up to the hero. While the player moves a
+    // row the column glides with it instead: the row stays at the slot and the others pass behind it.
     function sync() {
-        const now = rows.filter(r => r.ids.length > 0).map(r => r.id)
+        const now = shownRows.map(r => r.id)
         let to = 0
         let gone = false
         if (rowIds.count > 0) {
@@ -162,7 +203,7 @@ Item {
                 onTitle = false     // the title left with its row
         }
         rowIds.sync(now)
-        scroll.enabled = false
+        scroll.enabled = rowOrder.gliding
         if (followed) {
             setRow(inRows && !gone ? to : 0)
             Qt.callLater(follow)        // once every row has its new cards
@@ -183,13 +224,15 @@ Item {
         lastRowGone()
     }
 
-    onRowsChanged: sync()
+    onShownRowsChanged: sync()
     Component.onCompleted: sync()
 
     onActiveFocusChanged: {
         hold.cancel()
-        if (!activeFocus)
+        if (!activeFocus) {
+            reorder?.cancel()
             return
+        }
         if (lost)
             tellLost()
         else
@@ -199,10 +242,13 @@ Item {
 
     Accessible.role: Accessible.List
     Accessible.name: !currentRowItem ? ""
+        : reorder ? reorder.spoken(reorder === rowOrder ? currentRowItem.title : currentRowItem.currentItem?.fullName ?? "")
         : onTitle ? qsTr("%1, row %2 of %3", "The title of a row on Home; %1 is the title").arg(currentRowItem.title).arg(currentRow + 1).arg(rowIds.count)
         : currentRowItem.currentItem ? currentRowItem.currentItem.Accessible.name : ""
 
     Keys.onPressed: event => {
+        if (rowOrder.press(event) || pinOrder.press(event))
+            return
         // Left and Right are visual: under a mirrored layout the next card is on the left.
         const next = LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
         if (onTitle && (hold.isAcceptKey(event.key) || event.key === Qt.Key_Menu)) {
@@ -283,9 +329,15 @@ Item {
 
                 required property int index
                 required property string itemId
-                readonly property var entry: column.rows.find(r => r.id === itemId) ?? ({ title: "", ids: [] })
+                readonly property var entry: column.shownRows.find(r => r.id === itemId) ?? ({ title: "", ids: [] })
+                // Its place in the column, in rows; it glides with a move of the player's (RUY-2077), and only then.
+                property real place: index
+                Behavior on place {
+                    enabled: column.rowOrder.gliding
+                    NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
+                }
                 // How many rows it is below the slot now, while the column moves.
-                readonly property real below: index - content.place
+                readonly property real below: place - content.place
 
                 objectName: "homeRow_" + itemId
                 rowId: itemId
@@ -297,7 +349,12 @@ Item {
                 nameHeight: column.nameHeight
                 cardWidth: column.cardWidth
                 width: content.width
-                y: index * column.pitch
+                y: place * column.pitch
+                z: lifted ? 1 : 0
+                lifted: column.rowOrder.lifted === itemId
+                liftedId: itemId === "pinned" ? column.pinOrder.lifted : ""
+                dimmed: column.reorder !== null && !lifted && liftedId === ""
+                gliding: column.pinOrder.gliding
                 focused: column.activeFocus && column.currentRow === index && !column.onTitle
                 titleFocused: column.activeFocus && column.currentRow === index && column.onTitle
                 titleAnchored: column.titleOptionsOpenFor === itemId

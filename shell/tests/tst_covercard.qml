@@ -221,6 +221,38 @@ Item {
             verify(findChild(card, "cardLiftShadow").active)
         }
 
+        // Picked up to be moved (04 §5.7, RUY-2077).
+        function test_a_lifted_card() {
+            const card = make({ focused: true, running: true, optionsOffered: true, width: 224 })
+            tryCompare(card, "scale", Theme.focusScale)
+            verify(findChild(card, "cardOptionsMark").shown)
+            compare(findChild(card, "cardLiftShadow").kind, "lift")
+            compare(findChild(card, "cardMovingBadge"), null)
+            card.lifted = true
+            tryCompare(card, "scale", 1.12)
+            compare(card.z, 2, "above a focused card")
+            compare(findChild(card, "cardRing").border.width, Theme.focusRingWidth)
+            compare(findChild(card, "cardLiftShadow").kind, "move")
+            verify(!findChild(card, "cardOptionsMark").shown)
+            verify(!findChild(card, "artCardPill").visible, "one badge: a small cover has no room for two")
+            const badge = findChild(card, "cardMovingBadge")
+            compare([badge.text, badge.kind, badge.solid], ["Moving", "info", true])
+            const at = inCard(card, badge)
+            compare([at.x, at.y], [8, 8])
+            const words = findChild(badge, "badgeLabel")
+            const glyph = findChild(badge, "badgeGlyph")
+            verify(words.opacity === 1 && !words.truncated && !glyph.visible)
+            card.width = 90                             // Home's cards at 200 % are this narrow: the glyph, not "..."
+            tryVerify(() => glyph.visible && words.opacity === 0)
+            verify(glyph.mapToItem(badge, glyph.width, 0).x <= badge.width)
+            card.width = 224
+            tryVerify(() => !glyph.visible && words.opacity === 1)
+            card.lifted = false
+            tryCompare(card, "scale", Theme.focusScale)
+            verify(findChild(card, "artCardPill").visible)
+            tryVerify(() => findChild(card, "cardMovingBadge") === null)
+        }
+
         // One base: both cards say the same words in the same order of precedence, and in every shipped
         // language each word is whole in the small card's 208 u (the words are chosen for it, 04 §5.9).
         readonly property var pillWords: ({

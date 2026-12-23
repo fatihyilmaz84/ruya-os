@@ -74,6 +74,8 @@ Item {
         "sort": 0xe164,
         "apps": 0xe5c3,
         "home": 0xe9b2,
+        "open_with": 0xe89f,
+        "swap_vert": 0xe8d5,
         "pad_8bitdo_pro2": 0xee00,
         "pad_8bitdo_sn30pro": 0xee01,
         "pad_8bitdo_ultimate": 0xee02,

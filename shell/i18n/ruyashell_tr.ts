@@ -3523,7 +3523,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+202"/>
+        <location filename="../qml/HomeColumn.qml" line="+246"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, satır %2 / %3</translation>
@@ -3532,12 +3532,23 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+46"/>
+        <location filename="../qml/HomePane.qml" line="+54"/>
         <source>App row</source>
         <translation>Uygulama satırı</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+8"/>
+        <location line="+53"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
+    </message>
+    <message>
+        <location line="-53"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+100"/>
         <source>Hidden items</source>
         <translation>Gizlenen öğeler</translation>
     </message>
@@ -3560,6 +3571,32 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Show</source>
         <translation>Göster</translation>
+    </message>
+</context>
+<context>
+    <name>HomeReorder</name>
+    <message>
+        <location filename="../qml/HomeReorder.qml" line="+117"/>
+        <source>Drop</source>
+        <comment>Hint: put the moved row or game down here</comment>
+        <translation>Bırak</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
+        <comment>%1: a game; %2 and %3: buttons</comment>
+        <translation>%1, taşınıyor. Taşımak için sol ve sağ, bırakmak için %2, iptal için %3</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, moving. Up and down to move, %2 to drop, %3 to cancel</source>
+        <comment>%1: a row of Home; %2 and %3: buttons</comment>
+        <translation>%1, taşınıyor. Taşımak için yukarı ve aşağı, bırakmak için %2, iptal için %3</translation>
     </message>
 </context>
 <context>
@@ -7641,7 +7678,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+479"/>
+        <location line="+481"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7659,12 +7696,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+977"/>
+        <location line="+991"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2674"/>
+        <location line="-2690"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7689,7 +7726,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1097"/>
+        <location line="+1099"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7749,7 +7786,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kurulumunu ayır</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Show on Home</source>
         <translation>Ana ekranda göster</translation>
     </message>
@@ -7762,6 +7799,11 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Pin to Home</source>
         <translation>Ana ekrana sabitle</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7780,27 +7822,32 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Move row</source>
+        <translation>Satırı taşı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Hide row</source>
         <translation>Satırı gizle</translation>
     </message>
     <message>
-        <location line="+141"/>
+        <location line="+149"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
         <location line="+757"/>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-18"/>
+        <location line="-20"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <location line="+4"/>
         <source>Options</source>
         <translation>Seçenekler</translation>
@@ -7816,12 +7863,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-294"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2589"/>
+        <location line="-2603"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7842,19 +7889,19 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1214"/>
+        <location line="+1219"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+924"/>
+        <location line="+933"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Open</source>
         <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
         <translation>Aç</translation>

@@ -3536,7 +3536,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+202"/>
+        <location filename="../qml/HomeColumn.qml" line="+246"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, row %2 of %3</translation>
@@ -3545,12 +3545,23 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+46"/>
+        <location filename="../qml/HomePane.qml" line="+54"/>
         <source>App row</source>
         <translation>App row</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+8"/>
+        <location line="+53"/>
+        <source>Move</source>
+        <translation>Move</translation>
+    </message>
+    <message>
+        <location line="-53"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+100"/>
         <source>Hidden items</source>
         <translation>Hidden items</translation>
     </message>
@@ -3573,6 +3584,32 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Show</source>
         <translation>Show</translation>
+    </message>
+</context>
+<context>
+    <name>HomeReorder</name>
+    <message>
+        <location filename="../qml/HomeReorder.qml" line="+117"/>
+        <source>Drop</source>
+        <comment>Hint: put the moved row or game down here</comment>
+        <translation>Drop</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
+        <comment>%1: a game; %2 and %3: buttons</comment>
+        <translation>%1, moving. Left and right to move, %2 to drop, %3 to cancel</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, moving. Up and down to move, %2 to drop, %3 to cancel</source>
+        <comment>%1: a row of Home; %2 and %3: buttons</comment>
+        <translation>%1, moving. Up and down to move, %2 to drop, %3 to cancel</translation>
     </message>
 </context>
 <context>
@@ -7690,7 +7727,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+479"/>
+        <location line="+481"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7708,12 +7745,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+977"/>
+        <location line="+991"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2674"/>
+        <location line="-2690"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7738,7 +7775,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1097"/>
+        <location line="+1099"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7798,7 +7835,7 @@ This can&apos;t be undone.</translation>
         <translation>Separate %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Show on Home</source>
         <translation>Show on Home</translation>
     </message>
@@ -7811,6 +7848,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Pin to Home</source>
         <translation>Pin to Home</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Move</source>
+        <translation>Move</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7829,27 +7871,32 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Move row</source>
+        <translation>Move row</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Hide row</source>
         <translation>Hide row</translation>
     </message>
     <message>
-        <location line="+141"/>
+        <location line="+149"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
     <message>
         <location line="+757"/>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-18"/>
+        <location line="-20"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <location line="+4"/>
         <source>Options</source>
         <translation>Options</translation>
@@ -7865,12 +7912,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-294"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2589"/>
+        <location line="-2603"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7891,19 +7938,19 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1214"/>
+        <location line="+1219"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+924"/>
+        <location line="+933"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Open</source>
         <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
         <translation>Open</translation>

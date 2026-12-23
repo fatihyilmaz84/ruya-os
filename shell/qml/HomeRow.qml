@@ -23,6 +23,10 @@ Item {
     property bool titleFocused: false       // the player is on this row's title
     property bool titleAnchored: false      // the title's menu is open
     property bool entered: false            // the player is in this row, also while a page or a menu has the focus
+    property bool lifted: false             // the whole row is picked up (04 §5.7): on its tray, no card of it is lit
+    property string liftedId                // the card of this row that is picked up, or ""
+    property bool dimmed: false             // something that is not in this row is picked up
+    property bool gliding: false            // a card changes its place now: the cards glide to theirs
     property bool cardsShown: true          // false: only the title is drawn (a row that waits below)
     property bool holdShown: false
     property real holdProgress: 0
@@ -101,73 +105,138 @@ Item {
 
     IdModel { id: cards }
 
-    ListView {
-        id: list
-        objectName: "homeCards_" + row.rowId
-        Accessible.role: Accessible.List
-        Accessible.name: row.title
-        y: row.cardsTop
-        width: row.width
-        height: row.cardHeight
-        visible: row.cardsShown
-        leftMargin: row.marginX
-        rightMargin: row.marginX
-        orientation: ListView.Horizontal
-        spacing: Theme.cardGap * row.u
-        highlightFollowsCurrentItem: false
-        property real shown: row.offset
-        Behavior on shown { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
-        contentX: originX - row.marginX + shown
-        interactive: false           // no flicking; the column moves `currentIndex`
-        clip: false                  // the lift and the glow reach past the cards
-        model: cards
-        onCurrentIndexChanged: {
-            row.scrollToCurrent()
-            row.settle()
-        }
+    // What a lifted row lies on (04 §5.7): opaque, over what the column shows behind it. As wide as the safe area and a
+    // little more, from just above the title to the gap under the names. The cards end at its edge.
+    readonly property bool trayShown: tray.opacity > 0
+    readonly property rect trayRect: Qt.rect(marginX - Theme.spaceS * u, -Theme.spaceXs * u,
+                                             room + 2 * Theme.spaceS * u, implicitHeight + (Theme.spaceXs + Theme.spaceS) * u)
+    transform: Translate {
+        y: row.lifted ? -8 * row.u : 0      // token-ok: the tray's own raise, component-local, 04 §5.7
+        Behavior on y { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+    }
 
-        delegate: CoverCard {
-            id: card
+    GlassShadow {
+        objectName: "homeRowShadow_" + row.rowId
+        x: row.trayRect.x
+        y: row.trayRect.y
+        width: row.trayRect.width
+        height: row.trayRect.height
+        u: row.u
+        radius: tray.radius
+        kind: "move"
+        active: row.lifted
+    }
+    Rectangle {
+        id: tray
+        objectName: "homeRowTray_" + row.rowId
+        x: row.trayRect.x
+        y: row.trayRect.y
+        width: row.trayRect.width
+        height: row.trayRect.height
+        radius: Theme.radiusL * row.u
+        color: Theme.glassOpaque
+        visible: opacity > 0
+        opacity: row.lifted ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
 
-            required property int index
-            required itemId
-            readonly property LibraryCardState item: LibraryCardState { itemId: card.itemId; runState: row.runState }
-            // Cut by the safe area's edge, so there is more that way.
-            readonly property bool cut: x - list.contentX < row.marginX - 1
-                                        || x + width - list.contentX > row.width - row.marginX + 1
-
-            objectName: "homeCard_" + row.rowId + "_" + itemId
+        GlassLayers {
+            anchors.fill: parent
             u: row.u
-            width: row.cardWidth
-            captionLines: 1
-            facts: item
-            focused: ListView.isCurrentItem && row.focused
-            anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
-            optionsOffered: row.optionsOffered
-            holdShown: ListView.isCurrentItem && row.holdShown
-            holdProgress: row.holdProgress
-            opacity: cut && !lit ? Theme.peekOpacity : 1
-            Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+            radius: tray.radius
+            grain: false
+            rim: false                      // the ring below
+        }
+    }
+
+    Item {
+        id: cardsRoom
+        x: row.trayRect.x
+        y: row.trayRect.y
+        width: row.trayRect.width
+        height: row.trayRect.height
+        clip: row.trayShown
+        visible: row.cardsShown
+
+        ListView {
+            id: list
+            objectName: "homeCards_" + row.rowId
+            Accessible.role: Accessible.List
+            Accessible.name: row.title
+            x: -cardsRoom.x
+            y: row.cardsTop - cardsRoom.y
+            width: row.width
+            height: row.cardHeight
+            leftMargin: row.marginX
+            rightMargin: row.marginX
+            orientation: ListView.Horizontal
+            spacing: Theme.cardGap * row.u
+            highlightFollowsCurrentItem: false
+            property real shown: row.offset
+            // As long as the cards glide, so that a card that moves along the edge stays still.
+            Behavior on shown { NumberAnimation { duration: row.gliding ? Theme.glideMs : Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+            contentX: originX - row.marginX + shown
+            interactive: false           // no flicking; the column moves `currentIndex`
+            clip: false                  // the lift and the glow reach past the cards
+            model: cards
+            onCurrentIndexChanged: {
+                row.scrollToCurrent()
+                row.settle()
+            }
+
+            delegate: CoverCard {
+                id: card
+
+                required property int index
+                required itemId
+                readonly property LibraryCardState item: LibraryCardState { itemId: card.itemId; runState: row.runState }
+                // Cut by the safe area's edge, so there is more that way.
+                readonly property bool cut: x - list.contentX < row.marginX - 1
+                                            || x + width - list.contentX > row.width - row.marginX + 1
+
+                // Where it is drawn, in places along the row: behind `index` for the time of a glide.
+                property real place: index
+                Behavior on place {
+                    enabled: row.gliding
+                    NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
+                }
+                transform: Translate { x: (card.place - card.index) * row.cardStep }
+
+                objectName: "homeCard_" + row.rowId + "_" + itemId
+                u: row.u
+                width: row.cardWidth
+                captionLines: 1
+                facts: item
+                focused: ListView.isCurrentItem && row.focused
+                anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
+                lifted: row.liftedId === itemId
+                optionsOffered: row.optionsOffered
+                holdShown: ListView.isCurrentItem && row.holdShown
+                holdProgress: row.holdProgress
+                opacity: (cut || row.dimmed || row.liftedId !== "") && !lit ? Theme.peekOpacity : 1
+                Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+            }
         }
     }
 
     // The title, a pill of its own when the player is on it (04 §5.7 "The title pill as an item"). Above the cards: the glow
     // of a focused one reaches up to it. It is longer by the options mark while that shows; the text never moves, and is cut
-    // where the mark still fits.
+    // where the mark still fits. While the row is lifted the Moving badge follows the text.
     Rectangle {
         id: titlePill
         objectName: "homeRowPill_" + row.rowId
 
         readonly property real padding: Theme.spaceM * row.u
-        readonly property real markRoom: Theme.spaceS * row.u + titleMark.width
+        readonly property real markRoom: row.lifted ? Theme.spaceM * row.u + movingBadge.width : Theme.spaceS * row.u + titleMark.width
 
         x: row.marginX
-        width: titleText.width + (titleMark.shown ? markRoom : 0) + 2 * padding
+        width: titleText.width + (row.lifted || titleMark.shown ? markRoom : 0) + 2 * padding
         height: row.cardsTop - Theme.spaceXs * row.u
         radius: height / 2
-        color: row.titleAnchored ? Theme.selectedFill : row.titleFocused ? Theme.focusFill : Qt.alpha(Theme.focusFill, 0)
+        opacity: row.dimmed ? Theme.peekOpacity : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+        color: row.lifted ? Theme.glassOpaque : row.titleAnchored ? Theme.selectedFill : row.titleFocused ? Theme.focusFill : Qt.alpha(Theme.focusFill, 0)
         Behavior on color { ColorAnimation { duration: Theme.focusMs } }
-        border.width: row.titleFocused && !row.titleAnchored ? Theme.focusRingWidth * row.u : 0
+        border.width: row.titleFocused && !row.titleAnchored && !row.lifted ? Theme.focusRingWidth * row.u : 0
         border.color: Theme.focusRing
 
         Text {
@@ -190,7 +259,27 @@ Item {
             objectName: "homeRowMark_" + row.rowId
             u: row.u
             anchors { right: parent.right; rightMargin: titlePill.padding; verticalCenter: parent.verticalCenter }
-            shown: row.titleFocused && !row.titleAnchored
+            shown: row.titleFocused && !row.titleAnchored && !row.lifted
         }
+
+        MovingBadge {
+            id: movingBadge
+            objectName: "homeRowMoving_" + row.rowId
+            u: row.u
+            visible: row.lifted
+            anchors { right: parent.right; rightMargin: titlePill.padding; verticalCenter: parent.verticalCenter }
+        }
+    }
+
+    // The ring of a lifted row, above the cards that its edge cuts.
+    Rectangle {
+        objectName: "homeRowTrayRing_" + row.rowId
+        anchors.fill: tray
+        visible: tray.visible
+        opacity: tray.opacity
+        radius: tray.radius
+        color: "transparent"
+        border.width: Theme.focusRingWidth * row.u
+        border.color: Theme.focusRing
     }
 }
