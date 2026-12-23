@@ -314,6 +314,7 @@ mod tests {
     use crate::fetch::tests::webp;
     use crate::fsio::CollectionDir;
     use crate::ident::tests::{encode, row, Ident};
+    use crate::ident::Tables;
     use crate::index::Filter;
     use crate::manage;
     use crate::pending::sweep;
@@ -461,8 +462,18 @@ mod tests {
         for n in [80, 70, 90] {
             plant_twin(&mut w, &copy, id(n), "psx");
         }
+        // The lowest id is not the first in the index's order (system, title, id).
+        let retitled = manage::fix_match(
+            &w.collection,
+            &Tables::in_state(w.state.path()),
+            &w.art,
+            &mut w.store,
+            &id(70),
+            &manage::Fix::new("title", "Zed").unwrap(),
+        );
+        assert_eq!(retitled, Ok(true));
         let done = file_in(&mut w, &[&copy], "psx").unwrap();
-        assert_eq!(done.kept, [kept(&copy, duplicate(&id(70), "Twin Game 0"))]);
+        assert_eq!(done.kept, [kept(&copy, duplicate(&id(70), "Zed"))]);
         // Of another system the entry is no copy.
         assert_eq!(file_in(&mut w, &[&copy], "nes"), filed(&[&copy]));
     }
