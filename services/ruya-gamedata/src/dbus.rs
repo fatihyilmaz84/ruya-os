@@ -509,12 +509,15 @@ impl GameDataIface {
 
     /// SetSetting; artwork turned on wakes the identification of every system with an
     /// unidentified entry and the cover fetch of every identified entry without art (ADR-048 A14
-    /// point 4: nothing was fetched while it was off).
+    /// point 4: nothing was fetched while it was off); turned off, it ends the tries by itself.
     pub fn set_setting_reply(&self, key: &str, value: &Value<'_>) -> String {
         let set = Setting::parse(key, value).and_then(|s| self.settings.set(s).map(|()| s));
         if set == Ok(Setting::Artwork(true)) {
             self.collection.wake_unidentified();
             self.collection.wake_art_all();
+        }
+        if set == Ok(Setting::Artwork(false)) {
+            self.collection.wake_art_off();
         }
         reply(set.map(|_| ())).0
     }
@@ -1439,7 +1442,7 @@ mod tests {
     }
 
     /// RUY-1797, triggers 3 and 5: artwork turned on wakes the cover fetch of every entry
-    /// (`ArtAll`), turned off wakes nothing; DeleteArtwork forgets the missed covers and wakes it
+    /// (`ArtAll`), turned off ends its tries (`ArtOff`); DeleteArtwork forgets the missed covers and wakes it
     /// after the art is gone (with artwork on it downloads again: `covers.rs`).
     #[test]
     fn artwork_on_and_delete_artwork_wake_the_cover_fetch() {
@@ -1458,7 +1461,7 @@ mod tests {
             iface.set_setting_reply("artwork", &Value::Bool(false)),
             "ok"
         );
-        assert_eq!(take(), []);
+        assert_eq!(take(), [Work::ArtOff]);
         assert_eq!(iface.set_setting_reply("artwork", &Value::Bool(true)), "ok");
         assert_eq!(take(), [Work::ArtAll]);
         let sha = "b".repeat(40);

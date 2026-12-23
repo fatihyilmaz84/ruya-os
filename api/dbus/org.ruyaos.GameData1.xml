@@ -53,7 +53,8 @@
   table is fetched when the system has an
   unidentified entry and no table: at start, when an import adds an entry to it, when FixMatch
   files an entry under it, and when artwork is turned on. One fetch at a time; a fetch that failed
-  or a table that is refused is not asked again until the next start (no retry loop). The table is
+  because the server could not be reached is tried again after 15 minutes, doubled up to 4 hours; a
+  table that is refused is not asked again until the next start. The table is
   kept as the helper sent it, /var/lib/ruyaos/gamedata/dat-<system>.table (0600), decoded and
   checked again whenever it is read (a damaged one is moved aside to <name>.corrupt), and never
   fetched again once kept. With the Settings record's `artwork` off the service does not connect

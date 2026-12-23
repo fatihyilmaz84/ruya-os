@@ -58,6 +58,8 @@ pub enum Work {
     /// Fetch the box art of every identified entry that has none: the start, artwork turned on,
     /// DeleteArtwork.
     ArtAll,
+    /// Artwork was turned off: nothing is tried again by itself.
+    ArtOff,
 }
 
 /// What [`Shared`] tells the identification thread.
@@ -88,7 +90,7 @@ impl Shared {
 
     /// From now on the identification thread's work goes to `wake`: every index write that adds or
     /// changes an unidentified entry sends their systems (after the write, no lock held), and
-    /// [`Self::wake_art`] and [`Self::wake_art_all`] the covers; set once, a second call is
+    /// [`Self::wake_art`], [`Self::wake_art_all`] and [`Self::wake_art_off`] the covers; set once, a second call is
     /// ignored.
     pub fn on_wake(&self, wake: Wake) {
         if self.wake.set(wake).is_err() {
@@ -127,6 +129,11 @@ impl Shared {
     /// DeleteArtwork). Call it with no lock held.
     pub fn wake_art_all(&self) {
         self.send(Work::ArtAll);
+    }
+
+    /// Tell the cover fetch that artwork was turned off. Call it with no lock held.
+    pub fn wake_art_off(&self) {
+        self.send(Work::ArtOff);
     }
 
     fn send(&self, work: Work) {

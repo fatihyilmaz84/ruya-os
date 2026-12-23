@@ -32,7 +32,7 @@
 //! **Refusals** ([`Missed`], `missed.rs`): `not-found` (the thumbnail does not exist) and `bad-image`
 //! (the vetting refuses it, every time: an over-2048 px box art) are remembered and never asked
 //! again until DeleteArtwork forgets them. `unreachable`, `timeout`, `try-later` (HTTP 403, 429, 5xx)
-//! and a connection that cannot be made or times out stop the run until its next wake or start (one
+//! and a connection that cannot be made or times out stop the run until its next try or wake (one
 //! call, not one per cover, each of which would wait out `fetch::WAIT`) and are not remembered. A
 //! reply that is of no use (it broke the wire, a body that is no WebP included, or a new connection
 //! ended without one) skips that cover until the service's next start, and the run goes on.
@@ -54,6 +54,7 @@ use crate::fetch::{ArtSource, FetchError};
 use crate::ident::Tables;
 use crate::index::Entry;
 use crate::missed::Missed;
+use crate::schedule::Wanted;
 use crate::settings::SettingsStore;
 
 /// What became of one cover ([`Covers::fetch`]).
@@ -69,9 +70,13 @@ pub enum Cover {
     Skipped,
     /// The helper refused it for good: remembered.
     Missed,
-    /// Artwork is off, the server cannot be reached or wants no more requests now, or the folder has
-    /// no room: the run stops until its next wake.
-    Stop,
+    /// The server cannot be reached or wants no more requests now: the run stops until its next
+    /// try.
+    Later,
+    /// Not asked, artwork is off: the run stops until its next wake.
+    Off,
+    /// The folder has no room: the run stops until its next wake.
+    Full,
 }
 
 /// The random bytes of an art token (`fsio::random_bytes`; a fake in tests).
@@ -134,7 +139,7 @@ impl Covers {
 
     /// Every entry whose cover is wanted now (`Work::ArtAll`): identified, filed under a system,
     /// without art, not a remembered miss. One read of the index; none with artwork off.
-    pub fn wanted(&self) -> Vec<String> {
+    pub fn wanted(&self) -> Vec<Wanted> {
         if !Covers::artwork_on(&self.settings) {
             return Vec::new();
         }
@@ -149,8 +154,20 @@ impl Covers {
             .iter()
             .filter(|e| e.identified() && !e.needs_system() && tokens.of(&e.id).is_empty())
             .filter(|e| !self.answered(e))
-            .map(|e| e.id.clone())
+            .map(Wanted::from)
             .collect()
+    }
+
+    /// Those of the entries `ids` that the index has, with their place in the queue.
+    pub fn listed(&self, ids: &[String]) -> Vec<Wanted> {
+        let Ok(c) = self.shared.read() else {
+            return Vec::new();
+        };
+        let Ok(index) = c.index() else {
+            return Vec::new();
+        };
+        let entries = ids.iter().filter_map(|id| index.get(id));
+        entries.map(Wanted::from).collect()
     }
 
     /// Whether the cover of `e`'s match was asked before and is not to be asked again.
@@ -191,7 +208,7 @@ impl Covers {
     /// the source is asked.
     pub fn fetch(&mut self, id: &str, source: &mut impl ArtSource) -> Cover {
         if !Covers::artwork_on(&self.settings) {
-            return Cover::Stop;
+            return Cover::Off;
         }
         let Some(want) = self.want(id) else {
             return Cover::NotWanted;
@@ -206,16 +223,11 @@ impl Covers {
                 ));
                 Cover::Missed
             }
-            Err(
-                e @ (FetchError::Refused(
-                    Refusal::Unreachable | Refusal::Timeout | Refusal::TryLater,
-                )
-                | FetchError::Io(_)),
-            ) => {
+            Err(e) if e.is_for_later() => {
                 (self.log)(&format!(
-                    "ruya-gamedata: art: {id}: {e}; the art fetch stops until its next wake"
+                    "ruya-gamedata: art: {id}: {e}; the art fetch stops and tries again later"
                 ));
-                Cover::Stop
+                Cover::Later
             }
             Err(e) => {
                 (self.log)(&format!(
@@ -273,7 +285,7 @@ impl Covers {
                 (self.log)(&format!(
                     "ruya-gamedata: art: {id}: refused, no room ({why}); the art fetch stops until its next wake"
                 ));
-                Cover::Stop
+                Cover::Full
             }
             Err(e) => {
                 (self.log)(&format!("ruya-gamedata: art: {id}: {e}"));
@@ -436,7 +448,7 @@ pub(crate) mod tests {
         );
         assert_eq!(covers.fetch(&ids[0], &mut &source), Cover::NotWanted);
         assert_eq!(source.art_calls().len(), 1, "not asked again");
-        assert!(!t.covers().wanted().contains(&ids[0]));
+        assert!(t.covers().wanted().iter().all(|w| w.id != ids[0]));
         let text = std::fs::read_to_string(t.w.state.path().join(MISSED_FILE)).unwrap();
         assert_eq!(
             text,
@@ -492,35 +504,36 @@ pub(crate) mod tests {
     /// one at a time, and announces each arriving cover as `changed`; every stored cover has a new
     /// token (the draws 1, 2, 3).
     #[test]
-    fn a_pass_s_matches_get_their_covers_and_each_arrival_is_announced() {
+    fn a_pass_s_matches_get_their_covers_and_the_arrivals_are_announced() {
         let mut t = Ident::new();
         let names = [("a.nes", b"nes a"), ("b.nes", b"nes b")];
         let staged: Vec<_> = names
             .iter()
             .map(|(n, b)| t.w.stage.entry(0, &[(*n, b.as_slice())]))
             .collect();
-        let ids = t.import(&staged);
+        let mut ids = t.import(&staged);
+        // By title, whatever its case.
+        ids.reverse();
         let source = FakeSource {
             dats: HashMap::from([(
                 "nes".into(),
                 encode(&[
-                    row(b"nes a", "A (USA)", "USA"),
-                    row(b"nes b", "B (USA)", "USA"),
+                    row(b"nes a", "Beta (USA)", "USA"),
+                    row(b"nes b", "alpha (USA)", "USA"),
                 ]),
             )]),
-            covers: HashMap::from([("A (USA)".into(), webp(20)), ("B (USA)".into(), webp(30))]),
+            covers: HashMap::from([
+                ("Beta (USA)".into(), webp(20)),
+                ("alpha (USA)".into(), webp(30)),
+            ]),
             ..FakeSource::default()
         };
         let announced = t.run(&source, vec![Work::Systems(vec!["nes".into()])]);
-        let mut sorted = ids.clone();
-        sorted.sort();
         assert_eq!(announced[0].len(), 2, "the matches");
-        assert_eq!(
-            &announced[1..],
-            [vec![sorted[0].clone()], vec![sorted[1].clone()]]
-        );
+        assert_eq!(announced[1], ids, "one group, by title");
+        assert_eq!(announced.len(), 2);
         assert_eq!(source.art_calls().len(), 2);
-        let tokens: Vec<String> = sorted.iter().map(|id| token(&t, id)).collect();
+        let tokens: Vec<String> = ids.iter().map(|id| token(&t, id)).collect();
         assert_eq!(
             tokens,
             [
@@ -533,7 +546,7 @@ pub(crate) mod tests {
         t.run(&source, vec![Work::ArtAll]);
         assert_eq!(source.art_calls().len(), 4);
         assert_eq!(
-            token(&t, &sorted[0]),
+            token(&t, &ids[0]),
             ruya_ids::art_token_from([3; ruya_ids::ART_TOKEN_BYTES])
         );
     }
@@ -549,7 +562,8 @@ pub(crate) mod tests {
         assert_eq!(t.covers().fetch(&ids[0], &mut &source), Cover::Stored);
         t.missed
             .insert("nes", t.entry(&ids[1]).match_id(), ArtKind::Boxart);
-        assert_eq!(t.covers().wanted(), [ids[2].clone()]);
+        let wanted = t.covers().wanted();
+        assert_eq!(wanted, t.covers().listed(&ids[2..3]));
     }
 
     /// No starvation: a dat pass woken during a run of covers is passed after the cover being
@@ -565,7 +579,7 @@ pub(crate) mod tests {
             .dats
             .insert("psx".into(), encode(&[row(b"psx a", "P (USA)", "USA")]));
         let time = t.time.clone();
-        source.during_art = Some(Box::new(move |n| {
+        source.during = Some(Box::new(move |n| {
             if n == 1 {
                 time.send(Work::Systems(vec!["psx".into()]));
             }

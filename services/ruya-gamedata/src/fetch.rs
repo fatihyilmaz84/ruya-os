@@ -75,6 +75,18 @@ impl From<io::Error> for FetchError {
     }
 }
 
+impl FetchError {
+    /// Whether the server could not be reached or wants no more requests now, so that the same
+    /// request may be answered later (ADR-048 A35 point 6): any other failure is the request's own.
+    pub fn is_for_later(&self) -> bool {
+        matches!(
+            self,
+            FetchError::Refused(Refusal::Unreachable | Refusal::Timeout | Refusal::TryLater)
+                | FetchError::Io(_)
+        )
+    }
+}
+
 /// Where a system's identification table comes from: the helper ([`Helper`]) or a fake in tests.
 pub trait DatSource {
     /// The encoded table of `system`'s dat (`ruya_romfetch_wire::table::encode`'s bytes, not

@@ -6016,7 +6016,7 @@ if tool == "busctl":
                 open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
                 log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
             elif on and waiting:   # ident_nofetch: the helper's fetch failed, as the service says it
-                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); not asked again until the next start\n")
+                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); asked again later\n")
             elif not on:
                 log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
             print('s "ok"')

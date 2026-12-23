@@ -26,9 +26,10 @@
 //! when an index write adds an unidentified entry to it (an import; FixMatch filing an entry under
 //! it; `Shared::on_wake`), and when artwork is turned on. Never while the console-wide
 //! `artwork` setting is off (A14 point 4: the service does not connect to the helper at all; a table
-//! already kept still matches offline), never for a system without a dat set, and never again in
-//! this run for a system whose fetch failed or whose table was refused (no retry loop; the next
-//! start asks again).
+//! already kept still matches offline), never for a system without a dat set. A system whose fetch
+//! failed as the server could not be reached or wants no more requests now is asked again with the
+//! thread's next try (`worker.rs`, [`Identifier::take_later`]); one whose table was refused, not
+//! before the next start.
 //!
 //! **Writes.** A pass takes the changes' lock (`Shared::job`: it waits for an import, a Delete or a
 //! FixMatch to end; theirs answer `busy` meanwhile) only after the fetch, matches under the read
@@ -40,7 +41,7 @@
 //!
 //! The thread itself, which also fetches the box art, is `worker.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -220,8 +221,22 @@ pub struct Identifier<D: DatSource> {
     tables: Arc<Tables>,
     settings: Arc<SettingsStore>,
     source: D,
-    /// The systems whose fetch failed or whose table was refused in this run: not asked again.
+    /// The systems whose table was refused in this run: not asked again.
     failed: HashSet<String>,
+    /// The systems whose fetch failed for now: not asked before [`Self::take_later`].
+    later: BTreeSet<String>,
+    asked: Option<Asked>,
+}
+
+/// What the request for a table got ([`Identifier::take_asked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The table.
+    Answered,
+    /// The server could not be reached or wants no more requests now.
+    Later,
+    /// Nothing usable: not asked again until the next start.
+    Failed,
 }
 
 impl<D: DatSource> Identifier<D> {
@@ -237,7 +252,19 @@ impl<D: DatSource> Identifier<D> {
             settings,
             source,
             failed: HashSet::new(),
+            later: BTreeSet::new(),
+            asked: None,
         }
+    }
+
+    /// The systems whose fetch failed for now, which may be asked again from here on.
+    pub fn take_later(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.later)
+    }
+
+    /// What the last pass's request for a table got; `None` when it made none.
+    pub fn take_asked(&mut self) -> Option<Asked> {
+        self.asked.take()
     }
 
     /// The helper, which the pictures are asked from too (`worker.rs`).
@@ -259,7 +286,7 @@ impl<D: DatSource> Identifier<D> {
             );
             return None;
         }
-        if system.dat.is_none() || self.failed.contains(id) {
+        if system.dat.is_none() || self.failed.contains(id) || self.later.contains(id) {
             return None;
         }
         let kept = match self.source.dat(system) {
@@ -267,6 +294,12 @@ impl<D: DatSource> Identifier<D> {
                 .tables
                 .store(id, &bytes)
                 .map_err(|e| format!("the helper's table is refused ({e})")),
+            Err(e) if e.is_for_later() => {
+                eprintln!("ruya-gamedata: identification: {id}: no table ({e}); asked again later");
+                self.later.insert(id.to_owned());
+                self.asked = Some(Asked::Later);
+                return None;
+            }
             Err(e) => Err(format!("no table ({e})")),
         };
         match kept {
@@ -275,6 +308,7 @@ impl<D: DatSource> Identifier<D> {
                     "ruya-gamedata: identification: {id}: table of {} rows",
                     t.len()
                 );
+                self.asked = Some(Asked::Answered);
                 Some(t)
             }
             Err(why) => {
@@ -282,6 +316,7 @@ impl<D: DatSource> Identifier<D> {
                     "ruya-gamedata: identification: {id}: {why}; not asked again until the next start"
                 );
                 self.failed.insert(id.to_owned());
+                self.asked = Some(Asked::Failed);
                 None
             }
         }
@@ -395,10 +430,13 @@ pub(crate) mod tests {
         table::encode(&t)
     }
 
-    /// The helper: per system the table bytes it answers (or a refusal), per title the cover it
+    /// The helper: per system the table bytes it answers (else `unreachable`, or `dat_error` for
+    /// every table), per title the cover it
     /// answers (a WebP of the title's bytes, else `not-found`, or `art_error` for every cover);
     /// every call recorded in order, `dat <system>`, `art <system> <title>` and `close` (the
-    /// pictures' connection). `during_art` runs inside each cover's fetch (a wake sent mid-run).
+    /// pictures' connection). `during` runs inside each request and
+    /// is told how many of its kind were made (a wake sent mid-run); `unreachable` says so of each
+    /// cover's.
     /// `gate`, when set, makes each cover's fetch tell `started` and wait for a message on it (a
     /// fetch blocked mid-download).
     #[derive(Default)]
@@ -406,10 +444,12 @@ pub(crate) mod tests {
         pub(crate) dats: HashMap<String, Vec<u8>>,
         pub(crate) covers: HashMap<String, Vec<u8>>,
         pub(crate) art_error: Option<Refusal>,
+        pub(crate) dat_error: Option<Refusal>,
+        pub(crate) unreachable: Option<Box<dyn Fn(usize) -> bool + Send + Sync>>,
         /// The title whose request the helper dies of: its connection ends without an answer.
         pub(crate) lost: Option<String>,
         pub(crate) calls: Mutex<Vec<String>>,
-        pub(crate) during_art: Option<Box<dyn Fn(usize) + Send + Sync>>,
+        pub(crate) during: Option<Box<dyn Fn(usize) + Send + Sync>>,
         pub(crate) gate: Option<Gate>,
     }
 
@@ -421,10 +461,10 @@ pub(crate) mod tests {
 
     impl DatSource for &FakeSource {
         fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("dat {}", system.id));
+            self.ask("dat ", &system.id);
+            if let Some(r) = self.dat_error {
+                return Err(FetchError::Refused(r));
+            }
             self.dats
                 .get(&system.id)
                 .cloned()
@@ -434,17 +474,13 @@ pub(crate) mod tests {
 
     impl ArtSource for &FakeSource {
         fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
-            let n = {
-                let mut calls = self.calls.lock().unwrap();
-                calls.push(format!("art {} {title}", system.id));
-                calls.iter().filter(|c| c.starts_with("art ")).count()
-            };
-            if let Some(during) = &self.during_art {
-                during(n);
-            }
+            let n = self.ask("art ", &format!("{} {title}", system.id));
             if let Some(gate) = &self.gate {
                 gate.started.lock().unwrap().send(()).unwrap();
                 gate.go.lock().unwrap().recv().unwrap();
+            }
+            if self.unreachable.as_ref().is_some_and(|u| u(n)) {
+                return Err(FetchError::Refused(Refusal::Unreachable));
             }
             if let Some(r) = self.art_error {
                 return Err(FetchError::Refused(r));
@@ -464,6 +500,19 @@ pub(crate) mod tests {
     }
 
     impl FakeSource {
+        /// Record the request `verb` `what`: how many of its kind were made.
+        fn ask(&self, verb: &str, what: &str) -> usize {
+            let n = {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(format!("{verb}{what}"));
+                calls.iter().filter(|c| c.starts_with(verb)).count()
+            };
+            if let Some(during) = &self.during {
+                during(n);
+            }
+            n
+        }
+
         /// The requests, without the closes.
         pub(crate) fn calls(&self) -> Vec<String> {
             let mut calls = self.all_calls();
