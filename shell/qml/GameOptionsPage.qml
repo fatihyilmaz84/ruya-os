@@ -59,7 +59,7 @@ Page {
     }
 
     readonly property PlayWithState playWith: PlayWithState {
-        itemId: page.isRom ? page.itemId : ""
+        itemId: page.isRom ? InstallationText.romOf(page.item) : ""
         systemName: page.item.romSystemName ?? ""
     }
     readonly property InstallationChoice installation: InstallationChoice {

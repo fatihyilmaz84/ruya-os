@@ -328,10 +328,10 @@ Item {
             compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "It is playing another game. Close it first.")
             verify(!app.activeFocus, "the app playing another game is not raised")
 
-            Library.launch(tc.rom)
-            tryCompare(itemSpy, "count", 3)
-            compare(itemSpy.signalArguments[2][2], "already-running")
+            Library.launch(tc.rom)              // it runs: its instance is known, Session1 is not asked (RUY-1703)
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
+            wait(50)
+            compare(itemSpy.count, 2)
             verify(!tc.shell.launching)
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
@@ -1006,6 +1006,392 @@ Item {
             askPlay(tc.rom)
             tryCompare(itemSpy, "count", 1)
             compare(tc.shell.playDecisions, decisions + 2, "a manager's Play")
+        }
+
+        // ---- A ROM from Home, the Games grid and the Options menu (RUY-1703): Shell.acceptItem ----
+
+        readonly property string second: "rom:" + "5".repeat(32)      // Second Quest, psx: another ROM of the same emulators
+
+        function menu() { return find("optionsMenu") }
+        function menuIds() { return menu().rows.map(r => r.id) }
+        function picker() { return find("managePlayPicker") }
+        function addSecond() {
+            Library.mockAddRom(tc.second, "Second Quest", "psx", "5".repeat(40))
+            tryVerify(() => Library.item(tc.second).id === tc.second)
+        }
+
+        // The focus on `item`'s card of Home's first row.
+        function toHomeCard(item) {
+            const column = find("homeColumn")
+            verify(column.select(item), "it is on Home")
+            column.forceActiveFocus()
+            tryCompare(column, "currentId", item)
+            tryVerify(() => column.activeFocus)
+        }
+        // The focus on what the player presses to play `item` from `from`; returns what must get it back.
+        function goTo(from, item) {
+            if (from === "grid") {
+                tc.shell.openSection("games")
+                tryCompare(tc.shell, "currentPage", "games")
+                const grid = find("gamesGrid")
+                tryVerify(() => grid.count > 0)
+                grid.forceActiveFocus()
+                grid.currentIndex = grid.ids.indexOf(item)
+                verify(grid.currentIndex >= 0)
+                return grid
+            }
+            toHomeCard(item)
+            if (from === "card")
+                return find("homeColumn")
+            if (from === "menu") {
+                keyClick(Qt.Key_Menu)
+                tryVerify(() => menu().shown && menu().activeFocus, 2000, "the Options menu")
+                compare(menuIds()[0], "play", "Play is its first row")
+                return find("homeColumn")
+            }
+            keyClick(Qt.Key_Up)
+            const play = find("homePlay")
+            tryVerify(() => play.activeFocus, 2000, "the hero's Play")
+            return play
+        }
+        function everywhere() {
+            return [{ tag: "card of Home", from: "card" }, { tag: "hero", from: "hero" },
+                    { tag: "Games grid", from: "grid" }, { tag: "Options menu", from: "menu" }]
+        }
+
+        // A stored choice: the game starts with its app, through the one Play decision, once.
+        function test_accept_starts_a_rom_data() { return everywhere() }
+        function test_accept_starts_a_rom(data) {
+            start()
+            choose(tc.rom, tc.emu)
+            goTo(data.from, tc.rom)
+            const decisions = tc.shell.playDecisions
+            keyClick(Qt.Key_Return)
+            tryCompare(itemSpy, "count", 1)
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
+            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app")
+            compare(tc.shell.playDecisions, decisions + 1, "the one Play decision")
+            compare(requestedSpy.count, 1)
+            verify(tc.shell.currentPage !== "appDetail", "no game page")
+            compare(picker(), null, "no picker for a stored choice")
+            tryCompare(find("managePlay"), "busy", false)
+        }
+
+        // Nothing chosen: the picker, over the place it was asked from. Back starts nothing and gives the focus back; a choice
+        // starts the game.
+        function test_accept_on_a_rom_with_nothing_chosen_opens_the_picker_data() { return everywhere() }
+        function test_accept_on_a_rom_with_nothing_chosen_opens_the_picker(data) {
+            start()
+            const back = goTo(data.from, tc.rom)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker() && picker().shown && picker().activeFocus, 2000, "the picker opens")
+            compare([picker().gameTitle, picker().rows.join()], ["Ashen Odyssey", [tc.duck, tc.emu].join()])
+            compare(requestedSpy.count, 0, "nothing starts before a choice")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker().shown && back.activeFocus, 2000, "Back gives the focus back")
+            tryCompare(find("managePlay"), "busy", false)
+            compare([requestedSpy.count, setSpy.count], [0, 0])
+
+            goTo(data.from, tc.rom)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker().shown && picker().activeFocus, 2000, "again")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryCompare(itemSpy, "count", 1)
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2], preparedSpy.signalArguments[0][0]],
+                    [tc.rom, "ok", tc.emu])
+            tryCompare(find("managePlay"), "busy", false)
+        }
+
+        // Its drive is absent: the reason, nothing starts, the player stays where he is.
+        function test_accept_on_a_rom_whose_drive_is_absent_says_why_data() { return everywhere() }
+        function test_accept_on_a_rom_whose_drive_is_absent_says_why(data) {
+            start()
+            choose(tc.kart, tc.emu)
+            const back = goTo(data.from, tc.kart)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastTexts().includes("Connect this game's drive."), 2000, toastTexts().join("|"))
+            compare(requestedSpy.count, 0)
+            verify(tc.shell.currentPage !== "appDetail")
+            verify(back.activeFocus)
+            tryCompare(find("managePlay"), "busy", false)
+        }
+
+        // No app plays it: its game page, which says so.
+        function test_accept_on_a_rom_no_app_plays_opens_its_page_data() { return everywhere() }
+        function test_accept_on_a_rom_no_app_plays_opens_its_page(data) {
+            start()
+            removeEmulators()
+            tryVerify(() => Library.item("flatpak:" + tc.emu).id === undefined)
+            goTo(data.from, tc.rom)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(tc.shell.currentParams.id, tc.rom)
+            tryVerify(() => playWithLine() === tc.noneLine, 2000, playWithLine())
+            compare([requestedSpy.count, toastTexts().length], [0, 0])
+            tryCompare(find("managePlay"), "busy", false)
+        }
+
+        // Accept pressed twice before Play with has answered, and another game's Accept meanwhile: the first one starts, once.
+        function test_quick_presses_start_one_rom_once() {
+            start()
+            addSecond()
+            choose(tc.rom, tc.emu)
+            choose(tc.second, tc.duck)
+            tc.shell.acceptItem(tc.rom)
+            verify(find("managePlay").busy)
+            tc.shell.acceptItem(tc.rom)
+            tc.shell.acceptItem(tc.second)
+            tc.shell.acceptItem("flatpak:org.example.Racer")
+            compare(requestedSpy.count, 0, "none has started yet")
+            tryCompare(itemSpy, "count", 1)
+            wait(50)
+            compare([itemSpy.count, itemSpy.signalArguments[0][0], requestedSpy.count, launchedSpy.count], [1, tc.rom, 1, 0])
+        }
+
+        // The choice for a game is on its way to Library1 when the player goes back and asks for another one: that choice starts
+        // neither the one nor the other.
+        function test_a_choice_in_progress_starts_no_other_rom() {
+            start()
+            addSecond()
+            goTo("card", tc.rom)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker() && picker().shown && picker().activeFocus, 2000)
+            Library.mockPlayWithSetDelayMs(150)
+            keyClick(Qt.Key_Return)                     // DuckStation for Ashen Odyssey: stored late
+            verify(picker().busy)
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("managePlay"), "busy", false)
+            tc.shell.acceptItem(tc.second)
+            tryVerify(() => picker().shown && picker().gameTitle === "Second Quest", 2000, "the other one's picker")
+            verify(!picker().busy, "the store under way is not its")
+            tryCompare(setSpy, "count", 1)
+            wait(50)
+            verify(picker().shown, "the first one's choice does not close it")
+            compare(requestedSpy.count, 0, "and starts nothing")
+            keyClick(Qt.Key_Escape)
+        }
+
+        // The answer comes when the shell is not what the player sees any more: dropped.
+        function test_a_rom_asked_before_the_hub_opened_or_the_profile_left_does_not_start_data() {
+            return [{ tag: "the Hub" }, { tag: "a lock" }, { tag: "a switch" }]
+        }
+        function test_a_rom_asked_before_the_hub_opened_or_the_profile_left_does_not_start(data) {
+            start()
+            choose(tc.rom, tc.emu)
+            // The mock answers in the order it was asked: the profile leaves before Play with's answer comes.
+            if (data.tag === "a lock")
+                Profiles.lock()
+            else if (data.tag === "a switch")
+                Profiles.switchTo("p3")
+            tc.shell.acceptItem(tc.rom)
+            verify(find("managePlay").busy)
+            if (data.tag === "the Hub")
+                find("systemPanel").open = true
+            tryCompare(find("managePlay"), "busy", false)
+            wait(100)
+            compare(requestedSpy.count, 0, "nothing starts")
+            compare(toastTexts().join("|"), "")
+            compare(picker(), null, "no picker")
+        }
+
+        // The picker was the profile's that left.
+        function test_a_lock_closes_the_picker_of_a_card() {
+            start()
+            goTo("card", tc.rom)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker() && picker().shown, 2000)
+            Profiles.lock()
+            tryVerify(() => !picker().shown, 2000, "it closes")
+            tryCompare(find("managePlay"), "busy", false)
+            tryVerify(() => find("profileList").activeFocus, 2000, "the profile picker has the keys")
+        }
+
+        function hintWords() { return tc.shell.hintList.map(h => h.text).join(",") }
+
+        // Only the ROM being played runs: its card, the hero, its menu and the Hub; not another ROM the same emulator plays, not
+        // the emulator. Accept brings its window back, whatever Play with names by now.
+        function test_only_the_rom_being_played_runs() {
+            start()
+            addSecond()
+            choose(tc.rom, tc.emu)
+            choose(tc.second, tc.emu)
+            const emulator = "flatpak:" + tc.emu
+            goTo("card", tc.rom)
+            compare(hintWords(), "Open,Options,Sections")
+            const app = playToWindow(tc.rom)
+            compare([tc.shell.quickMenuApp.title, tc.shell.quickMenuApp.appId], ["Ashen Odyssey", tc.emu])
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
+            compare(find("hubCardTitle").text, "Ashen Odyssey", "the Hub names the game")
+            find("systemPanel").open = false
+            tryVerify(() => app.activeFocus, 2000)
+            sendHome(app)
+
+            compare([tc.rom, tc.second, tc.kart, emulator].map(i => tc.shell.itemRunState(i)), ["running", "", "", ""])
+            const column = find("homeColumn")
+            tryVerify(() => column.activeFocus && column.currentId === tc.rom, 2000, "Home is on its card")
+            tryVerify(() => find("homeCard_" + column.currentRowId + "_" + tc.rom)?.running === true, 2000, "the pill")
+            compare(find("homePlay").text, "Resume")
+            compare(hintWords(), "Resume,Options,Sections")
+            compare(tc.shell.gameRows(tc.rom).map(r => r.id).slice(0, 3), ["resume", "close", "details"])
+            compare([tc.second, emulator].map(i => tc.shell.gameRows(i)[0].id), ["play", "play"])
+            compare(tc.shell.quickMenuOthers.map(o => o.title), ["Ashen Odyssey"], "the Hub's strip")
+
+            tc.shell.openSection("games")
+            const grid = find("gamesGrid")
+            tryVerify(() => grid && grid.count > 0)
+            grid.forceActiveFocus()
+            for (const id of [tc.second, tc.rom]) {
+                grid.currentIndex = grid.ids.indexOf(id)
+                tryVerify(() => grid.currentItem && grid.currentItem.itemId === id)
+                compare(grid.currentItem.running, id === tc.rom, id)
+            }
+            tryVerify(() => hintWords().startsWith("Resume,"), 2000, hintWords())
+            choose(tc.rom, tc.duck)                 // the next Play is DuckStation's; this one is Mednafen's
+            const launches = itemSpy.count
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.activeFocus, 2000, "its window comes back")
+            wait(50)
+            compare(itemSpy.count, launches, "nothing new started")
+            compare(Session.running.length, 1)
+        }
+
+        // The emulator is busy with a ROM: its own card does not bring that game back as if it were the emulator.
+        function test_the_emulators_card_says_it_is_busy_while_it_plays_a_rom() {
+            start()
+            choose(tc.rom, tc.emu)
+            const app = playToWindow(tc.rom)
+            sendHome(app)
+            tc.shell.acceptItem("flatpak:" + tc.emu)
+            tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
+            wait(50)
+            verify(!app.activeFocus)
+            verify(!tc.shell.launching)
+        }
+
+        // Close of its menu ends that game, under its own name; the card says Closing until it has gone.
+        function test_close_ends_the_rom() {
+            start()
+            choose(tc.rom, tc.emu)
+            sendHome(playToWindow(tc.rom))
+            Session.mockStopDelay(300)
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => menu().shown && menu().activeFocus)
+            compare(menuIds().slice(0, 2), ["resume", "close"])
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("launchSplash").shown && find("launchSplash").closing, 2000, "the closing screen")
+            compare(find("launchSplash").title, "Ashen Odyssey")
+            compare(["rom", "kart"].map(k => tc.shell.itemRunState(tc[k])), ["closing", ""])
+            compare(tc.shell.itemRunState("flatpak:" + tc.emu), "")
+            tryVerify(() => Session.running.length === 0, 2000)
+            tryCompare(find("launchSplash"), "shown", false)
+            compare(tc.shell.itemRunState(tc.rom), "")
+        }
+
+        function test_a_rom_that_crashes_is_named() {
+            start()
+            choose(tc.rom, tc.emu)
+            playToWindow(tc.rom)
+            Session.appExited(Session.running[0].instance, tc.emu, 139, "crashed")
+            tryVerify(() => toastTexts().includes("Ashen Odyssey crashed"), 2000, toastTexts().join("|"))
+        }
+
+        // Its game page: Resume and Close while it runs, Play again after.
+        function test_the_game_page_of_a_running_rom_resumes_and_closes_it() {
+            start()
+            choose(tc.rom, tc.emu)
+            const app = playToWindow(tc.rom)
+            sendHome(app)
+            openGame(tc.kart)
+            compare(find("detailPrimary").text, "Play", "another ROM of the emulator")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_appDetail") === null, 3000, "the page is gone")
+            openGame(tc.rom)
+            compare(find("detailPrimary").text, "Resume")
+            verify(find("detail_close"), "and Close")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.activeFocus, 2000)
+            sendHome(app)
+            tryVerify(() => find("page_appDetail") === null, 3000, "the page is gone")
+            openGame(tc.rom)
+            tc.shell.runOption("page", tc.rom, "close")
+            tryVerify(() => Session.running.length === 0, 2000)
+            tryVerify(() => find("detailPrimary").text === "Play", 2000)
+        }
+
+        // "Your activity" of a ROM is the ROM's, also while its emulator runs it.
+        function test_the_activity_of_a_running_rom_is_its_own() {
+            start()
+            choose(tc.rom, tc.emu)
+            sendHome(playToWindow(tc.rom))
+            tc.shell.runOption("home", tc.rom, "activity")
+            tryCompare(tc.shell, "currentPage", "activityGame")
+            compare(tc.shell.currentParams.appId, tc.rom)
+        }
+
+        // One game of a Flatpak and a ROM (RUY-137): Play goes by the installation it uses, not by the game's id, and
+        // the game runs whichever of the two does.
+        function test_a_game_with_a_rom_and_an_app_plays_the_one_it_uses() {
+            start()
+            const racer = "flatpak:org.example.Racer"
+            choose(tc.rom, tc.emu)
+            Library.linkInstallations(racer, tc.rom)
+            tryVerify(() => Library.item(tc.rom).id === undefined, 2000, "one game")
+            compare(InstallationText.romOf(Library.item(racer)), "", "it uses the Flatpak")
+            Library.setPreferredInstallation(racer, tc.rom)
+            tryVerify(() => InstallationText.romOf(Library.item(racer)) === tc.rom, 2000, "now the ROM")
+            tc.shell.acceptItem(racer)
+            tryCompare(itemSpy, "count", 1)
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
+            tryVerify(() => tc.shell.itemRunState(racer) === "running", 2000)
+            compare(tc.shell.itemRunState("flatpak:" + tc.emu), "")
+        }
+
+        // ---- Screenshots (dev.ps1 shots): a ROM's card at rest, its picker, running, its menu, the Hub (RUY-1703) ----
+
+        function test_zz_rom_card_shots_data() { return test_zz_game_page_shots_data() }
+        function test_zz_rom_card_shots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            const shoot = state => {
+                wait(700)                       // the glide, the art and the fades, as the other shots settle
+                grabImage(tc.shell).save(shotsDir + "/romplay-card-" + state + "-" + data.tag + ".png")
+            }
+            toHomeCard(tc.rom)
+            shoot("rest")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker() && picker().shown && picker().activeFocus, 2000)
+            shoot("picker")
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("managePlay"), "busy", false)
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => menu().shown)
+            shoot("menu")
+            keyClick(Qt.Key_Escape)
+            choose(tc.rom, tc.emu)
+            const app = playToWindow(tc.rom)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus, 2000)
+            shoot("hub")
+            find("systemPanel").open = false
+            tryVerify(() => app.activeFocus, 2000)
+            sendHome(app)
+            tryVerify(() => find("homeColumn").activeFocus, 2000)
+            shoot("running")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => menu().shown)
+            shoot("running-menu")
+            keyClick(Qt.Key_Escape)
+            tc.shell.openSection("games")
+            tryVerify(() => find("gamesGrid") && find("gamesGrid").count > 0)
+            find("gamesGrid").forceActiveFocus()
+            shoot("running-games")
         }
 
         // ---- Screenshots (dev.ps1 shots): the game page's Play with states, EN and TR at 1080p and 720p ----

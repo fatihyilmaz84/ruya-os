@@ -33,7 +33,7 @@ Item {
         function find(name) { return findChild(tc.shell, name) }
 
         // Signs Ada in with the "roms" library: the Home row is the fallback (nothing played), its first card the set,
-        // which has no Play, so Details holds the focus.
+        // and Play holds the focus.
         function start() {
             Library.resetMockForTests("roms")
             Profiles.lock()
@@ -47,7 +47,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => Library.items.length === 12, 2000, "ten items and two ROM entries")
-            tryVerify(() => find("homeDetails").activeFocus, 2000, "a ROM hero has no Play: Details takes the focus")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes the focus")
         }
 
         function openGames() {
@@ -74,8 +74,8 @@ Item {
             DeviceSettings.language = "en"
         }
 
-        // One item per entry, a set included; "ROM Manager" as the source; nothing Session1 could start.
-        function test_a_rom_entry_is_one_game_that_nothing_starts() {
+        // One item per entry, a set included; "ROM Manager" as the source; no app of its own, but Play (RUY-1703).
+        function test_a_rom_entry_is_one_game_with_play_and_no_app() {
             start()
             const set = Library.item(tc.setId)
             compare(set.source, "rom")
@@ -84,10 +84,11 @@ Item {
             compare(set.romMembers, 5)
             compare(Library.items.filter(i => i.id.startsWith("rom:")).length, 2, "five files are one item")
             verify(Library.games.some(g => g.id === tc.setId), "a ROM is a game")
-            compare(Library.sessionAppId(tc.setId), "", "no Session1 launch path")
+            compare(Library.sessionAppId(tc.setId), "", "no app of its own")
             compare(Library.sessionAppIds(tc.setId).length, 0)
-            compare(tc.shell.gameAppIn(tc.setId, ["org.example.Racer", ""]), "", "never reads as running")
-            compare(tc.shell.gameRows(tc.setId).map(r => r.id).includes("play"), false, "no Play row in its menu")
+            compare(tc.shell.itemRunState(tc.setId), "")
+            compare(tc.shell.gameRows(tc.setId)[0].id, "play")
+            compare([InstallationText.romOf(set), InstallationText.romOf(Library.item("steam:620"))], [tc.setId, ""])
             compare(InstallationText.sourceName("rom"), "ROM Manager")
             compare(InstallationText.romLine(set), "PlayStation · 2 discs")
             compare(InstallationText.romLine(Library.item(tc.kartId)), "Super Nintendo", "one disc: the system alone")
@@ -96,16 +97,19 @@ Item {
             verify(!InstallationText.unavailable(set))
         }
 
-        // Home: the ROM is the hero (the fallback row by title), without its source or system; no Play pill; Accept on
-        // Details opens its page, Back returns to Details.
-        function test_home_shows_a_rom_with_its_name_and_no_play() {
+        // Home: the ROM is the hero (the fallback row by title), without its source or system, and has Play (RUY-1703);
+        // Accept on Details opens its page, Back returns to Details.
+        function test_home_shows_a_rom_with_its_name_and_play() {
             start()
             compare(find("heroTitle").text, "Ashen Odyssey")
             compare(ItemTexts.wordsIn(find("heroBlock")), ["Ashen Odyssey", "Play", "Details"], "no source, no system, no discs")
-            verify(!find("homePlay").visible, "no Play for a ROM")
+            verify(find("homePlay").visible)
+            verify(find("homePlay").activeFocus)
             const kart = find("homeCard_continue_" + tc.kartId)
             verify(kart, "the unavailable cartridge is on the row")
             compare(kart.stateText, "Unavailable")
+            keyClick(Qt.Key_Right)
+            verify(find("homeDetails").activeFocus)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "appDetail")
             compare(tc.shell.currentParams.id, tc.setId)
@@ -116,7 +120,7 @@ Item {
         }
 
         // Games: a ROM's card is the title alone (RUY-1870: no system line, no disc count), the cartridge's card also
-        // its state; the ROM Manager filter shows the two; Accept opens the page and starts nothing.
+        // its state; the ROM Manager filter shows the two; no app here plays it, so Accept opens the page and starts nothing.
         function test_games_shows_rom_cards_and_filters_them() {
             start()
             openGames()
@@ -132,7 +136,7 @@ Item {
             compare(kart.detail, "")
             verify(!findChild(kart, "artCardDetail").visible)
             compare(kart.stateText, "Unavailable")
-            compare(kart.Accessible.name, "Cosmic Kart, Unavailable")
+            compare(kart.Accessible.name, "Cosmic Kart (Europe), Unavailable")
             DeviceSettings.language = "tr"
             compare(set.detail, "", "also in Turkish")
             verify(!findChild(set, "artCardDetail").visible)

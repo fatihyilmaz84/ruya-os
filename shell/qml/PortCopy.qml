@@ -74,9 +74,10 @@ QtObject {
         return matchStates[id] === "absent"
     }
 
-    // Play (or Open) starts the item from a card, Home or its Options menu: it has a launch path through Session1 and is not
-    // waiting for its copy. A *needs* port opens its page instead (the page's Import is the verb), as a Steam game does.
+    // Play (or Open) is offered for the item on Home and in its Options menu, and Accept on its card takes it: Session1 can
+    // start its app, or it is a ROM (its app is Play with's), and it is not waiting for its copy. A *needs* port opens its
+    // page instead (the page's Import is the verb), as a Steam game does (Shell.acceptItem).
     function canPlay(id) {
-        return Library.sessionAppId(id) !== "" && !needsCopy(id)
+        return (Library.sessionAppId(id) !== "" || InstallationText.romOf(itemOf(id)) !== "") && !needsCopy(id)
     }
 }
