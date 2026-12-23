@@ -9,6 +9,13 @@ function Assert-Read([int]$Count, [string]$What) {
     if ($Count -le 0) { throw "found no ${What}: a lint that read nothing has checked nothing" }
 }
 
+# The name of the .ps1 that a command (CommandAst) runs: written in the call (`. (Join-Path $Folder "x.ps1")`, `& .\x.ps1`),
+# whatever the folder. $null: the command runs no script, or a variable names it.
+function Get-CalledScript($Command) {
+    $what = $Command.CommandElements[0]
+    if ($what -isnot [Management.Automation.Language.ScriptBlockExpressionAst] -and $what.Extent.Text -match '([\w-]+\.ps1)') { return $Matches[1] }
+}
+
 # Runs a native tool whose stderr is wanted or may be redirected by a caller: Windows PowerShell 5.1 turns redirected
 # stderr into error records, and under Stop the first one, a harmless warning too, ends the script. Only the exit code says
 # whether the tool failed. Returns @{ code; out }, out = stdout and stderr as one text.

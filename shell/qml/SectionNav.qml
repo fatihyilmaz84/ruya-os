@@ -29,6 +29,11 @@ FocusScope {
     readonly property var wordKeys: keys.filter(k => k !== bellKey)
     property real bellX: 0
     readonly property real bellWidth: implicitHeight
+    // The room Shell leaves the words (04 §5.5 "Room in the top bar"), and the width that shows all of them.
+    property real maximumWidth: Infinity
+    readonly property alias compactWidth: words.compactWidth
+    // The most `width` is in this room, every word at its selected weight: the same on every section.
+    readonly property real widestWidth: Math.min(words.widthAt(words.pillPadding), maximumWidth)
     property Item blurSource
     property real blurX: 0               // position of this item in `blurSource` coordinates
     property real blurY: 0
@@ -105,6 +110,7 @@ FocusScope {
         u: nav.u
         Accessible.ignored: true
         glass.objectName: "sectionNavGlass"
+        maximumWidth: nav.maximumWidth
         keys: nav.wordKeys
         labels: nav.wordKeys.map(k => nav.accessibleLabel(k))
         icons: nav.wordKeys.map(k => nav.iconOf(k))
