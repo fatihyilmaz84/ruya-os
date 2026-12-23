@@ -57,6 +57,7 @@ Item {
             Notifications.durationMs = Theme.toastMs
             clearToasts()
             layer.u = 1
+            Display.setUiScale(0)
         }
 
         function clearToasts() {
@@ -204,6 +205,79 @@ Item {
             }
         }
 
+        function cardAt(i) { return findChild(layer, "toastList").itemAtIndex(i) }
+
+        // RUY-2074: the next step of an error is never cut. Every reason a `.play` game could not start is shown
+        // whole in the card, in both languages and at both sizes, and the card grows by the lines it adds.
+        function test_every_launch_reason_is_shown_whole() {
+            let wrapped = 0
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                for (const u of [2 / 3, 1]) {
+                    for (const code of Object.keys(NamedToasts.launchFailedDetails)) {
+                        clearToasts()
+                        layer.u = u
+                        const words = NamedToasts.launchFailedDetail(code)
+                        Notifications.showNamed(NamedToasts.couldNotStart, name30, "error", "", "", words)
+                        titleOf()
+                        const d = findChild(cardAt(0), "toastDetail")
+                        const label = lang + " u " + u.toFixed(2) + " " + code + ": " + d.text
+                        tryVerify(() => d.width > 0 && d.text === words && !d.truncated, 2000, label)
+                        verify(d.lineCount <= 3, label)
+                        const line = d.contentHeight / d.lineCount
+                        tryVerify(() => Math.abs(cardAt(0).height - (112 * u + (d.lineCount - 1) * line)) < 1, 2000,
+                                  label + ": the card is " + cardAt(0).height + " for " + d.lineCount + " lines")
+                        if (d.lineCount > 1)
+                            ++wrapped
+                    }
+                }
+            }
+            verify(wrapped > 0, "some reason needs a second line, or this test measures nothing")
+        }
+
+        // Only an error or a warning wraps, and not a detail with a name in it (the name gives way instead).
+        function test_other_details_stay_one_line() {
+            const tooLong = "Words that go on and on, far past the one line that the card has room for, and on again after that too."
+            for (const [kind, subject, lines] of [["error", "", 3], ["warning", "", 3], ["info", "", 1], ["success", "", 1],
+                                                  ["error", "Ada", 1]]) {
+                clearToasts()
+                Notifications.show("A title", kind, "", "", subject + tooLong + tooLong + tooLong, { detailSubject: subject })
+                titleOf()
+                const d = findChild(cardAt(0), "toastDetail")
+                tryVerify(() => d.width > 0 && d.truncated, 2000, kind)
+                compare(d.lineCount, lines, kind + " " + subject)
+            }
+        }
+
+        // A card with a wrapped detail stays twice the toast time, and its line drains over the same time.
+        function test_a_wrapped_detail_stays_twice_as_long() {
+            Notifications.durationMs = 2000
+            const slow = NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain
+            Notifications.show("Wrapped", "error", "", "", slow)
+            Notifications.show("One line", "error", "", "", NamedToasts.tryAgain)
+            tryCompare(Notifications.model, "count", 2)
+            tryVerify(() => cardAt(0) && findChild(cardAt(0), "toastDetail").lineCount > 1, 1000)
+            tryCompare(Notifications.model, "count", 1, 4000)
+            compare(Notifications.model.get(0).text, "Wrapped", "the one-line card left first")
+            verify(findChild(cardAt(0), "toastTimer").width > 0.2 * cardAt(0).width, "about half of its time is left")
+            tryCompare(Notifications.model, "count", 0, 4000)
+        }
+
+        // At UI size 200 % the cards are twice as tall: two show, the third waits in the overflow chip.
+        function test_two_cards_at_ui_size_200() {
+            const before = Display.uiScalePercent
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            compare(Notifications.maxVisible, 2)
+            for (const title of ["First", "Second", "Third"])
+                Notifications.show(title, "error", "", "", NamedToasts.tryAgain)
+            compare(Notifications.model.count, 2)
+            compare(Notifications.pendingCount, 1)
+            Display.setUiScale(before)
+            tryCompare(Theme, "uiScale", 1)
+            compare(Notifications.maxVisible, 3)
+        }
+
         // A short name is untouched, and a toast with no subject is cut at its end as before.
         function test_short_names_and_plain_titles_are_untouched() {
             const t = showTitle("%1 is busy", "Ada", false, 1)
@@ -261,6 +335,26 @@ Item {
                     { file: "battery-low", format: NamedToasts.batteryLow, kind: "warning", detail: lang === "tr" ? "%12 kaldı" : "12% left" },
                     { file: "not-saved-for", format: NamedToasts.notSavedFor, kind: "error", detail: NamedToasts.tryAgain }
                 ]
+                // The long details of the other error and warning toasts wrap too (RUY-2074), at 100 and 200 %.
+                const wrapping = [
+                    { file: "not-installed", title: PlayCopy.notInstalledToast(), kind: "error", detail: PlayCopy.jobStatusText("different-developer") },
+                    { file: "this-time-only", title: qsTranslate("RomDoorHost", "Saved for this time only"), kind: "warning",
+                      detail: qsTranslate("RomDoorHost", "%1 can't keep more choices. Remove one in Settings, Privacy.").arg(name30) }
+                ]
+                for (const s of wrapping) {
+                    for (const scale of [100, 200]) {
+                        clearToasts()
+                        Display.setUiScale(scale)
+                        layer.u = scale / 100
+                        Notifications.show(s.title, s.kind, "", "", s.detail)
+                        tryCompare(Notifications.model, "count", 1)
+                        tryCompare(layer, "compact", false)
+                        wait(Theme.pageMs + 400)
+                        waitForRendering(host)
+                        grabImage(host).save(shotsDir + "/toast-wrap-" + s.file + "-" + scale + (lang === "tr" ? "-tr" : "") + ".png")
+                    }
+                }
+                Display.setUiScale(0)
                 for (const s of shots) {
                     for (const compact of [false, true]) {
                         clearToasts()

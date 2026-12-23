@@ -121,17 +121,21 @@ Item {
             const lng = "Wireless Controller of the Very Long Name Number 12345 <b>x</b>"
             compare(lng.length >= 60, true)
             Notifications.show(lng, "info", "", "", lng)
-            Notifications.showSticky("k", lng, "warning", "", lng, lng, "A")
+            const long3 = lng + " " + lng + " " + lng
+            Notifications.showSticky("k", lng, "warning", "", long3, lng, "A")
             tryCompare(Notifications.model, "count", 2)
             for (const i of [0, 1]) {
                 const t = toastItem(i)
                 for (const n of ["toastText", "toastDetail"]) {
                     const label = child(t, n)
                     compare(label.textFormat, Text.PlainText)
-                    compare(label.maximumLineCount, 1)
+                    // A warning's detail wraps to three lines before it is cut (04 section 5); everything else is one line.
+                    const wraps = i === 1 && n === "toastDetail"
+                    compare(label.maximumLineCount, wraps ? 3 : 1)
                     compare(label.elide, Text.ElideRight)
-                    verify(label.truncated, n + " is cut, not wrapped")
-                    compare(label.text, lng)
+                    verify(label.truncated, n + " is cut")
+                    compare(label.lineCount, wraps ? 3 : 1)
+                    compare(label.text, wraps ? long3 : lng)
                 }
             }
             const sticky = toastItem(1)

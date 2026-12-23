@@ -1325,7 +1325,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("homeRow_continue").focused, 2000)
+            tryVerify(() => find("homePlay").activeFocus, 2000)     // Home as the player left it (RUY-2100)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/appflow-6-home-running-card.png")
             verify(app)
@@ -1422,7 +1422,7 @@ Item {
             tryVerify(() => find("launchForceQuit").activeFocus, 4000)
             keyClick(Qt.Key_Escape)                          // Wait at Home (RUY-736)
             tryVerify(() => !tc.shell.closingScreen, 4000)
-            tryVerify(() => find("homeRow_continue").focused, 2000)
+            tryVerify(() => find("homePlay").activeFocus, 2000)     // Home as the player left it (RUY-2100)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/appflow-8-home-closing-pill.png")
         }

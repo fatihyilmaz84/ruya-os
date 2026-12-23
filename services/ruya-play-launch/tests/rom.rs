@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use ruya_play_format::state::launch_codes;
 use ruya_play_launch::door::{DoorError, DoorEvent, HeldRom, RecordMember};
 use ruya_play_launch::fake::{DoorCall, FakeDoor, FakeOs, Node};
 use ruya_play_launch::os::Command;
@@ -528,4 +529,18 @@ fn the_status_file_keeps_the_code_only_and_a_later_launch_clears_it() {
     for secret in [ID1, "/proc/self/fd", "pong.ch8", "Pong"] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
+}
+
+#[test]
+fn a_set_folder_that_meets_a_full_disk_leaves_no_space() {
+    let mut os = installed(&rom_port());
+    os.fail_write(&format!("{RT}/ruya-roms"), std::io::ErrorKind::StorageFull);
+    let opened = vec![
+        ("Pong.cue".to_string(), 20),
+        ("Pong (Track 1).bin".to_string(), 21),
+    ];
+    let mut door = FakeDoor::reachable(vec![cue_set(ID1)], opened);
+    let err = start(&mut os, &mut door).unwrap_err();
+    assert_eq!(err.code, codes::FAILED);
+    assert_eq!(err.player_code, Some(launch_codes::NO_SPACE));
 }

@@ -120,7 +120,7 @@ Item {
             top: parent.top; topMargin: layer.marginY + (layer.compact ? 0 : Theme.spaceXxxl * layer.u)
         }
         width: (layer.compact ? 480 : 600) * layer.u
-        height: Notifications.maxVisible * 180 * layer.u
+        height: Notifications.maxVisible * 200 * layer.u
         spacing: Theme.spaceS * layer.u
         interactive: false
         keyNavigationEnabled: false
@@ -165,8 +165,19 @@ Item {
             readonly property bool fullSticky: compact && sticky
             readonly property real pad: Theme.spaceM * layer.u
             readonly property real badgeSize: (compact ? 48 : 64) * layer.u
-            // The card: 112 u with a detail, 96 u without, 80 u compact; a footer adds its own line.
+            // An error or a warning says the next step in its detail, so it wraps (to three lines) rather than be
+            // cut; a detail with a name in it stays one line, as every info and success detail does.
+            readonly property bool detailWraps: hasDetail && (kind === "error" || kind === "warning") && detailSubject === ""
+            readonly property int detailLines: detailWraps ? detailText.lineCount : 1
+            // The card: 112 u with a detail, 96 u without, 80 u compact; a wrapped detail adds its further lines,
+            // a footer its own.
             readonly property real baseHeight: (compact ? 80 : hasDetail ? 112 : 96) * layer.u
+                + (detailLines > 1 ? detailText.contentHeight * (detailLines - 1) / detailLines : 0)
+            // A card with a wrapped detail takes longer to read. The line count is known once the card is made: the
+            // drain line starts then, because a running animation keeps the duration it started with.
+            property bool laidOut: false
+            Component.onCompleted: laidOut = true
+            readonly property int lifeMs: (detailLines > 1 ? 2 : 1) * Notifications.durationMs
             // The hook for a source's art as the badge (T-246, planned): nothing is built on it yet.
             property string badgeSource: ""
 
@@ -254,6 +265,7 @@ Item {
                     }
                 }
                 NamedText {
+                    id: detailText
                     objectName: "toastDetail"
                     visible: toast.hasDetail
                     width: parent.width
@@ -261,7 +273,8 @@ Item {
                     subject: toast.detailSubject
                     color: Theme.textDim
                     font.pixelSize: Theme.typeCaption * layer.u
-                    maximumLineCount: 1
+                    wrapMode: toast.detailWraps ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: toast.detailWraps ? 3 : 1
                 }
             }
 
@@ -331,14 +344,14 @@ Item {
                     color: Theme.toastTimerColor(toast.kind)
                     NumberAnimation on width {
                         from: timerClip.width; to: 0
-                        duration: Notifications.durationMs
-                        running: timerClip.visible
+                        duration: toast.lifeMs
+                        running: timerClip.visible && toast.laidOut
                     }
                 }
             }
 
             Timer {
-                interval: Notifications.durationMs
+                interval: toast.lifeMs
                 running: !toast.sticky
                 onTriggered: Notifications.dismiss(toast.toastId)
             }

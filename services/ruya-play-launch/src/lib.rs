@@ -544,14 +544,10 @@ fn setup(
         .cloned()
         .collect();
     let outcome = os.run(&cmds, SETUP_TIMEOUT);
-    let mut full_disk = None;
     let why = match outcome {
         Ok((Exit::Code(0), _)) => None,
         Ok((exit, _)) => Some(exit_text(exit)),
-        Err(e) => {
-            full_disk = Some(e.kind()).filter(|k| *k == std::io::ErrorKind::StorageFull);
-            Some(format!("could not be started ({e})"))
-        }
+        Err(e) => Some(format!("could not be started ({e})")),
     };
     match why {
         None => {
@@ -562,13 +558,10 @@ fn setup(
             save(os, data, state)
         }
         Some(why) => {
-            let mut failure = Failure::new(
+            let failure = Failure::new(
                 launch_codes::SETUP_FAILED,
                 format!("The game's first-time setup step {} {why}.", step.id),
             );
-            if let Some(kind) = full_disk {
-                failure = failure.caused_by(&kind.into());
-            }
             state.setup_failed = Some(SetupFailure {
                 step: step.id.clone(),
                 message: failure.message.clone(),

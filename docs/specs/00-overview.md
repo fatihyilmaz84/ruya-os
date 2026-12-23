@@ -1409,7 +1409,7 @@ A barrier timeout loses the code and the shell shows today's toast.
 |---|---|---|---|
 | `launch.setup_failed` | `launch.setup_failed` | Its setup did not finish. Try again. | Kurulumu tamamlanamadı. Yeniden deneyin. |
 | `launch.no_runner` | `resolve.*`, `launch.runner_missing`, `launch.runner_kind` | This console has no runner for this game. | Bu konsolda bu oyun için çalıştırıcı yok. |
-| `launch.damaged` | every failure of `load()` | This game's files are damaged. Reinstall it. | Bu oyunun dosyaları bozuk. Oyunu yeniden yükle. |
+| `launch.damaged` | every failure of `load()` | This game's files are damaged. Reinstall it. | Bu oyunun dosyaları bozuk. Oyunu yeniden yükleyin. |
 | `launch.no_space` | any launcher I/O error of kind `StorageFull` | There is not enough free space for its files. | Dosyaları için yeterli boş alan yok. |
 
 2. The rest keep "crashed": `launch.argument`, `launch.environment`, `launch.placeholder`, `launch.runner_entry`, a failed `exec`, and `launch.state`, `launch.prefix`, `launch.epoch` and `launch.game` for any other error. They are our faults or the developer's, and the player can do nothing.

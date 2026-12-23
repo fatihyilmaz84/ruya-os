@@ -18,8 +18,8 @@
 //!      `StatusText` names the instance (`parse_status` is the strict reader of it);
 //!   6. waits for the run; when a `.play` app's run ended non-zero, not by a signal, reads what its
 //!      launcher left in its status file for this run (`play_run_end`, ADR-060): the code of a
-//!      launch that failed (only from a run that ended with the launcher's own status, 125), sent as `STATUS=launch_failed=<code>` (`parse_launch_failed` is its
-//!      strict reader) and then `BARRIER=1`, so the manager has taken the status before the unit
+//!      launch that failed (only from a run that ended with the launcher's own status, 125), sent
+//!      as `STATUS=launch_failed=<code>` (`parse_launch_failed` is its strict reader) and then `BARRIER=1`, so the manager has taken the status before the unit
 //!      ends; or the exit codes its package declares a normal end (`run.exit_codes`): a run that
 //!      ended with one counts as ended with 0, its real code said in the journal;
 //!   7. ends as the run did (`x11::exit_like`; in X11 mode after `x11::end_server`), so
@@ -141,13 +141,20 @@ pub fn state_of_this_run(
     State::parse(&bytes).ok_or_else(|| "its status file is not a format 1 status file".to_owned())
 }
 
+/// The characters of an unknown failure code that the journal line shows.
+const UNKNOWN_CODE_SHOWN: usize = 64;
+
 /// The code of a launch that failed in the launcher's status file: one of the closed list. Else
 /// why there is none, for the one log line.
 pub fn launch_failed_code(state: &State) -> Result<&str, String> {
     match state.launch_failed.as_deref() {
         None => Err("its status file names no failure".to_owned()),
         Some(code) if launch_codes::known(code) => Ok(code),
-        Some(code) => Err(format!("its status file names an unknown failure {code:?}")),
+        // The file is the game's: a long name of it does not go into the journal whole.
+        Some(code) => Err(format!(
+            "its status file names an unknown failure {:?}",
+            code.chars().take(UNKNOWN_CODE_SHOWN).collect::<String>()
+        )),
     }
 }
 
@@ -1203,6 +1210,16 @@ mod tests {
             run(&mut os, DisplayMode::X11, PLAY, &[], &env()),
             End::Code(1)
         );
+    }
+
+    #[test]
+    fn an_unknown_code_is_cut_short_in_the_log_line() {
+        let long = "é".repeat(UNKNOWN_CODE_SHOWN + 1);
+        let read = status_file(Some(&long), fresh()).expect("a file");
+        let state = state_of_this_run(read.map_err(io::Error::from), None).expect("this run's");
+        let why = launch_failed_code(&state).expect_err("unknown");
+        let shown = format!("{:?}", "é".repeat(UNKNOWN_CODE_SHOWN));
+        assert!(why.ends_with(&shown), "{why}");
     }
 
     /// The real reader (`read_play_state`): the file's bytes and which file it is; a file over

@@ -22,7 +22,8 @@ import RuyaShell
 QtObject {
     id: notifications
 
-    readonly property int maxVisible: 3
+    // At UI size 200 % the cards are twice as tall: two fit.
+    readonly property int maxVisible: Theme.uiScale >= 2 ? 2 : 3
     // How long a toast stays: the profile's "Show each for" (NotificationCentre.toastSeconds, RUY-414);
     // tests assign a short one, which replaces the binding.
     property int durationMs: NotificationCentre.toastSeconds * 1000
