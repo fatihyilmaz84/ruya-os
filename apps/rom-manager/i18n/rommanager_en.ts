@@ -642,7 +642,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+176"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -744,12 +744,12 @@
         <translation>Pick the one these files all belong to.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-338"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>It can&apos;t be moved back to this list.</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+375"/>
         <source>They can&apos;t be moved back to this list.</source>
         <translation>They can&apos;t be moved back to this list.</translation>
     </message>
@@ -1013,7 +1013,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+168"/>
+        <location filename="../qml/RomSheet.qml" line="+180"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -1121,7 +1121,7 @@
 <context>
     <name>RomSystemsPage</name>
     <message>
-        <location filename="../qml/RomSystemsPage.qml" line="+34"/>
+        <location filename="../qml/RomSystemsPage.qml" line="+33"/>
         <source>Systems</source>
         <translation>Systems</translation>
     </message>

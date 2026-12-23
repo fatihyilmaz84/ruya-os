@@ -630,7 +630,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+176"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -676,7 +676,7 @@
     <message>
         <location line="+3"/>
         <source>Not every file here may be a game. Delete the ones you don&apos;t need.</source>
-        <translation>Buradaki her dosya bir oyun olmayabilir. Gerekmeyenleri silin.</translation>
+        <translation>Buradaki dosyaların hepsi oyun olmayabilir. Gerekmeyenleri silin.</translation>
     </message>
     <message>
         <location line="+141"/>
@@ -728,21 +728,21 @@
         <translation>Bu dosyaların hepsinin ait olduğu sistemi seçin.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-338"/>
         <source>It can&apos;t be moved back to this list.</source>
         <translation>Bu listeye geri taşınamaz.</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+375"/>
         <source>They can&apos;t be moved back to this list.</source>
-        <translation>Bu listeye geri taşınamazlar.</translation>
+        <translation>Dosyalar bu listeye geri taşınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
         <source>Add %Ln file(s) to %1?</source>
         <comment>%1 is a system</comment>
         <translation>
-            <numerusform>%1: %Ln dosya eklensin mi?</numerusform>
+            <numerusform>%1: %Ln dosya eklensin&#xa0;mi?</numerusform>
         </translation>
     </message>
     <message>
@@ -996,7 +996,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+168"/>
+        <location filename="../qml/RomSheet.qml" line="+180"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>
@@ -1103,7 +1103,7 @@
 <context>
     <name>RomSystemsPage</name>
     <message>
-        <location filename="../qml/RomSystemsPage.qml" line="+34"/>
+        <location filename="../qml/RomSystemsPage.qml" line="+33"/>
         <source>Systems</source>
         <translation>Sistemler</translation>
     </message>

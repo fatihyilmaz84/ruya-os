@@ -3532,23 +3532,23 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+58"/>
+        <location filename="../qml/HomePane.qml" line="+60"/>
         <source>App row</source>
         <translation>Uygulama satırı</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>Move</source>
         <translation>Taşı</translation>
     </message>
     <message>
-        <location line="-55"/>
+        <location line="-56"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+119"/>
         <source>Hidden items</source>
         <translation>Gizlenen öğeler</translation>
     </message>
@@ -3602,16 +3602,6 @@ Bu geri alınamaz.</translation>
         <source>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</source>
         <comment>%5: a row of Home, at place %1 of %2; %3 and %4: buttons</comment>
         <translation>%5, taşınıyor, %1. sırada, toplam %2. Taşımak için yukarı ve aşağı, bırakmak için %3, iptal için %4</translation>
-    </message>
-    <message>
-        <source>%1, moving. Left and right to move, %2 to drop, %3 to cancel</source>
-        <comment>%1: a game; %2 and %3: buttons</comment>
-        <translation type="vanished">%1, taşınıyor. Taşımak için sol ve sağ, bırakmak için %2, iptal için %3</translation>
-    </message>
-    <message>
-        <source>%1, moving. Up and down to move, %2 to drop, %3 to cancel</source>
-        <comment>%1: a row of Home; %2 and %3: buttons</comment>
-        <translation type="vanished">%1, taşınıyor. Taşımak için yukarı ve aşağı, bırakmak için %2, iptal için %3</translation>
     </message>
 </context>
 <context>
@@ -4326,12 +4316,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+266"/>
+        <location filename="../qml/ManageConfirm.qml" line="+286"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-145"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
@@ -4362,7 +4352,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyun silinsin mi?</translation>
     </message>
     <message numerus="yes">
-        <location line="+32"/>
+        <location line="+44"/>
         <source>%n of them have several discs. Every disc is deleted.</source>
         <translation>
             <numerusform>Bunlardan çok diskli: %n. Her disk silinir.</numerusform>
@@ -4377,6 +4367,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
+        <source>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</source>
+        <translation>Dosya bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldiği sürücü kendi kopyasını korur. Bu geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.</translation>
     </message>

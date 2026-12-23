@@ -7,12 +7,14 @@ import RuyaKit
 // always reserved: "Working…" while a call is open, or the refusal in `errorText` (which may wrap). Modal: it takes every key.
 //
 // **Little room** (a large UI size: the sheet would reach the hint bar): it fills the width between the margins at most and
-// starts at the top safe area, the sentence gives way, and "Working…" or the refusal takes the place of the file's name.
+// starts at the top safe area, the sentence gives way (`warning` stays, and then the padding is `spaceL`), and "Working…" or
+// the refusal takes the place of the file's name.
 //
 //   show(from)       opens it; the focus goes back to `from` when it closes
 //   hide()           closes it and gives the focus back
 //   wanted, room     the height (px) its list wants at most, and what it gets: `wanted`, or what little room leaves
 //   listHeight       the height its list takes now
+//   warning          one more sentence under the first, which stays in little room (what can't be undone)
 //   covered          its question's card is up (RomConfirmDialog): only the scrim shows
 //   prefix           the first part of its texts' object names ("fix": `fixTitle`, `fixCaption`)
 FocusScope {
@@ -27,6 +29,7 @@ FocusScope {
     property string title
     property string file
     property string sub: ""
+    property string warning: ""
     property bool working: false
     property string caption: ""
 
@@ -34,18 +37,18 @@ FocusScope {
     property real listHeight: 0
     default property alias content: slot.data
 
-    readonly property real pad: Theme.spaceXl * u
+    readonly property real pad: (little && warning !== "" ? Theme.spaceL : Theme.spaceXl) * u
     readonly property real gap: Theme.spaceM * u
     readonly property real marginX: width * Theme.safeArea
     readonly property real marginY: height * Theme.safeArea
     // The sheet ends above the hint bar.
     readonly property real bandBottom: height - marginY - (Theme.glyphSize + Theme.spaceXs) * u
     readonly property real usualTop: 120 * u        // token-ok: component-local, 04 §5.6 "Fix match" (the sheet's top)
-    // Its height without the list, the file's name as the last line of the head.
-    readonly property real headHeight: 2 * pad + titleText.implicitHeight + fileText.implicitHeight + gap
-    readonly property bool little: usualTop + headHeight + (sub !== "" ? subText.implicitHeight : 0) + wanted + gap
+    // Its height without the padding and the list, the sentence that gives way not counted.
+    readonly property real headHeight: titleText.implicitHeight + fileText.implicitHeight + (warning !== "" ? warningText.implicitHeight : 0) + gap
+    readonly property bool little: usualTop + 2 * Theme.spaceXl * u + headHeight + (sub !== "" ? subText.implicitHeight : 0) + wanted + gap
                                    + workingText.implicitHeight > bandBottom
-    readonly property real room: little ? bandBottom - marginY - headHeight : wanted
+    readonly property real room: little ? bandBottom - marginY - 2 * pad - headHeight : wanted
     readonly property bool refused: caption !== "" && !working
 
     function show(from) {
@@ -132,6 +135,16 @@ FocusScope {
                 wrapMode: Text.Wrap
                 text: sheet.sub
                 color: Theme.text        // on the sheet's glass: text, never textDim (04 §2)
+                font.pixelSize: Theme.typeCaption * sheet.u
+            }
+            Text {
+                id: warningText
+                objectName: sheet.prefix + "Warning"
+                width: parent.width
+                visible: sheet.warning !== ""
+                wrapMode: Text.Wrap
+                text: sheet.warning
+                color: Theme.text
                 font.pixelSize: Theme.typeCaption * sheet.u
             }
         }
