@@ -63,6 +63,11 @@ qint64 ImportSession::neededBytes() const
     return sumOfChosen(QStringLiteral("room"));
 }
 
+int ImportSession::knownGames() const
+{
+    return int(sumOfChosen(QStringLiteral("duplicates")));
+}
+
 bool ImportSession::enoughSpace() const
 {
     return m_free < 0 || neededBytes() <= m_free;

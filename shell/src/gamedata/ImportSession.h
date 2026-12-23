@@ -54,7 +54,7 @@ class ImportSession : public QObject
     // The Scan record with the XML's keys (state, status, reason, files, folders, games, bytes,
     // duplicates, not_games, incomplete, problems); empty until the scan finished.
     Q_PROPERTY(QVariantMap result READ result NOTIFY changed)
-    // The ScanSystem records ({ system, games, multi_disc, bytes, unchecked, room }; systems.toml's order,
+    // The ScanSystem records ({ system, games, multi_disc, bytes, unchecked, duplicates, room }; systems.toml's order,
     // "" last; `unchecked`: those of the games only the import can check, ADR-048 A25),
     // the ScanIncomplete records ({ title, missing }) and the ScanProblem records ({ file, member,
     // reason, code }; the first 16, `result.problems` counts them all; ADR-048 A16 point 12).
@@ -72,6 +72,8 @@ class ImportSession : public QObject
     // What the import of the chosen groups needs free while it runs (their `room`: also the entries
     // that are in the collection already, which are copied to compare them).
     Q_PROPERTY(qint64 neededBytes READ neededBytes NOTIFY changed)
+    // How many of those are in the collection already (`neededBytes` is then more than the games to copy).
+    Q_PROPERTY(int knownGames READ knownGames NOTIFY changed)
     // `neededBytes` fit in `free` (true while `free` is unknown: the job's no-space rule decides).
     Q_PROPERTY(bool enoughSpace READ enoughSpace NOTIFY changed)
     // The job the last "ok" Import started, as GameData.jobs shows it (kept current); empty before.
@@ -95,6 +97,7 @@ public:
     qint64 toCopyBytes() const;
     int toCopyGames() const;
     qint64 neededBytes() const;
+    int knownGames() const;
     bool enoughSpace() const;
     QVariantMap job() const;
 
@@ -129,12 +132,12 @@ private:
     // An Import still on its way belongs to the scan before: its answer only emits finished().
     void detachImport();
     bool volumePresent() const;
+    // The sum of `key` over the chosen groups' records.
+    qint64 sumOfChosen(const QString &key) const;
     // Leaves the scan behind: `state` with `reason`; the service holds no scan of ours any more.
     void end(const QString &state, const QString &reason = QString());
     // The same for an answer that says the service holds no such drive or scan: "gone" when the
     // drive left, `listedState` with `reason` while Storage still lists it.
-    // The sum of `key` over the chosen groups' records.
-    qint64 sumOfChosen(const QString &key) const;
     void endNotHeld(const QString &listedState, const QString &reason);
     void askResult();
 

@@ -257,7 +257,7 @@ Item {
 
         // RUY-2204: whether it fits goes by the rows' `room` (the duplicates are copied too), "to copy" by their games.
         function test_the_room_counts_the_games_already_there() {
-            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, room: 400 * mib },
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, duplicates: 9, room: 400 * mib },
                                              { system: "psx", games: 1, multi_disc: 0, bytes: 50 * mib }],
                                    result: { duplicates: 9 } })
             GameData.mockSetFree(449 * mib)
@@ -265,10 +265,13 @@ Item {
             tryCompare(ImportSession, "free", 449 * mib)
             compare(ImportSession.toCopyBytes, 54 * mib)
             compare(ImportSession.neededBytes, 450 * mib)
+            compare(ImportSession.knownGames, 9)
             verify(!ImportSession.enoughSpace)
             ImportSession.toggle("psx")
             compare(ImportSession.neededBytes, 400 * mib)
             verify(ImportSession.enoughSpace)
+            ImportSession.toggle("snes")
+            compare(ImportSession.knownGames, 0)
         }
 
         // The chosen groups' sums, and enough space against `free` (ListLocations, net of the reserve).

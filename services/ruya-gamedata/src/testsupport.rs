@@ -76,6 +76,8 @@ pub(crate) struct FakeStage {
     /// The folder shares blocks (a reflink): what the copy gets of the bytes the mover opened,
     /// `<[u8]>::to_vec` unless somebody wrote in between. `None`: a file system that cannot.
     pub(crate) shares: Option<Share>,
+    /// The reflink fails with this.
+    pub(crate) share_fails: Option<io::ErrorKind>,
     next: u32,
 }
 
@@ -138,6 +140,9 @@ impl Staging for FakeStage {
         Ok((io::Cursor::new(bytes), stat))
     }
     fn share(&mut self, from: &io::Cursor<Vec<u8>>, mut to: &std::fs::File) -> io::Result<bool> {
+        if let Some(kind) = self.share_fails {
+            return Err(kind.into());
+        }
         let Some(shared) = self.shares else {
             return Ok(false);
         };

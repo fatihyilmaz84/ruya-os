@@ -93,6 +93,8 @@ pub struct SystemRow {
     /// Of its games, those whose bytes decide and the scan did not read (ADR-048 A25 point 2: the
     /// helper's mark, only ever in the `""` row): the import decides them.
     pub unchecked: u32,
+    /// Its entries the collection has already ([`Counts::duplicates`] are every row's).
+    pub duplicates: u32,
     /// What its import puts on /var before the mover removes anything: the helper stages every entry
     /// of the chosen groups first, the duplicates too (the mover decides them, A30), and the mover
     /// starts when it is done. Each file in whole blocks.
@@ -394,6 +396,7 @@ impl Tally {
         });
         if prediction.duplicate(&e.group, &e.members) {
             add(&mut self.counts.duplicates);
+            add(&mut row.duplicates);
             return;
         }
         let bytes = e
@@ -1016,13 +1019,15 @@ mod tests {
             multi_disc,
             bytes,
             unchecked: 0,
+            duplicates: 0,
             room: 0,
         };
-        // `room` has its own test.
+        // `room` and `duplicates` have their own test.
         let rows: Vec<_> = s
             .systems
             .iter()
             .map(|r| SystemRow {
+                duplicates: 0,
                 room: 0,
                 ..r.clone()
             })
@@ -1108,9 +1113,9 @@ mod tests {
         let rows: Vec<_> = s
             .systems
             .iter()
-            .map(|r| (r.system.as_str(), r.bytes, r.room))
+            .map(|r| (r.system.as_str(), r.bytes, r.duplicates, r.room))
             .collect();
-        assert_eq!(rows, [("nes", 4097, 2 * 4096), ("", 4097, 3 * 4096)]);
+        assert_eq!(rows, [("nes", 4097, 0, 2 * 4096), ("", 4097, 1, 3 * 4096)]);
     }
 
     /// The wire checks only a path's length, so gamedata makes a problem's names plain itself: a

@@ -215,5 +215,10 @@ ruya-shell:x:974:
             "{MOUNTINFO}70 61 8:18 / /run/media/ruya-shell/MY\\040STICK rw,relatime - ext4 /dev/sdb2 rw\n"
         );
         assert!(!mount_is_safe_for(&parse_mountinfo(&over), safe));
+        // Also one whose line cannot be read (its source is not UTF-8): the safe mount beneath it is
+        // not the one the drive's files are on.
+        let odd = b"70 61 0:70 / /run/media/ruya-shell/MY\\040STICK rw,nosuid,nodev,noexec - fuse x\xff rw\n";
+        let over = [MOUNTINFO.as_bytes(), odd].concat();
+        assert!(!mount_is_safe_for(&parse_mountinfo(over), safe));
     }
 }

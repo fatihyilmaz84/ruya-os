@@ -116,9 +116,12 @@
 #            game added (deleted again). The module is unloaded at the end and on exit
 #   room     how much /var an import needs (RUY-2204): a 1 GiB nes game, sparse on the ntfs mode's disk, is scanned (its
 #            row's `room` is its size) and imported; while the mover files it (its hidden set folder is there), the used
-#            space of the collection's file system is at most its size and 256 MiB above what it was before the import:
-#            the filed copy shares the staged one's blocks. A mover that writes a second copy uses 2 GiB. Needs 3.5 GiB
-#            free; the game is deleted again
+#            space of the collection's file system is at most its size and 384 MiB above what it was before the import
+#            (cloning a 4 GiB file took up to 198 MiB more on the Dell). That proves that the filed game shares the
+#            staged one's blocks: a mover that writes it again uses 2 GiB. It does not measure the helper while it still
+#            writes the staged file. Meanwhile a writer that has held the staged file open since the helper made it writes
+#            into it once the filed one is whole (ADR-048 A11 point 4): the filed game keeps its old bytes. Needs
+#            3.75 GiB free; the game is deleted again
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -1657,8 +1660,42 @@ room_watch() {
     done
     echo "$peak" > "$work/room-peak"
 }
+# $room_writer <staging folder> <collection's system folder> <name> <size>: holds the first staged file open from the moment it
+# is there, writes into its middle when the hidden set folder's <name> has all its bytes (the clone is done) and prints
+# "written" when the staged file has them; nothing once $work/room-stop is there. The middle's bytes are $room_mark.
+room_mark=RUYA-2204
+room_writer='
+import glob, os, sys, time
+stage, folder, name, size, stop, mark = sys.argv[1:]
+size, mark = int(size), mark.encode()
+def wait(what):
+    while not os.path.exists(stop):
+        got = what()
+        if got:
+            return got
+        time.sleep(0.002)
+    sys.exit(0)
+def held():
+    for p in glob.glob(os.path.join(stage, "*", "[0-9]*")):
+        try:
+            return open(p, "r+b", buffering=0)
+        except FileNotFoundError:
+            pass
+def filed():
+    for p in glob.glob(os.path.join(folder, ".??*", name)):
+        try:
+            return os.path.getsize(p) == size
+        except FileNotFoundError:
+            pass
+f = wait(held)
+wait(filed)
+os.pwrite(f.fileno(), mark, size // 2)
+os.fsync(f.fileno())
+if os.pread(f.fileno(), len(mark), size // 2) == mark:
+    print("written")
+'
 check_room() {
-    local mib=1024 margin=256 s out start before job added watch peak
+    local mib=1024 margin=384 s out start before job added watch writer peak filed
     echo "--- room: how much /var an import of a $mib MiB game needs (RUY-2204)"
     if [ "$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')" -lt $((3 * mib + 2 * margin)) ]; then
         bad "less than $((3 * mib + 2 * margin)) MiB free for the collection"; return; fi
@@ -1671,16 +1708,24 @@ check_room() {
     before="$(used_mib)"
     rm -f "$work/room-stop" "$work/room-peak"
     room_watch & watch=$!
+    python3 -I -c "$room_writer" "$romstage" "$coll/$sys" Big.nes $((mib * 1048576)) "$work/room-stop" "$room_mark" > "$work/room-writer" & writer=$!
     out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the import of the big game finished ok" "$(job_wait "$job")" \
         '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
-    : > "$work/room-stop"; wait "$watch"
+    : > "$work/room-stop"; wait "$watch" "$writer"
     peak="$(cat "$work/room-peak")"; rm -f "$work/room-stop" "$work/room-peak"
     if [ "$peak" = 0 ]; then bad "the mover was never seen filing the game: nothing is measured"
     elif [ $((peak - before)) -le $((mib + margin)) ]; then pass "while the game was filed /var used $((peak - before)) MiB more: one copy"
     else bad "while the game was filed /var used $((peak - before)) MiB more, want at most $((mib + margin)): a second copy"; fi
     added="$(index_entries | grep -vxF -f <(echo "$start"))"
+    filed="$coll/$sys/$(echo "$added" | cut -d' ' -f1)/Big.nes"
+    if [ "$(cat "$work/room-writer")" != written ]; then bad "nobody wrote into the staged game while it was filed: nothing is proven"
+    elif [ "$(wc -c 2>/dev/null < "$filed")" != $((mib * 1048576)) ]; then bad "the filed game is not at $filed, whole"
+    elif [ "$(tail -c +$((mib * 524288 + 1)) "$filed" | head -c ${#room_mark} | tr -d '\0' | wc -c)" = 0 ]; then
+        pass "a writer that held the staged game open changed nothing in the filed one"
+    else bad "what a writer put into the staged game is in the filed one"; fi
+    rm -f "$work/room-writer"
     # shellcheck disable=SC2046 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
     ntfs_unplug

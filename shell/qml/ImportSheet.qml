@@ -212,6 +212,13 @@ FocusScope {
         const free = Storage.formatBytes(ImportSession.free)
         if (ImportSession.enoughSpace)
             return qsTr("%1 free on this console").arg(free)
+        // The games in the library already are copied too, so the size under "To copy" may be far less than the need.
+        const needed = Storage.formatBytes(ImportSession.neededBytes)
+        if (ImportSession.knownGames > 0 && needed !== Storage.formatBytes(ImportSession.toCopyBytes))
+            return (groups.length > 1
+                    ? qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.")
+                    : qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first."))
+                    .arg(needed).arg(free)
         if (groups.length > 1)
             return qsTr("Only %1 is free on this console. Turn a system off, or free some space.").arg(free)
         return qsTr("Only %1 is free on this console. Free some space first.").arg(free)
@@ -863,19 +870,6 @@ FocusScope {
                             textFormat: Text.PlainText
                             text: sheet.freeText()
                             color: ImportSession.enoughSpace ? Theme.text : Theme.errorText
-                            font.pixelSize: Theme.typeCaption * sheet.u
-                        }
-                        // More than "To copy": the games in the library already are copied too, to compare them.
-                        Text {
-                            objectName: "importSheetNeeds"
-                            visible: !ImportSession.enoughSpace
-                                     && Storage.formatBytes(ImportSession.neededBytes) !== Storage.formatBytes(ImportSession.toCopyBytes)
-                            width: parent.width
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                            text: qsTr("The import needs %1 while it runs, with the games you already have.")
-                                  .arg(Storage.formatBytes(ImportSession.neededBytes))
-                            color: Theme.text
                             font.pixelSize: Theme.typeCaption * sheet.u
                         }
                         Text {

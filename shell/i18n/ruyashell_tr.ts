@@ -3652,12 +3652,12 @@ Bu geri alınamaz.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+547"/>
+        <location line="+554"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-538"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -3741,14 +3741,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+849"/>
+        <location line="+843"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-842"/>
+        <location line="-836"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -3815,7 +3815,17 @@ Bu geri alınamaz.</translation>
         <translation>Bu konsolda %1 boş</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+5"/>
+        <source>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.</source>
+        <translation>İçe aktarma için %1 gerekiyor, ama yalnızca %2 boş. Zaten sizde olan oyunlar da karşılaştırmak için geçici olarak kopyalanır. Bir sistemi kapatın ya da yer açın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first.</source>
+        <translation>İçe aktarma için %1 gerekiyor, ama yalnızca %2 boş. Zaten sizde olan oyunlar da karşılaştırmak için geçici olarak kopyalanır. Önce biraz yer açın.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Only %1 is free on this console. Turn a system off, or free some space.</source>
         <translation>Bu konsolda yalnızca %1 boş. Bir sistemi kapatın ya da yer açın.</translation>
     </message>
@@ -3872,19 +3882,19 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+7"/>
         <location line="+453"/>
-        <location line="+203"/>
+        <location line="+190"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-655"/>
+        <location line="-642"/>
         <location line="+16"/>
-        <location line="+847"/>
+        <location line="+834"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-861"/>
+        <location line="-848"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3902,12 +3912,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+633"/>
+        <location line="+620"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
-        <location line="-501"/>
+        <location line="-488"/>
         <source>Follow it in ROM Manager.</source>
         <translation>ROM Yöneticisi’nde izleyin.</translation>
     </message>
@@ -3934,22 +3944,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+299"/>
+        <location line="+286"/>
         <source>Show problems</source>
         <translation>Sorunları göster</translation>
     </message>
     <message>
-        <location line="-265"/>
+        <location line="-252"/>
         <source>To copy</source>
         <translation>Kopyalanacak</translation>
     </message>
     <message>
-        <location line="+33"/>
-        <source>The import needs %1 while it runs, with the games you already have.</source>
-        <translation>İçe aktarma sürerken, sizde zaten olan oyunlarla birlikte %1 yer gerekir.</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+29"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz.</translation>
     </message>

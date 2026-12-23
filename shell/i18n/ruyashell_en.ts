@@ -3665,12 +3665,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+547"/>
+        <location line="+554"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-538"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3761,7 +3761,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+849"/>
+        <location line="+843"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3769,7 +3769,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-842"/>
+        <location line="-836"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3837,7 +3837,17 @@ This can&apos;t be undone.</translation>
         <translation>%1 free on this console</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+5"/>
+        <source>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.</source>
+        <translation>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first.</source>
+        <translation>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Only %1 is free on this console. Turn a system off, or free some space.</source>
         <translation>Only %1 is free on this console. Turn a system off, or free some space.</translation>
     </message>
@@ -3894,19 +3904,19 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+7"/>
         <location line="+453"/>
-        <location line="+203"/>
+        <location line="+190"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-655"/>
+        <location line="-642"/>
         <location line="+16"/>
-        <location line="+847"/>
+        <location line="+834"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-861"/>
+        <location line="-848"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3924,12 +3934,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+633"/>
+        <location line="+620"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-501"/>
+        <location line="-488"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
@@ -3956,22 +3966,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+299"/>
+        <location line="+286"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-265"/>
+        <location line="-252"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
     <message>
-        <location line="+33"/>
-        <source>The import needs %1 while it runs, with the games you already have.</source>
-        <translation>The import needs %1 while it runs, with the games you already have.</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+29"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>The drive is not changed, and nothing on it is run.</translation>
     </message>

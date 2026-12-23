@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicBool;
 /// What the service reads from the system, so the D-Bus side runs on every host.
 pub trait Environment: Send + Sync {
     /// `/proc/self/mountinfo`.
-    fn mountinfo(&self) -> String;
+    fn mountinfo(&self) -> Vec<u8>;
     /// The shell's uid (`ruya-shell` in `/etc/passwd`).
     fn shell_uid(&self) -> Option<u32>;
     /// The shell's gid (`ruya-shell` in `/etc/group`): the group that reads the published art.
@@ -32,7 +32,7 @@ pub trait Environment: Send + Sync {
 pub struct SystemEnvironment;
 
 impl Environment for SystemEnvironment {
-    fn mountinfo(&self) -> String {
+    fn mountinfo(&self) -> Vec<u8> {
         mountinfo::read_self().unwrap_or_default()
     }
     fn shell_uid(&self) -> Option<u32> {
@@ -88,7 +88,7 @@ impl<H: Helper> Helper for GatedHelper<H> {
         cancel: &AtomicBool,
         on_output: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Exit {
-        let mounts = mountinfo::parse_mountinfo(&self.env.mountinfo());
+        let mounts = mountinfo::parse_mountinfo(self.env.mountinfo());
         if !gates::mount_is_safe_for(&mounts, Path::new(&request.source)) {
             eprintln!(
                 "ruya-play: {}: the drive is not mounted nosuid,nodev,noexec; nothing on it is read",

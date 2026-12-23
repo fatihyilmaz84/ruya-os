@@ -5694,7 +5694,7 @@ done
 #@@ shared roms-fake
 rt="$tmp/roms"; mkdir -p "$rt/bin" "$rt/proc/100/net" "$rt/coll" "$rt/state" "$rt/work"
 cat > "$rt/fake.py" <<'PYEOF'
-import os, sys
+import os, shutil, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
@@ -6072,8 +6072,19 @@ if tool == "busctl":
                     # RUY-2204 (room): the mover fills the set's hidden folder until the check looked at the used space
                     # (ListJobs below; room_unseen: it is never there).
                     doc["entries"].append(one("8" * 32, "nes", "Big.nes"))
+                    # The staged game is there first (room_no_writer: never seen); the filed one is a file of its own
+                    # (room_linked: the same one).
+                    staged = os.path.join(os.environ["ROMS_STAGE"], "room-job", "1")
+                    if "room_no_writer" not in bugs:
+                        os.makedirs(os.path.dirname(staged), exist_ok=True)
+                        open(staged, "wb").truncate(1 << 30)
                     if "room_unseen" not in bugs:
-                        os.makedirs(os.path.join(rt, "coll", "nes", "." + "8" * 32), exist_ok=True)
+                        filing = os.path.join(rt, "coll", "nes", "." + "8" * 32)
+                        os.makedirs(filing, exist_ok=True)
+                        if "room_linked" in bugs:
+                            os.link(staged, os.path.join(filing, "Big.nes"))
+                        else:
+                            open(os.path.join(filing, "Big.nes"), "wb").truncate(1 << 30)
                 elif kind == "ntfs":
                     doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
                 elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
@@ -6111,8 +6122,18 @@ if tool == "busctl":
     elif member == "ListJobs":
         filing = os.path.join(rt, "coll", "nes", "." + "8" * 32)
         seen = os.path.join(rt, "room-seen")
-        if os.path.isdir(filing) and os.path.exists(seen):
-            os.rmdir(filing)
+        staged = os.path.join(os.environ["ROMS_STAGE"], "room-job", "1")
+        # Filed once the check looked at the used space and its writer wrote into the staged game's middle.
+        written = True
+        if os.path.exists(staged):
+            with open(staged, "rb") as f:
+                f.seek(1 << 29)
+                written = f.read(1) != b"\0"
+        if os.path.isdir(filing) and os.path.exists(seen) and written:
+            whole = os.path.join(rt, "coll", "nes", "8" * 32)
+            shutil.rmtree(whole, ignore_errors=True)
+            os.rename(filing, whole)
+            shutil.rmtree(os.path.dirname(staged), ignore_errors=True)
         rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "running" if os.path.isdir(filing) else "finished"),
                "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
                "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
@@ -6698,7 +6719,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7274,17 +7295,20 @@ rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 # RUY-2204: room, a big game's import measured while the mover files it.
 out="$(roms room)"
 for want in "PASS: the scan's row says the room its import needs" "PASS: the import of the big game finished ok" \
-    "PASS: while the game was filed /var used 1024 MiB more: one copy" "ALL CHECKS PASSED"; do
+    "PASS: while the game was filed /var used 1024 MiB more: one copy" \
+    "PASS: a writer that held the staged game open changed nothing in the filed one" "ALL CHECKS PASSED"; do
     expect_contains "roms room: $want" "$out" "$want"
 done
 expect_lacks "roms room: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/room-peak" ] && pass "roms room: the disk and the measure are gone afterwards" || fail "roms room: left the disk or its measure"
-for case in "room_two_copies:FAIL: while the game was filed /var used 2048 MiB more, want at most 1280: a second copy" \
+for case in "room_two_copies:FAIL: while the game was filed /var used 2048 MiB more, want at most 1408: a second copy" \
     "room_unseen:FAIL: the mover was never seen filing the game" "room_no_key:FAIL: the scan's row says the room its import needs" \
-    "room_full:FAIL: less than 3584 MiB free" "job_failed:FAIL: the import of the big game finished ok"; do
+    "room_linked:FAIL: what a writer put into the staged game is in the filed one" \
+    "room_no_writer:FAIL: nobody wrote into the staged game while it was filed" \
+    "room_full:FAIL: less than 3840 MiB free" "job_failed:FAIL: the import of the big game finished ok"; do
     roms_case room "$case"
 done
-rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job" "$rt"/coll/nes/{,.}88888888888888888888888888888888
 
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"

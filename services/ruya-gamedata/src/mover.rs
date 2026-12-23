@@ -531,9 +531,13 @@ pub(crate) fn copy_hashing(
     Ok((copied, shas.into_iter().map(dump).collect()))
 }
 
+/// Why a step of the filing failed: /var is full, or anything else (the journal has it).
 fn copy_failed(journal: &dyn Fn(&str), what: &str, e: &io::Error) -> Problem {
     journal(&format!("ruya-gamedata: import: {what}: {e}"));
-    Problem::CopyFailed
+    match e.kind() {
+        io::ErrorKind::StorageFull => Problem::NoSpace,
+        _ => Problem::CopyFailed,
+    }
 }
 
 /// A staged member opened by the confined walk and checked on its handle (module docs, step 5):
@@ -1771,6 +1775,22 @@ mod tests {
         let file = w.path(&format!("{NEEDS_SYSTEM_DIR}/{id}/A.bin"));
         assert_eq!(std::fs::read(file).unwrap(), b"bin!");
         assert!(w.stage.files.is_empty(), "the staged files are gone");
+    }
+
+    /// A clone takes a little room too (its own metadata): a full disk is named, as for a copy, and
+    /// nothing of the set stays.
+    #[test]
+    fn a_clone_that_finds_the_disk_full_is_no_space() {
+        for (kind, code) in [
+            (io::ErrorKind::StorageFull, "no-space"),
+            (io::ErrorKind::PermissionDenied, "copy-failed"),
+        ] {
+            let mut w = World::new();
+            w.stage.share_fails = Some(kind);
+            let set = w.stage.entry(0, &[("A.nes", b"rom")]);
+            assert_eq!(problems(&w.run(&[set]).unwrap()), [code]);
+            assert_eq!(w.tree(), ["nes"]);
+        }
     }
 
     /// The room a copy needs is asked again for what is left of the set, never for the whole.
