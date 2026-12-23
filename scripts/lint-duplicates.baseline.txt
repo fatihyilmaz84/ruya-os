@@ -33,7 +33,7 @@ services/ruya-update/src/service.rs | services/ruya-update/src/service.rs | 81  
 shell/qml/AppDetailPage.qml | shell/qml/InstallPackagePage.qml | 321  # debt
 shell/qml/BatteryListModal.qml | shell/qml/ThermalNotice.qml | 84  # debt
 shell/qml/InstallConfirmSheet.qml | shell/qml/InstallPackagePage.qml | 81  # debt
-shell/qml/LaunchSplash.qml | shell/qml/Shell.qml | 136  # debt
+shell/qml/LaunchSplash.qml | shell/qml/Shell.qml | 104  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/audio/DBusAudioBackend.cpp | 267  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/battery/DBusBatteryBackend.cpp | 171  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/bluetooth/DBusBluetoothBackend.cpp | 115  # debt

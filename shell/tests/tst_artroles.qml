@@ -156,9 +156,9 @@ Item {
             const hero = find("heroArt")
             const shown = () => find(hero.showB ? "heroArtB" : "heroArtA").picture
             hero.show({ id: "test:app", title: "App", kind: "app", art: { card: cardArt } })
-            compare(shown(), "")
+            tryVerify(() => shown() === "", 2000)
             hero.show({ id: "test:game", title: "Game", kind: "game", art: { tile: coverArt }, playScreenshots: [cardArt] })
-            compare(shown(), cardArt)
+            tryVerify(() => shown() === cardArt, 2000)
         }
 
         // The 2:3 cards of the Games grid and of Home's rows ask for the cover.

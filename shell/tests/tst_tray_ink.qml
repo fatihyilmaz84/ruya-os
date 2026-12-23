@@ -285,7 +285,7 @@ Item {
         function front() { return find("heroArt").showB ? find("heroArtB") : find("heroArtA") }
         function showHero(picture) {
             find("heroArt").show({ id: "test:" + picture, title: "Hero", art: { hero: picture } })
-            compare(front().picture, picture)
+            tryVerify(() => front().picture === picture, 5000, picture + " is in front")     // it waits for a fade that runs (RUY-2069)
         }
         // Every item's ink: the nav's words, the bell, the battery chips and "N more", the profile, the clock.
         readonly property var inks: ["navInk", "bellInk", "batteryInk", "profileInk", "clockInk"]
@@ -546,6 +546,7 @@ Item {
             verify(same(ink.target, Theme.text), "unreadable art: the theme's text")
             // An item without a picture is drawn as its placeholder: never measured.
             find("heroArt").show({ id: "test:none", title: "None", art: {} })
+            tryVerify(() => front().appId === "test:none", 5000)
             compare(find("barLight").behind.kind, "unknown")
             verify(same(ink.target, Theme.text))
             verify(!ink.halo)

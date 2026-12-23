@@ -104,6 +104,82 @@ Item {
             compare(card().Accessible.name, "Usagi Story (USA)")
         }
 
+        // ---- the hero's art (RUY-2069, 04 §3.4) ----
+
+        function heroFront() { return find("heroArt").showB ? find("heroArtB") : find("heroArtA") }
+        function heroAtRest() { return !find("heroArt").fading && find("heroArt").queued === null && heroFront().opacity === 1 }
+        // Notes every fade and every picture or colour field that changed on a layer which could be seen.
+        function watchHero() {
+            const seen = { fades: 0, pops: [] }
+            find("heroArt").showBChanged.connect(() => ++seen.fades)
+            for (const name of ["heroArtA", "heroArtB"]) {
+                const layer = find(name)
+                const note = () => { if (layer.opacity > 0) seen.pops.push(name + " at " + layer.opacity) }
+                layer.pictureChanged.connect(note)
+                layer.appIdChanged.connect(note)
+            }
+            return seen
+        }
+
+        function test_a_library_change_that_keeps_the_picture_starts_no_fade() {
+            start("covers:" + artFixtures)
+            tryVerify(() => heroAtRest(), 3000)
+            const seen = watchHero()
+            const picture = heroFront().picture
+            verify(picture !== "")
+            const last = Library.items[Library.items.length - 1].id
+            verify(last !== tc.shell.heroItem.id)
+            const items = []
+            const note = () => items.push(1)
+            tc.shell.heroItemChanged.connect(note)
+            Library.mockRemoveItem(last)
+            tryVerify(() => !Library.items.some(i => i.id === last))
+            tryVerify(() => items.length > 0, 2000, "Home read the item again")
+            tc.shell.heroItemChanged.disconnect(note)
+            wait(Theme.tintMs + 100)
+            compare([seen.fades, seen.pops.join(), heroFront().picture], [0, "", picture])
+        }
+
+        // Right held over the row: no layer that can be seen gets another picture, the ones in between are skipped, and the
+        // last card's comes. Then the fade is over and nothing waits.
+        function test_a_held_right_never_pops_and_ends_on_the_last_card() {
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeRow_continue").focused)
+            tryVerify(() => heroAtRest(), 3000)
+            Theme.motionFactor = 1.0            // the subject is what a fade in progress does
+            const seen = watchHero()
+            const row = find("homeRow_continue")
+            const steps = row.count - 1
+            verify(steps >= 4, "cards to pass: " + steps)
+            for (let i = 0; i < steps; ++i) {
+                keyClick(Qt.Key_Right)
+                wait(30)
+            }
+            compare(row.currentIndex, steps)
+            verify(find("heroArt").fading, "the keys were faster than one fade")
+            tryVerify(() => heroAtRest(), 2 * Theme.tintMs + 2000)
+            compare(heroFront().appId, tc.shell.heroItem.id, "the last card's item")
+            compare(heroFront().picture, ArtRoles.behind(tc.shell.heroItem).picture)
+            compare(seen.pops.join(), "")
+            compare(seen.fades, 2, "the first card's and the last card's")
+        }
+
+        // Back to the picture that fades in: what waited is dropped, and no second fade follows.
+        function test_back_to_the_picture_that_fades_in_starts_no_second_fade() {
+            start("covers:" + artFixtures)
+            tryVerify(() => heroAtRest(), 3000)
+            Theme.motionFactor = 1.0
+            const hero = find("heroArt")
+            const item = name => ({ id: "test:" + name, title: name, art: { hero: artFixtures + "/" + name + ".png" } })
+            const seen = watchHero()
+            hero.show(item("dark"))
+            hero.show(item("white"))
+            hero.show(item("dark"))
+            tryVerify(() => heroAtRest(), 2 * Theme.tintMs + 2000)
+            compare([seen.fades, seen.pops.join(), heroFront().appId], [1, "", "test:dark"])
+        }
+
         // ---- the places ----
 
         function test_the_drawn_places_at_1080p() {

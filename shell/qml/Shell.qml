@@ -1938,7 +1938,10 @@ FocusScope {
             }
         }
 
-        // Hero art: two layers that cross-fade over tintMs when the focused item changes.
+        // Hero art: two layers that cross-fade over tintMs when the focused item's picture changes (04 §3.4). The same picture
+        // starts no fade, and a layer that can be seen never gets another one: what is asked for during a fade waits for its
+        // end, and of several only the last is shown (the rule of the kit's PictureFade, here for AppArt's colour fields and
+        // fitted covers too).
         Item {
             id: heroArt
             objectName: "heroArt"
@@ -1980,7 +1983,21 @@ FocusScope {
             ArtLayer { id: artA; objectName: "heroArtA"; u: root.u; opacity: heroArt.showB ? 0 : 1 }
             ArtLayer { id: artB; objectName: "heroArtB"; u: root.u; opacity: heroArt.showB ? 1 : 0 }
 
+            // Neither layer is where it is going yet; `queued` is what was asked for meanwhile ({ id, name, picture }, or null).
+            readonly property bool fading: artA.opacity !== (showB ? 0 : 1) || artB.opacity !== (showB ? 1 : 0)
+            property var queued: null
+            // Later in this turn: the last step of a fade may not start the next one from within.
+            onFadingChanged: if (!fading) Qt.callLater(showQueued)
+            function showQueued() {
+                const next = queued
+                if (next && !fading) {
+                    queued = null
+                    fadeTo(next)
+                }
+            }
+
             function clear() {
+                queued = null
                 for (const layer of [artA, artB]) {
                     layer.blank = true
                     layer.appId = ""
@@ -1990,12 +2007,24 @@ FocusScope {
             }
 
             function show(item) {
-                const to = showB ? artA : artB
                 const known = item && item.id
+                const next = { id: known ? item.id : "", name: known ? (item.title ?? "") : "",
+                               picture: known ? ArtRoles.behind(item).picture : "" }
+                if (fading)
+                    queued = next
+                else
+                    fadeTo(next)
+            }
+            function fadeTo(next) {
+                const front = showB ? artB : artA
+                // The same picture, or the same item with none (its colour field is the id's).
+                if (!front.blank && front.picture === next.picture && (next.picture !== "" || front.appId === next.id))
+                    return
+                const to = showB ? artA : artB
                 to.blank = false
-                to.appId = known ? item.id : ""
-                to.appName = known ? (item.title ?? "") : ""
-                to.picture = known ? ArtRoles.behind(item).picture : ""
+                to.appId = next.id
+                to.appName = next.name
+                to.picture = next.picture
                 showB = !showB
             }
 
