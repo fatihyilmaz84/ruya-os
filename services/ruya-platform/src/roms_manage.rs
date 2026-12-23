@@ -1643,7 +1643,7 @@ impl<V: RecordValue> Follower<V> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::door::tests::{App, World, APP};
     use crate::door::{Directory, Manager};
@@ -1656,12 +1656,12 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    const MANAGER: &str = "org.ruyaos.RomManager";
+    pub(crate) const MANAGER: &str = "org.ruyaos.RomManager";
 
     /// The door with both ROM doors registered and `MANAGER` admitted: p1 an admin (active), p2
     /// standard, p3 a kept profile with the guest role, g1 a temporary guest.
-    struct T {
-        core: Arc<Mutex<Platform>>,
+    pub(crate) struct T {
+        pub(crate) core: Arc<Mutex<Platform>>,
         gd: FakeManage,
         library: Library,
         now: Instant,
@@ -1686,7 +1686,7 @@ mod tests {
     /// Apps of `(n, app, instance)` of profile `p<n>` (n 4: the temporary guest `g1`, uid 1004),
     /// each launched by the console from the image's installation: its `.flatpak-info` is
     /// [`image_launch_info`] and the door has its launch record (`GrantLaunch`).
-    fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
+    pub(crate) fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
         let with: Vec<_> = apps
             .iter()
             .map(|(n, a, i)| (*n, *a, *i, AS_LAUNCHED))
@@ -1774,7 +1774,7 @@ mod tests {
         }
 
         /// A request as the adapter runs it: the call, then its reply sent (`replied`).
-        fn ask(&self, a: &App, asked: Asked<'_>) -> Result<String, Status> {
+        pub(crate) fn ask(&self, a: &App, asked: Asked<'_>) -> Result<String, Status> {
             self.ask_at(a, asked, self.now)
         }
 
@@ -1787,7 +1787,7 @@ mod tests {
             opened
         }
 
-        fn notices(&self) -> Vec<Notice> {
+        pub(crate) fn notices(&self) -> Vec<Notice> {
             drain(&mut self.door())
         }
 
@@ -1824,7 +1824,7 @@ mod tests {
         }
     }
 
-    fn import() -> Args {
+    pub(crate) fn import() -> Args {
         Args::new()
     }
 

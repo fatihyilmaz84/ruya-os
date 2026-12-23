@@ -190,8 +190,8 @@ public:
     Q_INVOKABLE QVariantList mockManageAnswers() const;
     // The ROM door answers the shell sent, in order: { request, choice, ids, result }.
     Q_INVOKABLE QVariantList mockAccessAnswers() const;
-    // Every AnswerAccess after this answers `status` ("limit-reached", "failed", "invalid-argument");
-    // "" ends it.
+    // Every AnswerAccess after this answers `status` ("limit-reached", "too-many-held", "failed",
+    // "invalid-argument"); "" ends it.
     Q_INVOKABLE void mockAccessFault(const QString &status);
     // Every SetPermission and ClearPermission after this answers `status` ("failed", "limit-reached", ...)
     // and changes nothing; "" ends it. (The mock also keeps the store's own limits: 256 `rom.<sha1>`
@@ -200,6 +200,8 @@ public:
     // Asks for `profileId`'s list; the reply arrives after `ms` and shows the data as it is now.
     Q_INVOKABLE void mockRefreshDelayed(int ms, const QString &profileId);
     Q_INVOKABLE int mockPendingReplies() const;
+    // The requests of both doors the mock service still holds open.
+    Q_INVOKABLE int mockOpenRequests() const;
 
 signals:
     // `manageRequests` changed (a request came, was answered, closed, or its `answering` flipped).
@@ -209,12 +211,12 @@ signals:
     void accessRequestChanged();
     // The service replied to the answer of `request` (also to a "cancel" the shell gave on its own):
     // `result` is "ok", "invalid-argument" (it no longer knew the request), "not-allowed",
-    // "limit-reached" or "failed". Except for "failed" the request is gone from the list; after
+    // "limit-reached", "too-many-held" or "failed". Except for "failed" the request is gone from the list; after
     // "failed" it is still listed, no longer `answering`, and may be answered again.
     void accessAnswered(const QString &request, const QString &choice, const QString &result);
     // An "always" was granted only this time (the store's caps; AnswerAccess "limit-reached" to an
-    // "always"): once per request, for the app that asked. A "limit-reached" to another choice (the
-    // instance's cap of ROMs) is not signalled here: the app hears "failed".
+    // "always"): once per request, for the app that asked. A "limit-reached" to a "deny" is not
+    // signalled here, nor is "too-many-held" (the instance's cap of ROMs: the app hears "failed").
     void limitReached(const QString &request, const QString &app);
     // `request` was answered `status`; `result` is the service's reply ("ok", "invalid-argument":
     // it no longer knew the request, ...). The request is gone from the queue either way.

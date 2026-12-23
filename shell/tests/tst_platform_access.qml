@@ -549,19 +549,27 @@ Item {
             compare(Platform.mockAccessAnswers().length, 1)
         }
 
-        // RUY-1738: "limit-reached" to a "once" is the instance's cap of ROMs (the app hears "failed"),
-        // not an "always" kept only this time: the request ends, and the player is told nothing.
-        function test_limit_reached_of_a_once_is_not_signalled() {
+        // RUY-1773: "too-many-held" is the instance's cap of ROMs (the app hears "failed"), and a
+        // "limit-reached" to a "deny" is a no the store could not keep: neither is an "always" kept
+        // only this time, so the request ends and the player is told nothing.
+        function test_only_an_always_at_the_store_cap_is_signalled_data() {
+            return [{ tag: "once at the instance cap", choice: "once", result: "too-many-held" },
+                    { tag: "always at the instance cap", choice: "always", result: "too-many-held" },
+                    { tag: "deny at the store cap", choice: "deny", result: "limit-reached" }]
+        }
+
+        function test_only_an_always_at_the_store_cap_is_signalled(data) {
             signIn("p1", "1234")
             const id = pick("p1", false)
             waitCurrent(id)
-            Platform.mockAccessFault("limit-reached")
-            answerHead("once", [e1])
+            Platform.mockAccessFault(data.result)
+            answerHead(data.choice, data.choice === "deny" ? [] : [e1])
             waitAnswers(1)
-            compare(answeredSpy.signalArguments[0][1], "once")
-            compare(answeredSpy.signalArguments[0][2], "limit-reached")
+            compare(answeredSpy.signalArguments[0][1], data.choice)
+            compare(answeredSpy.signalArguments[0][2], data.result)
             tryVerify(() => noCurrent())
-            compare(limitSpy.count, 0, "no limitReached for a once")
+            compare(limitSpy.count, 0, "no limitReached")
+            compare(Platform.mockOpenRequests(), 0, "the service ended the request")
         }
 
         // The ids and the choice leave as the service reads them (D-Bus is not run off Linux: the

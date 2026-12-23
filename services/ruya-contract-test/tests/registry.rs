@@ -56,6 +56,10 @@ fn served() -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for entry in fs::read_dir(services_dir()).expect("services").flatten() {
         let krate = entry.file_name().to_string_lossy().into_owned();
+        // This crate only has stand-ins of the services, for their clients' tests.
+        if krate == env!("CARGO_PKG_NAME") {
+            continue;
+        }
         let mut files = Vec::new();
         rust_files(&entry.path().join("src"), &mut files);
         for file in files {
@@ -64,7 +68,12 @@ fn served() -> BTreeMap<String, String> {
                 served_interface_names(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
             for name in names {
                 if name.starts_with("org.ruyaos.") {
-                    map.insert(name, krate.clone());
+                    // The order of read_dir is the file system's: a second server would win or lose by it.
+                    let other = map.insert(name.clone(), krate.clone());
+                    assert!(
+                        other.as_ref().is_none_or(|o| *o == krate),
+                        "{name} is served by {krate} and by {other:?}"
+                    );
                 }
             }
         }

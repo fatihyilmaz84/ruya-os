@@ -118,18 +118,14 @@ bool Platform::mayChange(const QString &profileId, const QString &key) const
     // admin-only flag is unknown, so nobody may change anything.
     if (!profiles || profileId.isEmpty() || m_capabilities.isEmpty())
         return false;
-    // A temporary guest is the active profile (it is not in `profiles`, so `active` is empty) or a
-    // guest-role profile is: it has the defaults only. A target that is a temporary guest has them
-    // too.
-    const QVariantMap active = profiles->active();
-    const QString role = active.value(QStringLiteral("role")).toString();
-    if (active.isEmpty() || role == QLatin1String("guest"))
+    // A guest seat has the defaults only. A target that is a temporary guest has them too.
+    if (profiles->activeIsGuest())
         return false;
     for (const QVariant &g : profiles->guests()) {
         if (g.toMap().value(QStringLiteral("id")).toString() == profileId)
             return false;
     }
-    const bool admin = role == QLatin1String("admin");
+    const bool admin = profiles->active().value(QStringLiteral("role")).toString() == QLatin1String("admin");
     if (!admin && profileId != profiles->activeProfile())
         return false;
     if (admin || key.isEmpty())
@@ -204,12 +200,8 @@ bool Platform::mayManage(const QString &profileId) const
 bool Platform::mayImport(const QString &profileId) const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
-    // Fails closed: an unknown profile list has no role. A temporary guest is the active profile but
-    // not in `profiles` (`active` is empty); a guest-role profile has the role "guest".
-    if (!profiles || profileId.isEmpty() || profiles->activeProfile() != profileId)
-        return false;
-    const QVariantMap active = profiles->active();
-    return !active.isEmpty() && active.value(QStringLiteral("role")).toString() != QLatin1String("guest");
+    // Fails closed: an unknown profile list has no role, so the seat counts as a guest's.
+    return profiles && !profileId.isEmpty() && profiles->activeProfile() == profileId && !profiles->activeIsGuest();
 }
 
 QString Platform::activeProfile() const
@@ -613,15 +605,14 @@ void Platform::accessReplied(const QString &request, const QString &result)
         }
     } else if (index >= 0) {
         // "invalid-argument" is the service no longer knowing the request (or not waiting for the
-        // player): dropped quietly like the others.
+        // player), "too-many-held" an instance at its cap of ROMs (the app hears "failed" and words
+        // it): dropped quietly like the others.
         m_access.queue.removeAt(index);
         emit accessRequestChanged();
     }
     emit accessAnswered(request, choice, result);
-    // "limit-reached" has two causes (Platform1.xml, AnswerAccess): an "always" the store could not
-    // keep (granted only this time: the player is told) or an instance that holds as many ROMs as it
-    // may (the app hears "failed" and words it; the player chose nothing that was not kept). Only the
-    // first is the player's to hear, and only an "always" can be it.
+    // "limit-reached" is the store's cap (Platform1.xml, AnswerAccess). An "always" it could not keep
+    // was granted only this time: the player is told. A "deny" at the cap is not worded.
     if (result == QLatin1String("limit-reached") && choice == QLatin1String("always"))
         emit limitReached(request, app);
 }
@@ -718,4 +709,10 @@ int Platform::mockPendingReplies() const
 {
     auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
     return mock ? mock->pendingReplies() : 0;
+}
+
+int Platform::mockOpenRequests() const
+{
+    auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
+    return mock ? mock->openRequestCount() : 0;
 }

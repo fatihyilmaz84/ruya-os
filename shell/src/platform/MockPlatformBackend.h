@@ -51,9 +51,11 @@ public:
     QVariantList answers() const { return m_answers; }
     // Every AnswerAccess the shell made, in order: {request, choice, ids, result}.
     QVariantList accessAnswers() const { return m_accessAnswers; }
+    // How many requests of both doors are open: what ListAccessRequests would list.
+    int openRequestCount() const { return int(m_openRequests.size()); }
     // Every AnswerAccess after this answers `status` ("limit-reached": the answer counted this
-    // time only and the request is over; "failed" or "invalid-argument": it stays open); "" is the
-    // service answering normally again.
+    // time only; "too-many-held": nothing was granted; after both the request is over; "failed" or
+    // "invalid-argument": it stays open); "" is the service answering normally again.
     void setAccessFault(const QString &status) { m_accessFault = status; }
     // Every SetPermission and ClearPermission after this answers `status` and changes nothing; ""
     // is the service answering normally again.
