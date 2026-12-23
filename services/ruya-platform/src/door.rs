@@ -18,7 +18,7 @@ use ruya_systems::Systems;
 
 use crate::builds::{Apps, Builds};
 use crate::capabilities::{
-    family, known_system, rom_key, state_of, Family, State, FAMILIES, ROMS_SYSTEM,
+    family, known_system, rom_key, rom_of_key, state_of, Family, State, FAMILIES, ROMS_SYSTEM,
 };
 use crate::grants::{Bound, Grants, Recorded};
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
@@ -129,6 +129,17 @@ pub struct Platform {
     image_extensions: Option<ImageExtensions>,
     /// The last place handed out among both ROM doors' requests ([`Platform::next_sequence`]).
     sequence: u64,
+    /// The player's no to a `hash` request while the collection is looked up for it, by request id:
+    /// kept here so that the request's end does not take it along ([`Platform::refusal_begins`]).
+    refusing: BTreeMap<String, Refusal>,
+}
+
+/// A `hash` request the player refused: who asked, for what.
+#[derive(Debug, Clone)]
+pub struct Refusal {
+    pub who: Identity,
+    pub system: String,
+    pub sha1s: Vec<String>,
 }
 
 impl Platform {
@@ -155,6 +166,7 @@ impl Platform {
             manager_apps: ManagerApps::default(),
             image_extensions: None,
             sequence: 0,
+            refusing: BTreeMap::new(),
         }
     }
 
@@ -391,10 +403,10 @@ impl Platform {
     /// this time (`grants.rs`) is `Allow`. The ROM door tells a stored no (`Deny`) from a key
     /// still to ask (`Ask`), which [`Platform::may_use`] folds into one `false`.
     pub fn use_states(&self, id: &Identity, keys: &[&str]) -> Result<Vec<State>, Status> {
-        let choices = self.counting_choices(id)?;
+        let own = self.own_choices(id)?;
         Ok(keys
             .iter()
-            .map(|key| match state_of(key, choices.get(*key).copied()) {
+            .map(|key| match state_of(key, self.chosen(id, &own, key)) {
                 State::Ask if self.grants.holds_key(id, key) => State::Allow,
                 state => state,
             })
@@ -406,25 +418,43 @@ impl Platform {
     /// system up, so an app with no such key costs no GameData1 call.
     pub fn may_use_some_system(&self, id: &Identity) -> Result<bool, Status> {
         let system_key = |key: &str| family(key).is_some_and(|f| f.key == ROMS_SYSTEM);
-        let choices = self.counting_choices(id)?;
-        Ok(choices
+        let own = self.own_choices(id)?;
+        Ok(own
             .iter()
-            .any(|(key, allowed)| *allowed && system_key(key))
+            .any(|(key, choice)| choice.allowed && system_key(key))
             || self.grants.keys(id).any(system_key))
     }
 
-    /// The player's choices that count for the instance `id`: those for the build it runs, and a no
-    /// for each ROM such a no covers that has none of its own (`Choice::covers`, ADR-048 A39).
-    fn counting_choices(&self, id: &Identity) -> Result<BTreeMap<String, bool>, Status> {
-        let own = self.own_choices(id)?;
-        let mut choices: BTreeMap<String, bool> = own
-            .iter()
-            .map(|(key, choice)| (key.clone(), choice.allowed))
-            .collect();
-        for sha1 in own.values().flat_map(|choice| &choice.covers) {
-            choices.entry(rom_key(sha1)).or_insert(false);
+    /// The player's yes or no for `key` that counts for the instance `id`, whose choices are `own`: a
+    /// no they just gave ([`Platform::refusal_begins`]), the key's own choice, or for a ROM without one the no
+    /// that covers it (`Choice::covers_rom`, ADR-048 A39).
+    fn chosen(&self, id: &Identity, own: &BTreeMap<String, Choice>, key: &str) -> Option<bool> {
+        let Some(sha1) = rom_of_key(key) else {
+            return own.get(key).map(|choice| choice.allowed);
+        };
+        let just_refused = self.refusing.values().any(|r| {
+            r.who.profile == id.profile
+                && r.who.app_id == id.app_id
+                && r.sha1s.iter().any(|s| s == sha1)
+        });
+        if just_refused {
+            return Some(false);
         }
-        Ok(choices)
+        let covered = || own.values().any(|choice| choice.covers_rom(sha1));
+        own.get(key)
+            .map(|choice| choice.allowed)
+            .or_else(|| covered().then_some(false))
+    }
+
+    /// The player refused the `hash` request `request`: until its lookup is back
+    /// ([`Platform::refusal_ends`]) every ROM it names is refused to the app, whatever ends the request.
+    pub(crate) fn refusal_begins(&mut self, request: &str, refusal: Refusal) {
+        self.refusing.insert(request.to_owned(), refusal);
+    }
+
+    /// The lookup of the refused `request` is back: what was refused, for [`Platform::refuse_roms`].
+    pub(crate) fn refusal_ends(&mut self, request: &str) -> Option<Refusal> {
+        self.refusing.remove(request)
     }
 
     /// The choices the player made for the build the instance `id` runs, key by key.
@@ -631,10 +661,19 @@ impl Platform {
         by: Manager,
     ) -> Status {
         let build = self.builds.installed(app_id).cloned();
+        // The same no again changes nothing: what it covers stays, unless it was another maker's app's.
+        let stored = self.store.load(profile).unwrap_or_default();
+        let stored = stored.get(app_id).and_then(|keys| keys.get(capability));
+        let covers = stored
+            .filter(|_| !allowed)
+            .filter(|no| {
+                build.is_none() || no.build.is_none() || self.builds.is_installed(app_id, no)
+            })
+            .map_or_else(BTreeSet::new, |no| no.covers.clone());
         let choice = Choice {
             allowed,
             build,
-            covers: BTreeSet::new(),
+            covers,
         };
         self.change_permission(profile, app_id, capability, choice, by)
     }
@@ -672,6 +711,7 @@ impl Platform {
             .collect();
         for sha1 in matched {
             // Refused before, by a card of another instance that was open too: what that no covers stays.
+            // What does not fit needs no place: a full list covers every ROM.
             let key = rom_key(sha1);
             let mut all = own
                 .get(&key)

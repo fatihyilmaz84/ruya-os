@@ -15,9 +15,9 @@
 //! are the build the choice was made for (ADR-064: an app id does not say who made the app;
 //! `builds.rs` decides whether it counts). `maker` is absent while nobody can say; `commit` is
 //! absent only in a no given while the installed app was not known. A no for a `rom.<sha1>` may have
-//! `"covers": ["<sha1>", ...]`, at most [`MAX_COVERS`]: the other SHA-1s the refused request named that
+//! `"covers": ["<sha1>", ...]`, at most [`MAX_COVERS`]: the other SHA-1s the refused requests named that
 //! were not in the collection and had no choice of their own (ADR-048 A39). They are refused with it while they
-//! have none, and go with this record. Three caps keep one app from locking out the rest of its
+//! have none, and go with this record. A full list covers every ROM ([`Choice::covers_rom`]). Three caps keep one app from locking out the rest of its
 //! profile (a file past [`MAX_FILE`] fails closed for every app in it): an app has at most
 //! [`MAX_ROM_KEYS`] `rom.<sha1>` keys and [`MAX_APP_KEYS`] keys in all, and a file never grows past
 //! [`MAX_FILE`]. A set beyond one is refused ([`WriteError::Full`], [`WriteError::TooManyKeys`],
@@ -38,7 +38,6 @@ use ruya_ids::{valid_profile_id, valid_sha1};
 use serde::{Deserialize, Serialize};
 
 use crate::capabilities::{family, is_rom_key};
-use crate::limits::MAX_SHA1S;
 
 pub const SCHEMA_VERSION: u32 = 2;
 /// The largest permission file, read or written.
@@ -48,8 +47,10 @@ pub const MAX_ROM_KEYS: usize = 256;
 /// The most keys of every family one app has in one profile: the ROM keys, one key per system
 /// (the systems file holds a few dozen), `roms.all`, `roms.manage` and `lifecycle`.
 pub const MAX_APP_KEYS: usize = 512;
-/// The most SHA-1s a no covers: all a `hash` names but the one the record is for.
-pub const MAX_COVERS: usize = MAX_SHA1S - 1;
+/// The most SHA-1s a no covers. One request names 15 beside the copy, and each further card that was open
+/// for that copy at the same time may add 15 more. The door does not limit how many instances ask at
+/// once, so the bound is the app's own on ROMs: with the copy itself as many as it has keys.
+pub const MAX_COVERS: usize = MAX_ROM_KEYS - 1;
 const PROFILES: &str = "profiles";
 const SUFFIX: &str = ".json";
 
@@ -65,6 +66,14 @@ pub struct Choice {
     pub build: Option<Build>,
     /// The SHA-1s refused with this one (a no for a `rom.<sha1>` only; the module's text).
     pub covers: BTreeSet<String>,
+}
+
+impl Choice {
+    /// Is the ROM `sha1` refused with this no, while it has no choice of its own? A full list has no room
+    /// to say what else was refused, so it covers every ROM.
+    pub fn covers_rom(&self, sha1: &str) -> bool {
+        self.covers.len() >= MAX_COVERS || self.covers.contains(sha1)
+    }
 }
 
 /// A [`Choice`] as the file holds it.

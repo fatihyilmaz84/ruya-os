@@ -241,7 +241,7 @@
          key if there is none (ADR-048 A39). A no the player gave to an earlier "hash" stands for
          every sha1 that request named and that had no choice of its own, whether the collection
          has it or not. Don't allow is offered only when an entry matched, so such a no tells the app
-         that at least one of the sha1s it named was there, never which. "pick" reads no stored choice and opens the
+         that at least one of the sha1s it named was there, never which of several. "pick" reads no stored choice and opens the
          picker, except for a request that waited for the launch record and got a ROM of its system
          (next). Every "hash", a stored allow's too, unless there is a no for each of its sha1s, and every "pick" waits,
          shown to nobody and with nothing granted, while the console does not know yet what it
@@ -1177,8 +1177,8 @@
          guest's), "once" (only this time: kept in memory for this instance, never written),
          "deny" (stored as a no: "roms.<system>" or "roms.all"; for a "hash" "rom.<sha1>" of each entry
          that matches now, looked up with GameData1, and nothing when none does; the no also stands for
-         the other sha1s of the request that have no choice of their own, until that choice is changed or
-         cleared, and ListPermissions lists the matched keys only; a "pick" stores nothing) or "cancel" (nothing
+         the other sha1s of the request that have no choice of their own, until that choice gets another value or
+         is cleared, and ListPermissions lists the matched keys only; a "pick" stores nothing) or "cancel" (nothing
          stored). What is stored is for the build of the app that asked (Permissions above). An
          "always" for an instance of a build that is not the installed one is "ok" but not stored when
          the installed app has its own choice for that key: it counts only this time. `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
@@ -1191,12 +1191,13 @@
          choice, ids that do not fit the scope or are not the request's entries: nothing is
          granted and the request stays open; a late answer to a request that already ended,
          by AccessClosed or a profile switch, is "invalid-argument" too and changes nothing,
-         counts nothing), "not-allowed" (the caller may not
+         counts nothing; but a "deny" for a "hash" given in time holds, and counts, when the request
+         ends while GameData1 is asked), ""not-allowed" (the caller may not
          manage), "limit-reached" (the store's caps, as SetPermission: an "always" was granted
          only this time, a "deny" was not stored), "too-many-held" (an "always" or "once" for an
          instance that holds as many ROMs as it may: nothing is granted or stored, the request
          ends and the app hears "failed"), "failed" (GameData1 did not answer: the request stays
-         open). -->
+         open; when it ended meanwhile, a "deny" for a "hash" is stored for every sha1 it named). -->
     <method name="AnswerAccess">
       <arg name="request" type="s" direction="in"/>
       <arg name="choice" type="s" direction="in"/>

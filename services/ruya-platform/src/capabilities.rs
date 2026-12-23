@@ -96,6 +96,11 @@ pub fn rom_key(sha1: &str) -> String {
     format!("rom.{sha1}")
 }
 
+/// The SHA-1 of a [`rom_key`], `None` for any other key.
+pub fn rom_of_key(key: &str) -> Option<&str> {
+    key.strip_prefix("rom.").filter(|_| is_rom_key(key))
+}
+
 /// The family of one system's keys (`roms.nes`): the systems of the image's systems file
 /// (`known_system`).
 pub const ROMS_SYSTEM: &str = "roms.<system>";
