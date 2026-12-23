@@ -7,7 +7,7 @@ use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use crate::collection::{Collection, Shared};
+use crate::collection::{Collection, Shared, Work};
 use crate::fsio::{
     CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
 };
@@ -47,9 +47,8 @@ pub(crate) fn chd(tag: &[u8]) -> Vec<u8> {
 
 pub(crate) fn sha1_of(bytes: &[u8]) -> String {
     let mut sink = Vec::new();
-    copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64, 0)
-        .unwrap()
-        .1
+    let (_, dumps) = copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64, &[0]).unwrap();
+    dumps[0].sha1.clone()
 }
 
 /// The staged files of one job, in memory: number -> bytes and what fstat says.
@@ -149,6 +148,8 @@ pub(crate) struct Faulty {
     pub(crate) die_at_flush: bool,
     /// How often moves were to be flushed.
     pub(crate) flushes: usize,
+    /// How often a member of the collection was opened.
+    pub(crate) opens: usize,
     fail_flushes_at: Vec<usize>,
     moves: usize,
     fail_moves_at: Vec<usize>,
@@ -168,6 +169,7 @@ impl Faulty {
             die_after_move: None,
             die_at_flush: false,
             flushes: 0,
+            opens: 0,
             fail_flushes_at: Vec::new(),
             moves: 0,
             fail_moves_at: Vec::new(),
@@ -211,6 +213,7 @@ impl CollectionFs for Faulty {
         self.inner.finish(file)
     }
     fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.opens += 1;
         self.inner.open_member(set, name)
     }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
@@ -260,6 +263,8 @@ pub(crate) struct Store {
     /// How often index.json was to be written.
     pub(crate) index_writes: usize,
     pub(crate) index_dies: bool,
+    /// The process dies when the index is written.
+    pub(crate) index_dies_after: bool,
     /// The index is written, then its flush reports an error.
     pub(crate) index_flush_fails: bool,
     /// Reading the index back fails too.
@@ -287,6 +292,9 @@ impl StateStore for Store {
             return Err(io::Error::other("read-only"));
         }
         self.inner.write_index(text)?;
+        if self.index_dies_after {
+            panic!("the process dies after the index is written");
+        }
         if self.index_flush_fails {
             return Err(io::Error::other("fsync of the folder failed"));
         }
@@ -358,6 +366,7 @@ impl World {
             index_fails: false,
             index_writes: 0,
             index_dies: false,
+            index_dies_after: false,
             index_flush_fails: false,
             index_unreadable: false,
             pending_writes: Vec::new(),
@@ -406,6 +415,15 @@ impl World {
             wanted: &self.wanted,
         };
         import(&self.collection, &mut job, entries)
+    }
+
+    /// What the collection's wake is told from now on.
+    pub(crate) fn woken(&self) -> std::sync::Arc<std::sync::Mutex<Vec<Work>>> {
+        let woken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = std::sync::Arc::clone(&woken);
+        self.collection
+            .on_wake(Box::new(move |work| told.lock().unwrap().push(work)));
+        woken
     }
 
     pub(crate) fn path(&self, rel: &str) -> PathBuf {
@@ -461,6 +479,9 @@ impl World {
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
+        self.store.index_dies_after = false;
+        self.art = std::sync::Arc::new(crate::art::tests::store_in(self.art_dir.path()));
+        self.art.load();
         swept
     }
 }
@@ -496,7 +517,12 @@ pub(crate) fn problems(moved: &Moved) -> Vec<&'static str> {
 /// A world with a needs-system cue set of three members (`.cue` names no system in the tests'
 /// systems) and a single nes file; their ids.
 pub(crate) fn planted() -> (World, String, String) {
-    let mut w = World::new();
+    planted_in(systems())
+}
+
+/// [`planted`] in a world with `systems`.
+pub(crate) fn planted_in(systems: Systems) -> (World, String, String) {
+    let mut w = World::with_systems(systems);
     let set = w.stage.entry(
         1,
         &[
@@ -557,6 +583,16 @@ pub(crate) fn with_art(w: &World, ids: &[&String]) {
         crate::art::tests::plant(w.art_dir.path(), &crate::art::tests::art(id, "t1"), 1);
     }
     w.art.load();
+}
+
+/// The names in the art folder, sorted.
+pub(crate) fn art_files(w: &World) -> Vec<String> {
+    let names = std::fs::read_dir(w.art_dir.path()).unwrap();
+    let mut names: Vec<String> = names
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 pub(crate) fn art_of(w: &World, id: &str) -> String {

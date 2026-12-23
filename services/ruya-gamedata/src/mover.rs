@@ -36,7 +36,8 @@
 //!    and every one of its member sha1s in one entry of the index or one this job planned earlier
 //!    (A28 point 3: the same set, a disc of it, a file of it; never the primary alone, and a set is
 //!    none of its own disc's; not a file with a copier header, whose sha1 is of its dump and a set
-//!    member's of the whole file) is `duplicate`, and its staged files are removed at once, before anything is copied. An entry
+//!    member's of the whole file, but an entry of the index is also known by its whole file's, A37
+//!    point 7) is `duplicate`, and its staged files are removed at once, before anything is copied. An entry
 //!    refused or dropped before this is not known, so its second copy is judged on its own. When
 //!    the job is done, a duplicate of entries of this job alone, none of which was filed, gets the
 //!    first one's refusal instead: `duplicate` always means that the game is in the collection.
@@ -54,7 +55,9 @@
 //!    (`staged-size`); it is copied into a new file (created exclusively, `fchmod` 0644 despite the
 //!    unit's `UMask=0077`) and hashed while it is copied, a single file from the byte after its
 //!    copier header (ADR-048 A23: `Systems::header_len` of the entry's system and the file's size,
-//!    kept in the entry; a set's member never has one); a sha1 that is not the helper's is
+//!    kept in the entry; a set's member never has one) and, in the same pass, after each other
+//!    header a system's rule finds for its size (A37: `Systems::header_lens`, for most files none;
+//!    `index.rs`, `dumps`); a sha1 of its dump that is not the helper's is
 //!    `hash-mismatch` (the helper's hash only previews identification); the copy is flushed and
 //!    the staged file removed. Then the boot track's copy, opened again read-only in the hidden folder
 //!    no other user can write (`CollectionFs::open_member`), must sign as the decided group
@@ -85,7 +88,7 @@ use std::io::{self, Read, Write};
 use crate::collection::{IndexWrite, Shared};
 use crate::entry_rules::{self, EntryFault, MemberRef};
 use crate::fsio::{CollectionFs, Staging, StateStore, PENDING_FILE};
-use crate::index::{Change, Entry, Member, Shape, MAX_TITLE};
+use crate::index::{header_of, Change, Dump, Entry, Member, Shape, MAX_TITLE};
 use crate::layout;
 use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
@@ -456,35 +459,41 @@ fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The copier header of a new entry of `system` (ADR-048 A23): a single file's by the one rule, none
-/// for a set (point 3). The file's size is the helper's, and [`open_staged`] and [`copy_member`]
-/// refuse a file of any other.
-fn header_of(systems: &Systems, system: &str, members: &[Member]) -> u32 {
+/// The headers a member of a new entry is hashed after (ADR-048 A37 point 1): a single file's under
+/// every system's rule ([`header_of`]'s answer always among them), none for a set's.
+fn headers_of(systems: &Systems, members: &[Member]) -> Vec<u32> {
     match members {
-        // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
-        [one] => systems.header_len(system, one.size) as u32,
-        _ => 0,
+        // Below `ruya_systems::MAX_HEADER_MOD`: each fits.
+        [one] => {
+            let lens = systems.header_lens(one.size);
+            lens.into_iter().map(|len| len as u32).collect()
+        }
+        _ => vec![0],
     }
 }
 
-/// A planned set: where it goes and the entry it becomes.
+/// A planned set: where it goes, the entry it becomes and the headers its members are hashed after.
+/// The sizes both go by are the helper's, and [`open_staged`] and [`copy_member`] refuse a file of
+/// any other.
 struct Planned {
     at: usize,
     dir: String,
     entry: Entry,
+    headers: Vec<u32>,
 }
 
 /// Copy `src` (at most `size + 1` bytes of it) to `dst`, hashing what is copied after the first
-/// `header` bytes (its copier header): the bytes copied and that sha1.
+/// bytes each of `headers` counts, all in the one pass: the bytes copied and those readings, in the
+/// order of `headers`.
 pub(crate) fn copy_hashing(
     src: &mut dyn Read,
     dst: &mut dyn Write,
     size: u64,
-    header: u32,
-) -> io::Result<(u64, String)> {
+    headers: &[u32],
+) -> io::Result<(u64, Vec<Dump>)> {
     let mut src = src.take(size.saturating_add(1));
     let mut buf = vec![0u8; 256 * 1024];
-    let mut sha = Sha1::new();
+    let mut shas: Vec<(u32, Sha1)> = headers.iter().map(|h| (*h, Sha1::new())).collect();
     let mut copied = 0u64;
     loop {
         let n = match src.read(&mut buf) {
@@ -494,16 +503,24 @@ pub(crate) fn copy_hashing(
             Err(e) => return Err(e),
         };
         dst.write_all(&buf[..n])?;
-        sha.update(after_header(&buf[..n], copied, u64::from(header)));
+        for (header, sha) in &mut shas {
+            sha.update(after_header(&buf[..n], copied, u64::from(*header)));
+        }
         copied += n as u64;
     }
     dst.flush()?;
-    let hex = sha.finalize().iter().fold(String::new(), |mut s, b| {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-        s
-    });
-    Ok((copied, hex))
+    let hex = |sha: Sha1| {
+        sha.finalize().iter().fold(String::new(), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    };
+    let dump = |(header, sha)| Dump {
+        header,
+        sha1: hex(sha),
+    };
+    Ok((copied, shas.into_iter().map(dump).collect()))
 }
 
 fn copy_failed(journal: &dyn Fn(&str), what: &str, e: &io::Error) -> Problem {
@@ -542,38 +559,43 @@ fn open_staged<S: Staging>(
     Ok(file)
 }
 
-/// One member into the open set folder, hashed after its `header` (module docs, step 5).
+/// One member of the entry `p` into the open set folder, hashed after each of its headers (module
+/// docs, step 5): those readings, the one after the entry's own header checked against the helper's.
 fn copy_member<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     set: &C::Set,
     m: &StagedMember,
-    header: u32,
-) -> Result<(), Problem> {
+    p: &Planned,
+) -> Result<Vec<Dump>, Problem> {
     let journal = job.journal;
     let mut file = open_staged(job.staging, journal, m, job.helper_uid)?;
     let mut out = job
         .fs
         .create(set, &m.name)
         .map_err(|e| copy_failed(journal, &m.name, &e))?;
-    let (copied, sha1) = match copy_hashing(&mut file, &mut out, m.size, header) {
+    let (copied, dumps) = match copy_hashing(&mut file, &mut out, m.size, &p.headers) {
         Ok(done) => done,
         Err(e) => return Err(copy_failed(journal, &m.name, &e)),
     };
     if copied != m.size {
         return Err(Problem::StagedSize);
     }
-    if sha1 != m.sha1 {
+    if !dumps
+        .iter()
+        .any(|d| d.header == p.entry.header() && d.sha1 == m.sha1)
+    {
         return Err(Problem::HashMismatch);
     }
     job.fs
         .finish(out)
         .map_err(|e| copy_failed(journal, &m.name, &e))?;
     remove_staged(job.staging, journal, m.staged);
-    Ok(())
+    Ok(dumps)
 }
 
 /// One set, planned as `p`, into `<dir>/<id>`, all of it or nothing, its boot track's copy signing as
-/// its system before the folder is renamed in (module docs, step 5). A hidden folder that cannot be removed after a
+/// its system before the folder is renamed in (module docs, step 5): its entry, a single file's with
+/// the readings of the copy. A hidden folder that cannot be removed after a
 /// failure sets `left`: `pending.json` is then kept for the next start.
 fn copy_set<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
@@ -581,26 +603,35 @@ fn copy_set<C: CollectionFs, S: Staging>(
     p: &Planned,
     staged: &StagedEntry,
     left: &mut bool,
-) -> Result<(), Outcome> {
+) -> Result<Entry, Outcome> {
     let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
     let journal = job.journal;
     let set = job
         .fs
         .start_set(dir, id)
         .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))?;
-    let mut copied = Ok(());
+    let mut copied = Ok(Vec::new());
     for m in &staged.members {
-        copied = copy_member(job, &set, m, p.entry.header());
+        copied = copy_member(job, &set, m, p);
         if copied.is_err() {
             break;
         }
     }
     let done = copied
-        .and_then(|()| confirm(job.fs, &set, systems, staged, &p.entry.system, journal))
-        .and_then(|()| {
+        .and_then(|dumps| {
+            // A set's member has one reading, so a set gets no dumps.
+            p.entry.with_dumps(dumps, systems).map_err(|why| {
+                // The mover made them by the file's rules: a broken invariant.
+                journal(&format!("ruya-gamedata: import: {dir}/{id}: {why}"));
+                Problem::CopyFailed
+            })
+        })
+        .and_then(|entry| {
+            confirm(job.fs, &set, systems, staged, &entry.system, journal)?;
             job.fs
                 .commit_set(set, dir, id)
-                .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))
+                .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))?;
+            Ok(entry)
         });
     if done.is_err() {
         if let Err(e) = job.fs.remove_set(dir, &layout::temp_set_name(id)) {
@@ -698,6 +729,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             continue;
         }
         let id = new_id(job.random, &known, job.journal)?;
+        let headers = headers_of(&systems, &members);
         let shape = Shape {
             primary: e.primary,
             discs: e.discs,
@@ -723,7 +755,12 @@ pub fn import<C: CollectionFs, S: Staging>(
         let dir = layout::system_dir(&systems, &entry.system)
             .map_err(|_| Status::Failed)?
             .to_owned();
-        planned.push(Planned { at, dir, entry });
+        planned.push(Planned {
+            at,
+            dir,
+            entry,
+            headers,
+        });
     }
     let own: Vec<PendingSet> = planned
         .iter()
@@ -743,9 +780,9 @@ pub fn import<C: CollectionFs, S: Staging>(
     }
     let mut placed: Vec<Planned> = Vec::new();
     let mut left = false;
-    for p in planned {
+    for mut p in planned {
         let staged = &entries[p.at];
-        let len = p.entry.encoded_len();
+        let len = p.entry.encoded_len(&p.headers);
         let bytes = staged
             .members
             .iter()
@@ -766,8 +803,9 @@ pub fn import<C: CollectionFs, S: Staging>(
             copy_set(job, &systems, &p, staged, &mut left)
         };
         match done {
-            Ok(()) => {
+            Ok(entry) => {
                 index_len += len;
+                p.entry = entry;
                 placed.push(p);
             }
             Err(outcome) => outcomes[p.at] = outcome,
@@ -1303,6 +1341,86 @@ mod tests {
         assert_eq!(copied[0], file[0] ^ 1);
     }
 
+    /// The `dumps` of the one entry of the written index, as (header, sha1); `None` without.
+    fn dumps_written(w: &World) -> Option<Vec<(u64, String)>> {
+        let text = std::fs::read_to_string(w.state.path().join(INDEX_FILE)).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entries = doc["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let dump = |d: &serde_json::Value| {
+            let sha1 = d["sha1"].as_str().unwrap().to_owned();
+            (d["header"].as_u64().unwrap(), sha1)
+        };
+        let dumps = entries[0].get("dumps")?.as_array().unwrap();
+        Some(dumps.iter().map(dump).collect())
+    }
+
+    /// ADR-048 A37 points 1 and 2: the one copy pass hashes a file after every header a system's
+    /// rule finds for its size, whichever its own system is; a file on no grid and a set have one
+    /// reading and no `dumps`. No record and no journal line has them.
+    #[test]
+    fn a_file_is_hashed_under_every_header_rule_in_the_one_copy() {
+        let (_, file) = dump_and_headered();
+        let read = |header: usize| (header as u64, sha1_of(&file[header..]));
+        let mut w = image_world();
+        let smc = staged_as(&mut w, "Game.smc", &file, &file[512..]);
+        let moved = w.run(std::slice::from_ref(&smc)).unwrap();
+        assert_eq!(problems(&moved), ["ok"]);
+        assert_eq!(dumps_written(&w), Some(vec![read(0), read(512)]));
+        assert_eq!(w.stage.opens[&smc.members[0].staged], 1, "one pass");
+        assert_eq!(w.fs.opens, 0);
+        {
+            let c = w.collection.read().unwrap();
+            let e = c.index().unwrap().get(&moved.added[0]).unwrap();
+            let served = format!(
+                "{:?} {:?}",
+                crate::dbus::entry_record(e, ""),
+                crate::dbus::manage_record(e, "")
+            );
+            assert!(served.contains(&read(512).1), "{served}");
+            assert!(!served.contains(&read(0).1), "{served}");
+            assert!(!served.contains("dumps"), "{served}");
+        }
+        assert!(!w.journal.lock().unwrap().join("").contains(&read(0).1));
+
+        // A file of a system without a rule has them too: it may be filed under another later.
+        let mut w = image_world();
+        let gb = w.stage.entry(0, &[("Game.gb", &file)]);
+        assert_eq!(problems(&w.run(&[gb]).unwrap()), ["ok"]);
+        assert_eq!(dumps_written(&w), Some(vec![read(0), read(512)]));
+
+        for (name, len) in [("Game.gb", 1024), ("Game.sfc", 1024), ("Game.nes", 1000)] {
+            let mut w = image_world();
+            let off = w.stage.entry(0, &[(name, &file[..len])]);
+            assert_eq!(problems(&w.run(&[off]).unwrap()), ["ok"]);
+            assert_eq!(dumps_written(&w), None, "{name} of {len} bytes");
+        }
+        let mut w = image_world();
+        let set = w
+            .stage
+            .entry(1, &[("Game.m3u", b"Game.sfc\n"), ("Game.sfc", &file)]);
+        assert_eq!(problems(&w.run(&[set]).unwrap()), ["ok"]);
+        assert_eq!(dumps_written(&w), None, "a set");
+    }
+
+    /// The cap is checked before the copy with the readings the copy will add (A37 point 2).
+    #[test]
+    fn the_index_cap_counts_the_readings() {
+        let (_, file) = dump_and_headered();
+        let run = |cap: Option<u64>| {
+            let mut w = image_world();
+            w.index_cap = cap.unwrap_or(w.index_cap);
+            let smc = staged_as(&mut w, "Game.smc", &file, &file[512..]);
+            let moved = w.run(&[smc]).unwrap();
+            let len = std::fs::metadata(w.state.path().join(INDEX_FILE)).map(|m| m.len());
+            (problems(&moved), len.unwrap_or(0), w.stage.opens.len())
+        };
+        let (_, len, _) = run(None);
+        // The comma counted for an entry that is the first.
+        assert_eq!(run(Some(len + 1)), (vec!["ok"], len, 1));
+        assert_eq!(run(Some(len)), (vec!["index-full"], 0, 0));
+    }
+
     /// ADR-048 A23 point 3: a member of a set has no header, whatever its size.
     #[test]
     fn a_sets_member_is_hashed_whole() {
@@ -1347,7 +1465,9 @@ mod tests {
             };
             let at = header_of(&systems, system, &[member]);
             assert_eq!(at, header, "{system:?} {len}");
-            let (_, sha1) = copy_hashing(&mut &file[..], &mut io::sink(), len as u64, at).unwrap();
+            let (_, dumps) =
+                copy_hashing(&mut &file[..], &mut io::sink(), len as u64, &[at]).unwrap();
+            let sha1 = dumps[0].sha1.clone();
             assert_eq!(digests.dump().sha1_hex(), sha1, "{system:?} {len}");
             assert_eq!(sha1, sha1_of(&file[header as usize..]), "{system:?} {len}");
         }

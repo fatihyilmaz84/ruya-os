@@ -19,11 +19,12 @@
 //! Either is one index write; no folder moves.
 //!
 //! **Box art** (RUY-1796, `art.rs`): Delete removes the art of the entries it removed, after their
-//! folders; a FixMatch of `match` that changed the entry removes its art (it showed another game), a
-//! `title` fix keeps it. A removal that fails is logged and leaves the art: the start's sweep removes
-//! the art of an entry the index no longer names. After that removal the fix wakes the cover fetch
-//! of its entry (RUY-1797, `covers.rs`: the new row's art); a fetch that was running for the old
-//! match stores nothing (its precondition).
+//! folders; a FixMatch of `match` that changes the entry removes its art (it showed another game)
+//! before the index write (ADR-048 A36 point 10, `ArtStore::write_index_without`), a `title` fix keeps
+//! it. A removal that fails is logged and leaves the art: the start's sweep removes the art of an
+//! entry the index no longer names. After the write the fix wakes the cover fetch of its entry
+//! (RUY-1797, `covers.rs`: the new row's art, or the old one's again when the index was not
+//! written); a fetch that was running for the old match stores nothing (its precondition).
 
 use std::collections::HashSet;
 
@@ -148,31 +149,11 @@ pub fn delete<C: CollectionFs>(
 /// entry id; `NotFound` when no entry has the id, and for a match that is no row of the entry's
 /// system's table (none kept, or an entry that needs a system: `ident::Tables`); `Busy` while
 /// another change runs; `Failed` when the index could not be read or written (logged). A `match`
-/// that changed the entry removes its art (module docs).
+/// that changes the entry removes its art first (module docs).
 pub fn fix_match(
     shared: &Shared,
     tables: &Tables,
     art: &ArtStore,
-    store: &mut dyn StateStore,
-    id: &str,
-    fix: &Fix,
-) -> Result<bool, Status> {
-    let changed = fix_entry(shared, tables, store, id, fix)?;
-    if changed && matches!(fix, Fix::Match(_)) {
-        if art.remove(&[id.to_owned()]).is_err() {
-            eprintln!("ruya-gamedata: FixMatch {id}: its old art is not removed");
-        }
-        // Only now, after the removal: a cover fetched for the new match before it would be
-        // removed with the old one (`covers.rs`).
-        shared.wake_art(vec![id.to_owned()]);
-    }
-    Ok(changed)
-}
-
-/// [`fix_match`] but the art.
-fn fix_entry(
-    shared: &Shared,
-    tables: &Tables,
     store: &mut dyn StateStore,
     id: &str,
     fix: &Fix,
@@ -223,7 +204,11 @@ fn fix_entry(
         replaced: vec![fixed],
         ..Change::default()
     };
-    match shared.write(change, store) {
+    let written = match fix {
+        Fix::Match(_) => art.write_index_without(shared, change, store),
+        Fix::Title(_) => shared.write(change, store),
+    };
+    match written {
         IndexWrite::Written => Ok(true),
         IndexWrite::NotWritten(why) | IndexWrite::Unknown(why) => {
             eprintln!("ruya-gamedata: FixMatch {id}: {why}");
@@ -235,7 +220,8 @@ fn fix_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testsupport::{agrees, art_of, crashed, planted, with_art, World};
+    use crate::collection::Work;
+    use crate::testsupport::{agrees, art_files, art_of, crashed, planted, with_art, World};
 
     fn delete_in(w: &mut World, ids: &[String]) -> Result<Vec<String>, Status> {
         delete(&w.collection, &mut w.fs, &mut w.store, &w.art, ids)
@@ -416,6 +402,76 @@ mod tests {
         assert_eq!(art_of(&w, &one), "t1", "another entry's art stays");
     }
 
+    /// The nes table knows one row, of the sha1 `e...`.
+    fn other_row(w: &World) {
+        let row = ruya_romfetch_wire::table::Row {
+            sha1: "e".repeat(40),
+            crc32: None,
+            title: "Other Game (USA)".to_owned(),
+            region: "USA".to_owned(),
+            serial: String::new(),
+        };
+        let mut table = ruya_romfetch_wire::table::Table::new();
+        table.insert(row).unwrap();
+        Tables::in_state(w.state.path())
+            .store("nes", &ruya_romfetch_wire::table::encode(&table))
+            .unwrap();
+    }
+
+    /// ADR-048 A36 point 10: a FixMatch of `match` cut short after its removal or after its index
+    /// write never leaves the old cover: the entry has none after the next start.
+    #[test]
+    fn a_match_fix_cut_short_never_leaves_the_old_cover() {
+        type Kill = fn(&mut World);
+        let steps: [(&str, Kill, bool); 2] = [
+            ("the removal", |w| w.store.index_dies = true, false),
+            ("the index write", |w| w.store.index_dies_after = true, true),
+        ];
+        for (after, kill, matched) in steps {
+            let (mut w, set, one) = planted();
+            other_row(&w);
+            with_art(&w, &[&set, &one]);
+            kill(&mut w);
+            crashed(|| {
+                let _ = fix_in(&mut w, &one, "match", &"e".repeat(40));
+            });
+            w.restart();
+            assert_eq!(w.reread().get(&one).unwrap().identified(), matched);
+            assert_eq!(
+                art_files(&w),
+                [crate::art::tests::art(&set, "t1")],
+                "{after}"
+            );
+            assert_eq!(art_of(&w, &one), "", "{after}");
+        }
+    }
+
+    /// A36 point 10: when the index is not written the art is gone all the same, so the cover fetch
+    /// is woken for the entry; when that cannot be told it is not (the next start asks). A `title`
+    /// fix wakes nothing.
+    #[test]
+    fn a_match_fix_that_is_not_written_asks_for_the_art_again() {
+        for known in [true, false] {
+            let (mut w, _, one) = planted();
+            other_row(&w);
+            with_art(&w, &[&one]);
+            let woken = w.woken();
+            w.store.index_fails = true;
+            assert_eq!(fix_in(&mut w, &one, "title", "New"), Err(Status::Failed));
+            assert_eq!(art_of(&w, &one), "t1");
+            w.store.index_unreadable = !known;
+            let fixed = fix_in(&mut w, &one, "match", &"e".repeat(40));
+            assert_eq!(fixed, Err(Status::Failed));
+            assert_eq!(art_of(&w, &one), "");
+            let want = if known {
+                vec![Work::Art(vec![one])]
+            } else {
+                vec![]
+            };
+            assert_eq!(*woken.lock().unwrap(), want);
+        }
+    }
+
     /// RUY-1796: a FixMatch of `match` that changes the entry removes its art (it
     /// showed another game); a `title` fix, or a fix that changes nothing, keeps it.
     #[test]
@@ -431,18 +487,7 @@ mod tests {
             "a fix that changes nothing keeps it"
         );
         // A match: the nes table's row of another sha1 is the entry's new match.
-        let row = ruya_romfetch_wire::table::Row {
-            sha1: "e".repeat(40),
-            crc32: None,
-            title: "Other Game (USA)".to_owned(),
-            region: "USA".to_owned(),
-            serial: String::new(),
-        };
-        let mut table = ruya_romfetch_wire::table::Table::new();
-        table.insert(row).unwrap();
-        Tables::in_state(w.state.path())
-            .store("nes", &ruya_romfetch_wire::table::encode(&table))
-            .unwrap();
+        other_row(&w);
         assert_eq!(fix_in(&mut w, &one, "match", &"e".repeat(40)), Ok(true));
         assert_eq!(art_of(&w, &one), "", "a match fix drops it");
         assert_eq!(art_of(&w, &set), "t1", "another entry's art stays");

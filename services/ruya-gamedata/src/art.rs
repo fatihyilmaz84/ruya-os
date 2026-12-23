@@ -24,8 +24,10 @@
 //! `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing evicted), so a Delete, a FixMatch, a
 //! SetSystem or artwork turned off during a fetch leaves no file.
 //!
-//! **Removals**: Delete removes the art of the entries it removed, a FixMatch of `match`
-//! the art of its entry (`manage.rs`), a SetSystem that of the entries it filed (`set_system.rs`), DeleteArtwork every art file ([`ArtStore::delete_all`]),
+//! **Removals**: a FixMatch of `match` (`manage.rs`) and a SetSystem (`set_system.rs`) remove the art
+//! of the entries they change **before** the index write ([`ArtStore::write_index_without`], ADR-048
+//! A36 point 10), so that no crash leaves an entry with the art of another game. Delete removes the
+//! art of the entries it removed after its index write (`manage.rs`), DeleteArtwork every art file ([`ArtStore::delete_all`]),
 //! and the start's [`ArtStore::sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
@@ -43,8 +45,9 @@ use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
 pub use crate::art_folder::Tokens;
 use crate::art_folder::{self, folder_at, ArtFiles, Holding, OpenFolder};
-use crate::collection::{Collection, Opener};
-use crate::fsio::{free_bytes, poisoned, FreeBytes};
+use crate::collection::{Collection, IndexWrite, Opener, Shared};
+use crate::fsio::{free_bytes, poisoned, FreeBytes, StateStore};
+use crate::index::Change;
 use crate::open::ViewOpener;
 use crate::status::Status;
 
@@ -106,6 +109,12 @@ impl Writing<'_> {
         self.held.written(name, bytes.len() as u64);
         self.tokens(|t| t.set(entry, token));
         Ok(())
+    }
+
+    /// Remove every file of the entries `ids`; whether every one is gone.
+    fn remove_entries(&mut self, ids: &[String]) -> bool {
+        let names: Vec<String> = ids.iter().flat_map(|id| self.held.of_entry(id)).collect();
+        self.remove(&names)
     }
 
     /// Remove each of `names`; whether every one is gone (a failure is logged, the others are
@@ -198,6 +207,16 @@ impl ArtStore {
             .writer
             .lock()
             .map_err(|e| io::Error::other(poisoned(e).as_str()))?;
+        self.change_held(&mut writer, memory, change)
+    }
+
+    /// [`Self::change`] for a caller that holds the writer lock (`writer`) and keeps it afterwards.
+    fn change_held<T>(
+        &self,
+        writer: &mut Option<Holding>,
+        memory: Memory,
+        change: impl FnOnce(&mut Writing<'_>) -> T,
+    ) -> io::Result<Option<T>> {
         let folder = (self.open)().inspect_err(|e| {
             eprintln!("ruya-gamedata: art: the folder does not open: {e}");
         })?;
@@ -225,21 +244,65 @@ impl ArtStore {
         Ok(Some(done))
     }
 
-    /// Remove every file of the entries `ids` (their art, older and temporary files): Delete's,
-    /// FixMatch's (`manage.rs`) and SetSystem's (`set_system.rs`). `Failed` (logged) when the folder does not open or a file is not
-    /// removed.
+    /// Remove every file of the entries `ids` (their art, older and temporary files): Delete's
+    /// (`manage.rs`). `Failed` (logged) when the folder does not open or a file is not removed.
     pub fn remove(&self, ids: &[String]) -> Result<(), Status> {
         if ids.is_empty() {
             return Ok(());
         }
-        let done = self.change(Memory::Trusted, |w| {
-            let names: Vec<String> = ids.iter().flat_map(|id| w.held.of_entry(id)).collect();
-            w.remove(&names)
-        });
-        match done {
+        match self.change(Memory::Trusted, |w| w.remove_entries(ids)) {
             Ok(None | Some(true)) => Ok(()),
             Ok(Some(false)) | Err(_) => Err(Status::Failed),
         }
+    }
+
+    /// Write `change` to the index (`Shared::write`), whose replaced entries show another game from
+    /// now on: a SetSystem's, a FixMatch's of `match` (ADR-048 A36 point 10). Their art goes first,
+    /// and the writer lock is held until the index is written, so no fetch stores the old cover
+    /// between the two. A crash in between leaves them without art, which the start asks for again.
+    /// Art that cannot be removed is logged and does not stop the write.
+    ///
+    /// Then the cover fetch is woken for them, also when the index was not written: they lost their
+    /// art either way. Not after [`IndexWrite::Unknown`]: the old index is in memory and the new one
+    /// may be on disk, so a cover fetched now could be the old one after the next start, which asks
+    /// for those still missing.
+    pub fn write_index_without(
+        &self,
+        shared: &Shared,
+        change: Change,
+        store: &mut dyn StateStore,
+    ) -> IndexWrite {
+        let ids: Vec<String> = change.replaced.iter().map(|e| e.id.clone()).collect();
+        let written = self.removed_first(&ids, || shared.write(change, store));
+        if !matches!(written, IndexWrite::Unknown(_)) {
+            shared.wake_art(ids);
+        }
+        written
+    }
+
+    /// Remove every file of the entries `ids` and flush the folder once, then run `write`, all under
+    /// the writer lock. `write` runs whatever became of the art (logged): the folder not there,
+    /// a file that stays, a poisoned lock.
+    fn removed_first<T>(&self, ids: &[String], write: impl FnOnce() -> T) -> T {
+        // A poisoned lock is held through its error too.
+        let mut writer = self.writer.lock();
+        let gone = match &mut writer {
+            Ok(held) => self.change_held(held, Memory::Trusted, |w| {
+                let gone = w.remove_entries(ids);
+                if let Err(e) = w.folder.flush() {
+                    eprintln!("ruya-gamedata: art: the folder is not flushed: {e}");
+                    return false;
+                }
+                gone
+            }),
+            Err(_) => Err(io::Error::other("the writer's lock is poisoned")),
+        };
+        if !matches!(gone, Ok(None | Some(true))) {
+            eprintln!("ruya-gamedata: art: the old art of changed entries may stay");
+        }
+        let written = write();
+        drop(writer);
+        written
     }
 
     /// DeleteArtwork: remove every art file and every temporary file (an odd name is left for the
@@ -540,6 +603,7 @@ pub(crate) mod tests {
     struct Watch {
         listings: AtomicUsize,
         stats: AtomicUsize,
+        flushes: AtomicUsize,
         fail_write: AtomicBool,
         fail_remove: AtomicBool,
     }
@@ -573,6 +637,10 @@ pub(crate) mod tests {
                 return Err(io::Error::other("the disk failed"));
             }
             ArtFiles::remove(&self.0, name)
+        }
+        fn flush(&self) -> io::Result<()> {
+            self.1.flushes.fetch_add(1, Ordering::SeqCst);
+            ArtFiles::flush(&self.0)
         }
     }
 
@@ -619,7 +687,7 @@ pub(crate) mod tests {
     }
 
     /// RUY-1442 criterion: after each change, a failed one too, the memory equals a fresh read of
-    /// the folder (Delete's, FixMatch's and SetSystem's removal is one call, `remove`).
+    /// the folder.
     #[test]
     fn the_memory_equals_a_fresh_read_after_every_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -662,7 +730,57 @@ pub(crate) mod tests {
         assert!(names(folder).is_empty());
     }
 
-    /// Delete's and FixMatch's removal: every file of the entries named (art, older, temporary),
+    /// ADR-048 A36 point 10: the art is gone and the folder flushed, once, before the index write
+    /// runs, and the writer lock is held until it ends.
+    #[test]
+    fn the_art_goes_before_the_write_under_the_writer_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [art(A, "a1"), art(A, "a2"), art(B, "b1")] {
+            plant(dir.path(), &name, 1);
+        }
+        let (store, watch) = watched(dir.path());
+        store.load();
+        let seen = store.removed_first(&[A.to_owned()], || {
+            assert_eq!(names(dir.path()), [art(B, "b1")]);
+            assert_eq!(watch.flushes.load(Ordering::SeqCst), 1);
+            assert_eq!(store.tokens().unwrap().of(A), "");
+            store.writer.try_lock().is_err()
+        });
+        assert!(seen, "the lock was free during the write");
+        assert_eq!(watch.flushes.load(Ordering::SeqCst), 1);
+        agrees(&store, dir.path(), "after the write");
+        store.store(A, "a3", b"new", || Ok(())).unwrap();
+    }
+
+    /// A36 point 10: art that cannot be removed, a folder that is not there or does not open, and a
+    /// poisoned lock do not stop the index write.
+    #[test]
+    fn the_write_runs_whatever_becomes_of_the_art() {
+        let dir = tempfile::tempdir().unwrap();
+        plant(dir.path(), &art(A, "a1"), 1);
+        let ids = [A.to_owned()];
+        let (store, watch) = watched(dir.path());
+        store.load();
+        watch.fail_remove.store(true, Ordering::SeqCst);
+        assert_eq!(store.removed_first(&ids, || 7), 7);
+        assert_eq!(store.tokens().unwrap().of(A), "a1", "it is still there");
+
+        let missing = store_in(&dir.path().join("none"));
+        assert_eq!(missing.removed_first(&ids, || 7), 7);
+
+        let shut: OpenFolder = Box::new(|| Err(io::Error::other("the disk failed")));
+        let free = Box::new(|| Ok(u64::MAX));
+        let shut = ArtStore::with(shut, Path::new("/nonexistent"), ART_QUOTA, free);
+        assert_eq!(shut.removed_first(&ids, || 7), 7);
+
+        crate::testsupport::crashed(|| {
+            store.removed_first(&ids, || panic!("the process dies"));
+        });
+        assert!(store.writer.is_poisoned());
+        assert_eq!(store.removed_first(&ids, || 7), 7);
+    }
+
+    /// Delete's removal: every file of the entries named (art, older, temporary),
     /// nothing of another entry and no odd name; the tokens are read again.
     #[test]
     fn remove_takes_every_file_of_the_entries_named_only() {

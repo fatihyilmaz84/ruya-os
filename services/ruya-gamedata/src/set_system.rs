@@ -6,20 +6,22 @@
 //! **Which entries are filed** ([`judge`], under one read lock): each of `ids` in its order, but one
 //! that is under the system already (nothing to do), one no entry has (`not-found`) and one whose
 //! members an entry of the system has exactly (`duplicate`, `twins::SameEntries`; a disc whose
-//! whole set is there is none, A28 point 3). Of two with the same members in one call the first is
+//! whole set is there is none, A28 point 3). The hashes compared are those the entry has under the
+//! system: the index keeps a file's under every copier-header rule (A37, `Entry::filed`), so no
+//! file is opened. Of two with the same members in one call the first is
 //! filed and the second is its duplicate; when the first fails, the second takes its reason.
 //!
 //! **One change**: one plan names every move (`from` and `dir`), each set's folder is renamed whole
 //! (`CollectionFs::move_set`; one that cannot be is `failed`, it stays where it was, and the others
-//! go on), the folders are flushed once, then the index is written once. A flush or an index write
+//! go on), the folders are flushed once, the box art of the moved entries, which showed another
+//! game, is removed (A36 point 10, `ArtStore::write_index_without`), then the index is written once. A flush or an index write
 //! that fails takes every move back, and nothing is filed. A crash at any step is put right by the
 //! start's sweep (`pending::sweep`), which renames each folder to where the index says; so is an
 //! index write of which it cannot be told whether it happened.
 //!
 //! **After it** ([`Entry::filed`](crate::index::Entry::filed)): a filed entry has no match, so the index write wakes the
-//! identification of the system; its box art, which showed another game, is removed, and then the
-//! cover fetch is woken for all of them (`covers.rs`: a cover fetched for the new match before the
-//! removal would go with the old one). One wake each, however many entries.
+//! identification of the system, and then the cover fetch is woken for all of them, also when the
+//! index was not written, as their art is gone. One wake each, however many entries.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -95,24 +97,6 @@ pub fn set_system<C: CollectionFs>(
     ids: &[String],
     system: &str,
 ) -> Result<Filed, Status> {
-    let done = file(shared, fs, store, ids, system)?;
-    if !done.filed.is_empty() {
-        if art.remove(&done.filed).is_err() {
-            eprintln!("ruya-gamedata: SetSystem: some old art is not removed");
-        }
-        shared.wake_art(done.filed.clone());
-    }
-    Ok(done)
-}
-
-/// [`set_system`] but the art.
-fn file<C: CollectionFs>(
-    shared: &Shared,
-    fs: &mut C,
-    store: &mut dyn StateStore,
-    ids: &[String],
-    system: &str,
-) -> Result<Filed, Status> {
     let mut seen = HashSet::new();
     if ids.is_empty()
         || ids.len() > MAX_PAGE
@@ -183,7 +167,7 @@ fn file<C: CollectionFs>(
             .collect(),
         ..Change::default()
     };
-    match shared.write(change, store) {
+    match art.write_index_without(shared, change, store) {
         IndexWrite::Written => {
             plan.end_moves(store, &moved, &[]);
             Ok(done)
@@ -205,7 +189,7 @@ fn file<C: CollectionFs>(
 /// What becomes of each of `ids` (module docs), by the index alone.
 fn judge(index: &Index, systems: &Systems, ids: &[String], system: &str) -> Vec<Judged> {
     let there = SameEntries::of(index, system);
-    let mut first: HashMap<Vec<&str>, usize> = HashMap::new();
+    let mut first: HashMap<Vec<String>, usize> = HashMap::new();
     ids.iter()
         .enumerate()
         .map(|(at, id)| {
@@ -215,25 +199,34 @@ fn judge(index: &Index, systems: &Systems, ids: &[String], system: &str) -> Vec<
             if entry.system == system {
                 return Judged::Here;
             }
-            let key = SameEntries::key(&entry.members);
+            let filed = match entry.filed(system, systems) {
+                Ok(filed) => filed,
+                Err(why) => {
+                    // The system was checked: a broken invariant.
+                    eprintln!("ruya-gamedata: SetSystem {id}: {why}");
+                    return Judged::Kept(Reason::Failed);
+                }
+            };
+            // By the hashes it has under the system (A37 point 4).
+            let key = SameEntries::key(&filed.members);
             if let Some(twin) = there.get(&key) {
                 return Judged::Kept(Reason::Duplicate {
                     twin: twin.id.clone(),
                     twin_title: twin.title.clone(),
                 });
             }
+            let key: Vec<String> = key.into_iter().map(str::to_owned).collect();
             if let Some(first) = first.get(&key) {
                 return Judged::SameAs(*first);
             }
             first.insert(key, at);
-            match entry.filed(system, systems) {
-                Ok(e) => Judged::File(layout::folder_of(&entry.system).to_owned(), Box::new(e)),
-                Err(why) => {
-                    // The system was checked: a broken invariant.
-                    eprintln!("ruya-gamedata: SetSystem {id}: {why}");
-                    Judged::Kept(Reason::Failed)
-                }
+            if !filed.read_by_rule(systems) {
+                eprintln!(
+                    "ruya-gamedata: SetSystem {id}: its import did not hash it by the header rule of {system}: it goes there with the hash it has ({} header bytes skipped); import it again to identify it",
+                    filed.header()
+                );
             }
+            Judged::File(layout::folder_of(&entry.system).to_owned(), Box::new(filed))
         })
         .collect()
 }
@@ -319,7 +312,8 @@ mod tests {
     use crate::manage;
     use crate::pending::sweep;
     use crate::testsupport::{
-        agrees, art_of, crashed, id, image_systems, ok, planted, problems, with_art, World,
+        agrees, art_files, art_of, crashed, id, image_systems, ok, planted, planted_in, problems,
+        sha1_of, with_art, World,
     };
 
     fn file_in(w: &mut World, ids: &[&String], system: &str) -> Result<Filed, Status> {
@@ -359,6 +353,176 @@ mod tests {
             .unwrap()
             .system
             .clone()
+    }
+
+    /// The header and the sha1 its record serves.
+    fn dump_of(w: &World, id: &str) -> (u32, String) {
+        let index = w.reread();
+        let e = index.get(id).unwrap();
+        (e.header(), e.primary().sha1.clone())
+    }
+
+    /// A file of `len` bytes. (As a `.dsk`, which several systems list, it needs a system.)
+    fn file_of(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// Import `file` under this name; its entry's id.
+    fn import_one(w: &mut World, name: &str, file: &[u8], draw: u8) -> String {
+        let staged = w.stage.entry(0, &[(name, file)]);
+        w.draws = vec![[draw; ruya_ids::ENTRY_ID_BYTES]];
+        ok(&w.run(&[staged]).unwrap()).remove(0)
+    }
+
+    /// The entry of `file` alone, headerless, as a clean dump of `system` in the index.
+    fn plant_clean(w: &mut World, id: String, system: &str, dump: &[u8]) -> String {
+        let entry = Entry::new(
+            id.clone(),
+            system.to_owned(),
+            "Clean".to_owned(),
+            crate::index::Shape::SINGLE,
+            vec![crate::index::Member {
+                name: "Clean.bin".to_owned(),
+                size: dump.len() as u64,
+                sha1: sha1_of(dump),
+            }],
+            1,
+            &image_systems(),
+        );
+        let folder = w.path(&format!("{}/{id}", layout::folder_of(system)));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Clean.bin"), dump).unwrap();
+        let change = Change {
+            added: vec![entry.unwrap()],
+            ..Change::default()
+        };
+        let written = w.collection.write(change, &mut w.store);
+        assert_eq!(written, IndexWrite::Written);
+        id
+    }
+
+    /// Each system of the image with a header rule: its id, the header and a file length with one.
+    const RULED: [(&str, usize, usize); 5] = [
+        ("nes", 16, 4 * 1024 + 16),
+        ("snes", 512, 4 * 1024 + 512),
+        ("fds", 16, 65500 + 16),
+        ("atari7800", 128, 4 * 1024 + 128),
+        ("lynx", 64, 4 * 1024 + 64),
+    ];
+
+    /// ADR-048 A37 points 1 and 3: a headered file imported with no system gets, under each system
+    /// with a rule, the header and the body's sha1, so it matches the dat's row of the body; no
+    /// member is opened. Under a system without a rule it is the whole file again.
+    #[test]
+    fn a_headered_file_gets_the_reading_of_its_new_system() {
+        for (system, header, len) in RULED {
+            let mut w = World::with_systems(image_systems());
+            let file = file_of(len);
+            let id = import_one(&mut w, "Game.dsk", &file, 1);
+            let whole = (0, sha1_of(&file));
+            let body = (header as u32, sha1_of(&file[header..]));
+            assert_eq!(system_of(&w, &id), "");
+            assert_eq!(dump_of(&w, &id), whole);
+            let opens = (w.fs.opens, w.stage.opens.clone());
+            assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
+            assert_eq!(dump_of(&w, &id), body, "{system}");
+            {
+                let c = w.collection.read().unwrap();
+                let mut table = ruya_romfetch_wire::table::Table::new();
+                table
+                    .insert(row(&file[header..], "Game (USA)", "USA"))
+                    .unwrap();
+                let entries = c.index().unwrap().all();
+                let found = crate::ident::identify(entries, c.systems_file(), system, &table);
+                assert_eq!(found.len(), 1, "{system}");
+                assert_eq!(found[0].title, "Game (USA)");
+            }
+            assert_eq!(file_in(&mut w, &[&id], "psx"), filed(&[&id]));
+            assert_eq!(dump_of(&w, &id), whole, "{system}");
+            assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
+            assert_eq!(dump_of(&w, &id), body, "{system}");
+            assert_eq!((w.fs.opens, w.stage.opens.clone()), opens, "{system}");
+        }
+    }
+
+    /// A37 point 3: from one system with a rule to another, and back.
+    #[test]
+    fn a_file_goes_between_two_rules_and_back() {
+        // 512 over a multiple of 1024 and 16 over a multiple of 65500.
+        let both = (1..)
+            .map(|sides| sides * 65500 + 16)
+            .find(|len| len % 1024 == 512)
+            .unwrap();
+        for (len, name, first, other) in [
+            (both, "Game.fds", ("fds", 16), ("snes", 512)),
+            (4 * 1024 + 16, "Game.nes", ("nes", 16), ("snes", 0)),
+        ] {
+            let mut w = World::with_systems(image_systems());
+            let file = file_of(len);
+            let mut staged = w.stage.entry(0, &[(name, &file)]);
+            staged.members[0].sha1 = sha1_of(&file[first.1..]);
+            let id = ok(&w.run(&[staged]).unwrap()).remove(0);
+            assert_eq!(system_of(&w, &id), first.0);
+            for (system, header) in [other, first] {
+                assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
+                let want = (header as u32, sha1_of(&file[header..]));
+                assert_eq!(dump_of(&w, &id), want, "{name} under {system}");
+            }
+        }
+    }
+
+    /// A37 point 4: a headered file is the duplicate of its clean dump, in the target system
+    /// already or filed by the same call, whichever comes first.
+    #[test]
+    fn a_headered_file_is_the_duplicate_of_its_clean_dump() {
+        let file = file_of(4 * 1024 + 512);
+        for there in [true, false] {
+            let mut w = World::with_systems(image_systems());
+            let headered = import_one(&mut w, "Game.dsk", &file, 1);
+            let system = if there { "snes" } else { "" };
+            let clean = plant_clean(&mut w, id(9), system, &file[512..]);
+            if there {
+                let done = file_in(&mut w, &[&headered], "snes").unwrap();
+                assert_eq!(done.kept, [kept(&headered, duplicate(&clean, "Clean"))]);
+                assert_eq!(system_of(&w, &headered), "");
+                assert_eq!(dump_of(&w, &headered), (0, sha1_of(&file)));
+            } else {
+                let done = file_in(&mut w, &[&clean, &headered], "snes").unwrap();
+                assert_eq!(done.filed, std::slice::from_ref(&clean));
+                assert_eq!(done.kept, [kept(&headered, duplicate(&clean, "Clean"))]);
+            }
+            // Under a system without a rule they are two files.
+            assert_eq!(
+                file_in(&mut w, &[&headered, &clean], "psx"),
+                filed(&[&headered, &clean])
+            );
+        }
+        let mut w = World::with_systems(image_systems());
+        let headered = import_one(&mut w, "Game.dsk", &file, 1);
+        let clean = plant_clean(&mut w, id(9), "", &file[512..]);
+        let done = file_in(&mut w, &[&headered, &clean], "snes").unwrap();
+        assert_eq!(done.kept, [kept(&clean, duplicate(&headered, "Game"))]);
+        assert_eq!(agrees(&w).len(), 2);
+    }
+
+    /// A37 point 7: a file imported again is a duplicate after it was filed under a system with a
+    /// header rule or without one. Its other readings are not its own: a clean dump beside a file
+    /// filed whole is another file. Known under its own system only: the same bytes named as
+    /// another system's come in (A18.7).
+    #[test]
+    fn a_file_imported_again_after_it_was_filed_is_a_duplicate() {
+        let file = file_of(4 * 1024 + 512);
+        for (system, clean) in [("snes", "duplicate"), ("psx", "ok")] {
+            let mut w = World::with_systems(image_systems());
+            let id = import_one(&mut w, "Game.dsk", &file, 1);
+            assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
+            w.draws = vec![[2; ruya_ids::ENTRY_ID_BYTES], [3; ruya_ids::ENTRY_ID_BYTES]];
+            let again = w.stage.entry(0, &[("Game.dsk", &file)]);
+            let dump = w.stage.entry(0, &[("Clean.dsk", &file[512..])]);
+            let other = w.stage.entry(0, &[("Game.gba", &file)]);
+            let moved = w.run(&[again, dump, other]).unwrap();
+            assert_eq!(problems(&moved), ["duplicate", clean, "ok"], "{system}");
+        }
     }
 
     /// `n` entries that need a system, each a CHD of its own bytes; their ids.
@@ -555,7 +719,8 @@ mod tests {
     }
 
     /// Criterion: a call cut short at any step leaves every entry whole in one system after the
-    /// next start, its folder where the index says.
+    /// next start, its folder where the index says, and its header and hash those of that system
+    /// (A37 point 3).
     #[test]
     fn a_call_cut_short_at_any_step_agrees_after_the_sweep() {
         type Kill = fn(&mut World);
@@ -607,14 +772,12 @@ mod tests {
             ("nothing", |_| {}, true, 0),
         ];
         for (step, kill, done, swept) in steps {
-            let (mut w, set, one) = planted();
-            let other = w
-                .stage
-                .entry(0, &[("Other.chd", &crate::testsupport::chd(b"other"))]);
-            let other = ok(&w.run(&[other]).unwrap()).remove(0);
+            let (mut w, set, one) = planted_in(image_systems());
+            let file = file_of(4 * 1024 + 512);
+            let other = import_one(&mut w, "Other.dsk", &file, 9);
             w.fs.fail_next_move(2);
             kill(&mut w);
-            let mut call = || drop(file_in(&mut w, &[&set, &one, &other], "psx"));
+            let mut call = || drop(file_in(&mut w, &[&set, &one, &other], "snes"));
             if step == "nothing" {
                 call();
             } else {
@@ -622,7 +785,13 @@ mod tests {
             }
             assert_eq!(w.restart().moved, swept, "{step}");
             let mut left = agrees(&w);
-            let to = |system: &str| if done { "psx" } else { system }.to_owned();
+            let header = if done { 512 } else { 0 };
+            assert_eq!(
+                dump_of(&w, &other),
+                (header as u32, sha1_of(&file[header..])),
+                "{step}"
+            );
+            let to = |system: &str| if done { "snes" } else { system }.to_owned();
             let mut want = [(set, to("")), (one, "nes".to_owned()), (other, to(""))];
             left.sort();
             want.sort();
@@ -630,25 +799,56 @@ mod tests {
         }
     }
 
-    /// A36 point 5: a flush or an index write that fails takes every move back: `failed`, each
-    /// folder where it was, the plan ended.
+    /// A36 points 5 and 10: a flush or an index write that fails takes every move back: `failed`,
+    /// each folder where it was, the plan ended. The art goes just before the index write, so only
+    /// after that one is it gone, and the cover fetch woken to get it again.
     #[test]
     fn a_call_that_cannot_complete_is_taken_back() {
-        let fails: [fn(&mut World); 2] =
-            [|w| w.fs.fail_next_flush(1), |w| w.store.index_fails = true];
-        for fail in fails {
+        type Fail = fn(&mut World);
+        let fails: [(Fail, bool); 2] = [
+            (|w| w.fs.fail_next_flush(1), false),
+            (|w| w.store.index_fails = true, true),
+        ];
+        for (fail, art_gone) in fails {
             let (mut w, set, one) = planted();
             with_art(&w, &[&set, &one]);
+            let woken = w.woken();
             let before = agrees(&w);
             fail(&mut w);
             assert_eq!(file_in(&mut w, &[&set, &one], "psx"), Err(Status::Failed));
             assert_eq!(agrees(&w), before);
             assert!(w.path(&format!("needs-system/{set}/Disc.cue")).exists());
-            assert_eq!(
-                art_of(&w, &set),
-                "t1",
-                "the art of what was not filed stays"
-            );
+            let (art, work) = if art_gone {
+                ("", vec![Work::Art(vec![set.clone(), one])])
+            } else {
+                ("t1", vec![])
+            };
+            assert_eq!(art_of(&w, &set), art);
+            assert_eq!(*woken.lock().unwrap(), work);
+        }
+    }
+
+    /// A36 point 10: a call cut short after the removal of the art, or after the index write, never
+    /// leaves an old cover: the entries moved have none after the next start, another keeps its own.
+    #[test]
+    fn a_call_cut_short_never_leaves_the_old_cover() {
+        type Kill = fn(&mut World);
+        let steps: [(&str, Kill, bool); 3] = [
+            ("the removal", |w| w.store.index_dies = true, false),
+            ("the index write", |w| w.store.index_dies_after = true, true),
+            ("the swap", |w| w.store.die_at_next_pending_write(2), true),
+        ];
+        for (after, kill, done) in steps {
+            let (mut w, set, one) = planted();
+            let other = import_one(&mut w, "Other.nes", b"other", 9);
+            with_art(&w, &[&set, &one, &other]);
+            kill(&mut w);
+            crashed(|| drop(file_in(&mut w, &[&set, &one], "psx")));
+            w.restart();
+            assert_eq!(system_of(&w, &one), if done { "psx" } else { "nes" });
+            let kept = crate::art::tests::art(&other, "t1");
+            assert_eq!(art_files(&w), [kept], "{after}");
+            agrees(&w);
         }
     }
 
@@ -657,10 +857,15 @@ mod tests {
     #[test]
     fn an_index_write_of_unknown_end_is_left_to_the_next_start() {
         let (mut w, set, one) = planted();
+        with_art(&w, &[&set, &one]);
+        let woken = w.woken();
         w.store.index_flush_fails = true;
         w.store.index_unreadable = true;
         assert_eq!(file_in(&mut w, &[&set, &one], "psx"), Err(Status::Failed));
         assert_eq!(w.pending().len(), 2);
+        // Nothing is fetched by the old index, which the next start may not have any more.
+        assert_eq!(*woken.lock().unwrap(), []);
+        assert_eq!(art_files(&w), [""; 0]);
         w.store.index_flush_fails = false;
         w.store.index_unreadable = false;
         assert_eq!(w.restart().moved, 2);

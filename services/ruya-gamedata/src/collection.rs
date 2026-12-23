@@ -11,12 +11,14 @@
 //! **Lock order** (ADR-056; the service's one order, every thread takes its locks in it):
 //! `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
 //! `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the collection's lock by
-//! the record replies, written after the writer's listing). A Delete, a FixMatch or a SetSystem holds the job
-//! lock and takes the others in turn; the cover fetch (`covers.rs`) never takes the job lock and
+//! the record replies, written after the writer's listing). A Delete holds the job lock and takes the
+//! others in turn; a FixMatch of `match` and a SetSystem hold it and the art writer while they write
+//! the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the cover fetch (`covers.rs`) never takes the job lock and
 //! reads the collection under the art writer, in the store's precondition. Every other lock (the
 //! missed covers' set, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
 //! taken while it is held. No lock is held across a helper connection (a table's or a cover's
-//! fetch).
+//! fetch). The wake ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that
+//! takes its own locks.
 
 use std::collections::HashSet;
 use std::io;
@@ -89,8 +91,9 @@ impl Shared {
         }
     }
 
-    /// From now on the identification thread's work goes to `wake`: every index write that adds or
-    /// changes an unidentified entry sends their systems (after the write, no lock held), and
+    /// From now on the identification thread's work goes to `wake`, which queues it and takes no lock
+    /// of the service (it is called with some held): every index write that adds or
+    /// changes an unidentified entry sends their systems (after the write), and
     /// [`Self::wake_art`], [`Self::wake_art_all`] and [`Self::wake_art_off`] the covers; set once, a second call is
     /// ignored.
     pub fn on_wake(&self, wake: Wake) {
@@ -118,8 +121,8 @@ impl Shared {
         }
     }
 
-    /// Wake the cover fetch of the entries `ids` (a FixMatch or a SetSystem that changed what they
-    /// show, after their old art was removed); nothing for none. Call it with no lock held.
+    /// Wake the cover fetch of the entries `ids` (a FixMatch or a SetSystem, after their old art was
+    /// removed: `ArtStore::write_index_without`); nothing for none.
     pub fn wake_art(&self, ids: Vec<String>) {
         if !ids.is_empty() {
             self.send(Work::Art(ids));

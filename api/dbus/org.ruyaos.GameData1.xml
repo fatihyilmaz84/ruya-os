@@ -77,7 +77,9 @@
   is never served. Art is rebuildable: the service's start removes every temporary file and every
   older file of an entry, and, only when the index read cleanly, every file that is not the art of
   an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match`
-  and SetSystem remove the entry's art (it showed another game), a `title` fix keeps it. Art already
+  and SetSystem remove the entry's art (it showed another game) before they write the index, so it
+  is gone also when they answer "failed" for an index that was not written, and is then fetched
+  again; a `title` fix keeps it. Art already
   stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
   box art of every identified entry without art is fetched by the title of its match (ADR-048 A14
   point 3, A35), and the entries whose art arrived go out in EntriesChanged's `changed`, in groups.
@@ -428,7 +430,9 @@
            twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
 
          Of two entries in `ids` with the same members the first is filed and the second is its
-         duplicate; if the first fails, the second takes its reason. A filed entry keeps its title
+         duplicate; if the first fails, the second takes its reason. Members are compared by the
+         hashes they have under `system`: a single file's `header` and `hashes` become those of its
+         copier-header rule (ADR-048 A37), from the index, no file is read. A filed entry keeps its title
          and region, loses its match (it named a row of the other system's table) and its box art
          (BOX ART above), and is identified under the new system next (IDENTIFICATION above).
 
