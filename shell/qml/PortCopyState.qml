@@ -148,9 +148,9 @@ Item {
     }
     readonly property string romDetail: [item?.playRomSystemName ?? "", sizeText(item?.playRomSize)].filter(t => t !== "").join(" · ")
     readonly property string needsText: language === undefined ? ""
-        : qsTr("It plays your own copy of %1 (%2). Import it from a USB drive.").arg(romName).arg(romDetail)
+        : TextTemplate.fill(qsTr("It plays your own copy of %1 (%2). Import it from a USB drive."), romName, romDetail)
     readonly property string unknownText: language === undefined ? ""
-        : qsTr("It plays your own copy of %1 (%2).").arg(romName).arg(romDetail)
+        : TextTemplate.fill(qsTr("It plays your own copy of %1 (%2)."), romName, romDetail)
     // The badge of a port with no copy ("" in every other state).
     readonly property string badgeText: language === undefined || match !== "needs" ? ""
         : qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet")
@@ -159,7 +159,7 @@ Item {
             return ""
         const label = (running?.title ?? "") !== "" ? running.title : qsTr("USB drive")
         // The service reports 0 while it does not know (GameData1.xml `percent`): only a real number is shown.
-        return (running?.percent ?? 0) > 0 ? qsTr("Importing from %1 · %2").arg(label).arg(qsTr("%1 %").arg(running.percent))
+        return (running?.percent ?? 0) > 0 ? TextTemplate.fill(qsTr("Importing from %1 · %2"), label, qsTr("%1 %").arg(running.percent))
                                           : qsTr("Importing from %1").arg(label)
     }
     // The line under the badges' row: what the page's state means.

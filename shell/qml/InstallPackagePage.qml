@@ -15,7 +15,7 @@ import RuyaShell
 //    other status), and the page then offers Play.
 //  - A port that needs the player's own copy of a game (Inspect's playRom*, RUY-2009) says so under the buttons, with the
 //    installed page's words and rule (PortCopyState): Library.matchRom says which copies the console has, asked once per
-//    record and again when the library changed. It never blocks Install. Play of one that has no copy opens its game page,
+//    record and again when the library changed. An installed game's Library item says it instead. It never blocks Install. Play of one that has no copy opens its game page,
 //    where Import is.
 Page {
     id: page
@@ -47,7 +47,8 @@ Page {
     readonly property bool copyShown: info !== null && info.playRomSystem !== undefined && (installed || info.verdict !== "invalid-package")
     readonly property PortCopyState portCopy: PortCopyState {
         beforeInstall: true
-        item: page.copyShown ? {
+        // An installed game is what the console has, not what the drive holds (it may be another build).
+        item: page.installed && page.libraryItem !== null ? page.libraryItem : page.copyShown ? {
             play: true,
             playRomSystem: page.info.playRomSystem,
             playRomSystemName: page.info.playRomSystemName,
@@ -55,6 +56,9 @@ Page {
             playRomSize: page.info.playRomSize,
             playRomMatches: page.copies
         } : ({})
+    }
+    function needKey(record) {
+        return record?.playRomSystem !== undefined ? [record.playRomSystem].concat(Array.from(record.playRomSha1s)).join() : ""
     }
     function askCopies() {
         if (info?.playRomSystem !== undefined)
@@ -66,7 +70,7 @@ Page {
             page.askCopies()
         }
         function onRomMatched(system, sha1s, status, entries) {
-            if (system === page.info?.playRomSystem && sha1s.join() === page.info.playRomSha1s.join())
+            if (page.needKey({ playRomSystem: system, playRomSha1s: sha1s }) === page.needKey(page.info))
                 page.copies = status === "ok" ? entries : undefined
         }
     }
@@ -192,6 +196,9 @@ Page {
         function onInspected(inspected, record) {
             if (inspected !== page.path)
                 return
+            // An answer for the last record's need says nothing of another one; the same need keeps its answer.
+            if (page.needKey(record) !== page.needKey(page.info))
+                page.copies = undefined
             page.info = record
             page.loading = false
             page.askCopies()
@@ -591,17 +598,6 @@ Page {
                 }
 
                 Text {
-                    objectName: "installPortCopy"
-                    visible: text !== ""
-                    width: parent.width
-                    textFormat: Text.PlainText      // the game's name is the package's own text
-                    wrapMode: Text.Wrap
-                    text: page.portCopy.statusText
-                    color: Theme.text
-                    font.pixelSize: Theme.typeCaption * page.u
-                }
-
-                Text {
                     objectName: "installBlocked"
                     visible: page.info !== null && !page.working && (page.revokedInstalled || (!page.installed && page.blocked !== ""))
                     width: parent.width
@@ -610,6 +606,19 @@ Page {
                     text: page.revokedInstalled ? PlayCopy.revokedInstalledLine() : page.blocked
                     color: page.info && page.info.verdict === "bad-signature" ? Theme.errorText : Theme.text
                     font.pixelSize: Theme.typeBody * page.u
+                }
+
+                Text {
+                    objectName: "installPortCopy"
+                    visible: text !== ""
+                    width: parent.width
+                    textFormat: Text.PlainText      // the game's name is the package's own text
+                    wrapMode: Text.Wrap
+                    text: page.portCopy.statusText
+                    color: Theme.text
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                    font.pixelSize: Theme.typeCaption * page.u
                 }
             }
 

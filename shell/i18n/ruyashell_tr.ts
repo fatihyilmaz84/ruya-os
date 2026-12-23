@@ -3949,7 +3949,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+105"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
@@ -3984,7 +3984,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+329"/>
+        <location line="+332"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
@@ -4026,7 +4026,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="+110"/>
+        <location line="+112"/>
         <location line="+20"/>
         <source>This game can</source>
         <translation>Bu oyun şunları yapabilir</translation>
@@ -7185,7 +7185,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+55"/>
+        <location filename="../qml/SectionNav.qml" line="+60"/>
         <source>Home</source>
         <translation>Ana sayfa</translation>
     </message>
@@ -7535,7 +7535,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+464"/>
+        <location line="+476"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7553,12 +7553,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-216"/>
         <location line="+218"/>
-        <location line="+899"/>
+        <location line="+900"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2469"/>
+        <location line="-2482"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7583,7 +7583,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1076"/>
+        <location line="+1088"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
@@ -7637,7 +7637,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+840"/>
+        <location line="+841"/>
         <location line="+18"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7674,7 +7674,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2391"/>
+        <location line="-2404"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7695,13 +7695,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1141"/>
+        <location line="+1153"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+860"/>
+        <location line="+861"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9303,25 +9303,25 @@ Bu geri alınamaz.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+176"/>
+        <location filename="../qml/WhosPlaying.qml" line="+171"/>
         <location line="+348"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
     <message>
-        <location line="-384"/>
+        <location line="-379"/>
         <location line="+1"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+969"/>
+        <location line="+964"/>
         <source>Not now</source>
         <translation>Şimdi değil</translation>
     </message>
     <message>
-        <location line="-968"/>
+        <location line="-963"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -9331,7 +9331,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+28"/>
         <source>another controller</source>
         <translation>başka bir kontrolcü</translation>
     </message>

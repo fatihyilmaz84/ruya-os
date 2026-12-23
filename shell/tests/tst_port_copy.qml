@@ -14,6 +14,7 @@ Item {
     width: 1280
     height: 720
 
+    Component { id: copyStateComponent; PortCopyState {} }
     Component {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
@@ -149,6 +150,17 @@ Item {
             tryCompare(page().portCopy, "copyState", "needs")
             tryVerify(() => primary() !== null && primary().text === "Import from USB" && primary().activeFocus, 2000)
             verify(visibleBadge("detailNeedsCopy"))
+        }
+
+        // A name is the package's own text: a "%1" in it is part of the name (TextTemplate).
+        function test_a_name_with_a_place_marker_stays_a_name() {
+            for (const before of [false, true]) {
+                const copy = createTemporaryObject(copyStateComponent, host, { beforeInstall: before,
+                    item: { play: true, playRomSystem: "chip8", playRomSystemName: "CHIP-8", playRomName: "100%1 %2", playRomMatches: [] } })
+                compare(copy.statusText, "It plays your own copy of 100%1 %2 (CHIP-8). Import it from a USB drive.")
+                copy.item = { play: true, playRomSystem: "chip8", playRomSystemName: "CHIP-8", playRomName: "100%1 %2" }
+                compare(copy.statusText, "It plays your own copy of 100%1 %2 (CHIP-8).")
+            }
         }
 
         function test_the_size_is_in_the_line_when_the_package_names_one() {

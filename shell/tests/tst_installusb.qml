@@ -1139,6 +1139,9 @@ Item {
             compare(copyBadge().text, "Needs your copy")
             compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 bytes). Import it from a USB drive.")
             verify(copyLine().visible)
+            compare(copyLine().Accessible.name, copyLine().text)
+            compare(copyLine().Accessible.role, Accessible.StaticText)
+            compare(copyBadge().Accessible.name, "Needs your copy")
             verify(copyLine().mapToItem(page(), 0, 0).y > find("installButton").mapToItem(page(), 0, 0).y, "under the buttons")
             // It informs: Install works, and there is no stop of its own.
             verify(!find("installButton").dimmed)
@@ -1166,6 +1169,7 @@ Item {
             Library.mockAddRom(romB, "Pong", "chip8", shaB)
             tryCompare(page().portCopy, "copyState", "has")
             compare(copyLine().text, "Uses your copy of Pong.")
+            compare(copyLine().Accessible.name, "Uses your copy of Pong.")
             verify(!copyBadge().visible)
             verify(find("installButton").activeFocus, "the focus stays")
             Library.mockAddRom(romA, "Pong", "chip8", shaA)
@@ -1201,6 +1205,7 @@ Item {
             compare(answers.signalArguments[0][2], "failed")
             compare(page().portCopy.copyState, "unknown")
             compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 bytes).")
+            compare(copyLine().Accessible.name, copyLine().text)
             verify(!copyBadge().visible)
             verify(!find("installButton").dimmed)
             Library.mockSetCollectionRead(true)
@@ -1233,6 +1238,72 @@ Item {
             verify(Library.mockPendingReplies() > 0, "the old answer is still on its way")
             tryVerify(() => Library.mockPendingReplies() === 0, 2000)
             compare(page().portCopy.copyState, "has")
+        }
+
+        // An answer for another package's need (the last page's, say) is not this one's: another system, other dumps.
+        function test_an_answer_for_another_need_is_not_taken() {
+            start("admin")
+            Library.mockAddRom(romB, "Other", "nes", shaA)
+            Library.mockAddRom("rom:000000000000000000000000000000c3", "Third", "chip8", "c".repeat(40))
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "needs")
+            const answers = createTemporaryObject(matchSpy, host)
+            for (const need of [["nes", [shaA, shaB]], ["chip8", ["c".repeat(40)]]]) {
+                answers.clear()
+                Library.mockMatchRomDelayed(need[0], need[1], 0)
+                tryCompare(answers, "count", 1)
+                compare(answers.signalArguments[0][3].length, 1, "that need has a copy")
+                compare(page().portCopy.copyState, "needs")
+            }
+        }
+
+        // The drive's package was replaced: what was answered for the old need is gone at once, and stays for the same need.
+        function test_a_new_record_keeps_the_answer_of_the_same_need_only() {
+            start("admin")
+            Library.mockAddRom(romA, "Pong", "chip8", shaA)
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "has")
+            Play.inspected(page().path, Object.assign({}, page().info, { summary: "Another build." }))
+            compare(page().info.summary, "Another build.")
+            compare(page().portCopy.copyState, "has", "the same need: no flicker")
+            Play.inspected(page().path, Object.assign({}, page().info, { playRomSha1s: [shaB] }))
+            compare(page().portCopy.copyState, "unknown", "another need: not answered yet")
+            tryCompare(page().portCopy, "copyState", "needs")
+        }
+
+        // Installed: the console's own port decides, not a package on the drive that accepts other dumps.
+        function test_an_installed_game_says_what_its_library_item_says() {
+            start("admin")
+            Library.resetMockForTests("romports")
+            const port = "flatpak:play.com.example.pongremix"
+            tryVerify(() => Library.itemForApp("play.com.example.pongremix").id === port)
+            Library.mockAddRom(romA, "Pong", "chip8", shaA)
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "has", 2000, "not installed: the package's own dumps")
+            Play.mockSetInstalled("com.example.pongremix", 1)
+            page().inspect()
+            tryCompare(page(), "installed", true)
+            compare(page().portCopy.copyState, "needs", "the installed port takes another dump")
+            verify(copyBadge().visible)
+            compare(copyLine().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
+            Library.mockSetRomMatches(port, [romA])
+            tryCompare(page().portCopy, "copyState", "has")
+        }
+
+        // The reason of a dimmed Install is read first, right under the button.
+        function test_the_reason_of_a_dimmed_install_is_above_the_copy_line() {
+            start("admin")
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "needs")
+            refuseForDeveloperMode()
+            const reason = find("installBlocked")
+            verify(reason.visible)
+            verify(copyLine().visible)
+            tryVerify(() => copyLine().y >= reason.y + reason.height, 2000, "the copy line is under the reason")
+        }
+        function refuseForDeveloperMode() {
+            page().info = Object.assign({}, page().info, { tier: "unverified", verdict: "needs-developer-mode" })
+            verify(find("installButton").dimmed)
         }
 
         function test_a_package_that_needs_no_copy_says_nothing_of_one() {
@@ -1304,18 +1375,24 @@ Item {
             Display.setUiScale(data.scale)
             DeviceSettings.language = data.lang
             start("admin")
-            const save = state => {
+            const save = (state, name) => {
                 tryCompare(page().portCopy, "copyState", state)
                 while (Notifications.model.count > 0)
                     Notifications.dismiss(Notifications.model.get(0).toastId)
                 wait(800)
-                grabImage(tc.shell).save(shotsDir + "/install-copy-" + state + "-" + data.tag + ".png")
+                grabImage(tc.shell).save(shotsDir + "/install-copy-" + (name ?? state) + "-" + data.tag + ".png")
             }
             Library.mockSetCollectionRead(false)
             openPackage("pongremix")
             save("unknown")
             Library.mockSetCollectionRead(true)
             save("needs")
+            if (data.scale === 125) {       // the fullest header: a dimmed Install's reason and the wrapped copy line
+                const good = page().info
+                refuseForDeveloperMode()
+                save("needs", "dimmed")
+                page().info = good
+            }
             Library.mockAddRom(romA, "Pong", "chip8", shaA)
             save("has")
         }
