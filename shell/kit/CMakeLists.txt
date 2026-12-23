@@ -89,6 +89,7 @@ qt_add_qml_module(ruyakit
         qml/FocusGlide.qml
         qml/CardFocusLayers.qml
         qml/Badge.qml
+        qml/MovingBadge.qml
         qml/ProgressBar.qml
         qml/PrimaryButton.qml
         qml/SecondaryButton.qml

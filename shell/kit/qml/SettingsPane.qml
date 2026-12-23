@@ -125,6 +125,11 @@ FocusScope {
     // row) is drawn at Theme.peekOpacity. Never the focused row. Set by updatePeek().
     property Item peekAbove: null
     property Item peekBelow: null
+    // The one row that stands out (picked up to be moved, HomePane): every other one is drawn at Theme.peekOpacity, and
+    // what this one draws outside itself (it is raised, with a shadow) is not cut at the view's edge. Internal (RUY-2077):
+    // the owner raises the row, keeps the focus in it, scrolls to it when the rows change places, and sets null again.
+    property Item soloRow: null
+    onSoloRowChanged: updatePeek()
 
     // The facts of the column get their hairline (RUY-512): a fact whose next visible item is a fact too
     // draws `ruleBelow`; the last fact of a run, a message and anything else never does. Called after
@@ -219,7 +224,7 @@ FocusScope {
         for (let i = 0; i < column.children.length; ++i) {
             const c = column.children[i]
             if (c && c.opacity !== undefined)
-                c.opacity = (c === peekAbove || c === peekBelow) ? Theme.peekOpacity : 1
+                c.opacity = (c === peekAbove || c === peekBelow || (soloRow && c !== soloRow)) ? Theme.peekOpacity : 1
         }
     }
 
@@ -458,24 +463,42 @@ FocusScope {
         id: view
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: pane.height
-        clip: true
 
-        Flickable {
-            id: flick
-            anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: pane.height
-            contentWidth: width
-            contentHeight: column.height
-            interactive: false                 // focus drives the scrolling, not touch
-            boundsBehavior: Flickable.StopAtBounds
-            onContentYChanged: pane.updateView()
+        Item {
+            id: clipper
+            // Past the view's edge while a row stands out, and until it is down again: as far as its shadow reaches at the
+            // sides and past the first and the last row, only the gap between two rows where another row lies there.
+            property real open: pane.soloRow ? 1 : 0
+            Behavior on open { NumberAnimation { duration: Theme.focusMs } }
+            readonly property real far: open > 0 ? Theme.spaceXxl * pane.u : 0
+            readonly property real near: open > 0 ? Theme.spaceS * pane.u : 0
+            readonly property real above: flick.contentY <= 0.5 ? far : near
+            readonly property real below: flick.contentY + view.height >= flick.contentHeight - 0.5 ? far : near
+            x: -far
+            y: -above
+            width: view.width + 2 * far
+            height: view.height + above + below
+            clip: true
 
-            Column {
-                id: column
-                width: flick.width
-                spacing: Theme.spaceS * pane.u
-                onHeightChanged: Qt.callLater(pane.relayout)
-                onPositioningComplete: pane.updateRules()
+            Flickable {
+                id: flick
+                x: clipper.far
+                y: clipper.above
+                width: view.width
+                height: pane.height
+                contentWidth: width
+                contentHeight: column.height
+                interactive: false                 // focus drives the scrolling, not touch
+                boundsBehavior: Flickable.StopAtBounds
+                onContentYChanged: pane.updateView()
+
+                Column {
+                    id: column
+                    width: flick.width
+                    spacing: Theme.spaceS * pane.u
+                    onHeightChanged: Qt.callLater(pane.relayout)
+                    onPositioningComplete: pane.updateRules()
+                }
             }
         }
     }

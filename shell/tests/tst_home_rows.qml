@@ -20,6 +20,7 @@ Item {
     Component { id: factsComponent; LibraryCardState {} }
     // A window of an app.
     Component { id: windowComponent; Item { property string appId } }
+    Component { id: reorderComponent; HomeReorder {} }
 
     SignalSpy { id: homeCallSpy; target: Library; signalName: "homeCallFinished" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
@@ -54,6 +55,7 @@ Item {
             DeviceSettings.overscan = 0.05
             DeviceSettings.effectsQuality = "high"
             DeviceSettings.theme = "dreamglass"
+            DeviceSettings.reducedMotion = false
             Display.setUiScale(0)
         }
 
@@ -432,16 +434,22 @@ Item {
             verify(menu().shown)
             return menuIds()
         }
-        // Chooses row `id` of the menu; its answer is in, and the changed Home is read.
-        function choose(id) {
+        // Chooses row `id` of the menu.
+        function pick(id) {
+            seek(id)
+            keyClick(Qt.Key_Return)
+            verify(!menu().shown)
+        }
+        // The menu open with the focus on one row.
+        function seek(id) {
             if (!menu().shown)
                 menuNow()
             for (let i = 0; i < 8 && menu().currentId !== id; ++i)
                 keyClick(Qt.Key_Down)
             compare(menu().currentId, id)
-            change(() => keyClick(Qt.Key_Return))
-            verify(!menu().shown)
         }
+        // As pick(), for a row that calls the Library: its answer is in, and the changed Home is read.
+        function choose(id) { change(() => pick(id)) }
         // The calls to the Library since the last look: "PinItem flatpak:x", with "hide" when it was asked to hide.
         function calls() {
             const out = homeCallSpy.signalArguments.map(a => a[0] + " " + a[1] + (a[3] ? " hide" : ""))
@@ -591,7 +599,7 @@ Item {
             keyRelease(Qt.Key_Return)
             verify(menu().shown)
             compare(menu().title, "Pinned")
-            compare(menu().rows.map(r => r.id + " " + r.label + " " + r.icon), ["hide Hide row visibility_off"])
+            compare(menu().rows.map(r => r.id + " " + r.label + " " + r.icon), ["move Move row swap_vert", "hide Hide row visibility_off"])
             compare(menu().placedSide, "edge")
             compare(menu().anchor, pill)
             compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the art")
@@ -659,6 +667,545 @@ Item {
             tryVerify(() => toasts().length === 1)
             compare(toasts(), [(data.name ?? Library.item(id).title) + " was not changed/Try again."])
             Library.mockFailHomeCalls([])
+        }
+
+        // ---- the player moves a pinned game or a row (RUY-2077): Move and Move row ----
+
+        // Twelve pins, the focus on the third; or the title of the Pinned row, the second of three.
+        function onPin() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            homeCallSpy.clear()
+            return column().currentId
+        }
+        function onRow() {
+            onPin()
+            keyClick(Qt.Key_Up)
+            verify(column().onTitle)
+        }
+        function pinsNow() { return find("homeRow_pinned").ids }
+        function card(rowId, id) { return find("homeCard_" + rowId + "_" + id) }
+        // `list` with the element at `from` at place `to`.
+        function movedIn(list, from, to) {
+            const out = [...list]
+            out.splice(to, 0, out.splice(from, 1)[0])
+            return out
+        }
+        function verifyAtRest() {
+            verify(!column().reorder, "nothing is lifted")
+            tryVerify(() => hintWords().endsWith(",Sections"), 2000, hintWords())
+        }
+
+        function test_move_is_offered_where_there_is_another_place() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            const id = column().currentId
+            compare(menuNow(), ["play", "details", "activity", "unpin", "hide", "uninstall"], "a pinned game, but not on the Pinned row")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Down)
+            compare(menuNow(), ["play", "details", "activity", "unpin", "move", "hide", "uninstall"])
+            compare(menu().rows[4].label + " " + menu().rows[4].icon, "Move open_with")
+            keyClick(Qt.Key_Escape)
+            change(() => Library.pinnedIds.slice(1).forEach(p => Library.unpinItem(p)), Library.pinnedIds.length - 1)
+            verify(!menuNow().includes("move"), "the only pin: no place to go to")
+            keyClick(Qt.Key_Escape)
+            change(() => ["continue", "added"].forEach(r => Library.setHomeRowHidden(r, true)), 2)
+            keyClick(Qt.Key_Up)
+            compare(menuNow(), ["hide"], "the only row")
+        }
+
+        function test_a_pinned_card_is_moved() {
+            const id = onPin()
+            const before = pinsNow()
+            const held = LiveRows.track(card("pinned", id))
+            pick("move")
+            verify(column().activeFocus && !column().onTitle)
+            compare(hintWords(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["left", "right"])
+            const lifted = card("pinned", id)
+            tryCompare(lifted, "scale", Theme.liftScale)
+            verify(findChild(lifted, "cardMovingBadge") !== null)
+            verify(!findChild(lifted, "cardOptionsMark").shown)
+            compare(column().Accessible.name, Library.item(id).title + ", moving, 3 of 12. Left and right to move, A to drop, B to cancel")
+            const badge = findChild(lifted, "cardMovingBadge")
+            compare(badge.text, "Moving · 3/12")
+            tryCompare(card("pinned", before[1]), "opacity", Theme.peekOpacity)
+            compare(lifted.opacity, 1)
+            compare(find("homeRowPill_pinned").opacity, 1, "its own row's title is not dimmed")
+            tryCompare(find("homeRowPill_added"), "opacity", Theme.peekOpacity)
+            const moves = SoundPlayer.navigateCount
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(SoundPlayer.navigateCount, moves + 2)
+            compare(pinsNow(), movedIn(before, 2, 4))
+            compare(badge.text, "Moving · 5/12")
+            verify(column().Accessible.name.includes("moving, 5 of 12."), column().Accessible.name)
+            compare(at(), "pinned:" + id, "the focus stays on it")
+            compare(Library.pinnedIds, before)
+            keyClick(Qt.Key_Left)
+            compare(pinsNow(), movedIn(before, 2, 3))
+            compare(homeCallSpy.count, 0, "nothing is saved before the drop")
+            const selects = SoundPlayer.selectCount
+            change(() => keyClick(Qt.Key_Return))
+            compare(SoundPlayer.selectCount, selects + 1)
+            compare(calls(), ["MovePin " + id], "one call")
+            compare(Library.pinnedIds, movedIn(before, 2, 3))
+            compare(pinsNow(), Library.pinnedIds)
+            verifyOnCard("pinned:" + id)
+            verifyAtRest()
+            tryCompare(card("pinned", id), "scale", Theme.focusScale)
+            tryCompare(card("pinned", before[1]), "opacity", 1)
+            LiveRows.verifySame(tc, held, "no card was built again")
+        }
+
+        function test_the_ends_of_the_pinned_row() {
+            const id = onPin()
+            const before = pinsNow()
+            pick("move")
+            for (let i = 0; i < 2; ++i)
+                keyClick(Qt.Key_Left)
+            const moves = SoundPlayer.navigateCount
+            keyClick(Qt.Key_Left)
+            compare(SoundPlayer.navigateCount, moves, "no step, no cue")
+            compare(pinsNow(), movedIn(before, 2, 0))
+            for (let i = 0; i < 15; ++i)
+                keyClick(Qt.Key_Right)
+            compare(pinsNow(), movedIn(before, 2, 11))
+            // The row scrolled with it: whole in the safe area.
+            const lifted = card("pinned", id)
+            tryVerify(() => Math.abs(lifted.mapToItem(tc.shell, lifted.width / 2, 0).x - (1824 - 112)) < 1, 2000, "at the right edge")
+            change(() => keyClick(Qt.Key_Return))
+            compare(Library.pinnedIds, movedIn(before, 2, 11))
+        }
+
+        // The tray of 04 §5.7 "A row" at 1080p, and the way: one place each, the lifted row stays at the slot.
+        function test_a_row_is_moved() {
+            onRow()
+            pick("move")
+            verify(column().activeFocus && column().onTitle)
+            compare(hintWords(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["up", "down"])
+            const badge = find("homeRowMoving_pinned")
+            compare(badge.text, "Moving · 2/3")
+            const pill = find("homeRowPill_pinned").width
+            const row = find("homeRow_pinned")
+            const tray = find("homeRowTray_pinned")
+            tryCompare(tray, "opacity", 1)
+            const place = () => {
+                const p = tray.mapToItem(tc.shell, 0, 0)
+                return [p.x, p.y, tray.width, tray.height]
+            }
+            tryVerify(() => "" + place() === "80,440,1760,466", 2000, "" + place())
+            compare(find("homeRowPill_pinned").border.width, 0, "the ring is the tray's")
+            verify(find("homeRowMoving_pinned").visible)
+            verify(!find("homeRowMark_pinned").shown)
+            compare(row.currentItem.scale, 1)
+            compare(row.currentItem.opacity, 1)
+            verify(find("homeCards_pinned").parent.clip, "its edge cuts the cards")
+            compare(column().Accessible.name, "Pinned, moving, 2 of 3. Up and down to move, A to drop, B to cancel")
+            tryCompare(find("homeRowPill_added"), "opacity", Theme.peekOpacity)
+            keyClick(Qt.Key_Down)
+            compare(rowsDrawn(), "continue,added,pinned")
+            keyClick(Qt.Key_Down)
+            compare(rowsDrawn(), "continue,added,pinned", "the last place")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            compare(rowsDrawn(), "pinned,continue,added")
+            compare(badge.text, "Moving · 1/3")
+            compare(find("homeRowPill_pinned").width, pill, "the badge pushes nothing")
+            compare(column().currentRowId, "pinned")
+            compare(homeCallSpy.count, 0)
+            tryVerify(() => "" + place() === "80,440,1760,466", 2000, "" + place())
+            change(() => keyClick(Qt.Key_Return))
+            compare(calls(), ["MoveHomeRow pinned"])
+            compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"])
+            compare(rowsDrawn(), "pinned,continue,added")
+            verify(column().activeFocus && column().onTitle)
+            verifyAtRest()
+            tryCompare(tray, "opacity", 0)
+            verify(!find("homeCards_pinned").parent.clip)
+            tryVerify(() => topOf(row) === 456)
+        }
+        // The rows as the column draws them, top to bottom.
+        function rowsDrawn() {
+            const rows = ["continue", "pinned", "added"].map(id => find("homeRow_" + id))
+            return rows.sort((a, b) => a.index - b.index).map(r => r.rowId).join(",")
+        }
+
+        // On its way the lifted row does not leave the slot: the others pass behind it.
+        function test_a_lifted_row_stays_at_the_slot_while_the_others_pass() {
+            onRow()
+            pick("move")
+            const row = find("homeRow_pinned")
+            tryVerify(() => topOf(row) === 448)
+            const passing = find("homeRow_added")
+            const seen = []
+            const off = []
+            passing.placeChanged.connect(() => seen.push(passing.place))
+            find("homeRow_pinned").parent.yChanged.connect(() => Qt.callLater(() => {
+                if (Math.abs(topOf(row) - 448) > 0.5)
+                    off.push(topOf(row))
+            }))
+            Theme.motionFactor = 1.0                    // the glide is the subject
+            keyClick(Qt.Key_Down)
+            tryVerify(() => passing.opacity === 0 && passing.place === 1, 2000)
+            verify(seen.some(p => p > 1 && p < 2), "it glided: " + seen)
+            compare(off, [], "the lifted row stayed")
+        }
+
+        // A pinned card glides to its place, and the one it passes to the place it had.
+        function test_a_lifted_card_glides() {
+            const id = onPin()
+            const next = pinsNow()[3]
+            pick("move")
+            tryCompare(card("pinned", id), "scale", Theme.liftScale)
+            const leftOf = id => { const c = card("pinned", id); return c.mapToItem(tc.shell, c.width / 2, 0).x - 112 }
+            compare([leftOf(id), leftOf(next)], [592, 840])
+            Theme.motionFactor = 1.0                    // the glide is the subject
+            const seen = [[], []]
+            const both = [card("pinned", id), card("pinned", next)]
+            both.forEach((c, i) => c.placeChanged.connect(() => seen[i].push(c.place)))
+            keyClick(Qt.Key_Right)
+            tryVerify(() => leftOf(id) === 840 && leftOf(next) === 592, 2000)
+            verify(seen.every(s => s.some(p => p > 2 && p < 3)), "both glided: " + JSON.stringify(seen))
+        }
+
+        function test_reduced_motion_moves_at_once_data() { return [{ tag: "card" }, { tag: "row" }] }
+        function test_reduced_motion_moves_at_once(data) {
+            DeviceSettings.reducedMotion = true
+            if (data.tag === "card") {
+                const id = onPin()
+                pick("move")
+                compare(card("pinned", id).scale, Theme.liftScale, "the look stays")
+                keyClick(Qt.Key_Right)
+                const c = card("pinned", id)
+                compare(c.mapToItem(tc.shell, c.width / 2, 0).x, 840 + 112)
+                compare(findChild(c, "cardLiftShadow").opacity, 1)
+            } else {
+                onRow()
+                pick("move")
+                compare(topOf(find("homeRow_pinned")), 448)
+                compare(find("homeRowTray_pinned").opacity, 1)
+                keyClick(Qt.Key_Down)
+                compare(topOf(find("homeRow_pinned")), 448)
+                compare(find("homeRow_added").opacity, 0)
+                keyClick(Qt.Key_Escape)
+                compare(topOf(find("homeRow_pinned")), 456)
+            }
+        }
+
+        function test_a_cancelled_move_data() { return [{ tag: "card" }, { tag: "row" }] }
+        function test_a_cancelled_move(data) {
+            const ofRow = data.tag === "row"
+            if (ofRow)
+                onRow()
+            else
+                onPin()
+            const where = at()
+            const pins = pinsNow()
+            pick("move")
+            keyClick(ofRow ? Qt.Key_Down : Qt.Key_Right)
+            verify(ofRow ? rowsDrawn() === "continue,added,pinned" : pinsNow()[3] === pins[2])
+            const backs = SoundPlayer.backCount
+            keyClick(Qt.Key_Escape)
+            compare(SoundPlayer.backCount, backs + 1)
+            compare(rowsDrawn(), "continue,pinned,added")
+            compare(pinsNow(), pins)
+            compare(at(), where)
+            verify(column().activeFocus)
+            compare(column().onTitle, ofRow, "on the title again")
+            verifyAtRest()
+            compare(homeCallSpy.count, 0)
+            compare(toasts(), [])
+        }
+
+        // Back at the place it came from: there is nothing to save.
+        function test_a_drop_at_the_old_place_saves_nothing() {
+            const id = onPin()
+            pick("move")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Return)
+            verifyAtRest()
+            verifyOnCard("pinned:" + id)
+            compare(Library.mockPendingReplies(), 0)
+            wait(50)                                    // an answer would be one turn away
+            compare(homeCallSpy.count, 0)
+        }
+
+        // Every other key is taken, repeats of the A that chose Move too.
+        function test_a_lifted_element_takes_every_other_key_data() {
+            return [{ tag: "card", keys: [Qt.Key_Up, Qt.Key_Down] }, { tag: "row", keys: [Qt.Key_Left, Qt.Key_Right] }]
+        }
+        function test_a_lifted_element_takes_every_other_key(data) {
+            if (data.tag === "row")
+                onRow()
+            else
+                onPin()
+            const where = at()
+            const before = JSON.stringify(column().shownRows)
+            pick("move")
+            for (const key of data.keys.concat([Qt.Key_Menu, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Tab, Qt.Key_5])) {
+                keyClick(key)
+                verify(column().reorder, "still lifted after key " + key)
+                verify(column().activeFocus, "the focus after key " + key)
+            }
+            compare(JSON.stringify(column().shownRows), before)
+            compare(at(), where)
+            compare([tc.shell.currentPage, menu().shown], ["", false])
+        }
+
+        // One press is one act: a held A neither drops what it picked up nor starts the game, a held B only cancels.
+        function test_a_held_key_acts_once() {
+            const win = host.Window.window
+            onPin()
+            seek("move")
+            keySender.hold(win, Qt.Key_Return, 4)
+            verify(column().reorder, "lifted, not dropped")
+            keyClick(Qt.Key_Right)
+            change(() => keySender.hold(win, Qt.Key_Return, 4))
+            verifyAtRest()
+            verify(!tc.shell.launching)
+            pick("move")
+            const backs = SoundPlayer.backCount
+            keySender.hold(win, Qt.Key_Escape, 4)
+            verifyAtRest()
+            compare(SoundPlayer.backCount, backs + 1)
+        }
+
+        // What takes the player away, or the element, ends the move: the order is the Library's, nothing is written.
+        function test_what_ends_a_move_data() {
+            const out = []
+            for (const kind of ["card", "row"]) {
+                for (const why of ["the Hub", "sign-out", "a page", "a change from elsewhere", "it goes", "a game in front"])
+                    out.push({ tag: kind + ", " + why, kind: kind, why: why })
+            }
+            return out
+        }
+        function test_what_ends_a_move(data) {
+            const ofRow = data.kind === "row"
+            let id = ""
+            if (ofRow)
+                onRow()
+            else
+                id = onPin()
+            const where = at()
+            const pins = pinsNow()
+            pick("move")
+            keyClick(ofRow ? Qt.Key_Up : Qt.Key_Right)
+            verify(column().reorder)
+            const element = () => { verify(column().activeFocus); compare(column().onTitle, ofRow); compare(at(), where) }
+            switch (data.why) {
+            case "the Hub":
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemActions").activeFocus)
+                verify(!column().reorder)
+                compare(rowsDrawn(), "continue,pinned,added")
+                compare(pinsNow(), pins)
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => column().activeFocus)
+                element()
+                break
+            case "sign-out":
+                Profiles.lock()
+                tryCompare(Profiles, "activeProfile", "")
+                verify(!column().reorder)
+                break
+            case "a page":
+                tc.shell.openPage("settings", {})
+                tryCompare(tc.shell, "currentPage", "settings")
+                verify(!column().reorder)
+                compare(pinsNow(), pins)
+                break
+            case "a change from elsewhere":
+                if (ofRow)
+                    Library.moveHomeRow("added", 0)
+                else
+                    Library.movePin(pins[0], 5)
+                tryVerify(() => !column().reorder)
+                tryVerify(() => Library.mockPendingReplies() === 0)
+                compare(rowsDrawn(), ofRow ? "added,continue,pinned" : "continue,pinned,added")
+                compare(pinsNow(), Library.pinnedIds)
+                element()
+                break
+            case "it goes":
+                if (ofRow) {
+                    Library.setHomeRowHidden("pinned", true)
+                    tryVerify(() => rowsNow() === "continue,added")
+                    compare(column().currentRowId, "continue", "the row that was drawn below it")
+                } else {
+                    Library.mockRemoveItem(id)
+                    tryVerify(() => !pinsNow().includes(id))
+                    compare(at(), "pinned:" + pins[4], "the next one as they were drawn")
+                }
+                verify(!column().reorder)
+                verify(column().activeFocus && !column().onTitle)
+                break
+            case "a game in front": {
+                const app = createTemporaryObject(windowComponent, host, { appId: "org.example.Racer" })
+                tc.shell.addApp(app)
+                tryVerify(() => !column().activeFocus)
+                verify(!column().reorder)
+                compare(rowsDrawn(), "continue,pinned,added")
+                tc.shell.removeApp(app)
+                break
+            }
+            }
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            verify(!calls().some(c => c === "MovePin " + id || c === "MoveHomeRow pinned"), "nothing was written")
+        }
+
+        function test_a_refused_move_goes_back_and_says_so_data() { return [{ tag: "MovePin" }, { tag: "MoveHomeRow" }] }
+        function test_a_refused_move_goes_back_and_says_so(data) {
+            const ofRow = data.tag === "MoveHomeRow"
+            if (ofRow)
+                onRow()
+            else
+                onPin()
+            const where = at()
+            const pins = pinsNow()
+            Library.mockFailHomeCalls([data.tag])
+            pick("move")
+            keyClick(ofRow ? Qt.Key_Up : Qt.Key_Right)
+            change(() => keyClick(Qt.Key_Return))
+            compare(homeCallSpy.count, 1)
+            compare(rowsDrawn(), "continue,pinned,added")
+            compare(pinsNow(), pins)
+            compare(at(), where)
+            compare(column().onTitle, ofRow)
+            verifyAtRest()
+            tryVerify(() => toasts().length === 1)
+            compare(toasts(), [(ofRow ? "Pinned" : Library.item(column().currentId).title) + " was not changed/Try again."])
+            Library.mockFailHomeCalls([])
+            pick("move")
+            verify(column().reorder, "it can be tried again")
+        }
+
+        // From the drop until the changed Home is read the new order stays on the screen, and no second move starts on the
+        // old one.
+        function test_the_new_order_stays_until_it_is_read() {
+            const id = onPin()
+            const wanted = movedIn(pinsNow(), 2, 3)
+            const orders = new Set()
+            const note = () => orders.add(pinsNow().indexOf(id))
+            pick("move")
+            keyClick(Qt.Key_Right)
+            find("homeRow_pinned").idsChanged.connect(note)
+            Library.mockHoldHome(true)
+            keyClick(Qt.Key_Return)
+            tryCompare(homeCallSpy, "count", 1)
+            compare(pinsNow(), wanted)
+            verify(Library.pinnedIds.indexOf(id) === 2, "not read yet")
+            menuNow()
+            verify(!menuIds().includes("move"), "not offered: " + menuIds())
+            keyClick(Qt.Key_Escape)
+            column().liftCard()
+            verify(!column().reorder)
+            Library.mockHomeDelayed("p2", 1)            // it is read now
+            tryVerify(() => Library.pinnedIds.indexOf(id) === 3)
+            find("homeRow_pinned").idsChanged.disconnect(note)
+            compare(pinsNow(), wanted)
+            compare([...orders], [3], "never the old order in between")
+            pick("move")
+            verify(column().reorder)
+        }
+
+        // What Home does not show counts in the Library's order and is passed in one step (02 §1.10).
+        function test_a_move_past_what_is_hidden() {
+            const id = onPin()
+            const pins = pinsNow()
+            change(() => [pins[3], pins[4]].forEach(p => Library.setItemHidden(p, true)), 2)
+            pick("move")
+            keyClick(Qt.Key_Right)
+            compare(pinsNow().slice(0, 4), [pins[0], pins[1], pins[5], id])
+            compare(findChild(card("pinned", id), "cardMovingBadge").text, "Moving · 4/10", "what is hidden does not count")
+            change(() => keyClick(Qt.Key_Return))
+            compare(Library.pinnedIds, movedIn(pins, 2, 5), "after the hidden ones and the one it passed")
+            pick("move")
+            keyClick(Qt.Key_Left)
+            change(() => keyClick(Qt.Key_Return))
+            compare(pinsNow().slice(0, 4), [pins[0], pins[1], id, pins[5]])
+            // Rows: Pinned is hidden between the other two.
+            change(() => Library.setHomeRowHidden("pinned", true))
+            for (let i = 0; i < 4 && !(column().onTitle && column().currentRowId === "continue"); ++i)
+                keyClick(Qt.Key_Up)
+            compare(column().currentRowId, "continue")
+            pick("move")
+            keyClick(Qt.Key_Down)
+            compare(find("homeRowMoving_continue").text, "Moving · 2/2")
+            change(() => keyClick(Qt.Key_Return))
+            compare(Library.homeRows.map(r => r.id), ["pinned", "added", "continue"], "after the hidden one and the one it passed")
+            pick("move")
+            keyClick(Qt.Key_Up)
+            change(() => keyClick(Qt.Key_Return))
+            compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"], "next to the row it passed")
+        }
+
+        // A row that goes while its cards still glide: nothing is read from it any more.
+        function test_a_row_that_goes_while_its_cards_glide() {
+            failOnWarning(/TypeError/)
+            onPin()
+            pick("move")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            Library.setHomeRowHidden("pinned", true)
+            tryVerify(() => !find("homeRow_pinned"))
+            wait(2 * Theme.glideMs)
+        }
+
+        // What is shown but is not in the Library's list has no index there, so nothing can be moved.
+        function test_nothing_moves_that_the_library_does_not_have() {
+            const order = createTemporaryObject(reorderComponent, host, { ids: ["a", "b", "c"], stored: ["a", "c"] })
+            verify(!order.canLift("a") && !order.lift("a"))
+            compare(order.lifted, "")
+            order.stored = ["a", "x", "b", "c"]
+            verify(order.canLift("a") && order.lift("a"))
+            compare(order.lifted, "a")
+        }
+
+        // A change to what Home does not show ends a move too: the index it would write counts that.
+        function test_a_change_to_what_is_hidden_ends_a_move_data() { return [{ tag: "card" }, { tag: "row" }] }
+        function test_a_change_to_what_is_hidden_ends_a_move(data) {
+            const card = data.tag === "card"
+            let hidden = "added"
+            if (card)
+                onPin()
+            else
+                onRow()
+            if (card)
+                hidden = pinsNow()[4]
+            change(() => card ? Library.setItemHidden(hidden, true) : Library.setHomeRowHidden(hidden, true))
+            const shown = card ? pinsNow() : rowsNow()
+            pick("move")
+            verify(column().reorder)
+            change(() => card ? Library.movePin(hidden, 0) : Library.moveHomeRow(hidden, 0))
+            verify(!column().reorder)
+            compare(card ? pinsNow() : rowsNow(), shown)
+        }
+
+        // The tray lies between the top bar and the hint bar at every size.
+        function test_the_tray_fits_at_every_size_data() {
+            return [{ tag: "1080p", h: 1080, scale: 100, overscan: 0.05 }, { tag: "720p", h: 720, scale: 100, overscan: 0.05 },
+                    { tag: "125 %", h: 1080, scale: 125, overscan: 0.05 }, { tag: "150 %", h: 1080, scale: 150, overscan: 0.05 },
+                    { tag: "200 %", h: 1080, scale: 200, overscan: 0.05 }, { tag: "10 % overscan", h: 1080, scale: 100, overscan: 0.1 }]
+        }
+        function test_the_tray_fits_at_every_size(data) {
+            size(data.h * 16 / 9, data.h)
+            Display.setUiScale(data.scale)
+            DeviceSettings.overscan = data.overscan
+            onRow()
+            pick("move")
+            const tray = find("homeRowTray_pinned")
+            tryCompare(tray, "opacity", 1)
+            tryVerify(() => column().lift === 1)
+            const bar = Math.max(bottomOf(find("sectionNav")), bottomOf(find("statusTray")))
+            verify(topOf(tray) >= bar, "under the top bar: " + topOf(tray) + " " + bar)
+            verify(bottomOf(tray) <= topOf(find("hintBar")), "above the hint bar")
+            const hero = find("heroBlock")
+            verify(hero.opacity === 0 || bottomOf(hero) <= topOf(tray), "under the hero's buttons")
         }
 
         // The Games page has the same rows; a hidden game is shown again there.
@@ -1342,6 +1889,38 @@ Item {
             keyClick(Qt.Key_Down)
             wait(1700)
             grabImage(tc.shell).save(shotsDir + "/" + "home-rows-" + data.tag + "-card.png")
+        }
+
+        // A lifted card, a lifted row and what a cancel leaves (RUY-2077), against the boards Reorder-*.
+        function test_zz_shot_reorder_data() {
+            return test_zz_shot_home_data().concat([{ tag: "150", w: 1920, h: 1080, lang: "en", scale: 150 },
+                                                    { tag: "200", w: 1920, h: 1080, lang: "en", scale: 200 }])
+        }
+        function test_zz_shot_reorder(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const save = name => {
+                wait(1700)
+                grabImage(tc.shell).save(shotsDir + "/home-reorder-" + name + "-" + data.tag + ".png")
+            }
+            size(data.w, data.h)
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale ?? 0)
+            const id = onPin()
+            menuNow()
+            save("menu")
+            pick("move")
+            keyClick(Qt.Key_Right)
+            save("card")
+            keyClick(Qt.Key_Escape)
+            save("cancel")
+            run(Library.sessionAppId(id))
+            keyClick(Qt.Key_Up)
+            pick("move")
+            keyClick(Qt.Key_Up)
+            save("row")
+            keyClick(Qt.Key_Escape)
+            save("cancel-row")
         }
 
         // The menus of the player's Home, the focused title and the toast (RUY-1882).
