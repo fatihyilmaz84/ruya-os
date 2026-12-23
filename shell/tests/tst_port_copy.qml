@@ -764,6 +764,7 @@ Item {
             tryCompare(column, "lift", 1, 2000)
             const note = find("heroNote")
             verify(note.visible && !note.truncated && note.lineCount === 1, note.text + " in " + note.lineCount + " lines")
+            fuzzyCompare(note.height, 36 * tc.shell.u, 0.01, "its line box is the design's on every platform")
             verify(column.heroFits, "the hero does not fade: " + (column.rowsTop - column.heroRoom) + " of " + column.topLimit)
             compare(find("heroBlock").opacity, 1)
             Library.mockSetRomName(tc.blip, "The Extraordinarily Long Adventures of a Very Small Blip and All of Its Friends: Special Edition")
