@@ -149,6 +149,11 @@ qt_add_qml_module(ruyashell
         src/art/MockArt.h
         src/sound/SoundThemeCheck.h src/sound/SoundThemeCheck.cpp
         src/sound/SoundThemes.h src/sound/SoundThemes.cpp
+        src/sound/CueMixer.h src/sound/CueMixer.cpp
+        src/sound/CueStream.h src/sound/CueStream.cpp
+        src/sound/CueWorker.h src/sound/CueWorker.cpp
+        src/sound/CueOutput.h src/sound/CueOutput.cpp
+        src/sound/SoundCue.h src/sound/SoundCue.cpp
         src/performance/FrameMeter.h src/performance/FrameMeter.cpp
         src/performance/PerformanceBackend.h
         src/performance/MockPerformanceBackend.h src/performance/MockPerformanceBackend.cpp
@@ -424,8 +429,9 @@ if(RUYA_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    # Multimedia: the cue stream's checks (RUY-2198, tst_sounds.qml).
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Multimedia Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
+    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")
