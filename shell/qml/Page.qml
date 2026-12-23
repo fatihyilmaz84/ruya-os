@@ -24,6 +24,14 @@ FocusScope {
     property real headOpacity: 1
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
+    // A page that is the whole screen (04 §5.16): no title and no top bar, and its content starts at the screen's top edge.
+    // `title` is still its name. Its `artwork` goes into `ground` (set by the shell), a layer in L0 that comes and goes with
+    // the page but does not slide, so glass blurs it as any other background; the shell stops the console's own background
+    // while the artwork covers it. `moving` (set by the shell): the page fades or slides now.
+    property bool ownScreen: false
+    property Item ground: null
+    property PageArtwork artwork: null
+    property bool moving: false
     // Another page lies over this one, or something over the pages has the focus for a moment: a menu, a dialog, the Hub, an
     // app (set by the shell). The cards of the page stay as they are then.
     property bool covered: false
@@ -104,7 +112,7 @@ FocusScope {
     // The Shell's one Play decision (Shell.playGame, RUY-1416): function (itemId, playWith, openPicker); the game page's
     // Play and a manager app's RomsManage.Play both go through it.
     property var playGame: null
-    // The Shell's one answer to Accept on a Library item (Shell.acceptItem, RUY-1703): function (itemId); the grids' cards and
+    // The Shell's one answer to Accept on a Library item (Shell.acceptItem, RUY-1703): function (itemId), true when it starts or comes back; the grids' cards and
     // the package page's Play.
     property var acceptItem: null
 
@@ -133,6 +141,7 @@ FocusScope {
         marginX: page.marginX
         marginY: page.marginY
         u: page.u
+        visible: !page.ownScreen
         text: page.width > 0 ? titleFit.elidedText : page.title
         opacity: page.headOpacity
     }
@@ -142,7 +151,7 @@ FocusScope {
         anchors {
             left: parent.left; leftMargin: page.marginX
             right: parent.right; rightMargin: page.marginX
-            top: heading.bottom; topMargin: Theme.spaceL * page.u
+            top: page.ownScreen ? parent.top : heading.bottom; topMargin: page.ownScreen ? 0 : Theme.spaceL * page.u
             bottom: parent.bottom; bottomMargin: page.marginY + Theme.hintBand(page.u)   // clear of the hint bar
         }
     }

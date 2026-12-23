@@ -1,5 +1,6 @@
 // RuyaAppHost's conformance tests (ADR-015 A2.3, A3.2, A4; RUY-1783), in tst_ruyakit_hooks' pattern: this
-// executable links the shared kit and the app host as an app does. Each case lays out a ui.json folder
+// executable links the shared kit as an app does and the app host's own objects, since the library exports only
+// RuyaAppHost::install() (RUY-2200). Each case lays out a ui.json folder
 // tree in a temporary directory: `ruya-a` is the app's own user's folder, `ruya-b` another profile's. A
 // KitUiReader over it drives a UiThemeSource; the last case installs the host and checks that an engine's
 // ThemeSource, and the Theme tokens over it, follow the file. Files are written as the shell's writer does
@@ -11,6 +12,7 @@
 #include "KitUiReader.h"
 #include "PadKeys.h"
 #include "RuyaAppHost.h"
+#include "RuyaAppHost_p.h"
 #include "RuyaKit.h"
 #include "UiInputSource.h"
 #include "UiJson.h"
@@ -24,15 +26,19 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMetaEnum>
+#include <QMutex>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QScopedPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QTimer>
 #include <QWindow>
 #include <QtTest>
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 
@@ -63,6 +69,18 @@ void verifyDefaults(const ThemeSource &t)
     QCOMPARE(t.reducedMotion(), false);
     QCOMPARE(t.safeArea(), 0.05);
     QCOMPARE(t.language(), QStringLiteral("en"));
+}
+
+// The log lines of the cue player and the threads that wrote them.
+QMutex complaintsLock;
+QStringList complaints;
+QList<QThread *> complaintThreads;
+QtMessageHandler handlerBefore = nullptr;
+void complaint(QtMsgType, const QMessageLogContext &, const QString &text)
+{
+    const QMutexLocker guard(&complaintsLock);
+    complaints.append(text);
+    complaintThreads.append(QThread::currentThread());
 }
 
 // The kernel's codes the pad tests send (linux/input-event-codes.h).
@@ -724,7 +742,62 @@ private slots:
         QFile stand(socket);   // stands in for the socket: the check only looks for the path
         QVERIFY(stand.open(QIODevice::WriteOnly));
         stand.close();
-        QVERIFY(qobject_cast<EffectCuePlayer *>(AppSfx::defaultPlayer(&owner)));
+        QVERIFY(qobject_cast<MixedCuePlayer *>(AppSfx::defaultPlayer(&owner)));
+    }
+
+    // The default player reads each file once, off the GUI thread: a file it cannot read is complained about once,
+    // however often it is asked for, and from the cue thread; the log line does not name another program.
+    void playerReadsAFileOnceOffTheGuiThread()
+    {
+        complaints.clear();
+        complaintThreads.clear();
+        MixedCuePlayer player;
+        QCOMPARE(player.worker(), nullptr);         // no output before there is something to play
+        const QUrl missing = QUrl::fromLocalFile(m_root->filePath(QStringLiteral("missing.wav")));
+        handlerBefore = qInstallMessageHandler(complaint);
+        player.preload(missing);
+        player.preload(missing);
+        player.play(missing, 1.0);
+        // The cue thread has done all of it when it answers.
+        const bool answered = player.worker()
+            && QMetaObject::invokeMethod(player.worker(), [] {}, Qt::BlockingQueuedConnection);
+        qInstallMessageHandler(handlerBefore);
+        QVERIFY(answered);
+        const QStringList about = complaints.filter(QStringLiteral("missing.wav"));
+        QCOMPARE(about.size(), 1);
+        QVERIFY2(about.first().startsWith(QLatin1String("ruya-cues: UI sound ")), qPrintable(about.first()));
+        QVERIFY(complaintThreads.at(complaints.indexOf(about.first())) != QThread::currentThread());
+    }
+
+    // The default player ends on aboutToQuit (ADR-015 A4.3 amendment, point 4): its worker is destroyed on the cue
+    // thread while the application exists. An AppSfx that plays afterwards is silent. As a child of the application
+    // alone it would end inside ~QCoreApplication.
+    void playerEndsBeforeTheApplication()
+    {
+        const ScopedEnv dry("RUYA_SOUNDS_DRY", QByteArray());
+        auto *player = new MixedCuePlayer(QCoreApplication::instance());
+        AppSfx sfx(nullptr, player, QStringLiteral(RUYA_SOUND_SOURCE));
+        QVERIFY(player->worker());
+        QThread *const cueThread = player->worker()->thread();
+        QVERIFY(cueThread != QThread::currentThread());
+        std::atomic<QThread *> endedOn = nullptr;
+        std::atomic<bool> hadApplication = false;
+        connect(player->worker(), &QObject::destroyed, player->worker(), [&] {
+            endedOn = QThread::currentThread();
+            hadApplication = QCoreApplication::instance() != nullptr;
+        }, Qt::DirectConnection);
+        QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit);
+        QCoreApplication::exec();                   // ends with aboutToQuit
+        QCOMPARE(endedOn.load(), cueThread);
+        QVERIFY(hadApplication);
+        QCOMPARE(player->worker(), nullptr);
+        sfx.select();                               // silent, no crash
+        const QUrl unseen = QUrl::fromLocalFile(m_root->filePath(QStringLiteral("unseen.wav")));
+        player->preload(unseen);                    // a file it does not have yet opens nothing again
+        player->play(unseen, 1.0);
+        QCOMPARE(player->worker(), nullptr);
+        delete player;
+        sfx.select();
     }
 
     // Every cue of the kit's Sfx has a file in the bundled theme the extension ships (shell/sounds/dreamglass,

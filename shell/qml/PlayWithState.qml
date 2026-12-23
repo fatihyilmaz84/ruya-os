@@ -28,6 +28,8 @@ PlayWithSource {
 
     // The ROM item ("rom:<entry-id>") or the system ("system:<id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
     property string itemId
+    // The system's id ("snes"), for a surface that may point at the Store's apps for it (`storeHasApps`).
+    property string system
     // Who asks now: what is stored from here on is theirs, and nothing that was under way before is.
     property string asker
     readonly property bool ofSystem: itemId.startsWith("system:")
@@ -36,9 +38,11 @@ PlayWithSource {
     property var answer: null
     property var listed: null
 
-    readonly property bool ready: answer !== null && listed !== null
+    // Both answers are in, and everything read from them here has followed: set last (take(), load()), so whoever acts on it
+    // never sees one binding ahead of another. Act on `ready`, never on a change of `state` or of another binding here.
+    property bool ready: false
     // Library1 answered neither "ok" nor "no_app" (PlayWith), or not "ok" (the candidates).
-    readonly property bool failed: ready && (listed.status !== "ok" || (answer.status !== "ok" && answer.status !== "no_app"))
+    readonly property bool failed: state === "failed"
     // [{ app, name, kind, chosen, isDefault }], by name (Library1's order).
     readonly property var candidates: listed !== null && listed.status === "ok" ? listed.candidates : []
     // Where Play's app comes from: "item_all" | "item" | "system_all" | "system" | "only", or "" (none).
@@ -54,12 +58,22 @@ PlayWithSource {
 
     // "loading" | "failed" | "none" (no candidate) | "choose" (candidates, nothing stored: Library1's "no_app", or the
     // only candidate, which Session1 does not start: Session1.xml LaunchItem) | "default" (the system's) | "override".
-    readonly property string state: !ready ? "loading" // lint-ok: not an Item (a QtObject)
-        : failed ? "failed"
-        : candidates.length === 0 ? "none"
-        : origin === "system" || origin === "system_all" ? "default"
-        : perGame ? "override"
-        : "choose"
+    // Read from the two answers alone, not from the bindings above, so it never passes through a state they do not name.
+    readonly property string state: { // lint-ok: not an Item (a QtObject)
+        if (answer === null || listed === null)
+            return "loading"
+        if (listed.status !== "ok" || (answer.status !== "ok" && answer.status !== "no_app"))
+            return "failed"
+        if (listed.candidates.length === 0)
+            return "none"
+        switch (answer.origin) {
+        case "system":
+        case "system_all": return "default"
+        case "item":
+        case "item_all": return "override"
+        }
+        return "choose"
+    }
 
     // Why Play of `item` (this ROM's Library record) cannot start now, "" when it can: its drive first, then no app at
     // all. The game page dims Play with it (RUY-1702); the Shell's one Play decision refuses with it (RUY-1416).
@@ -200,6 +214,8 @@ PlayWithSource {
         }
         return ""
     }
+    // The Store's view by system lists an app that plays it (the game options' Play with opens that view).
+    readonly property bool storeHasApps: Store.catalogue.length > 0 && Store.idsForSystem(system).length > 0
     // The game page's status line under Play (RUY-1702, the RUY-838 table): which app Play starts and why, what the
     // player does first, or that nothing here plays the game; "" while loading or when Library1 does not answer (Play
     // then goes ahead and the launch's answer speaks).
@@ -208,16 +224,24 @@ PlayWithSource {
         case "default": return qsTr("Plays with %1, the default for %2 games.").arg(nameOf(app)).arg(systemName)
         case "override": return qsTr("Plays with %1, chosen for this game.").arg(nameOf(app))
         case "choose": return qsTr("Choose the app that plays this game.")
-        case "none": return qsTr("No app on this console plays %1 games yet.").arg(systemName)
+        case "none": {
+            const none = qsTr("No app on this console plays %1 games yet.").arg(systemName)
+            return storeHasApps ? none + " " + qsTr("Get one in the Store.") : none
+        }
         }
         return ""
     }
 
     // Both answers again, from nothing (the page opens, the profile changes).
     function load() {
+        ready = false
         answer = null
         listed = null
         ask()
+    }
+    // One of the two answers is in (`answer` or `listed` was set).
+    function take() {
+        ready = answer !== null && listed !== null
     }
     // Both answers again; the old ones stay shown until the new ones come.
     function ask() {
@@ -230,12 +254,16 @@ PlayWithSource {
     readonly property Connections replies: Connections {
         target: Library
         function onPlayWithAnswered(item, status, app, origin) {
-            if (item === playWith.itemId)
-                playWith.answer = { status: status, app: app, origin: origin }
+            if (item !== playWith.itemId)
+                return
+            playWith.answer = { status: status, app: app, origin: origin }
+            playWith.take()
         }
         function onPlayWithCandidatesListed(item, status, candidates) {
-            if (item === playWith.itemId)
-                playWith.listed = { status: status, candidates: candidates }
+            if (item !== playWith.itemId)
+                return
+            playWith.listed = { status: status, candidates: candidates }
+            playWith.take()
         }
         function onPlayWithSet(key, app, all, status, call) {
             if (playWith.stores.length > 0 && playWith.stores[0].call === call)

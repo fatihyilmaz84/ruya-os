@@ -86,7 +86,9 @@ QVariantMap scanSystem(const QString &system, quint32 games, quint32 multiDisc, 
             {QStringLiteral("games"), games},
             {QStringLiteral("multi_disc"), multiDisc},
             {QStringLiteral("bytes"), bytes},
-            {QStringLiteral("unchecked"), unchecked}};
+            {QStringLiteral("unchecked"), unchecked},
+            {QStringLiteral("duplicates"), 0u},
+            {QStringLiteral("room"), bytes}};
 }
 
 // A ScanProblem record.
@@ -506,6 +508,13 @@ void MockGameDataBackend::endScan()
     const QString ended = spec.value(QStringLiteral("result")).toMap().value(QStringLiteral("status"), QStringLiteral("ok")).toString();
     const bool served = ended == QLatin1String("ok");
     m_scan.systems = served ? recordList(spec.value(QStringLiteral("systems"))) : QList<QVariantMap>();
+    // A row a test gives without `duplicates` has none, and one without `room` needs its games' bytes.
+    for (QVariantMap &system : m_scan.systems) {
+        if (!system.contains(QStringLiteral("duplicates")))
+            system.insert(QStringLiteral("duplicates"), 0u);
+        if (!system.contains(QStringLiteral("room")))
+            system.insert(QStringLiteral("room"), system.value(QStringLiteral("bytes")).toULongLong());
+    }
     m_scan.incomplete = served ? recordList(spec.value(QStringLiteral("incomplete"))) : QList<QVariantMap>();
     m_scan.problems = served ? recordList(spec.value(QStringLiteral("problems"))) : QList<QVariantMap>();
     quint32 games = 0;

@@ -1,7 +1,9 @@
 //! The mover (ADR-048 A11 point 4, owner 2026-11-29 on multi-disc sets; RUY-1310): it takes the
-//! entries the import helper staged in `<job>/<n>` and copies them into the collection, then
+//! entries the import helper staged in `<job>/<n>` and files a copy of each in the collection, then
 //! writes the index. It never renames a staged file into the collection: the helper's user wrote
-//! it, so its owner, links and bytes are not the collection's.
+//! it, so its owner, links and bytes are not the collection's. The copy is a file of its own that
+//! shares the staged one's blocks (a reflink) where the file system can, so /var does not hold the
+//! bytes twice (RUY-2204); elsewhere they are written again.
 //!
 //! **Per entry** ([`import`]), in this order, each refusal a named [`Problem`] of that entry alone:
 //! 1. its form: 1 to 128 members in the order `OpenRom` serves (`ruya_ids::check_member_order`, A11
@@ -46,14 +48,20 @@
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
 //!    (the service's state, beside the index): the start-up [`sweep`](crate::pending::sweep) removes only what it names;
-//! 4. the index would stay within `MAX_INDEX` (`index-full`), and /var has the set's bytes free
-//!    above `ruya_ids::ROM_RESERVE_BYTES` (`no-space`; `statvfs` before each set, A11 point 5);
+//! 4. the index would stay within `MAX_INDEX` (`index-full`);
 //! 5. the set is copied into the hidden folder `<system>/.<id>/` (`layout::temp_set_name`), member
 //!    by member: the staged file is opened by ruya-fs's confined walk (`O_NOFOLLOW`, a regular file
 //!    only) and checked on its handle: a regular file (`staged-not-file`), one link
 //!    (`staged-links`), owned by the helper's user (`staged-owner`), the size the helper gave
-//!    (`staged-size`); it is copied into a new file (created exclusively, `fchmod` 0644 despite the
-//!    unit's `UMask=0077`) and hashed while it is copied, a single file from the byte after its
+//!    (`staged-size`); a new file is made (created exclusively, `fchmod` 0644 despite the unit's
+//!    `UMask=0077`) and gets the staged file's bytes as a reflink; then it is read back from the
+//!    hidden folder and its size and hash are those of the bytes filed. Its blocks are its own from
+//!    the reflink on, so a writer that still holds the staged file open changes nothing filed, and
+//!    what it changed between the checks and the reflink ends as `staged-size` or `hash-mismatch`.
+//!    Where the file system has no reflink the bytes are copied and hashed in one pass, when /var
+//!    has those the set still needs free above `ruya_ids::ROM_RESERVE_BYTES` (`no-space`; one
+//!    `statvfs` a member, A11 point 5); a reflink takes no room, so nothing is asked for it.
+//!    The hash is, of a single file, from the byte after its
 //!    copier header (ADR-048 A23: `Systems::header_len` of the entry's system and the file's size,
 //!    kept in the entry; a set's member never has one) and, in the same pass, after each other
 //!    header a system's rule finds for its size (A37: `Systems::header_lens`, for most files none;
@@ -523,9 +531,13 @@ pub(crate) fn copy_hashing(
     Ok((copied, shas.into_iter().map(dump).collect()))
 }
 
+/// Why a step of the filing failed: /var is full, or anything else (the journal has it).
 fn copy_failed(journal: &dyn Fn(&str), what: &str, e: &io::Error) -> Problem {
     journal(&format!("ruya-gamedata: import: {what}: {e}"));
-    Problem::CopyFailed
+    match e.kind() {
+        io::ErrorKind::StorageFull => Problem::NoSpace,
+        _ => Problem::CopyFailed,
+    }
 }
 
 /// A staged member opened by the confined walk and checked on its handle (module docs, step 5):
@@ -559,12 +571,24 @@ fn open_staged<S: Staging>(
     Ok(file)
 }
 
-/// One member of the entry `p` into the open set folder, hashed after each of its headers (module
-/// docs, step 5): those readings, the one after the entry's own header checked against the helper's.
+/// /var has `bytes` free above the reserve (module docs, step 5: the copy that writes them).
+fn room_for<C: CollectionFs, S: Staging>(job: &Job<'_, C, S>, bytes: u64) -> bool {
+    match (job.free_bytes)() {
+        Ok(free) => free >= bytes.saturating_add(ROM_RESERVE_BYTES),
+        Err(e) => {
+            (job.journal)(&format!("ruya-gamedata: import: statvfs: {e}"));
+            false
+        }
+    }
+}
+
+/// The first of `members`, those of the entry `p` not filed yet, into the open set folder, hashed
+/// after each of its headers (module docs, step 5): those readings, the one after the entry's own
+/// header checked against the helper's.
 fn copy_member<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     set: &C::Set,
-    m: &StagedMember,
+    (m, later): (&StagedMember, &[StagedMember]),
     p: &Planned,
 ) -> Result<Vec<Dump>, Problem> {
     let journal = job.journal;
@@ -573,10 +597,25 @@ fn copy_member<C: CollectionFs, S: Staging>(
         .fs
         .create(set, &m.name)
         .map_err(|e| copy_failed(journal, &m.name, &e))?;
-    let (copied, dumps) = match copy_hashing(&mut file, &mut out, m.size, &p.headers) {
-        Ok(done) => done,
-        Err(e) => return Err(copy_failed(journal, &m.name, &e)),
+    let shared = job
+        .staging
+        .share(&file, &out)
+        .map_err(|e| copy_failed(journal, &m.name, &e))?;
+    let copy = if shared {
+        // The bytes filed, never the staged ones: those may change while they are read.
+        job.fs
+            .open_member(set, &m.name)
+            .and_then(|mut filed| copy_hashing(&mut filed, &mut io::sink(), m.size, &p.headers))
+    } else {
+        let bytes = later
+            .iter()
+            .fold(m.size, |sum, m| sum.saturating_add(m.size));
+        if !room_for(job, bytes) {
+            return Err(Problem::NoSpace);
+        }
+        copy_hashing(&mut file, &mut out, m.size, &p.headers)
     };
+    let (copied, dumps) = copy.map_err(|e| copy_failed(journal, &m.name, &e))?;
     if copied != m.size {
         return Err(Problem::StagedSize);
     }
@@ -611,8 +650,10 @@ fn copy_set<C: CollectionFs, S: Staging>(
         .start_set(dir, id)
         .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))?;
     let mut copied = Ok(Vec::new());
-    for m in &staged.members {
-        copied = copy_member(job, &set, m, p);
+    let mut members = staged.members.as_slice();
+    while let [m, later @ ..] = members {
+        members = later;
+        copied = copy_member(job, &set, (m, later), p);
         if copied.is_err() {
             break;
         }
@@ -783,22 +824,8 @@ pub fn import<C: CollectionFs, S: Staging>(
     for mut p in planned {
         let staged = &entries[p.at];
         let len = p.entry.encoded_len(&p.headers);
-        let bytes = staged
-            .members
-            .iter()
-            .fold(0u64, |sum, m| sum.saturating_add(m.size));
-        let need = bytes.saturating_add(ROM_RESERVE_BYTES);
-        let room = match (job.free_bytes)() {
-            Ok(free) => free >= need,
-            Err(e) => {
-                (job.journal)(&format!("ruya-gamedata: import: statvfs: {e}"));
-                false
-            }
-        };
         let done = if index_len.saturating_add(len) > job.index_cap {
             Err(Problem::IndexFull.into())
-        } else if !room {
-            Err(Problem::NoSpace.into())
         } else {
             copy_set(job, &systems, &p, staged, &mut left)
         };
@@ -870,7 +897,8 @@ mod tests {
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
     use crate::testsupport::{
-        chd, id, image_systems, ok, problems, sha1_of, systems, FakeStage, World, ADDED, HELPER,
+        chd, id, image_systems, ok, problems, sha1_of, systems, FakeStage, Share, World, ADDED,
+        HELPER,
     };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
@@ -1718,7 +1746,8 @@ mod tests {
         assert_eq!(problems(&w.run(&[bin_first]).unwrap()), ["bad-entry"]);
     }
 
-    /// A11 point 5: /var keeps 2 GiB free; a set is copied only when its bytes fit above it.
+    /// A11 point 5: /var keeps 2 GiB free; where the file system shares no blocks, a set is copied
+    /// only when its bytes fit above it.
     #[test]
     fn the_reserve_on_var_is_kept() {
         let mut w = World::new();
@@ -1726,9 +1755,161 @@ mod tests {
         w.free = ROM_RESERVE_BYTES + 7 - 1;
         let set = [set];
         assert_eq!(problems(&w.run(&set).unwrap()), ["no-space"]);
-        assert_eq!(w.tree(), Vec::<String>::new());
+        assert_eq!(w.tree(), [NEEDS_SYSTEM_DIR], "no half set");
         w.free = ROM_RESERVE_BYTES + 7;
         assert_eq!(problems(&w.run(&set).unwrap()), ["ok"]);
+    }
+
+    /// RUY-2204: a file system with reflinks files a set without room for a second copy; the hash and
+    /// the readings are those of the filed file.
+    #[test]
+    fn a_shared_copy_needs_no_room() {
+        let mut w = World::new();
+        w.stage.shares = Some(<[u8]>::to_vec);
+        w.free = 0;
+        let set = w.stage.entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin!")]);
+        let moved = w.run(&[set]).unwrap();
+        let id = &ok(&moved)[0];
+        let index = w.reread();
+        assert_eq!(index.get(id).unwrap().primary().sha1, sha1_of(b"bin!"));
+        let file = w.path(&format!("{NEEDS_SYSTEM_DIR}/{id}/A.bin"));
+        assert_eq!(std::fs::read(file).unwrap(), b"bin!");
+        assert!(w.stage.files.is_empty(), "the staged files are gone");
+    }
+
+    /// A clone takes a little room too (its own metadata): a full disk is named, as for a copy, and
+    /// nothing of the set stays.
+    #[test]
+    fn a_clone_that_finds_the_disk_full_is_no_space() {
+        for (kind, code) in [
+            (io::ErrorKind::StorageFull, "no-space"),
+            (io::ErrorKind::PermissionDenied, "copy-failed"),
+        ] {
+            let mut w = World::new();
+            w.stage.share_fails = Some(kind);
+            let set = w.stage.entry(0, &[("A.nes", b"rom")]);
+            assert_eq!(problems(&w.run(&[set]).unwrap()), [code]);
+            assert_eq!(w.tree(), ["nes"]);
+        }
+    }
+
+    /// The room a copy needs is asked again for what is left of the set, never for the whole.
+    #[test]
+    fn a_written_copy_needs_room_for_what_is_left_of_the_set() {
+        let mut w = World::new();
+        let set = w.stage.entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin!")]);
+        // 7 bytes before the first member, 4 before the second.
+        let asked = std::cell::RefCell::new(vec![4u64, 7]);
+        let free = || Ok(ROM_RESERVE_BYTES + asked.borrow_mut().pop().unwrap());
+        assert_eq!(problems(&w.run_with_free(&[set], &free).unwrap()), ["ok"]);
+        assert!(asked.borrow().is_empty(), "one statvfs a member");
+    }
+
+    /// What a shared copy got is what is judged: a staged file that changed between the checks and
+    /// the reflink ends as it does when its bytes are read.
+    #[test]
+    fn a_staged_file_that_changed_before_it_was_shared_is_refused() {
+        let cases: [(&str, Share); 3] = [
+            ("staged-size", |b| [b, b"!"].concat()),
+            ("staged-size", |b| b[1..].to_vec()),
+            ("hash-mismatch", |b| b.iter().rev().copied().collect()),
+        ];
+        for (want, share) in cases {
+            let mut w = World::new();
+            w.stage.shares = Some(share);
+            let game = w.stage.entry(0, &[("A.nes", b"rom")]);
+            assert_eq!(problems(&w.run(&[game]).unwrap()), [want]);
+            assert_eq!(w.tree(), ["nes"], "{want}: no half set");
+        }
+    }
+
+    /// A staging folder on the disk whose writer still holds each file open, and writes over it just
+    /// before or just after the mover shares it.
+    struct HeldOpen {
+        dir: std::path::PathBuf,
+        /// The handle the file was written with, never closed.
+        writer: std::fs::File,
+        before: bool,
+        shared: Option<bool>,
+    }
+
+    impl Staging for HeldOpen {
+        type File = std::fs::File;
+        fn open(&mut self, staged: u32) -> io::Result<(std::fs::File, StagedStat)> {
+            let file = std::fs::File::open(self.dir.join(staged.to_string()))?;
+            let size = file.metadata()?.len();
+            let stat = StagedStat {
+                regular: true,
+                links: 1,
+                uid: HELPER,
+                size,
+            };
+            Ok((file, stat))
+        }
+        fn share(&mut self, from: &std::fs::File, to: &std::fs::File) -> io::Result<bool> {
+            if self.before {
+                self.writer.write_all(b"NEW")?;
+            }
+            let shared = ruya_fs::share_bytes(from, to)?;
+            if !self.before {
+                self.writer.write_all(b"NEW")?;
+            }
+            self.shared = Some(shared);
+            Ok(shared)
+        }
+        fn remove(&mut self, staged: u32) -> io::Result<()> {
+            std::fs::remove_file(self.dir.join(staged.to_string()))
+        }
+    }
+
+    /// A writer that kept its handle open cannot change what is filed (ADR-048 A11 point 4): after
+    /// the reflink the filed bytes and their hash are the old ones; before it, or where the bytes are
+    /// written after it, the set is refused. On a file system with reflinks (`TMPDIR` on one; then
+    /// `RUYA_TEST_REFLINK=1` says that it must be) this is the proof of the first.
+    #[test]
+    fn a_writer_with_the_staged_file_open_changes_nothing_filed() {
+        for before in [true, false] {
+            let w = World::new();
+            let staging = tempfile::tempdir().unwrap();
+            let bytes = [b"rom".as_slice(), &[7; 300_000]].concat();
+            let mut writer = std::fs::File::create(staging.path().join("1")).unwrap();
+            writer.write_all(&bytes).unwrap();
+            io::Seek::rewind(&mut writer).unwrap();
+            let mut held = HeldOpen {
+                dir: staging.path().to_owned(),
+                writer,
+                before,
+                shared: None,
+            };
+            let game = FakeStage::default().entry(0, &[("A.nes", &bytes)]);
+            let mut job = Job {
+                fs: &mut CollectionDir::open(w.coll.path()).unwrap(),
+                staging: &mut held,
+                store: &mut StateDir::open(w.state.path()).unwrap(),
+                helper_uid: HELPER,
+                free_bytes: &|| Ok(u64::MAX),
+                random: &mut || Ok([1; ENTRY_ID_BYTES]),
+                index_cap: MAX_INDEX,
+                added: ADDED,
+                wanted: &Wanted::Every,
+                journal: &|_| {},
+            };
+            let moved = import(&w.collection, &mut job, &[game]).unwrap();
+            let shared = held.shared.unwrap();
+            if std::env::var_os("RUYA_TEST_REFLINK").is_some() {
+                assert!(shared, "TMPDIR is on a file system with reflinks");
+            }
+            if before || !shared {
+                assert_eq!(problems(&moved), ["hash-mismatch"], "before: {before}");
+                assert_eq!(w.tree(), ["nes"]);
+                continue;
+            }
+            assert_eq!(problems(&moved), ["ok"]);
+            let filed = std::fs::read(w.path(&format!("nes/{}/A.nes", id(1)))).unwrap();
+            assert!(filed == bytes, "the filed bytes are the old ones");
+            let index = w.reread();
+            assert_eq!(index.get(&id(1)).unwrap().primary().sha1, sha1_of(&bytes));
+        }
     }
 
     /// The free space comes from statvfs on Linux; off Linux there is none, and no guess.
@@ -2047,6 +2228,9 @@ mod tests {
 
     impl Staging for Gated {
         type File = io::Cursor<Vec<u8>>;
+        fn share(&mut self, from: &Self::File, to: &std::fs::File) -> io::Result<bool> {
+            self.inner.share(from, to)
+        }
         fn open(&mut self, staged: u32) -> io::Result<(io::Cursor<Vec<u8>>, StagedStat)> {
             if let Some(started) = self.started.take() {
                 let _ = started.send(());

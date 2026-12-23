@@ -51,8 +51,7 @@ use ruya_systems::{Boot, Group, OpenOnRead, Systems};
 
 use crate::digest::{Digests, Hashing};
 use crate::limits::{
-    Limits, MAX_DEPTH, MAX_DESCRIPTOR, MAX_JOURNALLED_PROBLEMS, PROGRESS_EVERY, SPACE_CHECK_BYTES,
-    WALK_TIME,
+    Limits, MAX_DEPTH, MAX_DESCRIPTOR, MAX_JOURNALLED_PROBLEMS, PROGRESS_EVERY, WALK_TIME,
 };
 use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
@@ -551,7 +550,8 @@ impl Job<'_> {
         keep_text: bool,
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
     ) -> Result<(Staged, Option<Text>), CopyError> {
-        space_left(&*self.stage, SPACE_CHECK_BYTES).map_err(CopyError::Halt)?;
+        // Written bytes the last look at the free space allowed for.
+        let mut allowed = space_left(&*self.stage, 0).map_err(CopyError::Halt)?;
         let id = self.next_id;
         self.next_id += 1;
         let file = self.stage.create(id).map_err(CopyError::Write)?;
@@ -565,14 +565,11 @@ impl Job<'_> {
             room: room as usize,
         };
         let stage = &*self.stage;
-        // Written bytes the last look at the free space allowed for.
-        let mut allowed = SPACE_CHECK_BYTES;
         let system = self.systems.group(name, name).id().unwrap_or("");
         let hashing = Hashing::new(self.systems, system);
         let copied = copy_hashed(src, &mut out, hashing, &mut |written, next| {
             if written.saturating_add(next) > allowed {
-                space_left(stage, SPACE_CHECK_BYTES)?;
-                allowed = written.saturating_add(SPACE_CHECK_BYTES);
+                allowed = written.saturating_add(space_left(stage, next)?);
             }
             check(written, next)
         });

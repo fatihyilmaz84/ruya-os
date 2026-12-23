@@ -65,7 +65,12 @@ public:
     void corruptInstalled(const QString &appId);
     void setInstalled(const QString &appId, uint build) { m_installed.insert(appId, build); }
     // The installed app keeps `build` for a rollback.
-    void setPrevious(const QString &appId, uint build) { m_previous.insert(manifestIdOf(appId), build); }
+    // `version`: the kept build's text when it is not the fixtures' "1.<build>.0".
+    void setPrevious(const QString &appId, uint build, const QString &version = {})
+    {
+        m_previous.insert(manifestIdOf(appId), build);
+        m_previousVersion = version;
+    }
     // The app "play.<id>" runs (Session1 lists it) or no longer does.
     void setRunning(const QString &appId, bool running);
     void pauseJobs(bool paused);
@@ -122,6 +127,7 @@ private:
     QList<StoreJob> m_finishedJobs;
     QHash<QString, uint> m_installed; // manifest id -> build
     QHash<QString, uint> m_previous;  // manifest id -> the build an update replaced (RUY-1245)
+    QString m_previousVersion;        // its version text, "" for the fixtures' rule
     QSet<QString> m_corrupt;
     QSet<QString> m_running; // manifest ids of the apps that run
     QTimer m_timer;

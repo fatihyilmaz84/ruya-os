@@ -1,6 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
 #include "ThemeSource.h"
 
 #include <QPointer>
@@ -13,7 +12,7 @@ class KitUiReader;
 // the setter a value it refuses, so it falls back to the kit's default, and the setters clamp the rest
 // (ThemeSource.h). Before the reader has a good document every value is the kit's default. A change of `theme`
 // logs one line, "ruya-apphost: theme <key>" (scripts/vm-kit-check.sh reads it).
-class RUYAAPPHOST_EXPORT UiThemeSource : public ThemeSource
+class UiThemeSource : public ThemeSource
 {
     Q_OBJECT
 

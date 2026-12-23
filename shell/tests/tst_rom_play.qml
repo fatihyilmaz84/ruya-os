@@ -497,7 +497,7 @@ Item {
 
         readonly property string duck: "org.example.DuckStation"
         readonly property string chooseLine: "Choose the app that plays this game."
-        readonly property string noneLine: "No app on this console plays PlayStation games yet."
+        readonly property string noneLine: "No app on this console plays PlayStation games yet. Get one in the Store."
 
         // The game page of `item`, Play focused; returns Play.
         function openGame(item) {
@@ -536,8 +536,8 @@ Item {
                 { tag: "default-tr", lang: "tr", state: "default", text: "Mednafen ile oynanır; PlayStation oyunları için varsayılan." },
                 { tag: "override-en", lang: "en", state: "override", text: "Plays with Mednafen, chosen for this game." },
                 { tag: "override-tr", lang: "tr", state: "override", text: "Mednafen ile oynanır; bu oyun için seçildi." },
-                { tag: "none-en", lang: "en", state: "none", text: "No app on this console plays PlayStation games yet." },
-                { tag: "none-tr", lang: "tr", state: "none", text: "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." },
+                { tag: "none-en", lang: "en", state: "none", text: noneLine },
+                { tag: "none-tr", lang: "tr", state: "none", text: "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok. Mağaza’dan bir tane kurabilirsiniz." },
             ]
         }
         // The line under Play says which app plays the game and why, or what comes first; only "none" dims Play.
@@ -704,7 +704,8 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(toastTexts(), ["Connect this game's drive."])
+            compare(toastTexts(), ["Cosmic Kart could not start"])
+            compare(toastDetail(toastTexts()[0]), "Connect this game's drive.")
             compare(find("detailPlayWithPicker"), null, "no picker")
             compare(requestedSpy.count, 0)
             verify(play.activeFocus, "the focus stays on Play")
@@ -720,7 +721,8 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(toastTexts(), [tc.noneLine])
+            compare(toastTexts(), ["Ashen Odyssey could not start"])
+            compare(toastDetail(toastTexts()[0]), tc.noneLine)
             compare(find("detailPlayWithPicker"), null, "no picker")
             compare(requestedSpy.count, 0)
             verify(play.activeFocus)
@@ -776,6 +778,75 @@ Item {
             tryCompare(tc.shell, "currentPage", "appDetail")
             tryVerify(() => answersFor(tc.rom) === asked + 1, 2000, "read again when shown")
             tryVerify(() => playWithLine() === "Plays with DuckStation, chosen for this game.", 2000, playWithLine())
+        }
+
+        // ---- Either answer of Library1 may come first ----
+
+        // What a PlayWithState says while it reads: each `state`, and what whoever acts on `ready` sees.
+        Component {
+            id: readingComponent
+            PlayWithState {
+                property var seen: []
+                property var acted: []
+                onStateChanged: seen.push(state)
+                onReadyChanged: if (ready) acted.push([state, app, currentKey, entries.length])
+            }
+        }
+        readonly property var orders: [{ name: "PlayWith first", ms: 0 }, { name: "PlayWith last", ms: 30 }]
+        function ordered(rows) {
+            return orders.reduce((all, o) => all.concat(rows.map(r => Object.assign({}, r, { tag: r.tag + ", " + o.name, ms: o.ms }))), [])
+        }
+
+        function test_the_state_is_never_a_false_one_data() {
+            return ordered([{ tag: "choose", state: "choose", app: "" }, { tag: "default", state: "default", app: tc.emu },
+                            { tag: "override", state: "override", app: tc.emu }])
+        }
+        function test_the_state_is_never_a_false_one(data) {
+            start()
+            arrange(data.state)
+            Library.mockPlayWithDelayMs(data.ms)
+            const reading = createTemporaryObject(readingComponent, host, { itemId: tc.rom, systemName: "PlayStation" })
+            for (let round = 1; round <= 2; ++round) {      // the second read starts from an answer
+                reading.seen = []
+                reading.acted = []
+                reading.load()
+                compare(reading.ready, false)
+                tryCompare(reading, "ready", true, 2000)
+                compare(reading.seen, round === 1 ? [data.state] : ["loading", data.state])
+                compare(reading.acted, [[data.state, data.app, data.app, 2]], "everything has followed when it says ready")
+            }
+        }
+
+        // An app is stored: every way to play the game starts it, with no picker, whichever answer comes last.
+        function test_a_stored_app_starts_whichever_answer_is_last_data() {
+            const from = ["manager", "card", "page"]
+            return ordered(from.map(f => ({ tag: f + ", default", from: f, state: "default" }))
+                               .concat(from.map(f => ({ tag: f + ", override", from: f, state: "override" }))))
+        }
+        function test_a_stored_app_starts_whichever_answer_is_last(data) {
+            start()
+            arrange(data.state)
+            Library.mockPlayWithDelayMs(data.ms)
+            let request = ""
+            if (data.from === "manager") {
+                openManager()
+                request = askPlay(tc.rom)
+            } else {
+                if (data.from === "card") {
+                    goTo("card", tc.rom)
+                } else {
+                    openGame(tc.rom)
+                    tryVerify(() => playWithLine().startsWith("Plays with Mednafen"), 2000, playWithLine())
+                }
+                keyClick(Qt.Key_Return)
+            }
+            tryCompare(itemSpy, "count", 1)
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
+            compare(preparedSpy.signalArguments[0][0], tc.emu, "the stored app")
+            compare(picker(), null, "no picker")
+            compare(find("detailPlayWithPicker"), null, "nor the page's")
+            if (request !== "")
+                tryVerify(() => answersTo(request).join() === "ok", 2000, "the manager is answered once")
         }
 
         // ---- A manager app's Play (RUY-1416, RomsManage.Play: no card, the one Play decision) ----
@@ -1138,8 +1209,12 @@ Item {
             start()
             choose(tc.kart, tc.emu)
             const back = goTo(data.from, tc.kart)
+            if (data.from === "hero")
+                verify(find("homePlay").dimmed, "dimmed, as on its game page (RUY-2075)")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Connect this game's drive."), 2000, toastTexts().join("|"))
+            const title = Library.item(tc.kart).title + " could not start"
+            tryVerify(() => toastTexts().includes(title), 2000, toastTexts().join("|"))
+            compare(toastDetail(title), "Connect this game's drive.")
             compare(requestedSpy.count, 0)
             verify(tc.shell.currentPage !== "appDetail")
             verify(back.activeFocus)
@@ -1483,7 +1558,8 @@ Item {
             choose(tc.rom, tc.emu)
             const app = playToWindow(tc.rom)
             sendHome(app)
-            tc.shell.acceptItem(tc.kart)
+            addSecond()                 // not the kart: its drive is absent, so its Play with is never read (RUY-2075)
+            tc.shell.acceptItem(tc.second)
             verify(find("managePlay").busy)
             tc.shell.acceptItem("flatpak:org.example.Racer")
             verify(!tc.shell.launching, "no other game starts")
@@ -1733,6 +1809,17 @@ Item {
             for (let i = 0; i < setSpy.count; ++i)
                 out.push([setSpy.signalArguments[i][0], setSpy.signalArguments[i][1], setSpy.signalArguments[i][2]])
             return out
+        }
+
+        // The stored default has the focus when the picker opens, whichever answer comes last.
+        function test_the_default_app_picker_opens_on_the_stored_one_data() { return ordered([{ tag: "stored" }]) }
+        function test_the_default_app_picker_opens_on_the_stored_one(data) {
+            start()
+            store("system:psx", tc.emu)
+            openManager()
+            Library.mockPlayWithDelayMs(data.ms)
+            openDefault("psx")
+            tryVerify(() => findChild(defaultPicker(), "playWithRow_" + tc.emu)?.activeFocus ?? false, 2000, "on the one in use")
         }
 
         // The system's apps, none stored: a row is stored as the system's default in the player's own layer, the app is

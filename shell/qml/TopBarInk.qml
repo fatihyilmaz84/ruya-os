@@ -3,8 +3,8 @@ import RuyaShell
 
 // The ink of one item of the top bar (RUY-1136, 04 §5.5): the nav and the tray have no shade under them, so each item's
 // glyphs and text take light ink (`Theme.inkLight`) or dark ink (`Theme.inkDark`) from the light behind that item:
-// `band`, the top band of the picture behind the bar under the item's own x range (`under`, measured by `light`,
-// Shell's barLight: ArtPalette.bandOf), held against the light seen through the nav's glass when `onGlass`
+// `band`, the picture behind the bar under the item's own glyph box (`under`, measured by `light`, Shell's barLight:
+// ArtPalette.bandOf), held against the light seen through the nav's glass when `onGlass`
 // (ThemeMath.bandThroughGlass; without blur the glass is `glassOpaque`, a known ground). ThemeMath.trayInk decides,
 // its hysteresis fed by the ink this item chose last. While the band is not known, or the theme's own ground lies there
 // (the Backdrop of a page), it is the theme's `text`. Busy art under the item (neither ink reads at 4.5:1) turns its
@@ -14,31 +14,36 @@ import RuyaShell
 Item {
     id: ink
 
-    // What lies behind the bar (Shell's barLight: `frame`, the item the art fills, and `bandAt(from, to)`).
+    // What lies behind the bar (Shell's barLight: `frame`, the item the art fills, and `bandAt(from, to, top, bottom)`).
     property TopBarLight light: null
-    // The item (or group of items) whose ink this is: its x range in `light.frame` picks the art behind it.
+    // The item (or group of items) whose ink this is: its box in `light.frame` picks the art behind it.
     property Item under: null
+    // How high its glyphs are, in the middle of `under` (a pill is higher than its word); 0: as high as `under`.
+    property real glyphHeight: 0
     // The item lies on the nav's glass pill: the light as seen through `glassStrong`.
     property bool onGlass: false
     // The item shows its warning ink now (a low battery's number): the warning pair must read at 3:1 too, else the
     // halo goes on (ThemeMath.trayInk's `warning`).
     property bool warning: false
 
-    // The item's x range as fractions of the frame's width ({ from, to }), or null. Summing the x of every item up to
-    // the frame makes the binding follow each of them (a Row moving its children, the tray growing to the left).
+    // The item's glyph box as fractions of the frame ({ from, to, top, bottom }), or null. Summing the place of every item up
+    // to the frame makes the binding follow each of them (a Row moving its children, the tray growing to the left).
     readonly property var span: {
-        if (!light || !under || !light.frame || light.frame.width <= 0)
+        if (!light || !under || !light.frame || light.frame.width <= 0 || light.frame.height <= 0)
             return null
         const at = ItemOffset.of(under, light.frame)
         if (!at)
             return null              // not under the frame (yet)
-        return { from: at.x / light.frame.width, to: (at.x + under.width) / light.frame.width }
+        const high = glyphHeight > 0 ? glyphHeight : under.height
+        const middle = at.y + under.height / 2
+        return { from: at.x / light.frame.width, to: (at.x + under.width) / light.frame.width,
+                 top: (middle - high / 2) / light.frame.height, bottom: (middle + high / 2) / light.frame.height }
     }
     // The light behind the item ({ high, low } relative luminances), or null for the theme's own `text`.
     readonly property var band: {
         if (!span)
             return null
-        const b = light.bandAt(span.from, span.to)
+        const b = light.bandAt(span.from, span.to, span.top, span.bottom)
         if (!b || !onGlass)
             return b
         return Theme.blurMax > 0 ? ThemeMath.bandThroughGlass(b, Theme.glassStrong) : null

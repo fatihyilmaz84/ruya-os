@@ -169,6 +169,8 @@ public:
     // Library1 serves them after an import brought a copy or a removal took it; itemsChanged follows. A no-op with the
     // D-Bus backend. `labels` (an id to the package's label of that dump) are added to those the matches have already.
     Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels = {});
+    // Tests only, mock only (RUY-2075): the name of the game whose copy the port `port` plays (play_rom_name).
+    Q_INVOKABLE void mockSetRomName(const QString &port, const QString &name);
     // Tests only, mock only (RUY-2009): the collection gets the ROM entry `id` ("rom:<entry-id>") of `system` whose file has
     // `sha1`, as after an import (`available` false: on an absent drive); and whether the service has read the collection
     // since it started (false: a port has no playRomMatches and matchRom answers "failed"). itemsChanged follows both.
@@ -197,6 +199,8 @@ public:
     // Tests only, mock only (RUY-1702): SetPlayWith's answer arrives after ms from now on (the choice is stored at
     // once, its reply is late); resetMockForTests ends it. A no-op with the D-Bus backend.
     Q_INVOKABLE void mockPlayWithSetDelayMs(int ms);
+    // The same for PlayWith's answer: with a delay it comes after PlayWithCandidates' (the two may come in either order).
+    Q_INVOKABLE void mockPlayWithDelayMs(int ms);
     // Mock only, for the mock Session (not QML): Library1 PlayWith's answer for `profile` and `item` now, as
     // ruya-session asks it at LaunchItem of a ROM (RUY-1683); nullopt with the D-Bus backend.
     std::optional<PlayWithAnswer> mockPlayWith(const QString &profile, const QString &item) const;

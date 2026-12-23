@@ -297,8 +297,8 @@ fn a_recorded_build_without_an_app_is_forgotten() {
 struct Mounts(&'static str);
 
 impl Environment for Mounts {
-    fn mountinfo(&self) -> String {
-        self.0.to_string()
+    fn mountinfo(&self) -> Vec<u8> {
+        self.0.into()
     }
     fn shell_uid(&self) -> Option<u32> {
         None

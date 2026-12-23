@@ -1,7 +1,7 @@
 #pragma once
 
 // A PadIo that plays /dev/input on any host (RUY-1788), for tst_kitpads (PadDevices) and tst_ruyaapphost
-// (PadKeys, across the app host library's boundary: a plain interface, no QObject). Nodes have a phys, an
+// (PadKeys). Nodes have a phys, an
 // errno their open fails with (EACCES until "the ACL arrives"), and events a test pushes; a node removed makes
 // every descriptor open on it read ENODEV. Every call is logged as "<call> <argument> ...", so a test sees the
 // flags asked for and every path touched.

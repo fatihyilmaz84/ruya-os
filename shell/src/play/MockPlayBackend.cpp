@@ -224,6 +224,7 @@ void MockPlayBackend::reset()
     m_finishedJobs.clear();
     m_installed = {{QStringLiteral("com.example.pixelforest"), 2u}};
     m_previous.clear();
+    m_previousVersion.clear();
     m_corrupt.clear();
     m_running.clear();
     m_mounted = true;
@@ -517,7 +518,7 @@ void MockPlayBackend::readPrevious(const QString &appId)
         return;
     }
     PlayPrevious p;
-    p.version = QStringLiteral("1.%1.0").arg(kept); // the fixtures' version rule
+    p.version = m_previousVersion.isEmpty() ? QStringLiteral("1.%1.0").arg(kept) : m_previousVersion; // the fixtures' version rule
     p.build = kept;
     // A fixture's update diff, reversed, when the installed build is the fixture's (pixelforest 3 over 2).
     if (const Fixture *f = fixtureOf(id); f && f->info.build == installed) {

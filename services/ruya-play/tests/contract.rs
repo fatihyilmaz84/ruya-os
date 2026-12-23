@@ -13,8 +13,8 @@ use std::sync::Arc;
 struct NoSystem;
 
 impl Environment for NoSystem {
-    fn mountinfo(&self) -> String {
-        String::new()
+    fn mountinfo(&self) -> Vec<u8> {
+        Vec::new()
     }
     fn shell_uid(&self) -> Option<u32> {
         None

@@ -10,6 +10,13 @@ cmake_minimum_required(VERSION 3.21)
 # An app's host for these hooks is RuyaAppHost (apphost/, A4), built beside the SHARED kit only.
 project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
 
+# Every library of the kit, the private static ones too, exports only what its source marks (RUYAKIT_EXPORT,
+# RUYAAPPHOST_EXPORT, a QML module's registration), as on Windows. Without this a class of ours is in every
+# app's symbol table, and an app's own class of the same name is called in its place (RUY-2200).
+# scripts/lint-kit-exports.sh reads the built libraries.
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
 if(PROJECT_IS_TOP_LEVEL)
     set(_ruyakit_shared_default ON)
 else()
@@ -128,6 +135,7 @@ qt_add_qml_module(ruyakit
         qml/DialogButton.qml
         qml/FadeMask.qml
         qml/TextSheet.qml
+        qml/GlideBlock.qml
         qml/GlideColumn.qml
         qml/FilterChip.qml
         qml/FilterSheet.qml
@@ -213,6 +221,22 @@ set_target_properties(RuyaKitPads PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_COD
 target_include_directories(RuyaKitPads PUBLIC pads)
 target_link_libraries(RuyaKitPads PUBLIC Qt6::Core)
 
+# RuyaKitCues (ADR-015 A4.3 amendment, RUY-2200): the player of the UI cues (CueOutput: a mixer over one
+# QAudioSink on a thread of its own, and why it is not QSoundEffect) and their WAV reader (CueFile), kit-private
+# C++ as RuyaKitPads: no QML type, no installed header, never linked into the ruyakit and ruyaplatform modules,
+# which stay player-free (A3.1). Its users link it: the shell (shell/src/sound) and the app host library
+# (shell/kit/apphost). Position-independent, so the shared app host can take it in. Tested by tst_kitcues.
+find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
+qt_add_library(RuyaKitCues STATIC
+    cues/CueFile.h cues/CueFile.cpp
+    cues/CueMixer.h cues/CueMixer.cpp
+    cues/CueStream.h cues/CueStream.cpp
+    cues/CueWorker.h cues/CueWorker.cpp
+    cues/CueOutput.h cues/CueOutput.cpp)
+set_target_properties(RuyaKitCues PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(RuyaKitCues PUBLIC cues)
+target_link_libraries(RuyaKitCues PUBLIC Qt6::Core Qt6::Multimedia)
+
 # RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
 # `windowGuard` every test's init() asks (testsupport/WindowGuard.h), the `keySender` that sends a held key's
 # auto-repeats (testsupport/KeySender.h, RUY-1592) and the theme provider with the `hooks`
@@ -222,6 +246,7 @@ target_link_libraries(RuyaKitPads PUBLIC Qt6::Core)
 if(RUYAKIT_TEST_SUPPORT)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_library(RuyaKitTestSupport STATIC
+        testsupport/BindingLoops.h
         testsupport/WindowGuard.h testsupport/WindowGuard.cpp
         testsupport/KeySender.h testsupport/KeySender.cpp
         testsupport/ThemeHooks.h testsupport/ThemeHooks.cpp)
@@ -246,6 +271,7 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyakit tests/tst_ruyakit.cpp)
     target_link_libraries(tst_ruyakit PRIVATE Qt6::Quick Qt6::QuickTest)
+    target_include_directories(tst_ruyakit PRIVATE testsupport)     # BindingLoops.h, header only
     target_compile_definitions(tst_ruyakit PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_ruyakit.qml"
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
@@ -274,6 +300,13 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     set_target_properties(tst_kitpads PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_kitpads PRIVATE Qt6::Core Qt6::Test RuyaKitPads)
     add_test(NAME kitpads COMMAND tst_kitpads)
+
+    # The cue player's own test (RUY-2200): the WAV reader, the mixer, an output that stalls or changes
+    # (FakeCueStream.h, which the shell's SoundCue test plays too), and the player's life on its thread.
+    qt_add_executable(tst_kitcues tests/tst_kitcues.cpp tests/FakeCueStream.h)
+    set_target_properties(tst_kitcues PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_kitcues PRIVATE Qt6::Gui Qt6::Test RuyaKitCues)
+    add_test(NAME kitcues COMMAND tst_kitcues)
 endif()
 
 if(RUYAKIT_PLATFORM)

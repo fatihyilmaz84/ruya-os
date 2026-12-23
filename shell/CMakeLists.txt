@@ -36,7 +36,7 @@ set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
 # Everything except main() and the kit is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/SoundPlayer.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml qml/TextTemplate.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/SoundPlayer.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml qml/TextTemplate.qml qml/GamePageText.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
@@ -149,10 +149,6 @@ qt_add_qml_module(ruyashell
         src/art/MockArt.h
         src/sound/SoundThemeCheck.h src/sound/SoundThemeCheck.cpp
         src/sound/SoundThemes.h src/sound/SoundThemes.cpp
-        src/sound/CueMixer.h src/sound/CueMixer.cpp
-        src/sound/CueStream.h src/sound/CueStream.cpp
-        src/sound/CueWorker.h src/sound/CueWorker.cpp
-        src/sound/CueOutput.h src/sound/CueOutput.cpp
         src/sound/SoundCue.h src/sound/SoundCue.cpp
         src/performance/FrameMeter.h src/performance/FrameMeter.cpp
         src/performance/PerformanceBackend.h
@@ -231,7 +227,6 @@ qt_add_qml_module(ruyashell
         qml/MediaPage.qml
         qml/StorePage.qml
         qml/AppDetailPage.qml
-        qml/AppDetailHeader.qml
         qml/ArtGrid.qml
         qml/LibraryCardState.qml
         qml/HeroBlock.qml
@@ -250,6 +245,15 @@ qt_add_qml_module(ruyashell
         qml/TopBarInk.qml
         qml/TopBarLight.qml
         qml/GameAbout.qml
+        qml/GameInformation.qml
+        qml/GameLinks.qml
+        qml/GameManage.qml
+        qml/GamePageHeader.qml
+        qml/GamePageItem.qml
+        qml/GamePageJob.qml
+        qml/GamePageSheets.qml
+        qml/GamePageText.qml
+        qml/GamePermissions.qml
         qml/BatteryChip.qml
         qml/BatteryMore.qml
         qml/BatteryListModal.qml
@@ -371,6 +375,9 @@ target_link_libraries(ruyashell PUBLIC ruyakit)
 # (RuyaKitPads, kit/CMakeLists.txt: PadDevices, PadMapper; ADR-015 A3.3): one copy, shell -> kit.
 # PUBLIC: EmergencyReader.h, a header of this module, includes PadDevices.h.
 target_link_libraries(ruyashell PUBLIC RuyaKitPads)
+# The player of the UI cues and their WAV reader (RuyaKitCues, kit/CMakeLists.txt; ADR-015 A4.3 amendment):
+# SoundCue and the sound theme checker (src/sound) use it, shell -> kit.
+target_link_libraries(ruyashell PUBLIC RuyaKitCues)
 
 # Visual Studio generators skip qmltyperegistrar on the first build after a header changed, so a
 # new QML_ELEMENT type is "not defined" until the second build, and a removed one breaks the
@@ -429,9 +436,8 @@ if(RUYA_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
-    # Multimedia: the cue stream's checks (RUY-2198, tst_sounds.qml).
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Multimedia Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
+    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src kit/tests)   # FakeCueStream.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

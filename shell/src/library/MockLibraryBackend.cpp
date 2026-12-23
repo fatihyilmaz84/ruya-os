@@ -266,6 +266,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_failing.clear();
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
+    m_playWithDelayMs = 0;
     m_holdHome = false;
     m_holdList = false;
     m_failList = false;
@@ -431,6 +432,7 @@ void MockLibraryBackend::reset(const QString &scenario)
                      {QStringLiteral("cover"), bundled + QStringLiteral("lagoon.jpg")},
                      {QStringLiteral("hero"), bundled + QStringLiteral("aurora.jpg")}};
             p.play = true;
+            m_versions.insert(p.id, QStringLiteral("1.3.0"));   // build 3, by the Play mock's version rule
             p.genres = {QStringLiteral("platformer"), QStringLiteral("adventure")};
             p.playersMin = 1;
             p.playersMax = 2;
@@ -455,7 +457,8 @@ void MockLibraryBackend::reset(const QString &scenario)
                          {QStringLiteral("card"), at("playcard")},
                          {QStringLiteral("cover"), at("playcover")},
                          {QStringLiteral("hero"), at("playhero")},
-                         {QStringLiteral("trailer"), QStringLiteral("/mock/play/trailer.webm")}};
+                         {QStringLiteral("trailer"), QStringLiteral("/mock/play/trailer.webm")},
+                         {QStringLiteral("poster"), at("pastel")}};
                 p.playScreenshots = {at("playhero"), at("playcover"), at("playcard")};
                 LibraryItem quiet = item("flatpak:play.com.example.quiet", "game", "Quiet Quest", 1762050000);
                 quiet.art = {{QStringLiteral("icon"), at("pastel")}};
@@ -489,6 +492,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             p.play = true;
             p.playTier = QStringLiteral("developer");
             p.playSigner = QStringLiteral("Example Games");
+            p.playSignerKeyId = QStringLiteral("0123456789abcdef0123456789abcdef");
             p.resolution = resolved("proton-ge GE-Proton11-13", "system", "GE-Proton10-9");
             m_versions.insert(p.id, QStringLiteral("1.4.2"));
             m_items.append(p);
@@ -579,6 +583,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             for (LibraryItem *p : {&port, &pong, &tanksPort, &blipPort}) {
                 p->playTier = QStringLiteral("developer");
                 p->playSigner = QStringLiteral("Example Games");
+                p->playSignerKeyId = QStringLiteral("0123456789abcdef0123456789abcdef");
             }
             m_items.append({port, pong, europe, usa, tanksPort, tanks, blipPort, blip});
         }
@@ -690,6 +695,15 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
             i.playRomMatchLabels.insert(it.key(), it.value().toString());
         // As Library1: a label only for a match.
         i.playRomMatchLabels.removeIf([&](const auto &label) { return !matches.contains(label.key()); });
+    }
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::setRomName(const QString &port, const QString &name)
+{
+    for (LibraryItem &i : m_items) {
+        if (i.id == port)
+            i.playRomName = name;
     }
     emit itemsChanged();
 }
@@ -1073,7 +1087,7 @@ PlayWithAnswer MockLibraryBackend::playWithAnswer(const QString &profile, const 
 void MockLibraryBackend::playWith(const QString &profile, const QString &item)
 {
     const PlayWithAnswer answer = playWithAnswer(profile, item);
-    QTimer::singleShot(0, this, [this, profile, item, answer] {
+    QTimer::singleShot(m_playWithDelayMs, this, [this, profile, item, answer] {
         emit playWithAnswered(profile, item, answer.status, answer.app, answer.origin);
     });
 }

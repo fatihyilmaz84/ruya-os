@@ -86,7 +86,7 @@ public:
     // The app is installed at this build (a game put on the block list after it was installed: oldbad, 7).
     Q_INVOKABLE void mockSetInstalled(const QString &appId, uint build);
     // The installed app keeps this older build for a rollback (as after an update from it).
-    Q_INVOKABLE void mockSetPrevious(const QString &appId, uint build);
+    Q_INVOKABLE void mockSetPrevious(const QString &appId, uint build, const QString &version = {});
     // The app runs (the service's running-app guard ends its install, remove or rollback "app-running").
     Q_INVOKABLE void mockSetRunning(const QString &appId, bool running);
     Q_INVOKABLE void mockPauseJobs(bool paused);

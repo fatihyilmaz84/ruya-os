@@ -30,7 +30,9 @@
 #   (Stream/Output/Audio) shows up whose client is the app's sound server (ruya-pulse@<user>, in ruya-shell's manager:
 #   the app plays through it, so the client's pipewire.sec.pid is that server's MainPID, not the app's) and whose
 #   application.process.binary is the binary of the app's process (vm_pw_probe.py, the reader vm-session-check.sh parks a
-#   frozen app's sound by, RUY-1828). uiSoundGain 0 in ui.json is a FAIL that says so (the cue is silent by design then).
+#   frozen app's sound by, RUY-1828). The stream must have been `running` after the tap: the app's cue stream is open from
+#   its start and rests suspended between cues (RUY-2200), so one that is only there played nothing. The app's log must not
+#   have "from another thread" or "Invalid socket", the signs of the Qt fault that hung the shell (RUY-2198). uiSoundGain 0 in ui.json is a FAIL that says so (the cue is silent by design then).
 # `check` runs ui, pad and sound on one launch of the app. At the end (and after a FAIL) the app is stopped first and the
 #   seated pad ends after it: with player 1's pad gone while the app is in front the shell opens the Hub over the game, and
 #   that Hub stays open over Home (RUY-1828). The check proves the shell opened none (its journal since the launch); a Hub
@@ -300,14 +302,22 @@ check_pad() {
 # pipewire.sec.pid is the server's MainPID, never the app's. The reader (vm_pw_probe.py, the one vm-session-check.sh parks
 # a frozen app's sound by) lists that server's output streams with their application.process.binary: the app's is the
 # binary of its own process.
-# cue_played <server pid> <binary>: does the monitor's output so far hold an output stream of that server and binary?
-cue_played() {
-    python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$1" 2>/dev/null \
-        | awk -v w="$2" '$1 ~ /^stream_binary=[0-9]+$/ && $2 == w {f = 1} END {exit !f}'
+# stream_fact <binary> ran|rests|there: reads the reader's lines; does an output stream of that binary say so? ran: it was
+# running after the given place in the monitor's output; rests: none of them is running now; there: one exists.
+stream_fact() {
+    awk -v w="$1" -v q="$2" '
+        $1 ~ /^stream_binary=[0-9]+$/ && $2 == w {mine[substr($1, 15)] = 1; there = 1}
+        $1 ~ /^stream_state=[0-9]+$/ && (substr($1, 14) in mine) {if ($2 == "running") now = 1; if ($3 == "ran=yes") ran = 1}
+        END {exit !(q == "ran" ? ran : q == "rests" ? !now : there)}'
 }
-cue_or_over() { cue_played "$1" "$2" || job_gone "$3"; }
+# cue_played <server pid> <binary> <from byte>: was an output stream of that server and binary running in the monitor's
+# output after that byte? cue_rests <server pid> <binary>: is none of them running now (an earlier cue has ended;
+# no answer before the monitor's first dump is whole)?
+cue_played() { python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$1" "$3" 2>/dev/null | stream_fact "$2" ran; }
+cue_rests() { local out; out="$(python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$1" 2>/dev/null)" && echo "$out" | stream_fact "$2" rests; }
+cue_or_over() { cue_played "$1" "$2" "$3" || job_gone "$4"; }
 check_sound() {
-    local confirm gain shell_uid out ppid bin want
+    local confirm gain shell_uid out ppid bin want from
     echo "--- AppSfx: the app's cue on a synthetic Accept"
     wait_for "$kwait" one_pad1_read || { bad "the app does not read the one $pad1_phys: no Accept can reach it"; return 1; }
     confirm="$(ui_get pad1Confirm)"; [ -n "$confirm" ] || confirm=south
@@ -324,16 +334,25 @@ check_sound() {
     runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$shell_uid" timeout "$((kwait + 10))" pw-dump --monitor > "$kwork/pw.json" 2>/dev/null &
     local mon=$!
     # The monitor is connected once its first dump is in the file; the cue plays only after the tap.
-    wait_for 5 test -s "$kwork/pw.json"
+    wait_for "$kwait" cue_rests "$ppid" "$want" || bad "a stream of $want still runs $kwait s before the Accept: the cue stream never rests (it is suspended about a second after a cue), or pw-dump gave no dump"
+    from="$(wc -c < "$kwork/pw.json")"
     echo "tap $confirm" >> "$kwork/pad.cmd"
     wait_file "$kwork/pad.out" "^tapped $confirm\$" "$kwait" && ok "Accept ($confirm, ui.json's pad1Confirm) tapped on the pad" \
         || bad "the stand-in pad did not tap $confirm: $(tr '\n' ' ' < "$kwork/pad.out")"
-    wait_for "$kwait" cue_or_over "$ppid" "$want" "$mon"
+    wait_for "$kwait" cue_or_over "$ppid" "$want" "$from" "$mon"
     kill "$mon" 2>/dev/null; end_job "$mon"
-    out="$(python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$ppid" 2>&1)"
+    out="$(python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$ppid" "$from" 2>&1)"
     echo "$out" | sed 's/^/    /'
-    echo "$out" | awk -v w="$want" '$1 ~ /^stream_binary=[0-9]+$/ && $2 == w {f = 1} END {exit !f}' && ok "an output stream of ruya-pulse@$user (pid $ppid, the client's pipewire.sec.pid) whose application.process.binary is $want played: the app's cue" \
-        || bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the $kwait s after the Accept (the lines above: every stream of that server)"
+    if echo "$out" | stream_fact "$want" ran; then
+        ok "an output stream of ruya-pulse@$user (pid $ppid, the client's pipewire.sec.pid) whose application.process.binary is $want played: the app's cue"
+    elif echo "$out" | stream_fact "$want" there; then
+        bad "the output stream of ruya-pulse@$user (pid $ppid) whose application.process.binary is $want was not running in the $kwait s after the Accept: it is open but played nothing"
+    else
+        bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the $kwait s after the Accept (the lines above: every stream of that server)"
+    fi
+    out="$(app_log | grep -E 'from another thread|Invalid socket')"
+    [ -z "$out" ] && ok "the app's log has no object used from another thread and no invalid socket (RUY-2198)" \
+        || bad "the app's log has $(echo "$out" | wc -l) lines of the fault that hung the shell (RUY-2198): $(echo "$out" | head -1)"
 }
 
 # The shell's own word that the app's window is gone. Session1 drops the instance when its processes have ended, the shell

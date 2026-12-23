@@ -1,4 +1,5 @@
 #include "RuyaAppHost.h"
+#include "RuyaAppHost_p.h"
 
 #include "AppSfx.h"
 #include "CuePlayer.h"

@@ -317,7 +317,7 @@ Item {
             tryCompare(child(page, "gameMissing"), "text", "Can't play: Lanternfall (Disc 2) with a v… is missing and 2 more.")
             hooks.setLanguage("tr")
             compare(textOf(page, "gameMissing"), "Oynatılamıyor: Lanternfall (Disc 2) with a v… eksik ve 2 tane daha.")
-            compare(textOf(page, "gameUnavailable"), "Kullanılamıyor")
+            compare(textOf(page, "gameUnavailable"), "Erişilemiyor")
             RomsManage.mockPut([{ id: gamma, missing: ["Lanternfall (Disc 2).cue"] }])
             tryCompare(child(page, "gameMissing"), "text", "Oynatılamıyor: Lanternfall (Disc 2).cue eksik.")
         }
@@ -543,7 +543,7 @@ Item {
             const u = app.u
             const vh = 1080 / data.ui
             const shade = vh * 0.95 - 128
-            const bottom = Math.max(shade - 196, Math.min(vh * 0.05 + 24 + 396, shade - 28))
+            const bottom = data.ui < 2 ? Math.max(shade - 196, Math.min(vh * 0.05 + 24 + 300, shade - 28)) : shade - 28
             const at = item => item.mapToItem(app, 0, 0)
             fuzzyCompare(child(app, "hintShade").y / u, shade, 0.01)
             fuzzyCompare(at(header).x, app.marginX, 0.01)
@@ -682,6 +682,15 @@ Item {
             const viewport = child(app, "gameViewport")
             tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
             verify(files.activeFocus, "and once the page is laid out")
+            // Nothing is half cut at the top (04 §5.16): a fact that starts above the safe area has faded out.
+            let gone = 0
+            for (const key of app.page.factModel) {
+                const fact = child(app, "gameFact_" + key)
+                const cut = fact.mapToItem(app, 0, 0).y < app.marginY - 0.5
+                gone += cut ? 1 : 0
+                tryCompare(fact, "opacity", cut ? 0 : 1, 2000, key)
+            }
+            verify(gone > 0, "some facts are above the safe area")
             hooks.setLanguage("tr")
             tryVerify(() => !isPolishScheduled(viewport.column))
             verify(files.activeFocus, "and in the other language")

@@ -24,7 +24,7 @@ fn a_full_art_play_app_lists_every_role_and_field() {
     let item = &items["flatpak:play.com.example.starhopper"];
     assert_eq!(item.title, "Star Hopper");
     for role in [
-        "icon", "hero", "card", "cover", "logo", "trailer", "preview",
+        "icon", "hero", "card", "cover", "logo", "trailer", "preview", "poster",
     ] {
         assert!(art_of(item, role).is_some(), "{role}: {:?}", item.art);
     }
@@ -33,7 +33,10 @@ fn a_full_art_play_app_lists_every_role_and_field() {
         .unwrap()
         .replace('\\', "/")
         .contains("logo-1/"));
-    assert!(art_of(item, "poster").is_none() && item.art.len() == 7);
+    assert!(art_of(item, "poster")
+        .unwrap()
+        .ends_with("trailer-poster-1080.webp"));
+    assert_eq!(item.art.len(), 8);
     assert!(Path::new(&art_of(item, "card").unwrap()).is_file());
     let play = item.play.as_ref().expect("a play item");
     assert_eq!(play.genres, ["platformer", "adventure"]);

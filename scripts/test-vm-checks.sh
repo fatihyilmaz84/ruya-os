@@ -5704,7 +5704,7 @@ done
 #@@ shared roms-fake
 rt="$tmp/roms"; mkdir -p "$rt/bin" "$rt/proc/100/net" "$rt/coll" "$rt/state" "$rt/work"
 cat > "$rt/fake.py" <<'PYEOF'
-import os, sys
+import os, shutil, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
@@ -5994,6 +5994,13 @@ if tool == "busctl":
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2203 (ntfs)
             row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", 256), "unchecked": var("u", 0)}
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [] if "ntfs_empty" in bugs else [row], [], []])))
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes")):
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2204 (room)
+            size = os.path.getsize(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes"))
+            row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", size), "unchecked": var("u", 0)}
+            if "room_no_key" not in bugs:
+                row["room"] = var("t", size)
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [row], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -6071,7 +6078,24 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if kind == "ntfs":
+                if kind == "ntfs" and os.path.isdir(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room")):
+                    # RUY-2204 (room): the mover fills the set's hidden folder until the check looked at the used space
+                    # (ListJobs below; room_unseen: it is never there).
+                    doc["entries"].append(one("8" * 32, "nes", "Big.nes"))
+                    # The staged game is there first (room_no_writer: never seen); the filed one is a file of its own
+                    # (room_linked: the same one).
+                    staged = os.path.join(os.environ["ROMS_STAGE"], "room-job", "1")
+                    if "room_no_writer" not in bugs:
+                        os.makedirs(os.path.dirname(staged), exist_ok=True)
+                        open(staged, "wb").truncate(1 << 30)
+                    if "room_unseen" not in bugs:
+                        filing = os.path.join(rt, "coll", "nes", "." + "8" * 32)
+                        os.makedirs(filing, exist_ok=True)
+                        if "room_linked" in bugs:
+                            os.link(staged, os.path.join(filing, "Big.nes"))
+                        else:
+                            open(os.path.join(filing, "Big.nes"), "wb").truncate(1 << 30)
+                elif kind == "ntfs":
                     doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
                 elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
                     # RUY-2060: the entries of the groups `systems` names, every one without it (systems_lost: as if the
@@ -6106,7 +6130,21 @@ if tool == "busctl":
     elif member == "ListJobs" and "--json=short" not in args:
         print('sa(sa{sv}) "ok" 0')
     elif member == "ListJobs":
-        rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "finished"),
+        filing = os.path.join(rt, "coll", "nes", "." + "8" * 32)
+        seen = os.path.join(rt, "room-seen")
+        staged = os.path.join(os.environ["ROMS_STAGE"], "room-job", "1")
+        # Filed once the check looked at the used space and its writer wrote into the staged game's middle.
+        written = True
+        if os.path.exists(staged):
+            with open(staged, "rb") as f:
+                f.seek(1 << 29)
+                written = f.read(1) != b"\0"
+        if os.path.isdir(filing) and os.path.exists(seen) and written:
+            whole = os.path.join(rt, "coll", "nes", "8" * 32)
+            shutil.rmtree(whole, ignore_errors=True)
+            os.rename(filing, whole)
+            shutil.rmtree(os.path.dirname(staged), ignore_errors=True)
+        rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "running" if os.path.isdir(filing) else "finished"),
                "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
                "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
         if "mine_served" in bugs:
@@ -6613,23 +6651,39 @@ SHIMEOF
 cat > "$rt/bin/findmnt" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
-    *"FSTYPE,SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo "ntfs3 /dev/sdz" ;; *) echo "fuseblk /dev/sdz" ;; esac ;;
+    *"FSTYPE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo ntfs3 ;; *) echo fuseblk ;; esac ;;
+    *"SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_other_disk,*) echo /dev/sdb1 ;; *) echo "$rt/ntfs-disk" ;; esac ;;
     *) echo "/dev/sdb1 vfat rw,nosuid,nodev,relatime" ;;
 esac
 SHIMEOF
 # RUY-2203 (ntfs): scsi_debug's disk is the file \$rt/ntfs-disk while the module is loaded (ntfs_no_module: no such module;
-# ntfs_stuck: it does not unload); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
+# ntfs_stuck: it does not unload; ntfs_busy: only at the third try, as ntfs-3g closes the disk after umount); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
 # ntfs_dirty reads: the boot sector and record 3 of the MFT (cluster 1) and of its mirror (cluster 2).
 cat > "$rt/bin/modprobe" <<SHIMEOF
 #!/bin/sh
 echo "\$*" >> "$rt/modprobe-log"
 case ",\$FAKE_BUG,:\$1" in
     *,ntfs_no_module,*) exit 1 ;;
-    *,ntfs_stuck,*:-r) exit 1 ;;
+    *,ntfs_stuck,*:-r) echo "withheld: Module scsi_debug is in use." >&2; exit 1 ;;
+    *,ntfs_busy,*:-r) if [ "\$(grep -c '^-r' "$rt/modprobe-log")" -le 2 ]; then echo "modprobe: FATAL: Module scsi_debug is in use." >&2; exit 1; fi
+        rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
 esac
 SHIMEOF
+# RUY-2204 (room): the collection's file system: 100 MiB used, a 1 GiB game more while it is filed (room_two_copies: twice
+# that, a mover that writes it again); room_full: too little is free.
+cat > "$rt/bin/df" <<SHIMEOF
+#!/bin/sh
+echo "a header"
+case ",\$FAKE_BUG,:\$*" in
+    *,room_full,*=avail*) echo " 3000M" ;;
+    *=avail*) echo " 90000M" ;;
+    *) if [ ! -d "$rt/coll/nes/.88888888888888888888888888888888" ]; then echo " 100M"
+       else case ",\$FAKE_BUG," in *,room_two_copies,*) echo " 2148M" ;; *) echo " 1124M" ;; esac; : > "$rt/room-seen"; fi ;;
+esac
+SHIMEOF
+chmod +x "$rt/bin/df"
 cat > "$rt/bin/lsblk" <<SHIMEOF
 #!/bin/sh
 echo "/dev/sdb Portable_SSD"
@@ -6677,7 +6731,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7226,7 +7280,7 @@ done
 # whose dirty flag the check really sets (in both copies of MFT record 3), each scanned and imported from.
 out="$(roms ntfs)"
 for kind in clean dirty; do
-    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is a fuseblk mount of a device" \
+    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is on the check's own disk" "PASS: the $kind volume is a fuseblk mount" \
         "PASS: ruya-shell's Scan of the $kind volume answers ok" "PASS: the scan of the $kind volume lists its game" \
         "PASS: the import from the $kind volume finished ok" "PASS: the $kind volume's game is in the index under nes"; do
         expect_contains "roms ntfs: $want" "$out" "$want"
@@ -7238,13 +7292,49 @@ expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
     || fail "roms ntfs: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
 [ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
     && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
+out="$(FAKE_BUG=ntfs_busy roms ntfs)"
+expect_contains "roms ntfs: a module in use at first goes a moment later, and the dirty half runs" "$out" "PASS: the dirty volume's game is in the index under nes"
+expect_contains "roms ntfs: a module in use at first is no failure" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms ntfs: the first tries are not shown" "$out" "in use"
+[ "$(grep -c '^-r' "$rt/modprobe-log")" = 4 ] && pass "roms ntfs: the module was tried again until it went" || fail "roms ntfs: modprobe -r ran $(grep -c '^-r' "$rt/modprobe-log") times, want 4"
+# Who keeps the module: one process with the disk open.
+mkdir -p "$rt/proc/4242/fd"; echo mount.ntfs-3g > "$rt/proc/4242/comm"; ln -sfn "$rt/ntfs-disk" "$rt/proc/4242/fd/3"
 for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
+    "ntfs_other_disk:FAIL: the volume labelled RUYANTFS at" \
     "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
     "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
-    "ntfs_stuck:FAIL: scsi_debug stays loaded"; do
+    "ntfs_no_module:FAIL: the dirty volume was not tried" "ntfs_stuck:FAIL: the dirty volume was not tried" \
+    "ntfs_stuck:FAIL: scsi_debug stays loaded (withheld: Module scsi_debug is in use.); $rt/ntfs-disk: mount.ntfs-3g (4242) has it open"; do
     roms_case ntfs "$case"
 done
+rm -rf "$rt/proc/4242"
+# The player's own drive with that label: not one file written to it (its folder is the fake's until the disk goes).
+expect_lacks "roms ntfs: another drive with the label is never scanned or written to" "$(FAKE_BUG=ntfs_other_disk roms ntfs)" "Scan of the"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
+#@@ section roms-room uses roms-fake
+# RUY-2204: room, a big game's import measured while the mover files it.
+out="$(roms room)"
+for want in "PASS: the scan's row says the room its import needs" "PASS: the import of the big game finished ok" \
+    "PASS: while the game was filed /var used 1024 MiB more: one copy" \
+    "PASS: a writer that held the staged game open changed nothing in the filed one" "ALL CHECKS PASSED"; do
+    expect_contains "roms room: $want" "$out" "$want"
+done
+expect_lacks "roms room: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/room-peak" ] && pass "roms room: the disk and the measure are gone afterwards" || fail "roms room: left the disk or its measure"
+for case in "room_two_copies:FAIL: while the game was filed /var used 2048 MiB more, want at most 1408: a second copy" \
+    "room_unseen:FAIL: the mover was never seen filing the game" "room_no_key:FAIL: the scan's row says the room its import needs" \
+    "room_linked:FAIL: what a writer put into the staged game is in the filed one" \
+    "room_no_writer:FAIL: nobody wrote into the staged game while it was filed" \
+    "room_full:FAIL: less than 3840 MiB free" "job_failed:FAIL: the import of the big game finished ok"; do
+    roms_case room "$case"
+done
+# A check stopped halfway (no stop file, its process gone) leaves no writer behind.
+eval "$(sed -n "/^room_writer='/,/^'/p" "$here/vm-roms-check.sh")"
+sh -c : & gone=$!; wait "$gone"
+timeout 20 "$realpy" -I -c "$room_writer" "$rt/no-stage" "$rt/no-coll" Big.nes 1 "$rt/no-stop" m "$gone"; code=$?
+[ "$code" = 0 ] && pass "roms room: the writer ends with its check" || fail "roms room: the writer outlived its check (exit $code)"
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job" "$rt"/coll/nes/{,.}88888888888888888888888888888888
 
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
@@ -12119,6 +12209,11 @@ def tick():
         a["theme"] = theme
         if "no_theme_log" not in bugs and not ("stale_after_refresh" in bugs and st["b"]):
             applog("ruya-apphost: theme %s" % theme)
+    for bug, line in (("other_thread", "QSocketNotifier: Socket notifiers cannot be enabled or disabled from another thread"),
+                      ("bad_socket", "QSocketNotifier: Invalid socket 27 and type 'Read', disabling...")):
+        if bug in bugs and not a.get(bug):
+            applog(line)
+            a[bug] = True
     nodes = pad1_nodes()
     fd = "%s/%s/fd" % (proc, i["apid"])
     os.makedirs(fd, exist_ok=True)
@@ -12200,14 +12295,32 @@ if tool == "pwdump":
     # Like pw-dump --monitor: the graph at once (the console's own stream: ruya-shell's client, not a pulse server's; another
     # app's stream on the same pulse server, ruya-pulse@ruya-p1, pid 5151), then, once the pad tapped, what the tap added: when
     # it was the Accept, the app's cue, a stream of the pulse server's client too (its pipewire.sec.pid is the server's, never
-    # the app's), whose binary is the app's exe. It ends after that (the real one goes on until it is ended), or after 60 s
-    # without a tap.
+    # the app's), whose binary is the app's exe. The app's stream is there before the tap, as its player opens it at the app's
+    # start: suspended, or (late_cue) still running for an earlier cue for a moment; the Accept makes it run, and it is
+    # suspended again after. never_runs: the Accept does not reach the server; ran_before: only the earlier cue ran.
+    # It ends after that (the real one goes on until it is ended), or after 60 s without a tap.
     doc = ui_doc()
     objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
             {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}},
             {"id": 32, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
             {"id": 33, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 32, "application.process.binary": "other-app"}}}]
-    print(json.dumps(objs), flush=True)
+    i = app()
+    cue = []
+    if i and "no_stream" not in bugs:
+        pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
+        binary = "other-app" if "other_binary" in bugs else "rom-manager"
+        cue = [{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": pulse}}},
+               {"id": 41, "type": "PipeWire:Interface:Node", "info": {"state": "suspended", "props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": binary}}}]
+    def turn(state):
+        if cue:
+            cue[1]["info"]["state"] = state
+            print(json.dumps(cue[1:]), flush=True)
+    if cue and bugs & {"ran_before", "late_cue", "never_rests"}:
+        cue[1]["info"]["state"] = "running"
+    print(json.dumps(objs + cue), flush=True)
+    if bugs & {"ran_before", "late_cue"}:
+        time.sleep(0.5)
+        turn("suspended")
     end = time.monotonic() + 60
     while not os.path.exists(KX + "/tapped") and time.monotonic() < end:
         time.sleep(0.05)
@@ -12215,12 +12328,9 @@ if tool == "pwdump":
         tapped = open(KX + "/tapped").read().strip()
     except OSError:
         tapped = ""
-    i = app()
-    if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
-        pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
-        binary = "other-app" if "other_binary" in bugs else "rom-manager"
-        print(json.dumps([{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": pulse}}},
-                          {"id": 41, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": binary}}}]))
+    if tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and not bugs & {"never_runs", "ran_before"}:
+        turn("running")
+        turn("suspended")
     sys.exit(0)
 if tool == "systemctl":
     if "stop" in args:
@@ -12407,13 +12517,13 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
         PATH="$kx/bin:$shims:$PATH" timeout -k 10 "${KIT_RUN_LIMIT:-300}" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
-kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens no_app_gone gain0 delete_fails"
+kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary never_runs ran_before never_rests other_thread bad_socket no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens no_app_gone gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 # The runs that must pass wait as long as the check itself does (a loaded host); a bug variant ends on these deadlines.
 # vmt-wait: RUY-1975 kit: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
 for b in $kit_bugs; do FAKE_BUG="$b" PLAT_MG_WAIT=3 KIT_WAIT=20 kitrun "$kx/bug-$b" & done
-for v in quit_ignored leftover; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
+for v in quit_ignored leftover late_cue; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 FAKE_BUG=late_prompt kitrun "$kx/stale" &
 KIT_RUN_LIMIT=1 kitrun "$kx/limit" &
@@ -12440,7 +12550,7 @@ for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is e
     "PASS: the stand-in gone, the app reads the one ruya-input/pad1 again" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad" \
     "PASS: the real pad1 node has the access ACL user:ruya-p1:rw-" \
     "PASS: the stand-in /dev/input/event51 has the same owner, group, mode, context and ACL as the real pad1 /dev/input/event50" \
-    "stream_binary=41 rom-manager" "PASS: an output stream of ruya-pulse@ruya-p1 (pid 5151, the client's pipewire.sec.pid) whose application.process.binary is rom-manager played" \
+    "stream_binary=41 rom-manager" "stream_state=41 suspended ran=yes" "PASS: the app's log has no object used from another thread" "PASS: an output stream of ruya-pulse@ruya-p1 (pid 5151, the client's pipewire.sec.pid) whose application.process.binary is rom-manager played" \
     "PASS: the shell is at Home with no Hub: it opened none over the app since the check began" "PASS: profile B (p2) is deleted" \
     "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "kit: $want" "$out" "$want"
@@ -12468,6 +12578,11 @@ expect_contains "kit: leftover ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "kit: leftover: no FAIL" "$out" "FAIL"
 [ -e "$kx/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$kx/bug-leftover/run/.later" ] \
     && pass "kit: leftover: the dead folder stayed and the held-back folder was written" || fail "kit: leftover: the dead folder went or a folder was never written"
+# late_cue (no bug): an earlier cue still sounds when the monitor starts; the tap waits for its end.
+out="$(cat "$kx/bug-late_cue.out")"
+expect_contains "kit: a cue that sounds before the tap is waited out, the tap's own is found" "$out" "whose application.process.binary is rom-manager played"
+expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
 # A pad that does not take the quit is killed: nothing is left either.
 [ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
     || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
@@ -12507,6 +12622,11 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "never_runs:FAIL: the output stream of ruya-pulse@ruya-p1 (pid 5151) whose application.process.binary is rom-manager was not running in the 20 s after the Accept" \
+    "ran_before:FAIL: the output stream of ruya-pulse@ruya-p1 (pid 5151) whose application.process.binary is rom-manager was not running in the 20 s after the Accept" \
+    "never_rests:FAIL: a stream of rom-manager still runs 20 s before the Accept" \
+    "other_thread:FAIL: the app's log has 1 lines of the fault that hung the shell (RUY-2198): QSocketNotifier: Socket notifiers cannot be enabled or disabled from another thread" \
+    "bad_socket:FAIL: the app's log has 1 lines of the fault that hung the shell (RUY-2198): QSocketNotifier: Invalid socket 27" \
     "no_pulse:FAIL: ruya-pulse@ruya-p1 has no MainPID ('0')" "no_exe:FAIL: cannot read the binary of the app's process" \
     "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
     "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
@@ -12571,10 +12691,40 @@ expect_lacks "pw probe: another pulse server's pid lists no stream line" "$out" 
 out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/monitor.json" 5151)"
 expect_contains "pw probe: a monitor's later chunk adds a stream" "$out" "stream_binary=22 cue-player"
 expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,22"
+# A stream that ran and rests again: `ran` remembers it, and only from the given byte on.
+from=$(wc -c < "$pw/dump.json")
+{ cat "$pw/dump.json"
+  for s in running suspended; do echo '[{"id": 20, "type": "PipeWire:Interface:Node", "info": {"state": "'$s'", "props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "ruya-check-tone"}}}]'; done; } > "$pw/ran.json"
+expect_contains "pw probe: a stream that was running and rests again is remembered" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/ran.json" 5151 "$from")" "stream_state=20 suspended ran=yes"
+expect_contains "pw probe: a stream that ran only before the given byte did not run after it" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/ran.json" 5151 "$(($(wc -c < "$pw/ran.json") - 10))")" "stream_state=20 suspended ran=no"
+expect_contains "pw probe: a stream without a state in the dump did not run" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 5151)" "stream_state=20 ? ran=no"
 expect_contains "pw probe: the first dump's streams are still there after later chunks" "$out" "stream_binary=20 ruya-check-tone"
 grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" \
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
+
+#@@ section sounds-qt
+# RUY-2200: vm-sounds-check.sh's NOTE when both Qts have the fix that lets QSoundEffect come back (ADR-015's A4.3 amendment).
+echo "== vm-sounds-check.sh: the note about QSoundEffect's return (RUY-2200) =="
+sq="$tmp/sounds-qt"
+sqnote() { # <image's version or -> <runtime's version or ->
+    local d v
+    rm -rf "$sq"; mkdir -p "$sq/image" "$sq/runtime"
+    for d in image runtime; do
+        v="$1"; shift
+        [ "$v" = - ] || touch "$sq/$d/libQt6Multimedia.so.$v" "$sq/$d/libQt6Multimedia.so.6" "$sq/$d/libQt6MultimediaQuick.so.6.99.0"
+    done
+    bash -c "$(sed -n '/^qt_multimedia() /p; /^qt_has_fix() /p; /^qsoundeffect_note() {/,/^}/p' "$here/vm-sounds-check.sh"); qsoundeffect_note \"\$@\"" _ "$sq/image" "$sq/runtime"
+}
+expect_contains "sounds: both 6.12.2: a NOTE names the amendment" "$(sqnote 6.12.2 6.12.2)" "NOTE: the image's Qt 6.12.2 and the app runtime's Qt 6.12.2 both have the fix of QTBUG-151895: ADR-015's A4.3 amendment"
+expect_contains "sounds: both newer (compared as versions): a NOTE" "$(sqnote 6.12.10 7.0.0)" "NOTE:"
+for pair in "6.11.3 6.11.2" "6.12.2 6.12.1" "6.9.9 6.12.2" "6.12.2 -" "- 6.12.2"; do
+    out="$(sqnote $pair)"
+    expect_lacks "sounds: $pair: no NOTE" "$out" "NOTE"
+    expect_contains "sounds: $pair: both versions are named" "$out" "image $(echo "${pair% *}" | sed 's/^-$/not found/'), app runtime $(echo "${pair#* }" | sed 's/^-$/not found/')"
+done
+grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
+    && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
 
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and

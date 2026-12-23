@@ -1,5 +1,7 @@
 #include "SoundThemeCheck.h"
 
+#include "CueFile.h"
+
 #include <QDir>
 #include <QFile>
 #include <QElapsedTimer>
@@ -16,7 +18,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -104,87 +105,7 @@ struct Audio
     int channels = 0;
     int rate = 0;
     qint64 durationMs = 0;
-    double peak = 0;
-    qint64 dataAt = 0;       // a WAV's first sample in the file, and its frames
-    int frames = 0;
 };
-
-qint16 sampleAt(const char *p, int i)
-{
-    return qint16(quint8(p[2 * i]) | (quint8(p[2 * i + 1]) << 8));
-}
-
-// RIFF/WAVE, PCM 16-bit. Everything is read from `data` (at most MaxCueBytes).
-bool parseWav(const QByteArray &data, Audio *out, QString *why)
-{
-    if (data.size() < 44 || data.left(4) != "RIFF" || data.mid(8, 4) != "WAVE") {
-        *why = QStringLiteral("not a WAV file");
-        return false;
-    }
-    // Offsets are qint64 and every chunk must lie inside the file before it is looked at: a hostile
-    // size (0xFFFFFFF8, 0x80000000) must end in a refusal, never in a loop or an out-of-range read.
-    qint64 at = 12;
-    int channels = 0, rate = 0, bits = 0, format = 0;
-    bool haveFmt = false;
-    while (at + 8 <= data.size()) {
-        const QByteArray id = data.mid(int(at), 4);
-        const qint64 size = qint64(le32(data, int(at) + 4));
-        const qint64 body = at + 8;
-        if (size > data.size() - body) {
-            *why = QStringLiteral("a chunk is cut short");
-            return false;
-        }
-        if (id == "fmt ") {
-            if (size < 16) {
-                *why = QStringLiteral("the fmt chunk is cut short");
-                return false;
-            }
-            format = le16(data, int(body));
-            channels = le16(data, int(body) + 2);
-            rate = int(qMin<quint32>(le32(data, int(body) + 4), 1000000));
-            bits = le16(data, int(body) + 14);
-            haveFmt = true;
-        } else if (id == "data") {
-            if (!haveFmt) {
-                *why = QStringLiteral("the data chunk comes before the fmt chunk");
-                return false;
-            }
-            if (format != 1 || bits != 16) {
-                *why = QStringLiteral("only 16-bit PCM is accepted (format %1, %2 bits)").arg(format).arg(bits);
-                return false;
-            }
-            if (channels < 1 || channels > 2) {
-                *why = QStringLiteral("%1 channels (mono or stereo)").arg(channels);
-                return false;
-            }
-            if (rate != CueSampleRate) {
-                *why = QStringLiteral("sample rate %1 Hz (48000 Hz)").arg(rate);
-                return false;
-            }
-            const int frames = int(size / (2 * channels));
-            if (frames <= 0) {
-                *why = QStringLiteral("no audio data");
-                return false;
-            }
-            int peak = 0;
-            const char *p = data.constData() + body;
-            for (int i = 0; i < frames * channels; ++i) {
-                const int v = std::abs(int(sampleAt(p, i)));
-                peak = qMax(peak, v);
-            }
-            out->channels = channels;
-            out->rate = rate;
-            out->durationMs = qint64(frames) * 1000 / rate;
-            out->peak = peak / 32768.0;
-            out->dataAt = body;
-            out->frames = frames;
-            return true;
-        }
-        at = body + size + (size & 1);      // never moves back: size is >= 0 and inside the file
-    }
-    *why = QStringLiteral("no audio data");
-    return false;
-}
 
 // FLAC: the STREAMINFO block at the head, then the header of the first audio frame, found by walking the
 // metadata blocks in the file (an encoder's PADDING block often puts it past `head`). Every frame must name
@@ -772,31 +693,6 @@ bool readHeadAndTail(const QString &path, QByteArray *head, QByteArray *tail)
 
 } // namespace
 
-QList<float> readCue(const QString &path, QString *why)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        *why = QStringLiteral("the file cannot be read");
-        return {};
-    }
-    const QByteArray wav = file.read(MaxCueBytes + 1);
-    Audio audio;
-    if (wav.size() > MaxCueBytes) {
-        *why = QStringLiteral("the file is larger than %1").arg(kib(MaxCueBytes));
-        return {};
-    }
-    if (!parseWav(wav, &audio, why))
-        return {};
-    const char *data = wav.constData() + audio.dataAt;
-    QList<float> stereo;
-    stereo.reserve(qsizetype(audio.frames) * 2);
-    for (int frame = 0; frame < audio.frames; ++frame) {
-        for (int side = 0; side < 2; ++side)
-            stereo.append(sampleAt(data, frame * audio.channels + (audio.channels == 2 ? side : 0)) / 32768.0f);
-    }
-    return stereo;
-}
-
 Result check(const QString &dir)
 {
     Result r;
@@ -889,35 +785,25 @@ Result check(const QString &dir)
                 fail(label + QStringLiteral("the file '%1' is missing").arg(it.value().toString()));
                 continue;
             }
-            if (info.size() > MaxCueBytes) {
-                fail(label + QStringLiteral("the file is larger than %1 (%2)").arg(kib(MaxCueBytes), kib(info.size())));
+            if (info.size() > CueFile::MaxBytes) {
+                fail(label + QStringLiteral("the file is larger than %1 (%2)").arg(kib(CueFile::MaxBytes), kib(info.size())));
                 continue;
             }
-            QFile file(path);
-            if (!file.open(QIODevice::ReadOnly)) {
-                fail(label + QStringLiteral("the file cannot be read"));
-                continue;
-            }
-            Audio audio;
-            const QByteArray wav = file.read(MaxCueBytes + 1);
-            if (wav.size() > MaxCueBytes) {
-                fail(label + QStringLiteral("the file is larger than %1").arg(kib(MaxCueBytes)));
-                continue;
-            }
-            if (!parseWav(wav, &audio, &why)) {
+            CueFile::Wav wav;
+            if (!CueFile::read(path, &wav, &why)) {
                 fail(label + why);
                 continue;
             }
-            if (audio.durationMs > MaxCueMs) {
-                fail(label + QStringLiteral("longer than 1.5 s (%1 ms)").arg(audio.durationMs));
+            if (wav.durationMs > CueFile::MaxMs) {
+                fail(label + QStringLiteral("longer than 1.5 s (%1 ms)").arg(wav.durationMs));
                 continue;
             }
-            if (audio.peak > PeakLimit) {
+            if (wav.peak > CueFile::PeakLimit) {
                 fail(label + QStringLiteral("peak above -3 dBFS"));
                 continue;
             }
             m.cues.insert(cue, path);
-            m.cueMs.insert(cue, audio.durationMs);
+            m.cueMs.insert(cue, wav.durationMs);
         }
     }
 
@@ -1357,7 +1243,7 @@ bool writeFixtures(const QString &root)
     const auto put = [&](const QString &theme, const QString &file, const QByteArray &data) {
         ok = writeFile(root + QLatin1Char('/') + theme + QLatin1Char('/') + file, data) && ok;
     };
-    const QByteArray tone = makeWav(120, CueSampleRate, 1, 0.4);
+    const QByteArray tone = makeWav(120, CueFile::SampleRate, 1, 0.4);
     QJsonObject allCues;
     for (const QString &cue : cueNames())
         allCues.insert(cue, cue + QStringLiteral(".wav"));
@@ -1374,7 +1260,7 @@ bool writeFixtures(const QString &root)
     put(QStringLiteral("ok-full"), QStringLiteral("theme.json"), manifest(allCues, ambientOf(QStringLiteral("ambient.flac"), 0, 10000)));
 
     put(QStringLiteral("ok-partial"), QStringLiteral("select.wav"), tone);
-    put(QStringLiteral("ok-partial"), QStringLiteral("sub/back.wav"), makeWav(200, CueSampleRate, 2, 0.5));
+    put(QStringLiteral("ok-partial"), QStringLiteral("sub/back.wav"), makeWav(200, CueFile::SampleRate, 2, 0.5));
     put(QStringLiteral("ok-partial"), QStringLiteral("theme.json"),
         manifest({{QStringLiteral("select"), QStringLiteral("select.wav")}, {QStringLiteral("back"), QStringLiteral("sub/back.wav")}}, {}));
 
@@ -1397,9 +1283,9 @@ bool writeFixtures(const QString &root)
     ok = QDir().mkpath(root + QStringLiteral("/bad-no-manifest")) && ok;
     simple(QStringLiteral("bad-no-name"), tone, {{QStringLiteral("name"), QString()}});
     simple(QStringLiteral("bad-licence"), tone, {{QStringLiteral("licence"), QStringLiteral("free to use!")}});
-    simple(QStringLiteral("bad-oversize-cue"), makeWav(1400, CueSampleRate, 2, 0.4));       // 268 KB
-    simple(QStringLiteral("bad-long-cue"), makeWav(1600, CueSampleRate, 1, 0.4));           // 1.6 s
-    simple(QStringLiteral("bad-loud-cue"), makeWav(100, CueSampleRate, 1, 0.99));
+    simple(QStringLiteral("bad-oversize-cue"), makeWav(1400, CueFile::SampleRate, 2, 0.4));       // 268 KB
+    simple(QStringLiteral("bad-long-cue"), makeWav(1600, CueFile::SampleRate, 1, 0.4));           // 1.6 s
+    simple(QStringLiteral("bad-loud-cue"), makeWav(100, CueFile::SampleRate, 1, 0.99));
     simple(QStringLiteral("bad-cue-rate"), makeWav(100, 44100, 1, 0.4));
     simple(QStringLiteral("bad-cue-not-wav"), "this is not audio at all, only text, long enough to look like a header....");
     put(QStringLiteral("bad-cue-extension"), QStringLiteral("select.mp3"), tone);
@@ -1545,7 +1431,7 @@ bool fuzz(QString *problem, int *cases, FuzzReport *report, int hangGuardMs, int
             return;
         }
         const QString folder = dir.path();
-        const QByteArray plain = makeWav(10, CueSampleRate, 1, 0.4);
+        const QByteArray plain = makeWav(10, CueFile::SampleRate, 1, 0.4);
         const QByteArray wav = wavWithChunk(plain, "LIST", 4, QByteArray(4, 'x'));
         const QByteArray ogg = makeOgg(48000, 2, 48000LL * 20);
         // A real FLAC file (T-330: the checker decodes it): the first 128 bytes are STREAMINFO, the first

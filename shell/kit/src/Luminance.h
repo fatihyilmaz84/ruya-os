@@ -7,7 +7,7 @@
 #include <vector>
 
 // WCAG relative luminance (linearised sRGB), shared by the pictures' light measures: the wallpaper's
-// floor and peak (the shell's Wallpapers) and the top band of art behind the status tray (ArtPalette,
+// floor and peak (the shell's Wallpapers) and the art behind the status tray (ArtPalette,
 // RUY-1117). A RuyaKit header (RUY-1480) so both reach one copy: the shell includes the kit, never the reverse.
 // The QML side has the same arithmetic in ThemeMath (`channel`, `luminance`, `grey`).
 namespace Luminance {

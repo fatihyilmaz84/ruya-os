@@ -958,6 +958,8 @@ pub fn scan_system_record(row: &SystemRow) -> Dict {
         ("multi_disc", Value::from(row.multi_disc)),
         ("bytes", Value::from(row.bytes)),
         ("unchecked", Value::from(row.unchecked)),
+        ("duplicates", Value::from(row.duplicates)),
+        ("room", Value::from(row.room)),
     ])
 }
 

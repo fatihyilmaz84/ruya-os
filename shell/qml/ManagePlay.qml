@@ -116,9 +116,9 @@ Item {
         playWith.load()
     }
 
-    // The game's Play with answer is in (its `state` has left "loading"): the decision, then the answer.
+    // The game's Play with answer is in: the decision, then the answer.
     function decide() {
-        if (!reading || playWith.state === "loading")
+        if (!reading || !playWith.ready)
             return
         reading = false
         const r = request
@@ -191,8 +191,7 @@ Item {
 
     PlayWithState {
         id: playWith
-        // The state, not `ready`: it is the state the decision reads, and it follows `ready` only after it.
-        onStateChanged: managePlay.decide()
+        onReadyChanged: managePlay.decide()
     }
 
     Connections {

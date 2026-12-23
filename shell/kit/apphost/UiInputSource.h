@@ -1,8 +1,6 @@
 #pragma once
 
 #include "InputSource.h"
-#include "RuyaAppHostGlobal.h"
-
 #include <QPointer>
 
 class KitUiReader;
@@ -11,7 +9,7 @@ class KitUiReader;
 // KitUiReader, the same one UiThemeSource follows (one reader of ui.json, never two). Each change of ui.json sets
 // the glyphs' two values from the document: `padFamily` (activeFamily) and `confirmButton` ("family", "south"
 // or "east"; anything else is "family"). Before the reader has a good document both are the kit's defaults.
-class RUYAAPPHOST_EXPORT UiInputSource : public InputSource
+class UiInputSource : public InputSource
 {
     Q_OBJECT
 

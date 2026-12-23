@@ -7,7 +7,8 @@
 //! that use them are in `mover.rs`, `manage.rs`, `set_system.rs` and `pending.rs`; this module knows none of them.
 
 use std::collections::BTreeSet;
-use std::io::{self, Read, Seek, Write};
+use std::fs::File;
+use std::io::{self, Read, Seek};
 use std::path::Path;
 
 use crate::index::INDEX_FILE;
@@ -43,6 +44,9 @@ pub trait Staging {
     type File: Read + Seek;
     /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
     fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
+    /// Give the new, empty `to` the opened file's bytes without writing them
+    /// (`ruya_fs::share_bytes`); `false`, and `to` still empty, where that cannot be.
+    fn share(&mut self, from: &Self::File, to: &File) -> io::Result<bool>;
     /// Remove `<job>/<staged>`.
     fn remove(&mut self, staged: u32) -> io::Result<()>;
 }
@@ -52,17 +56,16 @@ pub trait Staging {
 pub trait CollectionFs {
     /// An open hidden set folder.
     type Set;
-    type File: Write;
     /// A member of an open set folder, opened again for reading.
     type Member: Read + Seek;
     /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
     /// Create the member `name` in the set folder, exclusively, with mode 0644.
-    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
+    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<File>;
     /// Flush a member's bytes (`fsync`).
-    fn finish(&mut self, file: Self::File) -> io::Result<()>;
+    fn finish(&mut self, file: File) -> io::Result<()>;
     /// Open the member `name` of the set folder for reading, never through a link (the mover's
-    /// confirm read of its own copy, ADR-048 A18 point 6).
+    /// reads of its own copy: a shared one's hash, and the confirm, ADR-048 A18 point 6).
     fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
     /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
     fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
@@ -115,8 +118,7 @@ impl CollectionDir {
 
 impl CollectionFs for CollectionDir {
     type Set = OpenSet;
-    type File = std::fs::File;
-    type Member = std::fs::File;
+    type Member = File;
 
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
         let new_system = self.root.kind(Path::new(dir))?.is_none();
@@ -129,18 +131,18 @@ impl CollectionFs for CollectionDir {
         })
     }
 
-    fn create(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+    fn create(&mut self, set: &OpenSet, name: &str) -> io::Result<File> {
         let file = set.dir.create_new(name, FILE_MODE)?;
         // On the handle: the unit's UMask=0077 made it 0600.
         ruya_fs::set_file_mode(&file, FILE_MODE)?;
         Ok(file)
     }
 
-    fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
+    fn finish(&mut self, file: File) -> io::Result<()> {
         file.sync_all()
     }
 
-    fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+    fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<File> {
         // O_RDONLY | O_NOFOLLOW in the 0700 hidden folder, a regular file only (`ruya_fs`); the
         // member was created write-only, and is never opened for writing again.
         set.dir.open_file(Path::new(name))
@@ -292,9 +294,9 @@ impl StageJob {
 
 #[cfg(target_os = "linux")]
 impl Staging for StageJob {
-    type File = std::fs::File;
+    type File = File;
 
-    fn open(&mut self, staged: u32) -> io::Result<(std::fs::File, StagedStat)> {
+    fn open(&mut self, staged: u32) -> io::Result<(File, StagedStat)> {
         use std::os::unix::fs::MetadataExt as _;
         let file = self.dir.open_file(Path::new(&staged.to_string()))?;
         // `File::metadata` is fstat of the handle, never a look at the path.
@@ -306,6 +308,10 @@ impl Staging for StageJob {
             size: st.len(),
         };
         Ok((file, stat))
+    }
+
+    fn share(&mut self, from: &File, to: &File) -> io::Result<bool> {
+        ruya_fs::share_bytes(from, to)
     }
 
     fn remove(&mut self, staged: u32) -> io::Result<()> {

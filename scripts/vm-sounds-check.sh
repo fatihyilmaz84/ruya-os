@@ -12,6 +12,8 @@
 #     `running` in PipeWire; if it is not (the screen saver pauses the bed) the script restarts the shell once.
 #   - (RUY-2198) the running shell's journal has no Qt line about a notifier or timer used from another thread
 #     (the sign of the cue that hung the shell) and no complaint of its cue stream;
+#   - (RUY-2200) a NOTE, never a failure, when the image's and the app runtime's Qt both have the fix that lets
+#     QSoundEffect come back.
 # What it cannot do: hear anything. With the VM booted with -Audio (docs/dev-setup.md "Audio in the VM",
 # scripts/vm-audio-check.sh) the owner listens to the cues and to the ambient loop; that is the
 # listening criterion of T-227 and stays with the owner.
@@ -191,6 +193,21 @@ if [ -n "$pid" ] && [ "$pid" != 0 ]; then
 else
     bad "no running shell to look at"
 fi
+
+# RUY-2200: the console plays its cues itself only until both Qts have the fix of QTBUG-151895, Qt 6.12.2.
+# qt_multimedia <lib64 folder>: the version in its libQt6Multimedia's file name.
+qt_multimedia() { ls "$1" 2>/dev/null | sed -n 's/^libQt6Multimedia\.so\.\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -1; }
+qt_has_fix() { [ -n "$1" ] && [ "$(printf '%s\n' 6.12.2 "$1" | sort -V | head -1)" = 6.12.2 ]; }
+qsoundeffect_note() { # <the image's lib64> <the app runtime's lib64>
+    local image runtime
+    image=$(qt_multimedia "$1"); runtime=$(qt_multimedia "$2")
+    if qt_has_fix "$image" && qt_has_fix "$runtime"; then
+        echo "NOTE: the image's Qt $image and the app runtime's Qt $runtime both have the fix of QTBUG-151895: ADR-015's A4.3 amendment, point 7, says how QSoundEffect comes back"
+    else
+        echo "    QtMultimedia: image ${image:-not found}, app runtime ${runtime:-not found}; the console's own cue player stays until both are 6.12.2 or newer"
+    fi
+}
+qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64
 
 [ -s /usr/share/licenses/ruyaos/LICENSE-Sounds.txt ] && ok "licence notice installed" || bad "no LICENSE-Sounds.txt"
 

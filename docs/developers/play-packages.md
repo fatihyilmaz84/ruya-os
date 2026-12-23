@@ -163,7 +163,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `requirements.gpu_api` | `vulkan` and/or `opengl`. |
 | `art` | The art slots; see [Artwork](#artwork). |
 | `art.icon` | Required. Path under `art/`, PNG or WebP. |
-| `art.logo` | Optional title logo: one path, or a map from language tag to path (a different logo per language, at most 30). |
+| `art.logo` | Optional title logo, for the Home hero and the game page: one path, or a map from language tag to path (a different logo per language, at most 30). |
 | `art.hero` | The big 16:9 picture. Needed to be placed on Home. |
 | `art.cover` | Optional 2:3 poster. |
 | `art.screenshots` | Optional; when present, 1 to 20 screenshots (an empty list is `art.no_screenshots`). |
@@ -171,7 +171,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `art.screenshots[].caption` | Localized, at most 100 characters. |
 | `art.trailer` | Optional video. |
 | `art.trailer.file` | WebM or MP4 under `art/`. |
-| `art.trailer.poster` | A 16:9 still for the trailer. |
+| `art.trailer.poster` | A 16:9 still for the trailer: its card on the game page, and what shows until it plays. Without one the console shows your hero art, else the cover. |
 | `art.preview` | Optional muted loop for the Home hero, no audio track. |
 | `components` | The runners your game needs (at most 16); see [Choosing a runner](#choosing-a-runner-source). |
 | `components[].id` | Your name for it (lower case, at most 32 bytes); `run.component` refers to it. |
@@ -262,11 +262,11 @@ The art slots are the contract between you and the shell. The shell never shows 
 | Slot | Format and size | Used for |
 |---|---|---|
 | `icon` | PNG or WebP, **square**, 1024x1024 recommended, 512x512 at least, RGBA, at most 2 MB. Full bleed: the shell rounds the corners itself, so do not pre-round. | Library rows, Store, toasts. **Required.** |
-| `logo` | PNG or WebP with transparency, at least 256 px high, at most 4:1 wide, light colours, at most 2 MB. | The Home hero title. Optional (your `name` is used as text). |
+| `logo` | PNG or WebP with transparency, at least 256 px high, at most 4:1 wide, light colours, at most 2 MB. Leave no transparent margin around the title: it shows as an inset. | The title on the Home hero and on the game page. Optional (your `name` is used as text). |
 | `hero` | WebP, JPEG or PNG, **16:9** (within 1 %), 3840x2160 recommended, 1920x1080 at least, at most 8 MB. | Home hero, the 16:9 card, the launch splash, the page backdrop. |
 | `cover` | WebP, JPEG or PNG, **2:3**, 1200x1800 recommended, 600x900 at least, at most 4 MB. | The Library grid; behind a game on Home when it has no hero and no screenshot. |
 | `screenshots[]` | 16:9, at least 1280x720, at most 4 MB each, 1 to 20. | The detail page; the first one behind a game on Home when it has no hero. |
-| `trailer` | WebM (VP9 or AV1, Opus) or MP4 (H.264, AAC), at most 120 s, 1080p60, 80 MB; plus a 16:9 `poster`. | The detail page. |
+| `trailer` | WebM (VP9 or AV1, Opus) or MP4 (H.264, AAC), at most 120 s, 1080p60, 80 MB. An optional `poster`: PNG, WebP or JPEG, 16:9, at least 1280x720, at most 4 MB. | The detail page. |
 | `preview` | WebM or MP4 **without audio**, at most 15 s, 720p30, 8 MB. | A muted loop on the Home hero. |
 
 No animated images (GIF, APNG, animated WebP), no SVG, no EXIF (it is stripped). A colour profile is converted to sRGB and dropped; one that cannot be read, or is not RGB, is refused (`art.colour_profile`). A store-bound package carries no ads, price, rating or "buy now" in its art or text.

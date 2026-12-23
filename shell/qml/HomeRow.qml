@@ -82,8 +82,14 @@ Item {
     }
     // The current card, laid out: right after a key it may not exist yet.
     function currentCard() {
-        list.forceLayout()
+        layOut()
         return list.currentItem as CoverCard
+    }
+    // `forceLayout` can move `originX` without a signal (the next frame's layout sends it, if there is something left to
+    // lay out), so the view is placed after it.
+    function layOut() {
+        list.forceLayout()
+        list.place()
     }
 
     // The current card follows its item to a new place; when its item left, the next card takes over, else the last one. A
@@ -92,7 +98,7 @@ Item {
     function sync() {
         const first = !entered && list.currentIndex <= 0
         cards.sync(ids)
-        list.forceLayout()
+        layOut()
         if (count > 0 && (first || list.currentIndex < 0))
             list.currentIndex = 0
         scrollToCurrent()
@@ -176,7 +182,20 @@ Item {
             property real shown: row.offset
             // As long as the cards glide, so that a card that moves along the edge stays still.
             Behavior on shown { NumberAnimation { duration: row.gliding ? Theme.glideMs : Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
-            contentX: originX - row.marginX + shown
+            // Not a binding on `contentX`: moving the view can make or drop cards at its front, which moves `originX` while
+            // the move still runs. A binding would then skip that change as a loop and leave the row a card off (RUY-2070).
+            readonly property real rest: shown - row.marginX
+            property bool placing: false
+            function place() {
+                if (placing)
+                    return                  // the loop below takes the new origin in
+                placing = true
+                for (let turn = 0; turn <= row.count && Math.abs(contentX - (originX + rest)) > 0.01; ++turn)
+                    contentX = originX + rest
+                placing = false
+            }
+            onRestChanged: place()
+            onOriginXChanged: place()
             interactive: false           // no flicking; the column moves `currentIndex`
             clip: false                  // the lift and the glow reach past the cards
             model: cards

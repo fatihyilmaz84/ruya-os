@@ -1,14 +1,22 @@
 //! The kernel's mount table as this process sees it, `/proc/self/mountinfo` (`proc(5)`): the one
-//! parser. Pure, so it runs on every host; reading the file is the caller's. The ids and the
+//! parser. Pure but for [`read_self`], so it runs on every host. The ids and the
 //! propagation differ between mount namespaces, so a service reads its own table, never another
 //! process's.
 
+use std::io;
 use std::path::PathBuf;
 
 /// The table of the process that reads it.
 pub const SELF: &str = "/proc/self/mountinfo";
 
-/// One line of the table, the parts the checks need.
+/// [`SELF`] as it is: the kernel writes a mount's names as they were given, UTF-8 or not.
+pub fn read_self() -> io::Result<Vec<u8>> {
+    std::fs::read(SELF)
+}
+
+/// One line of the table, the parts the checks need. Of a line that cannot be read whole (a name
+/// that is not UTF-8, another shape) only the id and the point are kept and the rest is empty: such
+/// a mount is never safe and of no type or source, and it still hides the one beneath it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
     /// The mount's id: what `statx` answers as `STATX_MNT_ID` for a file on it, in the same mount
@@ -35,8 +43,7 @@ impl Mount {
 }
 
 /// `\040` and the other octal escapes the kernel writes for space, tab, newline and backslash.
-fn unescape(field: &str) -> String {
-    let b = field.as_bytes();
+fn unescape(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
@@ -53,25 +60,54 @@ fn unescape(field: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
+}
+
+/// A path of the table, byte for byte.
+fn path_of(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+/// The options, the type and the source of a line; `None` when it is not UTF-8 or of another shape.
+fn details(line: &[u8]) -> Option<(Vec<String>, String, String)> {
+    let fields: Vec<&str> = std::str::from_utf8(line).ok()?.split(' ').collect();
+    let sep = fields.iter().position(|f| *f == "-")?;
+    if sep < 6 || fields.len() < sep + 3 {
+        return None;
+    }
+    Some((
+        fields[5].split(',').map(str::to_string).collect(),
+        fields[sep + 1].to_string(),
+        String::from_utf8(unescape(fields[sep + 2].as_bytes())).ok()?,
+    ))
 }
 
 /// Parse `/proc/self/mountinfo`: `id parent major:minor root point options [optional...] - fstype
-/// source super-options`. Lines that do not have that shape are skipped.
-pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
-    text.lines()
+/// source super-options`. A line without an id and a point is skipped; one of which only those can
+/// be read is a [`Mount`] that no check accepts.
+pub fn parse_mountinfo(table: impl AsRef<[u8]>) -> Vec<Mount> {
+    table
+        .as_ref()
+        .split(|b| *b == b'\n')
         .filter_map(|line| {
-            let fields: Vec<&str> = line.split(' ').collect();
-            let sep = fields.iter().position(|f| *f == "-")?;
-            if sep < 6 || fields.len() < sep + 3 {
-                return None;
-            }
+            let mut fields = line.split(|b| *b == b' ');
+            let id = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
+            let point = path_of(&unescape(fields.nth(3)?));
+            let (options, fstype, source) = details(line).unwrap_or_default();
             Some(Mount {
-                id: fields[0].parse().ok()?,
-                point: PathBuf::from(unescape(fields[4])),
-                options: fields[5].split(',').map(str::to_string).collect(),
-                fstype: fields[sep + 1].to_string(),
-                source: unescape(fields[sep + 2]),
+                id,
+                point,
+                options,
+                fstype,
+                source,
             })
         })
         .collect()
@@ -82,15 +118,42 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// The fields by their place, whatever optional fields a line has; the names decoded; a line of
-    /// another shape skipped, an id that is no number too.
+    /// A line that is not UTF-8, in the point or only in the source, or that has lost its end hides
+    /// no other line, and is itself an unsafe mount of no type on its point.
+    #[test]
+    fn a_line_that_cannot_be_read_is_an_unsafe_mount_on_its_point() {
+        let mounts = parse_mountinfo(
+            b"1 0 8:1 / /a rw,nosuid,nodev,noexec - xfs /dev/a rw\n\
+              2 0 8:2 / /b\xff rw,nosuid,nodev,noexec - fuseblk /dev/b rw\n\
+              3 0 8:3 / /a rw,nosuid,nodev,noexec - fuseblk /dev/c\xff rw\n\
+              4 0 8:4 / /d rw,nosuid,nodev,noexec shared:31\n\
+              5 0 8:5 / /e rw,nosuid,nodev,noexec - xfs /dev/e rw\n",
+        );
+        let ids: Vec<u64> = mounts.iter().map(|m| m.id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5]);
+        let safe: Vec<u64> = mounts
+            .iter()
+            .filter(|m| m.is_safe())
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(safe, [1, 5]);
+        assert_eq!(mounts[2].point, Path::new("/a"));
+        assert_eq!(
+            (mounts[2].fstype.as_str(), mounts[2].source.as_str()),
+            ("", "")
+        );
+        assert_ne!(mounts[1].point, Path::new("/b"));
+    }
+
+    /// The fields by their place, whatever optional fields a line has; the names decoded; a line
+    /// without an id or a point is skipped.
     #[test]
     fn a_line_is_its_id_point_options_type_and_source() {
         let mounts = parse_mountinfo(concat!(
             "22 1 253:0 / / rw,relatime - xfs /dev/vda3 rw\n",
             "347 655 8:17 / /run/media/ruya-shell/MY\\040\\134DRIVE rw,nosuid,nodev,noexec shared:1140 master:1127 - fuseblk /dev/mapper/a\\040b rw,user_id=0\n",
             "x 22 8:33 / /mnt rw shared:31 - exfat /dev/sdc1 rw\n",
-            "23 22 8:33 / /mnt rw shared:31\n",
+            "23 22 8:33 /\n",
             "garbage line\n",
         ));
         assert_eq!(mounts.len(), 2);

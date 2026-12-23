@@ -1,5 +1,7 @@
 #include "WindowGuard.h"
 
+#include "BindingLoops.h"
+
 #include <QCoreApplication>
 #include <QEvent>
 #include <QGuiApplication>
@@ -10,6 +12,8 @@
 WindowGuard::WindowGuard(QObject *parent)
     : QObject(parent)
 {
+    if (auto *engine = qobject_cast<QQmlEngine *>(parent))
+        failOnBindingLoops(engine);
     // Name the cause at the moment it happens, so an activeFocus failure that follows is
     // not mistaken for a product bug, and take the activation back right away.
     // A window that is not back within a second and a half fails the test that is running

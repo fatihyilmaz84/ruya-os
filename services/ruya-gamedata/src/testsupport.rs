@@ -3,7 +3,7 @@
 //! of `mover.rs`).
 
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Write as _};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -60,6 +60,9 @@ pub(crate) fn sha1_of(bytes: &[u8]) -> String {
     dumps[0].sha1.clone()
 }
 
+/// What a reflink gives the copy, of the bytes the mover opened ([`FakeStage::shares`]).
+pub(crate) type Share = fn(&[u8]) -> Vec<u8>;
+
 /// The staged files of one job, in memory: number -> bytes and what fstat says.
 #[derive(Default)]
 pub(crate) struct FakeStage {
@@ -70,6 +73,11 @@ pub(crate) struct FakeStage {
     /// The bytes a staged file holds after its first open: somebody rewrote it between the mover's
     /// decision and its copy (ADR-048 A18 point 6).
     pub(crate) rewritten: BTreeMap<u32, Vec<u8>>,
+    /// The folder shares blocks (a reflink): what the copy gets of the bytes the mover opened,
+    /// `<[u8]>::to_vec` unless somebody wrote in between. `None`: a file system that cannot.
+    pub(crate) shares: Option<Share>,
+    /// The reflink fails with this.
+    pub(crate) share_fails: Option<io::ErrorKind>,
     next: u32,
 }
 
@@ -130,6 +138,16 @@ impl Staging for FakeStage {
             }
         }
         Ok((io::Cursor::new(bytes), stat))
+    }
+    fn share(&mut self, from: &io::Cursor<Vec<u8>>, mut to: &std::fs::File) -> io::Result<bool> {
+        if let Some(kind) = self.share_fails {
+            return Err(kind.into());
+        }
+        let Some(shared) = self.shares else {
+            return Ok(false);
+        };
+        to.write_all(&shared(from.get_ref()))?;
+        Ok(true)
     }
     fn remove(&mut self, staged: u32) -> io::Result<()> {
         self.files.remove(&staged);
@@ -203,7 +221,6 @@ impl Faulty {
 
 impl CollectionFs for Faulty {
     type Set = OpenSet;
-    type File = std::fs::File;
     type Member = std::fs::File;
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
         self.inner.start_set(dir, id)
@@ -404,6 +421,15 @@ impl World {
 
     pub(crate) fn run(&mut self, entries: &[StagedEntry]) -> Result<Moved, Status> {
         let free = self.free;
+        self.run_with_free(entries, &|| Ok(free))
+    }
+
+    /// [`Self::run`] with `free` telling the free bytes instead of the field.
+    pub(crate) fn run_with_free(
+        &mut self,
+        entries: &[StagedEntry],
+        free: &dyn Fn() -> io::Result<u64>,
+    ) -> Result<Moved, Status> {
         let mut draws = std::mem::take(&mut self.draws).into_iter();
         let mut n = 0u8;
         let mut random = move || -> io::Result<[u8; ENTRY_ID_BYTES]> {
@@ -417,7 +443,7 @@ impl World {
             staging: &mut self.stage,
             store: &mut self.store,
             helper_uid: HELPER,
-            free_bytes: &move || Ok(free),
+            free_bytes: free,
             random: &mut random,
             index_cap: self.index_cap,
             added: ADDED,

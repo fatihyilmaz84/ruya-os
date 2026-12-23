@@ -1,6 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
 #include "Sfx.h"
 
 #include <QPointer>
@@ -26,7 +25,7 @@ class KitUiReader;
 // - No player (defaultPlayer() found no sound server socket): every cue is silent.
 //
 // Experimental (ADR-022): internal to the app host until the app template (RUY-111) publishes it.
-class RUYAAPPHOST_EXPORT AppSfx : public Sfx
+class AppSfx : public Sfx
 {
     Q_OBJECT
 
@@ -50,7 +49,7 @@ public:
     // sets it, flatpak's --socket=pulseaudio rewrites it to the socket it binds), else
     // $XDG_RUNTIME_DIR/pulse/native; "" when neither is set.
     static QString pulseSocket();
-    // The process's player: an EffectCuePlayer when pulseSocket() exists (a non-`unix:` PULSE_SERVER is taken as
+    // The process's player: a MixedCuePlayer when pulseSocket() exists (a non-`unix:` PULSE_SERVER is taken as
     // given), else null and one log line (the app lacks --socket=pulseaudio, or the profile's pulse server is
     // down: not an error, ADR-015 A4.3). install() calls it once.
     static CuePlayer *defaultPlayer(QObject *parent);

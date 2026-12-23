@@ -255,6 +255,25 @@ Item {
             compare(calls("import")[0].args.systems, [""])
         }
 
+        // RUY-2204: whether it fits goes by the rows' `room` (the duplicates are copied too), "to copy" by their games.
+        function test_the_room_counts_the_games_already_there() {
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, duplicates: 9, room: 400 * mib },
+                                             { system: "psx", games: 1, multi_disc: 0, bytes: 50 * mib }],
+                                   result: { duplicates: 9 } })
+            GameData.mockSetFree(449 * mib)
+            scanTo("ready")
+            tryCompare(ImportSession, "free", 449 * mib)
+            compare(ImportSession.toCopyBytes, 54 * mib)
+            compare(ImportSession.neededBytes, 450 * mib)
+            compare(ImportSession.knownGames, 9)
+            verify(!ImportSession.enoughSpace)
+            ImportSession.toggle("psx")
+            compare(ImportSession.neededBytes, 400 * mib)
+            verify(ImportSession.enoughSpace)
+            ImportSession.toggle("snes")
+            compare(ImportSession.knownGames, 0)
+        }
+
         // The chosen groups' sums, and enough space against `free` (ListLocations, net of the reserve).
         function test_the_chosen_groups_and_the_space_they_need() {
             GameData.mockSetFree(500 * mib)
@@ -306,7 +325,8 @@ Item {
         // refuses; a scan the service no longer holds (ScanResult, Import) is a failure to try again. Then the drive goes.
         function test_a_listed_drive_is_never_gone_data() {
             return [{ tag: "Scan", at: "scan", state: "unreadable" }, { tag: "ScanResult", at: "result", state: "failed" },
-                    { tag: "Import", at: "import", state: "failed" }]
+                    { tag: "Import", at: "import", state: "failed" },
+                    { tag: "a cancelled scan", at: "cancelled", state: "failed", reason: "cancelled" }]
         }
         function test_a_listed_drive_is_never_gone(data) {
             Storage.mockPlugStick()
@@ -319,13 +339,16 @@ Item {
                 ImportSession.start("vol-stick")
                 tryVerify(() => ImportSession.scanId !== "" && GameData.mockPendingReplies() === 0)
                 GameData.mockUnplug("vol-stick")
+            } else if (data.at === "cancelled") {
+                GameData.mockSetScan({ systems: [], result: { status: "cancelled" } })
+                ImportSession.start("vol-stick")
             } else {
                 scanTo("ready", "vol-stick")
                 GameData.mockUnplug("vol-stick")
                 verify(ImportSession.importNow("p1"))
             }
             tryCompare(ImportSession, "state", data.state)
-            compare(ImportSession.reason, "not-found")
+            compare(ImportSession.reason, data.reason ?? "not-found")
             Storage.eject("vol-stick")
             tryCompare(ImportSession, "state", "gone")
             compare(ImportSession.reason, "")

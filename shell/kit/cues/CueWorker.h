@@ -14,7 +14,8 @@
 //
 // The stream runs while a cue sounds and is suspended within about a second after. An output that is slow to wake keeps
 // it running, so the cue is heard late instead of never; one that takes nothing for StallChecks checks loses what
-// waits, so a cue is never heard long after its moment.
+// waits, so a cue is never heard long after its moment. One that ended with an error is left alone until the next
+// open() (CueStream::failed).
 class CueWorker : public QObject
 {
     Q_OBJECT
@@ -30,7 +31,8 @@ public:
 
     void setDevice(const QAudioDevice &device);     // opens it, unless it is the one that is open
     void open(const QAudioDevice &device);          // in place of the open one; what waited there is dropped
-    void setCue(int id, const QString &path);
+    void addCue(int id, const QString &path);
+    void removeCue(int id);
     void play(int id, float gain, QDeadlineTimer startBy);
 
 private:
@@ -45,5 +47,6 @@ private:
     qint64 m_pulled = 0;                    // the stream's mixer's count at the last check
     int m_stalls = 0;                       // checks in a row at which the output had taken nothing more
     bool m_stalled = false;                 // given up: the stream is silent until it has drained
+    bool m_failed = false;                  // the stream ended with an error and is not used again
     std::unique_ptr<CueStream> m_stream;
 };

@@ -56,6 +56,22 @@ Item {
             compare(hero.height, 218)
         }
 
+        // The line of a dimmed Play pushes the buttons down by its height and `spaceXs`, wraps to two lines and no further.
+        function test_the_note() {
+            const hero = makeHero({ note: "Connect this game's drive." })
+            const note = findChild(hero, "heroNote")
+            compare([note.y, note.lineCount], [118, 1])
+            compare(hero.height, 218 + 8 + note.height)
+            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134 + 8 + note.height)
+            hero.note = "Connect the drive with your copy of ".repeat(6)
+            compare(note.lineCount, 2)
+            hero.noteLines = 1
+            compare(note.lineCount, 1)
+            verify(note.truncated)
+            hero.note = ""
+            compare(hero.height, 218)
+        }
+
         function test_a_tap_on_the_dimmed_play_is_blocked_once() {
             const hero = makeHero()
             keyClick(Qt.Key_Return)

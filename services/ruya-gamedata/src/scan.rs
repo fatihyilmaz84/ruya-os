@@ -17,7 +17,8 @@
 //! a scan, so nothing can be staged; the helper copies and hashes nothing either, A16 point 2).
 //! The helper's messages are tallied as they arrive ([`Tally`]; no entry is kept): each
 //! `scan-entry` that is not a predicted duplicate counts as a game of its group, with its members'
-//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` and the first [`MAX_NAMED`]
+//! bytes and its discs, and every entry's bytes are its group's `room` (a duplicate is staged too);
+//! at most [`MAX_INCOMPLETE`] `scan-incomplete` and the first [`MAX_NAMED`]
 //! `problem`s are kept (each name cut to its last
 //! [`MAX_PROBLEM_NAME`](crate::refusals::MAX_PROBLEM_NAME) bytes, A16 point 12); `scan-done` brings
 //! the counts the service cannot make (files, folders, not games, incomplete sets, problems). It
@@ -92,7 +93,16 @@ pub struct SystemRow {
     /// Of its games, those whose bytes decide and the scan did not read (ADR-048 A25 point 2: the
     /// helper's mark, only ever in the `""` row): the import decides them.
     pub unchecked: u32,
+    /// Its entries the collection has already ([`Counts::duplicates`] are every row's).
+    pub duplicates: u32,
+    /// What its import puts on /var before the mover removes anything: the helper stages every entry
+    /// of the chosen groups first, the duplicates too (the mover decides them, A30), and the mover
+    /// starts when it is done. Each file in whole blocks.
+    pub room: u64,
 }
+
+/// The block a file on /var is made of (xfs' default, the images').
+const BLOCK: u64 = 4096;
 
 /// How a scan ended, and what it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,15 +390,19 @@ impl Tally {
             add(&mut self.strays);
             return;
         };
+        let row = &mut self.rows[at];
+        row.room = e.members.iter().fold(row.room, |sum, m| {
+            sum.saturating_add(m.size.div_ceil(BLOCK).saturating_mul(BLOCK))
+        });
         if prediction.duplicate(&e.group, &e.members) {
             add(&mut self.counts.duplicates);
+            add(&mut row.duplicates);
             return;
         }
         let bytes = e
             .members
             .iter()
             .fold(0u64, |sum, m| sum.saturating_add(m.size));
-        let row = &mut self.rows[at];
         add(&mut row.games);
         if e.discs > 1 {
             add(&mut row.multi_disc);
@@ -1005,9 +1019,21 @@ mod tests {
             multi_disc,
             bytes,
             unchecked: 0,
+            duplicates: 0,
+            room: 0,
         };
+        // `room` and `duplicates` have their own test.
+        let rows: Vec<_> = s
+            .systems
+            .iter()
+            .map(|r| SystemRow {
+                duplicates: 0,
+                room: 0,
+                ..r.clone()
+            })
+            .collect();
         assert_eq!(
-            s.systems,
+            rows,
             [
                 row("nes", 1, 0, 300),
                 row("snes", 1, 0, 500),
@@ -1067,6 +1093,29 @@ mod tests {
             .collect();
         assert_eq!(rows, [("nes", 1, 0), ("", 4, 2)]);
         assert_eq!(s.counts.duplicates, 1);
+    }
+
+    /// RUY-2204: a row's `room` is what its import stages, the duplicates with it, in whole blocks.
+    #[test]
+    fn a_rows_room_counts_the_duplicates_and_whole_blocks() {
+        let set = entry("", EntryKind::Cue, 1, &[("Set.cue", 1), ("Set.bin", 4096)]);
+        let (view, _) = run_scan(&mut FakeIo::new(vec![
+            Message::ScanEntry(file("nes", "Zelda.nes", 4097)),
+            Message::ScanEntry(set),
+            // The collection has it: a duplicate.
+            Message::ScanEntry(file("", "Mystery.iso", 7)),
+            done(ScanDone::default()),
+        ]));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(s.counts.duplicates, 1);
+        let rows: Vec<_> = s
+            .systems
+            .iter()
+            .map(|r| (r.system.as_str(), r.bytes, r.duplicates, r.room))
+            .collect();
+        assert_eq!(rows, [("nes", 4097, 0, 2 * 4096), ("", 4097, 1, 3 * 4096)]);
     }
 
     /// The wire checks only a path's length, so gamedata makes a problem's names plain itself: a

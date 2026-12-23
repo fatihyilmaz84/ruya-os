@@ -46,7 +46,7 @@ DialogCard {
     // "uninstall" | "rollback": what the card asks (set by open() and openRollback()).
     property string mode: "uninstall"
     readonly property bool rollingBack: mode === "rollback"
-    // The kept build's version text, for a rollback.
+    // The kept build's version text, for a rollback; "" when it does not tell the two builds apart (GamePageItem).
     property string version: ""
     // A .play app: Play removes it and keeps its saved data, so the dialog offers no toggle.
     readonly property bool keepsData: Play.isPlayApp(appId)
@@ -102,7 +102,7 @@ DialogCard {
     // never wider than the screen minus `spaceXl` each side, so at a big UI size the texts wrap. ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
     readonly property real cancelWidth: cancelButton.naturalWidth
-    readonly property string goLabel: rollingBack ? qsTr("Roll back") : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
+    readonly property string goLabel: rollingBack ? (version === "" ? qsTr("Undo update") : qsTr("Roll back")) : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
     // The action pill grows with its label (never narrower than Cancel, as in PowerConfirm); Cancel, `spaceM`
     // and the pill on one row, else stacked.
     readonly property real goWidth: goButton.naturalWidth
@@ -110,7 +110,7 @@ DialogCard {
 
     // The question the card asks, with the app's (cut) name in it.
     function titleText(name) {
-        return rollingBack ? qsTr("Roll back %1?").arg(name) : qsTr("Uninstall %1?").arg(name)
+        return rollingBack ? (version === "" ? qsTr("Undo the last update of %1?") : qsTr("Roll back %1?")).arg(name) : qsTr("Uninstall %1?").arg(name)
     }
 
     function present(id, name, note, what, build) {
@@ -243,7 +243,7 @@ DialogCard {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: dialog.rollingBack ? qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(dialog.version))
+            text: dialog.rollingBack ? PlayCopy.rollbackLine(dialog.version)
                                      : qsTr("Saved data stays on this console.")
             color: Theme.textDim
             font.pixelSize: Theme.typeBody * dialog.u

@@ -1,6 +1,6 @@
 #include "CueWorker.h"
 
-#include "SoundThemeCheck.h"
+#include "CueFile.h"
 
 #include <utility>
 
@@ -35,27 +35,35 @@ void CueWorker::open(const QAudioDevice &device)
             if (m_stalled)
                 m_check.start();
         });
+        connect(m_stream.get(), &CueStream::failed, this, [this] {
+            // Kept, not deleted: this is its own signal.
+            m_failed = true;
+            m_check.stop();
+            qWarning("ruya-cues: UI sounds are off until the output changes: it ended with an error");
+        });
     }
 }
 
-void CueWorker::setCue(int id, const QString &path)
+void CueWorker::addCue(int id, const QString &path)
 {
-    m_cues.remove(id);
-    if (path.isEmpty())
-        return;
     QString why;
-    QList<float> samples = SoundTheme::readCue(path, &why);
-    if (samples.isEmpty()) {
-        qWarning("ruya-shell: UI sound %s not played: %s", qPrintable(path), qPrintable(why));
+    CueFile::Wav wav;
+    if (!CueFile::read(path, &wav, &why)) {
+        qWarning("ruya-cues: UI sound %s not played: %s", qPrintable(path), qPrintable(why));
         return;
     }
-    m_cues.insert(id, std::make_shared<const QList<float>>(std::move(samples)));
+    m_cues.insert(id, std::make_shared<const QList<float>>(CueFile::stereo(wav)));
+}
+
+void CueWorker::removeCue(int id)
+{
+    m_cues.remove(id);
 }
 
 void CueWorker::play(int id, float gain, QDeadlineTimer startBy)
 {
     const CueMixer::Samples samples = m_cues.value(id);
-    if (!samples || !m_stream)
+    if (!samples || !m_stream || m_failed)
         return;
     if (m_stalled) {
         if (!m_stream->isDrained())
@@ -110,4 +118,5 @@ void CueWorker::close()
     m_pulled = 0;
     m_stalls = 0;
     m_stalled = false;
+    m_failed = false;
 }

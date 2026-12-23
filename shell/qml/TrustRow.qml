@@ -72,14 +72,14 @@ FocusScope {
             color: row.trust.iconError ? Theme.errorText : Theme.text
         }
 
-        Text {
+        // Too long: the signer's name is cut, never the key after it.
+        TailText {
             objectName: "trustLine"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, content.width - lead.width - content.spacing * (row.opensSheet ? 2 : 1)
-                            - (row.opensSheet ? chevron.width : 0))
-            textFormat: Text.PlainText          // the signer's name is the package's text
-            elide: Text.ElideRight
-            text: row.trust.line ?? ""
+            maxWidth: content.width - lead.width - content.spacing * (row.opensSheet ? 2 : 1) - (row.opensSheet ? chevron.width : 0)
+            width: Math.min(implicitWidth, maxWidth)
+            tail: row.trust.tail ?? ""
+            name: (row.trust.line ?? "").slice(0, (row.trust.line ?? "").length - tail.length)
             color: row.trust.bad ? Theme.errorText : Theme.text
             font.pixelSize: Theme.typeBody * row.u
         }
