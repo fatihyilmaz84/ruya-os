@@ -47,7 +47,7 @@ pub trait Opener {
 ///
 /// Another crate cannot build one:
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _ = ruya_fd_door::open::ViewFd(todo!());
 /// ```
 ///
@@ -72,6 +72,9 @@ pub struct ViewOpener {
 }
 
 impl ViewOpener {
+    /// `root` is a constant of the service: a folder that holds only files meant to leave it, read-only to the
+    /// service (its unit binds it so) wherever nothing has to be written there. The rule passes any regular file
+    /// the service may read, its private ones too, so a wrong root hands them out.
     pub fn new(root: &Path) -> ViewOpener {
         ViewOpener {
             root: root.to_path_buf(),
