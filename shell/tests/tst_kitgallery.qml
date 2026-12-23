@@ -1167,6 +1167,13 @@ Item {
             compare(glide.offset, second.y - 64)
             verify(glide.passed(first), "its bottom is at the line")
             verify(!glide.passed(second))
+            glide.scrollTo = null
+            glide.topOffset = 250
+            verify(glide.passed(first), "its last 50 are over the line")
+            glide.topOffset = 200
+            verify(!glide.passed(first), "its last 100 are not")
+            glide.topOffset = 0
+            glide.scrollTo = second
             // The item with the focus stays whole in the view, whatever block is asked for.
             glide.focusStop = first
             compare(glide.offset, 0, "the first block has the focus: it does not leave")

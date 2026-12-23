@@ -349,7 +349,10 @@ Item {
         // The card has decoded this picture already: the page asks for the same pixels.
         function test_the_cover_is_decoded_at_the_cards_size() {
             const card = createTemporaryQmlObject("import RuyaShell; CoverCard { }", host)
-            compare(make().header.cover.decodeSize, card.decodeSize)
+            const size = make().header.cover.decodeSize
+            compare(size, card.decodeSize)
+            const px = Theme.focusScale * tc.Screen.devicePixelRatio
+            compare(size, Qt.size(Math.ceil(264 * px), Math.ceil(396 * px)), "as large as the focused card draws it")
             compare(make().header.cover.iconShare, card.iconShare)
         }
 
