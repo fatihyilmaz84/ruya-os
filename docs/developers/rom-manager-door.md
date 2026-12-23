@@ -81,6 +81,14 @@ Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`;
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
 
+## A manager in QML (experimental)
+
+`RomsManage` of the QML module `RuyaPlatform` has a method for each member above. A method returns a call number, and `<name>Finished(call, status, ...)` answers it.
+
+- **Wait for the `*Finished` of a member before you call it again.** Every call, of every member, spends the same budget: a burst of 10, then 2 a second. A call over it answers `rate-limited` and changes nothing. So do not call in a loop or once for each key repeat, and after `rate-limited` wait before you try again.
+- **Show the strings of a record as plain text** (`textFormat: Text.PlainText`): titles, regions, names and file names come from files and databases, and a QML `Text` reads markup by default. `CoverCard` already does this for its texts.
+- **Try a failing door on the mock** (`RUYA_SERVICES=mock`): `RomsManage.mockFail("ListEntries", "failed")` makes that member answer `failed` until `mockFail("ListEntries", "")`. The name is the D-Bus member (`"Delete"` for `deleteEntries`). The mock does not count your calls: script `"rate-limited"` the same way. `mockAdmit(false)` shuts your app out (`not-allowed`).
+
 ## Box art in a QML manager (experimental)
 
 `RomsManage.artUrl(id, token)` of the QML module `RuyaPlatform` gives an entry's box art as an `Image` source, from the `id` and `art` of its record:
