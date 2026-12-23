@@ -8435,7 +8435,7 @@ install_wait() {
     case ",${FAKE_BUG:-}," in *,job_fails,*) echo failed ;; *) echo ok ;; esac
 }
 FAKEEOF
-    for f in rom_pkg rom_door_install rom_port id_of pkg_id; do
+    for f in rom_sample_there rom_pkg rom_door_install rom_port id_of pkg_id; do
         sed -n "/^$f() {/,/^}\$/p" "$here/vm-play-check.sh"
     done
     echo 'set -u; PLAY_MAX_ID_BYTES=120'
@@ -8443,7 +8443,7 @@ FAKEEOF
 } > "$rp/run.sh"
 romport() { # <install|remove>: in a folder and a log of its own; FAKE_BUG in the environment
     rm -rf "$rp/work" "$rp/state" "$rp/log"; mkdir -p "$rp/work"; : > "$rp/log"
-    rp="$rp" rd_bin="$rd/chip8" rd_pkg="$rd/in.zip" work="$rp/work" state="$rp/state" PLAY_PACK="${PLAY_PACK:-$rp/bin/ruya-pack}" \
+    rp="$rp" rd_bin="${RP_CHIP8:-$rd/chip8}" rd_hex="$here/../samples/chip8/rom/test.ch8.hex" rd_pkg="$rd/in.zip" work="$rp/work" state="$rp/state" PLAY_PACK="${PLAY_PACK:-$rp/bin/ruya-pack}" \
         PATH="$rd/bin:$PATH" bash "$rp/run.sh" "$1" defaultapp 2>&1
     echo "exit $?"
 }
@@ -8468,9 +8468,14 @@ out="$(romport remove)"
 [ "$(cat "$rp/log")" = "remove_app play.$rp_id" ] && expect_contains "romport remove: the port goes through remove_app" "$out" "exit 0" || fail "romport remove did: $(tr '\n' ' ' < "$rp/log")"
 out="$(FAKE_BUG=remove_fails romport remove)"
 expect_contains "romport remove: a removal that fails is its exit status" "$out" "exit 1"
-out="$(PLAY_CHIP8="$rp/none" bash "$here/vm-play-check.sh" romport install defaultapp 2>&1; echo "exit $?")"
-expect_contains "romport: the script itself skips an install without the built sample" "$out" "SKIPPED: no chip8 at $rp/none"
-expect_contains "romport: that skip is exit 2" "$out" "exit 2"
+out="$(RP_CHIP8="$rp/none" romport install)"
+expect_contains "romport install: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $rp/none"
+expect_contains "romport install: without the built sample exit 2" "$out" "exit 2"
+# The script itself reaches rom_port (as root, a fake id): the same skip, exit 2.
+printf '#!/bin/sh\necho 0\n' > "$rp/bin/id"; chmod +x "$rp/bin/id"
+out="$(PATH="$rp/bin:$PATH" PLAY_CHIP8="$rp/none" bash "$here/vm-play-check.sh" romport install defaultapp 2>&1; echo "exit $?")"
+[ "$out" = "$(printf '%s\n' "SKIPPED: no chip8 at $rp/none: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script" "exit 2")" ] \
+    && pass "romport: the script itself skips an install without the built sample" || fail "romport: the script without chip8: $out"
 
 #@@ section runner-setsid
 # RUY-1820: the runner refuses a setsid that drops the environment (its jobs would each start the runner again). VMT_ONLY

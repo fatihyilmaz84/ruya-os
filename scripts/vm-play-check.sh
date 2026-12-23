@@ -647,6 +647,13 @@ rd_hex="${PLAY_CHIP8_HEX:-$(dirname "$0")/test.ch8.hex}"
 # samples/hello-recomp's package/ (play.json and art), zipped by scripts/vm-queue-lib.ps1 (Get-SampleVmFiles).
 rd_pkg="${PLAY_ROMPKG:-$(dirname "$0")/hello-recomp-package.zip}"
 
+# rom_sample_there: the built sample rom-door's package is made of is next to this script; else one SKIPPED line and 2.
+rom_sample_there() {
+    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; return 2; }
+    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; return 2; }
+    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; return 2; }
+}
+
 # rom_pkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]: the source folder of a .play that is
 # samples/hello-recomp (RUY-1973, the one ROM-door sample: scripts/vm-queue-lib.ps1 zips its package/ for the guest):
 # the sample's own play.json (its id set) and art, payload/chip8, the libraries it loads (ldd) with their loader in
@@ -1206,12 +1213,10 @@ if [ "$mode" = offline ]; then
     exit $?
 fi
 
-# rom-door, rom-tile, rom-build and romport's install need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
+# rom-door, rom-tile and rom-build need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
 # vm-platform-check.sh chip8 says it).
-if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ] || [ "$mode ${2:-}" = "romport install" ]; then
-    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
-    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
-    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; exit 2; }
+if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ]; then
+    rom_sample_there || exit 2
 fi
 [ "$(id -u)" = 0 ] || { echo "FAIL: run as root"; exit 1; }
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -2191,6 +2196,7 @@ rom_door_install() {
 # rom_port <install|remove> <part>: the romport mode (header).
 rom_port() {
     local out
+    [ "$1" != install ] || rom_sample_there || return 2
     appid="$(pkg_id "$(id_of "$rd_pkg")" "$2")" || return 1
     case "$1" in
     remove) remove_app "play.$appid"; return ;;
