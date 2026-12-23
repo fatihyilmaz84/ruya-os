@@ -70,9 +70,11 @@ RomPage {
             objectName: "systemTile_" + tile.model.systemId
             u: grid.u
             focused: GridView.isCurrentItem && GridView.view.activeFocus
-            // A system with no game is dimmed at rest; the peek cue dims a row further only when it is the lesser of the two.
-            readonly property real restOpacity: tile.count === 0 && !tile.focused ? Theme.disabledOpacity : 1
-            opacity: Math.min(tile.restOpacity, grid.opacityOf(tile.y, tile.height, GridView.isCurrentItem))
+            // A system with no game has its art dimmed at rest; its name and count stay readable. The peek cue dims the
+            // whole tile.
+            artOpacity: tile.count === 0 && !tile.focused ? Theme.disabledOpacity : 1
+            opacity: grid.opacityOf(tile.y, tile.height, GridView.isCurrentItem)
+            Behavior on artOpacity { NumberAnimation { duration: Theme.focusMs } }
             Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
         }
     }

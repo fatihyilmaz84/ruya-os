@@ -380,7 +380,8 @@ TestCase {
         }
     }
 
-    // StartImport ok: the response carries the job, which ListJobs and JobChanged follow; CancelJob ends it.
+    // StartImport ok: the response carries the job (the drive is read first), which ListJobs and JobChanged follow;
+    // CancelJob ends it.
     function test_an_import_job_is_followed_and_cancelled() {
         registerConnection()
         ask("startImport", {})
@@ -398,6 +399,7 @@ TestCase {
                                               "mine", "not_games", "percent", "phase", "problems", "rate_bps", "reason", "started",
                                               "state", "status", "title"])
         compare([jobs[0].added, jobs[0].duplicates, jobs[0].not_games, jobs[0].problems], [0, 0, 0, 0], "counted once it finished")
+        compare(jobs[0].phase, "scan")
         compare(ask("cancelJob", job)[1], "ok")
         tryCompare(jobSpy, "count", 2)
         compare(jobSpy.signalArguments[1][0].state, "finished")
@@ -410,6 +412,16 @@ TestCase {
         verify(!("file" in done), "counts only")
         compare(ask("cancelJob", "elsewhere")[1], "not-found")
         compare(ask("cancelJob", "")[1], "invalid-argument")
+    }
+
+    // Once the files are copied in CancelJob answers "ok" and the job goes on.
+    function test_a_cancel_while_copying_changes_nothing() {
+        registerConnection()
+        verify(RomsManage.mockFire("job-changed", { id: "c1", kind: "rom-import", state: "running", phase: "copy", mine: true }))
+        tryCompare(jobSpy, "count", 1)
+        compare(ask("cancelJob", "c1")[1], "ok")
+        compare(ask("listJobs")[2][0].state, "running")
+        compare(jobSpy.count, 1, "nothing changed, nothing announced")
     }
 
     function test_a_non_admin_cancels_only_its_own_jobs() {

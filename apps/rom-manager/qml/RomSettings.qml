@@ -24,7 +24,8 @@ import RuyaPlatform
 // time the tab opens: "ok", "cancelled" (the player said no: no error) or the status word that stopped it.
 //
 // The door serves no role. The app learns that this profile is no admin the only way the door tells it: SetSetting,
-// DeleteArtwork or Delete answering "not-allowed" (`notAdmin`, kept for the life of the app; an "ok" of SetSetting clears it). Until then it does not guess.
+// DeleteArtwork or Delete answering "not-allowed", or CancelJob refusing another profile's job on the Import tab (`notAdmin`,
+// kept for the life of the app; an "ok" of SetSetting clears it). Until then it does not guess.
 QtObject {
     id: settings
 
@@ -34,7 +35,7 @@ QtObject {
     // The status word of the last refused SetSetting, "" when there is none.
     property string problem: ""
     readonly property bool pending: setCall !== 0
-    // SetSetting or DeleteArtwork has answered "not-allowed": this profile is no admin.
+    // A call only an admin may make has answered "not-allowed" (see above): this profile is no admin.
     property bool notAdmin: false
 
     // ListLocations' `internal` record ({ entries, needs_system, bytes, free }), null while it has not answered "ok" with it.

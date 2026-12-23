@@ -234,10 +234,10 @@ Item {
             compare(grid.count, 3, "no tile left")
             compare(grid.items.get(2).systemId, "psx")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
-            tryCompare(child(app, "systemTile_psx"), "opacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
             RomsManage.mockPut([{ id: gamma, system: "psx" }])       // and comes back
             tryVerify(() => grid.items.get(2).count === 1, 2000)
-            tryCompare(child(app, "systemTile_psx"), "opacity", 1, 2000, "psx is lit again")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", 1, 2000, "psx is lit again")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
             compare(grid.items.get(2).systemId, "psx")
 
@@ -290,16 +290,16 @@ Item {
             compare(grid.currentKey("systemId"), "megadrive", "the focus went with the tile")
             compare(grid.currentIndex, 2)
             verify(grid.activeFocus)
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", 1, 2000, "a focused tile has full strength")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", 1, 2000, "a focused tile has full strength")
             press(Qt.Key_Left)
             compare(grid.currentKey("systemId"), "psx")
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
         }
 
         // A system with no game is a tile like the others (RUY-1890: a player sees "32X, 0 games" and knows it is supported):
-        // the count line says "0 games" (Turkish "0 oyun"), the tile is dimmed at rest, behind the used ones, takes the
+        // the count line says "0 games" (Turkish "0 oyun"), the tile's art is dimmed at rest (not its words, RUY-1910), takes the
         // focus and A opens its page, which says it holds no game and offers the import.
-        function test_a_system_with_no_game_is_a_dimmed_focusable_tile() {
+        function test_a_system_with_no_game_is_a_focusable_tile_with_dimmed_art() {
             RomsManage.mockSetSystems([{ id: "nes", name: "Nintendo Entertainment System" }, { id: "megadrive", name: "Mega Drive" },
                                        { id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }])
             const app = systemsApp()
@@ -308,10 +308,18 @@ Item {
             compare(grid.items.get(3).systemId, "x32", "last: the empty ones follow the used ones")
             const tile = child(app, "systemTile_x32")
             compare(findChild(tile, "artCardDetail").text, "0 games")
-            tryCompare(tile, "opacity", Theme.disabledOpacity, 2000, "dimmed at rest")
-            compare(child(app, "systemTile_psx").opacity, 1, "a used tile is not")
+            tryCompare(tile, "artOpacity", Theme.disabledOpacity, 2000, "the art is dimmed at rest")
+            compare(tile.opacity, 1, "the tile is not")
+            const count = findChild(tile, "artCardDetail")
+            compare(count.opacity, 1)
+            verify(Qt.colorEqual(count.color, Theme.textDim), "the count in textDim")
+            verify(Qt.colorEqual(findChild(tile, "artCardTitle").color, Theme.text), "the name in text")
+            compare(findChild(tile, "artMonogram").opacity, 0.85 * Theme.disabledOpacity, "the letter is part of the art")
+            compare(child(app, "systemTile_psx").artOpacity, 1, "a used tile is not")
+            verify(Qt.colorEqual(findChild(child(app, "systemTile_psx"), "artCardDetail").color, Theme.text))
             grid.currentIndex = 3
-            tryCompare(tile, "opacity", 1, 2000, "full strength while it has the focus")
+            tryCompare(tile, "artOpacity", 1, 2000, "full strength while it has the focus")
+            verify(Qt.colorEqual(count.color, Theme.text))
             verify(grid.activeFocus, "focusable")
             compare(grid.currentKey("systemId"), "x32")
             compare(hintTexts(app).join("|"), "Open|Tabs")
@@ -650,6 +658,22 @@ Item {
             tryVerify(() => pill(6).visible && pill(11).visible, 2000)
         }
 
+        // Releases the held OpenArt call once all `cards` covers wait, and after their answers checks the calls (RUY-2188):
+        // the first takes what had asked by then, one more for each 16 of the rest, and no cover twice. However slowly the
+        // cards are made, the number follows from that rule. Returns the ids asked for.
+        function releaseArtCall(cards) {
+            tryVerify(() => RomsManage.mockArtState().waiting === cards, 20000,
+                      cards + " covers asked for, waiting: " + RomsManage.mockArtState().waiting)
+            RomsManage.mockHold("OpenArt", false)
+            tryVerify(() => RomsManage.mockArtState().waiting === 0, 20000, "every cover is answered")
+            const calls = RomsManage.mockArtState().calls
+            compare(calls.length, 1 + Math.ceil((cards - calls[0].length) / 16), "calls of " + calls.map(ids => ids.length))
+            const asked = calls.reduce((all, ids) => all.concat(ids), [])
+            compare(asked.length, cards, "no cover is asked for twice")
+            compare(new Set(asked).size, cards)
+            return asked
+        }
+
         function imageOf(card) {
             return findChild(card, "artImage")
         }
@@ -669,12 +693,18 @@ Item {
         // letter and asks for nothing. The focused card's glow takes the picture's colour.
         function test_a_games_card_shows_its_box_art() {
             const token = "sys1"                                      // another one for each test: Qt Quick keeps the pictures of a URL
+            // Four covers: with fewer, one call per card would look like the rule.
+            const covers = [gamma, idOf(60), idOf(65), idOf(66)]
             RomsManage.mockPut([{ id: gamma, art: token }, { id: idOf(60), title: "Wide", system: "psx", art: token },
+                                { id: idOf(65), title: "Third", system: "psx", art: token },
+                                { id: idOf(66), title: "Fourth", system: "psx", art: token },
                                 { id: idOf(61), title: "Bare", system: "psx" }])
             RomsManage.mockArt(idOf(60), "300x200")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
-            tryCompare(grid, "count", 3)
+            tryCompare(grid, "count", 5)
+            compare(releaseArtCall(4).slice().sort(), covers.slice().sort(), "none for the bare one")
             const wide = child(app, "entryCard_" + idOf(60))
             const card = child(app, "entryCard_" + gamma)
             verifyCover(card, true, "a cover")
@@ -685,8 +715,6 @@ Item {
             verify(findChild(bare, "artMonogram").visible)
             grid.currentIndex = grid.indexOfKey("entryId", gamma)
             tryVerify(() => card.focused && artOf(card).sampled, 5000, "the glow has the picture's colour")
-            compare(RomsManage.mockArtState().calls.length, 1, "one call for the screen")
-            compare(RomsManage.mockArtState().calls[0].slice().sort(), [idOf(60), gamma].sort(), "none for the bare one")
         }
 
         // The cover comes from every reading of the list: a renamed game keeps it (the same URL, no second call), a new token
@@ -723,14 +751,15 @@ Item {
             verifyCover(card, false, "left out")
             verifyCover(there, true, "there")
             const url = there.picture
+            const asked = RomsManage.mockArtState().calls.length      // one or two: this test's rule is what comes after
             RomsManage.mockArt(gamma, "")
             RomsManage.mockPut([{ id: idOf(64), title: "Another", system: "psx" }])
             verifyCover(card, true, "after the reading")
             compare(child(app, "entryCard_" + gamma), card, "the same card")
             compare(there.picture, url)
             const calls = RomsManage.mockArtState().calls
-            compare(calls.length, 2)
-            compare(calls[1], [gamma])
+            compare(calls.length, asked + 1)
+            compare(calls[asked], [gamma])
         }
 
         // Delete downloaded artwork takes the covers off an open page (the entries stay, the focus too).
@@ -747,20 +776,19 @@ Item {
             verify(card.focused)
         }
 
-        // What the covers of a system of 40 games cost: one ListEntries and as many OpenArt calls as 16 ids each need for the
-        // cards that exist, one after the other; the rest when the grid gets there.
+        // What the covers of a system of 40 games cost: one ListEntries, and OpenArt calls of 16 ids for the cards that
+        // exist, one after the other (releaseArtCall); the rest when the grid gets there.
         function test_what_the_covers_of_forty_games_cost() {
             seedMany("sys5")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
             compare(grid.count, 41)
             const cards = () => grid.contentItem.children.filter(c => c.objectName.startsWith("entryCard_"))
+            releaseArtCall(17)     // the row in view, the one that peeks and Qt's spare one: 18 cards, Gamma Saga without art
             tryVerify(() => cards().length > 0 && cards().every(c => c.picture === "" || imageOf(c).status === Image.Ready), 5000)
             const made = cards().filter(c => c.picture !== "").length
-            const calls = RomsManage.mockArtState().calls
-            compare(calls.reduce((n, ids) => n + ids.length, 0), made, "each card once, no card that does not exist")
-            verify(made >= 12 && made <= 24, made + " cards exist: the row in view, the one that peeks and Qt's spare ones")
-            compare(calls.length, Math.ceil(made / 16), "calls for " + made + " cards")
+            compare(made, 17, "each card once, no card that does not exist")
             compare(entriesSpy.count, 1)
         }
 

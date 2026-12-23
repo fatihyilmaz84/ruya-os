@@ -65,6 +65,7 @@ Item {
     property alias monogramTop: art.monogramTop
     property alias cropKeep: art.cropKeep
     property alias iconShare: art.iconShare
+    property alias artOpacity: art.artOpacity      // the art alone; what lies on it keeps full strength
     property alias decodeSize: art.decodeSize
 
     readonly property string stateText: closing ? qsTr("Closing")

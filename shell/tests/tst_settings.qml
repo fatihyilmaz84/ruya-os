@@ -514,8 +514,10 @@ Item {
             spy.target = pane
             spy.signalName = "exitRequested"
             spy.clear()
+            const backs = SoundPlayer.backCount
             keyClick(Qt.Key_Escape)
             compare(spy.count, 1, "Back still leaves")
+            compare(SoundPlayer.backCount, backs + 1, "and sounds in the shell (the ROM Manager's tab roots set exitSound false)")
             pane.forceActiveFocus()
             r(4).visible = true                          // data arrives
             tryCompare(r(4), "activeFocus", true)
