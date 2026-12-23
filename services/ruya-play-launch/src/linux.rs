@@ -221,6 +221,11 @@ pub fn exec(cmd: &Command) -> io::Error {
 /// a local socket only, a path or an abstract name, opened close-on-exec (std's), so the bus is
 /// never a game's. Any other transport is refused: a TCP address would resolve a host name (NSS,
 /// which this static program cannot load), and `unixexec:` or `ibus` would start a program.
+///
+/// The same rule holds for what is done with the stream. The static program links zbus's
+/// peer-credentials lookup (`getpwuid_r`, `getgrouplist`: NSS), which only a peer-to-peer server
+/// connection or `Connection::peer_creds` runs; a client connection authenticates by `geteuid`
+/// alone. Never call either here.
 pub fn connect_bus(address: &str) -> io::Result<UnixStream> {
     use zbus::address::transport::{Transport, UnixSocket};
     let address: zbus::Address = address
