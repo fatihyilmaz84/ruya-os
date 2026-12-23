@@ -62,6 +62,17 @@ FocusScope {
     property real headRoom: 0
     property real headOpacity: 1
 
+    // The page is the whole screen (the game page, 04 §5.16): it has its own title and artwork, and the frame draws neither the
+    // page title nor the library size. `barShown` false: the tab bar gives way too while the focus is not on it. Set by the frame
+    // for such a page: how far the screen reaches above the content area (`bleedTop`), the safe area's top and the tab bar's
+    // bottom on the screen, and `ground`, the layer behind everything where the artwork goes.
+    property bool ownScreen: false
+    property bool barShown: true
+    property real bleedTop: 0
+    property real safeTop: 0
+    property real barBottom: 0
+    property Item ground: null
+
     // The full name of the game whose card has the focus, "" while none has: the frame shows it over the hint bar
     // (FocusedName, 04 §5.13).
     property string focusedName: ""

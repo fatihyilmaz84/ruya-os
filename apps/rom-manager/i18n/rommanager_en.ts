@@ -272,11 +272,6 @@
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+250"/>
-        <source>Identified</source>
-        <translation>Identified</translation>
-    </message>
-    <message>
         <location line="+0"/>
         <source>Not identified</source>
         <translation>Not identified</translation>

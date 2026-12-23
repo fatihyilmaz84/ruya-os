@@ -12,6 +12,9 @@ import RuyaKit
 //                  `topOffset`
 //   restAt         how far under the viewport's top that is: 0, or for a view that is the whole screen the line where a
 //                  heading may stand (04 §5.16). `passed(block)`: the block lies above that line; the page fades it out
+//   focusStop      the item in the column that has the focus, or null: whatever `scrollTo` asks, the column stops where this
+//                  item is whole between the resting line and `viewHeight` (a large UI size: a block is taller than the
+//                  view); one that is taller than that room shows its top
 //   topOffset      what the column is moved up by while `scrollTo` is null (a block on the first screen whose ring
 //                  would be clipped at the foot: the shell's Your activity)
 //   bleedSide      the viewport reaches this far past the content's left and right edges, and the column is inset by as
@@ -30,6 +33,7 @@ Item {
 
     property real u: 1
     property Item scrollTo: null
+    property Item focusStop: null
     property real topOffset: 0
     property real restAt: 0
     property real bleedSide: 0
@@ -39,9 +43,20 @@ Item {
     property alias columnName: column.objectName
 
     readonly property real viewHeight: height - bleedBottom - shadeBottom
-    readonly property real offset: scrollTo ? Math.max(0, Math.min(scrollTo.y - restAt, column.height - viewHeight)) : topOffset
+    readonly property real offset: scrollTo ? Math.max(0, Math.min(withStop(scrollTo.y - restAt), column.height - viewHeight)) : topOffset
     readonly property alias column: column
     default property alias blocks: column.data
+
+    function withStop(goal) {
+        if (!focusStop)
+            return goal
+        // By the items' own `y`, not mapToItem: a binding follows those.
+        let top = 0
+        for (let item = focusStop; item && item !== column; item = item.parent)
+            top += item.y
+        const least = top + focusStop.height + Theme.spaceS * u - viewHeight
+        return Math.min(Math.max(goal, least), top - restAt)
+    }
 
     function passed(block) {
         return block.y + block.height - offset <= restAt

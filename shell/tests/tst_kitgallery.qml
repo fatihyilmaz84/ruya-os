@@ -1167,6 +1167,10 @@ Item {
             compare(glide.offset, second.y - 64)
             verify(glide.passed(first), "its bottom is at the line")
             verify(!glide.passed(second))
+            // The item with the focus stays whole in the view, whatever block is asked for.
+            glide.focusStop = first
+            compare(glide.offset, 0, "the first block has the focus: it does not leave")
+            glide.focusStop = null
             glide.shadeBottom = 100
             compare(glide.viewHeight, 500, "the hint shade's part is no room for the end")
             glide.shadeBottom = 0
