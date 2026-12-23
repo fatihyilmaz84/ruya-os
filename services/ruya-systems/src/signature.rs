@@ -588,19 +588,23 @@ impl Table {
     /// The media of system `system`'s blocks as the file writes them, each once, in its order.
     #[cfg(test)]
     pub(crate) fn media(&self, system: usize) -> Vec<&'static str> {
-        let mut media: Vec<&'static str> = self
+        let mut media = Vec::new();
+        for block in self
             .signed
             .iter()
             .filter(|(s, _)| *s == system)
             .flat_map(|(_, blocks)| blocks)
-            .map(|block| match block {
+        {
+            let name = match block {
                 Block::File(_) => "file",
                 Block::Cd(_) => "cd",
                 Block::Xdvdfs(_) => "xdvdfs",
                 Block::Iso9660 { .. } => "iso9660",
-            })
-            .collect();
-        media.dedup();
+            };
+            if !media.contains(&name) {
+                media.push(name);
+            }
+        }
         media
     }
 
@@ -1834,6 +1838,14 @@ extensions = [\"nes\"]
     fn refused(blocks: &[&str], why: &str) {
         let err = table(blocks).unwrap_err();
         assert!(err.contains(why), "{blocks:?}: {err}");
+    }
+
+    #[test]
+    fn a_systems_media_are_named_once_each_in_the_files_order() {
+        let file = "media = \"file\"\nmatch = [{ offset = 0, hex = \"00ff\" }]";
+        let cd = "media = \"cd\"\nmatch = [{ sector = 16, at = 1, text = \"CD001\" }]";
+        let systems = table(&[file, cd, file]).unwrap();
+        assert_eq!(systems.signatures.media(0), ["file", "cd"]);
     }
 
     #[test]
