@@ -6,6 +6,7 @@ import QtQuick
 QtObject {
     property string itemId
     property string title
+    property string region                  // a ROM game's, as the identification database names it; "" when unknown
     property bool running: false
     property bool closing: false
     property bool unavailable: false

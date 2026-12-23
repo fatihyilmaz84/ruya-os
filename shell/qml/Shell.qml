@@ -3457,6 +3457,16 @@ FocusScope {
         hintBar: hintBar
     }
 
+    // The focused card's full name, on the pages with a grid of covers (04 §5.13).
+    FocusedName {
+        objectName: "focusedName"
+        z: 30
+        u: root.u
+        marginX: root.marginX
+        hintBar: hintBar
+        fullName: root.slots.length > 0 ? root.slots[root.slots.length - 1].page?.focusedName ?? "" : ""
+    }
+
     HintBar {
         id: hintBar
         objectName: "hintBar"

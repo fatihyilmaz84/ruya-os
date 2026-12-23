@@ -118,6 +118,7 @@ QtObject {
     readonly property color inkLight: Themes.byKey("dreamglass").text
     readonly property color inkLightWarning: Themes.byKey("dreamglass").warningText
     readonly property color inkDark: Themes.byKey("daylight").text
+    readonly property color focusRingEdge: ThemeMath.ringEdge(focusRing, inkLight, inkDark)    // ArtRing's inner line (04 §4)
     readonly property color inkDarkWarning: Themes.byKey("daylight").warningText
     readonly property real trayHaloAlpha: 0.6
     readonly property color errorText: tok("errorText")
@@ -212,6 +213,7 @@ QtObject {
     function cardCoverCaption(lines) { return lines > 1 ? cardCaptionHeight : spaceXs + 30 }
     readonly property real glyphSize: 40    // controller button glyph (hint bar)
     readonly property real focusRingWidth: 4
+    readonly property real focusRingEdgeWidth: 2    // the line inside a ring that lies on a picture (ArtRing, 04 §4)
     readonly property real focusRingOffset: 7
     readonly property real hairline: 1      // outline of unfocused glass and neutral badges
     function hairlineAt(u) { return Math.max(1, hairline * u) }   // never thinner than a pixel
