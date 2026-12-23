@@ -365,6 +365,16 @@ Item {
             tryVerify(() => line.text === grid.currentItem.title && grid.currentIndex === 1)
         }
 
+        function test_no_name_line_under_the_launch_splash() {
+            size(1920, 1080)
+            const grid = start("versions", 22, "games")
+            const name = find("focusedName")
+            tryVerify(() => name.visible)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("launchSplash").activeFocus, 2000, "the launch splash")
+            verify(!name.visible)
+        }
+
         // The pill of a card in the row that peeks would stand in the line's way: it comes with the row.
         function test_a_peeking_card_draws_no_state_pill() {
             size(1920, 1080)
@@ -457,8 +467,10 @@ Item {
             const grid = start(data.scenario, data.items, data.tag)
             const title = titleOf(grid)
             tryCompare(title, "opacity", 0)
+            tryVerify(() => find("focusedName").visible, 2000, "the focused card's name")
             Library.resetMockForTests("empty")
             tryVerify(() => find(data.tag + "OpenStore").activeFocus, 2000, "Open Store has the focus")
+            verify(!find("focusedName").visible, "an empty grid has no name line")
             tryCompare(title, "opacity", 1)
         }
 

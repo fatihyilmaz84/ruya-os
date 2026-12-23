@@ -27,6 +27,7 @@
 #       The shell's own player (SoundPlayer.qml) is the shell's, not a kit file.
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, FadeMask; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
+#       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -49,6 +50,7 @@ $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressio
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 # (h) The kit's types no app may name.
 $InternalKitRe = [regex]'(?<!\w)(ArtRing|FadeMask)\b'
+$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|FadeMask|FocusedName|TailText)\b'      # outside apps/rom-manager/
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -236,8 +238,10 @@ function Invoke-Lint([string]$repo) {
         if (-not (Test-Path $dir)) { continue }
         foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' -and $_.Extension -in @(".qml", ".js") })) {
             $code = [regex]::Replace((ConvertTo-CodeOnly ([IO.File]::ReadAllText($f.FullName))), '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
-            foreach ($m in $InternalKitRe.Matches($code)) {
-                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): uses $($m.Groups[1].Value), an internal type of RuyaKit (docs/developers/api-surface.md); use a public component")
+            $rel = Get-Rel $f.FullName $repo
+            $internalRe = if ($rel -like "apps/rom-manager/*") { $InternalKitRe } else { $ConsoleKitRe }
+            foreach ($m in $internalRe.Matches($code)) {
+                $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses $($m.Groups[1].Value), an internal type of RuyaKit (docs/developers/api-surface.md); use a public component")
             }
         }
     }
@@ -301,6 +305,9 @@ if ($SelfTest) {
         "a QtMultimedia module include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.h" "#include <QtMultimedia/qaudiosink.h>`n" }, '^shell/kit/platform/Bad\.h:1: includes QtMultimedia/qaudiosink\.h, a QtMultimedia header')
         "an app that names an internal kit type" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`n// FadeMask in prose is fine`nItem { Kit.ArtRing {} }`n" }, '^apps/demo/qml/Bad\.qml:4: uses ArtRing, an internal type')
         "a sample that names an internal kit type" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FadeMask {} }`n" }, '^samples/demo/Bad\.qml:3: uses FadeMask, an internal type')
+        "an app that names the console's focused name line" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`nItem { Kit.FocusedName {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses FocusedName, an internal type')
+        "a sample that names TailText" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { TailText {} }`n" }, '^samples/demo/Bad\.qml:3: uses TailText, an internal type')
+        "an internal kit type in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FocusedName {} TailText {} ArtRing {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses ArtRing, an internal type')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {
