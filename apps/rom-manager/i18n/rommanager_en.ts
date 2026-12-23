@@ -126,7 +126,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+80"/>
+        <location filename="../qml/RomGamePage.qml" line="+86"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -237,12 +237,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+254"/>
+        <location line="+280"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-272"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -272,7 +272,7 @@
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+226"/>
+        <location line="+250"/>
         <source>Identified</source>
         <translation>Identified</translation>
     </message>
@@ -303,7 +303,7 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+41"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -331,7 +331,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+37"/>
+        <location filename="../qml/RomImportPage.qml" line="+38"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>Import</translation>
@@ -352,7 +352,7 @@
         <translation>Only the profile that started this import, or an admin, can cancel it.</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+108"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -797,7 +797,17 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+37"/>
+        <location filename="../qml/RomSystemPage.qml" line="+56"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -816,8 +826,43 @@
         <source>Details: %1</source>
         <translation>Details: %1</translation>
     </message>
+    <message>
+        <location line="+79"/>
+        <source>Default app</source>
+        <translation>Default app</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Not available</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>None installed</source>
+        <translation>None installed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <translation>Choose</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Default app can&apos;t be read right now.</source>
+        <translation>Default app can&apos;t be read right now.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not chosen yet</source>
+        <translation>Not chosen yet</translation>
+    </message>
     <message numerus="yes">
-        <location line="+64"/>
+        <location line="+67"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>

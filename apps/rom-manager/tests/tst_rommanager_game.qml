@@ -39,6 +39,7 @@ Item {
     SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
     SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteEntriesFinished" }
     SignalSpy { id: playSpy; target: RomsManage; signalName: "playFinished" }
+    SignalSpy { id: hasAppSpy; target: RomsManage; signalName: "hasAppFinished" }
     SignalSpy { id: fixSpy; target: RomsManage; signalName: "fixMatchFinished" }
     SignalSpy { id: candidatesSpy; target: RomsManage; signalName: "candidatesFinished" }
 
@@ -66,7 +67,7 @@ Item {
             hooks.setLanguage("en")
             Lifecycle.mockReset()
             RomsManage.mockReset()
-            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, fixSpy, candidatesSpy])
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, hasAppSpy, fixSpy, candidatesSpy])
                 spy.clear()
         }
 
@@ -1483,6 +1484,195 @@ Item {
             }
         }
 
+        // ---- Play and the app that plays it (RUY-1929, ADR-048 A31) ------------------------------------
+
+        // The page with HasApp's first answer in. `system` and `own`: the apps of the Nintendo system and the ports made for
+        // Alpha Quest.
+        function playableApp(system, own) {
+            verify(RomsManage.mockSetApps("system:nes", system))
+            verify(RomsManage.mockSetApps("rom:" + alpha, own ?? []))
+            const app = gameApp(alpha, "Alpha Quest")
+            tryVerify(() => app.page.playable.answer.status !== "")
+            return app
+        }
+
+        // What Play looks like, and the line that says why it is dimmed.
+        function playIs(app, dimmed, label) {
+            tryCompare(child(app.page, "gamePlay"), "dimmed", dimmed, 2000, label)
+            compare(shownIn(app.page, "gameNoApp"), dimmed, label)
+        }
+
+        function test_play_is_dimmed_only_when_no_app_plays_the_game_data() {
+            return [{ tag: "the system's app", system: ["Mesen"], own: [], dimmed: false },
+                    { tag: "a port only", system: [], own: ["A Port"], dimmed: false },
+                    { tag: "no app", system: [], own: [], dimmed: true }]
+        }
+        function test_play_is_dimmed_only_when_no_app_plays_the_game(data) {
+            const app = playableApp(data.system, data.own)
+            playIs(app, data.dimmed, data.tag)
+            verify(child(app.page, "gamePlay").activeFocus)
+            compare(app.hints.some(h => h.text === "Select"), !data.dimmed, "a dimmed Play names no A")
+            if (!data.dimmed)
+                return
+            compare(textOf(app.page, "gameNoApp"), "No app on this console plays Nintendo Entertainment System games yet.")
+            hooks.setLanguage("tr")
+            compare(textOf(app.page, "gameNoApp"), "Bu konsolda henüz Nintendo Entertainment System oyunlarını oynatan bir uygulama yok.")
+            const refused = spyOn(app.page, "refused")
+            press(Qt.Key_Return)
+            wait(30)
+            compare(refused.count, 1, "the error cue")
+            compare(playSpy.count, 0, "and no Play call")
+        }
+
+        // Loading and every other status leave Play alive: the shell decides.
+        function test_play_stays_alive_while_has_app_gives_no_no_data() {
+            return [{ tag: "loading", status: "" }, { tag: "failed", status: "failed" }, { tag: "not-found", status: "not-found" },
+                    { tag: "rate-limited", status: "rate-limited" }]
+        }
+        function test_play_stays_alive_while_has_app_gives_no_no(data) {
+            verify(RomsManage.mockSetApps("system:nes", []))
+            if (data.status === "")
+                RomsManage.mockHold("HasApp", true)
+            else
+                RomsManage.mockFail("HasApp", data.status)
+            const app = gameApp(alpha, "Alpha Quest")
+            if (data.status !== "")
+                tryVerify(() => app.page.playable.answer.status === data.status)
+            wait(30)
+            playIs(app, false, data.tag)
+            press(Qt.Key_Return)
+            tryCompare(playSpy, "count", 1)
+            RomsManage.mockAnswer("cancelled")
+        }
+
+        // One read when the page opens and one each time it is shown again, none for a change of other games: an app installed
+        // or removed meanwhile shows then. A match fixed to another system is read again at once.
+        function test_has_app_is_read_again_when_the_page_is_shown() {
+            const app = playableApp([], ["A Port"])
+            compare(hasAppSpy.count, 1)
+            playIs(app, false, "the port")
+            verify(RomsManage.mockSetApps("rom:" + alpha, []))
+            RomsManage.mockPut([{ id: gamma, title: "Changed" }])
+            wait(50)
+            compare(hasAppSpy.count, 1, "no polling, nothing for other games")
+            app.visible = false
+            app.visible = true
+            playIs(app, true, "the port went")
+            compare(hasAppSpy.count, 2)
+            verify(RomsManage.mockSetApps("system:nes", ["Mesen"]))
+            app.visible = false
+            app.visible = true
+            playIs(app, false, "an app came")
+            compare(hasAppSpy.count, 3)
+            verify(RomsManage.mockSetApps("system:megadrive", []))
+            RomsManage.mockPut([{ id: alpha, system: "megadrive" }])
+            playIs(app, true, "no app for the new system")
+            compare(hasAppSpy.count, 4)
+        }
+
+        // The reader opens no second read while one is on its way, and an older call's reply is dropped.
+        function test_has_app_counts_only_one_newest_read() {
+            RomsManage.mockHold("HasApp", true)
+            const app = gameApp(alpha, "Alpha Quest")
+            const reader = app.page.playable
+            const first = reader.call
+            verify(first > 0)
+            app.visible = false
+            app.visible = true
+            compare(reader.call, first, "shown again while the read is open: no second one")
+            reader.reload()
+            verify(reader.call > first)
+            RomsManage.hasAppFinished(first, "ok", false)
+            compare(reader.answer.status, "", "the older reply is dropped")
+            playIs(app, false, "and dims nothing")
+            RomsManage.mockHold("HasApp", false)
+            tryVerify(() => reader.answer.status === "ok")
+        }
+
+        // A Play answered "no-app" reads HasApp again: the page dims Play and says it once, in the status line. An app that
+        // comes takes that refusal away.
+        function test_a_no_app_answer_reads_has_app_again() {
+            const app = playableApp([], ["A Port"])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockSetApps("rom:" + alpha, []))
+            verify(RomsManage.mockAnswer("no-app"))
+            playIs(app, true, "the port was removed meanwhile")
+            compare(hasAppSpy.count, 2)
+            verify(!shownIn(app.page, "gameRefusal"), "one sentence, not two")
+            verify(child(app.page, "gamePlay").activeFocus)
+            verify(RomsManage.mockSetApps("system:nes", ["Mesen"]))
+            app.visible = false
+            app.visible = true
+            playIs(app, false, "installed meanwhile")
+            verify(!shownIn(app.page, "gameRefusal"), "the old refusal is gone")
+        }
+
+        // A re-read that fails after a "no-app" takes no sentence away: the player still sees why Play started nothing.
+        function test_a_failed_re_read_keeps_the_no_app_refusal_data() {
+            return [{ tag: "failed", status: "failed" }, { tag: "rate-limited", status: "rate-limited" }]
+        }
+        function test_a_failed_re_read_keeps_the_no_app_refusal(data) {
+            verify(RomsManage.mockSetApps("system:nes", []))
+            verify(RomsManage.mockSetApps("rom:" + alpha, ["A Port"]))
+            const app = gameApp(alpha, "Alpha Quest")
+            tryCompare(hasAppSpy, "count", 1)
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            RomsManage.mockFail("HasApp", data.status)
+            verify(RomsManage.mockAnswer("no-app"))
+            tryCompare(hasAppSpy, "count", 2)
+            compare(app.page.playing.problem, "no-app")
+            verify(shownIn(app.page, "gameRefusal"), "the sentence stays")
+            compare(textOf(app.page, "gameRefusal"), "No app on this console plays Nintendo Entertainment System games yet.")
+            playIs(app, false, data.tag)
+        }
+
+        // The shell said "no-app" while HasApp still says there is one: the re-read is no news, the sentence stays.
+        function test_a_no_app_answer_stays_while_has_app_says_the_same_as_before() {
+            const app = playableApp(["Mesen"], [])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockAnswer("no-app"))
+            tryCompare(hasAppSpy, "count", 2)
+            verify(shownIn(app.page, "gameRefusal"), "the sentence stays")
+            playIs(app, false, "Play is alive")
+        }
+
+        // An app that comes after a failed read still takes the old refusal away.
+        function test_an_app_that_came_after_a_failed_read_clears_the_refusal() {
+            const app = playableApp([], ["A Port"])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockSetApps("rom:" + alpha, []))
+            verify(RomsManage.mockAnswer("no-app"))
+            playIs(app, true, "the port went")
+            RomsManage.mockFail("HasApp", "failed")
+            app.visible = false
+            app.visible = true
+            playIs(app, false, "a failed read dims nothing")
+            verify(shownIn(app.page, "gameRefusal"), "and takes no sentence away")
+            RomsManage.mockFail("HasApp", "")
+            verify(RomsManage.mockSetApps("system:nes", ["Mesen"]))
+            app.visible = false
+            app.visible = true
+            tryVerify(() => !shownIn(app.page, "gameRefusal"), 2000, "an app came: the refusal is gone")
+        }
+
+        // Each profile is told by the console what it may play: the page asks as whoever runs it, and keeps nothing of the
+        // profile before.
+        function test_two_profiles_each_read_their_own_answer() {
+            const first = playableApp([], [])
+            playIs(first, true, "the admin's console has no app")
+            first.destroy()
+            wait(30)
+            verify(RomsManage.mockRole("standard"))
+            registerSpy.clear()
+            const second = playableApp(["Mesen"], [])
+            playIs(second, false, "the second profile's answer")
+            compare(hasAppSpy.count, 2)
+        }
+
         // ---- Delete -----------------------------------------------------------------------------------
 
         // Delete asks the door for the entry's id alone: the shell opens its card; Cancel leaves the page as it was, with no
@@ -1748,6 +1938,8 @@ Item {
                 { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
                                    RomsManage.mockAnswer("no-app"); tryVerify(() => app.page.playing.problem === "no-app", 2000) } },
+                { name: "noapp", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockSetApps("system:nes", []),
+                  finish: app => tryVerify(() => app.page.noApp, 2000) },
                 { name: "set", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",
