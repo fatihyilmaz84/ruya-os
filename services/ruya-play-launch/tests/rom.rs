@@ -136,6 +136,17 @@ fn rom_in_the_command_is_fetched_once_and_substituted() {
 }
 
 #[test]
+fn a_rom_placeholder_in_run_env_stays_literal() {
+    let mut g = rom_port();
+    g.manifest["run"]["env"] = json!({"GAME_ROM": "${rom}"});
+    let mut os = installed(&g);
+    let mut door = FakeDoor::reachable(vec![single(ID1, SHA_A)], one_fd());
+    let cmd = start(&mut os, &mut door).unwrap();
+    assert_eq!(cmd.argv, ["/app/payload/game", "/proc/self/fd/20"]);
+    assert_eq!(cmd.env["GAME_ROM"], "${rom}");
+}
+
+#[test]
 fn a_once_step_that_is_done_asks_for_nothing_and_one_that_is_pending_asks_once() {
     let mut g = port(json!(["${payload}/game"]));
     g.manifest["run"]["setup"] = json!([{"id": "unpack", "command": ["${payload}/game", "--unpack", "${rom}"], "once": true}]);

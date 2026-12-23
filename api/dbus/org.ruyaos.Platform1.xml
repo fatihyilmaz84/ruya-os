@@ -152,9 +152,11 @@
                         Library1's candidate set for it (its system's apps and the ports made for
                         this game) is empty; narrower than Session1's "no-app" (which also covers an
                         app the player has not chosen)
-    "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
-                        never returned until in-place locations exist (ADR-048 A11 point 10);
-                        ManageResponse of Play: a member of the entry is on a drive that is absent
+    "unavailable"       Roms.OpenRom: a held id whose drive is absent; declared, not returned.
+                        ManageResponse of Play (no other request's): a member of the entry is on a
+                        drive that is absent. Today the whole collection is on the console
+                        ("internal"), so a console sends neither; a mock can send the second.
+                        In-place locations are planned (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission: an allow for an app that
                         is not installed, or whose build is not known now; SetPermission of a "roms.<system>"
@@ -775,18 +777,21 @@
          shell takes the game page's own Play decision through its own launch path (with no app
          chosen yet, its Play-with picker opens over the shell and the game starts on the
          player's choice) as soon as it has read the game's Play-with answer, and answers.
-         ManageResponse tells "ok" (the shell took the act: the game is starting, or the picker
+
+         Two answers. The call's own, at once: "ok" and the request id (the request is open,
+         nothing has started yet), or "not-an-app", "invalid-argument", "not-allowed", "busy",
+         "rate-limited" or "failed" with no request. Later, the ManageResponse of that id tells
+         "ok" (the shell took the act: the game is starting, or the picker
          is shown; how the launch ends is the shell's to show, not the app's), "not-found" (the
          Library holds no such game), "no-app" (no installed app plays the entry: Library1's
          candidate set for it is empty, as HasApp tells), "unavailable" (a member's drive is absent: the
-         game cannot start now) or "failed" (the asking app is not the one in front, as the
+         game cannot start now), "cancelled" (below) or "failed" (the asking app is not the one in front, as the
          player uses it: behind a game or Home, under the shell's menu, the screen covered;
          another launch or play in progress; or an error). The shell shows no notice for a
          refused Play of an app: the app tells the player. Only the app in front may start a game: consent follows a
          player act. A request of a profile that is no longer the active one is not answered
-         by the shell: the door closes it ("cancelled"). Any admitted profile but a guest may
-         ask. The answer: "ok" and the request id, "not-an-app",
-         "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
+         by the shell: the door closes it ("cancelled"), as it closes one after 600 s or on a
+         deny of "roms.manage". Any admitted profile but a guest may ask. -->
     <method name="Play">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -899,7 +904,7 @@
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
-         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" or "failed". `job` is the import
+         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play only) or "failed". `job` is the import
          job's id for an "ok" StartImport, else "". A "cancelled" after the profile left the
          active seat (a switch or a lock) does not say the action did not run: a confirmed
          delete may have finished, a started import may still run; list the entries again
