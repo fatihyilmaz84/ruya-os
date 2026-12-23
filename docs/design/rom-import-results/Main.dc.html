@@ -66,6 +66,8 @@ body{margin:0}
 .sline{font-size:24px;line-height:30px}
 .lst{display:flex;flex-direction:column;gap:16px;overflow:hidden}
 .pr{display:flex;flex-direction:column;justify-content:center;gap:4px;height:96px;border-radius:32px;padding:0 36px;box-sizing:border-box;flex:0 0 auto}
+.pr.wrap{height:126px}
+.pr.wrap .pl .one{white-space:normal}
 .pr .pn{font-size:30px;line-height:36px}
 .pr .pl{display:flex;justify-content:space-between;gap:24px;font-size:24px;line-height:30px;white-space:nowrap}
 .smid{display:flex;flex-direction:column;align-items:center;text-align:center;gap:36px;margin-top:36px}
@@ -79,7 +81,7 @@ body{margin:0}
 .sumb{border-radius:32px;padding:36px;display:flex;flex-direction:column;gap:16px}
 .noteR{font-size:24px;line-height:29px;color:var(--textDim);padding:0 24px}
 .pick{position:absolute;box-sizing:border-box;z-index:8;top:120px;width:996px;border-radius:32px;padding:48px;display:flex;flex-direction:column;gap:24px}
-.dcard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:1020px;box-sizing:border-box;z-index:9}
+.dcard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:1020px;max-width:calc(100% - 96px);box-sizing:border-box;z-index:9}
 .dcard .dt{font-size:48px;font-weight:600;line-height:1.2}
 .dcard .dn{font-size:30px;line-height:1.3;max-width:900px}
 .dcard .detail{max-width:900px;line-height:1.3}
@@ -124,8 +126,8 @@ body{margin:0}
 <div class="sheet rw-glass opaque rw-shadow-panel" style="position:absolute;left:{{res.x}}px;top:{{y}}px;width:{{res.w}}px">
 <div class="shead"><span class="ri l {{res.icoCls}}">{{res.icon}}</span><div class="st"><span class="t-headline one">{{res.title}}</span><sc-for list="{{res.lines}}" as="l"><span class="sline {{l.cls}}">{{l.t}}</span></sc-for></div></div>
 <sc-if value="{{res.rows}}">
-<div class="glabel" style="margin-top:36px">{{res.label}}</div>
-<div class="lst" style="margin-top:16px;height:{{res.h}}px"><sc-for list="{{res.rows}}" as="r"><div class="pr rw-glass {{r.cls}}"><span class="pn one">{{r.name}}</span><div class="pl"><span class="one">{{r.why}}</span><sc-if value="{{r.code}}"><span>{{r.code}}</span></sc-if></div></div></sc-for></div>
+<sc-if value="{{res.label}}"><div class="glabel" style="margin-top:36px">{{res.label}}</div></sc-if>
+<div class="lst" style="margin-top:{{res.gap}}px;height:{{res.h}}px"><sc-for list="{{res.rows}}" as="r"><div class="pr rw-glass {{r.cls}}"><span class="pn one">{{r.name}}</span><div class="pl"><span class="one">{{r.why}}</span><sc-if value="{{r.code}}"><span>{{r.code}}</span></sc-if></div></div></sc-for></div>
 </sc-if>
 <sc-if value="{{res.mid}}">
 <div class="smid"><span class="m">{{res.mid.text}}</span><sc-if value="{{res.mid.btns}}"><div class="btnrow"><sc-for list="{{res.mid.btns}}" as="b"><span class="rw-btn {{b.cls}}">{{b.t}}</span></sc-for></div></sc-if></div>
@@ -144,15 +146,15 @@ body{margin:0}
 </sc-if>
 
 <sc-if value="{{pick}}">
-<div class="pick rw-glass strong tint" style="position:absolute;left:462px">
+<div class="pick rw-glass strong tint" style="position:absolute;left:{{pick.x}}px;top:{{pick.y}}px;width:{{pick.w}}px">
 <div><div class="t-title one">{{pick.title}}</div><div class="one" style="font-size:30px;line-height:36px">{{pick.file}}</div><sc-if value="{{pick.sub}}"><div style="font-size:24px;line-height:30px;padding-top:8px">{{pick.sub}}</div></sc-if></div>
-<div class="lst"><sc-for list="{{pick.rows}}" as="r"><div class="rw-row rw-glass {{r.cls}}"><span class="lbl">{{r.label}}</span></div></sc-for></div>
-<div class="{{pick.statCls}}" style="font-size:24px;line-height:30px;min-height:30px">{{pick.stat}}</div>
+<div class="lst" style="height:{{pick.h}}px"><sc-for list="{{pick.rows}}" as="r"><sc-if value="{{r.head}}"><div class="glabel">{{r.head}}</div></sc-if><sc-if value="{{r.label}}"><div class="rw-row rw-glass {{r.cls}}" style="flex:0 0 auto"><span class="lbl">{{r.label}}</span></div></sc-if></sc-for></div>
+<sc-if value="{{pick.line}}"><div class="{{pick.statCls}}" style="font-size:24px;line-height:30px;min-height:30px">{{pick.stat}}</div></sc-if>
 </div>
 </sc-if>
 
 <sc-if value="{{card}}">
-<div class="dcard rw-dialog"><span class="dt">{{card.title}}</span><span class="dn">{{card.names}}</span><span class="detail">{{card.text}}</span><div class="buttons"><span class="rw-btn secondary is-focus">{{card.no}}</span><span class="rw-btn danger">{{card.yes}}</span></div><span class="dc">{{card.by}}</span></div>
+<div class="dcard rw-dialog"><span class="dt">{{card.title}}</span><sc-if value="{{card.names}}"><span class="dn">{{card.names}}</span></sc-if><sc-if value="{{card.text}}"><span class="detail">{{card.text}}</span></sc-if><sc-if value="{{card.stays}}"><span class="dn">{{card.stays}}</span></sc-if><div class="buttons"><span class="rw-btn secondary is-focus">{{card.no}}</span><span class="rw-btn {{card.yesCls}}">{{card.yes}}</span></div><sc-if value="{{card.by}}"><span class="dc">{{card.by}}</span></sc-if></div>
 </sc-if>
 
 <div class="hints rw-hints" style="left:{{x}}px;bottom:{{y}}px"><sc-for list="{{hints}}" as="h"><span class="rw-hint"><span class="rw-glyph {{h.pill}}">{{h.g}}</span><sc-if value="{{h.g2}}"><span class="rw-glyph pill">{{h.g2}}</span></sc-if><span>{{h.t}}</span></span></sc-for></div>
@@ -198,36 +200,37 @@ class Component extends DCLogic {
       'too-large': L('This file is too big to import.', 'Bu dosya içe aktarmak için çok büyük.'),
       'bad-name': L('This name can’t be used. Rename it on a computer.', 'Bu ad kullanılamaz. Bir bilgisayarda yeniden adlandırın.'),
       'not-a-file': L('This is not a game file.', 'Bu bir oyun dosyası değil.'),
-      'bad-set': L('This disc list doesn’t match the files beside it.', 'Bu disk listesi yanındaki dosyalarla uyuşmuyor.'),
+      'bad-set': L('Part of this disc game is missing or doesn’t match.', 'Bu disk oyununun bir parçası eksik ya da uyuşmuyor.'),
       'too-many-files': L('Too many files here. The rest was not looked at.', 'Burada çok fazla dosya var. Gerisine bakılmadı.'),
       duplicate: L('This game is already in the library.', 'Bu oyun zaten kitaplığınızda.'),
-      'no-space': L('No space was left. Free some, then import again.', 'Yer kalmadı. Yer açıp yeniden içe aktarın.'),
+      'no-space': L('There was no space left. Free up space in Settings > Storage, then import again.', 'Yer kalmadı. Ayarlar > Depolama’dan yer açıp yeniden içe aktarın.'),
       failed: L('This game couldn’t be added. Import it again.', 'Bu oyun eklenemedi. Yeniden içe aktarın.') };
     const P = (name, reason, cls, code) => ({ name, why: why[reason], cls: cls || '', code: code ? L('Details: ', 'Ayrıntılar: ') + code : '' });
-    const sheet = (o) => { if (!jobs) jobTab(); const w = Math.min(1296, W - 96); res = Object.assign({ w, x: (W - w) / 2, icon: ic.check, icoCls: 'f', title: '', lines: [], rows: null, mid: null, h: 0, label: '' }, o); hints = o.hints ?? [G('B', c.close)]; };
+    const sheet = (o) => { if (!jobs) jobTab(); const w = Math.min(1296, W - 96); res = Object.assign({ w, x: (W - w) / 2, icon: ic.check, icoCls: 'f', title: '', lines: [], rows: null, mid: null, h: 0, label: '' }, o); res.gap = res.label ? 16 : 36; hints = o.hints ?? [G('B', c.close)]; };
     const drive = 'SANDISK · ' + dec('3.2 GB') + ' · ' + c.ago;
     const added = (n) => (n ? L(num(n) + ' games added', num(n) + ' oyun eklendi') : L('No games added', 'Hiç oyun eklenmedi'));
     const counts = (pr, du, no) => [pr ? L(num(pr) + (pr === 1 ? ' problem' : ' problems'), num(pr) + ' sorun') : '', du ? L(num(du) + ' already in the library', num(du) + ' oyun zaten kitaplığınızda') : '', no ? L(num(no) + ' files are not games', num(no) + ' dosya oyun değil') : ''].filter(Boolean).join(' · ');
-    const needs = L('7 files on this console need a system. Choose it in ROM Manager.', 'Bu konsolda 7 dosya için sistem gerekiyor. ROM Yöneticisi’nde seçin.');
+    const cant = L('7 files on this console can’t be played yet.', 'Bu konsolda 7 dosya henüz oynanamıyor.');
+    const needs = cant + ' ' + (st === 'r-std' ? L('An admin can choose their system in ROM Manager.', 'Sistemlerini bir yönetici ROM Yöneticisi’nde seçebilir.') : L('Choose their system in ROM Manager.', 'Sistemlerini ROM Yöneticisi’nde seçin.'));
     const T = (t, cls) => ({ t, cls: cls || '' });
     const mid = (s, n) => (s.length <= n ? s : s.slice(0, Math.ceil(n * 0.6)).trimEnd() + '…' + s.slice(-Math.floor(n * 0.4)));
     const nots = L('Not added', 'Eklenmeyenler');
     const listed = (rows, room) => { const full = rows.length * 112 - 16; const fit = Math.floor((room - 48 + 16) / 112); if (full <= room) return { rows, h: full }; if (rows[fit]) rows[fit].cls += ' pk'; return { rows, h: fit * 112 - 16 + 48 }; };
-    const few = () => [P('Hollow Lantern.cue', 'bad-set', 'is-focus'), P('Old collection.7z', 'unsupported'), P('Harbor pack.zip · Brass Harbor.sfc', 'damaged'), P('Lanternfall (Disc 1).cue', 'duplicate'), P('Moss & Mortar.sfc', 'duplicate'), P('Starfall Rally.sfc', 'duplicate'), P('Tidepool Tennis.gba', 'duplicate')];
-    if (st === 'r-few') {
-      const l = big ? { rows: few(), h: 144 } : listed(few(), 560);
-      if (big) l.rows[1].cls = 'pk';
-      sheet(Object.assign({ title: added(36), lines: big ? [T(counts(3, 4, 14))] : [T(drive), T(counts(3, 4, 14)), T(needs)], label: nots }, l));
+    const few = () => [P('Crystal Keep.sfc', 'no-space', 'is-focus'), P('Hollow Lantern.cue', 'bad-set'), P('Harbor pack.zip · Brass Harbor.sfc', 'damaged'), P('Lanternfall (Disc 1).cue', 'duplicate'), P('Moss & Mortar.sfc', 'duplicate'), P('Starfall Rally.sfc', 'duplicate'), P('Tidepool Tennis.gba', 'duplicate')];
+    if (st === 'r-few' || st === 'r-std') {
+      const l = big ? { rows: few(), h: 190 } : listed(few(), 560);
+      if (big) { l.rows[0].cls += ' wrap'; l.rows[1].cls = 'pk'; }
+      sheet(Object.assign({ title: added(36), lines: big ? [T(counts(3, 4, 0)), T(cant)] : [T(drive), T(counts(3, 4, 14)), T(needs)], label: big ? '' : nots }, l));
     } else if (st === 'r-none') {
       sheet({ title: added(36), lines: [T(drive), T(counts(0, 0, 14))], mid: { text: L('There were no problems.', 'Sorun çıkmadı.'), btns: [{ t: c.close, cls: 'secondary is-focus' }] }, hints: [G('A', c.select), G('B', c.close)] });
     } else if (st === 'r-many') {
       jobTab(); jobs.rows[0].line = added(1203) + ' · ' + counts(214, 0, 0) + ' · ' + c.ago; jobs.rows[0].name = L('Family games and holiday videos', 'Aile oyunları ve tatil videoları');
-      const l = listed([P(mid('Ironbark Knights: The Long Winter of the Northern Marches Special Edition (Europe) (En,Fr,De,Es,It) (Rev 2).iso', 66), 'too-large'), P('Crystal Keep.sfc', 'no-space', 'is-focus'), P('Driftwood Derby.gba', 'no-space'), P('Pocket Comets.gb', 'no-space'), P('Night Orchard.sfc', 'no-space')], 560);
+      const l = listed([P('SNES/Crystal Keep.sfc', 'no-space'), P(L('Backup/old drive/…/Crystal Keep.sfc', 'Yedek/eski sürücü/…/Crystal Keep.sfc'), 'no-space', 'is-focus'), P('Driftwood Derby.gba', 'no-space'), P('Pocket Comets.gb', 'no-space'), P(mid('Ironbark Knights: The Long Winter of the Northern Marches Special Edition (Europe) (En,Fr,De,Es,It) (Rev 2).iso', 66), 'too-large')], 560);
       sheet(Object.assign({ title: added(1203), lines: [T(drive.replace('SANDISK', L('Family games and holiday videos', 'Aile oyunları ve tatil videoları'))), T(counts(214, 1040, 2310)), T(needs)], label: nots + L(' · showing 16 of 1,254', ' · gösterilen: 16 / 1.254') }, l));
     } else if (st === 'r-reasons') {
       const names = { unreadable: 'Night Orchard.sfc', damaged: 'Harbor pack.zip · Brass Harbor.sfc', unsupported: 'Old collection.7z', 'too-large': 'Glass Meridian.iso', 'bad-name': 'Pocket ? Comets.gb', 'not-a-file': 'Games', 'bad-set': 'Hollow Lantern.cue', 'too-many-files': L('The drive', 'Sürücü'), 'no-space': 'Crystal Keep.sfc', failed: 'Tin Parade.gba', duplicate: 'Lanternfall (Disc 1).cue' };
-      const order = ['unreadable', 'damaged', 'unsupported', 'too-large', 'bad-name', 'not-a-file', 'bad-set', 'too-many-files', 'no-space', 'failed', 'duplicate'];
-      const rows = order.map((r, i) => P(names[r], r, i === 0 ? 'is-focus' : '', r === 'failed' ? 'failed' : ''));
+      const order = ['no-space', 'unreadable', 'damaged', 'unsupported', 'too-large', 'bad-name', 'not-a-file', 'bad-set', 'too-many-files', 'failed', 'duplicate'];
+      const rows = order.map((r, i) => P(names[r], r, i === 0 ? 'is-focus' : '', r === 'failed' ? 'copy-failed' : ''));
       sheet({ title: added(36), lines: [T(drive), T(counts(10, 1, 14))], label: nots, rows, h: 11 * 112 - 16 });
     } else if (st === 'r-zero') {
       jobTab(); jobs.rows[0].line = added(0) + ' · ' + c.ago;
@@ -250,7 +253,7 @@ class Component extends DCLogic {
       jobTab();
       const R = (label, det, cls) => ({ label, det, cls: cls || '' });
       pre = { title: L('Import from SANDISK', 'SANDISK sürücüsünden içe aktar'), sub: 'exFAT · ' + dec('29.8 GB') + ' · ' + L('51 files in 6 folders', '6 klasörde 51 dosya'), found: L('Found on the drive', 'Sürücüde bulundu'), not: L('Not imported', 'İçe aktarılmayacaklar'),
-        rows: [R('Super Nintendo', L('18 games · 38 MB', '18 oyun · 38 MB')), R('Game Boy Advance', L('15 games · 96 MB', '15 oyun · 96 MB')), R(L('Needs a system', 'Sistem gerekli'), L('8 games · 5 not checked yet · 2.9 GB', '8 oyun · henüz denetlenmeyen: 5 · 2,9 GB'), 'is-focus')],
+        rows: [R('Super Nintendo', L('18 games · 38 MB', '18 oyun · 38 MB')), R('Game Boy Advance', L('15 games · 96 MB', '15 oyun · 96 MB')), R(L('Needs a system', 'Sistem gerekiyor'), L('8 games · 5 not checked yet · 2.9 GB', '8 oyun · henüz denetlenmeyen: 5 · 2,9 GB'), 'is-focus')],
         skips: [T(L('2 are already in your library and are skipped.', '2 oyun zaten kitaplığınızda; atlanır.')), T(L('14 files are not games and stay on the drive.', '14 dosya oyun değil; sürücüde kalır.'))],
         k: L('To copy', 'Kopyalanacak'), big: dec('3.0 GB'), free: L('412 GB free on this console', 'Bu konsolda 412 GB boş'), note: L('The drive is not changed, and nothing on it is run.', 'Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz.'),
         go: L('Import 41 games', '41 oyunu içe aktar'), no: c.cancel, needs: L('The import checks the 5 files. Those that need a system wait in ROM Manager.', 'İçe aktarma 5 dosyayı denetler. Sistem gerekenler ROM Yöneticisi’nde bekler.') };
@@ -270,6 +273,19 @@ class Component extends DCLogic {
       }
     }
 
+    // ---- the picker: "On this console" in the Systems tab's order, then every system by name
+    const JUMP = G('LB', L('Jump', 'Atla'), true, 'RB');
+    const picker = (file, sub, at, stat) => {
+      const S = (label, cls) => ({ label, cls: cls || '', head: '' }), hd = (head) => ({ head, label: '', cls: '' });
+      const on = hd(L('On this console', 'Bu konsolda')), every = hd(L('All systems', 'Tüm sistemler'));
+      let rows, h = 505;
+      if (at === 'all') rows = [every, S('3DO', 'is-focus'), S('Amiga'), S('Amiga CD32'), S('Amstrad CPC'), S('Arcade', 'pk')];
+      else if (at === 'ps') rows = [S('Master System'), S('PlayStation', 'is-focus'), every, S('3DO'), S('Amiga'), S('Amiga CD32', 'pk')];
+      else rows = [on, S('Super Nintendo', 'is-focus'), S('Game Boy Advance'), S('Game Boy'), S('Mega Drive'), S('Master System', 'pk')];
+      if (big) { rows = rows.slice(0, 3); rows[2].cls = 'pk'; h = 205; }
+      return { x: big ? 48 : 462, y: big ? 27 : 120, w: big ? 864 : 996, title: L('Which system is it?', 'Hangi sistem?'), file, sub: big ? '' : sub, rows, h, stat: stat || '', statCls: 'err', line: !big };
+    };
+
     // ---- 2 and 3 the files that need a system
     if (kind === 'n') {
       title = big ? '' : L('Needs a system', 'Sistem gerekiyor');
@@ -277,24 +293,33 @@ class Component extends DCLogic {
       const d2 = (s) => L('2 discs · ' + s, '2 disk · ' + dec(s));
       const all = F(L('All files', 'Tüm dosyalar'), ''); all.det = L('22 files · 9.4 GB', '22 dosya · 9,4 GB');
       let rows = [all, F('Brass Harbor.iso', '640 MB'), F('Crystal Keep.chd', '410 MB'), Object.assign(F('Lanternfall', ''), { det: d2('1.3 GB') }), F('Moss & Mortar.iso', '512 MB'), F('Night Orchard.iso', '702 MB')];
-      const setFoot = (n, total, o) => Object.assign({ chosen: big ? L(num(n) + ' of ' + num(total), num(n) + ' / ' + num(total)) : n ? L(num(n) + ' of ' + num(total) + ' chosen', num(total) + ' dosya · seçilen: ' + num(n)) : L('None chosen', 'Seçilen yok'), del: c.del, delCls: '', delDim: n ? '' : 'dimb', sys: c.sysBtn, sysCls: '', sysDim: n ? '' : 'dimb', stat: '', statCls: '' }, o || {});
+      const setFoot = (n, total, o) => Object.assign({ chosen: big ? L('Chosen: ', 'Seçilen: ') + num(n) + ' / ' + num(total) : n ? L(num(n) + ' of ' + num(total) + ' chosen', 'Seçilen: ' + num(n) + ' / ' + num(total)) : L('None chosen', 'Seçilen yok'), del: c.del, delCls: '', delDim: n ? '' : 'dimb', sys: c.sysBtn, sysCls: '', sysDim: n ? '' : 'dimb', stat: '', statCls: '' }, o || {});
       const put = (rs, foot) => {
         let h = rs.length * 128 - 16;
         if (big) { rs = rs.slice(1, 3); rs[1].cls += ' pk'; h = 160; } else if (rs.length > 4) { rs[4].cls += ' pk'; h = 544; }
         files = Object.assign({ small: big ? 'small' : '', top: big ? 135 : 258, w: Math.min(1200, inner), h, rows: rs }, foot);
       };
-      const H4 = (a) => [G('A', a), G('Start', c.sysBtn, true), G('B', c.back), LR];
+      const H4 = (a) => [G('A', a), G('B', c.back), LR];
       const mark = (ix) => ix.forEach((i) => { rows[i].on = true; });
       hints = H4(c.choose);
       if (st === 'n-list') { rows[1].cls = 'is-focus'; put(rows, setFoot(0, 22)); hints = [G('A', c.choose), G('B', c.back), LR]; }
       else if (st === 'n-some') { mark([1, 2, 3]); put(rows, setFoot(3, 22, { sysCls: 'is-focus' })); hints = [G('A', c.select), G('B', c.back), LR]; }
       else if (st === 'n-all') { mark([0, 1, 2, 3, 4, 5]); rows[0].cls = 'is-focus'; put(rows, setFoot(22, 22)); hints = H4(c.leave); }
-      else if (st === 'n-pick' || st === 'n-pickone' || st === 'n-working') {
+      else if (st.startsWith('n-pick') || st === 'n-working' || st === 'n-confirm') {
         const one = st === 'n-pickone';
-        mark(one ? [1] : [1, 2, 3]); put(rows, setFoot(one ? 1 : 3, 22));
-        pick = { title: L('Which system is it?', 'Hangi sistem?'), file: one ? 'Brass Harbor.iso' : L('3 files', '3 dosya'), sub: one ? L('This file has no system yet. Pick the one it belongs to.', 'Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.') : L('Pick the one these files all belong to.', 'Bu dosyaların hepsinin ait olduğu sistemi seçin.'),
-          rows: ['Neo Geo CD', 'PC Engine CD', 'PC-FX', 'PlayStation', 'PlayStation 2', 'PlayStation Portable'].map((label, i) => ({ label, cls: i === 3 ? 'is-focus' : i === 0 || i === 5 ? 'pk' : '' })), stat: st === 'n-working' ? c.working : '', statCls: '' };
-        hints = [G('A', c.select), G('B', c.close)];
+        mark(one ? [1] : [0, 1, 2, 3, 4, 5]); put(rows, setFoot(one ? 1 : 22, 22));
+        pick = picker(one ? 'Brass Harbor.iso' : L('22 files', '22 dosya'), one ? L('This file has no system yet. Pick the one it belongs to.', 'Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.') : L('Pick the one these files all belong to.', 'Bu dosyaların hepsinin ait olduğu sistemi seçin.'), st === 'n-pickall' ? 'all' : st === 'n-pickone' || st === 'n-pick' ? 'top' : 'ps');
+        if (st === 'n-working') { pick.stat = c.working; pick.statCls = ''; }
+        hints = [G('A', c.select), JUMP, G('B', c.close)];
+        if (st === 'n-confirm') {
+          pick = null;
+          card = { title: L('Add 22 files to PlayStation?', '22 dosya PlayStation’a eklensin mi?'), no: c.cancel, yes: L('Add', 'Ekle'), yesCls: 'primary' };
+          hints = [G('A', c.select), G('B', c.cancel)];
+        }
+      } else if (st === 'n-failed') {
+        const bad = L('Something went wrong. Try again.', 'Bir şeyler ters gitti. Yeniden deneyin.');
+        rows = [Object.assign(all, { det: L('2 files · 1.1 GB', '2 dosya · 1,1 GB') }), F('Brass Harbor.iso', '', { det: bad, detCls: 'err', on: true }), F('Crystal Keep.chd', '', { det: bad, detCls: 'err', on: true })];
+        put(rows, setFoot(2, 2, { sysCls: 'is-focus', stat: L('20 games added to PlayStation. 2 files were not added.', 'PlayStation: 20 oyun eklendi. 2 dosya eklenmedi.'), statCls: 'err' })); hints = [G('A', c.select), G('B', c.back), LR];
       } else if (st === 'n-twin') {
         rows[1] = F('Brass Harbor.iso', '', { det: have('Brass Harbor'), detCls: 'warn', on: true }); put(rows, setFoot(1, 22, { delCls: 'is-focus', stat: L('This file is a copy of a game you have.', 'Bu dosya, sizde olan bir oyunun kopyası.'), statCls: 'warn' }));
         hints = [G('A', c.select), G('B', c.back), LR];
@@ -314,10 +339,10 @@ class Component extends DCLogic {
         rows[1].cls = 'is-focus'; put(rows, setFoot(0, 22, { stat: L('Only an admin can choose a system or delete files.', 'Sistem seçmeyi ya da dosya silmeyi yalnızca bir yönetici yapabilir.') })); hints = [G('B', c.back), LR];
       } else if (st === 'n-busy') {
         mark([1, 2, 3]); put(rows, setFoot(3, 22, { sysCls: 'is-focus', stat: L('The game library is busy. Try again in a moment.', 'Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.'), statCls: 'err' })); hints = [G('A', c.select), G('B', c.back), LR];
-      } else if (st === 'n-delete') {
+      } else if (st === 'n-delete' || st === 'n-delcopies') {
         mark([1, 2, 3]); put(rows, setFoot(3, 22));
         card = { title: L('Delete 3 files?', '3 dosya silinsin mi?'), names: 'Brass Harbor, Crystal Keep, Lanternfall', text: L('The files are removed from this console’s ROM collection, for every profile. The drive they came from keeps its own copies. This can’t be undone.', 'Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.'),
-          no: c.cancel, yes: L('Delete 3 files', '3 dosyayı sil'), by: L('Asked by ROM Manager.', 'İsteyen: ROM Yöneticisi.') };
+          no: c.cancel, yes: L('Delete 3 files', '3 dosyayı sil'), by: L('Asked by ROM Manager.', 'İsteyen: ROM Yöneticisi.'), yesCls: 'danger', stays: st === 'n-delcopies' ? L('The games in your library stay.', 'Kitaplığınızdaki oyunlar kalır.') : '' };
         hints = [G('A', c.select), G('B', c.cancel)];
       } else if (st === 'n-loading') { tabFocus = true; hints = [G('B', c.back), LR]; }
       else if (st === 'n-error') {
@@ -330,8 +355,8 @@ class Component extends DCLogic {
     // ---- 3 the same answer on a game's own page (Choose another system…)
     if (kind === 'f') {
       count = ''; title = 'Brass Harbor';
-      pick = { title: L('Which system is it?', 'Hangi sistem?'), file: 'Brass Harbor.iso', sub: '', rows: ['Neo Geo CD', 'PC Engine CD', 'PC-FX', 'PlayStation', 'PlayStation 2', 'PlayStation Portable'].map((label, i) => ({ label, cls: i === 3 ? 'is-focus' : i === 0 || i === 5 ? 'pk' : '' })), stat: have('Brass Harbor (Europe)'), statCls: 'err' };
-      hints = [G('A', c.select), G('B', c.back)];
+      pick = picker('Brass Harbor.iso', '', 'ps', have('Brass Harbor (Europe)'));
+      hints = [G('A', c.select), JUMP, G('B', c.back)];
     }
     const tabs = [L('Systems', 'Sistemler'), L('Import', 'İçe aktar'), L('Settings', 'Ayarlar')].map((label, i) => ({ label, cls: (i === tab ? 'cur ' : '') + (tabFocus && i === tab ? 'fo' : '') }));
     if (big) count = '';

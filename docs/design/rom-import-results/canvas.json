@@ -80,9 +80,25 @@
    "title": "a few problems: opens on the first row · Türkçe · 200 %",
    "page": "result"
   },
-  "Result-none.dc.html": {
+  "Result-few-standard.dc.html": {
    "x": 0,
    "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "the same for a profile that is no admin",
+   "page": "result"
+  },
+  "Result-few-standard-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "the same for a profile that is no admin · Türkçe",
+   "page": "result"
+  },
+  "Result-none.dc.html": {
+   "x": 0,
+   "y": 2400,
    "w": 1920,
    "h": 1080,
    "title": "no problems",
@@ -90,7 +106,7 @@
   },
   "Result-none-tr.dc.html": {
    "x": 2000,
-   "y": 1200,
+   "y": 2400,
    "w": 1920,
    "h": 1080,
    "title": "no problems · Türkçe",
@@ -98,31 +114,31 @@
   },
   "Result-many.dc.html": {
    "x": 0,
-   "y": 2400,
+   "y": 3600,
    "w": 1920,
    "h": 1080,
-   "title": "very many: 16 of 1,254 shown, scrolled by one row",
+   "title": "very many: 16 of 1,254 shown, the full console first, two files with one name",
    "page": "result"
   },
   "Result-many-tr.dc.html": {
    "x": 2000,
-   "y": 2400,
+   "y": 3600,
    "w": 1920,
    "h": 1080,
-   "title": "very many: 16 of 1,254 shown, scrolled by one row · Türkçe",
+   "title": "very many: 16 of 1,254 shown, the full console first, two files with one name · Türkçe",
    "page": "result"
   },
   "Result-many-720.dc.html": {
    "x": 4000,
-   "y": 2400,
+   "y": 3600,
    "w": 1280,
    "h": 720,
-   "title": "very many: 16 of 1,254 shown, scrolled by one row · 720p",
+   "title": "very many: 16 of 1,254 shown, the full console first, two files with one name · 720p",
    "page": "result"
   },
   "Result-reasons.dc.html": {
    "x": 0,
-   "y": 3600,
+   "y": 4800,
    "w": 1920,
    "h": 1640,
    "title": "every reason and its sentence (a tall board, not a screen)",
@@ -130,7 +146,7 @@
   },
   "Result-reasons-tr.dc.html": {
    "x": 2000,
-   "y": 3600,
+   "y": 4800,
    "w": 1920,
    "h": 1640,
    "title": "every reason and its sentence (a tall board, not a screen) · Türkçe",
@@ -138,7 +154,7 @@
   },
   "Result-zero.dc.html": {
    "x": 0,
-   "y": 5360,
+   "y": 6560,
    "w": 1920,
    "h": 1080,
    "title": "nothing new: every game was there already",
@@ -146,7 +162,7 @@
   },
   "Result-zero-tr.dc.html": {
    "x": 2000,
-   "y": 5360,
+   "y": 6560,
    "w": 1920,
    "h": 1080,
    "title": "nothing new: every game was there already · Türkçe",
@@ -154,7 +170,7 @@
   },
   "Result-failed.dc.html": {
    "x": 0,
-   "y": 6560,
+   "y": 7760,
    "w": 1920,
    "h": 1080,
    "title": "the import did not finish",
@@ -162,7 +178,7 @@
   },
   "Result-failed-tr.dc.html": {
    "x": 2000,
-   "y": 6560,
+   "y": 7760,
    "w": 1920,
    "h": 1080,
    "title": "the import did not finish · Türkçe",
@@ -170,7 +186,7 @@
   },
   "Result-loading.dc.html": {
    "x": 0,
-   "y": 7760,
+   "y": 8960,
    "w": 1920,
    "h": 1080,
    "title": "the files are being read",
@@ -178,7 +194,7 @@
   },
   "Result-loading-tr.dc.html": {
    "x": 2000,
-   "y": 7760,
+   "y": 8960,
    "w": 1920,
    "h": 1080,
    "title": "the files are being read · Türkçe",
@@ -186,7 +202,7 @@
   },
   "Result-error.dc.html": {
    "x": 0,
-   "y": 8960,
+   "y": 10160,
    "w": 1920,
    "h": 1080,
    "title": "the files can’t be listed",
@@ -194,7 +210,7 @@
   },
   "Result-error-tr.dc.html": {
    "x": 2000,
-   "y": 8960,
+   "y": 10160,
    "w": 1920,
    "h": 1080,
    "title": "the files can’t be listed · Türkçe",
@@ -202,7 +218,7 @@
   },
   "Result-gone.dc.html": {
    "x": 0,
-   "y": 10160,
+   "y": 11360,
    "w": 1920,
    "h": 1080,
    "title": "the import is no longer kept",
@@ -210,7 +226,7 @@
   },
   "Result-gone-tr.dc.html": {
    "x": 2000,
-   "y": 10160,
+   "y": 11360,
    "w": 1920,
    "h": 1080,
    "title": "the import is no longer kept · Türkçe",
@@ -218,7 +234,7 @@
   },
   "Preview-unchecked.dc.html": {
    "x": 0,
-   "y": 11360,
+   "y": 12560,
    "w": 1920,
    "h": 1080,
    "title": "before the import: files only the import can check",
@@ -226,7 +242,7 @@
   },
   "Preview-unchecked-tr.dc.html": {
    "x": 2000,
-   "y": 11360,
+   "y": 12560,
    "w": 1920,
    "h": 1080,
    "title": "before the import: files only the import can check · Türkçe",
@@ -234,7 +250,7 @@
   },
   "Preview-unchecked-tr-720.dc.html": {
    "x": 4000,
-   "y": 11360,
+   "y": 12560,
    "w": 1280,
    "h": 720,
    "title": "before the import: files only the import can check · Türkçe · 720p",
@@ -242,7 +258,7 @@
   },
   "Import-tab.dc.html": {
    "x": 0,
-   "y": 12560,
+   "y": 13760,
    "w": 1920,
    "h": 1080,
    "title": "the way in: a finished import in ROM Manager",
@@ -250,7 +266,7 @@
   },
   "Import-tab-tr.dc.html": {
    "x": 2000,
-   "y": 12560,
+   "y": 13760,
    "w": 1920,
    "h": 1080,
    "title": "the way in: a finished import in ROM Manager · Türkçe",
@@ -258,7 +274,7 @@
   },
   "Import-tab-refused.dc.html": {
    "x": 0,
-   "y": 13760,
+   "y": 14960,
    "w": 1920,
    "h": 1080,
    "title": "another profile’s import, no admin",
@@ -266,7 +282,7 @@
   },
   "Import-tab-refused-tr.dc.html": {
    "x": 2000,
-   "y": 13760,
+   "y": 14960,
    "w": 1920,
    "h": 1080,
    "title": "another profile’s import, no admin · Türkçe",
@@ -413,7 +429,7 @@
    "y": 7200,
    "w": 1920,
    "h": 1080,
-   "title": "which system, three files",
+   "title": "which system, 22 files: from the top",
    "page": "needs"
   },
   "Needs-pick-tr.dc.html": {
@@ -421,12 +437,76 @@
    "y": 7200,
    "w": 1920,
    "h": 1080,
-   "title": "which system, three files · Türkçe",
+   "title": "which system, 22 files: from the top · Türkçe",
+   "page": "needs"
+  },
+  "Needs-pick-720.dc.html": {
+   "x": 4000,
+   "y": 7200,
+   "w": 1280,
+   "h": 720,
+   "title": "which system, 22 files: from the top · 720p",
+   "page": "needs"
+  },
+  "Needs-pick-200.dc.html": {
+   "x": 5360,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, 22 files: from the top · 200 %",
+   "page": "needs"
+  },
+  "Needs-pick-tr-200.dc.html": {
+   "x": 7360,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, 22 files: from the top · Türkçe · 200 %",
+   "page": "needs"
+  },
+  "Needs-pick-all.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "LB RB: the group All systems",
+   "page": "needs"
+  },
+  "Needs-pick-all-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "LB RB: the group All systems · Türkçe",
+   "page": "needs"
+  },
+  "Needs-confirm.dc.html": {
+   "x": 0,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "several files: asked once more",
+   "page": "needs"
+  },
+  "Needs-confirm-tr.dc.html": {
+   "x": 2000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "several files: asked once more · Türkçe",
+   "page": "needs"
+  },
+  "Needs-confirm-tr-200.dc.html": {
+   "x": 4000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "several files: asked once more · Türkçe · 200 %",
    "page": "needs"
   },
   "Needs-working.dc.html": {
    "x": 0,
-   "y": 8400,
+   "y": 10800,
    "w": 1920,
    "h": 1080,
    "title": "the answer is on its way",
@@ -434,7 +514,7 @@
   },
   "Needs-working-tr.dc.html": {
    "x": 2000,
-   "y": 8400,
+   "y": 10800,
    "w": 1920,
    "h": 1080,
    "title": "the answer is on its way · Türkçe",
@@ -442,7 +522,7 @@
   },
   "Needs-done.dc.html": {
    "x": 0,
-   "y": 9600,
+   "y": 12000,
    "w": 1920,
    "h": 1080,
    "title": "filed",
@@ -450,15 +530,31 @@
   },
   "Needs-done-tr.dc.html": {
    "x": 2000,
-   "y": 9600,
+   "y": 12000,
    "w": 1920,
    "h": 1080,
    "title": "filed · Türkçe",
    "page": "needs"
   },
+  "Needs-failed.dc.html": {
+   "x": 0,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "two files could not be moved",
+   "page": "needs"
+  },
+  "Needs-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "two files could not be moved · Türkçe",
+   "page": "needs"
+  },
   "Needs-long.dc.html": {
    "x": 0,
-   "y": 10800,
+   "y": 14400,
    "w": 1920,
    "h": 1080,
    "title": "long names, 1,203 files",
@@ -466,7 +562,7 @@
   },
   "Needs-long-tr.dc.html": {
    "x": 2000,
-   "y": 10800,
+   "y": 14400,
    "w": 1920,
    "h": 1080,
    "title": "long names, 1,203 files · Türkçe",
@@ -474,7 +570,7 @@
   },
   "Needs-long-tr-720.dc.html": {
    "x": 4000,
-   "y": 10800,
+   "y": 14400,
    "w": 1280,
    "h": 720,
    "title": "long names, 1,203 files · Türkçe · 720p",
@@ -482,7 +578,7 @@
   },
   "Needs-standard.dc.html": {
    "x": 0,
-   "y": 12000,
+   "y": 15600,
    "w": 1920,
    "h": 1080,
    "title": "a profile that is no admin",
@@ -490,7 +586,7 @@
   },
   "Needs-standard-tr.dc.html": {
    "x": 2000,
-   "y": 12000,
+   "y": 15600,
    "w": 1920,
    "h": 1080,
    "title": "a profile that is no admin · Türkçe",
@@ -498,7 +594,7 @@
   },
   "Needs-busy.dc.html": {
    "x": 0,
-   "y": 13200,
+   "y": 16800,
    "w": 1920,
    "h": 1080,
    "title": "refused: the library is busy",
@@ -506,7 +602,7 @@
   },
   "Needs-busy-tr.dc.html": {
    "x": 2000,
-   "y": 13200,
+   "y": 16800,
    "w": 1920,
    "h": 1080,
    "title": "refused: the library is busy · Türkçe",
@@ -514,7 +610,7 @@
   },
   "Needs-delete.dc.html": {
    "x": 0,
-   "y": 14400,
+   "y": 18000,
    "w": 1920,
    "h": 1080,
    "title": "Delete: the shell’s card, as built",
@@ -522,7 +618,7 @@
   },
   "Needs-delete-tr.dc.html": {
    "x": 2000,
-   "y": 14400,
+   "y": 18000,
    "w": 1920,
    "h": 1080,
    "title": "Delete: the shell’s card, as built · Türkçe",
@@ -530,7 +626,7 @@
   },
   "Needs-loading.dc.html": {
    "x": 0,
-   "y": 15600,
+   "y": 19200,
    "w": 1920,
    "h": 1080,
    "title": "before the first answer",
@@ -538,7 +634,7 @@
   },
   "Needs-loading-tr.dc.html": {
    "x": 2000,
-   "y": 15600,
+   "y": 19200,
    "w": 1920,
    "h": 1080,
    "title": "before the first answer · Türkçe",
@@ -546,7 +642,7 @@
   },
   "Needs-error.dc.html": {
    "x": 0,
-   "y": 16800,
+   "y": 20400,
    "w": 1920,
    "h": 1080,
    "title": "the files can’t be loaded",
@@ -554,7 +650,7 @@
   },
   "Needs-error-tr.dc.html": {
    "x": 2000,
-   "y": 16800,
+   "y": 20400,
    "w": 1920,
    "h": 1080,
    "title": "the files can’t be loaded · Türkçe",
@@ -562,7 +658,7 @@
   },
   "Needs-empty.dc.html": {
    "x": 0,
-   "y": 18000,
+   "y": 21600,
    "w": 1920,
    "h": 1080,
    "title": "nothing needs a system",
@@ -570,7 +666,7 @@
   },
   "Needs-empty-tr.dc.html": {
    "x": 2000,
-   "y": 18000,
+   "y": 21600,
    "w": 1920,
    "h": 1080,
    "title": "nothing needs a system · Türkçe",
@@ -624,9 +720,25 @@
    "title": "some of them are · Türkçe · 200 %",
    "page": "twin"
   },
-  "Twin-game-page.dc.html": {
+  "Twin-delete.dc.html": {
    "x": 0,
    "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete… of copies only: the shell’s card",
+   "page": "twin"
+  },
+  "Twin-delete-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete… of copies only: the shell’s card · Türkçe",
+   "page": "twin"
+  },
+  "Twin-game-page.dc.html": {
+   "x": 0,
+   "y": 3600,
    "w": 1920,
    "h": 1080,
    "title": "on a game’s own page: Choose another system…",
@@ -634,7 +746,7 @@
   },
   "Twin-game-page-tr.dc.html": {
    "x": 2000,
-   "y": 2400,
+   "y": 3600,
    "w": 1920,
    "h": 1080,
    "title": "on a game’s own page: Choose another system… · Türkçe",

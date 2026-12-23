@@ -35,7 +35,7 @@ shared `ds/` folder.
 | `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797605032-cf68` (2026-12-18) | 45 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (Search, Filter and Sort & view, chip bar, sheets, card sizes, empty result, RUY-934) |
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 | `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
-| `rom-import-results/` | RuyaOS ROM Import Results | **not on claude.ai**: drawn in the repo only (RUY-2058); extends the ROM Manager canvas https://claude.ai/artifact/LaWitSmKRxzRk3P34jinvY | none (2026-12-23) | 77 | `04-design-system.md` 5.6 (the result of an import, files that need a system, a copy of a game you have; RUY-2058, RUY-1872, RUY-2086); its own `README.md` and `render.js` |
+| `rom-import-results/` | RuyaOS ROM Import Results | repo only | 2026-12-23 | 91 | `04-design-system.md` 5.6 (the result of an import, files that need a system, a copy of a game you have; RUY-2058, RUY-1872, RUY-2086); its own `README.md` and `render.js` |
 | `settings-actions-and-popups/` | RuyaOS Settings Actions & Popups | https://claude.ai/artifact/1KFgt5wdiFsgHZGwpBTTPt | `1797953395-34f8` (2026-12-22) | 68 | `04-design-system.md` 5.15 (an action's status at the right end, RUY-2104; flows in a popup and Add profile, RUY-2105); approved by the owner 2026-12-22; links the same `ds/ruya` |
 | `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797895751-2ca2` (2026-12-22) | 72 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
 | `covers-everywhere/` | RuyaOS Covers Everywhere | https://claude.ai/artifact/VhK5jxr2Npt1Bmf6XxX8dy | `1797927858-257f` (2026-12-22) | 36 | `04-design-system.md` 5.13 (2:3 covers on Apps, the Store, search and the ROM Manager; an app without a cover, RUY-2081); its README says what the pictures are |
@@ -104,7 +104,8 @@ a session without them asks the lead.
 6. `.\scripts\dev.ps1 docs` must end with `ALL GREEN`, then commit.
 
 A new canvas gets a new folder (lowercase kebab name from its title) and a
-row above.
+row above. A folder that was drawn in the repo and is on no canvas has `repo only`
+in the URL column and no URL; when it gets a canvas, the URL takes its place.
 
 `scripts/lint-design-exports.ps1` (in `dev.ps1 docs` and `test`, and in CI)
 keeps this honest: it fails when a `claude.ai/artifact/<id>` URL in
