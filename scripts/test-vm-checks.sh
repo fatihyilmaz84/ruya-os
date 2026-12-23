@@ -6963,6 +6963,10 @@ out="$(FAKE_BUG=set_stuck roms art)"
 expect_contains "roms art: a restore the service refuses FAILs" "$out" "FAIL: the artwork setting was not put back: it was true"
 expect_contains "roms art: set_stuck ends failed" "$out" "SOME CHECKS FAILED"
 rm -f "$tmp/ruya-artwork-was"
+# `clean` puts back what a killed run kept, also with nothing planted.
+echo false > "$tmp/ruya-artwork-was"
+roms clean >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms clean: puts a kept artwork setting back" || fail "roms clean: artwork is '$(cat "$rt/artwork")'"
 out="$(FAKE_BUG=settings_silent roms art)"
 expect_contains "roms art: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
 [ "$(cat "$rt/artwork")" = true ] && pass "roms art: and is left alone" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
