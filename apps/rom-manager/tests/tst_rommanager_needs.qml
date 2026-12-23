@@ -253,9 +253,11 @@ Item {
             verify(button.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")))
             tryCompare(child(app, "pageTitle"), "opacity", 0)
             compare(way.opacity, 0)
+            compare(child(app, "hintShade").opacity, 0, "its last line is not dimmed")
             press(Qt.Key_Up)
             verify(way.activeFocus)
             tryCompare(way, "opacity", 1)
+            compare(child(app, "hintShade").opacity, 1)
         }
 
         // ---- the list ----

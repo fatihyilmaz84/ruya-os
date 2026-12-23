@@ -267,7 +267,7 @@ FocusScope {
     HintShade {
         id: hintShade
         objectName: "hintShade"
-        opacity: root.page && !root.page.hintShade ? 0 : 1
+        opacity: root.page && !root.page.shadeShown ? 0 : 1
         z: 29.5
         u: root.u
         marginY: root.marginY

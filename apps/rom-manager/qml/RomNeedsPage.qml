@@ -35,7 +35,7 @@ RomPage {
     reading: entries.call !== 0
     onRetried: entries.reload()
     headOpacity: titleGoes ? 0 : 1
-    hintShade: !ready               // the line under the footer stands just over the hint bar
+    hintShade: false                // the line under the footer stands just over the hint bar
     modal: sheet.shown
     readyHints: {
         if (question.shown)
