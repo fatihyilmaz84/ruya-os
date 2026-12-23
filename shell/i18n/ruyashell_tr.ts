@@ -3194,13 +3194,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>%1 · %2 % · It keeps going if you leave this page.</source>
         <comment>%1 is the phase, as Downloading…</comment>
         <translation>%1 · %%2 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-9"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>Bu uygulamayı güncellemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
@@ -3210,7 +3210,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu uygulamayı yüklemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Store details are unavailable right now.</source>
         <translation>Mağaza ayrıntıları şu anda kullanılamıyor.</translation>
     </message>
@@ -5555,7 +5555,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PermissionList</name>
     <message>
-        <location filename="../qml/PermissionList.qml" line="+73"/>
+        <location filename="../qml/PermissionList.qml" line="+74"/>
         <source>High risk</source>
         <translation>Yüksek risk</translation>
     </message>
@@ -5989,17 +5989,17 @@ Bu geri alınamaz.</translation>
         <translation>İmzalayan: %1 ve RuyaOS mağazası</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Signed by %1 · key %2</source>
         <translation>İmzalayan: %1 · anahtar %2</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Signed by key %1</source>
         <translation>İmzalayan anahtar: %1</translation>
     </message>
@@ -6303,7 +6303,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+160"/>
+        <location filename="../qml/PortCopyState.qml" line="+196"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>

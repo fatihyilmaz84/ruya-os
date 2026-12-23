@@ -99,6 +99,9 @@ Item {
                     row(rows, "choice arrow on selectedFill in a focused row over backdrop " + i, t.text,
                         ThemeMath.over(t.selectedFill, focused), 3)
                 }
+                // This game can with the focus (what an update adds): large text, 3; measured 3.0 on Dreamglass's highlight blob.
+                if (i < samples.strict.length)
+                    row(rows, "warningText on a focused block over backdrop " + i, t.warningText, ThemeMath.over(t.focusFill, all[i]), 3)
                 row(rows, "fact text on the bare backdrop " + i, t.text, all[i], i === all.length - 1 ? 3 : 4.5)
             }
             row(rows, "on-switch knob (onPrimary) on primaryFill", t.onPrimary, t.primaryFill, 3)

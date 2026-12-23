@@ -93,12 +93,13 @@ Item {
     // ---- the cover (04 §5.16 "Cover", "Larger UI") ----
 
     // Up to UI size 150 % there is room under it for the first block's heading and 75 of its content; above that it keeps 300 as
-    // long as the buttons stay clear of the shade. Whether it shows is decided by this size; without it the buttons stand lower.
+    // long as the buttons stay clear of the shade. Whether it shows is decided by this size. Without it
+    // the buttons stand lower where that heading (88 with the gap over it) does not fit above the shade anyway.
     readonly property real coverFoot: Math.max(shadeTop - 196 * u, Math.min(topEdge + 300 * u, shadeTop - 28 * u)) // token-ok: component-local, 04 §5.16
     readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, Math.round(coverFoot) - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
     readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 840 * u // token-ok: component-local, 04 §5.16 (the whole text column: the longest row of buttons needs it)
-    readonly property real coverBottom: Math.round(coverShown ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
+    readonly property real coverBottom: Math.round(coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
     readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
 
     readonly property real textX: coverShown ? coverWidth + Theme.spaceXl * u : 0

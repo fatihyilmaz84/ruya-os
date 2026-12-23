@@ -134,22 +134,26 @@ Item {
             const rows = []
             for (const size of [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]])
                 for (const ui of [1, 1.1, 1.25, 1.5, 1.75, 2])
-                    rows.push({ tag: size[1] + "p " + ui * 100 + " %", w: size[0], h: size[1], ui: ui })
+                    // Not 200 % with a wide safe area: its column is 768, and four buttons need up to 822 (RUY-2153, handed to the lead).
+                    for (const area of ui < 2 ? [0.05, 0.1] : [0.05])
+                        rows.push({ tag: size[1] + "p " + ui * 100 + " %" + (area > 0.05 ? ", safe area 10 %" : ""), w: size[0], h: size[1], ui: ui, area: area })
             return rows
         }
         function test_geometry(data) {
             const rows = longestRows()
-            const screen = make({ width: data.w, height: data.h, ui: data.ui })
+            const screen = make({ width: data.w, height: data.h, ui: data.ui, area: data.area })
             const head = screen.header
             const u = screen.u
             // 04 §5.16 "Cover", in design px of this UI size.
-            const vh = 1080 / data.ui, top = vh * 0.05 + 24, shade = vh * 0.95 - 128
+            const vh = 1080 / data.ui, top = vh * data.area + 24, shade = vh * (1 - data.area) - 128
             const bottom = Math.max(shade - 196, Math.min(top + 300, shade - 28))
-            const shown = data.ui < 1.75
+            const shown = data.ui < (data.area > 0.05 ? 1.5 : 1.75)
+            const headingFits = bottom + 88 <= shade
             const height = Math.min(396, bottom - top)
-            fuzzyCompare(head.coverBottom / u, shown ? bottom : shade - 28, 1)
+            fuzzyCompare(head.coverBottom / u, shown || headingFits ? bottom : shade - 28, 1)
+            compare(headingFits, data.ui < (data.area > 0.05 ? 1.75 : 2), "a heading fits under it")
             compare(head.height, head.coverBottom)
-            compare(head.cover.visible, shown, "the cover gives way at 175 and 200 %")
+            compare(head.cover.visible, shown, "the cover gives way at 175 and 200 %, and at 150 % with a wide safe area")
             if (head.cover.visible) {
                 fuzzyCompare(head.cover.width, height * 2 / 3 * u, 1)
                 fuzzyCompare(head.cover.height, height * u, 1)

@@ -3207,13 +3207,13 @@ This can&apos;t be undone.</translation>
         <translation>Update ready: version %1</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>%1 · %2 % · It keeps going if you leave this page.</source>
         <comment>%1 is the phase, as Downloading…</comment>
         <translation>%1 · %2 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-9"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>An admin&apos;s PIN is needed to update this app.</translation>
     </message>
@@ -3223,7 +3223,7 @@ This can&apos;t be undone.</translation>
         <translation>An admin&apos;s PIN is needed to install this app.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Store details are unavailable right now.</source>
         <translation>Store details are unavailable right now.</translation>
     </message>
@@ -5593,7 +5593,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PermissionList</name>
     <message>
-        <location filename="../qml/PermissionList.qml" line="+73"/>
+        <location filename="../qml/PermissionList.qml" line="+74"/>
         <source>High risk</source>
         <translation>High risk</translation>
     </message>
@@ -6029,17 +6029,17 @@ This can&apos;t be undone.</translation>
         <translation>Signed by %1 and the RuyaOS store</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Signed by %1 · key %2</source>
         <translation>Signed by %1 · key %2</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Signed by key %1</source>
         <translation>Signed by key %1</translation>
     </message>
@@ -6343,7 +6343,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+160"/>
+        <location filename="../qml/PortCopyState.qml" line="+196"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Needs your copy</translation>

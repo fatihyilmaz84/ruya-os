@@ -46,6 +46,7 @@ Item {
         }
         function cleanup() {
             Display.setUiScale(100)
+            DeviceSettings.overscan = 0.05
             DeviceSettings.language = "en"
             DeviceSettings.reducedMotion = false
             DeviceSettings.wallpaper = ""
@@ -91,9 +92,11 @@ Item {
             for (const size of [[1280, 720], [1920, 1080]])
                 for (const ui of [100, 125, 150, 200])
                     rows.push({ tag: size[1] + "p " + ui + " %", w: size[0], h: size[1], ui: ui })
+            rows.push({ tag: "1080p 150 %, safe area 10 %", w: 1920, h: 1080, ui: 150, overscan: 0.1 })
             return rows
         }
         function test_the_first_screen(data) {
+            DeviceSettings.overscan = data.overscan ?? 0.05
             host.width = data.w
             host.height = data.h
             Display.setUiScale(data.ui)
@@ -104,7 +107,7 @@ Item {
             const shade = find("hintShade").y
             fuzzyCompare(at(header).x, tc.shell.marginX, 0.5, "on the safe area's left edge")
             fuzzyCompare(at(header).y, 0, 0.5, "the header's coordinates are the screen's")
-            compare(header.cover.visible, data.ui < 200)
+            compare(header.cover.visible, data.ui < 200 && data.overscan === undefined)
             if (data.ui === 100)
                 fuzzyCompare(header.coverBottom / u, 702, 1)
             verify(header.textTop >= tc.shell.marginY + Theme.spaceM * u - 0.5, "nothing above the safe area")
@@ -114,8 +117,9 @@ Item {
             const heading = part("screenshotsHeading")
             fuzzyCompare(at(first).y, header.coverBottom + Theme.spaceXxl * u, 1, "Screenshots is the first block")
             if (data.ui <= 150) {
-                verify(at(heading).y + heading.height < shade && at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade,
-                       "its heading and some of its content show")
+                verify(at(heading).y + heading.height < shade, "its heading shows")
+                if (data.overscan === undefined)
+                    verify(at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade, "and some of its content")
             }
         }
 
@@ -385,8 +389,10 @@ Item {
             if (data.error) {
                 page().errorText = "It didn't work. Try again."
                 verify(part("detailError").visible)
-                verify(!part("detailUpdateAdds").visible, "the header has no room for it")
+                compare(part("detailUpdateAdds").visible, data.ui === 100, "at 200 % the error is the one line there is room for")
             }
+            if (data.ui === 200 && !data.error)
+                verify(part("detailUpdateAdds").visible && !part("detailAdminNote").visible, "the one line there is room for")
             const added = part("permissionsAdded")
             verify(added.text.startsWith("The update adds: "), added.text)
             verify(Qt.colorEqual(added.color, Theme.warningText))

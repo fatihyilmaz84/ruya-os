@@ -147,10 +147,11 @@ GameHeader {
         { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed, text: downloadLine },
         { name: "detailUpdateReady", shown: about.hasUpdate && !jobs.working,
           text: (about.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(about.app.version) : qsTr("Update ready") },
-        { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",
-          text: about.updateAddsText },
         { name: "detailAdminNote", shown: about.needsAdminPin,
           text: about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
+        // After the PIN line, so that it is the one that stays where there is room for one (the PIN pad says itself what it is for).
+        { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",
+          text: about.updateAddsText },
         { name: "detailStoreDown", shown: about.storeDown && !about.noLaunch, text: qsTr("Store details are unavailable right now.") },
         // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
         { name: "detailCompat", shown: !about.compatible, bold: true,
