@@ -320,20 +320,16 @@ public:
     using QObject::QObject;
 
     virtual bool isMock() const = 0;
-    virtual void listItems() = 0; // answers with itemsListed or itemsListFailed
-    virtual void rescan() = 0;    // answers with rescanFinished
+    // The library as profile sees it ("" is nobody: the console's items); answers with itemsListed.
+    virtual void listItems(const QString &profile) = 0;
+    // Everything is read again, profile's Steam games too; answers with rescanFinished.
+    virtual void rescan(const QString &profile) = 0;
     // RUY-959. listRunners answers with runnersListed; the choice calls with their own signals.
     // `status` is a Library1 status string ("ok", "unknown", "not_play", "invalid", "failed").
     virtual void listRunners() = 0;
     virtual void getRunnerChoice(const QString &profile, const QString &id) = 0;
     virtual void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     virtual void resolveRunner(const QString &id, const QString &choice) = 0;
-    // Library1 ActiveProfile (ADR-045): whose Steam items the list holds, "" for nobody. ruya-session
-    // sets it in the service; the D-Bus backend only mirrors it (activeProfileChanged).
-    virtual QString activeProfile() const = 0;
-    // The shell's signed-in profile changed (Library.profile). The D-Bus backend does nothing: ruya-session
-    // tells Library1. The mock plays ruya-session and follows it.
-    virtual void profileSelected(const QString &profile) { Q_UNUSED(profile) }
     // RUY-137: the profile's say over its games. Each answers with installationCallFinished (call is the
     // Library1 method name, status a Library1 status string); ItemsChanged follows a change of the list.
     virtual void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) = 0;
@@ -365,10 +361,10 @@ public:
     virtual void setItemHidden(const QString &profile, const QString &item, bool hidden) = 0;
 
 signals:
-    // The list as the service has it for activeProfile(): one read for the profile before is never reported (dropLists).
-    void itemsListed(const QList<LibraryItem> &items);
-    void itemsListFailed();
-    // The list changed in the service, or a service that appeared has its own: the facade lists again, and reads the
+    // The list of `profile`. status: "ok"; "reading" (ADR-065: the items known so far, a first read has not ended, and
+    // itemsChanged follows when it has); "invalid", with no items; "failed" when there was no answer, with none either.
+    void itemsListed(const QString &profile, const QString &status, const QList<LibraryItem> &items);
+    // Some profile's list changed in the service or a first read ended, or a service that appeared has its own: the facade lists again, and reads the
     // Home again, which depends on the list.
     void itemsChanged();
     void rescanFinished();
@@ -379,8 +375,6 @@ signals:
     void runnerResolved(const QString &id, const QString &choice, const QString &status, const LibraryResolution &resolution);
     // Library1 RunnerChoiceChanged.
     void runnerChoiceChanged(const QString &profile, const QString &id, const QString &choice);
-    // Library1 ActiveProfile changed (PropertiesChanged).
-    void activeProfileChanged(const QString &profile);
     void installationCallFinished(const QString &profile, const QString &call, const QString &status);
     void playWithAnswered(const QString &profile, const QString &item, const QString &status, const QString &app,
                           const QString &origin);
@@ -401,20 +395,12 @@ protected:
     // Replies can arrive out of order: number each ListItems request when it is sent and report a
     // reply only if no newer one was reported already (RequestSequence.h, T-181, T-191).
     quint64 beginListRequest() { return m_listSeq.begin(); }
-    bool acceptList(quint64 request) { return m_listSeq.accept(request); }
-    void deliverList(quint64 request, const QList<LibraryItem> &items)
-    {
-        if (acceptList(request))
-            emit itemsListed(items);
-    }
     // A failure is an outcome too: an older reply after it is stale.
-    void failList(quint64 request)
+    void deliverList(quint64 request, const QString &profile, const QString &status, const QList<LibraryItem> &items)
     {
-        if (acceptList(request))
-            emit itemsListFailed();
+        if (m_listSeq.accept(request))
+            emit itemsListed(profile, status, items);
     }
-    // Called before activeProfileChanged: the replies still under way are the last profile's (the facade lists again).
-    void dropLists() { acceptList(beginListRequest()); }
     // ListRunners replies, the same way.
     quint64 beginRunnersRequest() { return m_runnersSeq.begin(); }
     bool acceptRunners(quint64 request) { return m_runnersSeq.accept(request); }

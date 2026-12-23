@@ -28,14 +28,20 @@ Page {
     }
     readonly property var shownIds: orderKey === "" ? [] : orderKey.split("|")
 
+    // No app is known. While the library is still read that says nothing (`Library.itemsLoaded`): the page says "Loading…".
+    readonly property bool noApps: Library.apps.length === 0
+    readonly property bool loading: noApps && !Library.itemsLoaded
+
     // The empty page has the Store button to select; else A opens the app (resumes it while it runs).
-    hints: [{ action: "accept", text: Library.apps.length === 0 ? qsTr("Select")
-                                    : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }]
+    hints: (page.loading ? [] : [{ action: "accept", text: page.noApps ? qsTr("Select")
+                                    : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }])
         .concat(grid.optionsOffered ? [{ action: "options", text: qsTr("Options") }] : [])
         .concat([{ action: "back", text: qsTr("Back") }, { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
 
     function focusContent() {
-        if (Library.apps.length === 0)
+        if (page.loading)
+            loadingText.forceActiveFocus()
+        else if (page.noApps)
             storeButton.forceActiveFocus()
         else if (grid.count > 0)
             grid.forceActiveFocus()
@@ -48,6 +54,7 @@ Page {
     Connections {
         target: Library
         function onItemsChanged() { Qt.callLater(page.settleFocus) }
+        function onItemsLoadedChanged() { Qt.callLater(page.settleFocus) }
     }
 
     FocusScope {
@@ -58,7 +65,7 @@ Page {
         ArtGrid {
             id: grid
             objectName: "appsGrid"
-            visible: Library.apps.length > 0
+            visible: !page.noApps
             u: page.u
             headRoom: page.headRoom
             keepRaised: page.covered
@@ -74,9 +81,19 @@ Page {
             onTopReached: page.upFromTop()
         }
 
+        Text {
+            id: loadingText
+            objectName: "appsLoading"
+            visible: page.loading
+            anchors.centerIn: parent
+            text: qsTr("Loading…")
+            color: Theme.text
+            font.pixelSize: Theme.typeBody * page.u
+        }
+
         Column {
             objectName: "appsEmpty"
-            visible: Library.apps.length === 0
+            visible: page.noApps && !page.loading
             anchors.centerIn: parent
             spacing: Theme.spaceL * page.u
 

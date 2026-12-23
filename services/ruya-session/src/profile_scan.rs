@@ -1,11 +1,8 @@
-//! When ruya-session runs a profile's Steam reader and what it tells Library1 (ADR-045 with the
-//! lead's clarification of 2026-11-22, RUY-1056). Pure; the adapter (`library_feed.rs`, Linux)
-//! feeds it `Trigger`s and carries out its `Action`s in order.
+//! When ruya-session runs a profile's Steam reader, and how its result reaches Library1 (ADR-045 with the
+//! lead's clarification of 2026-11-22, RUY-1056; ADR-065). Pure; the adapter (`library_feed.rs`, Linux)
+//! feeds it `Trigger`s and runs the readers it asks for.
 //!
-//! ruya-library may not follow Profiles1, so this service tells it the signed-in profile
-//! (`SetActiveProfile`) on every change, before any scan, and again when Library1's bus name gets
-//! a new owner (a restarted ruya-library starts with nobody active). The reader
-//! (`spawner::profile_scan_command`) runs:
+//! The reader (`spawner::profile_scan_command`) runs:
 //!   (a) when the active profile changes to a profile (not on a sign-out);
 //!   (b) when Library1's name gets a new owner, for the active profile, so its items come back
 //!       without a sign-in;
@@ -16,6 +13,8 @@
 //! after it (so a change during the run is not lost), never for a second one beside it.
 
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::time::Duration;
 
 use ruya_ids::{parse_item, valid_profile_id, ItemId};
 
@@ -36,13 +35,33 @@ pub enum Trigger {
     Done(String),
 }
 
-/// What the adapter does, in this order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
-    /// `Library1.SetActiveProfile(profile)`.
-    SetActive(String),
-    /// Run the profile's reader and `PutProfileItems` its output; then `Trigger::Done`.
-    Scan(String),
+/// How long to wait before the second and the third try of a `PutProfileItems` that got no answer.
+/// Library1 waits 45 s at most for a first read.
+pub const PUT_RETRIES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
+
+/// The `data` of `PutProfileItems` for a reader's stdout; "" says that the reader failed, which ends
+/// Library1's `reading` and changes no list.
+pub fn put_data(out: Option<String>) -> String {
+    out.unwrap_or_default()
+}
+
+/// The answer of `call`, tried again after each of `waits` while it fails; else its last error.
+pub async fn retried<T, E, C, W>(
+    waits: &[Duration],
+    sleep: impl Fn(Duration) -> W,
+    mut call: impl FnMut() -> C,
+) -> Result<T, E>
+where
+    C: Future<Output = Result<T, E>>,
+    W: Future<Output = ()>,
+{
+    for wait in waits {
+        if let Ok(answer) = call().await {
+            return Ok(answer);
+        }
+        sleep(*wait).await;
+    }
+    call().await
 }
 
 /// Is `item` the profile's Steam client itself (not one of its games, ADR-041)?
@@ -65,36 +84,37 @@ impl Planner {
         Self::default()
     }
 
-    /// The actions `trigger` asks for.
-    pub fn on(&mut self, trigger: Trigger) -> Vec<Action> {
+    /// The profile whose reader is to run now, because of `trigger`: run it, `PutProfileItems` the
+    /// result, then `Trigger::Done`.
+    pub fn on(&mut self, trigger: Trigger) -> Option<String> {
         match trigger {
             Trigger::Active(profile) => {
-                if self.active.as_deref() == Some(profile.as_str()) {
-                    return Vec::new();
+                if self.active.as_ref() == Some(&profile) {
+                    return None;
                 }
-                self.active = Some(profile.clone());
-                self.tell_active()
+                self.active = Some(profile);
+                self.scan_active()
             }
             Trigger::LibraryOwner(owner) => {
                 if owner.is_empty() {
-                    return Vec::new();
+                    return None;
                 }
-                self.tell_active()
+                self.scan_active()
             }
             Trigger::Ended { profile, item } => {
                 if is_steam_client(&item) {
                     self.scan(&profile)
                 } else {
-                    Vec::new()
+                    None
                 }
             }
             // A hint: only the profile this service knows is signed in is scanned, whatever
-            // the signal names (ruya-library's idea of it can lag; a new sign-in scans itself).
+            // the signal names (a new sign-in scans itself).
             Trigger::Wanted(profile) => {
                 if self.is_active(&profile) {
                     self.scan(&profile)
                 } else {
-                    Vec::new()
+                    None
                 }
             }
             Trigger::Done(profile) => {
@@ -102,7 +122,7 @@ impl Planner {
                 if self.again.remove(&profile) {
                     self.scan(&profile)
                 } else {
-                    Vec::new()
+                    None
                 }
             }
         }
@@ -113,30 +133,23 @@ impl Planner {
         !profile.is_empty() && self.active.as_deref() == Some(profile)
     }
 
-    /// `SetActiveProfile` with the active profile, then its scan when it is a profile. Nothing
-    /// while the active profile has never been read.
-    fn tell_active(&mut self) -> Vec<Action> {
-        let Some(active) = self.active.clone() else {
-            return Vec::new();
-        };
-        let mut actions = vec![Action::SetActive(active.clone())];
-        if !active.is_empty() {
-            actions.extend(self.scan(&active));
-        }
-        actions
+    /// A scan of the active profile; none for nobody and while it has never been read.
+    fn scan_active(&mut self) -> Option<String> {
+        let active = self.active.clone()?;
+        self.scan(&active)
     }
 
     /// A scan of `profile`, unless one runs (then one more after it). Not a profile id: nothing.
-    fn scan(&mut self, profile: &str) -> Vec<Action> {
+    fn scan(&mut self, profile: &str) -> Option<String> {
         if !valid_profile_id(profile) {
-            return Vec::new();
+            return None;
         }
         if self.running.contains(profile) {
             self.again.insert(profile.to_owned());
-            return Vec::new();
+            return None;
         }
         self.running.insert(profile.to_owned());
-        vec![Action::Scan(profile.to_owned())]
+        Some(profile.to_owned())
     }
 }
 
@@ -147,11 +160,8 @@ mod tests {
     fn active(p: &str) -> Trigger {
         Trigger::Active(p.into())
     }
-    fn set(p: &str) -> Action {
-        Action::SetActive(p.into())
-    }
-    fn scan(p: &str) -> Action {
-        Action::Scan(p.into())
+    fn scan(p: &str) -> Option<String> {
+        Some(p.into())
     }
     fn ended(p: &str, item: &str) -> Trigger {
         Trigger::Ended {
@@ -161,40 +171,61 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_tells_library_first_then_scans() {
+    fn a_sign_in_scans_and_a_sign_out_does_not() {
         let mut p = Planner::new();
-        assert_eq!(p.on(active("p1")), [set("p1"), scan("p1")]);
-        assert_eq!(p.on(active("p1")), [], "the same value again");
+        assert_eq!(p.on(active("")), None, "nobody at start");
+        assert_eq!(p.on(active("p1")), scan("p1"));
+        assert_eq!(p.on(active("p1")), None, "the same value again");
         p.on(Trigger::Done("p1".into()));
-        assert_eq!(p.on(active("p2")), [set("p2"), scan("p2")], "a switch");
+        assert_eq!(p.on(active("p2")), scan("p2"), "a switch");
+        assert_eq!(p.on(active("")), None);
     }
 
     #[test]
-    fn a_sign_out_tells_library_and_scans_nothing() {
+    fn a_new_library_owner_gets_the_active_profiles_items() {
         let mut p = Planner::new();
-        assert_eq!(p.on(active("")), [set("")], "nobody at start");
-        p.on(active("p1"));
-        assert_eq!(p.on(active("")), [set("")]);
-    }
-
-    #[test]
-    fn a_new_library_owner_hears_the_active_profile_again_and_gets_its_items() {
-        let mut p = Planner::new();
-        assert_eq!(
-            p.on(Trigger::LibraryOwner(":1.9".into())),
-            [],
-            "nothing read yet"
-        );
+        let owner = |name: &str| Trigger::LibraryOwner(name.into());
+        assert_eq!(p.on(owner(":1.9")), None, "nothing read yet");
         p.on(active("p1"));
         p.on(Trigger::Done("p1".into()));
-        assert_eq!(
-            p.on(Trigger::LibraryOwner(":1.42".into())),
-            [set("p1"), scan("p1")]
-        );
-        assert_eq!(p.on(Trigger::LibraryOwner(String::new())), [], "it left");
+        assert_eq!(p.on(owner(":1.42")), scan("p1"));
+        assert_eq!(p.on(owner("")), None, "it left");
         p.on(Trigger::Done("p1".into()));
         p.on(active(""));
-        assert_eq!(p.on(Trigger::LibraryOwner(":1.50".into())), [set("")]);
+        assert_eq!(p.on(owner(":1.50")), None);
+    }
+
+    #[test]
+    fn a_failed_reader_puts_an_empty_text() {
+        assert_eq!(put_data(None), "");
+        assert_eq!(put_data(Some("{}".into())), "{}");
+    }
+
+    /// What a call that fails `fails` times gives with `PUT_RETRIES` (which call answered), and the
+    /// seconds slept in between.
+    fn put(fails: usize) -> (Result<usize, usize>, Vec<u64>) {
+        let slept = std::cell::RefCell::new(Vec::new());
+        let mut calls = 0;
+        let result = futures_lite::future::block_on(retried(
+            &PUT_RETRIES,
+            |wait| {
+                slept.borrow_mut().push(wait.as_secs());
+                async {}
+            },
+            || {
+                calls += 1;
+                std::future::ready(if calls > fails { Ok(calls) } else { Err(calls) })
+            },
+        ));
+        (result, slept.into_inner())
+    }
+
+    #[test]
+    fn a_put_without_an_answer_is_tried_three_times_in_all() {
+        assert_eq!(put(0), (Ok(1), vec![]));
+        assert_eq!(put(1), (Ok(2), vec![1]));
+        assert_eq!(put(2), (Ok(3), vec![1, 2]));
+        assert_eq!(put(9), (Err(3), vec![1, 2]));
     }
 
     #[test]
@@ -203,10 +234,10 @@ mod tests {
         p.on(active("p1"));
         p.on(Trigger::Done("p1".into()));
         let steam = "flatpak:com.valvesoftware.Steam";
-        assert_eq!(p.on(ended("p2", steam)), [scan("p2")], "any profile's");
-        assert_eq!(p.on(ended("p1", "steam:70")), [], "a game is not Steam");
-        assert_eq!(p.on(ended("p1", "flatpak:org.example.App")), []);
-        assert_eq!(p.on(ended("p1", steam)), [scan("p1")]);
+        assert_eq!(p.on(ended("p2", steam)), scan("p2"), "any profile's");
+        assert_eq!(p.on(ended("p1", "steam:70")), None, "a game is not Steam");
+        assert_eq!(p.on(ended("p1", "flatpak:org.example.App")), None);
+        assert_eq!(p.on(ended("p1", steam)), scan("p1"));
     }
 
     #[test]
@@ -214,7 +245,7 @@ mod tests {
         let mut p = Planner::new();
         p.on(active("p3"));
         p.on(Trigger::Done("p3".into()));
-        assert_eq!(p.on(Trigger::Wanted("p3".into())), [scan("p3")]);
+        assert_eq!(p.on(Trigger::Wanted("p3".into())), scan("p3"));
     }
 
     #[test]
@@ -222,19 +253,15 @@ mod tests {
         let mut p = Planner::new();
         assert_eq!(
             p.on(Trigger::Wanted("p1".into())),
-            [],
+            None,
             "nothing read yet: the first Active scans"
         );
         p.on(active("p1"));
         p.on(Trigger::Done("p1".into()));
-        assert_eq!(p.on(Trigger::Wanted("p2".into())), [], "a valid other id");
-        assert_eq!(p.on(Trigger::Wanted("../x".into())), [], "malformed");
-        assert_eq!(p.on(Trigger::Wanted(String::new())), [], "empty");
-        assert_eq!(
-            p.on(Trigger::Wanted("p1".into())),
-            [scan("p1")],
-            "the active"
-        );
+        assert_eq!(p.on(Trigger::Wanted("p2".into())), None, "a valid other id");
+        assert_eq!(p.on(Trigger::Wanted("../x".into())), None, "malformed");
+        assert_eq!(p.on(Trigger::Wanted(String::new())), None, "empty");
+        assert_eq!(p.on(Trigger::Wanted("p1".into())), scan("p1"), "the active");
     }
 
     #[test]
@@ -243,13 +270,13 @@ mod tests {
         p.on(active("p1"));
         p.on(Trigger::Done("p1".into()));
         p.on(active(""));
-        assert_eq!(p.on(Trigger::Wanted("p1".into())), [], "signed out");
+        assert_eq!(p.on(Trigger::Wanted("p1".into())), None, "signed out");
         p.on(active("p1"));
         p.on(Trigger::Done("p1".into()));
         p.on(active("p2"));
         p.on(Trigger::Done("p2".into()));
-        assert_eq!(p.on(Trigger::Wanted("p1".into())), [], "after a switch");
-        assert_eq!(p.on(Trigger::Wanted("p2".into())), [scan("p2")]);
+        assert_eq!(p.on(Trigger::Wanted("p1".into())), None, "after a switch");
+        assert_eq!(p.on(Trigger::Wanted("p2".into())), scan("p2"));
     }
 
     #[test]
@@ -268,25 +295,21 @@ mod tests {
     #[test]
     fn at_most_one_scan_per_profile_runs_and_a_trigger_meanwhile_runs_one_more() {
         let mut p = Planner::new();
-        assert_eq!(p.on(active("p1")), [set("p1"), scan("p1")]);
-        assert_eq!(p.on(Trigger::Wanted("p1".into())), [], "p1 runs");
+        assert_eq!(p.on(active("p1")), scan("p1"));
+        assert_eq!(p.on(Trigger::Wanted("p1".into())), None, "p1 runs");
         assert_eq!(
             p.on(Trigger::Wanted("p1".into())),
-            [],
+            None,
             "still one more only"
         );
         assert_eq!(
             p.on(ended("p2", "flatpak:com.valvesoftware.Steam")),
-            [scan("p2")],
+            scan("p2"),
             "another profile is not held up"
         );
-        assert_eq!(
-            p.on(Trigger::Done("p1".into())),
-            [scan("p1")],
-            "the one more"
-        );
-        assert_eq!(p.on(Trigger::Done("p1".into())), [], "and no more");
-        assert_eq!(p.on(Trigger::Wanted("p1".into())), [scan("p1")]);
+        assert_eq!(p.on(Trigger::Done("p1".into())), scan("p1"), "the one more");
+        assert_eq!(p.on(Trigger::Done("p1".into())), None, "and no more");
+        assert_eq!(p.on(Trigger::Wanted("p1".into())), scan("p1"));
     }
 
     #[test]

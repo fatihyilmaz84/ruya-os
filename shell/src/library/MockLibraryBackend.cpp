@@ -269,7 +269,8 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_holdHome = false;
     m_holdList = false;
     m_failList = false;
-    m_holdActive = false;
+    m_heldReads.clear();
+    m_failedReads.clear();
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -738,17 +739,32 @@ void MockLibraryBackend::matchRomDelayed(const QString &system, const QStringLis
     });
 }
 
-void MockLibraryBackend::listItems()
+void MockLibraryBackend::listItems(const QString &profile)
 {
     if (m_holdList)
         beginListRequest();         // sent, and never answered
     else
-        listItemsDelayed(0);
+        listItemsDelayed(profile, 0);
+}
+
+void MockLibraryBackend::holdFirstRead(const QString &profile, bool hold)
+{
+    if (hold)
+        m_heldReads.insert(profile);
+    else if (m_heldReads.remove(profile))
+        emit itemsChanged();
+}
+
+void MockLibraryBackend::failFirstRead(const QString &profile)
+{
+    m_failedReads.insert(profile);
+    m_heldReads.remove(profile);
+    emit itemsChanged();
 }
 
 QList<LibraryItem> MockLibraryBackend::installationsOf(const QString &profile) const
 {
-    if (hasSteamGames(profile))
+    if (hasSteamGames(profile) && !m_heldReads.contains(profile) && !m_failedReads.contains(profile))
         return m_items;
     QList<LibraryItem> out;
     for (const LibraryItem &i : m_items) {
@@ -827,7 +843,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
 
 void MockLibraryBackend::answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed)
 {
-    if (changed && profile == m_active)
+    if (changed)
         emit itemsChanged();
     QTimer::singleShot(0, this, [this, profile, call, status] { emit installationCallFinished(profile, call, status); });
 }
@@ -1124,33 +1140,22 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
     });
 }
 
-void MockLibraryBackend::profileSelected(const QString &profile)
-{
-    // As ruya-session: SetActiveProfile after the switch, then ItemsChanged when the list differs.
-    QTimer::singleShot(0, this, [this, profile] {
-        if (m_holdActive || profile == m_active)
-            return;
-        // The list differs when one has Steam games and the other not, or either grouped its games.
-        auto grouped = [this](const QString &p) { return !m_links.value(p).isEmpty() || !m_preferred.value(p).isEmpty(); };
-        const bool differs = hasSteamGames(m_active) != hasSteamGames(profile) || grouped(m_active) || grouped(profile);
-        m_active = profile;
-        dropLists();
-        emit activeProfileChanged(profile);
-        if (differs)
-            emit itemsChanged();
-    });
-}
-
-void MockLibraryBackend::listItemsDelayed(int ms)
+void MockLibraryBackend::listItemsDelayed(const QString &profile, int ms)
 {
     const quint64 request = beginListRequest();
+    QString status = m_heldReads.contains(profile) ? QStringLiteral("reading") : QStringLiteral("ok");
+    QList<LibraryItem> snapshot;
+    if (profile.isEmpty() || validProfileId(profile))
+        snapshot = gamesOf(profile);
+    else
+        status = QStringLiteral("invalid");
     ++m_pending;
-    QTimer::singleShot(ms, this, [this, request, snapshot = gamesOf(m_active)] {
+    QTimer::singleShot(ms, this, [this, request, profile, status, snapshot] {
         --m_pending;
         if (m_failList)
-            failList(request);
+            deliverList(request, profile, QStringLiteral("failed"), {});
         else
-            deliverList(request, snapshot);
+            deliverList(request, profile, status, snapshot);
     });
 }
 
@@ -1277,7 +1282,7 @@ void MockLibraryBackend::setItemHidden(const QString &profile, const QString &it
                [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.setItemHidden(item, hidden, seen); });
 }
 
-void MockLibraryBackend::rescan()
+void MockLibraryBackend::rescan(const QString &)
 {
     QTimer::singleShot(0, this, [this] { emit rescanFinished(); });
 }

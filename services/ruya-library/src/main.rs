@@ -11,13 +11,13 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ruya_flatpak::installation::{self, Fingerprint};
 use ruya_flatpak::Installation;
 use ruya_library::dbus::{
-    follow_profiles, gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, GAMEDATA_PATH,
-    OBJECT_PATH,
+    follow_profiles, gamedata_page, library, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME,
+    GAMEDATA_PATH, OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::installed::Announcer;
@@ -108,10 +108,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let (rom_wanted, rom_queue) = mpsc::channel();
     let (icons_wanted, icon_queue) = mpsc::channel();
+    let (reading_until, late_queue) = mpsc::channel();
     let iface = LibraryIface::new(sources)
         .with_rom_reader(rom_wanted.clone())
-        .with_icon_worker(icons_wanted);
-    // Nothing on the session bus is root: the uid check of the root-only calls is off (logged).
+        .with_icon_worker(icons_wanted)
+        .with_late_reads(reading_until);
+    // Nothing on the session bus is root: the uid check of the root-only call is off (logged).
     let iface = if session {
         iface.without_caller_check()
     } else {
@@ -148,6 +150,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         {
             let connection = connection.clone();
             std::thread::spawn(move || read_roms(&connection, &rom_queue, &names));
+        }
+        {
+            let connection = connection.clone();
+            std::thread::spawn(move || end_late_reads(&connection, &late_queue));
         }
         {
             // Its own thread: it writes the library's stores.
@@ -256,10 +262,27 @@ async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
     futures_lite::future::zip(new_owner, entries_changed).await;
 }
 
+/// Ends the `reading` of `ListItems` at its limit when nobody reported its first reads (ADR-065): each
+/// `due` in the queue is one profile's, in order. Runs on its own thread: it sleeps.
+fn end_late_reads(connection: &zbus::Connection, queue: &Receiver<Instant>) {
+    while let Ok(due) = queue.recv() {
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        futures_lite::future::block_on(async {
+            let Some(iface) = library(connection).await else {
+                return;
+            };
+            if iface.get().await.end_late_reads(Instant::now()) {
+                eprintln!("ruya-library: a first read did not end in time, the list goes as it is");
+                LibraryIface::announce(iface.signal_emitter()).await;
+            }
+        });
+    }
+}
+
 /// Reads the ROM collection each time it is asked to (asks that queued meanwhile are one read):
 /// every page of GameData1.ListEntries, then the items into the view and `ItemsChanged` when the
-/// list changed. A read that fails keeps the list it had (logged once each way). Runs on its own
-/// thread: the calls block.
+/// list changed or a `reading` ended with the read. A read that fails keeps the list it had (logged once
+/// each way). Runs on its own thread: the calls block.
 fn read_roms(connection: &zbus::Connection, queue: &Receiver<()>, names: &SystemNames) {
     let mut answering = true;
     while queue.recv().is_ok() {
@@ -267,37 +290,37 @@ fn read_roms(connection: &zbus::Connection, queue: &Receiver<()>, names: &System
         let read = roms::read_all(|offset, limit| {
             futures_lite::future::block_on(gamedata_page(connection, offset, limit))
         });
-        let records = match read {
-            Ok(records) => records,
+        let items = match read {
+            Ok(records) => {
+                if !answering {
+                    eprintln!("ruya-library: the ROM collection answers again");
+                }
+                answering = true;
+                let (items, left_out) = roms::items(&records, names);
+                eprintln!(
+                    "ruya-library: {} ROM entries ({left_out} left out)",
+                    items.len()
+                );
+                Some(items)
+            }
             Err(err) => {
                 if answering {
                     eprintln!("ruya-library: the ROM collection is not readable, list kept: {err}");
                 }
                 answering = false;
-                continue;
+                None
             }
         };
-        if !answering {
-            eprintln!("ruya-library: the ROM collection answers again");
-        }
-        answering = true;
-        let (items, left_out) = roms::items(&records, names);
-        eprintln!(
-            "ruya-library: {} ROM entries ({left_out} left out)",
-            items.len()
-        );
         futures_lite::future::block_on(async {
-            match connection
-                .object_server()
-                .interface::<_, LibraryIface>(OBJECT_PATH)
-                .await
-            {
-                Ok(iface) => {
-                    if iface.get().await.set_roms(items) {
-                        LibraryIface::announce(iface.signal_emitter()).await;
-                    }
-                }
-                Err(err) => eprintln!("ruya-library: interface not found: {err}"),
+            let Some(iface) = library(connection).await else {
+                return;
+            };
+            let changed = {
+                let library = iface.get().await;
+                items.map_or_else(|| library.roms_failed(), |items| library.set_roms(items))
+            };
+            if changed {
+                LibraryIface::announce(iface.signal_emitter()).await;
             }
         });
     }
@@ -307,16 +330,11 @@ fn read_roms(connection: &zbus::Connection, queue: &Receiver<()>, names: &System
 /// pass): the icons it finds go into the view, with `ItemsChanged` when the list changed. Runs on
 /// its own thread, the only one that waits for the picture helper (ADR-063 point 7).
 fn find_icons(connection: &zbus::Connection, queue: &Receiver<()>, mut worker: IconWorker) {
-    let library = || {
-        let iface = connection.object_server();
-        let iface = iface.interface::<_, LibraryIface>(OBJECT_PATH);
-        futures_lite::future::block_on(iface)
-            .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
-            .ok()
-    };
     while queue.recv().is_ok() {
         while queue.try_recv().is_ok() {}
-        let Some(iface) = library() else { continue };
+        let Some(iface) = futures_lite::future::block_on(library(connection)) else {
+            continue;
+        };
         let (apps, complete) =
             futures_lite::future::block_on(async { iface.get().await.icons_wanted() });
         worker.pass(&apps, complete, &mut |icons| {
@@ -348,16 +366,8 @@ fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fing
         std::thread::sleep(POLL);
         let moved = watcher.changed(installation::apps(root));
         futures_lite::future::block_on(async {
-            let iface = match connection
-                .object_server()
-                .interface::<_, LibraryIface>(OBJECT_PATH)
-                .await
-            {
-                Ok(iface) => iface,
-                Err(err) => {
-                    eprintln!("ruya-library: interface not found: {err}");
-                    return;
-                }
+            let Some(iface) = library(connection).await else {
+                return;
             };
             let news = iface.get().await.follow_apps(&mut announcer, moved);
             if news.is_some() {

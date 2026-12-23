@@ -29,16 +29,7 @@ Item {
 
         function start(scenario) {
             Library.resetMockForTests(scenario)
-            Profiles.lock()
-            tryCompare(Profiles, "activeProfile", "")
-            tc.shell = createTemporaryObject(shellComponent, host)
-            verify(tc.shell)
-            tc.shell.forceActiveFocus()
-            tryVerify(() => Profiles.profiles.length === 3)
-            tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Return)
-            tryCompare(Profiles, "activeProfile", "p2")
+            signIn()
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
             tryVerify(() => Library.available)
             if (scenario === "empty")
@@ -50,6 +41,20 @@ Item {
             compare(find("sectionNav").currentKey, "games")
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "games")
+        }
+
+        // Ada, from the picker of a new shell.
+        function signIn() {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p2")
         }
 
         function init() {
@@ -139,6 +144,34 @@ Item {
             Session.launch("org.example.Racer", "p2")
             tryVerify(() => grid.currentRunning, 2000)
             tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Resume")
+        }
+
+        // ADR-065: while Library1 is still reading, a library with no game yet is not called empty.
+        function test_a_library_that_is_read_is_not_empty_data() {
+            return [{ tag: "it ends in games", scenario: "steamonly", focus: "gamesGrid" },
+                    { tag: "it ends in none", scenario: "empty", focus: "gamesOpenStore" }]
+        }
+        function test_a_library_that_is_read_is_not_empty(data) {
+            Library.resetMockForTests(data.scenario)
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesLoading").visible && find("gamesLoading").activeFocus)
+            verify(!find("gamesEmpty").visible)
+            compare(hintVerbs(["accept", "back"]), "|back Back")
+            keyClick(Qt.Key_Return)
+            compare(tc.shell.currentPage, "games", "nothing to open yet")
+            keyClick(Qt.Key_Up)
+            verify(find("sectionNav").activeFocus, "the way out")
+            keyClick(Qt.Key_Down)
+            verify(find("gamesLoading").activeFocus)
+            Library.mockHoldFirstRead("p2", false)
+            tryCompare(Library, "itemsLoaded", true)
+            tryVerify(() => find(data.focus).activeFocus, 2000)
+            verify(!find("gamesLoading").visible)
+            compare(find("gamesEmpty").visible, data.scenario === "empty")
+            Profiles.lock()
         }
 
         function test_empty_library_hint_says_select() {

@@ -132,7 +132,12 @@ fn collection() -> Vec<Item> {
 }
 
 fn served(view: &View) -> Vec<Dict> {
-    view.games().iter().map(record).collect()
+    served_to(view, "", &GameChoices::default())
+}
+
+fn served_to(view: &View, profile: &str, choices: &GameChoices) -> Vec<Dict> {
+    let games = view.games_of(profile, choices);
+    games.iter().map(record).collect()
 }
 
 fn find<'a>(list: &'a [Dict], id: &str) -> &'a Dict {
@@ -306,8 +311,7 @@ fn the_ids_are_installation_ids_after_the_grouping() {
         "steam:10".into(),
         vec![entry_id(3), "flatpak:play.one".into()],
     );
-    view.set_active("p1", choices);
-    let list = served(&view);
+    let list = served_to(&view, "p1", &choices);
     let game_ids: Vec<String> = list.iter().map(|r| text(r, "id")).collect();
     assert!(
         !game_ids.contains(&entry_id(3)),

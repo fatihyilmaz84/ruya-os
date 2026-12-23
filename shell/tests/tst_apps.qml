@@ -28,6 +28,17 @@ Item {
 
         function start(scenario) {
             Library.resetMockForTests(scenario)
+            signIn()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
+            tryVerify(() => Library.available)
+            if (scenario === "empty")
+                tryVerify(() => Library.items.length === 0)
+            else
+                tryVerify(() => Library.items.length === (scenario.startsWith("apps") ? 19 : scenario === "firstparty" ? 11 : 10))
+        }
+
+        // Ada, from the picker of a new shell.
+        function signIn() {
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -38,12 +49,6 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
-            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
-            tryVerify(() => Library.available)
-            if (scenario === "empty")
-                tryVerify(() => Library.items.length === 0)
-            else
-                tryVerify(() => Library.items.length === (scenario.startsWith("apps") ? 19 : scenario === "firstparty" ? 11 : 10))
         }
 
         // LB from Home is Games, once more Apps: the page opens with the focus on its first card.
@@ -106,6 +111,26 @@ Item {
             compare(find("sectionNav").currentKey, "apps")
             keyClick(Qt.Key_PageUp)
             tryCompare(tc.shell, "currentPage", "games")
+        }
+
+        // ADR-065: while Library1 is still reading, a library with no app yet is not called empty.
+        function test_a_library_that_is_read_is_not_empty() {
+            Library.resetMockForTests("empty")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            openApps()
+            tryVerify(() => find("appsLoading").visible && find("appsLoading").activeFocus)
+            verify(!find("appsEmpty").visible)
+            compare(hintVerbs(), "back Back|tabPrev_tabNext Sections")
+            keyClick(Qt.Key_Return)
+            compare(tc.shell.currentPage, "apps", "nothing to open yet")
+            keyClick(Qt.Key_Up)
+            verify(find("sectionNav").activeFocus, "the way out")
+            keyClick(Qt.Key_Down)
+            verify(find("appsLoading").activeFocus)
+            Library.mockHoldFirstRead("p2", false)
+            tryVerify(() => find("appsOpenStore").activeFocus, 2000)
+            compare([find("appsLoading").visible, find("appsEmpty").visible], [false, true])
         }
 
         function test_lb_lands_on_the_first_card() {

@@ -12,11 +12,10 @@
 // In-memory library: ten items (Steam and Flatpak, games and apps), in the
 // order of the contract. The scenario "empty" has no item. rescan() answers and changes nothing.
 // Steam items are per profile (ADR-045): the mock's three profiles (p1 Player One, p2 Ada, p3 Sam) and
-// nobody ("") have the Steam games, a profile made later (p4 on) has none. The mock plays ruya-session:
-// it follows profileSelected one event-loop turn later (ActiveProfile changes, then itemsChanged when the
-// visible list differs). It starts with nobody active, as Library.profile does.
+// nobody ("") have the Steam games, a profile made later (p4 on) has none. Every first read has ended
+// (ADR-065) but those a test holds.
 // Games (RUY-137): the items are installations; ListItems groups them into games as Library1 does, by the
-// active profile's links (kept per profile in memory), with the fixed order (.play, Flatpak, Steam, id), the
+// asking profile's links (kept per profile in memory), with the fixed order (.play, Flatpak, Steam, id), the
 // preferred installation and the title suggestions. No mock source declares another source's id, so there
 // is no grouping by key.
 class MockLibraryBackend final : public LibraryBackend
@@ -30,11 +29,11 @@ public:
     // When the scenario's items were last played, by item id, but for Steam's: like Library1, the mock serves a last_played
     // for Steam games only; the others' times are the play record's (Library hands them to the mock Usage, RUY-2120).
     QHash<QString, qint64> playRecord() const { return m_playRecord; }
-    void listItems() override;
+    void listItems(const QString &profile) override;
     // Tests only: ask for the list, but deliver the reply (a snapshot of now) after ms.
-    void listItemsDelayed(int ms);
+    void listItemsDelayed(const QString &profile, int ms);
     int pendingReplies() const { return m_pending; }
-    void rescan() override;
+    void rescan(const QString &profile) override;
     // RUY-959. The runners: the image's pinned GE-Proton and Wine until setRunners. A choice is taken for a
     // .play item only ("unknown", "not_play", "invalid" as Library1 answers), kept per profile in
     // memory; "package" removes it. resolveRunner answers a choice from the mock's table for the item
@@ -44,8 +43,6 @@ public:
     void getRunnerChoice(const QString &profile, const QString &id) override;
     void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void resolveRunner(const QString &id, const QString &choice) override;
-    QString activeProfile() const override { return m_active; }
-    void profileSelected(const QString &profile) override;
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
@@ -103,7 +100,10 @@ public:
     void holdHome(bool hold) { m_holdHome = hold; }
     void holdList(bool hold) { m_holdList = hold; }
     void setFailingList(bool fail) { m_failList = fail; }
-    void holdActiveProfile(bool hold) { m_holdActive = hold; }
+    // Tests only: the first Steam read of `profile` has not ended (its list is "reading", without its Steam games) until
+    // this is ended, or ends now as a failure ("ok", still without them); itemsChanged follows an end. Until reset().
+    void holdFirstRead(const QString &profile, bool hold);
+    void failFirstRead(const QString &profile);
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
@@ -136,12 +136,12 @@ private:
     // The Library1 status of a choice call for id ("ok" when it is a .play item).
     QString choiceStatus(const QString &profile, const QString &id) const;
 
-    // The installations `profile` sees: Steam items only while it has them.
+    // The installations `profile` sees: Steam items only while it has them and they are read.
     QList<LibraryItem> installationsOf(const QString &profile) const;
     // The games of profile's installations under its links and preferences, in the contract's order.
     QList<LibraryItem> gamesOf(const QString &profile) const;
-    // An installation call's answer, one event-loop turn later, after itemsChanged when the active
-    // profile's list changed.
+    // An installation call's answer, one event-loop turn later, after itemsChanged when the profile's
+    // list changed.
     void answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed);
     // The installations profile's Home calls know, with the games they are in (its links' missing ones too).
     MockHomeLayout::Holders homeHolders(const QString &profile) const;
@@ -167,7 +167,6 @@ private:
 
     QHash<QString, qint64> m_playRecord;
     QList<LibraryItem> m_items; // every installed item, Steam ones included
-    QString m_active; // Library1 ActiveProfile
     QList<LibraryRunner> m_runners;
     QMap<QString, QMap<QString, QString>> m_choices; // profile -> item id -> choice
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
@@ -176,7 +175,8 @@ private:
     bool m_holdHome = false;                         // GetHome gets no answer
     bool m_holdList = false;                         // ListItems gets no answer
     bool m_failList = false;                         // ListItems fails
-    bool m_holdActive = false;                       // SetActiveProfile does not arrive
+    QSet<QString> m_heldReads;                       // profiles whose first Steam read has not ended
+    QSet<QString> m_failedReads;                     // profiles whose Steam read failed
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

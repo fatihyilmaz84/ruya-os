@@ -14,7 +14,7 @@ use ruya_library::dbus::{Dict, LibraryIface, Sources};
 use ruya_library::pictures::{IconWorker, Vet, CACHE_DIR, FILE_MODE};
 
 mod common;
-use common::{full_deployment, Lister, FULL_ROW};
+use common::{full_deployment, listed, Lister, FULL_ROW};
 
 const APP: &str = "org.example.App";
 const ROW: &str = "org.example.App\tApp\tflathub\n";
@@ -58,7 +58,7 @@ fn put_icon(root: &Path, bytes: &[u8]) {
 
 /// `art.icon` of each record ListItems serves, by id.
 fn icons(lib: &LibraryIface) -> HashMap<String, Option<String>> {
-    lib.list()
+    listed(lib, "")
         .iter()
         .map(|rec: &Dict| {
             let id = String::try_from(rec["id"].try_clone().unwrap()).unwrap();

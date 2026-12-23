@@ -13,7 +13,7 @@ use zbus::{interface, Connection, MatchRule, MessageStream};
 use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
 use crate::profile_scan::Trigger;
 use crate::rom_play::{ask_play_with, RomLauncher};
-use crate::runner_choice::{runner_args_from_library, ASK_LIMIT};
+use crate::runner_choice::{ask_within, runner_args_from_library, ASK_LIMIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
 };
@@ -528,6 +528,27 @@ async fn fetch_active_profile(connection: &Connection) -> zbus::Result<String> {
     )
     .await?;
     proxy.get_property::<String>("ActiveProfile").await
+}
+
+/// How long the signed-in profile is waited for where a hung ruya-profiles must not hold up the
+/// freezer's turn or the event pump.
+const PROFILE_LIMIT: Duration = Duration::from_secs(2);
+/// When `watch_active_profile` asks again after a read that failed, each time after the one before. The
+/// next signal of Profiles1 begins the series again.
+const PROFILE_RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
+
+/// `fetch_active_profile` within `PROFILE_LIMIT`; `None` when it cannot be read (logged).
+async fn read_active_profile(connection: &Connection) -> Option<String> {
+    ask_within(PROFILE_LIMIT, fetch_active_profile(connection))
+        .await
+        .map_err(|err| eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}"))
+        .ok()
 }
 
 /// `Profiles1.VerifyAdmin`: (status, attempts left, retry after seconds).
@@ -1073,8 +1094,9 @@ pub fn owner_rule(name: &'static str) -> zbus::Result<MatchRule<'static>> {
 /// it changed, the apps of the profile that left are frozen (`Session::profile_changed`) and
 /// announced (`FrozenChanged`). This covers a switch from the Hub or the picker, a sign-out and
 /// the idle lock alike. The signal is only the trigger: the value is read in the freezer's turn
-/// (`follow_active`). Every change, the first value included, also goes to the Steam reader's
-/// planner (`scans`, RUY-1056), which tells Library1. Runs forever.
+/// (`follow_active`), and again after `PROFILE_RETRIES` while it cannot be, outside the turn. Every
+/// change, the first value included, also goes to the Steam reader's planner (`scans`, RUY-1056), before
+/// anything is frozen. Runs forever.
 pub async fn watch_active_profile(
     connection: Connection,
     session: Shared,
@@ -1101,39 +1123,63 @@ pub async fn watch_active_profile(
             return eprintln!("ruya-session: cannot follow the signed-in profile: {err}");
         }
     };
-    let mut stream = futures_lite::stream::or(signals, owner);
+    let stream = futures_lite::stream::or(signals, owner);
     // The first value is read once the streams are set up, so no change is missed in between.
     let mut last: Option<String> = None;
-    loop {
-        let read = || async {
-            fetch_active_profile(&connection)
-                .await
-                .map_err(|err| {
-                    eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}")
-                })
-                .ok()
-        };
-        // The announcement is made in the turn (`emit`), like Freeze and Thaw do.
-        let emit = |changes: Vec<FrozenChange>| async {
-            if let Ok(iface) = connection
-                .object_server()
-                .interface::<_, SessionIface>(OBJECT_PATH)
-                .await
-            {
-                emit_frozen(iface.signal_emitter(), changes).await;
-            }
-        };
-        let before = last.clone();
-        follow_active(&session, &turn, &mut last, read, emit).await;
-        if let (Some(scans), Some(active)) = (&scans, &last) {
-            if before.as_ref() != Some(active) {
-                let _ = scans.try_send(Trigger::Active(active.clone()));
-            }
+    let scan = |active: &str| {
+        if let Some(scans) = &scans {
+            let _ = scans.try_send(Trigger::Active(active.to_owned()));
         }
-        if futures_lite::StreamExt::next(&mut stream).await.is_none() {
-            return eprintln!(
-                "ruya-session: the bus closed, the signed-in profile is not followed"
-            );
+    };
+    // The announcement is made in the turn (`emit`), like Freeze and Thaw do.
+    let emit = |changes: Vec<FrozenChange>| async {
+        if let Ok(iface) = connection
+            .object_server()
+            .interface::<_, SessionIface>(OBJECT_PATH)
+            .await
+        {
+            emit_frozen(iface.signal_emitter(), changes).await;
+        }
+    };
+    let step = async || {
+        let read = || read_active_profile(&connection);
+        follow_active(&session, &turn, &mut last, read, scan, emit).await
+    };
+    let sleep = |wait| async move {
+        async_io::Timer::after(wait).await;
+    };
+    step_on_changes(stream, &PROFILE_RETRIES, sleep, step).await;
+    eprintln!("ruya-session: the bus closed, the signed-in profile is not followed");
+}
+
+/// Runs `step` now and after every item of `changes`, until they end. While it answers false (what it
+/// reads cannot be read) it runs again after each of `waits`; a change begins them anew.
+async fn step_on_changes<T, W>(
+    mut changes: impl futures_lite::Stream<Item = T> + Unpin,
+    waits: &[Duration],
+    sleep: impl Fn(Duration) -> W,
+    mut step: impl AsyncFnMut() -> bool,
+) where
+    W: std::future::Future<Output = ()>,
+{
+    let mut left = waits.iter();
+    loop {
+        let done = step().await;
+        let change = async { Some(futures_lite::StreamExt::next(&mut changes).await.is_some()) };
+        let woken = match left.next().filter(|_| !done) {
+            None => change.await,
+            Some(wait) => {
+                let retry = async {
+                    sleep(*wait).await;
+                    None
+                };
+                futures_lite::future::or(change, retry).await
+            }
+        };
+        match woken {
+            Some(true) => left = waits.iter(),
+            Some(false) => return,
+            None => {}
         }
     }
 }
@@ -1143,16 +1189,19 @@ pub async fn watch_active_profile(
 /// `last`, the apps of `last` are frozen (all but the new profile's when `last` is not known yet).
 /// Reading the value in the turn, not taking it from the signal, means that a Thaw sent just before
 /// the change (the Hub closing as Switch profile locks) is served first and the game ends frozen,
-/// and that a profile that left and came back before its turn has nothing frozen. The `frozen`
+/// and that a profile that left and came back before its turn has nothing frozen. A new profile is told
+/// to `scan` before the freeze, which can take seconds: its library waits for that. The `frozen`
 /// changes are handed to `emit` while the turn is still held (RUY-570), so a Thaw served next
-/// cannot be announced before the Freeze it follows.
+/// cannot be announced before the Freeze it follows. Whether the profile could be read.
 async fn follow_active<F, Fut, E, EFut>(
     session: &Shared,
     turn: &FreezerTurn,
     last: &mut Option<String>,
     read: F,
+    scan: impl FnOnce(&str),
     emit: E,
-) where
+) -> bool
+where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
     E: FnOnce(Vec<FrozenChange>) -> EFut,
@@ -1160,11 +1209,12 @@ async fn follow_active<F, Fut, E, EFut>(
 {
     let _turn = turn.lock().await;
     let Some(active) = read().await else {
-        return;
+        return false;
     };
     if last.as_deref() == Some(active.as_str()) {
-        return;
+        return true;
     }
+    scan(&active);
     let changes = {
         let mut session = lock(session);
         for (unit, status) in session.profile_changed(last.as_deref(), &active, Instant::now()) {
@@ -1180,6 +1230,7 @@ async fn follow_active<F, Fut, E, EFut>(
     if !changes.is_empty() {
         emit(changes).await;
     }
+    true
 }
 
 /// RUY-568: an app that reached running is frozen at once when its profile is not the signed-in
@@ -1407,24 +1458,8 @@ async fn deliver(out: &Outlet<'_>, notices: Vec<Notice>) {
         // System mode only: `--session` has no signed-in profile to compare with.
         if let (true, Some(instance)) = (out.system, started) {
             let connection = out.connection;
-            let changes = freeze_started(out.session, out.turn, &instance, || async {
-                // Bounded: a hung ruya-profiles must not stall the event pump.
-                let read = async {
-                    fetch_active_profile(connection)
-                        .await
-                        .map_err(|err| {
-                            eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}")
-                        })
-                        .ok()
-                };
-                let timeout = async {
-                    async_io::Timer::after(Duration::from_secs(2)).await;
-                    eprintln!("ruya-session: Profiles1 ActiveProfile read timed out");
-                    None
-                };
-                futures_lite::future::or(read, timeout).await
-            })
-            .await;
+            let read = || read_active_profile(connection);
+            let changes = freeze_started(out.session, out.turn, &instance, read).await;
             if !changes.is_empty() {
                 if let Ok(iface) = connection
                     .object_server()
@@ -1898,10 +1933,10 @@ mod tests {
         Fut: std::future::Future<Output = Option<String>>,
     {
         let out = Mutex::new(Vec::new());
-        follow_active(shared, turn, last, read, |c| async {
+        let emit = |c| async {
             *out.lock().unwrap_or_else(|e| e.into_inner()) = c;
-        })
-        .await;
+        };
+        follow_active(shared, turn, last, read, |_| {}, emit).await;
         out.into_inner().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -1917,6 +1952,7 @@ mod tests {
             &turn,
             &mut last,
             || async { Some("p2".to_owned()) },
+            |_| {},
             |changes| async move {
                 *seen.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(turn_ref.try_lock().is_none());
@@ -1930,6 +1966,104 @@ mod tests {
         );
         assert!(is_frozen(&shared, &unit));
         assert!(turn.try_lock().is_some(), "the turn is released afterwards");
+    }
+
+    /// ADR-065 point 6: the new profile's scan is asked for before the old one's games are frozen.
+    #[test]
+    fn a_new_profile_is_scanned_before_the_old_ones_games_are_frozen() {
+        let (shared, unit, mut last) = signed_in_session();
+        let turn: FreezerTurn = Arc::new(async_lock::Mutex::new(()));
+        let mut scans = Vec::new();
+        for (read, answered) in [
+            (None, false),
+            (Some("p1"), true),
+            (Some("p2"), true),
+            (Some("p2"), true),
+        ] {
+            let done = futures_lite::future::block_on(follow_active(
+                &shared,
+                &turn,
+                &mut last,
+                || async { read.map(str::to_owned) },
+                |active| scans.push((active.to_owned(), is_frozen(&shared, &unit))),
+                |_| async {},
+            ));
+            assert_eq!(done, answered, "{read:?}");
+        }
+        assert_eq!(scans, [("p2".to_owned(), false)], "once, not frozen yet");
+        assert!(is_frozen(&shared, &unit));
+    }
+
+    /// Runs `step_on_changes` with `PROFILE_RETRIES`: `step` gets the number of its run (from 1) and the
+    /// sender of the changes. A sleep takes no time, and none begins when a change is there already.
+    /// Returns the seconds of each sleep.
+    fn slept(mut step: impl FnMut(usize, &Sender<()>) -> bool) -> Vec<u64> {
+        let (send, changes) = async_channel::unbounded();
+        let sleeps = std::cell::RefCell::new(Vec::new());
+        let mut runs = 0;
+        futures_lite::future::block_on(step_on_changes(
+            Box::pin(changes),
+            &PROFILE_RETRIES,
+            |wait| {
+                sleeps.borrow_mut().push(wait.as_secs());
+                async {}
+            },
+            async || {
+                runs += 1;
+                step(runs, &send)
+            },
+        ));
+        sleeps.into_inner()
+    }
+
+    /// ADR-065: a Profiles1 that cannot be read is asked again after 1, 2, 4, 8 and 16 s, then at its next
+    /// signal only, and a signal begins the series again.
+    #[test]
+    fn a_failed_profile_read_is_retried_with_a_bound_and_a_signal_begins_again() {
+        let read_well = slept(|_, bus| {
+            bus.close();
+            true
+        });
+        assert!(read_well.is_empty(), "nothing to try again");
+
+        // Failures only: the sixth run is the last, the next waits for a signal (here: the end).
+        let failing = slept(|run, bus| {
+            if run == 6 {
+                bus.close();
+            }
+            false
+        });
+        assert_eq!(failing, [1, 2, 4, 8, 16]);
+
+        // A good second read ends the series; the signal it is woken by finds the third read failing.
+        let recovered = slept(|run, bus| {
+            match run {
+                2 => bus.try_send(()).unwrap(),
+                4 => {
+                    bus.close();
+                }
+                _ => {}
+            }
+            run % 2 == 0
+        });
+        assert_eq!(recovered, [1, 1]);
+
+        // A signal after two waits cuts the third short.
+        let signalled = slept(|run, bus| {
+            match run {
+                3 => bus.try_send(()).unwrap(),
+                5 => {
+                    bus.close();
+                }
+                _ => {}
+            }
+            run == 5
+        });
+        assert_eq!(
+            signalled,
+            [1, 2, 1],
+            "run 4 is the signal's, not the 4 s wait's"
+        );
     }
 
     // ---- The sleep (ADR-051, RUY-1548) -------------------------------------------------------

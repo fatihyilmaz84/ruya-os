@@ -39,7 +39,7 @@ Item {
 
         function signIn(profile) {
             Library.profile = profile
-            tryCompare(Library, "activeProfile", profile)
+            tryCompare(Library, "itemsLoaded", true)
             tryVerify(() => Library.homeLoaded && Library.items.length > 0, 2000, "the Home and the list are read")
             settled()
         }
