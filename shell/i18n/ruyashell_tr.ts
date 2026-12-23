@@ -1206,12 +1206,12 @@ Bu geri alınamaz.</translation>
     <name>AppsPage</name>
     <message>
         <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Apps</source>
         <translation>Uygulamalar</translation>
     </message>
     <message>
-        <location line="-36"/>
+        <location line="-39"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -1242,7 +1242,12 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>Henüz uygulama yok. Mağaza’dan kurduğunuz uygulamalar burada görünür.</translation>
     </message>
@@ -3439,12 +3444,12 @@ Bu geri alınamaz.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+88"/>
+        <location line="+95"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
     <message>
-        <location line="-74"/>
+        <location line="-78"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -3455,30 +3460,32 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Options</source>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-3"/>
+        <location line="+4"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-7"/>
+        <location line="+1"/>
         <location line="+4"/>
         <location line="+3"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="-8"/>
+        <location line="-9"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+44"/>
         <source>Show</source>
         <translation>Göster</translation>
     </message>
@@ -3498,7 +3505,12 @@ Bu geri alınamaz.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+47"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>No games yet — visit the Store</source>
         <translation>Henüz oyun yok — Mağaza&apos;yı ziyaret et</translation>
     </message>
@@ -7585,19 +7597,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+239"/>
+        <location line="+238"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-240"/>
-        <location line="+242"/>
+        <location line="-239"/>
+        <location line="+241"/>
         <location line="+977"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2660"/>
+        <location line="-2659"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7628,14 +7640,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+239"/>
+        <location line="+238"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-233"/>
-        <location line="+238"/>
+        <location line="-232"/>
+        <location line="+237"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -7744,7 +7756,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2575"/>
+        <location line="-2574"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7765,7 +7777,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1199"/>
+        <location line="+1198"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

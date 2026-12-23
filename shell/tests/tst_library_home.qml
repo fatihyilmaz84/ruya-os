@@ -39,7 +39,7 @@ Item {
 
         function signIn(profile) {
             Library.profile = profile
-            tryCompare(Library, "activeProfile", profile)
+            tryCompare(Library, "itemsLoaded", true)
             tryVerify(() => Library.homeLoaded && Library.items.length > 0, 2000, "the Home and the list are read")
             settled()
         }
@@ -269,7 +269,7 @@ Item {
             Library.profile = ""
             compare(Library.homeRows, [])
             verify(!Library.homeLoaded)
-            compare(Library.mockPendingReplies(), 0, "and none is asked for")
+            compare(Library.mockPendingReplies(), 1, "nobody's list is asked for, and no Home")
         }
     }
 }

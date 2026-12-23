@@ -1215,12 +1215,12 @@ This can&apos;t be undone.</translation>
     <name>AppsPage</name>
     <message>
         <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Apps</source>
         <translation>Apps</translation>
     </message>
     <message>
-        <location line="-36"/>
+        <location line="-39"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1251,7 +1251,12 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+50"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>No apps yet. Apps you install from the Store show up here.</translation>
     </message>
@@ -3452,12 +3457,12 @@ This can&apos;t be undone.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+88"/>
+        <location line="+95"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-74"/>
+        <location line="-78"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -3468,30 +3473,32 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Options</source>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-3"/>
+        <location line="+4"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-7"/>
+        <location line="+1"/>
         <location line="+4"/>
         <location line="+3"/>
         <source>Sections</source>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="-8"/>
+        <location line="-9"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+44"/>
         <source>Show</source>
         <translation>Show</translation>
     </message>
@@ -3511,7 +3518,12 @@ This can&apos;t be undone.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+47"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>No games yet — visit the Store</source>
         <translation>No games yet — visit the Store</translation>
     </message>
@@ -7634,19 +7646,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+239"/>
+        <location line="+238"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-240"/>
-        <location line="+242"/>
+        <location line="-239"/>
+        <location line="+241"/>
         <location line="+977"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2660"/>
+        <location line="-2659"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7677,14 +7689,14 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+239"/>
+        <location line="+238"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-233"/>
-        <location line="+238"/>
+        <location line="-232"/>
+        <location line="+237"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -7793,7 +7805,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2575"/>
+        <location line="-2574"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7814,7 +7826,7 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1199"/>
+        <location line="+1198"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
