@@ -46,15 +46,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
+use ruya_fd_door::open::{Opener, ViewOpener};
 use ruya_ids::ArtRole;
 
 pub use crate::art_folder::Tokens;
 use crate::art_folder::{self, folder_at, ArtFiles, Holding, OpenFolder};
 use crate::changes::ChangedIds;
-use crate::collection::{Collection, IndexWrite, Opener, Shared};
+use crate::collection::{Collection, IndexWrite, Shared};
 use crate::fsio::{free_bytes, poisoned, FreeBytes, StateStore};
 use crate::index::Change;
-use crate::open::ViewOpener;
 use crate::status::Status;
 
 /// The art folder (tmpfiles.d/ruyaos.conf, 2750 ruya-gamedata:ruya-shell; the unit's
@@ -1274,10 +1274,10 @@ pub(crate) mod tests {
 mod linux_tests {
     use super::tests::{art, A, COVER};
     use super::*;
-    use crate::fdrule::{may_leave, FileKind, FileStat};
     use crate::index::tests::systems;
     use crate::index::Index;
     use rustix::fs::{self as rfs, Mode};
+    use ruya_fd_door::fdrule::{may_leave, FileKind, FileStat};
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     /// The stored file is 0640 under the unit's umask 077 (the mode is set on the descriptor).

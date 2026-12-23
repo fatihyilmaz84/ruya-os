@@ -11,6 +11,7 @@ use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
     quoted_values, read_contract, record_signatures,
 };
+use ruya_fd_door::open::ViewOpener;
 use ruya_gamedata::art::Tokens;
 use ruya_gamedata::changes::ChangedIds;
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
@@ -19,7 +20,6 @@ use ruya_gamedata::dbus::{
     settings_record, Dict, Folders, GameDataIface,
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
-use ruya_gamedata::open::ViewOpener;
 use ruya_gamedata::refusals::NamedProblem;
 use ruya_gamedata::scan::{Counts, Summary, SystemRow};
 use ruya_gamedata::set_system::{Kept, Reason};
