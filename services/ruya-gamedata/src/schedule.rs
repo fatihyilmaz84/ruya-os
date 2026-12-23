@@ -1,19 +1,18 @@
 //! What the identification thread (`worker.rs`) asks the server for and when, when it tells of the
-//! arrived pictures and when it tries again (ADR-048 A35 points 6, 7 and 9, RUY-1442): three small
-//! states that are given the time and never wait themselves.
+//! arrived pictures and when it tries again (ADR-048 A35 points 6, 7 and 9, RUY-1442, and A38,
+//! RUY-2196): three small states that are given the time and never wait themselves.
 //!
-//! - [`Queue`]: the tables and pictures wanted, in their order.
+//! - [`Queue`]: the tables and pictures wanted, in their order, and when a run stops.
 //! - [`News`]: the arrived pictures' ids, told in groups, as each `EntriesChanged` makes its
 //!   readers read the collection again.
 //! - [`Retry`]: the next try by itself after the server could not be reached.
 //!
-//! **No request holds up the others for ever.** One that fails for now stops everything, as the
-//! server may be down; but the server may also fail for that one alone. So the queue remembers
-//! which requests stopped a run, and asks them after all others, the one that waited longest
-//! first: however many there are, each try gets past those before it. That memory ends with the
-//! service, and the waits grow, so a service that never runs for long could meet the same ones at
-//! the front each time: therefore, whenever everything is queued, one request drawn at random goes
-//! before the others.
+//! **A request that fails for now costs no wait** (A38 points 1 and 2). The server may be down, or
+//! fail for that one alone, and a second request tells which: the failed one is set aside for
+//! this run, and the next is drawn at random from the queue. When that one fails too, or nothing
+//! is left, the run stops; else it goes on in its order. So a dead server gets two requests a try,
+//! and one that fails now and then at most [`RUN_FAILURES`] failures a run. What was set aside is
+//! remembered while the service runs and asked after all others, the longest waiting first.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
@@ -31,6 +30,10 @@ pub const NEWS_EVERY: Duration = Duration::from_secs(5);
 pub const RETRY_FIRST: Duration = Duration::from_secs(15 * 60);
 /// The longest wait before a try.
 pub const RETRY_MOST: Duration = Duration::from_secs(4 * 60 * 60);
+/// The least time between two tries that a returning network starts.
+pub const CONNECTED_EVERY: Duration = Duration::from_secs(60);
+/// The failure of a run that stops it, though the server answers in between.
+pub const RUN_FAILURES: u64 = 8;
 
 /// An entry whose picture is wanted, ordered by its title as a list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -72,99 +75,123 @@ impl Ask {
 }
 
 /// The requests wanted, in the order they are made: the tables, the pictures of entries just
-/// identified or fixed, the other pictures, each by title; last those that stopped a run (module
+/// identified or fixed, the other pictures, each by title; last those set aside before (module
 /// docs). It is never saved: what is wanted is worked out from the index, the folder and the
 /// misses. A picture that is not wanted any more when its turn comes is not asked
 /// (`Cover::NotWanted`).
+///
+/// A run is what is asked until the queue is empty ([`Self::end_run`]) or everything is queued
+/// again ([`Self::put_all`]).
 #[derive(Debug, Default)]
 pub struct Queue {
-    drawn: Option<Ask>,
     tables: BTreeSet<Ask>,
     first: BTreeSet<Ask>,
     rest: BTreeSet<Ask>,
     last: BTreeSet<(u64, Ask)>,
-    /// The requests that stopped a run and got no answer since, by the number of that stop.
-    stopped: HashMap<Subject, u64>,
-    stops: u64,
+    /// The requests set aside that got no answer since, by the number of that failure.
+    aside: HashMap<Subject, u64>,
+    /// The failures so far, and how many of them came before this run.
+    failures: u64,
+    before: u64,
+    /// The last request failed: the next one tells whether the server is there.
+    in_doubt: bool,
 }
 
 impl Queue {
-    /// These are wanted now too: tables, or pictures of entries just identified or fixed. While a
-    /// try is due (`waiting`), one that stopped a run waits for it.
+    /// These are wanted now too: tables, or pictures of entries just identified or fixed. One set
+    /// aside in this run, or while a try is due (`waiting`), waits for the try.
     pub fn put_new(&mut self, asks: impl IntoIterator<Item = Ask>, waiting: bool) {
         for ask in asks {
-            match (self.stopped.get(&ask.subject()), &ask) {
-                (Some(_), _) if waiting => {}
-                (Some(stop), _) => drop(self.last.insert((*stop, ask))),
+            match (self.aside.get(&ask.subject()), &ask) {
+                (Some(failure), _) if waiting || *failure > self.before => {}
+                (Some(failure), _) => drop(self.last.insert((*failure, ask))),
                 (None, Ask::Table(_)) => drop(self.tables.insert(ask)),
                 (None, Ask::Picture(_)) => drop(self.first.insert(ask)),
             }
         }
     }
 
-    /// Everything wanted now. `draw(n)` is a number below `n`: which of them goes first.
-    pub fn put_all(
-        &mut self,
-        asks: impl IntoIterator<Item = Ask>,
-        draw: &mut dyn FnMut(usize) -> usize,
-    ) {
-        self.drawn = None;
+    /// Everything wanted now, in a new run.
+    pub fn put_all(&mut self, asks: impl IntoIterator<Item = Ask>) {
+        self.end_run();
         self.tables.clear();
         self.rest.clear();
         self.last.clear();
         for ask in asks {
-            match (self.stopped.get(&ask.subject()), &ask) {
-                (Some(stop), _) => drop(self.last.insert((*stop, ask))),
+            match (self.aside.get(&ask.subject()), &ask) {
+                (Some(failure), _) => drop(self.last.insert((*failure, ask))),
                 (None, Ask::Table(_)) => drop(self.tables.insert(ask)),
                 (None, Ask::Picture(_)) => drop(self.rest.insert(ask)),
             }
         }
-        let all = self.tables.len() + self.rest.len();
-        if all > 0 {
-            self.drawn = self.tables.iter().chain(&self.rest).nth(draw(all)).cloned();
-        }
-        if let Some(drawn) = &self.drawn {
-            self.tables.remove(drawn);
-            self.rest.remove(drawn);
-        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.drawn.is_none()
-            && self.last.is_empty()
-            && [&self.tables, &self.first, &self.rest]
-                .iter()
-                .all(|part| part.is_empty())
+        self.len() == 0
     }
 
-    pub fn pop(&mut self) -> Option<Ask> {
-        self.drawn
-            .take()
-            .or_else(|| self.tables.pop_first())
+    fn len(&self) -> usize {
+        self.tables.len() + self.first.len() + self.rest.len() + self.last.len()
+    }
+
+    /// The next request: the first in the order, or after a failure the one drawn. `draw(n)` is a
+    /// number below `n`.
+    pub fn pop(&mut self, draw: &mut dyn FnMut(usize) -> usize) -> Option<Ask> {
+        if self.in_doubt && !self.is_empty() {
+            let drawn = draw(self.len());
+            let last = self.last.iter().map(|(_, ask)| ask);
+            let all = self.tables.iter().chain(&self.first).chain(&self.rest);
+            let ask = all.chain(last).nth(drawn)?.clone();
+            self.retain(|a| *a != ask);
+            return Some(ask);
+        }
+        self.tables
+            .pop_first()
             .or_else(|| self.first.pop_first())
             .or_else(|| self.rest.pop_first())
             .or_else(|| self.last.pop_first().map(|(_, ask)| ask))
     }
 
-    /// `ask` stopped the run: nothing else is asked now, and it comes last from here on.
-    pub fn stop(&mut self, ask: &Ask) {
-        self.clear();
-        self.stops += 1;
-        self.stopped.insert(ask.subject(), self.stops);
+    fn retain(&mut self, keep: impl Fn(&Ask) -> bool) {
+        for part in [&mut self.tables, &mut self.first, &mut self.rest] {
+            part.retain(&keep);
+        }
+        self.last.retain(|(_, ask)| keep(ask));
     }
 
-    /// `ask` did not stop the run, or is not wanted any more.
-    pub fn settle(&mut self, ask: &Ask) {
-        self.stopped.remove(&ask.subject());
+    /// `ask` failed for now: it is set aside, whichever entry wants it. The queue is emptied, which
+    /// stops the run, when the request before it failed too or the run has its last failure.
+    pub fn set_aside(&mut self, ask: &Ask) {
+        self.failures += 1;
+        let subject = ask.subject();
+        self.retain(|a| a.subject() != subject);
+        self.aside.insert(subject, self.failures);
+        if self.in_doubt || self.failures - self.before >= RUN_FAILURES {
+            self.clear();
+        }
+        self.in_doubt = true;
     }
 
-    /// Nothing is wanted now.
+    /// `ask` did not fail for now (it was `asked`), or is not wanted any more.
+    pub fn settle(&mut self, ask: &Ask, asked: bool) {
+        self.aside.remove(&ask.subject());
+        self.in_doubt &= !asked;
+    }
+
+    /// Nothing is asked any more.
     pub fn clear(&mut self) {
-        *self = Queue {
-            stopped: std::mem::take(&mut self.stopped),
-            stops: self.stops,
-            ..Queue::default()
-        };
+        self.retain(|_| false);
+    }
+
+    /// Whether this run set anything aside.
+    pub fn has_set_aside(&self) -> bool {
+        self.failures > self.before
+    }
+
+    /// The run is over; what is queued next is another one's.
+    pub fn end_run(&mut self) {
+        self.before = self.failures;
+        self.in_doubt = false;
     }
 }
 
@@ -206,6 +233,8 @@ impl News {
 pub struct Retry {
     due: Option<Time>,
     wait: Duration,
+    /// When a returning network last made a try due at once.
+    connected: Option<Time>,
 }
 
 impl Default for Retry {
@@ -213,12 +242,13 @@ impl Default for Retry {
         Retry {
             due: None,
             wait: RETRY_FIRST,
+            connected: None,
         }
     }
 }
 
 impl Retry {
-    /// The server could not be reached, or wants no more requests now.
+    /// A run that set something aside is over.
     pub fn failed(&mut self, now: Time) {
         if self.due.is_none() {
             self.due = Some(now + self.wait);
@@ -230,6 +260,20 @@ impl Retry {
     pub fn answered(&mut self, now: Time) {
         self.wait = RETRY_FIRST;
         self.due = self.due.map(|due| due.min(now + RETRY_FIRST));
+    }
+
+    /// The console is connected (A38 point 6): a waiting try is due at once, unless this made one
+    /// due less than [`CONNECTED_EVERY`] ago, and the waits begin again. With none waiting it does
+    /// nothing.
+    pub fn connected(&mut self, now: Time) {
+        if self.due.is_none() {
+            return;
+        }
+        self.answered(now);
+        if self.connected.is_none_or(|at| now >= at + CONNECTED_EVERY) {
+            self.connected = Some(now);
+            self.due = Some(now);
+        }
     }
 
     /// When the next try is; `None` when none is wanted.
@@ -244,7 +288,8 @@ impl Retry {
 
     /// No try by itself: everything is asked now, or nothing may be.
     pub fn clear(&mut self) {
-        *self = Retry::default();
+        self.due = None;
+        self.wait = RETRY_FIRST;
     }
 }
 
@@ -254,6 +299,7 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_secs(60);
+    const HOUR: Duration = Duration::from_secs(60 * 60);
 
     fn picture(title: &str) -> Ask {
         Ask::Picture(Wanted {
@@ -267,8 +313,13 @@ mod tests {
         titles.iter().map(|t| picture(t)).collect()
     }
 
+    /// The next request in the order: no draw is wanted.
+    fn next(q: &mut Queue) -> Option<Ask> {
+        q.pop(&mut |_| unreachable!("a draw without a failure before it"))
+    }
+
     fn all_of(q: &mut Queue) -> Vec<Ask> {
-        std::iter::from_fn(|| q.pop()).collect()
+        std::iter::from_fn(|| next(q)).collect()
     }
 
     /// RUY-1442 criterion: the entries just identified come first, each part by title (whatever
@@ -276,8 +327,8 @@ mod tests {
     #[test]
     fn the_first_ones_and_then_each_by_title() {
         let mut q = Queue::default();
-        q.put_all(pictures(&["zelda", "Alpha", "beta"]), &mut |_| 0);
-        assert_eq!(q.pop(), Some(picture("Alpha")));
+        q.put_all(pictures(&["zelda", "Alpha", "beta"]));
+        assert_eq!(next(&mut q), Some(picture("Alpha")));
         q.put_new(pictures(&["Yoshi", "contra"]), false);
         q.put_new([Ask::Table("nes".into())], false);
         let mut want = pictures(&["contra", "Yoshi", "beta", "zelda"]);
@@ -286,10 +337,10 @@ mod tests {
         assert!(q.is_empty());
     }
 
-    /// RUY-1442 review: what stopped a run comes after all others, a table as well as a picture,
+    /// RUY-1442 review: what was set aside comes after all others, a table as well as a picture,
     /// the one that waited longest first; an answer ends that.
     #[test]
-    fn what_stopped_a_run_comes_last() {
+    fn what_was_set_aside_comes_last() {
         let table = Ask::Table("nes".into());
         let everything = || {
             let mut all = pictures(&["a", "b", "c"]);
@@ -297,32 +348,75 @@ mod tests {
             all
         };
         let mut q = Queue::default();
-        q.put_all(everything(), &mut |_| 0);
         for ask in [&table, &picture("b"), &table, &picture("a")] {
-            q.stop(ask);
-            assert!(q.is_empty(), "nothing else is asked");
+            q.set_aside(ask);
+            q.end_run();
         }
         q.put_new([picture("b")], true);
         assert!(q.is_empty(), "it waits for the try that is due");
-        q.put_all(everything(), &mut |_| 0);
+        q.put_all(everything());
         let want = [picture("c"), picture("b"), table.clone(), picture("a")];
         assert_eq!(all_of(&mut q), want);
-        q.settle(&picture("b"));
-        q.put_all(everything(), &mut |_| 0);
+        q.settle(&picture("b"), true);
+        q.put_all(everything());
         assert_eq!(all_of(&mut q)[..2], pictures(&["b", "c"]));
+        q.put_new([picture("a")], false);
+        assert_eq!(all_of(&mut q), pictures(&["a"]), "no try is due");
     }
 
-    /// One of them is drawn to go first, never one that stopped a run while there are others.
+    /// RUY-2196 (A38 point 1): after a failure the next request is drawn from all that is queued.
+    /// Unless it fails too, the run goes on in its order, without what it set aside, whichever entry
+    /// wants it.
     #[test]
-    fn one_request_is_drawn_to_go_first() {
+    fn after_a_failure_one_is_drawn_and_tells() {
         let mut q = Queue::default();
-        q.stop(&picture("d"));
-        q.put_all(pictures(&["a", "b", "c", "d"]), &mut |n| n - 1);
-        assert_eq!(all_of(&mut q), pictures(&["c", "a", "b", "d"]));
-        q.put_all(pictures(&["d"]), &mut |_| {
-            unreachable!("nothing to draw from")
+        q.set_aside(&picture("e"));
+        q.end_run();
+        q.put_all(pictures(&["a", "b", "c", "d", "e"]));
+        let same = |id: &str| {
+            let Ask::Picture(w) = picture("a") else {
+                unreachable!()
+            };
+            Ask::Picture(Wanted { id: id.into(), ..w })
+        };
+        q.put_new([same("a twin")], false);
+        assert_eq!(next(&mut q), Some(same("a twin")));
+        q.set_aside(&same("a twin"));
+        assert!(q.has_set_aside());
+        q.put_new([same("another")], false);
+        let drawn = q.pop(&mut |n| {
+            assert_eq!(n, 4, "b, c, d and e");
+            2
         });
-        assert_eq!(all_of(&mut q), pictures(&["d"]));
+        assert_eq!(drawn, Some(picture("d")));
+        // It was not wanted any more: another one tells.
+        q.settle(&picture("d"), false);
+        assert_eq!(q.pop(&mut |n| n - 1), Some(picture("e")));
+        q.settle(&picture("e"), true);
+        assert_eq!(all_of(&mut q), pictures(&["b", "c"]));
+    }
+
+    /// RUY-2196 (A38 points 1 and 2): the second failure in a row stops the run, and so does the
+    /// eighth with answers in between.
+    #[test]
+    fn two_failures_in_a_row_or_eight_stop_the_run() {
+        let many: Vec<Ask> = (10..40).map(|n| picture(&format!("{n}"))).collect();
+        let mut q = Queue::default();
+        q.put_all(many.clone());
+        for left in [true, false] {
+            let ask = q.pop(&mut |_| 0).unwrap();
+            q.set_aside(&ask);
+            assert_eq!(!q.is_empty(), left);
+        }
+        q.put_all(many);
+        for failures in 1..=8 {
+            let ask = q.pop(&mut |_| 0).unwrap();
+            q.set_aside(&ask);
+            assert_eq!(q.is_empty(), failures == 8, "{failures}");
+            if let Some(ask) = q.pop(&mut |_| 0) {
+                q.settle(&ask, true);
+            }
+        }
     }
 
     /// A group is told 1 s after its first picture and at least 5 s after the last group.
@@ -385,5 +479,35 @@ mod tests {
         assert!(retry.take(now));
         retry.failed(now);
         assert_eq!(retry.due(), Some(now + 15 * MINUTE));
+    }
+
+    /// RUY-2196 (A38 point 6): the network's return makes a waiting try due and the waits begin
+    /// again, at most once a minute; without one it does nothing.
+    #[test]
+    fn the_networks_return_makes_a_waiting_try_due() {
+        let mut now = HOUR;
+        let mut retry = Retry::default();
+        retry.connected(now);
+        assert_eq!(retry.due(), None, "none waits");
+        for _ in 0..3 {
+            retry.failed(now);
+            assert!(retry.take(now + RETRY_MOST));
+        }
+        retry.failed(now);
+        assert_eq!(retry.due(), Some(now + 120 * MINUTE));
+        retry.connected(now);
+        assert!(retry.take(now), "due at once");
+        retry.failed(now);
+        assert_eq!(retry.due(), Some(now + 15 * MINUTE), "and 15 min again");
+        now += 59 * SECOND;
+        retry.connected(now);
+        assert!(!retry.take(now), "less than a minute later");
+        now += SECOND;
+        retry.connected(now);
+        assert!(retry.take(now));
+        retry.failed(now);
+        retry.clear();
+        retry.connected(now + HOUR);
+        assert_eq!(retry.due(), None, "artwork off, or no room");
     }
 }

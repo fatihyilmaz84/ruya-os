@@ -49,7 +49,7 @@ use ruya_romfetch_wire::table::{self, Table, MAX_TABLE_BYTES};
 use ruya_seqpacket::WireError;
 
 use crate::collection::{unidentified_systems, Candidate, IndexWrite, Shared};
-use crate::fetch::DatSource;
+use crate::fetch::{DatSource, Later};
 use crate::fsio::StateStore;
 use crate::index::{Change, Entry};
 use crate::settings::SettingsStore;
@@ -230,8 +230,8 @@ pub struct Identifier<D: DatSource> {
 pub enum Asked {
     /// The table.
     Answered,
-    /// The server could not be reached or wants no more requests now.
-    Later,
+    /// No answer now: asked again later.
+    Later(Later),
     /// Nothing usable: not asked again until the next start.
     Failed,
 }
@@ -307,12 +307,16 @@ impl<D: DatSource> Identifier<D> {
                 .tables
                 .store(id, &bytes)
                 .map_err(|e| format!("the helper's table is refused ({e})")),
-            Err(e) if e.is_for_later() => {
-                eprintln!("ruya-gamedata: identification: {id}: no table ({e}); asked again later");
-                self.asked = Some(Asked::Later);
-                return None;
+            Err(e) => {
+                if let Some(later) = e.later() {
+                    eprintln!(
+                        "ruya-gamedata: identification: {id}: no table ({e}); asked again later"
+                    );
+                    self.asked = Some(Asked::Later(later));
+                    return None;
+                }
+                Err(format!("no table ({e})"))
             }
-            Err(e) => Err(format!("no table ({e})")),
         };
         match kept {
             Ok(t) => {
@@ -458,6 +462,8 @@ pub(crate) mod tests {
         pub(crate) art_error: Option<Refusal>,
         pub(crate) dat_error: Option<Refusal>,
         pub(crate) unreachable: Option<Box<dyn Fn(usize) -> bool + Send + Sync>>,
+        /// The helper's socket fails.
+        pub(crate) no_helper: bool,
         /// The title whose request the helper dies of: its connection ends without an answer.
         pub(crate) lost: Option<String>,
         /// The titles and the systems the server always refuses for now (`try-later`).
@@ -476,6 +482,9 @@ pub(crate) mod tests {
     impl DatSource for &FakeSource {
         fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError> {
             self.ask("dat ", &system.id);
+            if self.no_helper {
+                return Err(FetchError::Io(std::io::ErrorKind::TimedOut.into()));
+            }
             if self.bad.contains(&system.id) {
                 return Err(FetchError::Refused(Refusal::TryLater));
             }
@@ -498,6 +507,9 @@ pub(crate) mod tests {
             }
             if self.bad.iter().any(|bad| bad == title) {
                 return Err(FetchError::Refused(Refusal::TryLater));
+            }
+            if self.no_helper {
+                return Err(FetchError::Io(std::io::ErrorKind::TimedOut.into()));
             }
             if self.unreachable.as_ref().is_some_and(|u| u(n)) {
                 return Err(FetchError::Refused(Refusal::Unreachable));
@@ -569,8 +581,7 @@ pub(crate) mod tests {
         draws: Arc<Mutex<u8>>,
         /// The worker's channel and clock.
         pub(crate) time: FakeTime,
-        /// Which request goes first when everything is queued: the first by the order, as if none
-        /// was drawn.
+        /// Which request is drawn after a failure: the first by the order, as if none was.
         pub(crate) draw: Arc<Mutex<Draw>>,
     }
 
