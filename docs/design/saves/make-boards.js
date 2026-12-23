@@ -11,18 +11,18 @@ const pages = [
   ['game', '2 A game', [
     ['Game', 's-slots', ' tr 720 tr-720 150 200 tr-200 daylight ember'], ['Game-card', 's-card', '200 tr-200'], ['Game-states', 's-states', ' tr 150 200'],
     ['Game-nopicture', 's-nopic', ' tr'], ['Game-damaged', 's-damaged', ' tr'], ['Game-running', 's-running', ''], ['Game-leftout', 's-leftout', ''],
-    ['Game-deleted', 's-deleted', ' tr 720 150 200 daylight'], ['Game-kept', 's-kept', ' tr'], ['Game-working', 's-working', ''], ['Game-restored', 's-restored', ' tr'], ['Game-nospace', 's-nospace', ' tr'],
+    ['Game-deleted', 's-deleted', ' tr 720 150 200 daylight'], ['Game-deleted-long', 's-dellong', ' tr tr-200'], ['Game-long', 's-long', ' tr 200'], ['Game-kept', 's-kept', ' tr'], ['Game-working', 's-working', ''], ['Game-restored', 's-restored', ' tr'], ['Game-nospace', 's-nospace', ' tr'],
     ['Block', 'b-block', ' tr 720 150 200 tr-200 daylight'], ['Block-versions', 'b-versions', ''], ['Block-emulator', 'b-emulator', ' tr'], ['Block-large', 'b-large', ' tr'], ['Block-none', 'b-none', '']]],
   ['versions', '3 Older versions', [
-    ['Versions', 'v-list', ' tr 720 tr-720 150 200 tr-200 daylight'], ['Versions-lost', 'v-lost', ''], ['Versions-one', 'v-one', ' tr'], ['Versions-empty', 'v-empty', ' tr'], ['Versions-only', 'v-only', ' tr']]],
+    ['Versions', 'v-list', ' tr 720 tr-720 150 200 tr-200 daylight'], ['Versions-down', 'v-down', ' 200'], ['Versions-one', 'v-one', ' tr'], ['Versions-empty', 'v-empty', ' tr'], ['Versions-only', 'v-only', ' tr']]],
   ['sheets', '4 Sheets and confirms', [
     ['Sheet-save', 'h-slot', ' tr 720 150 200 tr-200 daylight'], ['Sheet-state', 'h-state', ''], ['Sheet-damaged', 'h-damaged', ' tr'],
     ['Sheet-version', 'h-version', ' tr 720 150 200 tr-200 daylight'], ['Sheet-kept', 'h-kept', ' tr'], ['Sheet-block', 'h-block', ''], ['Sheet-crash', 'h-toolarge', ' tr'], ['Sheet-lost', 'h-lost', ' tr tr-200'],
-    ['Confirm-restore', 'c-restore', ' tr 200 daylight'], ['Confirm-block', 'c-block', ' tr tr-200'], ['Confirm-one', 'c-one', ' tr'],
+    ['Confirm-restore', 'c-restore', ' tr 200 tr-200 daylight'], ['Confirm-game', 'c-game', ' tr'], ['Confirm-block', 'c-block', ' tr 200 tr-200'], ['Confirm-one', 'c-one', ' tr'],
     ['Shell-close', 'k-close', ' tr 720 150 tr-200 daylight'], ['Shell-delete', 'k-delete', ' tr'], ['Shell-delete-lost', 'k-lost', ' tr']]],
   ['picker', '5 SlotPicker', [
-    ['Picker-save', 'p-save', ' tr 720 150 200 daylight'], ['Picker-save-over', 'p-saveover', ''], ['Picker-save-first', 'p-savefirst', ''],
-    ['Picker-load', 'p-load', ' tr tr-720 150 200 daylight'], ['Picker-load-unfit', 'p-unfit', ' tr'], ['Picker-load-nopicture', 'p-nopic', ' tr'], ['Picker-load-none', 'p-loadnone', ''], ['Picker-browse', 'p-browse', '']]],
+    ['Picker-save', 'p-save', ' tr 720 150 200 tr-200 daylight'], ['Picker-save-over', 'p-saveover', ' 200 daylight'], ['Picker-save-first', 'p-savefirst', ' 200 daylight'], ['Picker-delete', 'p-delete', ' tr 200 tr-200 daylight'],
+    ['Picker-load', 'p-load', ' tr tr-720 150 200 tr-200 daylight'], ['Picker-load-unfit', 'p-unfit', ' tr 200 daylight'], ['Picker-load-nopicture', 'p-nopic', ' tr 200 daylight'], ['Picker-load-none', 'p-loadnone', ' 200 daylight'], ['Picker-browse', 'p-browse', ' 200 daylight']]],
   ['compare', '6 As the spec says', [['Spec-page', 'x-page', ''], ['Spec-words', 'x-words', ' tr'], ['Spec-undo', 'x-undo', '']]],
 ];
 
