@@ -71,7 +71,9 @@ RomPage {
     readonly property bool unavailable: reader.loaded && record.available === false
     // Only an "ok" says no app plays this game (ADR-048 A31); the reader is the page's tests' too.
     readonly property RomAnswer playable: hasApp
-    readonly property bool noApp: hasApp.status === "ok" && !hasApp.answer.hasApp
+    readonly property bool noApp: hasApp.answer.status === "ok" && !hasApp.answer.hasApp
+    // What the last "ok" answer said: no app.
+    property bool saidNoApp: false
     readonly property bool identified: record.identified === true
     // The Files block takes the focus when it holds more than it shows.
     readonly property int shownMembers: 6
@@ -196,17 +198,9 @@ RomPage {
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
 
-    // An app that plays the game came while the page is up: the refusal that said there was none is stale.
-    onNoAppChanged: {
-        if (!noApp && starting.problem === "no-app")
-            starting.problem = ""
-    }
-
     // The system the record said last: a match fixed to another system changes which apps play the game.
     property string readSystem: ""
 
-    // On screen: shown, in the app's active window.
-    readonly property bool onScreen: visible && Window.active
     onOnScreenChanged: {
         if (onScreen && reader.stale && reader.call === 0)
             reader.reload()
@@ -388,6 +382,15 @@ RomPage {
         id: hasApp
         ask: () => RomsManage.hasApp(page.entryId)
         shown: page.onScreen
+        // An app that plays the game came: the refusal that said there was none is stale. Only an "ok" says either; a
+        // read that fails says nothing and takes no sentence away.
+        onAnswerChanged: {
+            if (answer.status !== "ok")
+                return
+            if (answer.hasApp && page.saidNoApp && starting.problem === "no-app")
+                starting.problem = ""
+            page.saidNoApp = !answer.hasApp
+        }
     }
 
     // Play: the shell starts the game (or opens its picker); "ok" leaves the page as it is.

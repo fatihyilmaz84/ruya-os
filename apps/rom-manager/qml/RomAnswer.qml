@@ -6,8 +6,9 @@ import RuyaPlatform
 // comes to the front (`shown` turning true; none while one is open) and one for each `reload()` of the owner: after the
 // request that may have changed the answer. Never polled, never one per card.
 //
-//   status   "" until the first answer, then the door's word; the answer says something only for "ok"
-//   answer   the last answer's values by name: {hasApp} or {name, chosen, installed}
+//   answer   the last answer: `status` ("" until the first, then the door's word) and its values by name, {hasApp} or
+//            {name, chosen, installed}, which say something only for "ok". One property, replaced whole: whoever reads it
+//            never sees the status of one answer with the values of another
 //
 // A read on its way keeps the last answer. Only the newest call counts (RomLibrary's rule): door call numbers are one
 // sequence, so the number alone tells whose reply it is.
@@ -16,8 +17,7 @@ QtObject {
 
     property var ask
     property bool shown: false
-    property string status: ""
-    property var answer: ({})
+    property var answer: ({ status: "" })
     // The newest call, 0 while none is open.
     property int call: 0
 
@@ -25,12 +25,11 @@ QtObject {
         call = ask()
     }
 
-    function take(reply, word, values) {
+    function take(reply, values) {
         if (reply !== call)
             return
         call = 0
         answer = values
-        status = word
     }
 
     onShownChanged: {
@@ -46,11 +45,11 @@ QtObject {
         target: RomsManage
 
         function onHasAppFinished(reply, status, hasApp) {
-            reader.take(reply, status, { hasApp: hasApp })
+            reader.take(reply, { status: status, hasApp: hasApp })
         }
 
         function onDefaultAppFinished(reply, status, name, chosen, installed) {
-            reader.take(reply, status, { name: name, chosen: chosen, installed: installed })
+            reader.take(reply, { status: status, name: name, chosen: chosen, installed: installed })
         }
     }
 }

@@ -1492,7 +1492,7 @@ Item {
             verify(RomsManage.mockSetApps("system:nes", system))
             verify(RomsManage.mockSetApps("rom:" + alpha, own ?? []))
             const app = gameApp(alpha, "Alpha Quest")
-            tryVerify(() => app.page.playable.status !== "")
+            tryVerify(() => app.page.playable.answer.status !== "")
             return app
         }
 
@@ -1537,7 +1537,7 @@ Item {
                 RomsManage.mockFail("HasApp", data.status)
             const app = gameApp(alpha, "Alpha Quest")
             if (data.status !== "")
-                tryCompare(app.page.playable, "status", data.status)
+                tryVerify(() => app.page.playable.answer.status === data.status)
             wait(30)
             playIs(app, false, data.tag)
             press(Qt.Key_Return)
@@ -1583,10 +1583,10 @@ Item {
             reader.reload()
             verify(reader.call > first)
             RomsManage.hasAppFinished(first, "ok", false)
-            compare(reader.status, "", "the older reply is dropped")
+            compare(reader.answer.status, "", "the older reply is dropped")
             playIs(app, false, "and dims nothing")
             RomsManage.mockHold("HasApp", false)
-            tryCompare(reader, "status", "ok")
+            tryVerify(() => reader.answer.status === "ok")
         }
 
         // A Play answered "no-app" reads HasApp again: the page dims Play and says it once, in the status line. An app that
@@ -1606,6 +1606,46 @@ Item {
             app.visible = true
             playIs(app, false, "installed meanwhile")
             verify(!shownIn(app.page, "gameRefusal"), "the old refusal is gone")
+        }
+
+        // A re-read that fails after a "no-app" takes no sentence away: the player still sees why Play started nothing.
+        function test_a_failed_re_read_keeps_the_no_app_refusal_data() {
+            return [{ tag: "failed", status: "failed" }, { tag: "rate-limited", status: "rate-limited" }]
+        }
+        function test_a_failed_re_read_keeps_the_no_app_refusal(data) {
+            verify(RomsManage.mockSetApps("system:nes", []))
+            verify(RomsManage.mockSetApps("rom:" + alpha, ["A Port"]))
+            const app = gameApp(alpha, "Alpha Quest")
+            tryCompare(hasAppSpy, "count", 1)
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            RomsManage.mockFail("HasApp", data.status)
+            verify(RomsManage.mockAnswer("no-app"))
+            tryCompare(hasAppSpy, "count", 2)
+            compare(app.page.playing.problem, "no-app")
+            verify(shownIn(app.page, "gameRefusal"), "the sentence stays")
+            compare(textOf(app.page, "gameRefusal"), "No app on this console plays Nintendo Entertainment System games yet.")
+            playIs(app, false, data.tag)
+        }
+
+        // An app that comes after a failed read still takes the old refusal away.
+        function test_an_app_that_came_after_a_failed_read_clears_the_refusal() {
+            const app = playableApp([], ["A Port"])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockSetApps("rom:" + alpha, []))
+            verify(RomsManage.mockAnswer("no-app"))
+            playIs(app, true, "the port went")
+            RomsManage.mockFail("HasApp", "failed")
+            app.visible = false
+            app.visible = true
+            playIs(app, false, "a failed read dims nothing")
+            verify(shownIn(app.page, "gameRefusal"), "and takes no sentence away")
+            RomsManage.mockFail("HasApp", "")
+            verify(RomsManage.mockSetApps("system:nes", ["Mesen"]))
+            app.visible = false
+            app.visible = true
+            tryVerify(() => !shownIn(app.page, "gameRefusal"), 2000, "an app came: the refusal is gone")
         }
 
         // Each profile is told by the console what it may play: the page asks as whoever runs it, and keeps nothing of the

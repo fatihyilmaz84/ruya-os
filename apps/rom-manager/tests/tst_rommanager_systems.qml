@@ -564,7 +564,6 @@ Item {
             verify(row.activeFocus)
             tryCompare(title, "opacity", 1)
             tryCompare(head, "opacity", 1)
-            console.log("large-ui rest y", y(), 54 + (204 + 84 + 24) * 1.25, title.y, row.y, row.height)
             fuzzyCompare(y(), 54 + (204 + 84 + 24) * 1.25, 0.5)
             press(Qt.Key_Up)
             verify(child(app, "tabBar").activeFocus)
@@ -592,7 +591,7 @@ Item {
                 verify(RomsManage.mockSetApps("system:nes", apps, chosen ?? ""))
             const app = systemsApp()
             openSystem(app, "nes")
-            tryVerify(() => app.page.defaultApp.status !== "")
+            tryVerify(() => app.page.defaultApp.answer.status !== "")
             return app
         }
 
@@ -702,6 +701,44 @@ Item {
             rowSays(app, "Choose", "Not chosen yet", "read again")
             compare(chooseSpy.count, 0, "Try again chooses nothing")
             verify(row.activeFocus)
+        }
+
+        // A refused choice is said whole and on screen at every UI size: beside the row, which narrows for it, else under it.
+        function test_a_refused_choice_has_room_at_every_ui_size_data() {
+            const rows = []
+            for (const scale of [1, 1.25, 1.5, 2]) {
+                for (const status of ["busy", "failed", "rate-limited"])
+                    rows.push({ tag: scale + " " + status, scale: scale, status: status })
+            }
+            return rows
+        }
+        function test_a_refused_choice_has_room_at_every_ui_size(data) {
+            hooks.setUiScale(data.scale)
+            RomsManage.mockFail("ChooseDefaultApp", data.status)
+            const app = openRow(["Snes9x", "Mesen"], "Mesen")
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead"), grid = child(app, "entriesGrid")
+            const caption = child(app, "defaultAppRefusal"), host = child(app, "pageHost")
+            const right = item => item.mapToItem(host, item.width, 0).x
+            press(Qt.Key_Up)
+            tryVerify(() => row.activeFocus)
+            tryCompare(head, "opacity", 1)
+            verify(right(row) <= host.width + 0.5, "the row ends inside the content before a refusal")
+            press(Qt.Key_Return)
+            tryVerify(() => caption.visible, 2000)
+            for (const lang of ["en", "tr"]) {
+                hooks.setLanguage(lang)
+                const at = lang + " at " + data.scale
+                tryVerify(() => !caption.truncated && caption.contentHeight > 0, 2000, at + ": said whole: " + caption.text)
+                verify(right(row) <= host.width + 0.5, at + ": the row ends inside the content")
+                verify(caption.mapToItem(host, 0, 0).x >= 0 && right(caption) <= host.width + 0.5, at + ": the caption too")
+                verify(caption.width >= 360 * data.scale - 0.5, at + ": at least 360 u")
+                const beside = caption.x >= row.width
+                if (!beside)
+                    verify(caption.y >= row.height, at + ": else under the row")
+                verify(head.height >= caption.y + caption.height - 0.5, at + ": the head holds it")
+                // The cards start under the head, caption and all.
+                tryVerify(() => grid.itemAtIndex(0).mapToItem(host, 0, 0).y >= caption.mapToItem(host, 0, caption.height).y, 2000, at + ": over the cards")
+            }
         }
 
         // Two versions of one long name, and a title of the player's that names no region.
@@ -1460,12 +1497,13 @@ Item {
                 { name: "row-app", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"], "DuckStation") } },
                 { name: "row-choose", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"]) } },
                 { name: "row-none", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", []) } },
-                { name: "row-failed", prepare: () => { seedSet(); RomsManage.mockFail("DefaultApp", "failed") } }
+                { name: "row-failed", prepare: () => { seedSet(); RomsManage.mockFail("DefaultApp", "failed") } },
+                { name: "row-refused", prepare: () => { seedSet(); RomsManage.mockFail("ChooseDefaultApp", "busy") } }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
-                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions", "row-app", "row-none"] },
-                                { w: 1920, h: 1080, tag: "ui150-1080", scale: 1.5, only: ["grid-versions"] },
-                                { w: 1920, h: 1080, tag: "ui200-1080", scale: 2, only: ["grid-versions"] }]) {
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions", "row-app", "row-none", "row-refused"] },
+                                { w: 1920, h: 1080, tag: "ui150-1080", scale: 1.5, only: ["grid-versions", "row-refused"] },
+                                { w: 1920, h: 1080, tag: "ui200-1080", scale: 2, only: ["grid-versions", "row-refused"] }]) {
                 for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
                     init()
                     hooks.setUiScale(size.scale ?? 1)
@@ -1494,9 +1532,13 @@ Item {
                         openSystem(app, "psx")
                         tryVerify(() => child(app, "entriesGrid").count >= 2)
                         if (setup.name.startsWith("row-")) {
-                            tryVerify(() => app.page.defaultApp.status !== "")
+                            tryVerify(() => app.page.defaultApp.answer.status !== "")
                             press(Qt.Key_Up)
                             verify(child(app, "defaultAppRow").activeFocus)
+                            if (setup.name === "row-refused") {
+                                press(Qt.Key_Return)
+                                tryVerify(() => child(app, "defaultAppRefusal").visible)
+                            }
                         } else if (setup.name === "grid-set")
                             child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
                         else if (setup.name === "grid-versions")
