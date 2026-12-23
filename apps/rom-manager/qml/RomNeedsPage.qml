@@ -34,7 +34,8 @@ RomPage {
     firstStop: list
     reading: entries.call !== 0
     onRetried: entries.reload()
-    headOpacity: ready && titleGoes ? 0 : 1
+    headOpacity: titleGoes ? 0 : 1
+    hintShade: !ready               // the line under the footer stands just over the hint bar
     modal: sheet.shown
     readyHints: {
         if (question.shown)
@@ -64,7 +65,7 @@ RomPage {
     property var rows: []
     // The chosen files, by id.
     property var chosen: ({})
-    readonly property int files: entries.list.length
+    readonly property int files: Math.max(0, rows.length - 1)
     readonly property int chosenCount: Object.keys(chosen).length
     readonly property bool canAct: chosenCount > 0 && !settings.notAdmin
     // The files the last answer kept: { reason, twin_title } by id, until the next system is chosen.
@@ -90,8 +91,11 @@ RomPage {
     }
 
     // The list changed: the rows follow it, what is gone is no longer chosen, and the focus stays on its row (the row that now
-    // stands in its place, when it went).
+    // stands in its place, when it went). Not while a system is being given: the service changes the list call by call, before it
+    // answers, and the page says it all at once when the answer is in (`filed`).
     function sync() {
+        if (working)
+            return
         const onList = list.activeFocus
         const onButton = deleteButton.activeFocus || systemButton.activeFocus
         const at = list.currentIndex
@@ -134,7 +138,7 @@ RomPage {
         const on = !isChosen(index)
         const next = index === 0 ? {} : Object.assign({}, chosen)
         if (index === 0 && on)
-            entries.list.forEach(e => { next[e.id] = true })
+            rows.slice(1).forEach(r => { next[r.id] = true })
         else if (index > 0 && on)
             next[rows[index].id] = true
         else if (index > 0)
@@ -538,6 +542,7 @@ RomPage {
         parent: page.overlay ?? page
         anchors.fill: parent
         u: page.u
+        z: 1
         scrimShown: false               // the sheet's own stays
         primary: true
         title: qsTr("Add %Ln file(s) to %1?", "%1 is a system", page.picking.count).arg(page.target.name)

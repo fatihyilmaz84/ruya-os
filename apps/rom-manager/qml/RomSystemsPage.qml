@@ -37,7 +37,7 @@ RomPage {
     firstStop: fromRow && needsRow.visible ? needsRow : grid
     headStop: needsRow.visible ? needsRow : null
     panelTop: gridPlace.y
-    headOpacity: ready && needsRow.visible ? grid.headOpacity : 1
+    headOpacity: needsRow.visible ? grid.headOpacity : 1
 
     // The page of the files that need a system was opened last: Back from it lands on its row.
     property bool fromRow: false
@@ -109,7 +109,7 @@ RomPage {
         width: Math.min(900 * page.u, parent.width)          // token-ok: component-local, 04 §5.6 "Files that need a system"
         height: 112 * page.u            // token-ok: a row with a second line, 04 §5 "Setting rows"
         cornerRadius: Theme.rowHeight * page.u / 2
-        opacity: page.headOpacity
+        opacity: page.headShown
         u: page.u
         kind: "page"
         iconName: "info"

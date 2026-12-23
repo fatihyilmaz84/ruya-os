@@ -31,6 +31,8 @@ Item {
     property string caption
 
     readonly property Item stop: button.visible ? button : null
+    // The height its parts take: a page with less room scrolls (RomPage).
+    readonly property real contentHeight: column.height
 
     signal accepted()
     signal blocked()

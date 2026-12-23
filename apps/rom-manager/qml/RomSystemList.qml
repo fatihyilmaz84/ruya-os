@@ -63,14 +63,15 @@ FocusScope {
         return rowHeight + (rows[i].head !== "" ? labelSpan : 0)
     }
 
-    // The rows that stand whole when `first` is on top, and the height they take, the peek of the next one included.
+    // The rows that stand whole when `first` is on top, and the height they take, the peek of the next one (under its
+    // group's label) included.
     function spanFrom(first) {
         let whole = 0
         let height = 0
         for (let i = first; i < count; ++i) {
             const next = height + heightOf(i)
             if (next + (i < count - 1 ? Theme.spaceS * u + peek : 0) > root.height + 0.5 && whole > 0)
-                return { whole: whole, height: height + peek }
+                return { whole: whole, height: Math.min(root.height, height + heightOf(i) - rowHeight + peek) }
             height = next + Theme.spaceS * u
             ++whole
         }

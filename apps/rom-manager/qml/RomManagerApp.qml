@@ -215,7 +215,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         text: root.page ? root.page.title : ""
-        opacity: root.page ? root.page.headOpacity : 1
+        opacity: root.page ? root.page.headShown : 1
     }
 
     // The content area: 204 u under the safe area's top, y 258 at 1080p (04 §5.6 "Frame": where the first row of every
@@ -253,6 +253,7 @@ FocusScope {
     HintShade {
         id: hintShade
         objectName: "hintShade"
+        opacity: root.page && !root.page.hintShade ? 0 : 1
         z: 29.5
         u: root.u
         marginY: root.marginY

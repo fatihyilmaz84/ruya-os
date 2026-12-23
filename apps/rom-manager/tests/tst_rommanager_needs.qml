@@ -236,6 +236,28 @@ Item {
             tryCompare(app.page, "title", "Needs a system")
         }
 
+        // A large UI size: the panel starts under the row, and scrolls up to its button when that takes the focus.
+        function test_the_row_without_games_at_200_percent() {
+            hooks.setUiScale(2)
+            putFiles(3, true)
+            const app = makeApp()
+            const way = child(app, "needsRow")
+            tryVerify(() => way.visible && way.activeFocus)
+            const icon = child(app.page, "stateIcon"), button = child(app.page, "stateButton")
+            const bottom = item => item.mapToItem(app, 0, item.height).y
+            verify(icon.mapToItem(app, 0, 0).y >= bottom(way), "nothing of it lies on the row")
+            compare(child(app, "pageTitle").opacity, 1)
+            press(Qt.Key_Down)
+            verify(button.activeFocus)
+            tryVerify(() => bottom(button) <= child(app, "hintBar").y, 2000, "the button is in view")
+            verify(button.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")))
+            tryCompare(child(app, "pageTitle"), "opacity", 0)
+            compare(way.opacity, 0)
+            press(Qt.Key_Up)
+            verify(way.activeFocus)
+            tryCompare(way, "opacity", 1)
+        }
+
         // ---- the list ----
 
         function test_the_list_names_every_file() {
@@ -426,6 +448,7 @@ Item {
             verify(question.safeButton.activeFocus)
             verify(!question.detailItem.visible)
             verify(!child(sheet, "needsSheetPanel").visible, "in the picker's place")
+            verify(question.z > sheet.z, "over the sheet's scrim")
             compare(hintTexts(app), "Select|Cancel")
             compare(setSpy.count, 0)
             press(Qt.Key_Escape)
@@ -616,6 +639,8 @@ Item {
             const sheet = child(app, "needsSheet")
             verify(child(sheet, "needsWorking").visible)
             tryVerify(() => focusedSystem(app) === "PlayStation", 2000, "the focus stays on its system when the groups change")
+            wait(150)                                      // the service has filed it and said so (EntriesChanged): no answer yet
+            compare([app.page.files, app.page.chosenCount], [3, 1], "the list waits for the answer")
             press(Qt.Key_Return)
             verify(!child(app, "needsQuestion").shown)
             press(Qt.Key_Escape)
@@ -808,6 +833,7 @@ Item {
             compare(page.headOpacity, data.scale === 2 ? 0 : 1, "the title gives way only without room")
             fuzzyCompare(at(footer).y, at(list).y + list.height + Theme.spaceS * u, 0.5)
             verify(at(line).y + line.height <= child(app, "hintBar").y + 0.5, "the line ends over the hint bar")
+            compare(child(app, "hintShade").opacity, 0, "and no shade dims it")
             for (const language of ["en", "tr"]) {
                 hooks.setLanguage(language)
                 verify(!count.truncated, count.text)
@@ -881,6 +907,16 @@ Item {
             compare([child(list, "systemGroup_0").text, child(list, "systemGroup_2").text], ["On this console", "All systems"])
             hooks.setLanguage("tr")
             compare([child(list, "systemGroup_0").text, child(list, "systemGroup_2").text], ["Bu konsolda", "Tüm sistemler"])
+        }
+
+        // The first row of the next group peeks with its label: the label alone would look like an empty group.
+        function test_the_peek_shows_a_row_under_its_label() {
+            const all = systemsOf(["3DO", "Amiga", "Mega Drive", "NES", "PlayStation"])
+            const list = createTemporaryObject(listComponent, host, { all: all, held: [all[4], all[2], all[3]] })
+            list.openAt("")
+            compare(list.peekIndex, 3)
+            const row = child(list, "systemRow_3")
+            verify(child(list, "systemList").height >= row.mapToItem(list, 0, 0).y + 48 - 0.5, "48 u of the row")
         }
 
         // With no games there is one group; the list opens on the system asked for, in the first group when it is there, and the

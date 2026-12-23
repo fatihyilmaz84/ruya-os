@@ -65,6 +65,17 @@ FocusScope {
     // needs that room says with `headOpacity` how much of the title still shows (CoverGrid, 04 §5.13 "Room").
     property real headRoom: 0
     property real headOpacity: 1
+    // The same, of the page or of its state panel: what the frame gives the title.
+    readonly property real headShown: ready ? headOpacity : Math.max(0, 1 - lift / (Theme.spaceL * u))
+    // The page's content runs under the hint bar, so the frame's shade fades it. A page whose last line stands just over the bar
+    // says no.
+    property bool hintShade: true
+
+    // The state panel is taller than its place (a large UI size): it starts at the top, and scrolls up by `lift` px to its end
+    // while its button has the focus, the title giving way.
+    readonly property bool panelTight: !ready && panelTop + panel.contentHeight > height
+    property real lift: panelTight && panel.stop?.activeFocus ? panelTop + panel.contentHeight - height : 0
+    Behavior on lift { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
 
     // The full name of the game whose card has the focus, "" while none has: the frame shows it over the hint bar
     // (FocusedName, 04 §5.13).
@@ -220,8 +231,13 @@ FocusScope {
 
     anchors.fill: parent
 
+    // The state panel, in a layer that reaches from the tab bar to the screen's bottom.
     Item {
-        anchors.fill: parent
+        x: -page.bleedSide
+        y: -page.headRoom
+        width: parent.width + 2 * page.bleedSide
+        height: parent.height + page.headRoom + page.bleedBottom
+        clip: page.panelTight
         visible: !page.ready
         enabled: !page.ready
         Keys.onUpPressed: event => {
@@ -234,8 +250,10 @@ FocusScope {
 
         RomStatePanel {
             id: panel
-            anchors.fill: parent
-            anchors.topMargin: page.panelTop
+            x: page.bleedSide
+            y: page.headRoom + page.panelTop - page.lift
+            width: page.width
+            height: Math.max(page.height - page.panelTop, contentHeight)
             u: page.u
             icon: page.textOf(page.condition, "icon", page.condition === "empty" ? "usb" : "warning")
             iconColor: page.condition === "empty" ? Theme.text : Theme.warningText
