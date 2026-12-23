@@ -109,6 +109,8 @@ Item {
         id: headerComponent
         GameHeader {
             width: 1728 * u
+            topEdge: 78 * u
+            shadeTop: 898 * u
             badges: [{ text: "PlayStation", name: "hdrSystem", properName: true }, { text: "Europe", name: "hdrRegion" },
                      { text: "Identified", kind: "success", name: "hdrIdentified" },
                      { text: "Unavailable", name: "hdrUnavailable", shown: false }]

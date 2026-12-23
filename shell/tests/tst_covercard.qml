@@ -292,6 +292,16 @@ Item {
 
         // The picture is decoded at the size the focused card draws, not at the file's (683 x 1024), and the size does not
         // follow the focus animation.
+        // A path is a name on the disk, not a URL: what a URL reads in it is escaped. A URL is left alone.
+        function test_a_path_becomes_a_url_of_that_very_file() {
+            compare(CoverArt.urlOf("/covers/Game #1 100%.png"), "file:///covers/Game %231 100%25.png")
+            compare(CoverArt.urlOf("C:/covers/What? %41.png"), "file:///C:/covers/What%3F %2541.png")
+            compare(CoverArt.urlOf("/covers/plain.png"), "file:///covers/plain.png")
+            compare(CoverArt.urlOf("https://example.org/a%20b.png?x=1#y"), "https://example.org/a%20b.png?x=1#y")
+            compare(CoverArt.urlOf("image://boxart/id/token"), "image://boxart/id/token")
+            compare(CoverArt.urlOf(""), "")
+        }
+
         function test_the_picture_is_decoded_at_the_drawn_size() {
             const card = make({ picture: artFixtures + "/romcover.png" })
             const art = artOf(card)

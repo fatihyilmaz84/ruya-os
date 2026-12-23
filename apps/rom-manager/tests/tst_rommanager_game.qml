@@ -318,7 +318,7 @@ Item {
             RomsManage.mockArt(gamma, "left-out")
             const app = gameApp(gamma, "Gamma Saga")
             const page = app.page
-            const art = child(page, "gameArt")
+            const art = child(page, "gameHeaderCover")
             tryCompare(art, "imageStatus", Image.Error, 5000)
             verify(shownIn(page, "artMonogram"), "the letter while there is no cover")
             RomsManage.mockArt(gamma, "")
@@ -352,7 +352,7 @@ Item {
             tryCompare(findChild(card, "artImage"), "status", Image.Ready)
             press(Qt.Key_Return)
             tryVerify(() => app.stack.length === 3)
-            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown, 5000)
             compare(RomsManage.mockArtState().calls.length, 1, "the cover was read once")
             press(Qt.Key_Escape)
             tryVerify(() => app.stack.length === 2)
@@ -375,7 +375,7 @@ Item {
             RomsManage.mockArt(gamma, "")
             press(Qt.Key_Return)
             tryVerify(() => app.stack.length === 3)
-            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown, 5000)
             press(Qt.Key_Escape)
             tryVerify(() => card.focused, 2000, "Back lands on the card")
             tryCompare(findChild(card, "artImage"), "status", Image.Ready, 5000, "with the cover")
@@ -536,7 +536,7 @@ Item {
             fuzzyCompare(at(header).x, app.marginX, 0.01)
             fuzzyCompare(at(header).y, 0, 0.01, "its coordinates are the screen's")
             fuzzyCompare(header.coverBottom / u, bottom, 1)
-            compare(child(app, "gameArt").visible, data.ui < 2)
+            compare(child(app, "gameHeaderCover").visible, data.ui < 2)
             tryVerify(() => Math.abs(at(child(app, "gameDetails")).y - header.coverBottom - Theme.spaceXxl * u) < 0.5, 2000, "the first block")
             verify(header.textTop >= app.marginY + Theme.spaceM * u - 0.5)
             const art = child(app, "gameArtwork")
@@ -585,28 +585,117 @@ Item {
         }
 
         // At every UI size, each stop of the page is whole in the view when it has the focus: under the safe area's top and over
-        // the hint shade (at 200 % the facts are taller than the view).
+        // the hint shade; and the way down shows every file of the set (at 175 and 200 % they do not fit under the last fact).
         function test_the_focused_stop_is_always_in_view_data() {
-            return [{ tag: "100 %", ui: 1 }, { tag: "125 %", ui: 1.25 }, { tag: "150 %", ui: 1.5 }, { tag: "200 %", ui: 2 }]
+            const rows = []
+            for (const ui of [1, 1.1, 1.25, 1.5, 1.75, 2])
+                for (const files of [2, 5, 6, 9])
+                    rows.push({ tag: ui * 100 + " %, " + files + " files", ui: ui, files: files })
+            return rows
         }
         function test_the_focused_stop_is_always_in_view(data) {
             hooks.setUiScale(data.ui)
-            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin"]) }])
+            const names = ["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue", "g.bin", "h.cue", "i.bin"].slice(0, data.files)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(names) }])
             const app = gameApp(gamma, "Gamma Saga")
             const viewport = child(app, "gameViewport")
+            const shade = child(app, "hintShade").y + 0.5
+            const inView = item => item.mapToItem(app, 0, 0).y >= app.marginY && item.mapToItem(app, 0, item.height).y <= shade
             const seen = []
-            for (let step = 0; step < 8; ++step) {
+            const filesSeen = {}
+            for (let step = 0; step < 9; ++step) {
                 press(Qt.Key_Down)
-                const stop = app.Window.activeFocusItem
-                if (seen.includes(stop.objectName))
+                if (seen.includes(app.Window.activeFocusItem.objectName))
                     break
-                seen.push(stop.objectName)
+                seen.push(app.Window.activeFocusItem.objectName)
                 tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
-                const top = stop.mapToItem(app, 0, 0).y
-                verify(top >= app.marginY, `${stop.objectName} at ${top}: under the safe area's top`)
-                verify(top + stop.height <= child(app, "hintShade").y + 0.5, `${stop.objectName} ends at ${top + stop.height}: over the hint shade`)
+                verify(inView(app.Window.activeFocusItem), seen[step])
+                for (let i = 0; i < Math.min(6, data.files); ++i)
+                    filesSeen[i] = filesSeen[i] || inView(child(app, "gameMember_" + i))
             }
             verify(seen.includes("gameFact_added"), seen.join(", "))
+            for (let i = 0; i < Math.min(6, data.files); ++i)
+                verify(filesSeen[i], "file " + i + " of " + data.files + ": " + seen.join(", "))
+        }
+
+        // A set that fits is only listed; at 200 % the block takes the focus and A shows the names, whole.
+        function test_the_files_are_a_stop_where_they_do_not_fit() {
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const files = child(app, "gameFilesBlock")
+            verify(!files.enabled)
+            hooks.setUiScale(2)
+            tryVerify(() => files.enabled)
+            verify(!child(app, "gameFilesMore").visible, "nothing is left out")
+            files.forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => child(app, "gameFilesSheet").shown)
+            press(Qt.Key_Escape)
+            tryVerify(() => files.activeFocus)
+            hooks.setUiScale(1)
+            tryVerify(() => child(app, "gameFact_added").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+        }
+
+        // The fingerprint is whole at every UI size: beside another fact, or in a row of its own.
+        function test_the_fingerprint_is_never_cut_data() {
+            return [{ tag: "100 %", ui: 1, wide: false }, { tag: "200 %", ui: 2, wide: true }]
+        }
+        function test_the_fingerprint_is_never_cut(data) {
+            hooks.setUiScale(data.ui)
+            const app = gameApp(alpha, "Alpha Quest")
+            const fact = child(app, "gameFact_fingerprint")
+            const region = child(app, "gameFact_region")
+            const added = child(app, "gameFact_added")
+            verify(!findChild(fact, "value").truncated)
+            fuzzyCompare(fact.width, data.wide ? child(app, "gameDetails").width : region.width, 0.5)
+            const places = ["file", "match", "size", "region", "fingerprint", "added"].map(k => child(app, "gameFact_" + k))
+            for (const a of places)
+                for (const b of places)
+                    verify(a === b || a.y !== b.y || a.x + a.width <= b.x || b.x + b.width <= a.x, a.objectName + " over " + b.objectName)
+            region.forceActiveFocus()
+            press(Qt.Key_Down)
+            verify(data.wide ? fact.activeFocus : added.activeFocus)
+            press(Qt.Key_Down)
+            verify(added.activeFocus, "Down ends on the last row")
+            press(Qt.Key_Up)
+            verify(data.wide ? fact.activeFocus : region.activeFocus)
+        }
+
+        // The focused tab bar over the title or a badge: those fade out, by where they really stand; Down brings them back.
+        function test_the_focused_bar_never_lies_on_words_data() {
+            const rows = []
+            for (const ui of [1, 1.1, 1.25, 1.5, 1.75, 2])
+                for (const badge of [false, true])
+                    rows.push({ tag: ui * 100 + " %" + (badge ? ", a badge" : ""), ui: ui, badge: badge })
+            return rows
+        }
+        function test_the_focused_bar_never_lies_on_words(data) {
+            hooks.setUiScale(data.ui)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", available: !data.badge, missing: data.badge ? ["Gamma Saga (Disc 2).bin"] : [] }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const header = child(app, "gameHeader")
+            const title = child(app, "gameHeaderTitleBox")
+            const bar = child(app, "tabBar")
+            for (const part of ["gameHeaderLines", "gameHeaderStatus", "gameHeaderBadges", "gameHeaderButtonRow"])
+                tryVerify(() => !isPolishScheduled(child(app, part)), 2000, part + " has placed its items")
+            const at = [header.textTop, header.coverTop, header.coverBottom]
+            compare(title.opacity, 1)
+            const badges = child(app, "gameHeaderBadges")
+            const barBottom = bar.mapToItem(app, 0, bar.height).y
+            const barRight = bar.mapToItem(app, bar.width, 0).x
+            const under = item => item.visible && item.mapToItem(app, 0, 0).y < barBottom && item.mapToItem(app, 0, 0).x < barRight
+            const covered = under(title) || under(badges)
+            press(Qt.Key_Up)
+            verify(bar.activeFocus)
+            tryCompare(title, "opacity", covered ? 0 : 1)
+            compare(header.titleCovered, covered)
+            if (data.ui === 1 || data.ui === 2)
+                compare(covered, data.ui === 2)
+            compare([header.textTop, header.coverTop, header.coverBottom], at)
+            verify(!under(header.actionItems()[0]))
+            press(Qt.Key_Down)
+            verify(child(app, "gamePlay").activeFocus)
+            tryCompare(title, "opacity", 1)
         }
 
         // The size in the header is the one of its row, in the language of the moment (a single file has no other word there).
@@ -624,7 +713,7 @@ Item {
             RomsManage.mockArt(gamma, "600x900")
             const before = RomsManage.mockArtState().calls.length
             const app = gameApp(gamma, "Gamma Saga")
-            tryVerify(() => child(app.page, "gameArt").pictureShown && child(app, "gameArtwork").presence === 1, 5000)
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown && child(app, "gameArtwork").presence === 1, 5000)
             compare(RomsManage.mockArtState().calls.length - before, 1)
         }
 
@@ -2099,6 +2188,10 @@ Item {
                 { name: "set-end", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]),
                   finish: app => { child(app, "gameFact_added").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                // The way down to its end: at 200 % the last file is only seen there.
+                { name: "set-files", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
+                  finish: app => { for (let i = 0; i < 8; ++i) press(Qt.Key_Down) } },
                 { name: "gone", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
                   finish: app => {} },
@@ -2146,7 +2239,7 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             // Every setup at 100 %, the header's own states at the larger UI sizes too.
-            const header = ["game", "cover", "gone", "std", "unid", "set-end", "tabs"]
+            const header = ["game", "cover", "gone", "std", "unid", "set-end", "set-files", "tabs"]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
                                 { w: 1920, h: 1080, tag: "1080-125", ui: 1.25 }, { w: 1920, h: 1080, tag: "1080-150", ui: 1.5 },
                                 { w: 1920, h: 1080, tag: "1080-200", ui: 2 }]) {

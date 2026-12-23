@@ -346,6 +346,15 @@ Item {
 
         // The audio outputs, the sound themes (the choice row and the drive rows) and the wallpaper row are
         // SettingRow / ChoiceRow / ToggleRow: the shared controls draw a label, a value and a choice as text.
+        // The kit's buttons: an app may put any name on one.
+        function test_a_buttons_label_is_text() {
+            for (const type of ["PrimaryButton", "SecondaryButton"]) {
+                const button = createTemporaryQmlObject("import RuyaShell; " + type + " { }", host)
+                button.text = tc.hostile
+                expectPlain(button, tc.hostile, 1, type)
+            }
+        }
+
         function test_row_controls_draw_labels_and_values_as_text() {
             const rows = createTemporaryObject(rowsComponent, host)
             verify(rows)

@@ -76,9 +76,15 @@ RomPage {
     // The HasApp read on its way is the one a "no-app" asked for.
     property bool checkingNoApp: false
     readonly property bool identified: record.identified === true
-    // The Files block takes the focus when it holds more than it shows.
+    // The Files block takes the focus when it holds more than it shows, and when its rows do not fit under the last fact (a
+    // large UI size): the column stops where the focus is, and they would never be seen to their end.
     readonly property int shownMembers: 6
-    readonly property bool filesStop: members.length > shownMembers
+    readonly property bool filesCut: members.length > shownMembers
+    readonly property bool filesStop: isSet && (filesCut || !filesFit)
+    readonly property bool filesFit: {
+        const last = factRepeater.count > 0 ? factRepeater.itemAt(factRepeater.count - 1) : null
+        return !last || filesSection.y + filesSection.height - details.y - factArea.y - last.y <= viewport.viewHeight - viewport.restAt
+    }
     readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
     readonly property bool notAdmin: settings.notAdmin
 
@@ -203,7 +209,7 @@ RomPage {
     // The whole screen is the page's. The bar is in the way of a scrolled column, and of a cover or a line that starts at its
     // height (from 125 %).
     ownScreen: ready
-    barShown: viewport.offset === 0 && Math.min(header.textTop, header.cover.visible ? header.cover.y : header.textTop) >= page.barBottom
+    barShown: viewport.offset === 0 && Math.min(header.textTop, header.coverTop) >= barRect.y + barRect.height
 
     // The system the record said last: a match fixed to another system changes which apps play the game.
     property string readSystem: ""
@@ -263,6 +269,17 @@ RomPage {
         filesSheet?.open()
     }
 
+    // A fact: half the page's width, or all of it when its value needs that (the fingerprint; the other values may be names of any
+    // length, which are elided).
+    component FactRow: SettingRow {
+        required property string modelData
+        required property int index
+        property real area: 0        // the page's width
+        readonly property real half: (area - Theme.spaceM * u) / 2
+        readonly property bool wide: modelData === "fingerprint" && !holdsValue(half)
+        width: wide ? area : half
+    }
+
     // ---- focus: a row of the three buttons, the facts two by two under them, the Files block last when it is a stop ----
 
     // The button the focus left for a row below, where Up returns.
@@ -274,8 +291,23 @@ RomPage {
     // glide to the top and back behind it (04 "Text sheet").
     property string scrollStop: "buttons"
     property int lastFact: 0
-    // The last fact is in the last row of the two-column grid.
-    readonly property bool factInLastRow: lastFact >= factRepeater.count - (factRepeater.count % 2 === 0 ? 2 : 1)
+    // Where each fact stands: two in a row, but one whose value is only whole in a full-width row has a row of its own.
+    readonly property var factPlaces: {
+        const places = []
+        let row = 0, column = 0
+        for (let i = 0; i < factRepeater.count; ++i) {
+            const wide = (factRepeater.itemAt(i) as FactRow)?.wide ?? false
+            if (column === 2 || (wide && column > 0)) {
+                ++row
+                column = 0
+            }
+            places.push({ row: row, column: column })
+            column += wide ? 2 : 1
+        }
+        return places
+    }
+    readonly property int factRows: factPlaces.length > 0 ? factPlaces[factPlaces.length - 1].row + 1 : 0
+    readonly property bool factInLastRow: factPlaces[lastFact]?.row === factRows - 1
     // What the column puts at the top of the view for the focus: the Files block's heading while it is one, the Details
     // heading for a fact, and for the last row of facts the Files heading when the block is only listed (its rows lie below
     // the facts and would never be seen: the column then stops at its end); the buttons: the top. The stop itself always stays
@@ -305,8 +337,8 @@ RomPage {
         const buttons = header.actionItems()
         if (buttons.length > 0)
             rows.push(buttons)
-        for (let i = 0; i < factRepeater.count; i += 2)
-            rows.push([factRepeater.itemAt(i), factRepeater.itemAt(i + 1)].filter(f => f))
+        for (let row = 0; row < factRows; ++row)
+            rows.push(factPlaces.map((p, i) => p.row === row ? factRepeater.itemAt(i) : null).filter(f => f))
         if (filesStop)
             rows.push([filesBlock])
         return rows.filter(r => r.length > 0)
@@ -343,7 +375,7 @@ RomPage {
         firstStop = header.actionItems()[0] ?? null
     }
 
-    // The Files block is no stop any more (a member went) while the focus was on it: the focus goes back to its button.
+    // The Files block is no stop any more (a member went, or a smaller UI size) while the focus was on it: the focus goes back to its button.
     onFilesStopChanged: {
         if (!filesStop && filesBlock.activeFocus)
             (factRepeater.itemAt(factRepeater.count - 1) ?? header.actionItems()[lastButton])?.forceActiveFocus()
@@ -438,7 +470,7 @@ RomPage {
         anchors.fill: parent
         visible: page.visible && page.ready
         u: page.u
-        cover: header.cover.picture
+        cover: header.coverPicture
         textRight: page.bleedSide + header.textRight
         textTop: header.textTop
         coverBottom: header.coverBottom
@@ -474,9 +506,12 @@ RomPage {
             u: page.u
             topEdge: page.safeTop + Theme.spaceM * page.u
             shadeTop: viewport.viewHeight
+            overlay: page.barFocused ? Qt.rect(page.barRect.x - page.bleedSide, page.barRect.y + viewport.offset, page.barRect.width, page.barRect.height)
+                                     : Qt.rect(0, 0, 0, 0)
 
             itemId: page.entryId
             title: page.title
+            game: true
             art: ({ cover: RomsManage.artUrl(page.entryId, page.record.art ?? "") })
             badges: [
                 { name: "gameUnavailable", shown: page.unavailable, text: qsTr("Unavailable", "A game's badge: some of its files are not connected") },
@@ -495,7 +530,6 @@ RomPage {
                 { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
             ]
-            cover.objectName: "gameArt"
 
             onActionAccepted: key => page.act(key)
             onActionBlocked: page.refuse()
@@ -527,22 +561,23 @@ RomPage {
                 text: qsTr("Details")
             }
 
-            Grid {
+            Item {
+                id: factArea
                 width: parent.width
-                columns: 2
-                columnSpacing: Theme.spaceM * page.u
+                height: page.factRows * Theme.rowHeight * page.u
 
                 Repeater {
                     id: factRepeater
                     model: page.factModel
 
-                    delegate: SettingRow {
+                    delegate: FactRow {
                         id: fact
-                        required property string modelData
-                        required property int index
+                        area: details.width
+                        readonly property var place: page.factPlaces[index] ?? ({ row: 0, column: 0 })
                         readonly property var shown: page.facts.find(f => f.key === modelData) ?? ({})
                         objectName: "gameFact_" + modelData
-                        width: (details.width - Theme.spaceM * page.u) / 2
+                        x: place.column * (half + Theme.spaceM * page.u)
+                        y: place.row * height
                         u: page.u
                         kind: "info"
                         ruleBelow: true
@@ -654,7 +689,7 @@ RomPage {
 
                     Text {
                         objectName: "gameFilesMore"
-                        visible: page.filesStop
+                        visible: page.filesCut
                         height: visible ? 40 * page.u : 0       // token-ok: component-local, 04 §5.6 "Game page" (a line of typeBody)
                         verticalAlignment: Text.AlignVCenter
                         textFormat: Text.PlainText

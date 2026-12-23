@@ -70,7 +70,8 @@ FocusScope {
             overlay: dialogLayer, ground: artworkLayer, jobs: romJobs,
             bleedSide: Qt.binding(() => root.marginX), bleedTop: Qt.binding(() => pageHost.y),
             bleedBottom: Qt.binding(() => root.marginY + (Theme.glyphSize + Theme.spaceM) * root.u),
-            safeTop: Qt.binding(() => root.marginY), barBottom: Qt.binding(() => tabBar.y + tabBar.height),
+            safeTop: Qt.binding(() => root.marginY), barFocused: Qt.binding(() => tabBar.activeFocus),
+            barRect: Qt.binding(() => Qt.rect(tabBar.x, tabBar.y, tabBar.width, tabBar.height)),
             headRoom: Qt.binding(() => pageHost.y - tabBar.y - tabBar.height)
         }, properties))
         if (!item) {

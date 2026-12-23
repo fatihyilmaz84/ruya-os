@@ -11,9 +11,9 @@ import RuyaKit
 //   scrollTo       a block of the column (a direct child): its top goes to `restAt`. null: the column's top, moved up by
 //                  `topOffset`
 //   restAt         how far under the viewport's top that is: 0, or for a view that is the whole screen the line where a
-//                  heading may stand (04 §5.16). `passed(block)`: the block lies above that line; the page fades it out
-//   focusStop      the item in the column that has the focus, or null: whatever `scrollTo` asks, the column stops where this
-//                  item is whole between the resting line and `viewHeight` (a large UI size: a block is taller than the
+//                  heading may stand (04 §5.16). `passed(block)`, for a direct child: the block lies above that line; the page fades it out
+//   focusStop      the item that has the focus, anywhere inside the column, or null. Only while `scrollTo` is set: the column
+//                  stops where this item is whole between the resting line and `viewHeight` (a large UI size: a block is taller than the
 //                  view); one that is taller than that room shows its top
 //   topOffset      what the column is moved up by while `scrollTo` is null (a block on the first screen whose ring
 //                  would be clipped at the foot: the shell's Your activity)
@@ -24,6 +24,7 @@ import RuyaKit
 //                  band, so content runs into the hint shade and fades instead of ending in a hard line
 //   shadeBottom    how much of the page's own content area lies under the hint shade: scrolling keeps the column's end above
 //                  it (`viewHeight` ends there). 0: the end may stand in the shade's clear part
+//   offset, column and columnName are internal, for the console's own pages and the tests.
 //   offset         how far the column is moved up now (the goal; `column.y` follows over `glideMs`)
 //   viewHeight     the room scrolling uses: the viewport's height without `bleedBottom`
 //   column         the Column (a test or an owner that needs its width or height)

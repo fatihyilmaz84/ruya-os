@@ -86,6 +86,7 @@ Item {
         }
         function cleanup() {
             DeviceSettings.language = "en"
+            DeviceSettings.reducedMotion = false
             DeviceSettings.theme = "dreamglass"
         }
 
@@ -312,6 +313,8 @@ Item {
             id: slotComponent
             GameHeader {
                 width: 1728
+                topEdge: 78
+                shadeTop: 898
                 title: "Harbor Lights"
                 summary: "Sail, trade and light the lamps."
                 actions: [{ key: "a", text: "Downloading…", primary: true }]
@@ -330,7 +333,11 @@ Item {
         function test_the_cover_is_the_cards() {
             const screen = make({}, { art: { cover: tc.portrait, hero: tc.wide } })
             const cover = screen.header.cover
+            verify(!screen.header.game, "an app until the page says it is a game, as the card")
+            screen.header.game = true
             compare(cover.picture, tc.portrait)
+            compare(screen.header.coverPicture, tc.portrait)
+            compare(screen.header.coverTop, cover.y)
             tryVerify(() => cover.pictureShown, 20000)
             verify(!cover.fitted)
             screen.header.art = { hero: tc.wide }
@@ -387,6 +394,75 @@ Item {
             screen.ui = 1
             compare(head.roomStep, 0, "with room again it is all there")
             verify(head.factsLabel.visible && part(screen, "gone").visible)
+        }
+
+        // Nothing goes while it fits to the pixel, badge or not; what is 2 u too high goes.
+        function test_an_exact_fit_keeps_everything_data() {
+            return [{ tag: "no badge", badges: [] }, { tag: "a badge", badges: [{ text: "Running", name: "running" }] }]
+        }
+        function test_an_exact_fit_keeps_everything(data) {
+            const screen = make({}, { summary: "A short one.", status: lines(2), badges: data.badges })
+            const head = screen.header
+            compare(head.roomStep, 0)
+            const top = head.textTop
+            const bottom = head.coverBottom
+            head.topEdge = top
+            compare(head.coverBottom, bottom, "the room is the only thing that changed")
+            compare(head.roomStep, 0)
+            head.topEdge = top + 2
+            compare(head.roomStep, 1)
+        }
+
+        // The shade behind the text ends with the title when that is the widest line.
+        function test_the_text_right_is_the_titles() {
+            const screen = make({}, { title: tc.longName, facts: [] })
+            const head = screen.header
+            const play = head.actionItems()[0]
+            verify(head.titleLabel.contentWidth > play.width + 100)
+            fuzzyCompare(head.textRight, head.textX + head.titleLabel.contentWidth, 0.01)
+        }
+
+        // A tab bar over the title or a badge: those two fade, nothing moves and nothing else goes.
+        function test_the_title_gives_way_to_what_lies_over_it() {
+            const screen = make({ ui: 1.5 }, { badges: [{ text: "Running", name: "running" }] })
+            const head = screen.header
+            const badges = part(screen, "gameHeaderBadges")
+            const title = part(screen, "gameHeaderTitleBox")
+            const play = head.actionItems()[0]
+            const at = [head.textTop, head.coverTop, play.mapToItem(head, 0, 0).y]
+            compare(title.opacity, 1)
+            const titleAt = title.mapToItem(head, 0, 0)
+            head.overlay = Qt.rect(0, head.textTop - 60, head.width, 60)
+            verify(!head.titleCovered, "ends where the badges begin")
+            head.overlay = Qt.rect(0, 0, head.textX, head.height)
+            verify(!head.titleCovered, "over the cover alone")
+            head.overlay = Qt.rect(head.textX + head.titleLabel.contentWidth, 0, 300, head.height)
+            verify(!head.titleCovered, "right of the words")
+            head.overlay = Qt.rect(0, titleAt.y + title.height, head.width, 40)
+            verify(!head.titleCovered, "over the facts alone")
+            head.overlay = Qt.rect(0, 0, head.textX + 10, head.textTop + 4)
+            verify(head.titleCovered, "over a badge's corner")
+            verify(title.opacity > 0, "it fades")
+            tryVerify(() => title.opacity === 0 && badges.opacity === 0, 2000)
+            compare([head.textTop, head.coverTop, play.mapToItem(head, 0, 0).y], at, "nothing moves")
+            verify(head.cover.opacity === 1 && head.factsLabel.opacity === 1 && play.opacity === 1)
+            head.overlay = Qt.rect(0, 0, 0, 0)
+            tryVerify(() => title.opacity === 1 && badges.opacity === 1, 2000)
+            DeviceSettings.reducedMotion = true
+            head.overlay = Qt.rect(0, 0, head.width, head.height)
+            tryVerify(() => title.opacity === 0, 40, "reduced motion: a cut")
+        }
+
+        // Any key: one with the character a list was once split at, and each is one button.
+        function test_a_key_is_never_split() {
+            const screen = make({}, { actions: [{ key: "play", text: "Play", primary: true }, { key: "a|b", text: "One", name: "one" }] })
+            compare(screen.header.actionItems().length, 2)
+            const spy = createTemporaryQmlObject("import QtTest; SignalSpy { signalName: \"actionAccepted\" }", host)
+            spy.target = screen.header
+            part(screen, "one").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(spy.count, 1)
+            compare(spy.signalArguments[0][0], "a|b")
         }
 
         // What the artwork behind follows: the highest line's top, badges included.

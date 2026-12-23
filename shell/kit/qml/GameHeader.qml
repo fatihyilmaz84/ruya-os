@@ -10,16 +10,22 @@ import RuyaKit
 // It is the first block of a page's `GlideColumn` whose view starts at the top of the screen, so its own coordinates are
 // the screen's (from the page's left edge) while the column is at rest. The page says where things may stand:
 //
-//   topEdge     nothing rises above this y: the safe area's top + 24 u
-//   shadeTop    the y where the hint shade starts; the cover ends far enough above it for the first block to show
+//   topEdge     required: nothing rises above this y: the safe area's top + 24 u
+//   shadeTop    required: the y where the hint shade starts; the cover ends far enough above it for the first block to show
+//   width       to be set, the page's content width: whether the cover has room beside the text follows from it
+//   overlay     a rectangle of the page that lies over the header now (a tab bar that has the focus), in the header's
+//               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
+//               `glideMs`; nothing moves
 //
 //   itemId, title, art, game   the item, as `CoverCard` takes it: `CoverArt.pictureOf` picks the cover, else the icon, else
-//             the id's tint and the title's first letter
+//             the id's tint and the title's first letter. A picture is an absolute path or a full URL. `game`
+//             true lets a game's wide picture stand in for a missing cover
 //   badges    [{ text, kind, name, shown, properName }]: the item's states, in order, the red ones (`kind` "error") first;
-//             `kind` and `properName` as Badge's, `name` its objectName, `shown` false hides it and keeps its item
+//             `kind` and `properName` as Badge's, `name` its objectName, `shown` false hides it and keeps its item. Room is made for three short ones, not more
 //   facts     the parts of the facts line, joined with " · "; an empty one is left out with its dot
 //   summary   up to two lines, "" for none
-//   actions   [{ key, text, primary, dimmed, name, icon }]: the buttons, on one line. The primary ones (`PrimaryButton`) come
+//   actions   [{ key, text, primary, dimmed, name, icon }]: the buttons, on one line; every action has a `key` of its own.
+//             There is room for three with a label and one with an icon, not more. The primary ones (`PrimaryButton`) come
 //             first, then the others (`SecondaryButton`), each group in its order. A secondary action with an `icon` (a glyph
 //             name) is the icon-only button (04 §5.6 "Gear button"; its `text` is only the accessible name). `dimmed` dims
 //             either and keeps its focus; Accept on it fires `actionBlocked(key)`, never `actionAccepted`: wire it and say
@@ -29,11 +35,16 @@ import RuyaKit
 //   status    [{ text, name, tone, bold, shown }]: the lines above the buttons, the latest last; the latest two show. `tone`
 //             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
-//             they stack in a column as wide as the text (`textWidth`)
-//   cover     the cover's `AppArt`; titleLabel, factsLabel, summaryLabel: the Text items, for an owner that names them
+//             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
+//
+// `cover`, `titleLabel`, `factsLabel` and `summaryLabel` are internal, for the tests.
 //
 //   coverBottom   the cover's and the buttons' bottom edge, and the header's height
-//   textRight, textTop   the right end of the widest line, the buttons too, and the top of the highest one
+//   coverTop      the cover's top edge; without a cover, `coverBottom`
+//   coverPicture  the picture the cover draws, "" for none: what goes behind the page when there is no wide artwork
+//   textRight     the right end of the widest line, the buttons too: an x of the header, so add where the page puts the header
+//   textTop       the top of the highest line: a y of the screen, as all of the header's
+//   textWidth     how wide a line may be
 //
 //   actionAccepted(key)   Accept on a button that is not dimmed
 //   actionBlocked(key)    Accept on a dimmed button, primary or secondary
@@ -46,13 +57,14 @@ Item {
     id: header
 
     property real u: 1
-    property real topEdge: 78 * u       // token-ok: component-local, 04 §5.16 (the safe top + 24 at 1080p)
-    property real shadeTop: 898 * u     // token-ok: component-local, 04 §5.16 (the hint shade's top at 1080p)
+    required property real topEdge
+    required property real shadeTop
+    property rect overlay
 
     property string itemId
     property string title
     property var art: null
-    property bool game: true
+    property bool game: false
     property var badges: []
     property var facts: []
     property string summary
@@ -60,6 +72,7 @@ Item {
     property var status: []
 
     default property alias extras: extrasSlot.data
+    readonly property string coverPicture: coverArt.picture
     readonly property alias cover: coverArt
     readonly property alias titleLabel: titleText
     readonly property alias factsLabel: factsText
@@ -74,6 +87,7 @@ Item {
     // Under it there is room for the first block's heading and 75 of its content; where the screen is too low for that, the
     // cover keeps its size as long as the buttons stay clear of the shade.
     readonly property real coverBottom: Math.round(Math.max(shadeTop - 196 * u, Math.min(topEdge + 396 * u, shadeTop - 28 * u))) // token-ok: component-local, 04 §5.16
+    readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
     readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, coverBottom - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
     readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 704 * u // token-ok: component-local, 04 §5.16 (the narrowest text column)
@@ -90,10 +104,10 @@ Item {
     // ---- room (04 §5.16 "Room"): what gives way when the lines would rise above `topEdge` ----
 
     // 1 the summary, 2 the title takes one line of its small step, 3 the facts line, 4 the older status line, 5 the badges that
-    // are not red. What a lost fact or badge says is on the page as well: in a block, on a button or in a status line.
+    // are not red. A page whose lost facts matter says them in a block too.
     readonly property int roomStep: {
         const lineRoom = (actions.length > 0 ? buttons.y - Theme.spaceM * u : coverBottom) - topEdge
-        const needed = step => (badges.some(b => badgeShows(b, step)) ? badgeRow.height + badgeRow.bottomPadding : 0)
+        const needed = step => (badges.some(b => badgeShows(b, step)) ? badgeRow.height : 0)
             + (step >= 2 ? smallTitleLine : titleLines * titleLine)
             + (step < 3 && factsText.text !== "" ? factsText.height : 0)
             + (step < 1 && summary !== "" ? summaryText.implicitHeight : 0)
@@ -128,6 +142,17 @@ Item {
     readonly property int titleLines: heroTitle ? 1 : smallMetrics.lineCount
     readonly property real smallTitleLine: 77 * u // token-ok: component-local, 04 §5.16 "Title" (line box)
     readonly property real titleLine: heroTitle ? 110 * u : smallTitleLine // token-ok: component-local, 04 §5.16 "Title" (line box)
+
+    // Whether `overlay` lies over the title or a badge, by where their words stand.
+    readonly property bool titleCovered: {
+        if (overlay.width <= 0 || overlay.height <= 0 || overlay.x >= textX + Math.max(titleText.contentWidth, badgeRow.visible ? badgeRow.width : 0)
+            || overlay.x + overlay.width <= textX)
+            return false
+        const top = badgeRow.visible ? lines.y : lines.y + titleBox.y
+        return overlay.y < lines.y + titleBox.y + titleBox.height && overlay.y + overlay.height > top
+    }
+    property real titleOpacity: titleCovered ? 0 : 1
+    Behavior on titleOpacity { NumberAnimation { duration: Theme.glideMs } }
 
     // ---- the buttons ----
 
@@ -196,6 +221,7 @@ Item {
         Row {
             id: badgeRow
             objectName: "gameHeaderBadges"
+            opacity: header.titleOpacity
             spacing: Theme.spaceXs * header.u
             height: 36 * header.u + bottomPadding // token-ok: component-local, 04 §5 "Game header" (badge row)
             bottomPadding: Theme.spaceS * header.u
@@ -219,7 +245,9 @@ Item {
 
         // The box is the design's; the font's own line is a little higher, and a Text with a height would elide by it.
         Item {
+            id: titleBox
             objectName: "gameHeaderTitleBox"
+            opacity: header.titleOpacity
             width: parent.width
             height: titleText.oneLine ? titleText.lineHeight : header.titleLines * titleText.lineHeight
 

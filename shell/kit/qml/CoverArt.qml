@@ -27,8 +27,9 @@ QtObject {
     }
 
     // The source of an Image for a picture of an art map: a path (Linux "/..." or a Windows drive "C:/...") becomes a file
-    // URL, a URL stays as it is.
+    // URL, a URL stays as it is. A path is a name as the disk has it, so what a URL would read in it (`%`, `#`, `?`) is escaped.
     function urlOf(path) {
-        return path.length === 0 ? "" : path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
+        const start = path.startsWith("/") ? "file://" : /^[A-Za-z]:\//.test(path) ? "file:///" : ""
+        return start === "" ? path : start + path.replace(/[%#?]/g, encodeURIComponent)
     }
 }

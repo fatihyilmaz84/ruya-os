@@ -3,12 +3,12 @@ import QtQuick
 import RuyaKit
 
 // A game header's button row (04 §5 "Game header"): the primary ones first, `rowHeight` high, in an order and with widths that
-// fit `room`. Used by GameHeader, and by the shell's AppDetailHeader until RUY-2153 deletes that.
+// fit `room`. Internal, a part of GameHeader; the shell's AppDetailHeader uses it too until RUY-2153 deletes that.
 Item {
     id: row
 
     property real u: 1
-    // [{key, text, primary, icon, dimmed, name}], as GameHeader takes them.
+    // [{key, text, primary, icon, dimmed, name}], as GameHeader takes them; `key` is required and unique.
     property var actions: []
     // The width the row may take.
     property real room: 0
@@ -21,7 +21,7 @@ Item {
     readonly property var secondaryActions: actions.filter(a => a.primary !== true)
     // The Repeaters' models: a count and a key string do not change with a text or a dimmed state.
     readonly property int primaryCount: primaryActions.length
-    readonly property string secondaryKeys: secondaryActions.map(a => a.key).join("|")
+    readonly property string secondaryKeys: JSON.stringify(secondaryActions.map(a => a.key))
 
     // How the row fits its line: the buttons with a label are 280 u at least; where there is no room for that, all as wide as
     // they can be; where even their words are too long, they close up: gaps of `spaceS`, and sides from `spaceXl` down to
@@ -91,7 +91,7 @@ Item {
         }
         Repeater {
             id: secondaryButtons
-            model: row.secondaryKeys !== "" ? row.secondaryKeys.split("|") : []
+            model: JSON.parse(row.secondaryKeys)
             delegate: SecondaryButton {
                 id: secondary
                 required property string modelData
