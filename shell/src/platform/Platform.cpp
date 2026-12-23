@@ -118,18 +118,14 @@ bool Platform::mayChange(const QString &profileId, const QString &key) const
     // admin-only flag is unknown, so nobody may change anything.
     if (!profiles || profileId.isEmpty() || m_capabilities.isEmpty())
         return false;
-    // A temporary guest is the active profile (it is not in `profiles`, so `active` is empty) or a
-    // guest-role profile is: it has the defaults only. A target that is a temporary guest has them
-    // too.
-    const QVariantMap active = profiles->active();
-    const QString role = active.value(QStringLiteral("role")).toString();
-    if (active.isEmpty() || role == QLatin1String("guest"))
+    // A guest seat has the defaults only. A target that is a temporary guest has them too.
+    if (profiles->activeIsGuest())
         return false;
     for (const QVariant &g : profiles->guests()) {
         if (g.toMap().value(QStringLiteral("id")).toString() == profileId)
             return false;
     }
-    const bool admin = role == QLatin1String("admin");
+    const bool admin = profiles->active().value(QStringLiteral("role")).toString() == QLatin1String("admin");
     if (!admin && profileId != profiles->activeProfile())
         return false;
     if (admin || key.isEmpty())
@@ -204,12 +200,8 @@ bool Platform::mayManage(const QString &profileId) const
 bool Platform::mayImport(const QString &profileId) const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
-    // Fails closed: an unknown profile list has no role. A temporary guest is the active profile but
-    // not in `profiles` (`active` is empty); a guest-role profile has the role "guest".
-    if (!profiles || profileId.isEmpty() || profiles->activeProfile() != profileId)
-        return false;
-    const QVariantMap active = profiles->active();
-    return !active.isEmpty() && active.value(QStringLiteral("role")).toString() != QLatin1String("guest");
+    // Fails closed: an unknown profile list has no role, so the seat counts as a guest's.
+    return profiles && !profileId.isEmpty() && profiles->activeProfile() == profileId && !profiles->activeIsGuest();
 }
 
 QString Platform::activeProfile() const

@@ -139,12 +139,8 @@ bool ImportSession::importNow(const QString &owner)
 {
     if (!m_gameData || m_state != QLatin1String("ready") || m_importCall != 0 || m_selected.isEmpty())
         return false;
-    // The owner is the signed-in profile, never empty, never a guest (a temporary guest is not in
-    // `profiles`, so `active` is empty; a guest-role profile has role "guest").
-    if (owner.isEmpty() || !m_profiles || m_profiles->activeProfile() != owner)
-        return false;
-    const QVariantMap active = m_profiles->active();
-    if (active.isEmpty() || active.value(QStringLiteral("role")).toString() == QLatin1String("guest"))
+    // The owner is the signed-in profile, never empty, never a guest.
+    if (owner.isEmpty() || !m_profiles || m_profiles->activeProfile() != owner || m_profiles->activeIsGuest())
         return false;
     m_importCall = m_gameData->importVolume(m_volume, owner, m_scanId, m_selected);
     return true;
