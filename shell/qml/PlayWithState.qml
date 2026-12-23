@@ -12,6 +12,12 @@ import RuyaShell
 // in the layer the picker's toggle names. Nothing signals a change of the stored choice, so the source asks again after
 // its own last "ok" (and after a refusal).
 //
+// A store belongs to the one it was asked for: `asker` (the request, for an owner that is kept for every request; "" on
+// a page), the item and the signed-in profile. Only its own asker hears `settled` or `refused` and is `busy` with it; for
+// another one it finishes in silence (a move between the layers takes its second step), and what that one stores waits
+// for it. A change of profile ends every store: the answer to a profile that left never comes, and no step of its goes
+// to another.
+//
 // `itemId` may also be a system ("system:<id>", ADR-048 A17.2; RUY-1818: a manager app's ChooseDefaultApp): the answers
 // are then the system's apps and its default, and a choice is stored as that default. There is no row to follow a
 // default with, and no app at all is said in the picker (`emptyLabel`).
@@ -22,6 +28,8 @@ PlayWithSource {
 
     // The ROM item ("rom:<entry-id>") or the system ("system:<id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
     property string itemId
+    // Who asks now: what is stored from here on is theirs, and nothing that was under way before is.
+    property string asker
     readonly property bool ofSystem: itemId.startsWith("system:")
 
     // { status, app, origin } of PlayWith and { status, candidates } of PlayWithCandidates; null until answered.
@@ -102,17 +110,47 @@ PlayWithSource {
     emptyLabel: ofSystem && state === "none" ? value : ""
     emptyDetail: detail
     storedAll: allProfilesChoice
-    busy: steps.length > 0
+    busy: stores.some(s => isOurs(s))
 
-    // The SetPlayWith calls on their way: [{ key, app, all }], the first one is due; after the last "ok" the source
-    // asks again and, for a row's choice (`settles`), says it is stored.
-    property var steps: []
-    property bool settles: false
+    // The stores not finished yet, in order: [{ asker, item, settles, steps: [{ key, app, all }], call }]. The first
+    // one's first step is on its way as `call` (Library.setPlayWith's number); after the last "ok" the source asks again
+    // and, for a row's choice (`settles`), says it is stored.
+    property var stores: []
 
-    function store(calls, settle) {
-        steps = calls
-        settles = settle
-        Library.setPlayWith(calls[0].key, calls[0].app, calls[0].all)
+    function isOurs(store) {
+        return store.asker === asker && store.item === itemId
+    }
+    function store(steps, settles) {
+        stores = stores.concat([{ asker: asker, item: itemId, settles: settles, steps: steps, call: 0 }])
+        if (stores.length === 1)
+            sendStep()
+    }
+    function sendStep() {
+        if (stores.length === 0)
+            return
+        const step = stores[0].steps[0]
+        const call = Library.setPlayWith(step.key, step.app, step.all)
+        stores = [Object.assign({}, stores[0], { call: call })].concat(stores.slice(1))
+    }
+    function stepDone(ok) {
+        const done = stores[0]
+        const others = stores.slice(1)
+        if (ok && done.steps.length > 1) {
+            stores = [Object.assign({}, done, { steps: done.steps.slice(1) })].concat(others)
+            sendStep()
+            return
+        }
+        const ours = isOurs(done)
+        stores = others
+        sendStep()
+        if (done.item === itemId)
+            ask()                         // what is stored now (after a refusal too: a first step may have landed)
+        if (!ours)
+            return
+        if (!ok)
+            refused()
+        else if (done.settles)
+            settled(true)
     }
 
     // A row: an app is stored for this game (or system) in the layer `all` names; the default row clears the game's own choice
@@ -199,27 +237,14 @@ PlayWithSource {
             if (item === playWith.itemId)
                 playWith.listed = { status: status, candidates: candidates }
         }
-        function onPlayWithSet(key, app, all, status) {
-            const step = playWith.steps[0]
-            if (!step || key !== step.key || app !== step.app || all !== step.all)
-                return
-            if (status !== "ok") {
-                playWith.steps = []
-                playWith.ask()                // what is stored now (a first step may have landed)
-                playWith.refused()
-                return
-            }
-            const rest = playWith.steps.slice(1)
-            playWith.steps = rest
-            if (rest.length > 0) {
-                Library.setPlayWith(rest[0].key, rest[0].app, rest[0].all)
-                return
-            }
-            playWith.ask()
-            if (playWith.settles)
-                playWith.settled(true)
+        function onPlayWithSet(key, app, all, status, call) {
+            if (playWith.stores.length > 0 && playWith.stores[0].call === call)
+                playWith.stepDone(status === "ok")
         }
-        function onProfileChanged() { playWith.load() }
+        function onProfileChanged() {
+            playWith.stores = []
+            playWith.load()
+        }
         // An app came or went (an emulator installed or removed): the candidates may differ.
         function onItemsChanged() { playWith.ask() }
     }

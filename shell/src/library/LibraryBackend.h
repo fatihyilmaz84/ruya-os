@@ -340,11 +340,12 @@ public:
     // system's default, which only the system layers answer: A17.2). playWith answers
     // with playWithAnswered (app and origin "" unless status is "ok"), playWithCandidates with
     // playWithCandidatesListed, setPlayWith (key "system:<id>" or "item:rom:<entry-id>", app "" clears, allProfiles:
-    // the console's all-profiles layer) with playWithSet. status: a Library1 status string ("ok", "no_app",
+    // the console's all-profiles layer) with playWithSet, which carries its `call`. status: a Library1 status string ("ok", "no_app",
     // "unknown", "invalid", "not_allowed", "failed").
     virtual void playWith(const QString &profile, const QString &item) = 0;
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
-    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
+    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                             quint64 call) = 0;
     // RUY-1879, the profile's Home. getHome answers with homeAnswered; each setter with homeCallFinished (call: the
     // Library1 method name, target: its row or item, status: a Library1 status string,
     // hidden: whether the call asked to hide, false for one that hides and shows nothing), and homeChanged follows
@@ -380,7 +381,7 @@ signals:
     void playWithCandidatesListed(const QString &profile, const QString &item, const QString &status,
                                   const QList<LibraryCandidate> &candidates);
     void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                     const QString &status);
+                     const QString &status, quint64 call);
     // home: empty unless status is "ok".
     void homeAnswered(const QString &profile, const QString &status, const LibraryHome &home);
     void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status,

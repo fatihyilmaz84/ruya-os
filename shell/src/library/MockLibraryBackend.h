@@ -55,7 +55,8 @@ public:
     // the only candidate. A system is known when a mock ROM item or emulator names it.
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
-    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                     quint64 call) override;
     // RUY-1879, Home, by Library1's rules (MockHomeLayout), kept per profile in memory. What the profile's list does not
     // hold is gone: the mock's reads are always complete.
     void getHome(const QString &profile) override;

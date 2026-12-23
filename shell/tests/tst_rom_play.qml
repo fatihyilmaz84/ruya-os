@@ -1105,7 +1105,8 @@ Item {
             verify(!Session.running.some(r => r.frozen === true), "the app is not frozen")
             compare(tc.shell.focusedApp, app, "the app stays the one in front")
             compare(findChild(picker, "playWithTitle").text, "Play with")
-            compare(findChild(picker, "playWithGame").text, "PlayStation", "the system, and no game")
+            compare(findChild(picker, "playWithGame").text, "Default app for PlayStation games", "the system, and no game")
+            compare(findChild(picker, "playWithAskedBy").text, "Asked by DuckStation.")
             compare(picker.rows, [tc.duck, tc.emu])
             compare(findChild(picker, "playWithRow_" + tc.emu).detail, "Emulator")
             compare([answersFor("system:psx"), listedSpy.count], [1, 1], "PlayWith and PlayWithCandidates once each")
@@ -1228,6 +1229,7 @@ Item {
             const none = findChild(picker, "playWithNone")
             verify(none.visible)
             compare([none.label, none.detail], ["None installed", "No app here plays PlayStation games"])
+            compare(findChild(picker, "playWithGame").text, "Default app for PlayStation games")
             verify(!findChild(picker, "playWithAllProfiles").visible)
             const store = findChild(picker, "playWithStore")
             tryVerify(() => store.activeFocus, 2000, "the Store row has the focus")
@@ -1258,6 +1260,191 @@ Item {
             tryVerify(() => defaultPicker().shown && defaultPicker().activeFocus, 2000, "back over the app")
             keyClick(Qt.Key_Escape)
             answeredWith(request, app, "cancelled")
+        }
+
+        // ---- A store belongs to its request and its profile (RUY-1818 round 2) ----
+
+        // The profile leaves while its store is on its way, and comes back before or after the answer that then never
+        // counts: the next request has a live picker, and only the player's own choice there is answered.
+        function test_a_profile_that_leaves_during_the_store_leaves_a_live_picker_data() {
+            return [{ tag: "lock", to: "", late: false }, { tag: "switch", to: "p1", late: false },
+                    { tag: "back before the answer", to: "", late: true }]
+        }
+        function test_a_profile_that_leaves_during_the_store_leaves_a_live_picker(data) {
+            start()
+            const app = openManager()
+            const first = openDefault("psx")
+            Library.mockPlayWithSetDelayMs(data.late ? 600 : 100)
+            keyClick(Qt.Key_Return)
+            verify(defaultPicker().busy)
+            if (data.to === "")
+                Profiles.lock()
+            else
+                Profiles.switchTo(data.to, "1234")
+            tryCompare(Profiles, "activeProfile", data.to)
+            verify(!defaultPicker().busy, "a profile change ends the store")
+            if (!data.late)
+                wait(200)                       // the answer came to nobody
+            Profiles.switchTo("p2")
+            tryCompare(Profiles, "activeProfile", "p2")
+            Library.mockPlayWithSetDelayMs(0)
+            tc.shell.focusApp(app)
+            tryVerify(() => app.activeFocus && tc.shell.romDoorFront(tc.manager), 2000, "in front again")
+            const next = openDefault("psx")
+            if (data.late)
+                tryCompare(setSpy, "count", 1, 2000, "the old answer comes now")
+            wait(50)
+            compare(answersTo(next), [], "it says nothing to the new request")
+            verify(defaultPicker().shown && !defaultPicker().busy)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            const before = setSpy.count
+            keyClick(Qt.Key_Return)
+            answeredWith(next, app, "ok")
+            compare(stored().slice(before), [["system:psx", tc.emu, false]])
+            compare(answersTo(first), [])
+        }
+
+        // The service ends a request during its store: the store finishes, and the next request hears nothing of it,
+        // not its "ok" and not its refusal, whatever system it is for.
+        function test_a_store_that_outlives_its_request_answers_no_other_data() {
+            return [{ tag: "stored, another system", next: "snes", fails: false },
+                    { tag: "stored, the same system", next: "psx", fails: false },
+                    { tag: "refused, the same system", next: "psx", fails: true }]
+        }
+        function test_a_store_that_outlives_its_request_answers_no_other(data) {
+            start()
+            const app = openManager()
+            const first = openDefault("psx")
+            if (data.fails)
+                Library.mockFailRunnerCalls(["setplaywith"])
+            Library.mockPlayWithSetDelayMs(400)
+            keyClick(Qt.Key_Return)
+            verify(defaultPicker().busy)
+            Platform.mockCloseRequest(first)
+            tryVerify(() => !defaultPicker().shown)
+            const next = openDefault(data.next)
+            verify(!defaultPicker().busy, "the store under way is not this request's")
+            compare(setSpy.count, 0, "still on its way")
+            tryCompare(setSpy, "count", 1)
+            wait(50)
+            compare(answersTo(next), [], "the player pressed nothing")
+            verify(defaultPicker().shown)
+            verify(!findChild(defaultPicker(), "playWithError").visible)
+            keyClick(Qt.Key_Escape)
+            answeredWith(next, app, "cancelled")
+            compare(answersTo(first), [])
+        }
+
+        // A move between the layers whose request ends takes its second step all the same, and a choice of the next
+        // request waits for it, so the two never mix.
+        function test_a_layer_move_that_outlives_its_request_finishes_before_the_next_store() {
+            start()
+            store("system:psx", tc.duck)
+            const app = openManager()
+            setSpy.clear()
+            const first = openDefault("psx")
+            const toggle = findChild(defaultPicker(), "playWithAllProfiles")
+            for (let i = 0; i < 6 && !toggle.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            Library.mockPlayWithSetDelayMs(300)
+            keyClick(Qt.Key_Return)
+            verify(defaultPicker().busy)
+            Platform.mockCloseRequest(first)
+            tryVerify(() => !defaultPicker().shown)
+            const next = openDefault("psx")
+            tryVerify(() => findChild(defaultPicker(), "playWithRow_" + tc.duck).activeFocus)
+            verify(findChild(defaultPicker(), "playWithAllProfiles").checked, "the first step is stored: all profiles' layer")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            answeredWith(next, app, "ok")
+            compare(stored(), [["system:psx", tc.duck, true], ["system:psx", "", false], ["system:psx", tc.emu, true]])
+        }
+
+        // A manager's Play keeps its picker's source too: a lock during its store leaves the next play's picker alive.
+        function test_a_lock_during_a_manager_plays_store_leaves_a_live_picker() {
+            start()
+            const app = openManager()
+            askPlay(tc.rom)
+            tryVerify(() => find("managePlayPicker") && find("managePlayPicker").shown, 2000)
+            const picker = find("managePlayPicker")
+            tryVerify(() => picker.activeFocus)
+            Library.mockPlayWithSetDelayMs(100)
+            keyClick(Qt.Key_Return)
+            verify(picker.busy)
+            keyClick(Qt.Key_Escape)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            wait(200)
+            Profiles.switchTo("p2")
+            tryCompare(Profiles, "activeProfile", "p2")
+            Library.mockPlayWithSetDelayMs(0)
+            choose(tc.rom, "")
+            tc.shell.focusApp(app)
+            tryVerify(() => app.activeFocus && tc.shell.romDoorFront(tc.manager), 2000, "in front again")
+            askPlay(tc.rom)
+            tryVerify(() => picker.shown && picker.activeFocus, 2000, "the picker opens")
+            verify(!picker.busy)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => requestedSpy.count === 1, 2000, "the choice starts the game")
+        }
+
+        // One refusal does not mark the rest of the request: a later step that works, then Back, or the Store row, is
+        // cancelled.
+        function test_a_refusal_before_a_step_that_works_does_not_count_data() {
+            return [{ tag: "a layer move, Back", store: false }, { tag: "the Store row", store: true }]
+        }
+        function test_a_refusal_before_a_step_that_works_does_not_count(data) {
+            start()
+            store("system:psx", tc.duck)
+            const app = openManager()
+            const request = openDefault("psx")
+            const picker = defaultPicker()
+            Library.mockFailRunnerCalls(["setplaywith"])
+            tryVerify(() => findChild(picker, "playWithRow_" + tc.duck).activeFocus)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => findChild(picker, "playWithError").visible)
+            Library.mockFailRunnerCalls([])
+            const target = findChild(picker, data.store ? "playWithStore" : "playWithAllProfiles")
+            for (let i = 0; i < 6 && !target.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            setSpy.clear()
+            keyClick(Qt.Key_Return)
+            if (data.store) {
+                tryVerify(() => answersTo(request).length > 0)
+                compare(answersTo(request), ["cancelled"])
+                tryCompare(tc.shell, "currentPage", "storeSystem")
+                return
+            }
+            tryCompare(setSpy, "count", 2)
+            tryVerify(() => !picker.busy)
+            keyClick(Qt.Key_Escape)
+            answeredWith(request, app, "cancelled")
+        }
+
+        // Guide during a store that is then refused: the picker comes back and says so.
+        function test_a_refusal_under_the_hub_is_said_when_the_picker_comes_back() {
+            start()
+            const app = openManager()
+            const request = openDefault("psx")
+            Library.mockFailRunnerCalls(["setplaywith"])
+            Library.mockPlayWithSetDelayMs(400)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !defaultPicker().shown, 2000, "the Hub is up")
+            tryCompare(setSpy, "count", 1)
+            compare(answersTo(request), [])
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => defaultPicker().shown && defaultPicker().activeFocus, 2000, "back over the app")
+            const caption = findChild(defaultPicker(), "playWithError")
+            tryVerify(() => caption.visible, 2000, "the refusal is said")
+            compare(caption.text, "The choice could not be saved. Try again.")
+            verify(findChild(defaultPicker(), "playWithRow_" + tc.emu).activeFocus, "on the row it was on")
+            keyClick(Qt.Key_Escape)
+            answeredWith(request, app, "failed")
         }
 
         // Guide while the choice is on its way: it is stored and answered under the Hub, and no picker comes back.

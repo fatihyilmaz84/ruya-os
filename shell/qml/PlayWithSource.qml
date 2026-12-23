@@ -8,7 +8,7 @@ import QtQuick
 // A source sets the properties as bindings and answers the two requests (the picker asks only while the source is not
 // `busy`; a request while busy is ignored): every chooseRequested ends in exactly one
 // `settled` or `refused` (possibly at once, while it is being emitted); a layerRequested ends in nothing or in a
-// `refused`.
+// `refused`. A change of profile ends a request on its way in nothing.
 QtObject {
     // The picker's rows, in order: [{ key, label, detail }].
     property var entries: []

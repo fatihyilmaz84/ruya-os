@@ -116,10 +116,11 @@ public:
     // (for a ROM item also the .play ports made for it, kind "port"; else "emulator")
     // (playWithCandidatesListed: [{ app, name, kind, chosen, isDefault, origin }], origin only on the default's
     // record). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
-    // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed").
+    // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed"); it returns
+    // the call's number, which its playWithSet carries. The answer to a profile that left never comes.
     Q_INVOKABLE void playWith(const QString &item);
     Q_INVOKABLE void playWithCandidates(const QString &item);
-    Q_INVOKABLE void setPlayWith(const QString &key, const QString &app, bool allProfiles);
+    Q_INVOKABLE quint64 setPlayWith(const QString &key, const QString &app, bool allProfiles);
 
     // RUY-1879: the signed-in profile's changes to its Home. Each answers with homeCallFinished (call: the Library1 method
     // name, target: the row or the item), and homeChanged follows once the changed Home was read again; nothing is
@@ -229,7 +230,7 @@ signals:
     // The Play with answers of the signed-in profile (status: a Library1 status string).
     void playWithAnswered(const QString &item, const QString &status, const QString &app, const QString &origin);
     void playWithCandidatesListed(const QString &item, const QString &status, const QVariantList &candidates);
-    void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
+    void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status, quint64 call);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();
     void itemsLoadedChanged();
@@ -271,4 +272,5 @@ private:
     bool m_itemsLoaded = false;
     std::optional<LibraryHome> m_waitingHome; // the profile's Home, read before its play record
     bool m_available = false;
+    quint64 m_playWithCalls = 0; // the number of the last SetPlayWith
 };

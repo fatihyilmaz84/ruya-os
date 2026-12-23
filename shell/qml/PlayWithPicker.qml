@@ -30,6 +30,9 @@ FocusScope {
     property real u: 1
     property PlayWithSource source: null
     property string gameTitle
+    // The line under the title, and who asked for the picker ("" none: the shell's own page did).
+    property string subtitle: source ? [gameTitle, source.systemName].filter(t => t !== "").join(" · ") : ""
+    property string askedBy: ""
     property bool shown: false
     property Item returnTo: null
     property int visibleRows: 6
@@ -101,12 +104,25 @@ FocusScope {
         if (!source)
             return
         returnTo = Window.activeFocusItem
+        waiting = false
         errorText = ""
         nextAllProfiles = false
         shown = true
         picker.forceActiveFocus()
         list.currentIndex = Math.max(0, rows.indexOf(source.currentKey))
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        focusList()
+    }
+
+    // Off the screen for a while (a card of the ROM door under the Hub): not closed, nobody is told, and resume() shows
+    // it as it was, with the row, the layer and what was said of a refusal, also one that came meanwhile.
+    function hold() {
+        shown = false
+    }
+    function resume() {
+        shown = true
+        picker.forceActiveFocus()
+        list.currentIndex = Math.max(0, Math.min(list.currentIndex, rows.length - 1))
         focusList()
     }
 
@@ -231,9 +247,19 @@ FocusScope {
                 objectName: "playWithGame"
                 width: parent.width
                 textFormat: Text.PlainText      // a game's title from its file or its record
-                text: picker.source ? [picker.gameTitle, picker.source.systemName].filter(t => t !== "").join(" · ") : ""
+                text: picker.subtitle
                 color: Theme.text
                 font.pixelSize: Theme.typeBody * picker.u
+                elide: Text.ElideRight
+            }
+            Text {
+                objectName: "playWithAskedBy"
+                visible: text !== ""
+                width: parent.width
+                textFormat: Text.PlainText      // an app's own name
+                text: picker.askedBy
+                color: Theme.textDim
+                font.pixelSize: Theme.typeCaption * picker.u
                 elide: Text.ElideRight
             }
         }

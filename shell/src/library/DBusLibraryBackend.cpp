@@ -377,11 +377,13 @@ void DBusLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     });
 }
 
-void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                                      quint64 call)
 {
-    call(QStringLiteral("SetPlayWith"), {profile, key, app, allProfiles}, 1,
-         [this, profile, key, app, allProfiles](bool ok, const QVariantList &out) {
-             emit playWithSet(profile, key, app, allProfiles, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+    this->call(QStringLiteral("SetPlayWith"), {profile, key, app, allProfiles}, 1,
+         [this, profile, key, app, allProfiles, number = call](bool ok, const QVariantList &out) {
+             emit playWithSet(profile, key, app, allProfiles,
+                              ok ? out.constFirst().toString() : QStringLiteral("failed"), number);
          });
 }
 

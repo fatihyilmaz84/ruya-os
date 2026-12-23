@@ -77,6 +77,7 @@ Item {
         app = appId
         title = record.title ?? ""
         system = record.romSystem ?? ""
+        playWith.asker = requestId
         playWith.systemName = record.romSystemName ?? ""
         playWith.itemId = item
         playWith.load()

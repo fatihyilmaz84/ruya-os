@@ -12,12 +12,13 @@ import RuyaShell
 //
 // The answer (Platform.answerDefaultApp) is sent once, when the picker has closed:
 //   ok         a row was chosen and is stored (also the row already in use: nothing to store)
-//   cancelled  Back, or the Store row
-//   failed     the choice could not be stored (the picker stays open and says so; this is the word when the player then
-//              goes back), or Library1 does not answer (the picker never shows)
+//   cancelled  Back, or the Store row, also after a move to the other layer that was stored
+//   failed     the last choice or move could not be stored (the picker stays open and says so; this is the word when the
+//              player then goes back), or Library1 does not answer (the picker never shows)
 // Back while the store is on its way waits for its outcome, so the app that reads DefaultApp again after the answer never
 // reads the choice of before. The request closed by the service, or held (the Hub, another app in front): the picker
-// goes without an answer; held, it opens again when the app is in front.
+// goes without an answer; held, it comes back as it was when the app is in front. A store that outlives its request
+// says nothing to the next one (PlayWithState.asker).
 //
 // Cost of one request: PlayWith, PlayWithCandidates and GameData.systemCounts() (the system's name), once each.
 //
@@ -52,9 +53,9 @@ FocusScope {
     property string openFor: ""      // the request whose system is read ("" while none)
     property string system: ""
     property bool gone: false        // the picker closed, or cannot show: the answer is due
-    property string outcome: ""      // "ok" or "failed" once a choice ended, "" while the player chose nothing
+    property string outcome: ""      // "ok" or "failed" as the last store ended, "" with none or one under way
+    property bool opened: false      // the picker was opened for this request: from then on it is held and resumed
     property real systemsCall: 0
-    property bool hiding: false      // the host takes the picker away: that is no answer
 
     // Once per request (the same request comes again as a new map whenever Platform's list changes).
     function take() {
@@ -64,7 +65,9 @@ FocusScope {
         openFor = id
         gone = false
         outcome = ""
+        opened = false
         systemsCall = 0
+        playWith.asker = id
         if (id === "") {
             playWith.itemId = ""     // no read follows a change of the library or the profile any more
             return
@@ -84,16 +87,15 @@ FocusScope {
             picker.forceActiveFocus()
             return
         }
+        if (opened) {
+            picker.resume()
+            return
+        }
+        opened = true
         picker.open()
         picker.returnTo = null       // the host's `released` gives the focus back
     }
-    onShownChanged: {
-        if (shown || !picker.shown)
-            return
-        hiding = true
-        picker.close()
-        hiding = false
-    }
+    onShownChanged: if (!shown) picker.hold()      // no answer
 
     function leave() {
         gone = true
@@ -113,7 +115,11 @@ FocusScope {
             card.leave()
         }
         onRefused: card.outcome = "failed"
-        onBusyChanged: Qt.callLater(card.finish)
+        onBusyChanged: {
+            if (busy)
+                card.outcome = ""    // a new try: a refusal before it no longer counts
+            Qt.callLater(card.finish)
+        }
         // Library1 does not answer: there is nothing to show (any more).
         onFailedChanged: if (failed && card.pending) card.leave()
     }
@@ -141,7 +147,12 @@ FocusScope {
         source: playWith
         storeSystem: card.system
         guideKey: card.guideKey
-        onClosed: if (!card.hiding) card.leave()
-        onStoreRequested: card.storeRequested(card.system, playWith.systemName)
+        subtitle: qsTr("Default app for %1 games").arg(playWith.systemName)
+        askedBy: qsTr("Asked by %1.").arg(card.appName)
+        onClosed: card.leave()
+        onStoreRequested: {
+            card.outcome = ""        // the player left for the Store, whatever was refused before
+            card.storeRequested(card.system, playWith.systemName)
+        }
     }
 }
