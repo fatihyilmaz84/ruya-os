@@ -386,10 +386,17 @@ Item {
         // The restart notice must never be hidden: when not everything fits it goes first, also over a full list, in the
         // full and the compact card. When everything fits it takes its turn.
         function test_the_restart_notice_is_never_hidden_data() {
-            return [{ tag: "everything fits", scale: 100, errors: 1, compact: false, first: false },
+            // Every size and form over a full list, the notice at once, while the errors still come in, and after.
+            const rows = []
+            for (const scale of [100, 150, 200])
+                for (const compact of [false, true])
+                    for (const gap of [0, 80, 1000])
+                        rows.push({ tag: scale + " %, " + (compact ? "over an app" : "full") + ", after " + gap + " ms",
+                                    scale: scale, errors: scale === 200 ? 2 : 3, compact: compact, gap: gap })
+            return rows.concat([{ tag: "everything fits", scale: 100, errors: 1, compact: false, first: false },
                     { tag: "no room under a tall card", scale: 200, errors: 1, compact: false, first: true },
                     { tag: "both slots taken", scale: 200, errors: 2, compact: false, first: true },
-                    { tag: "over an app, both slots taken", scale: 200, errors: 2, compact: true, first: true }]
+                    { tag: "over an app, both slots taken", scale: 200, errors: 2, compact: true, first: true }])
         }
         function test_the_restart_notice_is_never_hidden(data) {
             Display.setUiScale(data.scale)
@@ -401,7 +408,10 @@ Item {
             for (let i = 0; i < data.errors; ++i)
                 Notifications.show("Toast " + i, "error", "", "", three,
                                    { urgency: "critical", actions: [{ id: "settings:storage", label: "Open Settings" }] })
-            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            if (data.gap !== 0)
+                tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            if (data.gap > 0)
+                wait(data.gap)          // the case itself: how far the errors have come in when the notice arrives
             Notifications.showSticky("update-restart", "Restarting in 2 minutes", "warning", "", "To finish the update",
                                      "Press any button to wait", "accept", { urgency: "critical" })
             const list = findChild(layer, "toastList")
@@ -411,7 +421,12 @@ Item {
                                && c.mapToItem(layer, 0, c.height).y <= layer.height - layer.marginY + 0.5
             tryVerify(() => !!card("Restarting in 2 minutes") && whole(card("Restarting in 2 minutes")), 2000,
                       "the notice is whole on the screen")
-            compare(Notifications.model.get(0).sticky, data.first, "the order")
+            if (data.first !== undefined)
+                compare(Notifications.model.get(0).sticky, data.first, "the order")
+            for (let i = 0; i < Notifications.model.count; ++i) {
+                tryVerify(() => !!cardAt(i) && (!cardAt(i).visible || (cardAt(i).opacity === 1 && cardAt(i).x === 0)), 2000,
+                          "card " + i + " is drawn: opacity " + cardAt(i)?.opacity + ", x " + cardAt(i)?.x)
+            }
             Notifications.remove("update-restart")
             tryVerify(() => !!card("Toast 0") && whole(card("Toast 0")), 2000, "the error is back")
         }

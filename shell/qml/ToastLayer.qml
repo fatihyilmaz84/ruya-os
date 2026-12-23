@@ -196,9 +196,15 @@ Item {
         remove: Transition {
             NumberAnimation { property: "opacity"; to: 0; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
         }
-        displaced: Transition {
+        // A card that is moved, or pushed aside, while it still comes in: the list stops its `add` where it is, so
+        // these finish it too (the durations are 0 under reduced motion).
+        component Settle: Transition {
             NumberAnimation { property: "y"; duration: Theme.focusMs; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; to: 1; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
+            NumberAnimation { property: "x"; to: 0; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
         }
+        move: Settle {}
+        displaced: Settle {}
 
         delegate: Item {
             id: toast
