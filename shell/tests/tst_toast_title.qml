@@ -57,6 +57,7 @@ Item {
             Notifications.durationMs = Theme.toastMs
             clearToasts()
             layer.u = 1
+            layer.marginY = 40
             Display.setUiScale(0)
         }
 
@@ -278,6 +279,125 @@ Item {
             compare(Notifications.maxVisible, 3)
         }
 
+        readonly property string wrapping: NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain
+
+        // A card's time is decided when it arrives: going over an app or back neither restarts it nor moves its line.
+        function test_a_cards_time_survives_a_change_of_form_data() {
+            return [{ tag: "to the compact card", compact: false, left: 0.2, within: 2100 },
+                    { tag: "to the full card", compact: true, left: 0.4, within: 3600 }]
+        }
+        function test_a_cards_time_survives_a_change_of_form(data) {
+            Notifications.durationMs = 3000
+            Notifications.appInFront = data.compact
+            Notifications.show("Wrapped", "error", "", "", wrapping, { urgency: "critical" })
+            tryCompare(Notifications.model, "count", 1)
+            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            const card = cardAt(0)
+            compare(card.lifeMs, 6000, "twice the time, whichever form it arrives in")
+            const line = findChild(card, "toastTimer")
+            const share = () => line.width / card.width
+            tryVerify(() => share() < data.left, 8000)
+            const before = share()
+            Notifications.appInFront = !data.compact
+            tryCompare(layer, "compact", !data.compact)
+            compare(cardAt(0), card, "the same card")
+            compare(card.lifeMs, 6000)
+            verify(share() < before + 0.001 && share() > before - 0.1, "the line holds its share: " + before + " " + share())
+            tryCompare(Notifications.model, "count", 0, data.within, "the card leaves at its first time")
+        }
+
+        function test_runs_of_white_space_are_one_space() {
+            const raw = "Bad\n\n Turbo\u2028Racer\u2029crashed\u0085\t\u0007now\r\n"
+            const clean = "Bad Turbo Racer crashed now"
+            NotificationCentre.profile = "p1"      // an app's item arrives for the signed-in profile
+            Notifications.show(raw, "error", "", "", raw)
+            NotificationCentre.mockAppNotify({ appId: "org.example.Game", title: raw, body: raw, kind: "error" })
+            tryCompare(Notifications.model, "count", 2)
+            for (const i of [0, 1]) {
+                compare(Notifications.model.get(i).text, clean, "title " + i)
+                compare(Notifications.model.get(i).detail, clean, "detail " + i)
+            }
+            clearToasts()
+            Notifications.showNamed(NamedToasts.busy, "Ada\n\nLovelace", "error", "", "", "")
+            tryCompare(Notifications.model, "count", 1)
+            compare(Notifications.model.get(0).subject, "Ada Lovelace")
+            compare(Notifications.model.get(0).text, NamedToasts.busy.arg("Ada Lovelace"))
+            NotificationCentre.profile = ""
+        }
+
+        // Three lines and an action footer: no more cards than fit above the bottom margin, with the chip under them.
+        function test_tall_cards_stay_above_the_bottom_margin_data() {
+            return [{ tag: "100 %", scale: 100 }, { tag: "150 %", scale: 150 }, { tag: "200 %", scale: 200 }]
+        }
+        function showTall(count) {
+            const three = wrapping + " " + wrapping
+            for (let i = 0; i < count; ++i)
+                Notifications.show("Toast " + i, "error", "", "", three,
+                                   { actions: [{ id: "settings:storage", label: "Open Settings" }] })
+        }
+        function test_tall_cards_stay_above_the_bottom_margin(data) {
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            layer.u = data.scale / 100
+            showTall(5)
+            const list = findChild(layer, "toastList"), chip = findChild(layer, "toastOverflow")
+            const limit = layer.height - layer.marginY
+            const bottomOf = item => item.mapToItem(layer, 0, item.height).y
+            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            tryVerify(() => layer.visibleCount >= 1 && layer.waitingCount === Notifications.model.count - layer.visibleCount)
+            let shown = 0
+            for (let i = 0; i < Notifications.model.count; ++i) {
+                const card = cardAt(i)
+                compare(findChild(card, "toastDetail").lineCount, 3)
+                compare(card.visible, i < layer.visibleCount, "card " + i)
+                compare(card.started, card.visible, "a waiting card's time has not started: " + i)
+                if (!card.visible)
+                    continue
+                ++shown
+                tryVerify(() => bottomOf(card) <= limit + 0.5, 2000, "card " + i + " ends at " + bottomOf(card))
+            }
+            verify(chip.visible)
+            tryVerify(() => bottomOf(chip) <= limit + 0.5, 2000, "the chip ends at " + bottomOf(chip))
+            compare(findChild(layer, "toastOverflowText").text,
+                    qsTr("%n more in Notifications", "", 5 - shown).replace("%n", 5 - shown))
+            if (shown < Notifications.maxVisible)
+                verify(bottomOf(cardAt(shown - 1)) + list.spacing + cardAt(shown).height + list.spacing + chip.height > limit,
+                       "the next card did not fit")
+        }
+
+        // Room for two cards but not for the chip under them: with a third waiting, the second waits too.
+        function test_the_chip_takes_its_room_data() {
+            return [{ tag: "two toasts, no chip", count: 2, shown: 2 }, { tag: "a third waits", count: 3, shown: 1 }]
+        }
+        function test_the_chip_takes_its_room(data) {
+            showTall(2)
+            tryVerify(() => layer.visibleCount === 2)
+            const list = findChild(layer, "toastList")
+            const two = cardAt(0).height + list.spacing + cardAt(1).height
+            // The list starts `list.y - marginY` under the top margin; end the room 10 under the second card.
+            layer.marginY = (layer.height - (list.y - layer.marginY) - two - 10) / 2
+            clearToasts()
+            showTall(data.count)
+            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            tryCompare(layer, "visibleCount", data.shown)
+            compare(layer.waitingCount, data.count - data.shown)
+        }
+
+        // A waiting card's time starts when it is shown.
+        function test_a_waiting_card_takes_its_whole_time() {
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            layer.u = 2
+            Notifications.durationMs = 1500
+            showTall(2)
+            tryCompare(layer, "waitingCount", 1)
+            tryCompare(Notifications.model, "count", 1, 6000)
+            compare(Notifications.model.get(0).text, "Toast 1")
+            // Not the card that is leaving: the list may still hold it for a moment.
+            tryVerify(() => cardAt(0) !== null && findChild(cardAt(0), "toastText").text === "Toast 1" && cardAt(0).started)
+            verify(findChild(cardAt(0), "toastTimer").width > 0.5 * cardAt(0).width, "its time has only begun")
+        }
+
         // A short name is untouched, and a toast with no subject is cut at its end as before.
         function test_short_names_and_plain_titles_are_untouched() {
             const t = showTitle("%1 is busy", "Ada", false, 1)
@@ -355,6 +475,19 @@ Item {
                         grabImage(host).save(shotsDir + "/toast-wrap-" + s.file + "-" + scale + (lang === "tr" ? "-tr" : "") + ".png")
                     }
                 }
+                // Tall cards with action footers: what fits above the margin, the rest in the chip (RUY-2074).
+                for (const scale of [150, 200]) {
+                    clearToasts()
+                    Display.setUiScale(scale)
+                    tryCompare(Theme, "uiScale", scale / 100)
+                    layer.u = scale / 100
+                    showTall(4)
+                    tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+                    wait(Theme.pageMs + 400)
+                    waitForRendering(host)
+                    grabImage(host).save(shotsDir + "/toast-tall-" + scale + (lang === "tr" ? "-tr" : "") + ".png")
+                }
+                clearToasts()
                 Display.setUiScale(0)
                 for (const s of shots) {
                     for (const compact of [false, true]) {

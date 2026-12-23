@@ -7534,7 +7534,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+10"/>
         <source>Welcome, %1.</source>
-        <translation>Hoş geldin, %1.</translation>
+        <translation>Hoş geldiniz, %1.</translation>
     </message>
 </context>
 <context>

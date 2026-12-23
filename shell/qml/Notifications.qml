@@ -233,7 +233,16 @@ QtObject {
         return actions && actions.length > 0 ? qsTr("%1 is in Notifications").arg(actions[0].label) : ""
     }
 
-    function enqueue(entry) {
+    // A run of white space, line separators and control characters is one space: a toast's words come partly from
+    // outside (an app's notification, a name), and none of them may look like several messages.
+    function oneLine(words) {
+        return String(words ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim()
+    }
+
+    // Every toast comes through here, an app's too (`onArrived`).
+    function enqueue(raw) {
+        const entry = Object.assign({}, raw, { text: oneLine(raw.text), detail: oneLine(raw.detail), footer: oneLine(raw.footer),
+                                               subject: oneLine(raw.subject), detailSubject: oneLine(raw.detailSubject) })
         if (quiet) {
             quietedCount += 1           // no toast, no cue: the item is in the centre and counted
             if (entry.sticky)
