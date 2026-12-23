@@ -117,9 +117,10 @@
                         in all in this profile, or the profile's permission file would pass 1 MiB;
                         nothing was written and nothing was dropped to make room (a key that is
                         set may still change while the file does not grow past 1 MiB);
-                        AnswerAccess: an "always" could not be stored for those reasons (the
-                        player's answer counted only this time), or the instance holds as many
-                        ROMs as it may this time (256)
+                        AnswerAccess: the choices of an "always" or a "deny" could not be stored
+                        for those reasons (an "always" counted only this time)
+    "too-many-held"     AnswerAccess: the instance holds as many ROMs as it may this time (256):
+                        nothing was granted or stored, and the app hears "failed"
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
@@ -1131,9 +1132,11 @@
          granted and the request stays open; a late answer to a request that already ended,
          by AccessClosed or a profile switch, is "invalid-argument" too and changes nothing,
          counts nothing), "not-allowed" (the caller may not
-         manage), "limit-reached" (an "always" was granted only this time: the store's caps, as
-         SetPermission; or the instance holds as many ROMs as it may: the app hears "failed"),
-         "failed" (GameData1 did not answer: the request stays open). -->
+         manage), "limit-reached" (the store's caps, as SetPermission: an "always" was granted
+         only this time, a "deny" was not stored), "too-many-held" (an "always" or "once" for an
+         instance that holds as many ROMs as it may: nothing is granted or stored, the request
+         ends and the app hears "failed"), "failed" (GameData1 did not answer: the request stays
+         open). -->
     <method name="AnswerAccess">
       <arg name="request" type="s" direction="in"/>
       <arg name="choice" type="s" direction="in"/>

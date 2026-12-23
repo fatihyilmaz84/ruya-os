@@ -501,11 +501,13 @@ Item {
             verify(panel.mapToItem(card(), 0, panel.height).y <= bandBottom + 0.5, "the card fits above the hint bar")
         }
 
-        // An Always that the store could keep only this time: the warning toast. A once that the service answers
-        // "limit-reached" (the instance's cap of ROMs: the app hears failed) shows nothing.
+        // An Always that the store could keep only this time: the warning toast. An answer at the instance's cap of
+        // ROMs ("too-many-held": the app hears failed) shows nothing, an Always too (RUY-1773).
         function test_limit_reached_toast_only_for_always_data() {
-            return [{ tag: "always", keys: [Qt.Key_Right, Qt.Key_Return], toast: true },
-                    { tag: "once", keys: [Qt.Key_Return], toast: false }]
+            return [{ tag: "always", keys: [Qt.Key_Right, Qt.Key_Return], result: "limit-reached", toast: true },
+                    { tag: "always at the instance cap", keys: [Qt.Key_Right, Qt.Key_Return], result: "too-many-held",
+                      toast: false },
+                    { tag: "once at the instance cap", keys: [Qt.Key_Return], result: "too-many-held", toast: false }]
         }
 
         function test_limit_reached_toast_only_for_always(data) {
@@ -513,11 +515,11 @@ Item {
             openApp(retro)
             askHash([questSha1])
             waitCard()
-            Platform.mockAccessFault("limit-reached")
+            Platform.mockAccessFault(data.result)
             for (const k of data.keys)
                 keyClick(k)
             tryVerify(() => answers().length === 1)
-            compare(answers()[0].result, "limit-reached")
+            compare(answers()[0].result, data.result)
             tryVerify(() => !door().shown)
             tryVerify(() => noCurrent())
             wait(50)

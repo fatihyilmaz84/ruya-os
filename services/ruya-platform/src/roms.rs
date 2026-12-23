@@ -1478,7 +1478,8 @@ enum Step {
 /// `ListEntries` (its system, and for `hash` its primary SHA-1 against the request's); a mismatch
 /// is `invalid-argument` and grants nothing (the request stays open). `always` stores the keys
 /// through `Platform::answer_permission` (a pick has none, so it is `once`; a guest's is `once`; a
-/// key the store refuses, a 257th `rom.*` say, is `once` and answers `limit-reached`).
+/// key the store refuses, a 257th `rom.*` say, is `once` and answers `limit-reached`). An instance
+/// that holds as many as it may gets nothing: `too-many-held`, and the app hears `failed`.
 pub async fn answer_access<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
@@ -1702,7 +1703,7 @@ fn grant(
     } else {
         // The instance holds as many as it may (grants.rs): nothing more this time.
         r.end(request, Status::Failed, Vec::new(), by.into());
-        Status::LimitReached
+        Status::TooManyHeld
     }
 }
 
@@ -4581,26 +4582,30 @@ mod tests {
         );
     }
 
-    /// RUY-1306 review (3): an Always of a hash that cannot be granted (the instance holds 256
-    /// already) stores no key: the app hears `failed`, the shell `limit-reached`.
+    /// RUY-1306 review (3), RUY-1773: an Always or a Once of a hash that cannot be granted (the
+    /// instance holds 256 already) stores no key: the app hears `failed`, the shell
+    /// `too-many-held`, never the store cap's `limit-reached`.
     #[test]
-    fn a_hash_always_that_cannot_be_granted_stores_nothing() {
+    fn a_hash_answer_at_the_instance_cap_stores_nothing() {
         let (t, apps) = setup(&[(1, APP, "1")]);
         let who = identity(&t, &apps[0]);
         let full: Vec<String> = (0..MAX_PER_INSTANCE).map(|n| format!("{n:032x}")).collect();
         assert!(t.door().grants_mut().grant_roms(&who, &full));
-        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
-        assert!(requested(&t.notices()));
-        assert_eq!(
-            t.answer(&opened.request, "always", &[entry(2)]),
-            Status::LimitReached
-        );
-        assert_eq!(response(&t.notices()).0, Status::Failed);
-        assert_eq!(
-            t.state("p1", APP, &rom_key(&sha1(2))),
-            State::Ask,
-            "no stored yes the app was not given"
-        );
+        for choice in ["always", "once"] {
+            let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+            assert!(requested(&t.notices()), "{choice}");
+            assert_eq!(
+                t.answer(&opened.request, choice, &[entry(2)]),
+                Status::TooManyHeld,
+                "{choice}"
+            );
+            assert_eq!(response(&t.notices()).0, Status::Failed, "{choice}");
+            assert_eq!(
+                t.state("p1", APP, &rom_key(&sha1(2))),
+                State::Ask,
+                "{choice}: no stored yes the app was not given"
+            );
+        }
     }
 
     /// RUY-1307 (ADR-048 A4): a withdrawn grant stops new OpenRom calls. An id a hash request gave

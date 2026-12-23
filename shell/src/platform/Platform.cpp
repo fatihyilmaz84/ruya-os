@@ -613,15 +613,14 @@ void Platform::accessReplied(const QString &request, const QString &result)
         }
     } else if (index >= 0) {
         // "invalid-argument" is the service no longer knowing the request (or not waiting for the
-        // player): dropped quietly like the others.
+        // player), "too-many-held" an instance at its cap of ROMs (the app hears "failed" and words
+        // it): dropped quietly like the others.
         m_access.queue.removeAt(index);
         emit accessRequestChanged();
     }
     emit accessAnswered(request, choice, result);
-    // "limit-reached" has two causes (Platform1.xml, AnswerAccess): an "always" the store could not
-    // keep (granted only this time: the player is told) or an instance that holds as many ROMs as it
-    // may (the app hears "failed" and words it; the player chose nothing that was not kept). Only the
-    // first is the player's to hear, and only an "always" can be it.
+    // "limit-reached" is the store's cap (Platform1.xml, AnswerAccess). An "always" it could not keep
+    // was granted only this time: the player is told. A "deny" at the cap is not worded.
     if (result == QLatin1String("limit-reached") && choice == QLatin1String("always"))
         emit limitReached(request, app);
 }

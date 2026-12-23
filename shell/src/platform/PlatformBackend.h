@@ -143,8 +143,9 @@ signals:
     void accessClosed(const QString &request, const QString &reason);
     // AnswerAccess's result for `request`: "ok", "invalid-argument" (the service does not know the
     // request, or it does not wait for the player, or the ids do not fit: it stays open if it
-    // knows it), "not-allowed", "limit-reached" (an "always" was granted only this time) or
-    // "failed" (GameData1 did not answer: the request stays open).
+    // knows it), "not-allowed", "limit-reached" (the store's cap: an "always" was granted only this
+    // time), "too-many-held" (the instance's cap of ROMs: nothing granted) or "failed" (GameData1
+    // did not answer: the request stays open).
     void accessAnswered(const QString &request, const QString &result);
     // ListAccessRequests: the records of both ROM doors, oldest first (each request type's
     // fromRecord takes its own).
