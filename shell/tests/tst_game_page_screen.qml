@@ -214,6 +214,23 @@ Item {
             tryCompare(header.cover, "opacity", 1)
         }
 
+        // The note under a Steam game's facts is no stop: the last fact brings it over the hint shade, at every size.
+        function test_the_steam_note_comes_with_the_last_fact_data() {
+            return [{ tag: "100 %", ui: 100 }, { tag: "150 %", ui: 150 }, { tag: "200 %", ui: 200 }]
+        }
+        function test_the_steam_note_comes_with_the_last_fact(data) {
+            Display.setUiScale(data.ui)
+            start()
+            open({ id: tc.steam }, "fact_source")
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_Down)
+            verify(part("fact_lastPlayed").activeFocus)
+            glided()
+            const note = part("detailSteamPlayTime")
+            verify(at(note).y + note.height <= find("hintShade").y + 0.5, "the note is over the shade")
+            verify(at(part("fact_lastPlayed")).y >= tc.shell.marginY - 0.5, "with the fact in view")
+        }
+
         // The buttons are one block for Up and Down: left as from the first and entered on it, also over a row of two.
         function test_the_buttons_are_left_and_entered_on_the_first() {
             Library.resetMockForTests("roms")

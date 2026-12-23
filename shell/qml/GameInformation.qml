@@ -11,6 +11,7 @@ GlideBlock {
 
     required property GamePageItem about
 
+    // A fact took the focus; `row` is what must be in view for it: the last one brings the Steam note under it along.
     signal rowFocused(Item row)
 
     // ---- Information: the facts, in reading order; one with no value is left out ----
@@ -78,6 +79,7 @@ GlideBlock {
             delegate: SettingRow {
                 id: fact
                 required property string modelData
+                required property int index
                 readonly property var shown: info.facts.find(f => f.id === modelData) ?? ({})
                 objectName: "fact_" + modelData
                 width: (info.width - Theme.spaceM * info.u * (info.columns - 1)) / info.columns
@@ -86,7 +88,7 @@ GlideBlock {
                 ruleBelow: true
                 label: shown.label ?? ""
                 value: shown.value ?? ""
-                onActiveFocusChanged: if (activeFocus) info.rowFocused(fact)
+                onActiveFocusChanged: if (activeFocus) info.rowFocused(steamNote.visible && index === repeater.count - 1 ? steamNote : fact)
             }
         }
     }
