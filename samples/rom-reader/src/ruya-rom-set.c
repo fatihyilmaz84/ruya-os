@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: CC0-1.0 */
-/* ruya_rom_materialise_set(): see ruya-rom-set.h. Linux only (/proc/self/fd, renameat2). */
+/* ruya-rom-set: see ruya-rom-set.h. Linux only (/proc/self/fd, renameat2). */
 #define _GNU_SOURCE
 #include "ruya-rom-set.h"
 
@@ -15,6 +15,8 @@
 
 #define ENTRY_ID_LEN 32
 #define ROMS_DIR "ruya-roms"
+/* Every link the helper makes points here, with the fd's number after it. */
+#define FD_DIR "/proc/self/fd/"
 
 static int valid_entry_id(const char *id)
 {
@@ -53,27 +55,74 @@ static int check_members(const struct ruya_rom_member *members, size_t n)
     return 0;
 }
 
-/* Removes the folder `name` below `dir` and the links in it; a leftover is no error (the new
- * folder is already in place). */
-static void remove_folder(int dir, const char *name)
+/* 1 when `name` in `folder` is a link as the helper makes them. It reads the link, never follows
+ * it. */
+static int helper_link(int folder, const char *name)
+{
+    char target[32];
+    ssize_t len = readlinkat(folder, name, target, sizeof target);
+    size_t i = sizeof FD_DIR - 1;
+    if (len <= (ssize_t)i || (size_t)len >= sizeof target || memcmp(target, FD_DIR, i) != 0)
+        return 0;
+    for (; i < (size_t)len; i++)
+        if (target[i] < '0' || target[i] > '9')
+            return 0;
+    return 1;
+}
+
+/* Removes the helper's links in the folder `name` below `dir`, then the folder. Whatever else is
+ * in it stays, and the folder with it (-ENOTEMPTY). A `name` that is no folder (a link to one
+ * too) is left as it is (-ENOTDIR). 0, also when there is no `name`; else -errno. */
+static int remove_folder(int dir, const char *name)
 {
     int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     DIR *d;
     struct dirent *e;
-    if (fd < 0) {
-        unlinkat(dir, name, 0); /* the old one was not a folder */
-        return;
-    }
+    int err;
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -errno;
     d = fdopendir(fd);
     if (!d) {
+        err = -errno;
         close(fd);
-        return;
+        return err;
     }
     while ((e = readdir(d)) != NULL)
-        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+        if (helper_link(fd, e->d_name))
             unlinkat(fd, e->d_name, 0);
     closedir(d);
-    unlinkat(dir, name, AT_REMOVEDIR);
+    if (unlinkat(dir, name, AT_REMOVEDIR) < 0 && errno != ENOENT)
+        return -errno;
+    return 0;
+}
+
+/* Opens <runtime>/ruya-roms, making it first with `create`. The fd, or -errno: -ENOENT when it is
+ * not there, -ENOTDIR when it is no folder, -EPERM when it is not ours alone. */
+static int open_base(const char *runtime, int create)
+{
+    struct stat st;
+    int rt, base, err = 0;
+
+    rt = open(runtime, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rt < 0)
+        return -errno;
+    if (create && mkdirat(rt, ROMS_DIR, 0700) < 0 && errno != EEXIST) {
+        err = -errno;
+        close(rt);
+        return err;
+    }
+    base = openat(rt, ROMS_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (base < 0)
+        err = -errno;
+    close(rt);
+    if (base < 0)
+        return err;
+    /* Ours alone: a folder somebody else made, or one others may write to, is refused. */
+    if (fstat(base, &st) < 0 || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) {
+        close(base);
+        return -EPERM;
+    }
+    return base;
 }
 
 /* A fresh, empty folder ".<entry-id>.<random>" below `dir` (0700); 0 and its name, or -errno. */
@@ -98,8 +147,7 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
 {
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     char tmp[ENTRY_ID_LEN + 16];
-    int rt = -1, base = -1, folder = -1, err;
-    struct stat st;
+    int base, folder = -1, err;
     size_t i;
     int len;
 
@@ -120,23 +168,9 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
     }
     path[0] = '\0'; /* until the folder is in place */
 
-    rt = open(runtime, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (rt < 0)
-        return -errno;
-    if (mkdirat(rt, ROMS_DIR, 0700) < 0 && errno != EEXIST) {
-        err = -errno;
-        goto out;
-    }
-    base = openat(rt, ROMS_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (base < 0) {
-        err = -errno;
-        goto out;
-    }
-    /* Ours alone: a folder somebody else made, or one others may write to, is refused. */
-    if (fstat(base, &st) < 0 || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) {
-        err = -EPERM;
-        goto out;
-    }
+    base = open_base(runtime, 1);
+    if (base < 0)
+        return base;
 
     err = fresh_folder(base, entry_id, tmp, sizeof tmp);
     if (err < 0)
@@ -149,7 +183,7 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
     }
     for (i = 0; i < n; i++) {
         char target[32];
-        snprintf(target, sizeof target, "/proc/self/fd/%d", members[i].fd);
+        snprintf(target, sizeof target, FD_DIR "%d", members[i].fd);
         if (symlinkat(target, folder, members[i].name) < 0) {
             err = -errno;
             remove_folder(base, tmp);
@@ -177,8 +211,31 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
 out:
     if (folder >= 0)
         close(folder);
-    if (base >= 0)
-        close(base);
-    close(rt);
+    close(base);
+    return err;
+}
+
+int ruya_rom_release_set(const char *entry_id, struct ruya_rom_member *members, size_t n)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    int base, err;
+    size_t i;
+
+    /* The fds first, whatever becomes of the folder. */
+    for (i = 0; members && i < n; i++) {
+        if (members[i].fd >= 0) {
+            close(members[i].fd);
+            members[i].fd = -1;
+        }
+    }
+    if (!valid_entry_id(entry_id))
+        return -EINVAL;
+    if (!runtime || runtime[0] != '/')
+        return -ENOENT;
+    base = open_base(runtime, 0);
+    if (base < 0)
+        return base == -ENOENT ? 0 : base;
+    err = remove_folder(base, entry_id);
+    close(base);
     return err;
 }

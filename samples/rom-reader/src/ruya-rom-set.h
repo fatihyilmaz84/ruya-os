@@ -9,7 +9,8 @@
  * one symbolic link per member, named exactly as the member, to /proc/self/fd/<fd>, and gives you
  * the path of the FIRST member's link. OpenRom lists a set's descriptor (m3u, cue or gdi) first,
  * then the files it names; a single file is its only member: the first member is always the one to
- * open. It never reads or parses a descriptor, so it works the same for every format.
+ * open. It never reads or parses a descriptor, so it works the same for every format. When you are
+ * done with the set, ruya_rom_release_set() closes the fds and removes the folder.
  *
  * Rules your app keeps:
  *   - Open the path it gives you as it is. Never canonicalise it (realpath, readlink -f): the
@@ -18,6 +19,10 @@
  *     must inherit the fds: clear FD_CLOEXEC on each, and give it the same numbers.
  *   - Keep the fds open while the set is in use. They stay valid until you close them, also when
  *     the player takes the permission back; after that the links point nowhere.
+ *   - The helper only ever removes its own links (links to /proc/self/fd/<n>). A file your app or
+ *     a core wrote into the folder is never deleted, but it is no safe place for one: the next
+ *     materialise moves the whole old folder aside, to ruya-roms/.<entry-id>.<random>, and the
+ *     runtime folder does not outlive your instance in a sandbox. Keep saves in $XDG_DATA_HOME.
  *   - A member is a plain name. A descriptor that names a file in a sub-folder ("sub/x.bin") or an
  *     absolute path cannot resolve here.
  *   - Opening a link opens the member's file again (a new open, not your fd): it works because the
@@ -41,15 +46,31 @@ struct ruya_rom_member {
  * Makes the folder for the entry `entry_id` (32 lowercase hex, as ListRoms and OpenRom give it)
  * from `n` members in OpenRom's order, and writes the path of the first member's link into
  * `path` (`path_size` bytes). Each call builds the folder afresh: a new folder is filled, then
- * put in place of the old one, so no link of an earlier call survives.
+ * put in place of the old one, so no link of an earlier call survives (an old folder that holds
+ * more than the helper's links stays, under its new name).
  *
  * Returns 0, or a negative errno: -EINVAL for an entry id that is not 32 lowercase hex, no member
  * or more than RUYA_ROM_MAX_MEMBERS, or a member name that is empty, ".", "..", has a '/' or is
  * there twice; -EBADF for a member fd that is not open; -ENOENT when XDG_RUNTIME_DIR is not set;
  * -ENAMETOOLONG when the path does not fit `path`; any other error of mkdir, symlink or rename.
+ * -ENOTDIR or -EPERM when ruya-roms is not a 0700 folder of yours.
  * On an error `path` is the empty string and the folder of an earlier call is left as it was.
  */
 int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member *members, size_t n,
                              char *path, size_t path_size);
+
+/*
+ * The end of a set: closes every member's fd that is not -1 and sets it to -1, then removes the
+ * helper's links in $XDG_RUNTIME_DIR/ruya-roms/<entry-id>/ and the folder itself. Call it when
+ * nothing opens the set any more (the core has closed the game; a child process that got the fds
+ * has ended). Calling it for a set that has no folder, or twice, is fine.
+ *
+ * The fds are closed whatever it returns. Returns 0, or a negative errno: -EINVAL for an entry id
+ * that is not 32 lowercase hex; -ENOENT when XDG_RUNTIME_DIR is not set; -ENOTEMPTY when the folder
+ * holds something the helper did not make (that stays, and the folder with it); -ENOTDIR when
+ * ruya-roms or the entry's folder is not a folder (a link is never followed); -EPERM when ruya-roms
+ * is not a 0700 folder of yours; any other error of open or rmdir.
+ */
+int ruya_rom_release_set(const char *entry_id, struct ruya_rom_member *members, size_t n);
 
 #endif
