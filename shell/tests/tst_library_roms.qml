@@ -267,7 +267,7 @@ Item {
             keyClick(Qt.Key_Right)                       // the unavailable cartridge
             settle()
             grabImage(tc.shell).save(shotsDir + "/roms-games-tr-720.png")
-            keyClick(Qt.Key_Return)
+            tc.shell.openPage("appDetail", { id: tc.kartId })     // Accept on the card says the reason at once (RUY-1703)
             tryCompare(tc.shell, "currentPage", "appDetail")
             tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
             keyClick(Qt.Key_Return)                      // the reason toast
