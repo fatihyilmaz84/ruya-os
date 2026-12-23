@@ -43,6 +43,9 @@ Rectangle {
     property real fitDrawnScale: 1
     // How much of the fitted picture shows (Home fades it out with the hero block); its ground and a cropped picture stay.
     property real fitOpacity: 1
+    // How strong the picture, the fill and the letter are drawn; what lies on the art (the caption, the badge) keeps full
+    // strength (a system tile with no game, 04 §5.6).
+    property real artOpacity: 1
     property bool bare: false    // no fallback fill: the Home hero over a wallpaper shows the wallpaper until the picture is there (T-208)
 
     // The picture's load state. While it loads (not when it failed or is absent) a gleam crosses
@@ -168,8 +171,12 @@ Rectangle {
     readonly property bool fillClear: !fitted && (bare || (masked && image.visible))
     // Both stops clear. (Setting `gradient` to null instead leaves a white rectangle on a GPU window.)
     gradient: Gradient {
-        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Theme.artTop(art.groundHue) }
-        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.groundHue) }
+        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : art.dimmed(Theme.artTop(art.groundHue)) }
+        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : art.dimmed(Theme.artBottom(art.groundHue)) }
+    }
+
+    function dimmed(color) {
+        return Qt.rgba(color.r, color.g, color.b, color.a * artOpacity)
     }
 
     // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
@@ -193,7 +200,7 @@ Rectangle {
         textFormat: Text.PlainText
         text: CapsText.initial(art.appName)
         color: Theme.text
-        opacity: 0.85
+        opacity: 0.85 * art.artOpacity
         font.pixelSize: art.monogramSize * art.u
         font.weight: Theme.weightLight
     }
@@ -231,6 +238,7 @@ Rectangle {
         id: iconImage
         objectName: "artIcon"
         visible: art.iconShown
+        opacity: art.artOpacity
         // The icon card's icon is a whole number of pixels, decoded at the size the focused card draws.
         readonly property real decoded: art.iconShare > 0 ? Math.ceil(width * Theme.focusScale * Screen.devicePixelRatio) : width
         width: art.iconShare > 0 ? Math.round(art.width * art.iconShare)
@@ -250,6 +258,7 @@ Rectangle {
         objectName: "artImage"
         anchors.fill: parent
         visible: status === Image.Ready && !art.fitted
+        opacity: art.artOpacity
         property string shows    // the picture `source` was last set from (AppArt.showPicture())
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
@@ -268,7 +277,7 @@ Rectangle {
         id: fitImage
         objectName: "artFitImage"
         visible: art.fitted && status === Image.Ready
-        opacity: art.fitOpacity
+        opacity: art.fitOpacity * art.artOpacity
         transform: Scale {
             origin.x: art.fitAlign === Qt.AlignRight ? fitImage.width : fitImage.width / 2
             origin.y: art.fitArea.y - fitImage.y

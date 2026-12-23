@@ -234,10 +234,10 @@ Item {
             compare(grid.count, 3, "no tile left")
             compare(grid.items.get(2).systemId, "psx")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
-            tryCompare(child(app, "systemTile_psx"), "opacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
             RomsManage.mockPut([{ id: gamma, system: "psx" }])       // and comes back
             tryVerify(() => grid.items.get(2).count === 1, 2000)
-            tryCompare(child(app, "systemTile_psx"), "opacity", 1, 2000, "psx is lit again")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", 1, 2000, "psx is lit again")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
             compare(grid.items.get(2).systemId, "psx")
 
@@ -290,16 +290,16 @@ Item {
             compare(grid.currentKey("systemId"), "megadrive", "the focus went with the tile")
             compare(grid.currentIndex, 2)
             verify(grid.activeFocus)
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", 1, 2000, "a focused tile has full strength")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", 1, 2000, "a focused tile has full strength")
             press(Qt.Key_Left)
             compare(grid.currentKey("systemId"), "psx")
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
         }
 
         // A system with no game is a tile like the others (RUY-1890: a player sees "32X, 0 games" and knows it is supported):
-        // the count line says "0 games" (Turkish "0 oyun"), the tile is dimmed at rest, behind the used ones, takes the
+        // the count line says "0 games" (Turkish "0 oyun"), the tile's art is dimmed at rest (not its words, RUY-1910), takes the
         // focus and A opens its page, which says it holds no game and offers the import.
-        function test_a_system_with_no_game_is_a_dimmed_focusable_tile() {
+        function test_a_system_with_no_game_is_a_focusable_tile_with_dimmed_art() {
             RomsManage.mockSetSystems([{ id: "nes", name: "Nintendo Entertainment System" }, { id: "megadrive", name: "Mega Drive" },
                                        { id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }])
             const app = systemsApp()
@@ -308,10 +308,18 @@ Item {
             compare(grid.items.get(3).systemId, "x32", "last: the empty ones follow the used ones")
             const tile = child(app, "systemTile_x32")
             compare(findChild(tile, "artCardDetail").text, "0 games")
-            tryCompare(tile, "opacity", Theme.disabledOpacity, 2000, "dimmed at rest")
-            compare(child(app, "systemTile_psx").opacity, 1, "a used tile is not")
+            tryCompare(tile, "artOpacity", Theme.disabledOpacity, 2000, "the art is dimmed at rest")
+            compare(tile.opacity, 1, "the tile is not")
+            const count = findChild(tile, "artCardDetail")
+            compare(count.opacity, 1)
+            verify(Qt.colorEqual(count.color, Theme.textDim), "the count in textDim")
+            verify(Qt.colorEqual(findChild(tile, "artCardTitle").color, Theme.text), "the name in text")
+            compare(findChild(tile, "artMonogram").opacity, 0.85 * Theme.disabledOpacity, "the letter is part of the art")
+            compare(child(app, "systemTile_psx").artOpacity, 1, "a used tile is not")
+            verify(Qt.colorEqual(findChild(child(app, "systemTile_psx"), "artCardDetail").color, Theme.text))
             grid.currentIndex = 3
-            tryCompare(tile, "opacity", 1, 2000, "full strength while it has the focus")
+            tryCompare(tile, "artOpacity", 1, 2000, "full strength while it has the focus")
+            verify(Qt.colorEqual(count.color, Theme.text))
             verify(grid.activeFocus, "focusable")
             compare(grid.currentKey("systemId"), "x32")
             compare(hintTexts(app).join("|"), "Open|Tabs")
