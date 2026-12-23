@@ -32,7 +32,7 @@
 # cannot read says `it is no webp picture` there, and that line is the FAIL. The picture on the screen is not looked at.
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"

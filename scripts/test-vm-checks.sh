@@ -5674,6 +5674,9 @@ if tool == "busctl":
             if "art_delete_keeps" not in bugs:
                 for name in os.listdir(art_dir):
                     os.remove(os.path.join(art_dir, name))
+            # With artwork on the service fetches the covers again (RUY-1824).
+            if open(os.path.join(rt, "artwork")).read() == "true":
+                open(os.path.join(art_dir, "c0ffee%026x-0badf00d.webp" % 31), "w").write("fetched again")
             print('s "ok"')
         sys.exit(0)
     if member == "ListSystems":
@@ -5952,7 +5955,13 @@ if tool == "busctl":
             games = len(held) if "locations_all" in bugs else len(held) - needs
             print('saa{sv} "ok" 1 8 "id" s "internal" "name" s "" "kind" s "internal" "present" b true "entries" u %d '
                   '"needs_system" u %d "bytes" t 0 "free" t 0' % (games, needs))
+        elif member == "GetSettings":
+            saved = os.path.join(rt, "artwork")
+            print("Call failed: no answer" if "settings_silent" in bugs else 'sa{sv} "ok" 1 "artwork" b %s' % open(saved).read())
+        elif member == "SetSetting" and "artwork" in args and "set_stuck" in bugs and args[-1] == "true":
+            print('s "failed"')
         elif member == "SetSetting" and "artwork" in args:
+            open(os.path.join(rt, "artwork"), "w").write(args[-1])
             # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
             # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
             import json, struct
@@ -5996,7 +6005,7 @@ if tool == "busctl":
             print('s "ok"')
         else:
             print({"ManageList": 'saa{sv} "ok" 0', "ManageSystems": 'sa(ssut) "ok" 1 "nes" "N" 0 0',
-                   "Candidates": 'saa{sv} "not-found" 0', "GetSettings": 'sa{sv} "ok" 1 "artwork" b true',
+                   "Candidates": 'saa{sv} "not-found" 0',
                    "SetSetting": 's "invalid-argument"', "ListLocations": 'saa{sv} "ok" 1'}[member])
     sys.exit(0)
 zips_drive = [d for d in (os.path.join(rt, "work", "zips-drive"), os.path.join(os.environ.get("ROMS_MEDIA", ""), "STICK", "ruya-roms-zips"))
@@ -6211,6 +6220,8 @@ if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "sta
         print("REMOVED ok")
     sys.exit(0)
 if tool == "probe":
+    if "art_term" in bugs and args[0] == "gd-art":
+        os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
     if args[0] == "gd-call":
         print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
@@ -6352,9 +6363,10 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
     rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
+    printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
-        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
+        FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
 # mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
@@ -6939,6 +6951,21 @@ done
 expect_lacks "roms art: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ -z "$(ls -A "$rt/romart")" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms art: the planted entries and the art file are gone and the real index is back" || fail "roms art: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" "$rt/romart" 2>&1 | tr '\n' ' ')"
+# RUY-1824: artwork is off while the mode empties the art folder (the fake fetches again when it is on) and as it was
+# after every end, also a TERM.
+expect_contains "roms art: artwork is off for the mode" "$out" "PASS: SetSetting turns artwork off"
+[ "$(cat "$rt/artwork")" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms art: artwork on is put back" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
+FAKE_ARTWORK=false roms art >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && pass "roms art: artwork off stays off" || fail "roms art: artwork was off, is '$(cat "$rt/artwork")'"
+{ FAKE_BUG=art_term roms art; } >/dev/null 2>&1
+[ "$(cat "$rt/artwork")" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms art: a TERM still puts the artwork setting back" || fail "roms art: after a TERM artwork is '$(cat "$rt/artwork")'"
+out="$(FAKE_BUG=set_stuck roms art)"
+expect_contains "roms art: a restore the service refuses FAILs" "$out" "FAIL: the artwork setting was not put back: it was true"
+expect_contains "roms art: set_stuck ends failed" "$out" "SOME CHECKS FAILED"
+rm -f "$tmp/ruya-artwork-was"
+out="$(FAKE_BUG=settings_silent roms art)"
+expect_contains "roms art: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
+[ "$(cat "$rt/artwork")" = true ] && pass "roms art: and is left alone" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
 for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_group:FAIL: the art file is '640 ruya-gamedata ruya-gamedata'" \
     "art_profile_reads:FAIL: a profile uid cannot open it" "art_token_missing:FAIL: ListEntries carries the planted file's token as art" \
     "art_rdwr:FAIL: it is that entry's: its id, its token" "art_old_token:FAIL: it is that entry's: its id, its token" \
@@ -6973,6 +7000,9 @@ done
 expect_lacks "roms ident: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -e "$rt/state/dat-nes.table" ] && [ ! -d "$rt/work/ident-backup" ] \
     && pass "roms ident: the planted entries and the fetched table are gone" || fail "roms ident: left '$(cat "$rt/state/index.json")', $(ls "$rt/state" 2>&1 | tr '\n' ' ')"
+# RUY-1824: the mode turns artwork on last; a console that had it off has it off again.
+FAKE_ARTWORK=false roms ident >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms ident: artwork off is put back" || fail "roms ident: artwork was off, is '$(cat "$rt/artwork")'"
 for case in "ident_net:FAIL: the service lacks PrivateNetwork=yes" "ident_af:FAIL: the service lacks RestrictAddressFamilies=AF_UNIX" \
     "ident_fetch_off:FAIL: artwork off: a table of nes was fetched" "ident_asked:FAIL: artwork off: the helper was asked" \
     "ident_nofetch:FAIL: the service kept the table the helper sent" "table_open:FAIL: $rt/state/dat-nes.table is '644 ruya-gamedata'" \
@@ -7005,7 +7035,7 @@ who = os.environ.get("FAKE_AS", "root")
 # art (RUY-1797): ruya-gamedata as files. Its artwork setting is a file in its state folder; a restart does what the
 # service's start does (the nes table fetched for an unknown entry, the cover of the entry of the table's row stored)
 # and writes the journals (the helper's grows, ruya-gamedata's is what --since would show).
-import json, struct
+import json, shutil, struct
 gd, art = os.environ.get("ROMFETCH_GD_STATE", ""), os.environ.get("ROMFETCH_ART", "")
 SMB = "ea343f4e445a9050d4b4fbac2c77d0693b1d0922"
 def artwork():
@@ -7013,9 +7043,23 @@ def artwork():
         return open(os.path.join(gd, "fake-artwork")).read().strip() != "false"
     except OSError:
         return True
+def mark(name):
+    open(os.path.join(gd, name), "w").close()
+def marked(name):
+    return os.path.exists(os.path.join(gd, name))
+def flush():
+    # A running service writes the index it loaded at its start when it stops (RUY-1824: a plant made beside a running
+    # service is replaced).
+    if not marked("fake-stopped"):
+        shutil.copyfile(os.path.join(gd, "fake-loaded"), os.path.join(gd, "index.json"))
 def art_of(eid):
     return sorted(n for n in os.listdir(art) if n.startswith(eid + "-")) if os.path.isdir(art) else []
 def restart():
+    flush()
+    if marked("fake-stopped"):
+        os.remove(os.path.join(gd, "fake-stopped"))
+    if os.path.exists(os.path.join(gd, "index.json")):
+        shutil.copyfile(os.path.join(gd, "index.json"), os.path.join(gd, "fake-loaded"))
     table, rlines, glines = os.path.join(gd, "dat-nes.table"), [], []
     try:
         entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
@@ -7060,10 +7104,13 @@ if tool == "busctl":
     if member == "ListSystems":
         print('sa(sss) "ok" 0')
     elif member == "GetSettings":
-        print('sa{sv} "ok" 1 "artwork" b %s' % ("true" if artwork() else "false"))
+        print("Call failed: no answer" if "settings_silent" in bugs else 'sa{sv} "ok" 1 "artwork" b %s' % ("true" if artwork() else "false"))
     elif member == "SetSetting":
-        open(os.path.join(gd, "fake-artwork"), "w").write(args[-1])
-        print('s "ok"')
+        if "set_stuck" in bugs and args[-1] == "true":
+            print('s "failed"')
+        else:
+            open(os.path.join(gd, "fake-artwork"), "w").write(args[-1])
+            print('s "ok"')
     elif member == "DeleteArtwork":
         for n in os.listdir(art):
             os.remove(os.path.join(art, n))
@@ -7076,10 +7123,17 @@ if tool == "busctl":
 if tool == "systemctl":
     if args[0] == "restart":
         restart()
+    elif args == ["stop", "ruya-gamedata.service"]:
+        flush()
+        mark("fake-stopped")
+    elif args == ["stop", "ruya-romfetch@*"]:
+        mark("fake-helpers-stopped")
     elif args[0] == "is-active":
         print("inactive" if "down" in bugs else "active")
     elif args[0] == "list-units":
-        if "left" in bugs:
+        # gd_busy: an identified collection; ruya-gamedata runs a helper for a cover while artwork is on, and the one it
+        # ran before lives until it is stopped.
+        if "left" in bugs or "gd_busy" in bugs and (artwork() or not marked("fake-helpers-stopped")):
             print("ruya-romfetch@3-1-2.service loaded active running RuyaOS ROM fetch helper")
     elif args[0] == "show":
         deny = "127.0.0.0/8 ::1/128 169.254.0.0/16 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16"
@@ -7125,6 +7179,8 @@ if tool == "systemd-analyze":
 if tool == "probe":
     # vm-roms-probe.py romfetch <request>: what the real helper answers each caller.
     req = args[1]
+    if "term" in bugs:
+        os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     if who == "nobody":
         print("CONNECT EACCES")
     elif who == "root":
@@ -7166,13 +7222,18 @@ rf_reset() {
     rm -rf "${rf:?}/gd" "${rf:?}/coll" "${rf:?}/art" "${rf:?}/art-backup"
     mkdir -p "$rf/gd" "$rf/coll" "$rf/art"
     printf '%s' "$rf_index" > "$rf/gd/index.json"
+    printf '%s' "$rf_index" > "$rf/gd/fake-loaded"
+    printf '%s' "${FAKE_ARTWORK:-true}" > "$rf/gd/fake-artwork"
+    rm -f "$tmp/ruya-artwork-was"
+    [ -z "${FAKE_KEPT:-}" ] || echo "$FAKE_KEPT" > "$tmp/ruya-artwork-was"
 }
 romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
         ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 \
-        PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
+        FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
+rf_setting() { cat "$rf/gd/fake-artwork"; }
 out="$(romfetch check)"
 for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock is 600 ruya-gamedata" "PASS: ruya-romfetch exists and is in no other group" \
     "PASS: the helper unit has User=ruya-romfetch" "PASS: the helper unit has CapabilityBoundingSet=" "PASS: the helper unit has PrivateNetwork=no" \
@@ -7200,7 +7261,36 @@ expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
 [ -z "$(ls -A "$rf/art")" ] && pass "romfetch art: leaves no cover" || fail "romfetch art: leaves $(ls -A "$rf/art")"
 [ ! -d "$rf/coll/nes/$(printf 'c0ffee%026x' 40)" ] && pass "romfetch art: removes the entry's folder" || fail "romfetch art: leaves the entry's folder"
 [ ! -d "$rf/art-backup" ] && pass "romfetch art: removes its backup" || fail "romfetch art: leaves $rf/art-backup"
-[ "$(cat "$rf/gd/fake-artwork")" = true ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(cat "$rf/gd/fake-artwork")'"
+[ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(rf_setting)', kept '$(cat "$tmp/ruya-artwork-was" 2>&1)'"
+# RUY-1824: the art mode says what it empties; a console with artwork off has it off again after every mode, also after
+# a TERM in the middle; fetch pauses artwork and ends ruya-gamedata's own instances, so an identified collection's
+# cover fetch is no failure.
+out="$(FAKE_ARTWORK=false romfetch art)"
+expect_contains "romfetch art: says that it empties the art folder" "$out" "info: this mode EMPTIES $rf/art "
+expect_contains "romfetch art: passes with artwork off before it" "$out" "ALL CHECKS PASSED"
+[ "$(rf_setting)" = false ] && pass "romfetch art: artwork off is put back" || fail "romfetch art: artwork was off, is '$(rf_setting)'"
+out="$(FAKE_BUG=gd_busy romfetch fetch)"
+expect_contains "romfetch fetch: artwork is off for the mode" "$out" "PASS: SetSetting turns artwork off"
+expect_contains "romfetch fetch: ruya-gamedata's own cover fetch is no failure" "$out" "PASS: no helper instance is left running"
+expect_contains "romfetch fetch: gd_busy ends passed" "$out" "ALL CHECKS PASSED"
+[ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: puts the artwork setting back" || fail "romfetch fetch: artwork is '$(rf_setting)'"
+for m in fetch art; do
+    { FAKE_BUG=term romfetch "$m"; } >/dev/null 2>&1   # (braces: bash's own "Terminated" line too)
+    [ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && [ "$(cat "$rf/gd/index.json")" = "$rf_index" ] \
+        && pass "romfetch $m: a TERM still puts the artwork setting and the index back" || fail "romfetch $m: after a TERM artwork is '$(rf_setting)', the index '$(cat "$rf/gd/index.json")'"
+done
+# What a killed run kept is the console's setting: never replaced by what the run left, put back by the next.
+FAKE_ARTWORK=true FAKE_KEPT=false romfetch fetch >/dev/null
+[ "$(rf_setting)" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: a setting a killed run kept is put back, not overwritten" || fail "romfetch fetch: kept false, artwork is '$(rf_setting)'"
+out="$(FAKE_BUG=set_stuck romfetch fetch)"
+expect_contains "romfetch fetch: a restore the service refuses FAILs" "$out" "FAIL: the artwork setting was not put back: it was true, kept in $tmp/ruya-artwork-was"
+expect_contains "romfetch fetch: set_stuck ends failed" "$out" "SOME CHECKS FAILED"
+[ -f "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: the refused value stays kept" || fail "romfetch fetch: the kept setting is gone"
+for m in fetch art; do
+    out="$(FAKE_BUG=settings_silent romfetch "$m")"
+    expect_contains "romfetch $m: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
+    [ "$(rf_setting)" = true ] && pass "romfetch $m: and is left alone" || fail "romfetch $m: artwork is '$(rf_setting)'"
+done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
     "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
