@@ -59,6 +59,11 @@ FocusScope {
     // name. With a detail the label is one line and elided too. `trailingWidth` is what a subtype draws
     // on the right (SettingRow's value), so the two lines end before it.
     property string detail
+    // The second line's colour, for a row whose detail is its state (`warningText`, `errorText`); the label's by default.
+    property color detailColor: labelColor
+    // Where a label that is too long is cut: at its end, or in its middle for a file's own name, whose end tells it apart
+    // (04 §5.6). A label with a `labelTail` is always cut before the tail.
+    property int labelElide: Text.ElideRight
     // A second line a kind supplies when `detail` is empty (an action's status, RUY-512).
     property string detailFallback
     readonly property string detailShown: detail !== "" ? detail : detailFallback
@@ -286,7 +291,7 @@ FocusScope {
         }
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
-        elide: Text.ElideRight
+        elide: control.labelElide
         textFormat: Text.PlainText      // a label can be a device's own name (Bluetooth, UPower): never markup
         text: control.labelTail === "" ? control.label : labelMetrics.elidedText + control.labelTail
         color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)
@@ -308,7 +313,7 @@ FocusScope {
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
         text: control.detailShown
-        color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)
+        color: Qt.alpha(control.detailColor, control.dimmed ? Theme.disabledOpacity : 1)
         font.pixelSize: Theme.typeCaption * control.u
     }
 }

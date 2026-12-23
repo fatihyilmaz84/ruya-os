@@ -86,6 +86,8 @@ Item {
             hooks.setSafeArea(0.05)
             Lifecycle.mockReset()
             RomsManage.mockReset()
+            // No file needs a system: the row over the tiles has its own tests (tst_rommanager_needs.qml).
+            RomsManage.mockRemove(["e5000000000000000000000000000005"])
             for (const spy of [registerSpy, systemsSpy, entriesSpy, driveSpy, defaultSpy, chooseSpy])
                 spy.clear()
         }

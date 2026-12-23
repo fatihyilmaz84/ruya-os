@@ -327,6 +327,25 @@ Item {
             compare(homeCallSpy.count, 0)
         }
 
+        function inRow(id, item) {
+            const u = tc.shell.u
+            const p = item.mapToItem(row(id), 0, 0)
+            return Qt.rect(p.x / u, p.y / u, item.width / u, item.height / u)
+        }
+        // The row's name is whole, and beside `right`, or over it in a narrow row (there a long one is as wide as the row).
+        function verifyName(id, right, narrow) {
+            const label = findChild(row(id), "label")
+            const l = inRow(id, label)
+            const r = inRow(id, right)
+            verify(!label.truncated || narrow && l.x + l.width >= row(id).width / tc.shell.u - 37, id + " is whole: " + l)
+            if (narrow) {
+                const d = inRow(id, findChild(row(id), "detail"))
+                verify((row(id).hasDetail ? d.y + d.height : l.y + l.height) <= r.y, id + ": over it: " + l + d + r)
+            } else {
+                verify(l.x + l.width <= r.x, id + ": before it: " + l + r)
+            }
+        }
+
         // Every name is whole, at rest and lifted: at 200 % it has a line of its own over the switch and the chip, and only a
         // name that is wider than the row is cut.
         function test_the_names_at_every_size_data() {
@@ -344,23 +363,10 @@ Item {
             start()
             open()
             const u = tc.shell.u
-            const inRow = (id, item) => { const p = item.mapToItem(row(id), 0, 0); return Qt.rect(p.x / u, p.y / u, item.width / u, item.height / u) }
-            const verifyName = (id, right) => {
-                const label = findChild(row(id), "label")
-                const l = inRow(id, label)
-                const r = inRow(id, right)
-                verify(!label.truncated || data.narrow && l.x + l.width >= row(id).width / u - 37, id + " is whole: " + l)
-                if (data.narrow) {
-                    const d = inRow(id, findChild(row(id), "detail"))
-                    verify((row(id).hasDetail ? d.y + d.height : l.y + l.height) <= r.y, id + ": over it: " + l + d + r)
-                } else {
-                    verify(l.x + l.width <= r.x, id + ": before it: " + l + r)
-                }
-            }
             for (const id of ["continue", "pinned", "added", puzzleRow]) {
                 const track = findChild(row(id), "switchTrack")
-                verifyName(id, track)
-                verifyName(id, chip(id))
+                verifyName(id, track, data.narrow)
+                verifyName(id, chip(id), data.narrow)
                 const c = inRow(id, chip(id))
                 fuzzyCompare(c.x + c.width, row(id).width / u - 8, 0.01)
                 fuzzyCompare(c.height, 76, 0.01)
@@ -374,7 +380,7 @@ Item {
                 verify(row(id).lifted)
                 const badge = findChild(pane, "rowHomeMoving_" + id)
                 verify(badge.visible && (badge.wordsShown || badge.shortShown && data.tag === "150 tr" && id === "continue"), id + ": the words, or the numbers where the name needs the room: " + badge.wordsWidth + " in " + badge.maxWidth)
-                verifyName(id, badge)
+                verifyName(id, badge, data.narrow)
                 const b = inRow(id, badge)
                 verify(b.x + b.width <= row(id).width / u - 7)
                 const track = findChild(row(id), "switchTrack")

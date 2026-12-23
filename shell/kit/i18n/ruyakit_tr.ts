@@ -320,7 +320,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+109"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+114"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>

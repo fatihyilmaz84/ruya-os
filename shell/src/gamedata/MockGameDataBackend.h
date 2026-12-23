@@ -52,6 +52,9 @@ public:
     void setEntries(const QMap<QString, quint64> &entries);
     // Adds one entry that needs a system (system "") for each id: only the managed list holds them.
     void addNeedsSystem(const QStringList &ids);
+    // Adds the entry `id`, which needs a system and has the files of the entry `of` in another order and by other names
+    // (`dropped`: without its last one); nothing when there is no entry `of`.
+    void addCopy(const QString &id, const QString &of, bool dropped);
     QMap<QString, quint64> entries() const;
     // The calls that reached the service, in order: {op: "delete", ids}, {op: "count", filter},
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
