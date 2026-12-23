@@ -1708,7 +1708,7 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 - The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
 - `PutProfileItems` stays root only, by policy and by uid check.
 
-### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Proposed (RUY-135, 2026-12-23; text as the architect's review of that day asks); to be built by SV-1 of `08-saves.md`*
+### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by SV-1 of `08-saves.md`*
 
 Amends ADR-020 (1): `Paths` is not built for saves and states.
 
@@ -1728,7 +1728,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Proposed (RUY-135, 2026-12-23; text as the architect's review of that day asks); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
@@ -1749,14 +1749,14 @@ Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
 **Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate. The spike measures what a home property of a user manager really does (RUY-1102), reflink between the two mounts and the exchange inside one.
 
-### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Proposed (RUY-135, 2026-12-23; text as the architect's review of that day asks); to be built by RUY-148*
+### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by RUY-148*
 
 Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's in-game save may go from one emulator to another. Save conversion stays rejected: only the same raw format is copied, byte for byte.
 
 **Context.** Owner, 2026-12-23: a second emulator may use the in-game saves of the first, asked the first time like the ROM permission, changeable in Settings; states never carry over.
 
 **Decision.**
-1. The receiving app asks (`Platform1.Saves.RequestSharedSave`) for a ROM it holds a grant for and a named raw format. The console copies the save of another app into the receiver's inbox; the receiver commits it to its own slot. A giver counts only when it holds a grant for that ROM itself. Of several, the one whose change the console saw last is taken.
+1. The receiving app asks (`Platform1.Saves.RequestSharedSave`) for a ROM it holds a grant for and a named raw format. The console copies the save of another app into the receiver's inbox; the receiver commits it to its own slot. A giver counts only when it holds a grant for that ROM itself; one that came with a launch counts for that ROM's folder only, while its newest change is from such a run. Of several, the one whose change the console saw last is taken.
 2. Permission `saves.shared` per profile, receiving app and giving app: allow, deny, ask. ADR-064 applies to both. A new giver is always asked about.
 3. The console remembers the hash both had at the last hand-over. Which side changed is decided by hashes, never by `saved_at`, which the app writes. A time in the future is shown as unknown. Both changed: the player is asked, also with Always.
 4. The receiver's saves get an older version before anything is delivered, from its committed slots only, because it runs.

@@ -1,6 +1,6 @@
 # RuyaOS — Saves: save games, save states and the Saves app
 
-Status: **Draft v2 (RUY-135, 2026-12-23), nothing here is built** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Proposed*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
+Status: **Draft v2 (RUY-135, 2026-12-23), nothing here is built** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
 
 Two surfaces: a **Saves app** (`org.ruyaos.Saves`, first-party, on RuyaKit, in the Apps section) and a **developer SDK** (a file format, a small library, a kit slot picker). Each part names the ticket that builds it (`SV-…`, §9).
 
@@ -308,7 +308,7 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 **Two apps never use one file.** The console gives the asking app a **copy** in its own inbox; it commits that to its own slot. Whatever an app then writes, the other app's save is untouched.
 
 1. **Ask.** When the player opens a ROM, the emulator calls `RequestSharedSave(<entry id>, "sram")`. It must be in front and hold a grant for that ROM.
-2. **Candidate.** `ruya-platform` turns the entry id into its SHA-1 (`GameData1.ListEntries`). A giver counts only when it holds a grant for that ROM itself; a grant that came with a launch counts for the save written in that run, and the version made after the run records it. So an app that invents a `rom-<sha1>` folder gives nothing. Of several givers the one whose change **the console saw last** is taken (the time of its version), never the highest `saved_at`, which the app writes.
+2. **Candidate.** `ruya-platform` turns the entry id into its SHA-1 (`GameData1.ListEntries`). A giver counts only when it holds a grant for that ROM itself; a grant that came with a launch counts only for the `rom-<sha1>` folder of the ROM launched, and only while the newest change of that folder is from such a run (the version made after the run records it); a later Don't allow for the giver ends it. A `pick` grant and Only this time make no giver; the chapter says so. So an app that invents a `rom-<sha1>` folder gives nothing. Of several givers the one whose change **the console saw last** is taken (the time of its version), never the highest `saved_at`, which the app writes.
 3. **Card** (unset permission), over the app like the ROM card: "Use your Lanternfall save from Snes Player?" / "Saved 21 Dec, 20:14. Retro Box gets its own copy; the save in Snes Player stays as it is." Buttons **Always**, **Only this time**, **Don't allow**; focus on Only this time. Stored as `saves.shared` per profile, **receiving app and giving app** (ADR-064 applies to both); Always covers every ROM of that pair. A new giver always gets a card. A time in the future is shown as "unknown date".
 4. **Deliver.** A version of the receiver's saves is made first; it runs, so only its committed slots are taken. Then the copy appears whole in `.ruya/inbox/<request>/`, opened without following a link. This is the one write into a running app's folder, a run kind of its own, and only a new folder there. After `ok` the app calls `ruya_saves_accept_shared(s, request, slot)` (specified before the door is built): it checks and commits the copy, then removes the folder.
 5. **Next time.** The console remembers the SHA-256 both held at the last hand-over. Which side changed is decided by hashes alone:
@@ -382,116 +382,27 @@ A copy through the same spool that becomes a version in the receiver's store. Th
 
 ## 9. Ticket plan
 
-The **first round** is the 13 tickets below, in this order (the lead creates them). The Saves app joins the image, and the owner sees it, with the last. All `phase:5`; every ticket ends with `dev.ps1 test` ALL GREEN and the spec sections it changes; a public part has the Definition of done of [api-surface](../developers/api-surface.md).
+The **first round** is the 13 tickets below, in this order. The Saves app joins the image, and the owner sees it, with the last. All `phase:5`; every ticket ends with `dev.ps1 test` ALL GREEN and the spec sections it changes; a public part has the Definition of done of [api-surface](../developers/api-surface.md).
 
 | # | Plan | Ticket | Size | After |
 |---|---|---|---|---|
-| 1 | SV-1 | The slot format, `ruya-saves.c`, the case files, both samples | M | none |
-| 2 | SV-2 | Spike: the agent's sandbox (RUY-136 rewritten) | S | none |
-| 3 | SV-6 | Design: the Saves app and `SlotPicker` | S | none |
-| 4 | SV-3a | Format crate and agent: list, versions, retention | M | SV-1, SV-2 |
-| 5 | SV-4a | `ruya-saves`, `Saves1`, versions after a game (RUY-146 rewritten) | M | SV-3a |
-| 6 | SV-5 | `Platform1.SavesManage`: a door per id, reading and Keep | M | SV-4a |
-| 7 | SV-9a | `SlotPicker` in RuyaKit | S | SV-6 |
-| 8 | SV-7a | The Saves app: Games, a game, older versions (RUY-147 rewritten) | M | SV-5, SV-9a |
-| 9 | SV-3b | Agent: restore, delete, journal, recovery | M | SV-3a, RUY-2142 |
-| 10 | SV-4b | Writing runs, the launch hold, the door's writing members | M | SV-3b, SV-5 |
-| 11 | SV-7b | Restore, delete and Close game in the app | S | SV-7a, SV-4b |
-| 12 | SV-18a | The fd rule and its opener in a shared crate | S | none |
-| 13 | SV-18 | Slot pictures; the app joins the image | M | SV-18a, SV-4a, SV-7b |
+| 1 | SV-1 (RUY-2205) | The slot format, `ruya-saves.c`, the case files, both samples | M | none |
+| 2 | SV-2 (RUY-136) | Spike: the agent's sandbox (RUY-136 rewritten) | S | none |
+| 3 | SV-6 (RUY-2206) | Design: the Saves app and `SlotPicker` | S | none |
+| 4 | SV-3a (RUY-2207) | Format crate and agent: list, versions, retention | M | SV-1, SV-2 |
+| 5 | SV-4a (RUY-146) | `ruya-saves`, `Saves1`, versions after a game (RUY-146 rewritten) | M | SV-3a |
+| 6 | SV-5 (RUY-2208) | `Platform1.SavesManage`: a door per id, reading and Keep | M | SV-4a |
+| 7 | SV-9a (RUY-2209) | `SlotPicker` in RuyaKit | S | SV-6 |
+| 8 | SV-7a (RUY-147) | The Saves app: Games, a game, older versions (RUY-147 rewritten) | M | SV-5, SV-9a |
+| 9 | SV-3b (RUY-2210) | Agent: restore, delete, journal, recovery | M | SV-3a, RUY-2142 |
+| 10 | SV-4b (RUY-2211) | Writing runs, the launch hold, the door's writing members | M | SV-3b, SV-5 |
+| 11 | SV-7b (RUY-2212) | Restore, delete and Close game in the app | S | SV-7a, SV-4b |
+| 12 | SV-18a (RUY-2213) | The fd rule and its opener in a shared crate | S | none |
+| 13 | SV-18 (RUY-2214) | Slot pictures; the app joins the image | M | SV-18a, SV-4a, SV-7b |
 
-### 9.1 The 13 tickets, ready to file
+### 9.1 The 13 tickets
 
-#### SV-1 · Saves SDK: the slot format, `ruya-saves.c` and both samples
-- **Goal:** a developer saves in ten lines and a power cut cannot break the save.
-- **Scope:** §2.2 to §2.5 and §2.1's ten lines; the JSON schema; the case files; `hello-game` and `chip8` move to the library (`chip8` names by the record's SHA-1 and stores a state with a `compat`; with `--rom`, which has no record, by its own id). No bus call, no `saves.json`, no shared saves.
-- **Criteria:** every case file passes (whole, cut, damaged, hostile: links, 64 KiB, a key twice, 2^53, unknown `format`); a kill after each system call of a write leaves the old or the new save; the folder is `fsync`ed before the rename (seen in the call log); `n` is above every `data-<n>` present; `-ENOSPC` keeps the old save; a damaged `current` reads `previous` and is never made `previous`; a state without `compat` is `-EINVAL`, an unfit one `-ENOTSUP`; on error `*data` is NULL; the sweep skips a locked slot; the chapter opens with the ten lines, and a test compiles them.
-- **Files:** `samples/ruya-saves/` (the one copy of `ruya-saves.c` and `.h`, which both samples build), `samples/hello-game`, `samples/chip8`, `api/saves/`, `docs/developers/saves-and-data.md`, `api-surface.md`.
-- **Size:** M · **After:** none · **Labels:** `area:docs area:services complexity:complex owner:builder surface:public-format`
-
-#### SV-2 · Spike: the saves agent's sandbox, reflink and exchange on the Dell (rewrites RUY-136)
-- **Goal:** the facts ADR-067 rests on, measured.
-- **Scope:** a transient unit in a profile's manager that writes to one app's folder and one store folder only: `ProtectHome=read-only` with `ReadWritePaths` against `ProtectHome=tmpfs` with `BindPaths` (home properties of a user manager can do nothing without a word, RUY-1102); who makes the store folder; reflink between the two mounts; `RENAME_EXCHANGE` inside one mount; time and size of a version for a small game, SuperTuxKart and a block near 1 GiB; what a launch hold costs `Session1`. The drive route waits for RUY-75.
-- **Criteria:** for each property set, what the unit could and could not write, shown by trying; commands and numbers in the Outcome; ADR-067 confirmed or changed; §3.5, SV-3a and SV-4a corrected.
-- **Files:** `scripts/spikes/saves-agent/`, `docs/specs/00-overview.md`, `08-saves.md`.
-- **Size:** S · **After:** none · **Labels:** `area:services dell owner:lead spike surface:internal`
-
-#### SV-6 · Design: the Saves app and the slot picker
-- **Goal:** every page, sheet and state of §6 drawn before it is built.
-- **Scope:** Games, a game with slots, a block, older versions with a deleted save, the sheets, the confirms, the shell's two cards (`close-game`, `delete-version`), all states; `SlotPicker` in its three modes, with no picture, damaged and dimmed; EN and TR, 1080p and 720p, 100 to 200 %. Not the shared-save and drive cards.
-- **Criteria:** exported to `docs/design/saves/` with a README row; numbers and component rows in `04` §5; no new token without its own line; focus order on every board; the owner has seen it.
-- **Files:** `docs/design/saves/`, `docs/specs/04-design-system.md`, `08-saves.md` §6.
-- **Size:** S · **After:** none · **Labels:** `area:docs owner:lead surface:none`
-
-#### SV-3a · Saves agent, reading half: list, versions, retention
-- **Goal:** a profile's saves can be listed and copied into versions, safely.
-- **Scope:** an internal format crate; `ruya-saves-agent` with the verbs list, version, set-kept, delete-version and trim (§3.1 to §3.3, §3.5); the pure core with a fake file system and a Linux half. No service, no restore.
-- **Criteria:** SV-1's case files pass in Rust; property tests of the retention table (5 by days, kept, deleted 30 days, the newest good one stays, the exception when all is deleted); a cut at every step leaves no version without a manifest; a file that changes twice gives no version; no link followed in the app's folder or the store; a hostile request (path, unknown verb, long id) refused; limits per app, and one app at its limit leaves the others listed.
-- **Files:** `services/ruya-saves-format`, `services/ruya-saves-agent`, `services/PATTERNS.md`.
-- **Size:** M · **After:** SV-1, SV-2 · **Labels:** `area:services complexity:complex owner:builder surface:internal`
-
-#### SV-4a · `ruya-saves` and `Saves1`: the catalogue, and versions after a game (rewrites RUY-146)
-- **Goal:** each game has older versions without anyone doing anything.
-- **Scope:** §4.1 without the launch hold: contract first (`Saves1`; `RunWanted` in `service_signals`), service, unit, sysuser, policy, mock; `ruya-session` runs the agent and calls `AppEnded`; versions after a game and at sign-in; `saves = none` for Steam in the app table; "Also delete saved data" removes the app's store folder too (`ruya-store`, `ruya-play`).
-- **Criteria:** contract, policy and record lints; profile A never gets B's saves; a hostile or oversized agent answer is dropped whole; a launch cancels a reading run at once; the service exits after a profile switch with no job and starts again on a call; uninstall with the switch leaves no version, without it leaves all; `systemd-analyze security` at most 1.6; VM: `vm-saves-check.sh versions uninstall`, with fixtures.
-- **Files:** `api/dbus/org.ruyaos.Saves1.xml`, `services/ruya-saves`, `ruya-session`, `ruya-store`, `ruya-play`, `image/rootfs`, `image/security-baseline.json`, `scripts/vm-saves-check.sh`, `docs/specs/03-services-and-apps.md`.
-- **Size:** M · **After:** SV-3a · **Labels:** `area:api area:image area:services complexity:complex owner:builder surface:internal`
-
-#### SV-5 · `Platform1.SavesManage`: a door per manager app, reading and Keep
-- **Goal:** the Saves app, and no other, can read the player's saves.
-- **Scope:** `manager-apps` with a door per id; `ListGames`, `ListSlots`, `ListVersions`, `Keep`, `SetKept`, `GamesChanged`, `JobChanged` (§4.2); `saves.manage`; the kit binding and its mock; the chapter. The other members are declared and not built.
-- **Criteria:** the ROM Manager is `not-allowed` here and the Saves app there; a third-party app gets the same answer whatever it sends and hears no signal; a temporary guest is refused; a conformance case per member; the binding equals the XML (`tst_platform_contract`); no reply carries a path; 40 games are one call.
-- **Files:** `api/dbus/org.ruyaos.Platform1.xml`, `services/ruya-platform`, `image/rootfs/usr/share/ruyaos/platform/manager-apps`, `shell/kit/platform`, `docs/developers/saves-manager-door.md`, `api-surface.md`.
-- **Size:** M · **After:** SV-4a · **Labels:** `area:api area:services area:shell complexity:complex owner:builder surface:public-API`
-
-#### SV-9a · RuyaKit: `SlotPicker`
-- **Goal:** one component shows save slots, in the Saves app now and in games later.
-- **Scope:** §2.8's component on `RowGrid` and `ArtCard`, fed by a model; no file or bus access.
-- **Criteria:** kit tests with a controller alone: focus on open, after a removal and at the ends; the three modes; an unfit state dimmed with its reason; a damaged slot; no picture; a hostile title stays one plain line; 100 slots scroll by whole rows; shots in two themes; its row in `04` §5 is "built".
-- **Files:** `shell/kit/qml/SlotPicker.qml`, `shell/kit/tests`, `shell/kit/i18n`, `docs/specs/04-design-system.md`.
-- **Size:** S · **After:** SV-6 · **Labels:** `area:shell owner:builder surface:public-API`
-
-#### SV-7a · The Saves app: games, a game, older versions (rewrites RUY-147)
-- **Goal:** the player sees every save and keeps a copy.
-- **Scope:** `apps/saves` with the frame and all pages of §6 for reading, Keep and Don't keep; mock and door. Cards without pictures. No restore, no delete. **Not in the image yet.**
-- **Criteria:** `tst_saves*` for every page and state, focus after each step, Back from everywhere; the app's name beside every title from a game; a deleted save is a row of its own, and a game with nothing but versions stays listed; opens with 1 call at 40 games and never reads twice; shots in two themes, EN and TR, read against `04` §8.
-- **Files:** `apps/saves/`, the app build in `scripts/`, `docs/specs/08-saves.md` §6.
-- **Size:** M · **After:** SV-5, SV-9a · **Labels:** `area:shell owner:builder surface:none`
-
-#### SV-3b · Saves agent, writing half: restore, delete, journal, recovery
-- **Goal:** going back and deleting never lose a save, whatever is interrupted.
-- **Scope:** §3.4: restore, delete, recover. `other-maker` as RUY-2142 decided.
-- **Criteria:** a cut at every step of restore and delete, then recover: all old or all new, with one and with several folders; delete copies and checks before it removes, and works across two mounts; a restore of some slots leaves the others; a block with something left out keeps that; a journal that can be neither finished nor undone gives its own exit code, and a restore of any version ends it; a link planted in the app's folder, the staging folder or the store is not followed; no space: nothing changed.
-- **Files:** `services/ruya-saves-agent`, `services/ruya-fs`.
-- **Size:** M · **After:** SV-3a, RUY-2142 · **Labels:** `area:services complexity:complex owner:builder surface:internal`
-
-#### SV-4b · Saves: writing runs, the launch hold, the door's writing members
-- **Goal:** the console changes saves only while the game is stopped.
-- **Scope:** `writes` in `TakeRun`, the launch hold and `saves-busy`, `ExecStartPre=` recover and `launch.saves_damaged` in `ruya-session`; `Restore`, `Delete`, `Request` and `ManageResponse` in `Saves1` and `SavesManage`; the shell's two cards and the two launch messages.
-- **Criteria:** a write is refused for a running and for a frozen app; a launch waits, then `saves-busy`, and meanwhile every other `Session1` call and another app's launch answer at once (a test); an unrecoverable journal fails the launch and the shell opens the Saves app; without a journal a launch costs one `stat`; Close game goes through the Hub's own close; conformance cases; VM: `vm-saves-check.sh restore delete recover`.
-- **Files:** `api/dbus/org.ruyaos.Saves1.xml`, `Session1.xml`, `Platform1.xml`, `services/ruya-saves`, `ruya-session`, `ruya-platform`, `shell/kit/platform`, `shell/qml`, `scripts/vm-saves-check.sh`.
-- **Size:** M · **After:** SV-3b, SV-5 · **Labels:** `area:api area:services area:shell complexity:complex owner:builder surface:public-API`
-
-#### SV-7b · The Saves app: go back, delete, Close game
-- **Goal:** the player undoes a bad evening.
-- **Scope:** §6's restore confirm, delete with "Deleted. Undo", Put back, Delete… of a version, the Running dialog.
-- **Criteria:** each flow and each refusal (`running`, `busy`, `no-space`, `damaged`, `other-maker`) on the mock; after Close game the list is read again before a confirm; Cancel focused in every confirm; the block and emulator sentences; late answers dropped; shots.
-- **Files:** `apps/saves/`.
-- **Size:** S · **After:** SV-7a, SV-4b · **Labels:** `area:shell owner:builder surface:none`
-
-#### SV-18a · The fd rule and its opener move into a shared crate
-- **Goal:** a second service may hand out fds under the same one rule.
-- **Scope:** `fdrule`, the confined walk and `ViewFd` out of `ruya-gamedata`, unchanged; the lint and `services/PATTERNS.md` follow.
-- **Criteria:** no behaviour change: `ruya-gamedata`'s tests pass as they are, moved ones included (`lost-tests: none`); only the crate can make a `ViewFd`; the `fd-maker` lint covers both services.
-- **Files:** `services/ruya-gamedata`, the shared crate, `services/CLAUDE.md`, `PATTERNS.md`, `scripts/lint-shared-homes.ps1`.
-- **Size:** S · **After:** none · **Labels:** `area:services owner:builder surface:internal`
-
-#### SV-18 · Slot pictures, and the Saves app joins the image
-- **Goal:** each save shows its picture, and the player has the app.
-- **Scope:** role `save-picture` and the second peer of `ruya-artvet`; the agent's pictures verb; the cache; `OpenPictures`; the kit's image source for it (as `RomsManage.artUrl`); pictures in the app; `org.ruyaos.Saves` in the image's installation and in `manager-apps`.
-- **Criteria:** only the service's own WebP leaves; each peer of the helper gets its own roles only; a hostile PNG shows the placeholder; 40 slots cost 2 calls; the cache is empty after a profile switch; pictures of deleted saves show; the app is in Apps on a booted image; VM: `vm-saves-check.sh pictures app`.
-- **Files:** `services/ruya-artvet*`, `ruya-play-art`, `ruya-saves*`, `ruya-platform`, `shell/kit/platform`, `apps/saves`, `image/`.
-- **Size:** M · **After:** SV-18a, SV-4a, SV-7b · **Labels:** `area:image area:services area:shell complexity:complex owner:builder surface:public-API`
+Scope and acceptance criteria are in the tickets.
 
 ### 9.2 Second round and later
 
