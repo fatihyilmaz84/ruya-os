@@ -5,9 +5,11 @@
 //!
 //! **One request between two reads of the channel**, a table or a picture, so a new import never
 //! waits behind a run of pictures. A pass that needs no table from the server runs at once. The
-//! order is `schedule::Queue`'s: tables, the pictures of entries a pass just matched or a FixMatch
-//! gave another match (`Work::Art`), then those of every identified entry without art, wanted at
-//! the start, when artwork is turned on and after DeleteArtwork (`Work::ArtAll`), by title.
+//! order is `schedule::Queue`'s: tables, the covers of entries a pass just matched or a FixMatch
+//! gave another match (`Work::Art`), then those of every identified entry without one, wanted at
+//! the start, when artwork is turned on and after DeleteArtwork (`Work::ArtAll`), by title; after
+//! them the pictures behind the same entries (ADR-048 A40), an entry's title picture when its snap
+//! turned out not to exist.
 //!
 //! **News.** What a pass matched is told at once. An arrived picture's entry is told 1 s after the
 //! first one of its group, then at most every 5 s, and when the run ends or stops
@@ -20,7 +22,8 @@
 //! get no answer, the time the console sleeps included ([`NAP`]), or at once when the console is
 //! connected again (`Work::Connected`). What is wanted then is worked out from the index, the
 //! folder and the misses, never from a saved queue. No try is due with artwork off
-//! (`Work::ArtOff`) or after a run that stopped for room: that one waits for the next wake.
+//! (`Work::ArtOff`) or after a run that stopped for room: that one waits for the next wake. A snap or
+//! title picture refused at their own quota only takes these out of the run (A40 point 3).
 //!
 //! **Politeness** (ADR-048 A35 points 2 and 4): the pictures share the helper's one connection, two
 //! requests start at least [`REQUEST_PACE`] apart, and the connection is closed before a pass and
@@ -31,12 +34,14 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
+use ruya_ids::ArtRole;
+
 use crate::collection::Work;
 use crate::covers::{Cover, Covers};
 use crate::fetch::{ArtSource, DatSource, Later};
 use crate::fsio::StateDir;
 use crate::ident::{Asked, Identifier};
-use crate::schedule::{Ask, News, Queue, Retry, Time};
+use crate::schedule::{Ask, News, Queue, Retry, Time, Wanted};
 
 /// The least time between the starts of two requests.
 pub const REQUEST_PACE: Duration = Duration::from_millis(200);
@@ -248,7 +253,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         let started = self.inbox.now();
         let got = match &ask {
             Ask::Table(system) => self.pass(state, system, announce),
-            Ask::Picture(wanted) => self.picture(&wanted.id),
+            Ask::Picture(wanted) => self.picture(wanted),
         };
         self.settle(&ask, started, got, announce);
     }
@@ -281,16 +286,28 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         }
     }
 
-    fn picture(&mut self, id: &str) -> Got {
-        match self.covers.fetch(id, self.identifier.source()) {
+    fn picture(&mut self, wanted: &Wanted) -> Got {
+        let source = self.identifier.source();
+        let got = self.covers.fetch(&wanted.id, wanted.role, source);
+        // The snap does not exist, as this request or another entry's told.
+        if wanted.role == ArtRole::Snap && matches!(got, Cover::Missed | Cover::NotWanted) {
+            let mut now = self.covers.listed(std::slice::from_ref(&wanted.id));
+            now.retain(|w| w.role == ArtRole::Title);
+            self.wanted_now(now.into_iter().map(Ask::Picture));
+        }
+        match got {
             Cover::Stored => {
-                self.news.add(id.to_owned(), self.inbox.now());
+                self.news.add(wanted.id.clone(), self.inbox.now());
                 Got::Answer
             }
             Cover::Missed => Got::Answer,
             Cover::Skipped => Got::Nothing { asked: true },
             Cover::NotWanted => Got::Nothing { asked: false },
             Cover::Later(who) => Got::Later(who),
+            Cover::FullBehind => {
+                self.queue.drop_behind();
+                Got::Answer
+            }
             Cover::Off | Cover::Full => Got::Ended,
         }
     }
@@ -343,12 +360,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     /// Tell of the arrived pictures' entries, without one that was deleted since.
     fn tell(&mut self, announce: &impl Fn(&[String])) {
         let arrived = self.news.take(self.inbox.now());
-        let there: Vec<String> = self
-            .covers
-            .listed(&arrived)
-            .into_iter()
-            .map(|w| w.id)
-            .collect();
+        let there = self.covers.there(arrived);
         if !there.is_empty() {
             announce(&there);
         }
@@ -359,7 +371,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
 pub(crate) mod tests {
     use super::*;
     use crate::art::{tests::store_with, ART_QUOTA};
-    use crate::covers::tests::identified;
+    use crate::covers::tests::{identified, with_snaps};
     use crate::ident::tests::{encode, row, FakeSource, Ident};
     use crate::index::Change;
     use ruya_romfetch_wire::reply::Refusal;
@@ -767,6 +779,14 @@ pub(crate) mod tests {
         assert_eq!(t.covers().wanted().len(), 5);
     }
 
+    /// A draw that differs with `seed`.
+    fn seeded(mut seed: usize) -> Arc<Mutex<Draw>> {
+        Arc::new(Mutex::new(Box::new(move |n| {
+            seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
+            (seed >> 16) % n
+        })))
+    }
+
     /// RUY-2196 criterion: of 60 games the first five by title always fail, and the service, which
     /// forgets them, runs for 5 or 20 minutes at a time: every good picture is stored within the
     /// first few starts, whatever is drawn.
@@ -777,11 +797,7 @@ pub(crate) mod tests {
             let (_, mut source) = identified(&mut t, 60);
             let bad = [0, 1, 10, 11, 12].map(|n| format!("Game {n} (USA)"));
             source.bad = bad.to_vec();
-            let mut seed: usize = seed;
-            t.draw = Arc::new(Mutex::new(Box::new(move |n| {
-                seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
-                (seed >> 16) % n
-            })));
+            t.draw = seeded(seed);
             let mut starts = 0;
             while t.covers().wanted().len() > 5 {
                 starts += 1;
@@ -790,6 +806,25 @@ pub(crate) mod tests {
                 t.time.run_for(MINUTE * minutes);
                 t.run(&source, vec![Work::ArtAll]);
             }
+        }
+    }
+
+    /// RUY-1952 (A40 point 1): four covers that always fail keep the snaps from no short run: each
+    /// is stored within the first few starts, whatever is drawn.
+    #[test]
+    fn four_covers_that_always_fail_cost_the_snaps_nothing() {
+        for (minutes, seed) in [(5, 1), (5, 2), (5, 3), (20, 4), (20, 5), (20, 6)] {
+            let mut t = Ident::new();
+            let (_, mut source) = with_snaps(&mut t, 8);
+            source.bad = (0..4).map(|n| format!("Game {n} (USA)")).collect();
+            t.draw = seeded(seed);
+            for _ in 0..4 {
+                t.time.run_for(MINUTE * minutes);
+                t.run(&source, vec![Work::ArtAll]);
+            }
+            let wanted = t.covers().wanted();
+            assert_eq!(wanted.len(), 4, "{minutes} min: the four covers");
+            assert!(wanted.iter().all(|w| w.role == ArtRole::Cover));
         }
     }
 

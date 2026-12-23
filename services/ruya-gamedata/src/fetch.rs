@@ -1,20 +1,20 @@
 //! The client of the ROM fetch helper `ruya-romfetch` (ADR-048 A14, RUY-1418): one system's
 //! identification table ([`fetch_dat`]), on a connection of its own to its socket
-//! (`ruya-romfetch.socket`, `SOCK_SEQPACKET`), or identified entries' box art ([`fetch_art`],
+//! (`ruya-romfetch.socket`, `SOCK_SEQPACKET`), or identified entries' pictures ([`fetch_art`],
 //! RUY-1797), many on one connection, one after the other ([`Pictures`], ADR-048 A35 points 1 to 3,
 //! RUY-1442). The request and the reply are the wire crate's
 //! (`ruya_romfetch_wire`: `Request::line`, `decode_header`) and `ruya_seqpacket::body`'s; this module
 //! only exchanges them (one body loop, [`ask`]), so the service links no HTTP or TLS code and
 //! parses nothing from the network but that reply. A table is handed back as bytes: the caller
 //! (`ident.rs`) decodes them with `table::decode`, which checks every rule again, before it keeps
-//! or stores anything. A cover is handed back only when it passed the wire's `MAX_WEBP` cap (in
+//! or stores anything. A picture is handed back only when it passed the wire's `MAX_WEBP` cap (in
 //! the header) and its one header and size check, `webp_header_ok`; nothing decodes it here.
 //!
 //! The exchange runs over an injected [`Exchange`] (`ruya_seqpacket::client`), so the reading of the reply is
 //! tested on any host; [`Helper`] is the Linux connection (`ruya_seqpacket::connect`), where each
 //! send and each receive gives up after [`WAIT`]. Whether a fetch may happen at all is the
 //! caller's rule (artwork on, a dat set, no failure this run: `ident.rs`; an identified entry
-//! without art or a remembered miss: `covers.rs`): a [`DatSource`] or an [`ArtSource`] fetches
+//! without the picture or a remembered miss: `covers.rs`): a [`DatSource`] or an [`ArtSource`] fetches
 //! when asked.
 
 use std::fmt;
@@ -105,12 +105,17 @@ pub trait DatSource {
     fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError>;
 }
 
-/// Where an identified entry's box art comes from (RUY-1797): the helper ([`Helper`],
-/// [`fetch_art`]) or a fake in tests. Whether a cover may be fetched at all is `covers.rs`'s rule.
+/// Where an identified entry's pictures come from (RUY-1797): the helper ([`Helper`],
+/// [`fetch_art`]) or a fake in tests. Whether one may be fetched at all is `covers.rs`'s rule.
 pub trait ArtSource {
-    /// The box art of `title`, a matched row's raw dat title, in `system`: a WebP that passed the
-    /// wire's `MAX_WEBP` and `webp_header_ok`.
-    fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError>;
+    /// The `kind` picture of `title`, a matched row's raw dat title, in `system`: a WebP that passed
+    /// the wire's `MAX_WEBP` and `webp_header_ok`.
+    fn picture(
+        &mut self,
+        system: &System,
+        kind: ArtKind,
+        title: &str,
+    ) -> Result<Vec<u8>, FetchError>;
     /// No picture is wanted now: what was kept open for the next one is closed.
     fn close(&mut self);
 }
@@ -127,18 +132,19 @@ pub fn fetch_dat(conn: &mut impl Exchange, system: &System) -> Result<Vec<u8>, F
     ask(conn, &request, Kind::Table)
 }
 
-/// The box art of `title` (a matched row's raw dat title, `covers.rs`) over `conn`: the request
-/// `art <system> boxart <title>`, the WebP in its chunks ([`ask`]: the wire's `MAX_WEBP` is the
+/// The `kind` picture of `title` (a matched row's raw dat title, `covers.rs`) over `conn`: the request
+/// `art <system> <kind> <title>`, the WebP in its chunks ([`ask`]: the wire's `MAX_WEBP` is the
 /// header's cap), then the wire's one header and size check, `webp_header_ok`. A refusal, a
 /// table, a broken body or bytes that are not a WebP are the error; nothing is decoded here.
 pub fn fetch_art(
     conn: &mut impl Exchange,
     system: &System,
+    kind: ArtKind,
     title: &str,
 ) -> Result<Vec<u8>, FetchError> {
     let request = Request::Art {
         system: system.clone(),
-        kind: ArtKind::Boxart,
+        kind,
         title: title.to_owned(),
     };
     let bytes = ask(conn, &request, Kind::Webp)?;
@@ -219,16 +225,17 @@ impl<C: Exchange> Pictures<C> {
         &mut self,
         connect: impl Fn() -> Result<C, FetchError>,
         system: &System,
+        kind: ArtKind,
         title: &str,
     ) -> Result<Vec<u8>, FetchError> {
         if let Some((mut conn, asked)) = self.open.take().filter(|(_, n)| *n < SESSION_REQUESTS) {
-            match fetch_art(&mut conn, system, title) {
+            match fetch_art(&mut conn, system, kind, title) {
                 Err(FetchError::Ended) => {}
                 got => return self.keep(conn, asked + 1, got),
             }
         }
         let mut conn = connect()?;
-        let got = fetch_art(&mut conn, system, title);
+        let got = fetch_art(&mut conn, system, kind, title);
         self.keep(conn, 1, got)
     }
 
@@ -301,9 +308,14 @@ impl DatSource for Helper {
 }
 
 impl ArtSource for Helper {
-    fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
+    fn picture(
+        &mut self,
+        system: &System,
+        kind: ArtKind,
+        title: &str,
+    ) -> Result<Vec<u8>, FetchError> {
         let connect = || Helper::connect(&self.socket);
-        self.pictures.fetch(connect, system, title)
+        self.pictures.fetch(connect, system, kind, title)
     }
 
     fn close(&mut self) {
@@ -452,18 +464,23 @@ pub(crate) mod tests {
         b
     }
 
-    /// RUY-1797: a cover is asked by the row's title as one `art <system> boxart <title>` line and
-    /// arrives whole over several chunks.
+    const BOXART: ArtKind = ArtKind::Boxart;
+
+    /// RUY-1797: a picture is asked by its kind and the row's title as one `art <system> <kind>
+    /// <title>` line and arrives whole over several chunks.
     #[test]
     fn a_cover_arrives_whole_and_is_asked_by_its_title() {
         let bytes = webp(2 * CHUNK + 5);
         let mut f = reply(Header::Webp(bytes.len()), &bytes);
-        let got = fetch_art(&mut f, &system(true), "Super Game (USA) (Rev 1)").unwrap();
+        let got = fetch_art(&mut f, &system(true), BOXART, "Super Game (USA) (Rev 1)").unwrap();
         assert_eq!(got, bytes);
         assert_eq!(
             f.sent,
             [b"art nes boxart Super Game (USA) (Rev 1)\n".to_vec()]
         );
+        let mut f = reply(Header::Webp(bytes.len()), &bytes);
+        fetch_art(&mut f, &system(true), ArtKind::Snap, "T").unwrap();
+        assert_eq!(f.sent, [b"art nes snap T\n".to_vec()]);
     }
 
     /// Criterion: a body that is not a WebP (its header or its size field off) or that is over the
@@ -479,7 +496,7 @@ pub(crate) mod tests {
             let mut f = reply(Header::Webp(body.len()), &body);
             assert!(
                 matches!(
-                    fetch_art(&mut f, &system(true), "T"),
+                    fetch_art(&mut f, &system(true), BOXART, "T"),
                     Err(FetchError::Wire(_))
                 ),
                 "case {n}"
@@ -491,19 +508,19 @@ pub(crate) mod tests {
             .push_back(format!("ok webp {}\n", MAX_WEBP + 1).into_bytes());
         f.replies.push_back(vec![0; 16]);
         assert!(matches!(
-            fetch_art(&mut f, &system(true), "T"),
+            fetch_art(&mut f, &system(true), BOXART, "T"),
             Err(FetchError::Wire(WireError(w))) if w.contains("over its cap")
         ));
         assert_eq!(f.replies.len(), 1, "no body read");
         let t = table_bytes(1);
         let mut f = reply(Header::Table(t.len()), &t);
         assert!(matches!(
-            fetch_art(&mut f, &system(true), "T"),
+            fetch_art(&mut f, &system(true), BOXART, "T"),
             Err(FetchError::Wire(_))
         ));
         let mut f = reply(Header::Refused(Refusal::NotFound), &[]);
         assert!(matches!(
-            fetch_art(&mut f, &system(true), "T"),
+            fetch_art(&mut f, &system(true), BOXART, "T"),
             Err(FetchError::Refused(Refusal::NotFound))
         ));
     }
@@ -576,7 +593,8 @@ pub(crate) mod tests {
     fn pictures_share_a_connection_up_to_its_limit() {
         let sockets = Sockets::new(&[1000, 1000, 1000], None);
         let mut pictures = Pictures::default();
-        let mut ask = |title: &str| pictures.fetch(|| sockets.connect(), &system(true), title);
+        let mut ask =
+            |title: &str| pictures.fetch(|| sockets.connect(), &system(true), BOXART, title);
         for n in 0..SESSION_REQUESTS {
             let got = ask(if n % 3 == 1 { "missing" } else { "T" });
             assert_eq!(got.is_err(), n % 3 == 1);
@@ -586,7 +604,7 @@ pub(crate) mod tests {
         assert_eq!(sockets.made.get(), 2, "the 65th has a new one");
         pictures.close();
         pictures
-            .fetch(|| sockets.connect(), &system(true), "T")
+            .fetch(|| sockets.connect(), &system(true), BOXART, "T")
             .unwrap();
         assert_eq!(sockets.made.get(), 3);
     }
@@ -599,7 +617,7 @@ pub(crate) mod tests {
         for ends in [None, Some(io::ErrorKind::ConnectionReset)] {
             let sockets = Sockets::new(&[1, 1, 0, 0], ends);
             let mut pictures = Pictures::default();
-            let mut ask = || pictures.fetch(|| sockets.connect(), &system(true), "T");
+            let mut ask = || pictures.fetch(|| sockets.connect(), &system(true), BOXART, "T");
             ask().unwrap();
             ask().unwrap();
             assert_eq!(
@@ -635,8 +653,8 @@ pub(crate) mod tests {
                 let good = || reply(Header::Webp(20), &webp(20));
                 Ok(first.take().unwrap_or_else(good))
             };
-            assert!(pictures.fetch(connect, &system(true), "T").is_err());
-            pictures.fetch(connect, &system(true), "T").unwrap();
+            assert!(pictures.fetch(connect, &system(true), BOXART, "T").is_err());
+            pictures.fetch(connect, &system(true), BOXART, "T").unwrap();
         }
     }
 

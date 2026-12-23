@@ -1,8 +1,9 @@
-//! The box art store (ADR-048 A14, RUY-1796; RUY-1450's decisions). One WebP file per
-//! entry in the art folder [`ART_DIR`] (tmpfiles.d 2750 ruya-gamedata:ruya-shell: the setgid folder
+//! The art store (ADR-048 A14, RUY-1796; RUY-1450's decisions). One WebP file per entry and
+//! role (`ruya_ids::ArtRole`: the box art, and the snap or title picture behind it, A35 points 10 to
+//! 12, RUY-1952) in the art folder [`ART_DIR`] (tmpfiles.d 2750 ruya-gamedata:ruya-shell: the setgid folder
 //! gives each file the group ruya-shell, which reads it; nobody else does), named
-//! `<entry-id>-<token>.webp` by `ruya_ids::art_file_name`, the one name rule. The token is a
-//! version: a new file of an entry has a new name, so a reader's cache never serves the old art for
+//! `<entry-id>-<role>-<token>.webp` by `ruya_ids::art_file_name`, the one name rule. The token is a
+//! version: a new picture has a new name, so a reader's cache never serves the old art for
 //! it. The folder is outside the collection (`roms/`, private state) and the service's state
 //! (`gamedata/`); art is rebuildable, so this module lists the folder freely.
 //!
@@ -10,18 +11,19 @@
 //! records' `art`) and the files with their bytes, read from the folder once when the index loads
 //! ([`ArtStore::load`]) and changed with each file this module writes or removes, under the writer
 //! lock; when a file operation fails, the folder is read again. So a store lists nothing and stats
-//! nothing, however many covers there are. An entry with several files (a write cut short before
-//! the old file was removed) has the newest by mtime as its art (`art_folder::classify`; the
+//! nothing, however many pictures there are. An entry with several files of one role (a write cut
+//! short before the old file was removed) has the newest by mtime as its art (`art_folder::classify`; the
 //! start's [`ArtStore::sweep`] removes the others). A name of any other form is never served.
 //!
 //! **Writes** ([`ArtStore::store`], `ruya_fs::Dir::write_with_mode`): a temporary name
 //! (`ruya_ids::art_temp_name`), created exclusively, set to [`ART_FILE_MODE`] on its descriptor
 //! (the unit's `UMask=0077` would leave it 0600; never a setgid mode: `RestrictSUIDSGID`),
-//! written, flushed, renamed into place, the folder flushed, then the entry's older files removed.
-//! One change of the folder at a time ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
+//! written, flushed, renamed into place, the folder flushed, then the entry's older files of that
+//! role removed. One change of the folder at a time ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
 //! (`covers.rs`, RUY-1797), which passes a precondition that [`ArtStore::store`] runs under that
-//! lock, after the room check ([`room`]: at most [`ART_QUOTA`] in the folder, the free space above
-//! `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing evicted), so a Delete, a FixMatch, a
+//! lock, after the room check ([`room`]: at most [`ART_QUOTA`] in the folder, less for a snap or
+//! title picture, the free space above `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing
+//! evicted), so a Delete, a FixMatch, a
 //! SetSystem or artwork turned off during a fetch leaves no file.
 //!
 //! **Removals**: a FixMatch of `match` (`manage.rs`) and a SetSystem (`set_system.rs`) remove the art
@@ -31,7 +33,7 @@
 //! and the start's [`ArtStore::sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
-//! **OpenArt** ([`covers`], then [`reply`]; up to `ruya_ids::MAX_ART_IDS` entries, ADR-048 A33):
+//! **OpenArt** ([`covers`], then [`reply`]; the box art only; up to `ruya_ids::MAX_ART_IDS` entries, ADR-048 A33):
 //! through the read-only view [`ART_VIEW_DIR`] by the fd door's one opener (`open.rs`,
 //! `fdrule::may_leave`), so a link, a FIFO or a group- or other-writable file is refused and each fd
 //! is read-only on a read-only mount. `ok` carries the entries whose art opened, each with the token
@@ -41,7 +43,10 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock, RwLockReadGuard};
+
+use ruya_ids::ArtRole;
 
 pub use crate::art_folder::Tokens;
 use crate::art_folder::{self, folder_at, ArtFiles, Holding, OpenFolder};
@@ -74,7 +79,9 @@ pub struct ArtStore {
     /// after a read that failed: the next change reads the folder first.
     writer: Mutex<Option<Holding>>,
     /// The most bytes the folder holds ([`ART_QUOTA`]).
-    quota: u64,
+    quota: Quota,
+    /// What the folder weighed when a snap or title picture was last refused at its quota.
+    behind_full: AtomicU64,
     /// The bytes free on the folder's file system (`fsio::free_bytes`).
     free: FreeBytes,
 }
@@ -97,17 +104,22 @@ impl Writing<'_> {
         }
     }
 
-    /// Write `entry`'s art file `name` of `token`, its art from now on.
-    fn write(&mut self, entry: &str, token: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+    /// Write `entry`'s art file `name` of `role` and `token`, its picture from now on.
+    fn write(
+        &mut self,
+        (entry, role, token): (&str, ArtRole, &str),
+        name: &str,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         if let Err(e) = self.folder.write(name, bytes) {
             self.failed = true;
-            if let Some(temp) = ruya_ids::art_temp_name(entry, token) {
+            if let Some(temp) = ruya_ids::art_temp_name(entry, role, token) {
                 let _ = self.folder.remove(OsStr::new(&temp));
             }
             return Err(e);
         }
         self.held.written(name, bytes.len() as u64);
-        self.tokens(|t| t.set(entry, token));
+        self.tokens(|t| t.set(entry, role, token));
         Ok(())
     }
 
@@ -150,15 +162,27 @@ impl ArtStore {
     }
 
     /// [`Self::new`] with another folder, quota and free space (tests).
-    pub fn with(open: OpenFolder, view: &Path, quota: u64, free: FreeBytes) -> ArtStore {
+    pub fn with(open: OpenFolder, view: &Path, quota: Quota, free: FreeBytes) -> ArtStore {
         ArtStore {
             open,
             view: ViewOpener::new(view),
             tokens: RwLock::new(Tokens::default()),
             writer: Mutex::new(None),
             quota,
+            behind_full: AtomicU64::new(u64::MAX),
             free,
         }
+    }
+
+    /// Whether a snap or title picture may have room: none was refused at their quota, or files
+    /// were removed since. No I/O but another change's.
+    pub fn room_behind(&self) -> bool {
+        let full = self.behind_full.load(Ordering::Relaxed);
+        full == u64::MAX
+            || self
+                .writer
+                .lock()
+                .is_ok_and(|held| held.as_ref().is_some_and(|held| held.bytes() < full))
     }
 
     /// OpenArt's opener.
@@ -311,16 +335,13 @@ impl ArtStore {
     /// stays removed and is in the list).
     pub fn delete_all(&self) -> (Vec<String>, Result<(), Status>) {
         let done = self.change(Memory::ReadAgain, |w| {
-            let had: Vec<String> = match w.tokens.read() {
-                Ok(tokens) => tokens.entries().map(str::to_owned).collect(),
+            let had = match w.tokens.read() {
+                Ok(tokens) => tokens.clone(),
                 Err(e) => return (Vec::new(), Err(poisoned(e))),
             };
             let all = w.remove(&w.held.files());
             let gone = match w.tokens.read() {
-                Ok(tokens) => had
-                    .into_iter()
-                    .filter(|e| tokens.of(e).is_empty())
-                    .collect(),
+                Ok(tokens) => had.changed(&tokens),
                 Err(e) => return (Vec::new(), Err(poisoned(e))),
             };
             (gone, if all { Ok(()) } else { Err(Status::Failed) })
@@ -331,14 +352,14 @@ impl ArtStore {
         }
     }
 
-    /// Store `bytes` as the art of `entry` with `token` (module docs: a temporary name, 0640 on the
-    /// descriptor, flushed, renamed, the folder flushed), then remove the entry's other files (one
+    /// Store `bytes` as the `role` picture of `entry` with `token` (module docs: a temporary name, 0640 on the
+    /// descriptor, flushed, renamed, the folder flushed), then remove its other files of that role (one
     /// that stays is logged and left to the next start's sweep: the new file is the newest).
     /// Everything is decided under the writer lock, from memory (no listing, no stat): a `token`
     /// that names the entry's file already is refused (`InvalidInput`: a new file has a new name,
     /// so a reader's cache never serves the old art for it); then the room ([`room`]: the folder's
-    /// bytes within the quota, the free space above the reserve; else [`StoreError::Full`], nothing
-    /// removed); then the caller's `may`, run under the same lock (else [`StoreError::Refused`]).
+    /// bytes within the role's quota, the free space above the reserve; else [`StoreError::Full`] or
+    /// [`StoreError::FullBehind`], nothing removed); then the caller's `may`, run under the same lock (else [`StoreError::Refused`]).
     /// `may` may take `Shared::writer` and the collection's lock (`covers.rs` reads the index in
     /// it), which come after this writer in the service's lock order (`collection.rs`); it must not
     /// take `Shared::job`. An entry id or a token not of its form is `InvalidInput`; a folder that
@@ -346,28 +367,31 @@ impl ArtStore {
     pub fn store(
         &self,
         entry: &str,
+        role: ArtRole,
         token: &str,
         bytes: &[u8],
         may: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), StoreError> {
         let invalid = |why| StoreError::Io(io::Error::new(io::ErrorKind::InvalidInput, why));
-        let Some(name) = ruya_ids::art_file_name(entry, token) else {
+        let Some(name) = ruya_ids::art_file_name(entry, role, token) else {
             return Err(invalid("not an entry id and an art token"));
         };
         let stored = self.change(Memory::Trusted, |w| {
             if w.held.holds(&name) {
                 return Err(invalid("the token names the entry's art already"));
             }
-            room(
-                bytes.len() as u64,
-                w.held.bytes(),
-                self.quota,
-                (self.free)(),
-            )
-            .map_err(StoreError::Full)?;
+            let (len, used) = (bytes.len() as u64, w.held.bytes());
+            room(len, used, self.quota.all, (self.free)()).map_err(StoreError::Full)?;
+            if role != ArtRole::Cover {
+                within(len, used, self.quota.behind).map_err(|why| {
+                    self.behind_full.store(used, Ordering::Relaxed);
+                    StoreError::FullBehind(why)
+                })?;
+                self.behind_full.store(u64::MAX, Ordering::Relaxed);
+            }
             may().map_err(StoreError::Refused)?;
-            let older = w.held.of_entry(entry);
-            w.write(entry, token, &name, bytes)?;
+            let older = w.held.of_role(entry, role);
+            w.write((entry, role, token), &name, bytes)?;
             w.remove(&older);
             Ok(())
         })?;
@@ -386,7 +410,7 @@ impl ArtStore {
                     let orphans: Vec<OsString> = tokens
                         .entries()
                         .filter(no_entry)
-                        .filter_map(|id| ruya_ids::art_file_name(id, tokens.of(id)))
+                        .flat_map(|id| tokens.names_of(id))
                         .map(OsString::from)
                         .collect();
                     (w.held.stale(&tokens), orphans)
@@ -419,13 +443,27 @@ enum Memory {
 
 /// The most bytes the art folder holds (ADR-048 A35 point 11): a lossless 1024 px WebP is about
 /// 330 KB, so 5,000 covers are about 1.65 GB.
-pub const ART_QUOTA: u64 = 4 << 30;
+/// A snap or title picture is stored only up to 3 GiB, so the covers always have the last 1 GiB.
+pub const ART_QUOTA: Quota = Quota {
+    all: 4 << 30,
+    behind: 3 << 30,
+};
+
+/// The most bytes the art folder holds.
+#[derive(Debug, Clone, Copy)]
+pub struct Quota {
+    pub all: u64,
+    /// After a snap or title picture was stored.
+    pub behind: u64,
+}
 
 /// Why [`ArtStore::store`] wrote nothing.
 #[derive(Debug)]
 pub enum StoreError {
     /// No room ([`room`]): the art run stops until its next wake (`covers.rs`).
     Full(String),
+    /// No room for a snap or title picture ([`Quota::behind`]); a cover may still have some.
+    FullBehind(String),
     /// The caller's precondition refused it (the entry is gone, its match changed, artwork is off).
     Refused(String),
     /// The folder or a file: not there, not written, a name not of its form.
@@ -441,23 +479,29 @@ impl From<io::Error> for StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StoreError::Full(why) => write!(f, "no room: {why}"),
+            StoreError::Full(why) | StoreError::FullBehind(why) => write!(f, "no room: {why}"),
             StoreError::Refused(why) => write!(f, "not stored: {why}"),
             StoreError::Io(e) => write!(f, "not stored: {e}"),
         }
     }
 }
 
+/// Whether the art folder's `used` bytes and `len` more are within `quota`.
+fn within(len: u64, used: u64, quota: u64) -> Result<(), String> {
+    if used.saturating_add(len) > quota {
+        return Err(format!(
+            "the art folder holds {used} bytes, {len} more would pass the quota of {quota}"
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `len` more bytes fit: the art folder's `used` bytes plus them within `quota`
-/// ([`ART_QUOTA`]), and `free` (the file system's, `fsio::free_bytes`) at least them plus the
+/// ([`ART_QUOTA`]'s `all`), and `free` (the file system's, `fsio::free_bytes`) at least them plus the
 /// 2 GiB the collection keeps free (`ruya_ids::ROM_RESERVE_BYTES`, the import's rule). A free
 /// space that cannot be read is no room (never a guess). The art is never evicted to make room.
 pub fn room(len: u64, used: u64, quota: u64, free: io::Result<u64>) -> Result<(), String> {
-    if used.saturating_add(len) > quota {
-        return Err(format!(
-            "the art folder holds {used} bytes, {len} more would pass its quota of {quota}"
-        ));
-    }
+    within(len, used, quota)?;
     match free {
         Ok(free) if free >= len.saturating_add(ruya_ids::ROM_RESERVE_BYTES) => Ok(()),
         Ok(free) => Err(format!(
@@ -477,7 +521,7 @@ pub struct Cover {
     pub path: PathBuf,
 }
 
-/// OpenArt's lookup (no I/O): the art of each entry of `ids`, in their order, each once; an id no
+/// OpenArt's lookup (no I/O): the box art of each entry of `ids`, in their order, each once; an id no
 /// entry (one that needs a system included) has and one without art are left out.
 /// `InvalidArgument` when `ids` is not a list `ruya_ids::art_ids` takes, `Failed` when the index
 /// could not be read.
@@ -492,8 +536,8 @@ pub fn covers(
         .into_iter()
         .filter(|id| index.get(id).is_some())
         .filter_map(|id| {
-            let token = tokens.of(&id).to_owned();
-            let path = PathBuf::from(ruya_ids::art_file_name(&id, &token)?);
+            let token = tokens.of(&id, ArtRole::Cover).to_owned();
+            let path = PathBuf::from(ruya_ids::art_file_name(&id, ArtRole::Cover, &token)?);
             Some(Cover { id, token, path })
         })
         .collect())
@@ -567,8 +611,19 @@ pub(crate) mod tests {
     pub(crate) const A: &str = "0123456789abcdef0123456789abcdef";
     pub(crate) const B: &str = "fedcba9876543210fedcba9876543210";
 
+    pub(crate) const COVER: ArtRole = ArtRole::Cover;
+
     pub(crate) fn art(entry: &str, token: &str) -> String {
-        ruya_ids::art_file_name(entry, token).unwrap()
+        ruya_ids::art_file_name(entry, COVER, token).unwrap()
+    }
+
+    pub(crate) fn snap(entry: &str, token: &str) -> String {
+        ruya_ids::art_file_name(entry, ArtRole::Snap, token).unwrap()
+    }
+
+    /// The token of `entry`'s cover.
+    pub(crate) fn cover<'a>(tokens: &'a Tokens, entry: &str) -> &'a str {
+        tokens.of(entry, COVER)
     }
 
     /// Plant `name` in `folder` with `bytes`, its mtime `secs` after the epoch.
@@ -588,9 +643,17 @@ pub(crate) mod tests {
     }
 
     /// A store of `folder` with this quota and free space (no view).
-    pub(crate) fn store_with(folder: &Path, quota: u64, free: FreeBytes) -> ArtStore {
+    pub(crate) fn store_with(folder: &Path, quota: Quota, free: FreeBytes) -> ArtStore {
         let open = folder_at(folder.to_path_buf());
         ArtStore::with(open, Path::new("/nonexistent"), quota, free)
+    }
+
+    /// The same quota for every picture.
+    fn all(quota: u64) -> Quota {
+        Quota {
+            all: quota,
+            behind: quota,
+        }
     }
 
     /// A store of `folder` with room for everything.
@@ -680,8 +743,8 @@ pub(crate) mod tests {
             )
         };
         assert_eq!(read(), (1, 1000), "read once at the start");
-        store.store(A, "a1", b"new", || Ok(())).unwrap();
-        store.store(A, "a2", b"replaced", || Ok(())).unwrap();
+        store.store(A, COVER, "a1", b"new", || Ok(())).unwrap();
+        store.store(A, COVER, "a2", b"replaced", || Ok(())).unwrap();
         assert_eq!(read(), (1, 1000), "a store and a replacement read nothing");
         agrees(&store, dir.path(), "after the stores");
     }
@@ -693,27 +756,35 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path();
         std::fs::write(folder.join("odd"), [0; 7]).unwrap();
-        plant(folder, &ruya_ids::art_temp_name(B, "cut").unwrap(), 1);
+        plant(
+            folder,
+            &ruya_ids::art_temp_name(B, COVER, "cut").unwrap(),
+            1,
+        );
         let (store, watch) = watched(folder);
         let set = |flag: &AtomicBool, on| flag.store(on, Ordering::SeqCst);
         store.load();
         agrees(&store, folder, "the start");
-        store.store(A, "a1", &[1; 10], || Ok(())).unwrap();
+        store.store(A, COVER, "a1", &[1; 10], || Ok(())).unwrap();
         agrees(&store, folder, "a store");
-        store.store(A, "a2", &[1; 20], || Ok(())).unwrap();
+        store.store(A, COVER, "a2", &[1; 20], || Ok(())).unwrap();
         agrees(&store, folder, "a replacement");
-        store.store(B, "b1", &[1; 5], || Ok(())).unwrap();
+        store.store(B, COVER, "b1", &[1; 5], || Ok(())).unwrap();
         agrees(&store, folder, "a store over a temporary file");
         set(&watch.fail_remove, true);
         // The failed write's temporary file cannot be removed either.
         set(&watch.fail_write, true);
-        assert!(store.store(A, "a3", &[1; 30], || Ok(())).is_err());
+        assert!(store.store(A, COVER, "a3", &[1; 30], || Ok(())).is_err());
         agrees(&store, folder, "a failed write");
-        assert_eq!(store.tokens().unwrap().of(A), "a2", "the old art stays");
+        assert_eq!(
+            cover(&store.tokens().unwrap(), A),
+            "a2",
+            "the old art stays"
+        );
         set(&watch.fail_write, false);
-        store.store(A, "a4", &[1; 40], || Ok(())).unwrap();
+        store.store(A, COVER, "a4", &[1; 40], || Ok(())).unwrap();
         agrees(&store, folder, "a replacement whose old file stays");
-        assert_eq!(store.tokens().unwrap().of(A), "a4");
+        assert_eq!(cover(&store.tokens().unwrap(), A), "a4");
         assert_eq!(store.remove(&[B.to_owned()]), Err(Status::Failed));
         agrees(&store, folder, "a failed removal");
         assert_eq!(store.delete_all().1, Err(Status::Failed));
@@ -724,7 +795,7 @@ pub(crate) mod tests {
         assert_eq!(names(folder), [art(B, "b1"), "odd".to_owned()]);
         store.sweep(Some(&HashSet::new()));
         agrees(&store, folder, "the sweep");
-        store.store(A, "a5", &[1; 10], || Ok(())).unwrap();
+        store.store(A, COVER, "a5", &[1; 10], || Ok(())).unwrap();
         assert_eq!(store.delete_all(), (vec![A.to_owned()], Ok(())));
         agrees(&store, folder, "DeleteArtwork");
         assert!(names(folder).is_empty());
@@ -743,13 +814,13 @@ pub(crate) mod tests {
         let seen = store.removed_first(&[A.to_owned()], || {
             assert_eq!(names(dir.path()), [art(B, "b1")]);
             assert_eq!(watch.flushes.load(Ordering::SeqCst), 1);
-            assert_eq!(store.tokens().unwrap().of(A), "");
+            assert_eq!(cover(&store.tokens().unwrap(), A), "");
             store.writer.try_lock().is_err()
         });
         assert!(seen, "the lock was free during the write");
         assert_eq!(watch.flushes.load(Ordering::SeqCst), 1);
         agrees(&store, dir.path(), "after the write");
-        store.store(A, "a3", b"new", || Ok(())).unwrap();
+        store.store(A, COVER, "a3", b"new", || Ok(())).unwrap();
     }
 
     /// A36 point 10: art that cannot be removed, a folder that is not there or does not open, and a
@@ -763,7 +834,11 @@ pub(crate) mod tests {
         store.load();
         watch.fail_remove.store(true, Ordering::SeqCst);
         assert_eq!(store.removed_first(&ids, || 7), 7);
-        assert_eq!(store.tokens().unwrap().of(A), "a1", "it is still there");
+        assert_eq!(
+            cover(&store.tokens().unwrap(), A),
+            "a1",
+            "it is still there"
+        );
 
         let missing = store_in(&dir.path().join("none"));
         assert_eq!(missing.removed_first(&ids, || 7), 7);
@@ -788,7 +863,7 @@ pub(crate) mod tests {
         for name in [
             art(A, "a1"),
             art(A, "a2"),
-            ruya_ids::art_temp_name(A, "a3").unwrap(),
+            ruya_ids::art_temp_name(A, COVER, "a3").unwrap(),
             art(B, "b1"),
             "odd".to_owned(),
         ] {
@@ -796,11 +871,11 @@ pub(crate) mod tests {
         }
         let store = store_in(dir.path());
         store.load();
-        assert_eq!(store.tokens().unwrap().of(A), "a2");
+        assert_eq!(cover(&store.tokens().unwrap(), A), "a2");
         store.remove(&[A.to_owned()]).unwrap();
         assert_eq!(names(dir.path()), [art(B, "b1"), "odd".to_owned()]);
-        assert_eq!(store.tokens().unwrap().of(A), "");
-        assert_eq!(store.tokens().unwrap().of(B), "b1");
+        assert_eq!(cover(&store.tokens().unwrap(), A), "");
+        assert_eq!(cover(&store.tokens().unwrap(), B), "b1");
         // No art folder (a development machine): nothing to remove.
         let missing = store_in(&dir.path().join("none"));
         assert_eq!(missing.remove(&[A.to_owned()]), Ok(()));
@@ -815,7 +890,7 @@ pub(crate) mod tests {
             art(A, "a1"),
             art(A, "a2"),
             art(B, "b1"),
-            ruya_ids::art_temp_name(B, "b2").unwrap(),
+            ruya_ids::art_temp_name(B, COVER, "b2").unwrap(),
             "odd".to_owned(),
         ] {
             plant(dir.path(), &name, 1);
@@ -835,7 +910,7 @@ pub(crate) mod tests {
     fn the_temporary_name_is_the_one_ruya_fs_writes_under() {
         assert_eq!(
             ruya_fs::temp_name(art(A, "a1").as_ref()),
-            *ruya_ids::art_temp_name(A, "a1").unwrap()
+            *ruya_ids::art_temp_name(A, COVER, "a1").unwrap()
         );
     }
 
@@ -847,24 +922,26 @@ pub(crate) mod tests {
         plant(dir.path(), &art(B, "keep"), 1);
         let store = store_in(dir.path());
         store.load();
-        store.store(A, "new", b"RIFF", || Ok(())).unwrap();
+        store.store(A, COVER, "new", b"RIFF", || Ok(())).unwrap();
         assert_eq!(names(dir.path()), [art(A, "new"), art(B, "keep")]);
         assert_eq!(
             std::fs::read(dir.path().join(art(A, "new"))).unwrap(),
             b"RIFF"
         );
-        assert_eq!(store.tokens().unwrap().of(A), "new");
+        assert_eq!(cover(&store.tokens().unwrap(), A), "new");
         let kind = |e: StoreError| match e {
             StoreError::Io(e) => e.kind(),
             other => panic!("{other}"),
         };
         for (entry, token) in [("../x", "a"), (A, "A"), (A, "")] {
-            let err = store.store(entry, token, b"x", || Ok(())).unwrap_err();
+            let err = store
+                .store(entry, COVER, token, b"x", || Ok(()))
+                .unwrap_err();
             assert_eq!(kind(err), io::ErrorKind::InvalidInput, "{entry} {token}");
         }
         let missing = store_in(&dir.path().join("none"));
         assert_eq!(
-            kind(missing.store(A, "t", b"x", || Ok(())).unwrap_err()),
+            kind(missing.store(A, COVER, "t", b"x", || Ok(())).unwrap_err()),
             io::ErrorKind::NotFound
         );
     }
@@ -875,8 +952,10 @@ pub(crate) mod tests {
     fn a_store_refuses_the_current_token_and_a_refused_precondition() {
         let dir = tempfile::tempdir().unwrap();
         let store = store_in(dir.path());
-        store.store(A, "one", b"first", || Ok(())).unwrap();
-        let again = store.store(A, "one", b"second", || Ok(())).unwrap_err();
+        store.store(A, COVER, "one", b"first", || Ok(())).unwrap();
+        let again = store
+            .store(A, COVER, "one", b"second", || Ok(()))
+            .unwrap_err();
         assert!(
             matches!(&again, StoreError::Io(e) if e.kind() == io::ErrorKind::InvalidInput),
             "{again}"
@@ -886,7 +965,9 @@ pub(crate) mod tests {
             b"first"
         );
         let refused = store
-            .store(A, "two", b"second", || Err("the entry is gone".into()))
+            .store(A, COVER, "two", b"second", || {
+                Err("the entry is gone".into())
+            })
             .unwrap_err();
         assert!(matches!(refused, StoreError::Refused(_)), "{refused}");
         assert_eq!(
@@ -894,7 +975,7 @@ pub(crate) mod tests {
             [art(A, "one")],
             "nothing written or removed"
         );
-        assert_eq!(store.tokens().unwrap().of(A), "one");
+        assert_eq!(cover(&store.tokens().unwrap(), A), "one");
     }
 
     /// Criterion: over the quota or below the reserve the store refuses (Full), runs no
@@ -911,10 +992,10 @@ pub(crate) mod tests {
             (1000, u64::MAX, true),
         ];
         for (n, (quota, free, fits)) in cases.into_iter().enumerate() {
-            let store = store_with(dir.path(), quota, Box::new(move || Ok(free)));
+            let store = store_with(dir.path(), all(quota), Box::new(move || Ok(free)));
             let asked = std::cell::Cell::new(false);
             let token = format!("t{n}");
-            let done = store.store(A, &token, &[0u8; 10], || {
+            let done = store.store(A, COVER, &token, &[0u8; 10], || {
                 asked.set(true);
                 Ok(())
             });
@@ -935,9 +1016,82 @@ pub(crate) mod tests {
         let no_statvfs = Box::new(|| Err(io::Error::other("no statvfs")));
         let unknown = store_with(dir.path(), ART_QUOTA, no_statvfs);
         assert!(matches!(
-            unknown.store(A, "u", b"x", || Ok(())),
+            unknown.store(A, COVER, "u", b"x", || Ok(())),
             Err(StoreError::Full(_))
         ));
+    }
+
+    /// RUY-1952 (A35 points 11 and 12): a snap, a title picture and a cover of one entry are files of
+    /// their own; a new one replaces the one of its role, and every removal takes all three.
+    #[test]
+    fn the_three_roles_are_stored_apart_and_removed_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let (store, _) = watched(folder);
+        store.load();
+        let fill = |token: &str| {
+            for id in [A, B] {
+                for role in ArtRole::ALL {
+                    store.store(id, role, token, b"x", || Ok(())).unwrap();
+                }
+            }
+        };
+        let left = |ids: &[&str], token| {
+            let of = |id: &&str| ArtRole::ALL.map(|r| ruya_ids::art_file_name(id, r, token));
+            let mut want: Vec<_> = ids.iter().flat_map(of).flatten().collect();
+            want.sort();
+            assert_eq!(names(folder), want);
+            agrees(&store, folder, "the files left");
+        };
+        fill("a1");
+        left(&[A, B], "a1");
+        fill("a2");
+        left(&[A, B], "a2");
+        store.remove(&[A.to_owned()]).unwrap();
+        left(&[B], "a2");
+        fill("a3");
+        store.removed_first(&[B.to_owned()], || ());
+        left(&[A], "a3");
+        fill("a4");
+        store.sweep(Some(&HashSet::from([B.to_owned()])));
+        left(&[B], "a4");
+        fill("a5");
+        let both = vec![A.to_owned(), B.to_owned()];
+        assert_eq!(store.delete_all(), (both, Ok(())));
+        left(&[], "");
+    }
+
+    /// RUY-1952 criterion (A35 point 11): past the snaps' quota a snap is refused and a cover still
+    /// stored; there is room again when files were removed, not when the folder only grew.
+    #[test]
+    fn a_snap_has_its_own_quota() {
+        assert_eq!((ART_QUOTA.all, ART_QUOTA.behind), (4 << 30, 3 << 30));
+        let dir = tempfile::tempdir().unwrap();
+        let quota = Quota {
+            all: 100,
+            behind: 30,
+        };
+        let store = store_with(dir.path(), quota, Box::new(|| Ok(u64::MAX)));
+        store.load();
+        let (cover, snap) = (ArtRole::Cover, ArtRole::Snap);
+        let put = |id, role, token| store.store(id, role, token, &[0; 10], || Ok(()));
+        put(A, cover, "c1").unwrap();
+        put(A, snap, "s1").unwrap();
+        put(B, cover, "c1").unwrap();
+        assert!(store.room_behind());
+        for role in [snap, ArtRole::Title] {
+            let full = put(B, role, "s1").unwrap_err();
+            assert!(matches!(full, StoreError::FullBehind(_)), "{full}");
+        }
+        assert!(!store.room_behind());
+        put(B, cover, "c2").unwrap();
+        assert!(!store.room_behind(), "as full as before");
+        store.remove(&[A.to_owned()]).unwrap();
+        assert!(store.room_behind());
+        put(B, snap, "s1").unwrap();
+        // Past the folder's quota, for a snap too, there is no room for anything.
+        let full = store.store(A, snap, "big", &[0; 90], || Ok(()));
+        assert!(matches!(full, Err(StoreError::Full(_))));
     }
 
     /// The start's sweep: temporary and older files always; the art of entries the index does not
@@ -949,7 +1103,7 @@ pub(crate) mod tests {
             (art(A, "old"), 1),
             (art(A, "new"), 2),
             (art(B, "orphan"), 1),
-            (ruya_ids::art_temp_name(A, "cut").unwrap(), 1),
+            (ruya_ids::art_temp_name(A, COVER, "cut").unwrap(), 1),
             ("odd".to_owned(), 1),
         ];
         for (name, secs) in &planted {
@@ -1090,7 +1244,7 @@ pub(crate) mod tests {
         let (index, _) = Index::parse(&text, &systems).unwrap();
         let collection = Collection::new(systems, Ok(index));
         for (token, bytes) in [("old", b"old bytes"), ("new", b"new bytes")] {
-            store.store(A, token, bytes, || Ok(())).unwrap();
+            store.store(A, COVER, token, bytes, || Ok(())).unwrap();
             let found = covers(&collection, &store.tokens().unwrap(), vec![A.to_owned()]).unwrap();
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].token, token);
@@ -1105,7 +1259,7 @@ pub(crate) mod tests {
 /// Linux only (CI and the lead's WSL run them; this Windows host only type-checks them).
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
-    use super::tests::{art, A};
+    use super::tests::{art, A, COVER};
     use super::*;
     use crate::fdrule::{may_leave, FileKind, FileStat};
     use crate::index::tests::systems;
@@ -1118,7 +1272,7 @@ mod linux_tests {
     fn a_stored_file_is_0640_under_umask_077() {
         let dir = tempfile::tempdir().unwrap();
         let old = rustix::process::umask(Mode::from_raw_mode(0o077));
-        let stored = super::tests::store_in(dir.path()).store(A, "t", b"x", || Ok(()));
+        let stored = super::tests::store_in(dir.path()).store(A, COVER, "t", b"x", || Ok(()));
         rustix::process::umask(old);
         stored.unwrap();
         let mode = std::fs::metadata(dir.path().join(art(A, "t")))
@@ -1175,7 +1329,7 @@ mod linux_tests {
             let store = ArtStore::new(dir.path(), dir.path());
             store.load();
             let tokens = store.tokens().unwrap();
-            assert_eq!(tokens.of(A), "t", "listed");
+            assert_eq!(tokens.of(A, COVER), "t", "listed");
             let found = covers(&collection, &tokens, vec![A.to_owned()]);
             let meta = std::fs::symlink_metadata(&file).unwrap();
             let (status, art) = reply(store.view(), found);

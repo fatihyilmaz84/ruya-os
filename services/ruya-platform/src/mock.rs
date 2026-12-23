@@ -26,8 +26,8 @@ use ruya_flatpak::maker::Build;
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{
-    plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, MemberOrderError,
-    MAX_ENTRY_MEMBERS,
+    plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, ArtRole,
+    MemberOrderError, MAX_ENTRY_MEMBERS,
 };
 use ruya_systems::Systems;
 use serde::{Deserialize, Serialize};
@@ -900,7 +900,7 @@ fn give_cover(dir: &Path, entry: &mut MockEntry, bytes: &[u8]) -> io::Result<()>
     let token = ruya_ids::art_token_from(random);
     let folder = dir.join(ART_FOLDER);
     std::fs::create_dir_all(&folder).map_err(|e| at(&folder, e))?;
-    let name = ruya_ids::art_file_name(&entry.id, &token)
+    let name = ruya_ids::art_file_name(&entry.id, ArtRole::Cover, &token)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no art file name"))?;
     let path = folder.join(name);
     std::fs::write(&path, bytes).map_err(|err| at(&path, err))?;
@@ -916,7 +916,7 @@ fn take_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
     if let Some(old) = entry
         .art
         .as_ref()
-        .and_then(|old| ruya_ids::art_file_name(&entry.id, old))
+        .and_then(|old| ruya_ids::art_file_name(&entry.id, ArtRole::Cover, old))
     {
         let old = dir.join(ART_FOLDER).join(old);
         std::fs::remove_file(&old).map_err(|err| at(&old, err))?;
@@ -1588,7 +1588,7 @@ impl GameData for MockGameData {
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
         let cover = |id: &String| {
             let token = entries.iter().find(|e| e.id == *id)?.art.clone()?;
-            let name = ruya_ids::art_file_name(id, &token)?;
+            let name = ruya_ids::art_file_name(id, ArtRole::Cover, &token)?;
             let file = std::fs::File::open(self.dir.join(ART_FOLDER).join(&name))
                 .inspect_err(|err| eprintln!("ruya-platform-mock: {name} not opened: {err}"))
                 .ok()?;
@@ -3184,7 +3184,8 @@ mod tests {
             3,
             "the old cover's file was removed: {files:?}"
         );
-        assert!(files.contains(&ruya_ids::art_file_name(CART, &new_cart).expect("a name")));
+        assert!(files
+            .contains(&ruya_ids::art_file_name(CART, ArtRole::Cover, &new_cart).expect("a name")));
         assert_eq!(gd.deliver_cover(&"9".repeat(32), "").ok(), Some(false));
 
         #[cfg(target_os = "linux")]
@@ -3441,7 +3442,7 @@ mod tests {
         let token = || token_of(&managed_records(&gd), CART).expect("served");
         // The cover file the token names (the mock's art folder), read off any host.
         let bytes_of = |token: &str| {
-            let name = ruya_ids::art_file_name(CART, token).expect("a name");
+            let name = ruya_ids::art_file_name(CART, ArtRole::Cover, token).expect("a name");
             std::fs::read(dir.path().join("roms").join("art").join(name)).expect("the cover file")
         };
         let old = token();

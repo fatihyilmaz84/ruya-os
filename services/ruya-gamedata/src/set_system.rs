@@ -1127,6 +1127,7 @@ mod tests {
             encode(&[row(b"nes a", "A Disc (Japan)", "Japan")]),
         );
         source.covers.insert("A Disc (Japan)".to_owned(), webp(1));
+        t.no_behind(&ids);
         source.calls.lock().unwrap().clear();
         t.run(&source, work);
         assert_eq!(source.calls(), ["dat psx", "art psx A Disc (Japan)"]);

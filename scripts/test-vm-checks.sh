@@ -5859,17 +5859,25 @@ if tool == "busctl":
     denied = "Call failed: Access denied"
     # RUY-1796: the box art. The token of an entry is its file's in $ROMS_ART (ruya_ids::art_file_name).
     art_dir = os.environ["ROMS_ART"]
-    def art_of(eid):
-        if "art_token_missing" in bugs:
+    def art_of(eid, role):
+        if "art_token_missing" in bugs or ("art_behind_missing" in bugs and role != "cover"):
             return ""
+        start = "%s-%s-" % (eid, role)
         for name in os.listdir(art_dir):
-            if name.startswith(eid + "-") and name.endswith(".webp"):
-                return name[len(eid) + 1:-len(".webp")]
+            if name.startswith(start) and name.endswith(".webp"):
+                return name[len(start):-len(".webp")]
         return ""
+    def tokens_of(eid, behind):
+        # RUY-1952: the picture behind a game is in ListEntries' records only (art_managed: in the manager's too).
+        roles = [("art", "cover")] + ([("art_snap", "snap"), ("art_title", "title")] if behind else [])
+        return "".join(' "%s" s "%s"' % (key, art_of(eid, role)) for key, role in roles)
     art_ids = ["c0ffee%026x" % n for n in (29, 31, 32)]   # seed cover's, and the art mode's two
     if member == "ListEntries" and any(i in args for i in art_ids):
         ids = [i for i in art_ids if i in args]
-        print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['2 "id" s "%s" "art" s "%s"' % (i, art_of(i)) for i in ids]))
+        print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['4 "id" s "%s"%s' % (i, tokens_of(i, True)) for i in ids]))
+        sys.exit(0)
+    if member == "ManageList" and art_ids[1] in args:
+        print(" ".join(['saa{sv} "ok" 2'] + ['2 "id" s "%s"%s' % (i, tokens_of(i, "art_managed" in bugs)) for i in art_ids[1:]]))
         sys.exit(0)
     if member in ("OpenArt", "DeleteArtwork"):
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "art_platform_denied" not in bugs) or (who == "1000" and "art_profile_calls" in bugs)
@@ -5884,7 +5892,7 @@ if tool == "busctl":
                     os.remove(os.path.join(art_dir, name))
             # With artwork on the service fetches the covers again (RUY-1824).
             if open(os.path.join(rt, "artwork")).read() == "true":
-                open(os.path.join(art_dir, "c0ffee%026x-0badf00d.webp" % 31), "w").write("fetched again")
+                open(os.path.join(art_dir, "c0ffee%026x-cover-0badf00d.webp" % 31), "w").write("fetched again")
             print('s "ok"')
         sys.exit(0)
     if member == "ListSystems":
@@ -6470,13 +6478,13 @@ if tool == "probe":
         status = "ok" if well else "invalid-argument"
         if "art_twice" not in bugs:
             ids = list(dict.fromkeys(ids))
-        files = {f.split("-", 1)[0]: f for f in os.listdir(os.environ["ROMS_ART"])}
+        files = {f.split("-")[0]: f for f in os.listdir(os.environ["ROMS_ART"]) if f.split("-")[1] == "cover"}
         given = [i for i in ids if well and i in files]
         fds = len(given) or (1 if bugs & {"art_pipe_on_empty", "art_file_on_empty"} else 0)
         print("ART status=%s covers=%d fds=%d" % (status, fds, fds))
         for i in given:
             print("COVER id=%s token=%s kind=file flags=%s mode=0640 bytes=%d" % (
-                i, "c0ffee00" if "art_old_token" in bugs else files[i].split("-", 1)[1].split(".")[0],
+                i, "c0ffee00" if "art_old_token" in bugs else files[i].split("-")[2].split(".")[0],
                 "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", os.path.getsize(os.path.join(os.environ["ROMS_ART"], files[i]))))
         if len(given) == 1:
             print("REOPEN art as root O_RDONLY: ok")
@@ -6745,14 +6753,14 @@ seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
 # RUY-1798, RUY-2140: and 32 covers in the art store's form, the single file's first, each of an entry of the index and with
 # the token and the bytes seedart names.
-f="$rt/romart/c0ffee$(printf '%026x' 23)-c0ffee02.webp"
+f="$rt/romart/c0ffee$(printf '%026x' 23)-cover-c0ffee02.webp"
 roms seedart > "$rt/work/seedart"
 planted="$("$realpy" -c '
 import hashlib, json, os, sys
 art, index, lines = sys.argv[1], sys.argv[2], open(sys.argv[3]).read().split()
 ids = {e["id"] for e in json.load(open(index, encoding="utf-8"))["entries"]}
 good = [l for l in lines for i, t, how, sha in [l.split(":")] if i in ids and how == "O_RDONLY"
-        and hashlib.sha1(open(os.path.join(art, "%s-%s.webp" % (i, t)), "rb").read()).hexdigest() == sha]
+        and hashlib.sha1(open(os.path.join(art, "%s-cover-%s.webp" % (i, t)), "rb").read()).hexdigest() == sha]
 print(len(lines), len(good), len(set(l.split(":")[3] for l in good)), len(os.listdir(art)), lines[0].split(":")[0][-2:])
 ' "$rt/romart" "$rt/state/index.json" "$rt/work/seedart" 2>&1)"
 [ "$planted" = "32 32 32 32 17" ] && pass "roms seed big: 32 covers are planted, each the token and the bytes seedart names" \
@@ -6785,7 +6793,7 @@ roms clean >/dev/null
     || fail "roms clean after seed chip8: '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
 # RUY-1800: seed cover <file> <picture>: that entry with the picture as its box art; clean removes both.
 printf 'RIFF a picture' > "$rt/work/cover.pic"
-f="$rt/romart/$ids-c0ffee01.webp"
+f="$rt/romart/$ids-cover-c0ffee01.webp"
 out="$(roms seed cover "$rt/work/c8.rom" "$rt/work/cover.pic")"
 expect_contains "roms seed cover: the entry is listed" "$out" "PASS: the chip8 entry is listed"
 expect_contains "roms seed cover: with its art" "$out" "PASS: the entry has the cover's token as art"
@@ -7177,9 +7185,11 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms art)"
 for want in "PASS: $rt/romart is 2750 ruya-gamedata:ruya-shell" "PASS: an art file is 640 ruya-gamedata:ruya-shell" \
     "PASS: ruya-shell opens the art file" "PASS: a profile uid cannot open it (EACCES)" "PASS: ListEntries carries the planted file's token as art" \
+    "PASS: ListEntries carries the snap's token as art_snap" "PASS: and the title picture's as art_title" "PASS: ManageList carries the cover's token too" \
+    "PASS: and names no picture behind" "PASS: and as art_snap" \
     "PASS: and \"\" for the entry without art" "PASS: OpenArt of a batch with one entry with art: ok, one record and one fd" \
     "PASS: it is that entry's: its id, its token and an O_RDONLY fd of the file" "PASS: root cannot reopen it for writing: EROFS" \
-    "PASS: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "PASS: OpenArt of an entry without a cover (it has a title picture) and an id no entry has: ok and nothing" \
     "PASS: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" "PASS: OpenArt of no id: invalid-argument and no fd" "PASS: ruya-gamedata.service is still active after those answers" \
     "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
     "PASS: a profile uid may not call DeleteArtwork" "PASS: ruya-platform may call DeleteArtwork" "PASS: DeleteArtwork emptied $rt/romart" \
@@ -7220,10 +7230,11 @@ for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_
     "art_platform_denied:FAIL: ruya-platform may call OpenArt" "art_platform_denied:FAIL: ruya-platform may call DeleteArtwork" \
     "art_profile_calls:FAIL: a profile uid may not call OpenArt" "art_profile_calls:FAIL: a profile uid may not call DeleteArtwork" \
     "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart" \
-    "art_pipe_on_empty:FAIL: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "art_pipe_on_empty:FAIL: OpenArt of an entry without a cover (it has a title picture) and an id no entry has: ok and nothing" \
     "art_pipe_on_empty:FAIL: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" \
     "art_file_on_empty:FAIL: OpenArt of no id: invalid-argument and no fd" "art_cut:FAIL: ruya-gamedata.service is still active after those answers" \
-    "art_ah_reply:FAIL: ruya-platform may call OpenArt"; do
+    "art_ah_reply:FAIL: ruya-platform may call OpenArt" "art_behind_missing:FAIL: ListEntries carries the snap's token as art_snap" \
+    "art_behind_missing:FAIL: and the title picture's as art_title" "art_managed:FAIL: ManageList names a picture behind"; do
     out="$(FAKE_BUG="${case%%:*}" roms art)"
     expect_contains "roms art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7326,14 +7337,18 @@ def fetch(gamedata_journal):
         if not artwork() and "off_fetch" not in bugs:
             continue
         if marked("fake-offline"):
-            glines.append("ruya-gamedata: art: %s: the helper refused: %s" % (e["id"], "not-found; not asked again" if "offline_miss" in bugs else "unreachable; asked again later"))
+            glines.append("ruya-gamedata: art: %s: cover: the helper refused: %s" % (e["id"], "not-found; not asked again" if "offline_miss" in bugs else "unreachable; asked again later"))
             if "offline_miss" in bugs:
                 open(os.path.join(gd, "missed-art"), "w").write("format 2\nnes %s boxart\n" % SMB)
             continue
         body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
-        open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
+        open(os.path.join(art, e["id"] + "-cover-c0ffee01.webp"), "wb").write(body)
+        # RUY-1952: then the snap ("no_snap": none; "both_behind": a title picture beside it).
+        for role in ([] if "no_snap" in bugs else ["snap"]) + (["title"] if "both_behind" in bugs else []):
+            open(os.path.join(art, "%s-%s-c0ffee03.webp" % (e["id"], role)), "wb").write(body)
+            glines.append("ruya-gamedata: art: %s: %s: stored, %d bytes" % (e["id"], role, len(body)))
         rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
-        glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
+        glines.append("ruya-gamedata: art: %s: cover: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
     # The helper's journal only grows (the check counts its art lines before and after a restart); ruya-gamedata's is
@@ -7343,15 +7358,16 @@ def fetch(gamedata_journal):
 if tool == "busctl":
     if args[-3:] == ["ListItems", "s", ""]:
         # RUY-1799: Library1 as ruya-shell sees it (busctl --json=short): each index entry one ROM item, its `art` the
-        # cover of the art folder's file when it has one ("no_cover": a library that does not list it).
+        # files of the art folder by role ("no_cover": a library that does not list the cover).
         recs = []
         try:
             entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
         except (OSError, ValueError):
             entries = []
         for e in entries:
-            files = art_of(e["id"])
-            cover = {"cover": art + "/" + files[0]} if files and "no_cover" not in bugs else {}
+            cover = {n.split("-")[1]: art + "/" + n for n in art_of(e["id"])}
+            if "no_cover" in bugs:
+                cover.pop("cover", None)
             recs.append({"id": {"type": "s", "data": "rom:" + e["id"]}, "art": {"type": "a{ss}", "data": cover}})
         print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
         sys.exit(0)
@@ -7372,7 +7388,7 @@ if tool == "busctl":
         print('s "ok"')
     elif member == "ListEntries":
         eid = args[11]
-        token = art_of(eid)[0][len(eid) + 1:-5] if art_of(eid) else ""
+        token = art_of(eid)[0][len(eid) + len("-cover-"):-5] if art_of(eid) else ""
         print('saa{sv} "ok" 1 1 "art" s "%s"' % token)
     sys.exit(0)
 if tool == "nmcli":
@@ -7547,6 +7563,7 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the journal has the table's line" "PASS: and the WebP's" \
     "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" \
     "PASS: SetSetting turns artwork on" "PASS: the kept nes table has the row 'Super Mario Bros. (World)'" \
+    "PASS: and its snap as c0ffee" "PASS: and no title picture beside the snap" \
     "PASS: the identified entry's cover is stored as c0ffee" "PASS: the cover is 640 ruya-gamedata:ruya-shell" "PASS: the cover is a WebP" \
     "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
@@ -7596,6 +7613,7 @@ for m in fetch art; do
 done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
+    "no_snap:FAIL: no snap of the identified entry arrived" "both_behind:FAIL: a title picture beside the snap" \
     "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail" \
     "session_ends:FAIL: one connection answered 2 pictures, want 4" "two_helpers:FAIL: the 5 answers came from helper instances with '1 1 1 1 1' answers each"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"
@@ -7622,7 +7640,7 @@ expect_lacks "romfetch check: never turns networking off" "$(romfetch check)" "n
 out="$(romfetch offline)"; rc=$?
 for want in "PASS: networking is off" "PASS: offline: the cover is refused and asked again later" "PASS: offline: no cover is stored" \
     "PASS: a reset now would bring networking back" "s after networking was turned on, without the 15-minute wait" \
-    "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed file is as before the outage" "ALL CHECKS PASSED"; do
+    "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed covers are as before the outage" "ALL CHECKS PASSED"; do
     expect_contains "romfetch offline: $want" "$out" "$want"
 done
 [ "$rc" = 0 ] && pass "romfetch offline: exit 0" || fail "romfetch offline: exit $rc"
@@ -7633,7 +7651,7 @@ expect_contains "romfetch offline: its unit ends a run that hangs" "$(cat "$rf/g
 [ "$(cat "$rf/gd/index.json")" = "$rf_index" ] && [ -z "$(ls -A "$rf/art")" ] && [ ! -d "$rf/art-backup" ] && [ "$(rf_setting)" = true ] \
     && pass "romfetch offline: puts back what it planted" || fail "romfetch offline: leaves the index '$(cat "$rf/gd/index.json")', art '$(ls -A "$rf/art")'"
 for case in "stays_on:FAIL: networking is 'enabled' after nmcli networking off" "no_signal:FAIL: no cover " \
-    "offline_miss:FAIL: the outage changed the missed file" "nm_other:FAIL: $rf/nm.state does not say that networking is on at the next start" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
+    "offline_miss:FAIL: the outage changed the missed covers" "nm_other:FAIL: $rf/nm.state does not say that networking is on at the next start" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
     "run_dies:FAIL: no run of offline left its lines"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch offline)"; rc=$?
     expect_contains "romfetch offline: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -10865,10 +10883,10 @@ def call(i, member, user):
         return "not-allowed"
     return "ok"
 def covers():
-    """The fake GameData1's box art: {entry id: (its token, the bytes of its file)} in ROMART (named <id>-<token>.webp)."""
+    """The fake GameData1's box art: {entry id: (its token, the bytes of its file)} in ROMART (named <id>-cover-<token>.webp)."""
     if not ROMART or not os.path.isdir(ROMART):
         return {}
-    return {f.split("-", 1)[0]: (f.split("-", 1)[1].split(".")[0], open(os.path.join(ROMART, f), "rb").read()) for f in os.listdir(ROMART)}
+    return {f.split("-")[0]: (f.split("-")[2].split(".")[0], open(os.path.join(ROMART, f), "rb").read()) for f in os.listdir(ROMART)}
 def open_art(i, ids, user):
     """The manager's OpenArt line, as vm-platform-probe.py prints it (ADR-048 A33)."""
     s = call(i, "OpenArt", user)
@@ -10891,7 +10909,7 @@ def delete_artwork(i, user):
             st["changed"] = had
         # With artwork on ruya-gamedata fetches the covers again (RUY-1824).
         if had and st["artwork"]:
-            open(os.path.join(ROMART, "%s-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
+            open(os.path.join(ROMART, "%s-cover-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
     return s
 common_tool()
 if tool == "probe":
@@ -11162,7 +11180,7 @@ os.makedirs(mb + "/romart", exist_ok=True)
 with open(mb + "/arts", "w", newline="\n") as lines:
     for n in range(32):
         eid, token, data = one if n == 0 else "c0ffeeca%024x" % n, "c0ff%04x" % n, b"cover %d" % n
-        open("%s/romart/%s-%s.webp" % (mb, eid, token), "wb").write(data)
+        open("%s/romart/%s-cover-%s.webp" % (mb, eid, token), "wb").write(data)
         lines.write("%s:%s:O_RDONLY:%s\n" % (eid, token, hashlib.sha1(data).hexdigest()))
 PYEOF
 cat > "$mb/roms-check.sh" <<SHEOF

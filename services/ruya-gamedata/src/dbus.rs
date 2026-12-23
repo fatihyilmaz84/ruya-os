@@ -18,7 +18,9 @@ use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
-use crate::art::ArtStore;
+use ruya_ids::ArtRole;
+
+use crate::art::{ArtStore, Tokens};
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
@@ -465,10 +467,7 @@ impl GameDataIface {
             let c = self.read()?;
             let page = c.entries(&f, offset, limit)?;
             let art = self.art.tokens()?;
-            Ok(page
-                .into_iter()
-                .map(|e| entry_record(e, art.of(&e.id)))
-                .collect())
+            Ok(page.into_iter().map(|e| entry_record(e, &art)).collect())
         });
         match page {
             Ok(records) => (Status::Ok.as_str().to_owned(), records),
@@ -487,10 +486,7 @@ impl GameDataIface {
             let c = self.read()?;
             let page = c.manage_entries(&f, offset, limit)?;
             let art = self.art.tokens()?;
-            Ok(page
-                .into_iter()
-                .map(|e| manage_record(e, art.of(&e.id)))
-                .collect())
+            Ok(page.into_iter().map(|e| manage_record(e, &art)).collect())
         }))
     }
 
@@ -849,9 +845,22 @@ fn dict<'a>(entries: impl IntoIterator<Item = (&'a str, Value<'static>)>) -> Dic
         .collect()
 }
 
-/// The `Entry` record `ListEntries` serves, `art` the token of its box art ("" for none,
-/// `art::Tokens::of`; public for the contract test).
-pub fn entry_record(e: &Entry, art: &str) -> Dict {
+/// The `Entry` record `ListEntries` serves, with the tokens `art` holds for it (public for the
+/// contract test).
+pub fn entry_record(e: &Entry, art: &Tokens) -> Dict {
+    let mut record = shared_record(e, art);
+    // The picture behind it (ADR-048 A35 point 13): the console's own, so the manager's record,
+    // which an app reads, has neither.
+    let token = |role| Value::from(art.of(&e.id, role).to_owned());
+    record.extend(dict([
+        ("art_snap", token(ArtRole::Snap)),
+        ("art_title", token(ArtRole::Title)),
+    ]));
+    record
+}
+
+/// What the `Entry` and the `ManageEntry` record have in common.
+fn shared_record(e: &Entry, art: &Tokens) -> Dict {
     let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
     let members: Vec<(String, u64, HashMap<String, String>)> = e
         .members
@@ -876,7 +885,7 @@ pub fn entry_record(e: &Entry, art: &str) -> Dict {
         // the file's stem and `region` is absent.
         ("identified", Value::from(e.identified())),
         // The version token of its box art (RUY-1796); "" when it has none.
-        ("art", Value::from(art.to_owned())),
+        ("art", Value::from(art.of(&e.id, ArtRole::Cover).to_owned())),
     ];
     if let Some(region) = &e.region {
         entries.push(("region", Value::from(region.clone())));
@@ -887,8 +896,8 @@ pub fn entry_record(e: &Entry, art: &str) -> Dict {
 /// The `ManageEntry` record `ManageList` serves: the Entry record and the manager's keys (public
 /// for the contract test). `match` is the matched row's sha1 ("" when unidentified); `missing` is
 /// empty until in-place locations exist.
-pub fn manage_record(e: &Entry, art: &str) -> Dict {
-    let mut record = entry_record(e, art);
+pub fn manage_record(e: &Entry, art: &Tokens) -> Dict {
+    let mut record = shared_record(e, art);
     record.extend(dict([
         ("location", Value::from(e.location())),
         ("match", Value::from(e.match_id().to_owned())),

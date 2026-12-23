@@ -1265,7 +1265,7 @@ Consequences: a port that does nothing about its library gets a status it can sh
 
 *As built (RUY-2164):* `roms::open_end` answers `too-many-fds` after the grant was read again and the instance was found alive, so a withdrawal while the set was opened stays `not-allowed`; the members' fds and the call's place go as on every error path and nothing is recorded as held open. `max_fds` 0 is refused with a malformed id, before GameData1 is asked. The launcher of an installed `.play` is the image's (`/usr/lib/ruyaos/play/launcher`, linked in as the `org.ruyaos.Play.Launcher` extension), so it changes with the door in one update and `METADATA_GENERATION` stays. `samples/rom-reader`'s `make test-libraries` runs libdbus and QtDBus against the mock's door and a cue with 20 tracks.
 
-**A35. A library's artwork: one connection for many pictures, an index in memory, and the picture behind a ROM** (answers RUY-1442 and RUY-1952; amends A14.2, A14.3, A14.5 and A14.6; wins where they differ). *Accepted (architect, 2026-12-23). as built by RUY-1442 for points 1 to 9 and the quota of point 11 (below); points 10 to 14 are to be built by RUY-1952*
+**A35. A library's artwork: one connection for many pictures, an index in memory, and the picture behind a ROM** (answers RUY-1442 and RUY-1952; amends A14.2, A14.3, A14.5 and A14.6; wins where they differ). *Accepted (architect, 2026-12-23). as built by RUY-1442 for points 1 to 9 and the quota of point 11 (below), by RUY-1952 for points 10 to 13 (A40; the shell does not draw the picture yet)*
 
 Context: each cover costs one helper process and one TLS handshake. Each store also lists and stats the whole art folder, each miss rewrites the missed file, and each arrival makes ruya-library read the whole collection, so a large library costs the square of its size. A network error ends the run until the next wake. A ROM has no picture for the background of its page.
 
@@ -1363,6 +1363,18 @@ Context: a port names every dump it can use, and the player mostly has one. A st
 Rejected: Always storing the keys of all given sha1s (the player would allow dumps the card never showed).
 
 Consequences: no signature or status changes. An allow the player gave for one ROM now counts whatever other sha1s the request names; the app gets nothing the player did not allow.
+
+**A40. The pictures behind the ROMs in the artwork queue** (answers RUY-1952; amends A35.10, A35.11, A38.1 and A38.3; wins where they differ). *Accepted (lead, 2026-12-23), built RUY-1952*
+
+Context: A35.10 asks no snap while a cover is wanted, and A38.1 draws the request after a failure from the whole queue. Both cannot hold once snaps are in the queue.
+
+1. **The order** is the covers (A35.7), then the snaps and title pictures, then what was set aside, covers among it, the longest waiting first (A38.3). The one request drawn after a failure comes from the whole queue, whatever its role. So no snap is asked before a cover that is not set aside, except that drawn one, at most 7 in a run. Were it drawn from the covers only, two covers that always fail would stop a run before any snap: no snap at all in a session of 5 minutes, as what was set aside is forgotten at each start.
+2. A cover that was set aside comes after the snaps at the next try too, so a few failing covers never use up a run's 8 failures before a snap is asked.
+3. **No room behind.** A snap or title picture refused at 3 GiB takes only the snaps and title pictures out of the run; the run and its tries go on for the covers. None is asked again, nor wanted, until the art folder weighs less than at that refusal, that is until files were removed: the service has that number in memory (A35.8). The 4 GiB quota and the 2 GiB reserve stop everything, as before.
+
+Rejected: drawing from the covers only (point 1); set-aside covers before the snaps (point 2).
+
+*As built (RUY-1952, with A35 points 10 to 13; host-tested, VM checks pending: `vm-roms-check.sh art`, `vm-romfetch-check.sh art` and `offline`):* `ruya_ids::ArtRole` and the file names; `covers.rs` `Covers::wants` says what an entry lacks, `schedule.rs` `Queue::behind` holds the snaps and title pictures. A title picture joins the queue when its snap is missed, also when another entry of the same match found that out. When a picture is refused for room, the next one is asked at the first wake or try after files were removed; a removal alone starts none. An art file of the old name form (no role) is no art any more: the start's sweep removes it and the cover is fetched again.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 

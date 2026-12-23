@@ -596,5 +596,9 @@ pub(crate) fn art_files(w: &World) -> Vec<String> {
 }
 
 pub(crate) fn art_of(w: &World, id: &str) -> String {
-    w.art.tokens().unwrap().of(id).to_owned()
+    w.art
+        .tokens()
+        .unwrap()
+        .of(id, ruya_ids::ArtRole::Cover)
+        .to_owned()
 }
