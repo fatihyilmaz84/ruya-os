@@ -650,6 +650,22 @@ Item {
             tryVerify(() => pill(6).visible && pill(11).visible, 2000)
         }
 
+        // Releases the held OpenArt call once all `cards` covers wait, and after their answers checks the calls (RUY-2188):
+        // the first takes what had asked by then, one more for each 16 of the rest, and no cover twice. However slowly the
+        // cards are made, the number follows from that rule. Returns the ids asked for.
+        function releaseArtCall(cards) {
+            tryVerify(() => RomsManage.mockArtState().waiting === cards, 20000,
+                      cards + " covers asked for, waiting: " + RomsManage.mockArtState().waiting)
+            RomsManage.mockHold("OpenArt", false)
+            tryVerify(() => RomsManage.mockArtState().waiting === 0, 20000, "every cover is answered")
+            const calls = RomsManage.mockArtState().calls
+            compare(calls.length, 1 + Math.ceil((cards - calls[0].length) / 16), "calls of " + calls.map(ids => ids.length))
+            const asked = calls.reduce((all, ids) => all.concat(ids), [])
+            compare(asked.length, cards, "no cover is asked for twice")
+            compare(new Set(asked).size, cards)
+            return asked
+        }
+
         function imageOf(card) {
             return findChild(card, "artImage")
         }
@@ -669,12 +685,18 @@ Item {
         // letter and asks for nothing. The focused card's glow takes the picture's colour.
         function test_a_games_card_shows_its_box_art() {
             const token = "sys1"                                      // another one for each test: Qt Quick keeps the pictures of a URL
+            // Four covers: with fewer, one call per card would look like the rule.
+            const covers = [gamma, idOf(60), idOf(65), idOf(66)]
             RomsManage.mockPut([{ id: gamma, art: token }, { id: idOf(60), title: "Wide", system: "psx", art: token },
+                                { id: idOf(65), title: "Third", system: "psx", art: token },
+                                { id: idOf(66), title: "Fourth", system: "psx", art: token },
                                 { id: idOf(61), title: "Bare", system: "psx" }])
             RomsManage.mockArt(idOf(60), "300x200")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
-            tryCompare(grid, "count", 3)
+            tryCompare(grid, "count", 5)
+            compare(releaseArtCall(4).slice().sort(), covers.slice().sort(), "none for the bare one")
             const wide = child(app, "entryCard_" + idOf(60))
             const card = child(app, "entryCard_" + gamma)
             verifyCover(card, true, "a cover")
@@ -685,8 +707,6 @@ Item {
             verify(findChild(bare, "artMonogram").visible)
             grid.currentIndex = grid.indexOfKey("entryId", gamma)
             tryVerify(() => card.focused && artOf(card).sampled, 5000, "the glow has the picture's colour")
-            compare(RomsManage.mockArtState().calls.length, 1, "one call for the screen")
-            compare(RomsManage.mockArtState().calls[0].slice().sort(), [idOf(60), gamma].sort(), "none for the bare one")
         }
 
         // The cover comes from every reading of the list: a renamed game keeps it (the same URL, no second call), a new token
@@ -723,14 +743,15 @@ Item {
             verifyCover(card, false, "left out")
             verifyCover(there, true, "there")
             const url = there.picture
+            const asked = RomsManage.mockArtState().calls.length      // one or two: this test's rule is what comes after
             RomsManage.mockArt(gamma, "")
             RomsManage.mockPut([{ id: idOf(64), title: "Another", system: "psx" }])
             verifyCover(card, true, "after the reading")
             compare(child(app, "entryCard_" + gamma), card, "the same card")
             compare(there.picture, url)
             const calls = RomsManage.mockArtState().calls
-            compare(calls.length, 2)
-            compare(calls[1], [gamma])
+            compare(calls.length, asked + 1)
+            compare(calls[asked], [gamma])
         }
 
         // Delete downloaded artwork takes the covers off an open page (the entries stay, the focus too).
@@ -747,20 +768,19 @@ Item {
             verify(card.focused)
         }
 
-        // What the covers of a system of 40 games cost: one ListEntries and as many OpenArt calls as 16 ids each need for the
-        // cards that exist, one after the other; the rest when the grid gets there.
+        // What the covers of a system of 40 games cost: one ListEntries, and OpenArt calls of 16 ids for the cards that
+        // exist, one after the other (releaseArtCall); the rest when the grid gets there.
         function test_what_the_covers_of_forty_games_cost() {
             seedMany("sys5")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
             compare(grid.count, 41)
             const cards = () => grid.contentItem.children.filter(c => c.objectName.startsWith("entryCard_"))
+            releaseArtCall(17)     // the row in view, the one that peeks and Qt's spare one: 18 cards, Gamma Saga without art
             tryVerify(() => cards().length > 0 && cards().every(c => c.picture === "" || imageOf(c).status === Image.Ready), 5000)
             const made = cards().filter(c => c.picture !== "").length
-            const calls = RomsManage.mockArtState().calls
-            compare(calls.reduce((n, ids) => n + ids.length, 0), made, "each card once, no card that does not exist")
-            verify(made >= 12 && made <= 24, made + " cards exist: the row in view, the one that peeks and Qt's spare ones")
-            compare(calls.length, Math.ceil(made / 16), "calls for " + made + " cards")
+            compare(made, 17, "each card once, no card that does not exist")
             compare(entriesSpy.count, 1)
         }
 
