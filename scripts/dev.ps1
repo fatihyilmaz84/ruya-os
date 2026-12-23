@@ -175,7 +175,9 @@ function Invoke-Native([string]$Name, [scriptblock]$Block) {
 # cl/link) held a cold configure or the Rust tests for 10 minutes to 2 hours. So: no -Wait, wait on the main
 # process only, read the files with a share mode that lets an orphan keep its write handle open. The same
 # loop is the watchdog: a step whose files stay the same size for RUYA_STALL_MINUTES (default 10) prints one
-# STALLED line naming the step; it never kills anything (the wait goes on).
+# STALLED line naming the step; it never kills anything (the wait goes on), unless the caller gives -LimitMin.
+# -LimitMin (RUY-2197): past it the step and every process it started are ended, also one whose own parent is gone
+# (Git Bash leaves such: a kill by parent and child misses them), through a job object. LimitHit says so.
 function Get-StallMinutes {
     $n = 0.0
     if ($env:RUYA_STALL_MINUTES -and [double]::TryParse($env:RUYA_STALL_MINUTES, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -gt 0) { return $n }
@@ -187,14 +189,21 @@ function Read-SharedText([string]$Path) {
     try { return (New-Object IO.StreamReader($fs, $true)).ReadToEnd() } finally { $fs.Dispose() }
 }
 # -Clock: self-check only (RUY-2048), minutes that go on when the check says so, not when the PC is slow.
-function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock) {
+function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock, [double]$LimitMin = 0) {
     $dir = Join-Path $Repo "output"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $outFile = Join-Path $dir "$Tag.out.txt"
     $errFile = Join-Path $dir "$Tag.err.txt"
+    # Made before the start: the step is put into it at once, before it starts processes of its own.
+    $job = if ($LimitMin -gt 0) { New-ProcessJob }
     $p = Start-Process $Exe -ArgumentList $ArgumentList -WorkingDirectory (Get-Location).Path `
         -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
     $null = $p.Handle   # keeps the exit code readable after the exit
+    if ($job -and -not [RuyaOS.ProcessJob]::AssignProcessToJobObject($job, $p.Handle) -and -not $p.HasExited) {
+        $p.Kill()
+        throw "$Tag could not be put into a job object, so its time limit would not hold"
+    }
+    $limitHit = $false
     $stepName = if ($script:StepName) { $script:StepName } else { $Tag }
     $stallMin = Get-StallMinutes
     $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
@@ -206,6 +215,12 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
     while (-not $p.WaitForExit(250)) {
         # The clock before the files: what a step wrote up to $now is in the size.
         $now = & $Clock
+        if ($job -and $now -ge $LimitMin) {
+            $limitHit = $true
+            $null = [RuyaOS.ProcessJob]::TerminateJobObject($job, 1)
+            $p.WaitForExit()
+            break
+        }
         $size = 0L
         foreach ($f in $files) { $f.Refresh(); if ($f.Exists) { $size += $f.Length } }
         if ($size -ne $lastSize) { $lastSize = $size; $quietSince = $now; continue }
@@ -219,7 +234,23 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
         }
     }
     $text = ((Read-SharedText $outFile) + (Read-SharedText $errFile)).TrimEnd()
-    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
+    if ($job) { $null = [RuyaOS.ProcessJob]::CloseHandle($job) }
+    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text; LimitHit = $limitHit }
+}
+
+# A Windows job object: what a process in it starts is in it too, whatever becomes of the parents.
+function New-ProcessJob {
+    if (-not ("RuyaOS.ProcessJob" -as [type])) {
+        Add-Type -Namespace RuyaOS -Name ProcessJob -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateJobObject(IntPtr security, string name);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);
+'@
+    }
+    $job = [RuyaOS.ProcessJob]::CreateJobObject([IntPtr]::Zero, $null)
+    if ($job -eq [IntPtr]::Zero) { throw "no job object: a time limit would not hold" }
+    return $job
 }
 
 # One cargo-deny call: its report goes into the log, the exit code is returned.
@@ -692,18 +723,22 @@ function Test-QmlShardRunner {
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
-            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) exec sleep 600;;`n" +
+            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) trap '' TERM; exec sleep 600;;`n" +
             "  *) echo 'Totals: 3 passed, 0 failed, 1 skipped, 0 blacklisted, 5ms' > `"`$log`";;`nesac`n"
         $fakePath = Join-Path $fx "fake-tst.sh"
         [IO.File]::WriteAllText($fakePath, $fake, (New-Object System.Text.UTF8Encoding($false)))
         # Only the hanging file gets the real limit of 2 s: a loaded PC can need longer for a file that ends (RUY-2048).
         $limitHang = Join-Path $fx "limit-hang.sh"
-        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift; `"`$@`";; esac; }`n" +
+        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift 3; `"`$@`";; esac; }`n" +
             "export -f timeout`nexec bash `"`$@`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:RUYA_QML_TIMEOUT = "2"
         $logsSh = (Join-Path $fx "logs-sh") -replace '\\', '/'
-        $out = (& $bash ($limitHang -replace '\\', '/') ((Join-Path $PSScriptRoot "run-qml-tests.sh") -replace '\\', '/') ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
-        $shExit = $LASTEXITCODE
+        # The hanging file ignores the polite signal, so only the script's -k ends it. The limit on the whole call is for a
+        # hang of Git Bash itself: its timeout and sleep once stood still for an hour, and docs with them (RUY-2197).
+        $shArgs = @($limitHang, (Join-Path $PSScriptRoot "run-qml-tests.sh"), $fakePath, "2", $logsSh, $fx | ForEach-Object { "`"$($_ -replace '\\', '/')`"" })
+        $sh = Invoke-NativeCaptured $bash $shArgs "shard-runner-sh" -LimitMin 3
+        $out = $sh.Text
+        $shExit = if ($sh.LimitHit) { "none: ended after 3 minutes" } else { $sh.ExitCode }
         Remove-Item Env:\RUYA_QML_TIMEOUT -ErrorAction SilentlyContinue
         $shOk = ($shExit -eq 1) -and ($out -match 'tst_fail: failed .*logs-sh/tst_fail\.txt') -and ($out -match 'tst_crash: crashed or hung .*logs-sh/tst_crash\.txt') `
             -and ($out -match 'tst_hang: crashed or hung .*logs-sh/tst_hang\.txt') -and ($out -notmatch 'tst_ok\d: ') `
@@ -3704,6 +3739,7 @@ function Test-ScriptSelfChecks {
     Test-StageTimesFormat
     Test-NativeCapture
     Test-NativeCaptureStalls
+    Test-NativeCaptureLimit
     Step "services\target limit self-check (RUY-2066)"
     Test-RustTargetLimit
     Test-CMakeConfigureCapture
@@ -3749,6 +3785,38 @@ function Test-NativeCapture {
         -and ($global:Error.Count -eq $errBefore)
     if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
     Record "native capture self-check (stderr comes back as text and an exit code, with no error record)" $ok
+}
+
+# Self-check (RUY-2197): past -LimitMin a step ends with everything it started, also a process whose parent is gone. The
+# clock passes the limit when that process has written its pid, so a slow PC decides nothing.
+function Test-NativeCaptureLimit {
+    $ps = (Get-Command powershell).Source
+    $fx = Join-Path $Repo "output\native-capture-limit-fixture"
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $fx | Out-Null
+    $pidFile = Join-Path $fx "orphan.pid"
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $start = "`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile {0}'; `$i.UseShellExecute = `$false; `$c = [Diagnostics.Process]::Start(`$i)`n"
+    $middle = Join-Path $fx "middle.ps1"
+    [IO.File]::WriteAllText($middle, ($start -f "-Command Start-Sleep 120") + "[IO.File]::WriteAllText('$($pidFile -replace "'", "''")', [string]`$c.Id)`n", $utf8)
+    $top = Join-Path $fx "top.ps1"
+    [IO.File]::WriteAllText($top, ($start -f "-File `"$($middle -replace "'", "''")`"") + "`$c.WaitForExit(); 'middle gone'; Start-Sleep 120`n", $utf8)
+    $topOut = Join-Path $Repo "output\native-capture-limit.out.txt"
+    $clock = { if ((Read-SharedText $topOut) -match "middle gone") { 5 } else { 0 } }
+    $orphan = $null
+    try {
+        $r = Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$top`"") "native-capture-limit" $clock -LimitMin 5
+        $orphanPid = [int](Get-Content -LiteralPath $pidFile)
+        $orphan = Get-Process -Id $orphanPid -ErrorAction SilentlyContinue
+        $orphanGone = -not $orphan -or $orphan.WaitForExit(10000)
+        $quick = Invoke-NativeCaptured $ps @("-NoProfile", "-Command", "`"exit 3`"") "native-capture-limit" -LimitMin 5
+        $ok = $r.LimitHit -and $orphanGone -and -not $quick.LimitHit -and $quick.ExitCode -eq 3
+        if (-not $ok) { Write-Host "    limit hit $($r.LimitHit), orphan gone $orphanGone; a quick step: limit hit $($quick.LimitHit), exit $($quick.ExitCode)" -ForegroundColor Yellow }
+    } finally {
+        if ($orphan -and -not $orphan.HasExited) { $orphan.Kill() }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "native capture limit self-check (a step past its limit ends with a process whose parent is gone; one inside it keeps its exit code)" $ok
 }
 
 # Self-check (RUY-1714): a step returns when its own process exits even though a child it left behind (the
