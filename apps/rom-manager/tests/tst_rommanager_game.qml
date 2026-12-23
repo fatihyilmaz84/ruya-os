@@ -623,12 +623,56 @@ Item {
             compare(page.condition, "ready", "the page does not turn into the failed state")
             compare(page.title, "Gamma Saga", "the record that was read stays")
             verify(child(page, "gamePlay").activeFocus, "the focus stays")
-            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again in a moment.")
+            compare(textOf(page, "gameRefusal"), "This page may be out of date. Open the game again to update it.")
             compare(child(page, "gameRefusal").color, Theme.errorText)
+            hooks.setLanguage("tr")
+            tryCompare(child(page, "gameRefusal"), "text", "Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.")
             RomsManage.mockFail("ListEntries", "")
             RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 3" }])
             tryCompare(page, "title", "Gamma Saga 3")
             verify(!shownIn(page, "gameRefusal"), "the caption went with the good answer")
+        }
+
+        // A refused read of a game already shown is read again by itself, without an EntriesChanged (RUY-1627).
+        function test_a_refused_re_read_recovers_by_itself() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const entry = app.page.entry
+            entry.retryAfterMs = 100
+            RomsManage.mockFail("ListEntries", "busy")
+            entry.reload()
+            tryCompare(entry, "status", "busy")
+            RomsManage.mockFail("ListEntries", "")
+            tryCompare(entry, "status", "ok")
+            verify(!shownIn(app.page, "gameRefusal"), "the caption went")
+            verify(child(app.page, "gamePlay").activeFocus)
+        }
+
+        // One automatic read for a refusal, no loop; showing the page again reads once more. "not-allowed" is not read
+        // again by itself: no wait mends it.
+        function test_a_refused_re_read_is_tried_once() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const entry = page.entry
+            const answers = spyOn(RomsManage, "listEntriesFinished")
+            entry.retryAfterMs = 20
+            RomsManage.mockFail("ListEntries", "busy")
+            entry.reload()
+            tryCompare(answers, "count", 2)
+            wait(200)                                  // ten times the wait: nothing more comes
+            compare(answers.count, 2, "one automatic read")
+            verify(shownIn(page, "gameRefusal"))
+            RomsManage.mockFail("ListEntries", "")
+            page.visible = false
+            page.visible = true
+            tryCompare(entry, "status", "ok")
+            compare(answers.count, 3)
+
+            answers.clear()
+            RomsManage.mockFail("ListEntries", "not-allowed")
+            entry.reload()
+            tryCompare(answers, "count", 1)
+            wait(200)
+            compare(answers.count, 1)
         }
 
         // Only the newest call counts (RomEntry): an answer for a call that is not the page's (the Systems grid's, a system

@@ -35,7 +35,8 @@ import RuyaPlatform
 // A refused call (Play, Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons (the
 // sheet's own refused calls are a caption in the sheet, the same words),
 // never a toast; it clears with the next try and when EntriesChanged comes. A read refused after the game was shown (its
-// first answer) keeps the record and is a caption too; only a first answer that is refused is the failed state, and Try again
+// first answer) keeps the record and is a caption too ("This page may be out of date"), and the game is read again by
+// itself (RomEntry `stale`: once after a short wait, and when the page is shown again); only a first answer that is refused is the failed state, and Try again
 // reads the game again. A refusal of "not-found", and the record going
 // (EntriesChanged names the id as removed), take the page away: `popRequested()`.
 //
@@ -166,7 +167,7 @@ RomPage {
     readonly property string factKeys: reader.loaded ? facts.map(f => f.key).join("|") : ""
 
     // The caption under the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
-    // A refused read of a game already shown has its words too (the record stays): the same table, no page words.
+    // A refused read of a game already shown has one sentence of its own (`refusalText`; the record stays).
     readonly property var refusalWords: ({
         "not-found": qsTr("This game is gone from the library."),
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
@@ -184,7 +185,16 @@ RomPage {
     })
     readonly property string refusalText: starting.problem !== "" ? refusalCaption(starting.problem, playWords)
         : refusal !== "" ? refusalCaption(refusal, refusalWords)
-        : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
+        : !reader.stale ? ""
+        : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
+        : qsTr("This page may be out of date. Open the game again to update it.")
+
+    // On screen: shown, in the app's active window.
+    readonly property bool onScreen: visible && Window.active
+    onOnScreenChanged: {
+        if (onScreen && reader.stale && reader.call === 0)
+            reader.reload()
+    }
 
     // ---- the actions ----
 
