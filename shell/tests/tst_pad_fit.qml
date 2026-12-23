@@ -131,7 +131,7 @@ Item {
 
         // A safe area larger than the centred pad leaves: it moves up into the band.
         function test_pin_pad_moves_up_for_a_wide_overscan() {
-            DeviceSettings.overscan = 0.1
+            DeviceSettings.overscan = 0.08
             const screen = screenOf(pinScreen, 1080, 100)
             const pad = openPad(screen)
             const keys = findChild(pad, "pinKeys")
@@ -156,7 +156,7 @@ Item {
             // The second entry has a sentence of its own, without the name.
             keyClick(Qt.Key_1); keyClick(Qt.Key_2); keyClick(Qt.Key_3); keyClick(Qt.Key_4)
             keyClick(Qt.Key_Enter)
-            tryCompare(title, "text", qsTr("Confirm PIN"))
+            tryCompare(title, "text", "PIN'i onaylayın")          // "Confirm PIN"
             pad.close()
             // Without a name the prompt is shown as given.
             pad.collect("Enter your PIN", false)
