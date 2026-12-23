@@ -8,7 +8,7 @@
 #include <vector>
 
 // The UI cues that sound now, summed into one stream (RUY-2198): interleaved float stereo at
-// SoundTheme::CueSampleRate, pulled by CueOutput's QAudioSink. It has data only while a cue sounds, so the
+// CueFile::SampleRate, pulled by CueOutput's QAudioSink. It has data only while a cue sounds, so the
 // sink's buffer runs empty between cues and the next one is not queued behind silence.
 // Not thread-safe: it lives on one thread, CueOutput's, with the sink that reads it.
 class CueMixer : public QIODevice

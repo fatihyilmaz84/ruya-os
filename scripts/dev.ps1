@@ -13,7 +13,7 @@
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files, then qmllint and the test member lint
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
-#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849) and the kit's lints
+#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all nine; RUY-1849) and the kit's lints
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
@@ -3713,7 +3713,7 @@ function Test-KitBoundary {
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
     Record "kit boundary lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
-    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a QtMultimedia include outside the app host, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a QtMultimedia include outside the cue player, a cue player include in the kit, an app or a sample, a SoundEffect, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
 }
 
 # RUY-1733: the hint bar's dimmed rule lives in ControlState.resolveHints only (ADR-054): scripts\lint-hint-resolver.ps1
@@ -4078,11 +4078,12 @@ function Do-Shell {
 # module from that folder offscreen, instantiates every type of the generated qmldir and checks that
 # ThemeSource and the kit's other singletons resolve. RUY-1469: tst_ruyakit_hooks links the shared
 # library and registers test providers (ThemeSource, Sfx, InputSource): the host hooks' own tests.
-# RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices).
+# RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices),
+# RUY-2200: tst_kitcues its private cue player (RuyaKitCues).
 # RUY-1407 (ADR-015 A3.1): the same build makes RuyaPlatform (shell\kit\platform), the Platform1 bindings;
 # tst_ruyaplatform runs its QML tests on the mock backends, tst_platform_contract checks its member table
 # against api\dbus\org.ruyaos.Platform1.xml and the facades against the table; tst_boxart (RUY-1800) plays the door for the box art's loader. RUY-1783 (ADR-015 A4): the same
-# build makes RuyaAppHost (shell\kit\apphost), the app's host library; tst_ruyaapphost is its conformance test.
+# build makes RuyaAppHost (shell\kit\apphost), the app's host library; tst_ruyaapphost is its conformance test, tst_apphost_library loads the built library.
 function Test-RuyaKitModule {
     Step "RuyaKit, RuyaPlatform and RuyaAppHost (shell\kit alone, SHARED; their tests offscreen)"
     Build-RuyaKitModule
@@ -4096,10 +4097,12 @@ $KitRunners = [ordered]@{
     "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
     "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
     "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
+    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled, a changed and a failed output, the player's thread)"
     "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
     "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     "tst_boxart" = "RuyaPlatform box art (tst_boxart: the loader's batches, rate and refusals, the cache, the picture checks)"
     "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource and InputSource providers, the app's pad, the AppSfx cues, install())"
+    "tst_apphost_library" = "RuyaAppHost library (tst_apphost_library: the built library as an app links it; install() fills the kit's hooks)"
 }
 
 # Runs the named kit runners (keys of $KitRunners) from the kit build, offscreen on the mocks, one Record each.

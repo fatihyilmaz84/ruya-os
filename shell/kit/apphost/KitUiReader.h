@@ -1,7 +1,5 @@
 #pragma once
 
-#include "RuyaAppHostGlobal.h"
-
 #include <QByteArray>
 #include <QFileSystemWatcher>
 #include <QJsonObject>
@@ -27,7 +25,7 @@
 // the defaults stay: the reader never watches the parent to wait for it (the parent is the shell's, 0711).
 //
 // Experimental (ADR-022): internal to the app host until the app template (RUY-111) publishes it.
-class RUYAAPPHOST_EXPORT KitUiReader : public QObject
+class KitUiReader : public QObject
 {
     Q_OBJECT
 

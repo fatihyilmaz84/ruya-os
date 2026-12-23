@@ -15,6 +15,10 @@ How sound gets from your game to the speakers, what the console does with the ou
 7. **A playback stream that starves for 5 s is paused** by the sound server and resumes at your next write. This happens frozen or not: a game that only feeds sound on events, or a player that stops writing on a menu, gets it too. It is not an error: the stream stays connected, and you need not reopen it. Not verified yet: what libpulse reports to you at that moment, how much later the first sound after such a pause starts, and whether recording streams are touched. If your timing after a long silence matters (a rhythm game, voice chat), keep writing silence; that costs nothing. The 5 s is a tuning value of the console, not a promise.
 7. **Keep latency sensible.** Buffers of about 20 ms or less for effects; do not rely on exact figures yet, they have not been measured on the console.
 
+## Sounds in a Qt app
+
+**Do not use `SoundEffect` (`QSoundEffect`).** In every Qt before 6.12.2, the console's runtime included, it can end a finished sound on the wrong thread; the app's event loop then spins for ever and the app hangs (QTBUG-151895). For your own sounds use `QAudioSink` with a mixer of yours, SDL audio or another library. The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file.
+
 ## Example: SDL 3
 
 A short sound effect, with no failure when there is no device (from `samples/hello-game/src/main.c`):
