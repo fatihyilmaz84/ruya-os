@@ -28,7 +28,7 @@ use crate::limits::{
 };
 use crate::registry::Registry;
 use crate::roms_manage::ManagerApps;
-use crate::store::{Choice, Choices, Store, WriteError};
+use crate::store::{Choice, Choices, Store, WriteError, MAX_COVERS};
 use crate::Status;
 
 /// Which profiles a call is taken from.
@@ -671,7 +671,17 @@ impl Platform {
             .cloned()
             .collect();
         for sha1 in matched {
-            let status = self.store_answer(who, &rom_key(sha1), false, covers.clone(), by);
+            // Refused before, by a card of another instance that was open too: what that no covers stays.
+            let key = rom_key(sha1);
+            let mut all = own
+                .get(&key)
+                .map_or_else(BTreeSet::new, |no| no.covers.clone());
+            for covered in &covers {
+                if all.len() < MAX_COVERS {
+                    all.insert(covered.clone());
+                }
+            }
+            let status = self.store_answer(who, &key, false, all, by);
             if status != Status::Ok {
                 return status;
             }

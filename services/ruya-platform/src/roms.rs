@@ -5020,6 +5020,24 @@ pub(crate) mod tests {
         assert_eq!(ends(&t, &apps[1], &[sha1(99)]), ("cancelled", false));
     }
 
+    /// Two instances with a card open at once, each naming the same copy and another dump: the second
+    /// no keeps what the first covers.
+    #[test]
+    fn a_second_refusal_of_a_copy_keeps_what_the_first_covers() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let first = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(98)]));
+        let second = t.request(&apps[1], "hash", &hash("snes", &[sha1(1), sha1(99)]));
+        for opened in [first, second] {
+            assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        }
+        t.notices();
+        assert_eq!(rows(&t).len(), 1);
+        for n in [1, 98, 99] {
+            let end = ends(&t, &apps[2], &[sha1(n)]);
+            assert_eq!(end, ("cancelled", false), "dump {n}");
+        }
+    }
+
     /// A no beside an unset copy asks nobody; beside an allow it stops only its own copy, also when
     /// a library key is what allows; with the allowed one gone it is `cancelled`.
     #[test]
