@@ -164,7 +164,11 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // No runner.json: the copy is Valve's proton, started through its default entry `proton`.
     let a = t.path().join("a");
     wine_with(&a, edit, true, true);
-    put(&a, "components/proton/proton", b"x");
+    put(
+        &a,
+        "components/proton/proton",
+        b"A stand-in for Valve's proton: no program.\n",
+    );
     put(&a, "licences/proton-BSD-3-Clause.txt", b"x");
     assert_ok(&build(&a, &[]).0);
     let o = resolution(&a, &["--system-proton-ge", "GE-Proton10-9"]);
@@ -189,7 +193,11 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // The same package with a runner.json that declares proton-ge: the system GE-Proton counts.
     let b = t.path().join("b");
     wine_with(&b, edit, true, true);
-    put(&b, "components/proton/bin/proton", b"x");
+    put(
+        &b,
+        "components/proton/bin/proton",
+        b"A stand-in for GE-Proton: no program.\n",
+    );
     put(
         &b,
         "components/proton/runner.json",
@@ -206,7 +214,11 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     // read leniently: the launcher and the importer parse the same file the same way.
     let c = t.path().join("c");
     wine_with(&c, edit, true, true);
-    put(&c, "components/proton/bin/proton", b"x");
+    put(
+        &c,
+        "components/proton/bin/proton",
+        b"A stand-in for GE-Proton: no program.\n",
+    );
     put(
         &c,
         "components/proton/runner.json",
