@@ -145,7 +145,8 @@
 #            file written into it as ruya-gamedata the way the store writes one (umask 077, then fchmod 0640) is 640
 #            ruya-gamedata:ruya-shell (the folder's setgid gives the group); ruya-shell opens it, a profile uid cannot
 #            (EACCES); with two planted entries (the service restarted around them) ListEntries carries the planted
-#            file's token as `art` and "" for the other; OpenArt (a batch, ADR-048 A33) of the two, of an id no entry has and
+#            file's token as `art` and "" for the other, a planted snap's as `art_snap` and a title picture's as
+#            `art_title`, which ManageList does not name (RUY-1952); OpenArt (a batch, ADR-048 A33) of the two, of an id no entry has and
 #            of the first again answers ok with one record, the file's id and token and one O_RDONLY fd of it that
 #            never reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), ok and
 #            nothing when none of the ids has art, invalid-argument for one that is not an id among good ones and for
@@ -162,7 +163,7 @@
 #            m001.bin to m127.bin, the primary m001.bin (the largest set, ADR-048 A10 point 3, in the order
 #            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307), and 32 covers, the most one art call
 #            takes (ADR-048 A33): of the single file and of 31 more single files planted for them, each a file of
-#            the art store's form ($art_dir/<id>-<token>.webp, 0640, written as ruya-gamedata) with a token and
+#            the art store's form ($art_dir/<id>-cover-<token>.webp, 0640, written as ruya-gamedata) with a token and
 #            bytes of its own, which `seedart` names (Roms.OpenRomArt, RomsManage.OpenArt)
 #            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
 #            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it; `seed chip8 <file>
@@ -241,7 +242,7 @@ mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 sc_dup="$(id_of 30)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
-art_token=c0ffee01
+art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
 # seed big's 32 covers: "<entry id> <token> <bytes>" a line, the single file's first. The other 31 entries are planted
 # for their covers alone; their ids have a start of their own, which unplant removes.
 seed_cover_ids=c0ffeeca
@@ -640,7 +641,7 @@ seed() {
         specs+=("$seed_big:$(big_members)"); want=34; word="34 (31 of them for their covers)"
         # The covers' entries (the first is the single file above), one chown for all of them.
         while read -r id token bytes; do
-            arts+=("$art_dir/$id-$token.webp" "$bytes")
+            arts+=("$art_dir/$id-cover-$token.webp" "$bytes")
             [ "$id" = "$seed_one" ] && continue
             mkdir -p "$coll/$sys/$id" && echo "$id" > "$coll/$sys/$id/cover.nes"
             roms+=("$coll/$sys/$id"); specs+=("$id:cover.nes")
@@ -685,7 +686,7 @@ seed_chip8() {
 # seed cover <file> <picture>: seed chip8 <file> with <picture> as the entry's box art, written as the art store writes it
 # (check_art) before the restart that reads the tokens.
 seed_cover() {
-    local f="$art_dir/$seed_c8-$art_token.webp"
+    local f="$art_dir/$seed_c8-cover-$art_token.webp"
     [ -f "$2" ] || { bad "no picture at '$2'"; return; }
     backup_index
     as "$gd_user" sh -c "umask 077; cat > '$f' && chmod 0640 '$f'" < "$2" || { bad "ruya-gamedata cannot write $f"; return; }
@@ -773,7 +774,7 @@ check_manage() {
 
 # check_art: the box art folder, its files, OpenArt and DeleteArtwork (ADR-048 A14, RUY-1796).
 check_art() {
-    local out f user=ruya-platform
+    local out managed f user=ruya-platform
     echo "--- art: the box art folder and OpenArt (ADR-048 A14)"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     out="$(stat -c '%a %U %G' "$art_dir" 2>&1 | tr -d '\r')"
@@ -787,14 +788,23 @@ check_art() {
     write_index "$coll" "$art_one:one.nes" "$art_none:none.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     # The store's write (art.rs: created under the unit's UMask 0077, then fchmod 0640), as the cover fetch stores (RUY-1797); the planted entries are unidentified, so none is fetched.
-    f="$art_dir/$art_one-$art_token.webp"
+    f="$art_dir/$art_one-cover-$art_token.webp"
     as "$gd_user" sh -c "umask 077; printf ruya-check-art > '$f' && chmod 0640 '$f'" || { bad "ruya-gamedata cannot write $f"; return; }
     out="$(stat -c '%a %U %G' "$f" 2>&1 | tr -d '\r')"
     if [ "$out" = "640 $gd_user ruya-shell" ]; then pass "an art file is 640 $gd_user:ruya-shell (the folder's setgid gives the group)"; else bad "the art file is '$out', want 640 $gd_user ruya-shell"; fi
     expect "ruya-shell opens the art file" "$(as ruya-shell python3 -I "$helpers/vm-roms-probe.py" media-open "$art_dir" "${f##*/}" | tr -d '\r')" '^OPEN ok ruya-check-art$'
     expect "a profile uid cannot open it (EACCES)" "$(as "$profile_uid" python3 -I "$helpers/vm-roms-probe.py" media-open "$art_dir" "${f##*/}" | tr -d '\r')" '^OPEN EACCES$'
+    # The pictures behind the two (ADR-048 A35 point 11): a snap beside the cover, a title picture alone.
+    as "$gd_user" sh -c 'umask 077; for f; do printf behind > "$f" && chmod 0640 "$f" || exit 1; done' sh \
+        "$art_dir/$art_one-snap-$snap_token.webp" "$art_dir/$art_none-title-$title_token.webp" \
+        || { bad "ruya-gamedata cannot write the pictures behind"; return; }
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     out="$(call ListEntries 'a{sv}uu' 1 ids as 2 "$art_one" "$art_none" 0 500)"
+    expect "ListEntries carries the snap's token as art_snap" "$out" "\"art_snap\" s \"$snap_token\""
+    expect "and the title picture's as art_title" "$out" "\"art_title\" s \"$title_token\""
+    managed="$(as "$user" busctl --system call "$dest" "$opath" "$dest" ManageList 'a{sv}uu' 1 ids as 2 "$art_one" "$art_none" 0 500)"
+    expect "ManageList carries the cover's token too" "$managed" "\"art\" s \"$art_token\""
+    if echo "$managed" | grep -qE 'art_snap|art_title'; then bad "ManageList names a picture behind: '$managed'"; else pass "and names no picture behind (the console's own)"; fi
     expect "ListEntries carries the planted file's token as art" "$out" "\"art\" s \"$art_token\""
     expect "and \"\" for the entry without art" "$out" '"art" s ""'
     # ADR-048 A33: the ids that have no cover are left out, a repeated one is answered once.
@@ -803,7 +813,7 @@ check_art() {
     expect "it is that entry's: its id, its token and an O_RDONLY fd of the file" "$out" "^COVER id=$art_one token=$art_token kind=file flags=O_RDONLY mode=0640 bytes=14\$"
     expect "root cannot reopen it for writing: EROFS, the fd carries the read-only view" "$out" '^REOPEN art as root O_RDWR: EROFS'
     # RUY-1826: no fd without a cover (a placeholder pipe is a FIFO dbus-broker may not pass under SELinux).
-    expect "OpenArt of an entry without art and an id no entry has: ok and nothing" "$(probe gd-art "$art_none,$art_ghost")" '^ART status=ok covers=0 fds=0$'
+    expect "OpenArt of an entry without a cover (it has a title picture) and an id no entry has: ok and nothing" "$(probe gd-art "$art_none,$art_ghost")" '^ART status=ok covers=0 fds=0$'
     expect "OpenArt with an id that is not one beside a good one: invalid-argument and no fd" "$(probe gd-art "$art_one,../$art_one")" '^ART status=invalid-argument covers=0 fds=0$'
     expect "OpenArt of no id: invalid-argument and no fd" "$(probe gd-art "")" '^ART status=invalid-argument covers=0 fds=0$'
     expect "$unit is still active after those answers (still on the bus)" "$(systemctl is-active "$unit")" '^active$'
@@ -813,7 +823,9 @@ check_art() {
     expect "$user may call DeleteArtwork (its method_callers): ok" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" '^s "ok"$'
     out="$(ls -A "$art_dir" 2>&1)"
     if [ -z "$out" ]; then pass "DeleteArtwork emptied $art_dir"; else bad "DeleteArtwork left in $art_dir: $(echo "$out" | tr '\n' ' ')"; fi
-    expect "ListEntries then carries \"\" as art" "$(call ListEntries 'a{sv}uu' 1 ids as 1 "$art_one" 0 500)" '"art" s ""'
+    out="$(call ListEntries 'a{sv}uu' 1 ids as 1 "$art_one" 0 500)"
+    expect "ListEntries then carries \"\" as art" "$out" '"art" s ""'
+    expect "and as art_snap" "$out" '"art_snap" s ""'
     unplant
 }
 

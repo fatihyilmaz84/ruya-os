@@ -23,6 +23,7 @@
 
 pub mod art;
 pub mod art_folder;
+pub mod changes;
 pub mod collection;
 pub mod covers;
 pub mod dbus;

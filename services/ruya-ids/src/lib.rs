@@ -332,21 +332,55 @@ fn lower_hex_of(bytes: &[u8]) -> String {
     })
 }
 
-/// The longest version token of a ROM entry's box art (RUY-1796).
+/// The longest version token of a ROM entry's picture (RUY-1796).
 pub const MAX_ART_TOKEN: usize = 16;
 /// The random bytes of one art token ([`art_token_from`]): their hex fills [`MAX_ART_TOKEN`].
 pub const ART_TOKEN_BYTES: usize = MAX_ART_TOKEN / 2;
 
-/// A new version token of a ROM entry's box art from [`ART_TOKEN_BYTES`] random bytes (RUY-1797:
-/// a stored cover gets a new one each time), as [`entry_id_from`] makes an id: the caller draws
+/// A new version token of a ROM entry's picture from [`ART_TOKEN_BYTES`] random bytes (RUY-1797:
+/// a stored picture gets a new one each time), as [`entry_id_from`] makes an id: the caller draws
 /// the bytes, this crate formats them, always a [`valid_art_token`].
 pub fn art_token_from(random: [u8; ART_TOKEN_BYTES]) -> String {
     lower_hex_of(&random)
 }
-/// The extension of a box art file: the art store keeps WebP only.
+/// The extension of an art file: the art store keeps WebP only.
 pub const ART_EXTENSION: &str = "webp";
 
-/// The version token of a ROM entry's box art (GameData1's `art`, RUY-1796): 1 to
+/// Which picture of a ROM entry an art file is (ADR-048 A35 points 10 and 11): one file per entry
+/// and role. The names are Library1's art roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ArtRole {
+    /// The box art.
+    Cover,
+    /// A picture of the running game, drawn behind it.
+    Snap,
+    /// The picture of its title screen, when there is no snap.
+    Title,
+}
+
+impl ArtRole {
+    pub const ALL: [ArtRole; 3] = [ArtRole::Cover, ArtRole::Snap, ArtRole::Title];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArtRole::Cover => "cover",
+            ArtRole::Snap => "snap",
+            ArtRole::Title => "title",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<ArtRole> {
+        ArtRole::ALL.into_iter().find(|r| r.as_str() == word)
+    }
+}
+
+impl std::fmt::Display for ArtRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The version token of a ROM entry's picture (GameData1's `art`, RUY-1796): 1 to
 /// [`MAX_ART_TOKEN`] characters of `[0-9a-z]`, so it is safe in a file name and a new one names a
 /// new file (a reader's cache of the old one is never served for it).
 pub fn valid_art_token(token: &str) -> bool {
@@ -357,32 +391,34 @@ pub fn valid_art_token(token: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
-/// The file name of an entry's box art, `<entry-id>-<token>.webp`; `None` when `entry` is not a
-/// [`valid_entry_id`] or `token` not a [`valid_art_token`]. The one place that makes the name;
-/// [`parse_art_file_name`] is the one that reads it.
-pub fn art_file_name(entry: &str, token: &str) -> Option<String> {
+/// The file name of an entry's `role` picture, `<entry-id>-<role>-<token>.webp`; `None` when `entry`
+/// is not a [`valid_entry_id`] or `token` not a [`valid_art_token`]. The one place that makes the
+/// name; [`parse_art_file_name`] is the one that reads it.
+pub fn art_file_name(entry: &str, role: ArtRole, token: &str) -> Option<String> {
     (valid_entry_id(entry) && valid_art_token(token))
-        .then(|| format!("{entry}-{token}.{ART_EXTENSION}"))
+        .then(|| format!("{entry}-{role}-{token}.{ART_EXTENSION}"))
 }
 
-/// The box art folder (tmpfiles.d/ruyaos.conf, 2750 ruya-gamedata:ruya-shell): the one place its path
-/// is written. ruya-gamedata stores art there; ruya-library serves [`art_path`] to the shell, which
-/// reads it through the folder's group.
+/// The folder of the ROM entries' pictures (tmpfiles.d/ruyaos.conf, 2750 ruya-gamedata:ruya-shell):
+/// the one place its path is written. ruya-gamedata stores art there; ruya-library serves
+/// [`art_path`] to the shell, which reads it through the folder's group.
 pub const ART_DIR: &str = "/var/lib/ruyaos/romart";
 
-/// The full path of an entry's box art, [`ART_DIR`] and its [`art_file_name`]; `None` when `entry`
-/// is not a [`valid_entry_id`] or `token` not a [`valid_art_token`] (so a token that is "" - no art
-/// - or hostile never names a file).
-pub fn art_path(entry: &str, token: &str) -> Option<String> {
-    art_file_name(entry, token).map(|name| format!("{ART_DIR}/{name}"))
+/// The full path of an entry's `role` picture, [`ART_DIR`] and its [`art_file_name`]; `None` when
+/// `entry` is not a [`valid_entry_id`] or `token` not a [`valid_art_token`] (so a token that is ""
+/// - no such picture - or hostile never names a file).
+pub fn art_path(entry: &str, role: ArtRole, token: &str) -> Option<String> {
+    art_file_name(entry, role, token).map(|name| format!("{ART_DIR}/{name}"))
 }
 
-/// The entry id and the token of a box art file name ([`art_file_name`]'s exact form); `None` for
-/// any other name, so an odd name in the art folder is never served.
-pub fn parse_art_file_name(name: &str) -> Option<(&str, &str)> {
+/// The entry id, the role and the token of an art file name ([`art_file_name`]'s exact form);
+/// `None` for any other name, so an odd name in the art folder is never served.
+pub fn parse_art_file_name(name: &str) -> Option<(&str, ArtRole, &str)> {
     let stem = name.strip_suffix(ART_EXTENSION)?.strip_suffix('.')?;
-    let (entry, token) = stem.split_once('-')?;
-    (valid_entry_id(entry) && valid_art_token(token)).then_some((entry, token))
+    let (entry, rest) = stem.split_once('-')?;
+    let (role, token) = rest.split_once('-')?;
+    let role = ArtRole::from_word(role)?;
+    (valid_entry_id(entry) && valid_art_token(token)).then_some((entry, role, token))
 }
 
 /// After an [`art_file_name`] in its [`art_temp_name`]: the suffix `ruya_fs::temp_name` adds
@@ -391,12 +427,12 @@ const ART_TEMP_SUFFIX: &str = ".tmp";
 
 /// The name an art file is written under before its rename into place: its [`art_file_name`] and
 /// `.tmp`. Never an art file name itself; [`is_art_temp_name`] knows it.
-pub fn art_temp_name(entry: &str, token: &str) -> Option<String> {
-    art_file_name(entry, token).map(|name| format!("{name}{ART_TEMP_SUFFIX}"))
+pub fn art_temp_name(entry: &str, role: ArtRole, token: &str) -> Option<String> {
+    art_file_name(entry, role, token).map(|name| format!("{name}{ART_TEMP_SUFFIX}"))
 }
 
-/// The entry id and the token of an [`art_temp_name`]; `None` for any other name.
-pub fn parse_art_temp_name(name: &str) -> Option<(&str, &str)> {
+/// The entry id, the role and the token of an [`art_temp_name`]; `None` for any other name.
+pub fn parse_art_temp_name(name: &str) -> Option<(&str, ArtRole, &str)> {
     parse_art_file_name(name.strip_suffix(ART_TEMP_SUFFIX)?)
 }
 
@@ -774,21 +810,24 @@ mod tests {
         }
     }
 
-    /// RUY-1796: an art file name is `<entry-id>-<token>.webp` and nothing else; the parser reads
+    /// RUY-1796: an art file name is `<entry-id>-<role>-<token>.webp` and nothing else; the parser reads
     /// back exactly what the builder makes and refuses every other name.
     #[test]
     fn art_file_names_round_trip_and_nothing_else_parses() {
         let entry = entry_id_from([7; ENTRY_ID_BYTES]);
         for token in ["a", "0", "3f2a9c01", &"z".repeat(MAX_ART_TOKEN)] {
-            let name = art_file_name(&entry, token).unwrap();
-            assert_eq!(name, format!("{entry}-{token}.webp"));
-            assert_eq!(parse_art_file_name(&name), Some((entry.as_str(), token)));
-            let temp = art_temp_name(&entry, token).unwrap();
-            assert_eq!(temp, format!("{name}.tmp"));
-            assert!(is_art_temp_name(&temp));
-            assert_eq!(parse_art_temp_name(&temp), Some((entry.as_str(), token)));
-            assert!(!is_art_temp_name(&name));
-            assert_eq!(parse_art_file_name(&temp), None, "a temp name is never art");
+            for (role, word) in ArtRole::ALL.into_iter().zip(["cover", "snap", "title"]) {
+                let name = art_file_name(&entry, role, token).unwrap();
+                assert_eq!(name, format!("{entry}-{word}-{token}.webp"));
+                let parsed = Some((entry.as_str(), role, token));
+                assert_eq!(parse_art_file_name(&name), parsed);
+                let temp = art_temp_name(&entry, role, token).unwrap();
+                assert_eq!(temp, format!("{name}.tmp"));
+                assert!(is_art_temp_name(&temp));
+                assert_eq!(parse_art_temp_name(&temp), parsed);
+                assert!(!is_art_temp_name(&name));
+                assert_eq!(parse_art_file_name(&temp), None, "a temp name is never art");
+            }
         }
         for bad in [
             "",
@@ -800,20 +839,24 @@ mod tests {
             &"z".repeat(MAX_ART_TOKEN + 1),
         ] {
             assert!(!valid_art_token(bad), "{bad:?}");
-            assert_eq!(art_file_name(&entry, bad), None, "{bad:?}");
+            assert_eq!(art_file_name(&entry, ArtRole::Cover, bad), None, "{bad:?}");
         }
-        assert_eq!(art_file_name("abc", "a"), None);
+        assert_eq!(art_file_name("abc", ArtRole::Cover, "a"), None);
         for odd in [
-            format!("{entry}-a.png"),
-            format!("{entry}-A.webp"),
-            format!("{entry}a.webp"),
-            format!("{entry}-.webp"),
-            format!(".{entry}-a.webp"),
-            format!("{entry}-a.webp.tmp.tmp"),
-            format!("{entry}-a-b.webp"),
-            format!("{entry}-awebp"),
-            format!("x{entry}-a.webp"),
-            "ABCDEF0123456789ABCDEF0123456789-a.webp".to_owned(),
+            format!("{entry}-cover-a.png"),
+            format!("{entry}-cover-A.webp"),
+            format!("{entry}-Cover-a.webp"),
+            format!("{entry}-boxart-a.webp"),
+            format!("{entry}-a.webp"),
+            format!("{entry}--a.webp"),
+            format!("{entry}cover-a.webp"),
+            format!("{entry}-cover-.webp"),
+            format!(".{entry}-cover-a.webp"),
+            format!("{entry}-cover-a.webp.tmp.tmp"),
+            format!("{entry}-cover-a-b.webp"),
+            format!("{entry}-cover-awebp"),
+            format!("x{entry}-cover-a.webp"),
+            "ABCDEF0123456789ABCDEF0123456789-cover-a.webp".to_owned(),
             "..webp".to_owned(),
             ".tmp".to_owned(),
         ] {
@@ -828,12 +871,16 @@ mod tests {
     fn an_art_path_is_the_folder_and_the_file_name() {
         let entry = entry_id_from([7; ENTRY_ID_BYTES]);
         assert_eq!(
-            art_path(&entry, "3f2a9c01"),
-            Some(format!("/var/lib/ruyaos/romart/{entry}-3f2a9c01.webp"))
+            art_path(&entry, ArtRole::Snap, "3f2a9c01"),
+            Some(format!("/var/lib/ruyaos/romart/{entry}-snap-3f2a9c01.webp"))
         );
-        assert_eq!(art_path(&entry, ""), None, "no token, no art");
-        assert_eq!(art_path(&entry, "../x"), None);
-        assert_eq!(art_path("abc", "a"), None);
+        assert_eq!(
+            art_path(&entry, ArtRole::Cover, ""),
+            None,
+            "no token, no art"
+        );
+        assert_eq!(art_path(&entry, ArtRole::Cover, "../x"), None);
+        assert_eq!(art_path("abc", ArtRole::Cover, "a"), None);
     }
 
     #[test]

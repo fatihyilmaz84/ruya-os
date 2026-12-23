@@ -14,16 +14,20 @@ import RuyaShell
 //   dimmed    nodrive and importing (Import), absent (Play): the button keeps its focus, Accept says why
 //
 // How each is decided: the counts (PortCopy.matchState: 0, 1, 2 or more entries; absent when every match is on an absent
-// drive); *denied* is has or several plus a stored Not allowed on any of the port's `rom.<sha1>` keys for the signed-in
-// profile (the door answers a hash request "deny" for exactly that, services/ruya-platform roms.rs `probe`; a `roms.<system>`
-// or `roms.all` denial does not deny a hash request, so none of them counts); the import states are GameData's: Import
+// drive); *denied* is has or several where the door refuses a hash request for the signed-in profile (ADR-048 A39,
+// services/ruya-platform roms.rs `probe`): the port has a stored Not allowed on a `rom.<sha1>` key, and none of its copies here is
+// allowed, by its own key or, when that is unset, by `roms.<system>` or `roms.all` (a denial of those two does not
+// deny a hash request, so it never counts); the import states are GameData's: Import
 // available (a drive), the signed-in profile's running rom-import job, and whether the profile may import at all
 // (Platform.mayImport, the sheet's own rule). A failed read of the permissions is "not denied": a failure never dims Play.
 //
 // Reads, none per card and none per row: Platform.refreshPermissions(profile) once when the page opens, when it is
 // shown again (the Privacy page above may have changed a choice) and when the port gains a match (an import); nothing
-// else asks. An answer for another profile never counts (Platform keeps one list, for the last profile asked), as in
-// RomKeyChoices, whose choices these are (`PermissionText.isRomEntryKey` is their one key rule).
+// else asks. Which copy a key is about takes one GameData.listEntries of all matches (their primary sha1s), and only when
+// the port has a Not allowed beside an allow; until it is in, and when it fails, "not denied". What a no covers
+// besides its own copy is not in ListPermissions: a copy imported after the no, unset itself and under an allowed
+// library key, reads as allowed here while the door still refuses it. An answer for another profile never counts
+// (Platform keeps one list, for the last profile asked), as in RomKeyChoices, whose choices these are (`PermissionText.isRomEntryKey` is their one key rule).
 //
 // The package page before an install (InstallPackagePage, RUY-2009) uses it too, with `beforeInstall`: `item` is then made of
 // Inspect's playRom* and Library.matchRom's answer. That page has no Import and the app no permission yet, so its copyState is
@@ -59,9 +63,41 @@ Item {
 
     // ---- denied ----
     readonly property string profile: Profiles.activeProfile
-    readonly property bool denied: !beforeInstall && (match === "has" || match === "several") && profile !== "" && appId !== ""
-        && Platform.permissionsProfile === profile
-        && Platform.permissions.some(p => p.appId === appId && PermissionText.isRomEntryKey(p.capability) && p.allowed === false)
+    // The app's stored choices: key -> allowed ({} while they are not read or do not matter).
+    readonly property var choices: {
+        const out = ({})
+        if (!beforeInstall && (match === "has" || match === "several") && profile !== "" && appId !== ""
+                && Platform.permissionsProfile === profile) {
+            for (const p of Platform.permissions) {
+                if (p.appId === appId)
+                    out[p.capability] = p.allowed
+            }
+        }
+        return out
+    }
+    readonly property bool refusedOne: Object.keys(choices).some(k => PermissionText.isRomEntryKey(k) && choices[k] === false)
+    readonly property bool libraryAllowed: choices["roms." + (item?.playRomSystem ?? "")] === true || choices["roms.all"] === true
+    readonly property bool allowedOne: libraryAllowed || Object.keys(choices).some(k => PermissionText.isRomEntryKey(k) && choices[k] === true)
+    readonly property bool denied: refusedOne && (!allowedOne || (copySha1s !== null
+        && !copySha1s.some(sha1 => choices["rom." + sha1] ?? libraryAllowed)))
+    // The matches' primary sha1s, null while unread or failed; read for `sha1sOf`, the matches they are asked for.
+    property var copySha1s: null
+    property real sha1sCall: 0
+    readonly property string sha1sOf: refusedOne && allowedOne ? matchIds.join(" ") : ""
+    onSha1sOfChanged: {
+        copySha1s = null
+        sha1sCall = sha1sOf === "" ? 0
+            : GameData.listEntries({ ids: matchIds.map(id => id.slice("rom:".length)) }, 0, matchIds.length)
+    }
+    Connections {
+        target: GameData
+        function onEntriesFinished(call, status, entries) {
+            if (s.sha1sCall === 0 || call !== s.sha1sCall)
+                return
+            s.sha1sCall = 0
+            s.copySha1s = status === "ok" ? entries.map(e => e.sha1) : null
+        }
+    }
     function refresh() {
         if (!beforeInstall && (match === "has" || match === "several") && profile !== "")
             Platform.refreshPermissions(profile)

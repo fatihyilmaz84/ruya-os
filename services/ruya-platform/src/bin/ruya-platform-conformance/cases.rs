@@ -772,6 +772,18 @@ impl Ctx {
             .collect())
     }
 
+    /// Waits until the player is asked `request`: a stored allow is looked up first, after the reply.
+    fn shown(&self, request: &str) -> Result<(), String> {
+        let until = Instant::now() + PATIENCE;
+        while !self.waiting()?.iter().any(|w| w.0 == request) {
+            if Instant::now() > until {
+                return Err("the request is not shown to the player".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
     /// The manager door's requests the shell is shown (Manage.ListAccessRequests, the records
     /// with an `action`).
     fn manage_waiting(&self) -> Result<Vec<ManageShown>, String> {
@@ -1830,9 +1842,14 @@ pub const CASES: &[Case] = &[
                 }
                 let open = format!("open-rom 0 {BIG}");
                 ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
-                // A no for the other dump refuses the whole request, with no card.
+                // A no for the other dump is about that one only: the allowed copy still comes.
                 let set = ctx.set_key(&app, &format!("rom.{other}"), false)?;
                 ctx.expect(SET, &set, Status::Ok)?;
+                let request = ctx.request(&mut app, "hash", &hash)?;
+                ctx.response(&mut app, &request, Status::Ok, &[SET3])?;
+                // With its allow gone nothing is allowed and one is refused: no card.
+                let clear = ctx.clear_key(&app, &format!("rom.{allowed}"))?;
+                ctx.expect(CLEAR, &clear, Status::Ok)?;
                 let request = ctx.request(&mut app, "hash", &hash)?;
                 ctx.response(&mut app, &request, Status::Cancelled, &[])?;
             }
@@ -1841,8 +1858,51 @@ pub const CASES: &[Case] = &[
             let set = ctx.set_key(&app, &format!("rom.{absent}"), true)?;
             ctx.expect(SET, &set, Status::Ok)?;
             let request = ctx.request(&mut app, "hash", &dumps(&absent, &unset))?;
+            ctx.shown(&request)?;
             ctx.answer(&request, "once", &[BIG], Status::Ok)?;
             ctx.response(&mut app, &request, Status::Ok, &[BIG])
+        },
+    },
+    Case {
+        name: "a-refusal-is-about-the-copy-and-tells-nothing-else",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A39: two dumps named, one in the collection, Don't allow.
+            let (copy, absent) = (primary_sha1(SET3)?, "ab".repeat(20));
+            let ask = |sha1s: &[&str]| {
+                format!(
+                    r#"{{"system":"{SET3_SYSTEM}","sha1s":["{}"]}}"#,
+                    sha1s.join(r#"",""#)
+                )
+            };
+            let both = ask(&[&copy, &absent]);
+            let key = format!("rom.{copy}");
+            let mut app = ctx.launched()?;
+            let request = ctx.request(&mut app, "hash", &both)?;
+            ctx.answer(&request, "deny", &[], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            // The player sees one choice, for the copy they were asked about.
+            let choices = ctx.choices_of(&app)?;
+            if choices != [(key.clone(), false)] {
+                return Err(format!(
+                    "a refusal stored {choices:?}, expected {key} alone"
+                ));
+            }
+            // Each dump alone ends as both do, with no card: nothing says which one is there.
+            for args in [&both, &ask(&[&copy]), &ask(&[&absent])] {
+                let request = ctx.request(&mut app, "hash", args)?;
+                ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            }
+            // That one choice changed: Always gives the copy, Ask each time brings the card.
+            ctx.expect(SET, &ctx.set_key(&app, &key, true)?, Status::Ok)?;
+            let request = ctx.request(&mut app, "hash", &both)?;
+            ctx.response(&mut app, &request, Status::Ok, &[SET3])?;
+            ctx.expect(CLEAR, &ctx.clear_key(&app, &key)?, Status::Ok)?;
+            let open = format!("open-rom 0 {SET3}");
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            let request = ctx.request(&mut app, "hash", &both)?;
+            ctx.answer(&request, "once", &[SET3], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[SET3])
         },
     },
     Case {

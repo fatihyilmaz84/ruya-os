@@ -11,6 +11,8 @@ use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
     quoted_values, read_contract, record_signatures,
 };
+use ruya_gamedata::art::Tokens;
+use ruya_gamedata::changes::ChangedIds;
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
     candidate_record, entry_record, filter_of, kept_record, location_record, manage_record,
@@ -124,7 +126,10 @@ fn gamedata1_matches_the_contract() {
 fn entry_records_have_the_documented_keys() {
     let c = collection();
     let page = c.entries(&Filter::default(), 0, 10).unwrap();
-    let records: Vec<_> = page.iter().map(|e| entry_record(e, "")).collect();
+    let records: Vec<_> = page
+        .iter()
+        .map(|e| entry_record(e, &Tokens::default()))
+        .collect();
     let samples: Vec<(&str, _)> = vec![
         ("an entry with a region", record_signatures(&records[0])),
         ("an entry without one", record_signatures(&records[1])),
@@ -158,7 +163,10 @@ fn the_records_serve_the_header_the_index_keeps() {
         let (index, left_out) = Index::parse(&text, &systems).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
         let e = index.get(ENTRY_B).unwrap();
-        for record in [entry_record(e, ""), manage_record(e, "")] {
+        for record in [
+            entry_record(e, &Tokens::default()),
+            manage_record(e, &Tokens::default()),
+        ] {
             assert_eq!(u32::try_from(&*record["header"]).unwrap(), want);
         }
         assert_eq!(e.members[0].size, 1536, "a member's size is its file's");
@@ -190,7 +198,7 @@ fn the_entry_record_says_whether_it_was_identified() {
         .entries(&Filter::default(), 0, 10)
         .unwrap()
         .into_iter()
-        .map(|e| entry_record(e, ""))
+        .map(|e| entry_record(e, &Tokens::default()))
         .collect();
     let identified = |r: &Dict| bool::try_from(&*r["identified"]).unwrap();
     let title = |r: &Dict| <&str>::try_from(&*r["title"]).unwrap().to_owned();
@@ -459,10 +467,12 @@ fn the_manager_serves_the_v1_values() {
     }
     assert_eq!(u64::try_from(&*page[1]["added"]).unwrap(), 1_764_460_800);
     assert_eq!(u64::try_from(&*page[0]["added"]).unwrap(), 1_764_460_802);
-    // Each ManageEntry holds its Entry record, value for value.
+    // Each ManageEntry holds its Entry record, value for value, but the pictures behind it.
     let c = collection();
     let served = c.entries(&Filter::default(), 0, 10).unwrap();
-    for (key, value) in entry_record(served[0], "") {
+    let mut entry = entry_record(served[0], &Tokens::default());
+    entry.retain(|key, _| !["art_snap", "art_title"].contains(&key.as_str()));
+    for (key, value) in entry {
         assert_eq!(page[1][&key], value, "{key}");
     }
     let (_, locations) = iface.locations_reply();
@@ -504,7 +514,7 @@ fn the_manager_serves_the_v1_values() {
         u32::try_from(&*location_record(&drive)["needs_system"]).unwrap(),
         7
     );
-    assert_eq!(manage_record(served[0], "").len(), 15);
+    assert_eq!(manage_record(served[0], &Tokens::default()).len(), 15);
 }
 
 /// The manage filter as the bus brings it: its four keys, each of its type.
@@ -907,8 +917,10 @@ fn a_planted_art_file_is_the_records_art_token() {
     plant_art(
         state.path(),
         &[
-            format!("{ENTRY_A}-3f2a9c01.webp"),
-            format!("{ENTRY_B}-UP.webp"),
+            format!("{ENTRY_A}-cover-3f2a9c01.webp"),
+            format!("{ENTRY_A}-snap-50a9.webp"),
+            format!("{ENTRY_B}-cover-UP.webp"),
+            format!("{ENTRY_B}-title-717e.webp"),
             "notes.txt".to_owned(),
         ],
     );
@@ -927,6 +939,16 @@ fn a_planted_art_file_is_the_records_art_token() {
     .into_iter()
     .collect();
     assert_eq!(by_id(&page), want);
+    // ADR-048 A35 point 13: the picture behind it, a snap or a title picture.
+    let behind = |id: &str, key: &str| {
+        let has = |r: &&Dict| <&str>::try_from(&*r["id"]).unwrap() == id;
+        let record = page.iter().find(has).unwrap();
+        <&str>::try_from(&*record[key]).unwrap().to_owned()
+    };
+    assert_eq!(behind(ENTRY_A, "art_snap"), "50a9");
+    assert_eq!(behind(ENTRY_A, "art_title"), "");
+    assert_eq!(behind(ENTRY_B, "art_snap"), "");
+    assert_eq!(behind(ENTRY_B, "art_title"), "717e");
     assert_record_served(
         FILE,
         "Entry",
@@ -936,6 +958,11 @@ fn a_planted_art_file_is_the_records_art_token() {
     let mut manage_want = want.clone();
     manage_want.insert(ENTRY_C.to_owned(), String::new());
     assert_eq!(by_id(&manage), manage_want);
+    let named = |r: &Dict| r.contains_key("art_snap") || r.contains_key("art_title");
+    assert!(
+        !manage.iter().any(named),
+        "the manager's record has neither"
+    );
     assert_eq!(
         iface.set_setting_reply("artwork", &Value::Bool(false)),
         "ok"
@@ -950,7 +977,7 @@ fn a_planted_art_file_is_the_records_art_token() {
 
 /// RUY-1796 (ADR-048 A14.4): DeleteArtwork removes every art file and nothing else: the index, the
 /// entry's `match` and the identification table stay byte for byte. The entries of the index whose
-/// art went are answered for EntriesChanged's `changed` (an orphan's art is no entry to announce),
+/// art went are answered for EntriesChanged, one that had no cover as `behind` (an orphan's art is no entry to announce),
 /// and their records' `art` is "".
 #[test]
 fn delete_artwork_removes_the_art_only_and_names_the_entries() {
@@ -977,9 +1004,9 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
     plant_art(
         state.path(),
         &[
-            format!("{ENTRY_A}-a1.webp"),
-            format!("{ENTRY_C}-c1.webp"),
-            format!("{orphan}-o1.webp"),
+            format!("{ENTRY_A}-cover-a1.webp"),
+            format!("{ENTRY_C}-snap-c1.webp"),
+            format!("{orphan}-title-o1.webp"),
         ],
     );
     iface.art().load();
@@ -1003,7 +1030,11 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
         iface.delete_artwork_reply(),
         (
             "ok".to_owned(),
-            vec![ENTRY_C.to_owned(), ENTRY_A.to_owned()]
+            ChangedIds {
+                changed: vec![ENTRY_A.to_owned()],
+                behind: vec![ENTRY_C.to_owned()],
+                ..ChangedIds::default()
+            }
         )
     );
     assert_eq!(
@@ -1019,7 +1050,10 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
         .find(|r| <&str>::try_from(&*r["id"]).unwrap() == ENTRY_A)
         .unwrap();
     assert_eq!(<&str>::try_from(&*a["match"]).unwrap(), "e".repeat(40));
-    assert_eq!(iface.delete_artwork_reply(), ("ok".to_owned(), vec![]));
+    assert_eq!(
+        iface.delete_artwork_reply(),
+        ("ok".to_owned(), ChangedIds::default())
+    );
 }
 
 /// GameData1's Job record block is the ROM Manager's job allow-list without `mine`
