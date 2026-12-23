@@ -1608,7 +1608,10 @@ check_ntfs() {
         # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
         if [ "${mounted_as:-}" = True ]; then pass "the $kind NTFS volume is mounted at $mp"
         else bad "Devices1 does not list the $kind NTFS volume mounted: '$(ntfs_volume)'"; ntfs_unplug; continue; fi
-        expect "the $kind volume is a fuseblk mount of a device" "$(findmnt -n -o FSTYPE,SOURCE "$mp")" '^fuseblk +/dev/'
+        # The label alone could name a player's own drive: nothing is written to any disk but the mode's.
+        if [ "$(findmnt -n -o SOURCE "$mp" | tr -d '\r')" = "$(ntfs_disk)" ]; then pass "the $kind volume is on the check's own disk"
+        else bad "the volume labelled $ntfs_label at $mp is not on the check's own disk; nothing is written to it"; ntfs_unplug; continue; fi
+        expect "the $kind volume is a fuseblk mount" "$(findmnt -n -o FSTYPE "$mp")" '^fuseblk$'
         { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
         sync
         s="$(scan_as_shell "$vid")"

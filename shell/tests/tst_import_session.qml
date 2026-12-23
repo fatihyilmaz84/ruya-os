@@ -306,7 +306,8 @@ Item {
         // refuses; a scan the service no longer holds (ScanResult, Import) is a failure to try again. Then the drive goes.
         function test_a_listed_drive_is_never_gone_data() {
             return [{ tag: "Scan", at: "scan", state: "unreadable" }, { tag: "ScanResult", at: "result", state: "failed" },
-                    { tag: "Import", at: "import", state: "failed" }]
+                    { tag: "Import", at: "import", state: "failed" },
+                    { tag: "a cancelled scan", at: "cancelled", state: "failed", reason: "cancelled" }]
         }
         function test_a_listed_drive_is_never_gone(data) {
             Storage.mockPlugStick()
@@ -319,13 +320,16 @@ Item {
                 ImportSession.start("vol-stick")
                 tryVerify(() => ImportSession.scanId !== "" && GameData.mockPendingReplies() === 0)
                 GameData.mockUnplug("vol-stick")
+            } else if (data.at === "cancelled") {
+                GameData.mockSetScan({ systems: [], result: { status: "cancelled" } })
+                ImportSession.start("vol-stick")
             } else {
                 scanTo("ready", "vol-stick")
                 GameData.mockUnplug("vol-stick")
                 verify(ImportSession.importNow("p1"))
             }
             tryCompare(ImportSession, "state", data.state)
-            compare(ImportSession.reason, "not-found")
+            compare(ImportSession.reason, data.reason ?? "not-found")
             Storage.eject("vol-stick")
             tryCompare(ImportSession, "state", "gone")
             compare(ImportSession.reason, "")

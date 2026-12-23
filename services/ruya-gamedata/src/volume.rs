@@ -208,8 +208,7 @@ pub fn open_drive(media: &Path, name: &str, var_dev: u64) -> io::Result<ruya_fs:
             .contains(StatxFlags::MNT_ID)
             .then_some(st.stx_mnt_id),
     };
-    let table = || std::fs::read_to_string(ruya_fs::mountinfo::SELF);
-    drive_ok(facts, table, var_dev)
+    drive_ok(facts, ruya_fs::mountinfo::read_self, var_dev)
         .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
     Ok(drive)
 }

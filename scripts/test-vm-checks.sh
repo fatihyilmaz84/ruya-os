@@ -6603,7 +6603,8 @@ SHIMEOF
 cat > "$rt/bin/findmnt" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
-    *"FSTYPE,SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo "ntfs3 /dev/sdz" ;; *) echo "fuseblk /dev/sdz" ;; esac ;;
+    *"FSTYPE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo ntfs3 ;; *) echo fuseblk ;; esac ;;
+    *"SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_other_disk,*) echo /dev/sdb1 ;; *) echo "$rt/ntfs-disk" ;; esac ;;
     *) echo "/dev/sdb1 vfat rw,nosuid,nodev,relatime" ;;
 esac
 SHIMEOF
@@ -7216,7 +7217,7 @@ done
 # whose dirty flag the check really sets (in both copies of MFT record 3), each scanned and imported from.
 out="$(roms ntfs)"
 for kind in clean dirty; do
-    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is a fuseblk mount of a device" \
+    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is on the check's own disk" "PASS: the $kind volume is a fuseblk mount" \
         "PASS: ruya-shell's Scan of the $kind volume answers ok" "PASS: the scan of the $kind volume lists its game" \
         "PASS: the import from the $kind volume finished ok" "PASS: the $kind volume's game is in the index under nes"; do
         expect_contains "roms ntfs: $want" "$out" "$want"
@@ -7229,11 +7230,14 @@ expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
 [ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
     && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
 for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
+    "ntfs_other_disk:FAIL: the volume labelled RUYANTFS at" \
     "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
     "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
     "ntfs_stuck:FAIL: scsi_debug stays loaded"; do
     roms_case ntfs "$case"
 done
+# The player's own drive with that label: not one file written to it (its folder is the fake's until the disk goes).
+expect_lacks "roms ntfs: another drive with the label is never scanned or written to" "$(FAKE_BUG=ntfs_other_disk roms ntfs)" "Scan of the"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 
 #@@ section roms-manage uses roms-fake

@@ -1,12 +1,28 @@
 //! The kernel's mount table as this process sees it, `/proc/self/mountinfo` (`proc(5)`): the one
-//! parser. Pure, so it runs on every host; reading the file is the caller's. The ids and the
+//! parser. Pure but for [`read_self`], so it runs on every host. The ids and the
 //! propagation differ between mount namespaces, so a service reads its own table, never another
 //! process's.
 
+use std::io;
 use std::path::PathBuf;
 
 /// The table of the process that reads it.
 pub const SELF: &str = "/proc/self/mountinfo";
+
+/// [`SELF`] as text ([`text_of`]).
+pub fn read_self() -> io::Result<String> {
+    std::fs::read(SELF).map(|bytes| text_of(&bytes))
+}
+
+/// The table's bytes as text without the lines that are not UTF-8: the kernel writes a mount's name
+/// as it is, so one oddly named mount must not hide the others, and a name that would have to be
+/// changed to be read is no name to judge a mount by.
+pub fn text_of(bytes: &[u8]) -> String {
+    bytes
+        .split_inclusive(|b| *b == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .collect()
+}
 
 /// One line of the table, the parts the checks need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +97,17 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// A line that is not UTF-8 is left out, alone; the lines around it stay.
+    #[test]
+    fn a_mount_whose_name_is_not_utf8_hides_no_other() {
+        let table = b"1 0 8:1 / /a rw - xfs /dev/a rw\n2 0 8:2 / /b\xff rw - fuseblk /dev/b rw\n3 0 8:3 / /c rw - fuseblk /dev/c rw\n";
+        let ids: Vec<u64> = parse_mountinfo(&text_of(table))
+            .iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, [1, 3]);
+    }
 
     /// The fields by their place, whatever optional fields a line has; the names decoded; a line of
     /// another shape skipped, an id that is no number too.

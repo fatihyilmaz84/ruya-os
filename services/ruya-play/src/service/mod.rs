@@ -33,7 +33,7 @@ pub struct SystemEnvironment;
 
 impl Environment for SystemEnvironment {
     fn mountinfo(&self) -> String {
-        std::fs::read_to_string(mountinfo::SELF).unwrap_or_default()
+        mountinfo::read_self().unwrap_or_default()
     }
     fn shell_uid(&self) -> Option<u32> {
         let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
