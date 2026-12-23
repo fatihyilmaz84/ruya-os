@@ -8,24 +8,34 @@
 //! service may search it, never list it: tmpfiles' ACL `user:ruya-gamedata:--x`), that one name
 //! opened from it with `O_DIRECTORY | O_NOFOLLOW` (`ruya_fs::Dir::walk`; no `openat2`, which the
 //! unit's `RestrictSUIDSGID` answers with ENOSYS), and on that descriptor ([`drive_ok`]): the root
-//! of a mount (`statx` `STATX_ATTR_MOUNT_ROOT`), a file system Devices1 mounts ([`SUPPORTED`],
-//! `fstatfs`; the magic numbers of ext4, btrfs, exFAT, vfat and NTFS), and not on /var's device (so
-//! never the collection, its read-only view or the staging folder). Anything else is `not-found`,
-//! one answer for an unknown, unmounted or refused volume. `ImportAvailable` asks the record only
-//! ([`available`]): nothing on the drive is opened before a player's action (ADR-020 (6)).
+//! of a mount (`statx` `STATX_ATTR_MOUNT_ROOT`), a file system Devices1 mounts (`fstatfs`: a kernel
+//! driver's magic, [`SUPPORTED`], or FUSE's when the mount is a block device's, below), and not on
+//! /var's device (so never the collection, its read-only view or the staging folder). Anything else
+//! is `not-found`, one answer for an unknown, unmounted or refused volume. `ImportAvailable` asks
+//! the record only ([`available`]): nothing on the drive is opened before a player's action
+//! (ADR-020 (6)).
+//!
+//! **NTFS** (RUY-2203): udisks mounts it through ntfs-3g, whose `fstatfs` magic is that of every
+//! FUSE file system. Such a drive is taken only when the mount its open handle is on, found by its
+//! mount id (`statx` `STATX_MNT_ID`, never by its path) in this process's own mount table, has the
+//! type `fuseblk`, which the kernel gives to a mount of a block device made by root alone, and a
+//! source below `/dev` ([`is_block_fuse`]). A plain `fuse` or `fuse.<x>` mount, whose files a program
+//! makes up, stays refused, and so does a mount the table does not have.
 
 use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path};
 
+use ruya_fs::mountinfo::parse_mountinfo;
 use zbus::zvariant::OwnedValue;
 
 /// The folder Devices1 (udisks, as ruya-shell) mounts the removable volumes in.
 pub const MEDIA_DIR: &str = "/run/media/ruya-shell";
 
-/// The file systems Devices1 mounts (Devices1.xml `filesystem`), by their `fstatfs` magic:
-/// ext4 (`EXT4_SUPER_MAGIC`), btrfs, exFAT, vfat (`MSDOS_SUPER_MAGIC`) and NTFS (the ntfs3 driver's
-/// and the older driver's). A FUSE mount (ntfs-3g) is none of them.
+/// The kernel's own drivers of the file systems Devices1 mounts (Devices1.xml `filesystem`), by
+/// their `fstatfs` magic: ext4 (`EXT4_SUPER_MAGIC`), btrfs, exFAT, vfat (`MSDOS_SUPER_MAGIC`) and
+/// NTFS (the ntfs3 driver's and the older driver's). The image's udisks mounts NTFS with neither of
+/// the last two but with ntfs-3g ([`FUSE_MAGIC`]).
 pub const SUPPORTED: [(u64, &str); 6] = [
     (0xEF53, "ext4"),
     (0x9123_683E, "btrfs"),
@@ -34,6 +44,10 @@ pub const SUPPORTED: [(u64, &str); 6] = [
     (0x7366_746E, "ntfs"),
     (0x5346_544E, "ntfs"),
 ];
+
+/// `FUSE_SUPER_MAGIC`: ntfs-3g's `fstatfs` magic, and every other FUSE file system's, so it says
+/// nothing alone ([`is_block_fuse`]).
+pub const FUSE_MAGIC: u64 = 0x6573_5546;
 
 /// The longest job title taken from a volume's label.
 pub const MAX_LABEL: usize = crate::jobs::MAX_TITLE;
@@ -125,14 +139,47 @@ pub struct DriveFacts {
     pub magic: u64,
     /// `fstat`'s `st_dev`.
     pub dev: u64,
+    /// `STATX_MNT_ID`, when the kernel reports it: the mount's id in this process's mount table.
+    pub mount_id: Option<u64>,
 }
 
-/// Whether a drive folder may be imported from (module docs): why not, else `Ok`.
-pub fn drive_ok(facts: DriveFacts, var_dev: u64) -> Result<(), &'static str> {
+/// Whether the mount `id` of the mount table `table` is a block device's FUSE mount (module docs).
+fn is_block_fuse(table: &str, id: u64) -> bool {
+    parse_mountinfo(table)
+        .iter()
+        .find(|m| m.id == id)
+        .is_some_and(|m| m.fstype == "fuseblk" && is_device_path(&m.source))
+}
+
+/// Whether `source` names something below `/dev`, by plain names only.
+fn is_device_path(source: &str) -> bool {
+    Path::new(source).strip_prefix("/dev").is_ok_and(|below| {
+        below.components().next().is_some()
+            && below
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+    })
+}
+
+/// Whether a drive folder may be imported from (module docs): why not, else `Ok`. `table` reads
+/// this process's mount table; it is asked for a FUSE mount only.
+pub fn drive_ok(
+    facts: DriveFacts,
+    table: impl FnOnce() -> io::Result<String>,
+    var_dev: u64,
+) -> Result<(), &'static str> {
     if !facts.mount_root {
         return Err("it is not the root of a mount");
     }
-    if !SUPPORTED.iter().any(|(magic, _)| *magic == facts.magic) {
+    if facts.magic == FUSE_MAGIC {
+        let id = facts
+            .mount_id
+            .ok_or("the kernel does not report its mount id")?;
+        let table = table().map_err(|_| "the mount table is not read")?;
+        if !is_block_fuse(&table, id) {
+            return Err("it is a FUSE mount of no block device");
+        }
+    } else if !SUPPORTED.iter().any(|(magic, _)| *magic == facts.magic) {
         return Err("its file system is not one Devices1 mounts");
     }
     if facts.dev == var_dev {
@@ -148,7 +195,8 @@ pub fn drive_ok(facts: DriveFacts, var_dev: u64) -> Result<(), &'static str> {
 pub fn open_drive(media: &Path, name: &str, var_dev: u64) -> io::Result<ruya_fs::Dir> {
     use rustix::fs::{fstat, fstatfs, statx, AtFlags, StatxAttributes, StatxFlags};
     let drive = ruya_fs::Dir::open_search(media)?.walk(Path::new(name))?;
-    let st = statx(&drive, "", AtFlags::EMPTY_PATH, StatxFlags::BASIC_STATS)?;
+    let wanted = StatxFlags::BASIC_STATS | StatxFlags::MNT_ID;
+    let st = statx(&drive, "", AtFlags::EMPTY_PATH, wanted)?;
     let facts = DriveFacts {
         mount_root: st.stx_attributes_mask.contains(StatxAttributes::MOUNT_ROOT)
             && st.stx_attributes.contains(StatxAttributes::MOUNT_ROOT),
@@ -156,8 +204,13 @@ pub fn open_drive(media: &Path, name: &str, var_dev: u64) -> io::Result<ruya_fs:
         magic: fstatfs(&drive)?.f_type as u64,
         #[allow(clippy::unnecessary_cast)] // st_dev's type differs by architecture
         dev: fstat(&drive)?.st_dev as u64,
+        mount_id: StatxFlags::from_bits_retain(st.stx_mask)
+            .contains(StatxFlags::MNT_ID)
+            .then_some(st.stx_mnt_id),
     };
-    drive_ok(facts, var_dev).map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
+    let table = || std::fs::read_to_string(ruya_fs::mountinfo::SELF);
+    drive_ok(facts, table, var_dev)
+        .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
     Ok(drive)
 }
 
@@ -275,34 +328,77 @@ mod tests {
         assert!(!available(&[], media()));
     }
 
-    /// The opened folder: a mount's root, a supported file system, not /var's device.
+    fn no_table() -> io::Result<String> {
+        Err(io::Error::other("not read"))
+    }
+
+    const VFAT: DriveFacts = DriveFacts {
+        mount_root: true,
+        magic: 0x4D44,
+        dev: 9,
+        mount_id: Some(347),
+    };
+
+    /// The opened folder: a mount's root, a supported file system, not /var's device. A kernel
+    /// driver's drive needs no mount table.
     #[test]
     fn the_drive_must_be_a_mount_root_of_a_supported_fs_off_var() {
-        let vfat = DriveFacts {
-            mount_root: true,
-            magic: 0x4D44,
-            dev: 9,
-        };
-        assert_eq!(drive_ok(vfat, 8), Ok(()));
         for (magic, _) in SUPPORTED {
-            assert_eq!(drive_ok(DriveFacts { magic, ..vfat }, 8), Ok(()));
+            let facts = DriveFacts { magic, ..VFAT };
+            assert_eq!(drive_ok(facts, no_table, 8), Ok(()), "{magic:x}");
         }
-        assert!(drive_ok(
-            DriveFacts {
-                mount_root: false,
-                ..vfat
-            },
-            8
-        )
-        .is_err());
-        // tmpfs, proc, FUSE, overlay.
-        for magic in [0x0102_1994, 0x9FA0, 0x6573_5546, 0x794C_7630] {
+        let inner = DriveFacts {
+            mount_root: false,
+            ..VFAT
+        };
+        assert!(drive_ok(inner, no_table, 8).is_err());
+        // tmpfs, proc, overlay.
+        for magic in [0x0102_1994, 0x9FA0, 0x794C_7630] {
             assert!(
-                drive_ok(DriveFacts { magic, ..vfat }, 8).is_err(),
+                drive_ok(DriveFacts { magic, ..VFAT }, no_table, 8).is_err(),
                 "{magic:x}"
             );
         }
-        assert!(drive_ok(vfat, 9).is_err(), "on /var's device");
+        assert!(drive_ok(VFAT, no_table, 9).is_err(), "on /var's device");
+    }
+
+    /// ntfs-3g's drive (RUY-2203): a FUSE magic passes only for the mount the handle is on, when
+    /// that is a `fuseblk` of a device path. The table is the Dell's, with a name that is escaped
+    /// and one mount of each refused kind.
+    #[test]
+    fn a_fuse_drive_must_be_a_block_devices_mount() {
+        const TABLE: &str = concat!(
+            "22 1 253:0 / / rw,relatime shared:1 - xfs /dev/vda3 rw\n",
+            "347 655 8:17 / /run/media/ruya-shell/MY\\040DRIVE rw,nosuid,nodev,noexec,relatime shared:1140 master:1127 - fuseblk /dev/sdb1 rw,user_id=0,group_id=0,default_permissions,allow_other,blksize=4096\n",
+            "348 655 0:60 / /run/media/ruya-shell/A rw,nosuid,nodev - fuse /dev/sdb1 rw\n",
+            "349 655 0:61 / /run/media/ruya-shell/B rw,nosuid,nodev - fuse.sshfs /dev/sdb1 rw\n",
+            "350 655 0:62 / /run/media/ruya-shell/C rw,nosuid,nodev - fuseblk host:/dev/sdb1 rw\n",
+            "351 655 0:63 / /run/media/ruya-shell/D rw,nosuid,nodev - fuseblk /dev rw\n",
+            "352 655 0:64 / /run/media/ruya-shell/E rw,nosuid,nodev - fuseblk /dev/../tmp/x rw\n",
+            "353 655 0:65 / /run/media/ruya-shell/F rw,nosuid,nodev - fuseblk /devious/sdb1 rw\n",
+            "354 655 8:18 / /run/media/ruya-shell/G rw,nosuid,nodev fuseblk /dev/sdb2 rw\n",
+            "355 655 0:66 / /run/media/ruya-shell/H\\040-\\040fuseblk\\040/dev/sdb1 rw - fuse x rw\n",
+            "356 655 8:19 / /run/media/ruya-shell/I rw - fuseblk /dev/mapper/a\\040b rw\n",
+        );
+        let table = || Ok(TABLE.to_owned());
+        let on = |id| DriveFacts {
+            magic: FUSE_MAGIC,
+            mount_id: id,
+            ..VFAT
+        };
+        assert_eq!(drive_ok(on(Some(347)), table, 8), Ok(()));
+        assert_eq!(drive_ok(on(Some(356)), table, 8), Ok(()));
+        for id in [22, 348, 349, 350, 351, 352, 353, 354, 355, 999] {
+            assert!(drive_ok(on(Some(id)), table, 8).is_err(), "mount {id}");
+        }
+        assert!(drive_ok(on(None), table, 8).is_err(), "no mount id");
+        assert!(drive_ok(on(Some(347)), no_table, 8).is_err(), "no table");
+        assert!(drive_ok(on(Some(347)), table, 9).is_err(), "/var's device");
+        let inner = DriveFacts {
+            mount_root: false,
+            ..on(Some(347))
+        };
+        assert!(drive_ok(inner, table, 8).is_err(), "not a mount's root");
     }
 
     /// The title is the label when it is fit to show.
