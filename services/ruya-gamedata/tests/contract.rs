@@ -12,6 +12,7 @@ use ruya_contract_test::{
     quoted_values, read_contract, record_signatures,
 };
 use ruya_gamedata::art::Tokens;
+use ruya_gamedata::changes::ChangedIds;
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
     candidate_record, entry_record, filter_of, kept_record, location_record, manage_record,
@@ -976,7 +977,7 @@ fn a_planted_art_file_is_the_records_art_token() {
 
 /// RUY-1796 (ADR-048 A14.4): DeleteArtwork removes every art file and nothing else: the index, the
 /// entry's `match` and the identification table stay byte for byte. The entries of the index whose
-/// art went are answered for EntriesChanged's `changed` (an orphan's art is no entry to announce),
+/// art went are answered for EntriesChanged, one that had no cover as `behind` (an orphan's art is no entry to announce),
 /// and their records' `art` is "".
 #[test]
 fn delete_artwork_removes_the_art_only_and_names_the_entries() {
@@ -1029,7 +1030,11 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
         iface.delete_artwork_reply(),
         (
             "ok".to_owned(),
-            vec![ENTRY_C.to_owned(), ENTRY_A.to_owned()]
+            ChangedIds {
+                changed: vec![ENTRY_A.to_owned()],
+                behind: vec![ENTRY_C.to_owned()],
+                ..ChangedIds::default()
+            }
         )
     );
     assert_eq!(
@@ -1045,7 +1050,10 @@ fn delete_artwork_removes_the_art_only_and_names_the_entries() {
         .find(|r| <&str>::try_from(&*r["id"]).unwrap() == ENTRY_A)
         .unwrap();
     assert_eq!(<&str>::try_from(&*a["match"]).unwrap(), "e".repeat(40));
-    assert_eq!(iface.delete_artwork_reply(), ("ok".to_owned(), vec![]));
+    assert_eq!(
+        iface.delete_artwork_reply(),
+        ("ok".to_owned(), ChangedIds::default())
+    );
 }
 
 /// GameData1's Job record block is the ROM Manager's job allow-list without `mine`

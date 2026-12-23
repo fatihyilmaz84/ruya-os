@@ -1079,6 +1079,7 @@ impl MockGameData {
             added: Vec::new(),
             removed: Vec::new(),
             changed: vec![id.to_owned()],
+            behind: Vec::new(),
         });
         Ok(true)
     }
@@ -1105,6 +1106,7 @@ impl MockGameData {
                 added: Vec::new(),
                 removed: gone,
                 changed: Vec::new(),
+                behind: Vec::new(),
             });
             return n;
         }
@@ -1304,6 +1306,7 @@ impl GameDataManage for MockGameData {
                 added: Vec::new(),
                 removed: Vec::new(),
                 changed: vec![id.to_owned()],
+                behind: Vec::new(),
             });
         }
         Ok(())
@@ -1385,6 +1388,7 @@ impl GameDataManage for MockGameData {
                 added: Vec::new(),
                 removed: Vec::new(),
                 changed,
+                behind: Vec::new(),
             });
         }
         Ok(kept)
@@ -1481,6 +1485,7 @@ impl GameDataManage for MockGameData {
                 added: Vec::new(),
                 removed: Vec::new(),
                 changed,
+                behind: Vec::new(),
             });
         }
         if failed {
@@ -2980,7 +2985,11 @@ mod tests {
                     added,
                     removed,
                     changed,
-                } => format!("entries {added:?} {removed:?} {changed:?}"),
+                    behind,
+                } => {
+                    assert!(behind.is_empty(), "this collection has no such picture");
+                    format!("entries {added:?} {removed:?} {changed:?}")
+                }
                 Announced::JobChanged { owner, job } => format!(
                     "job {owner} {} {} {}",
                     job["id"].text().unwrap_or_default(),

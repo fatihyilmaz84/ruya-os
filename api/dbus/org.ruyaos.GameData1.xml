@@ -86,7 +86,8 @@
   stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
   box art of every identified entry without one is fetched by the title of its match (ADR-048 A14
   point 3, A35), then the picture behind it by the same title, and the entries whose art arrived go
-  out in EntriesChanged's `changed`, in groups. The folder holds at most 4 GiB; a snap or title
+  out in EntriesChanged, in groups: in `changed` for box art, in `behind` for a snap or title
+  picture alone. The folder holds at most 4 GiB; a snap or title
   picture is stored only up to 3 GiB (A40).
 
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
@@ -313,8 +314,9 @@
     </method>
 
     <!-- Removes every art file the service holds, snaps and title pictures too (the Settings card's
-         "Delete artwork", ADR-048 A14.4), and nothing else: the index, every entry's `match` and the identification tables
-         stay. The entries that had art go out in EntriesChanged's `changed` (their tokens are now "");
+         "Delete artwork", ADR-048 A14.4), and nothing else: the index, every entry's `match` and
+         the identification tables stay. The entries that had art go out in EntriesChanged (their tokens are now ""), in
+         `changed` one that had box art, in `behind` one that had only a snap or title picture;
          after "failed" the entries whose art was removed are still announced. A repeat call is "ok"
          with no EntriesChanged when no entry had art. It takes no actor: the caller's admin gate is
          the caller's (ruya-platform's, ADR-048 A12). With `artwork` on, art is fetched again (RUY-1797). It waits for no import (the art is
@@ -799,12 +801,15 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem filed, those the
-         identification matched (IDENTIFICATION above) or those whose art DeleteArtwork removed
-         (a token of their record changed). At most 500 ids
-         across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
-         empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
-         ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus
+         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem
+         filed, those the identification matched (IDENTIFICATION above) and those whose box art
+         arrived or was removed by DeleteArtwork. `behind` are those of which only `art_snap` or
+         `art_title` changed (ADR-048 A40 point 4): the console's own pictures, so ruya-platform
+         passes them to no app. An id is in one array only. At most 500 ids
+         across the four arrays (ADR-048 A12.2 point 5): a change of more is sent with all four
+         empty, which means "list again"; otherwise never all four empty. A hint: a follower reads
+         the records with ListEntries (ruya-library re-reads the collection on it, whatever it
+         names; ADR-048 A12 point 10). The bus
          policy lets ruya-library and ruya-platform (the manager door, RUY-1677) receive exactly this
          signal (image/security-baseline.json "service_signals" and "signal_followers"); ruya-platform
          also receives JobChanged and ImportAvailableChanged. -->
@@ -812,6 +817,7 @@
       <arg name="added" type="as"/>
       <arg name="removed" type="as"/>
       <arg name="changed" type="as"/>
+      <arg name="behind" type="as"/>
     </signal>
   </interface>
 </node>

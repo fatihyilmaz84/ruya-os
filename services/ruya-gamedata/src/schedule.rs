@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use ruya_ids::ArtRole;
 
+use crate::changes::ChangedIds;
 use crate::index::Entry;
 
 /// A moment: the time since the console started, the time it slept included.
@@ -230,16 +231,21 @@ impl Queue {
 /// The arrived pictures not told of yet.
 #[derive(Debug, Default)]
 pub struct News {
-    ids: Vec<String>,
+    /// The entries a cover arrived for (`changed`), and a picture behind (`behind`).
+    ids: ChangedIds,
     due: Option<Time>,
     told: Option<Time>,
 }
 
 impl News {
-    /// A picture of `id` arrived.
-    pub fn add(&mut self, id: String, now: Time) {
-        if !self.ids.contains(&id) {
-            self.ids.push(id);
+    /// The `role` picture of `id` arrived.
+    pub fn add(&mut self, id: String, role: ArtRole, now: Time) {
+        let ids = match role {
+            ArtRole::Cover => &mut self.ids.changed,
+            ArtRole::Snap | ArtRole::Title => &mut self.ids.behind,
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
         }
         self.due.get_or_insert_with(|| {
             let after = now + NEWS_AFTER;
@@ -252,12 +258,14 @@ impl News {
         self.due
     }
 
-    /// The group, told now (empty when there is none).
-    pub fn take(&mut self, now: Time) -> Vec<String> {
+    /// The group, told now (empty when there is none), each entry once.
+    pub fn take(&mut self, now: Time) -> ChangedIds {
         if self.due.take().is_some() {
             self.told = Some(now);
         }
-        std::mem::take(&mut self.ids)
+        let mut ids = std::mem::take(&mut self.ids);
+        ids.behind.retain(|id| !ids.changed.contains(id));
+        ids
     }
 }
 
@@ -330,6 +338,7 @@ impl Retry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testsupport::changed;
 
     const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_secs(60);
@@ -499,16 +508,20 @@ mod tests {
         let start = Time::ZERO;
         let mut news = News::default();
         assert_eq!(news.due(), None);
-        news.add("a".into(), start);
-        news.add("b".into(), start + SECOND / 2);
+        news.add("a".into(), ArtRole::Cover, start);
+        news.add("b".into(), ArtRole::Snap, start + SECOND / 2);
         assert_eq!(news.due(), Some(start + SECOND));
-        news.add("a".into(), start + SECOND / 2);
-        assert_eq!(news.take(start + SECOND), ["a", "b"], "a's snap too: once");
+        news.add("a".into(), ArtRole::Snap, start + SECOND / 2);
+        let told = ChangedIds {
+            behind: vec!["b".into()],
+            ..changed(&["a"])
+        };
+        assert_eq!(news.take(start + SECOND), told, "a once");
         assert_eq!(news.due(), None);
-        news.add("c".into(), start + 2 * SECOND);
+        news.add("c".into(), ArtRole::Title, start + 2 * SECOND);
         assert_eq!(news.due(), Some(start + 6 * SECOND));
         news.take(start + 6 * SECOND);
-        news.add("d".into(), start + 60 * SECOND);
+        news.add("d".into(), ArtRole::Cover, start + 60 * SECOND);
         assert_eq!(news.due(), Some(start + 61 * SECOND));
     }
 
@@ -520,12 +533,12 @@ mod tests {
         let mut groups = Vec::new();
         for n in 0..100 {
             let now = start + n * SECOND / 5;
-            news.add(format!("{n}"), now);
+            news.add(format!("{n}"), ArtRole::Cover, now);
             if news.due().is_some_and(|due| due <= now) {
-                groups.push(news.take(now));
+                groups.push(news.take(now).changed);
             }
         }
-        groups.push(news.take(start + 20 * SECOND));
+        groups.push(news.take(start + 20 * SECOND).changed);
         assert!(groups.len() <= 6, "{} groups", groups.len());
         let ids: Vec<String> = (0..100).map(|n| format!("{n}")).collect();
         assert_eq!(groups.concat(), ids);

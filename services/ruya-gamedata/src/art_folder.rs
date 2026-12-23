@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use ruya_ids::ArtRole;
 
 use crate::art::ART_FILE_MODE;
+use crate::changes::ChangedIds;
 
 /// The open art folder: single names in it, no link followed.
 pub trait ArtFiles {
@@ -95,11 +96,18 @@ impl Tokens {
             .collect()
     }
 
-    /// The entries whose pictures are not the same in `now`.
-    pub fn changed(&self, now: &Tokens) -> Vec<String> {
-        let changed = |(entry, roles): &(&String, _)| now.0.get(*entry) != Some(*roles);
-        let entries = self.0.iter().filter(changed);
-        entries.map(|(entry, _)| entry.clone()).collect()
+    /// The entries whose pictures are not the same in `now`: `changed` when the cover is not, else
+    /// `behind`.
+    pub fn changed(&self, now: &Tokens) -> ChangedIds {
+        let mut ids = ChangedIds::default();
+        for (entry, roles) in &self.0 {
+            if self.of(entry, ArtRole::Cover) != now.of(entry, ArtRole::Cover) {
+                ids.changed.push(entry.clone());
+            } else if now.0.get(entry) != Some(roles) {
+                ids.behind.push(entry.clone());
+            }
+        }
+        ids
     }
 
     /// `entry`'s `role` picture is the file of `token` now.

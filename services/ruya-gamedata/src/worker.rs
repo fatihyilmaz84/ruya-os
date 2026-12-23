@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use ruya_ids::ArtRole;
 
+use crate::changes::ChangedIds;
 use crate::collection::Work;
 use crate::covers::{Cover, Covers};
 use crate::fetch::{ArtSource, DatSource, Later};
@@ -154,7 +155,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     /// table from the server are passed, each once, in order, then one request is made. What a pass
     /// matched goes to `announce` (`EntriesChanged` `changed`) at once, the arrived pictures'
     /// entries in groups. The state folder `state` is opened per pass.
-    pub fn run(mut self, state: &Path, announce: impl Fn(&[String])) {
+    pub fn run(mut self, state: &Path, announce: impl Fn(ChangedIds)) {
         while let Some(systems) = self.receive() {
             if self.retry.take(self.inbox.now()) {
                 self.everything();
@@ -246,7 +247,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     }
 
     /// Make one request; the run is over when none is left.
-    fn request(&mut self, state: &Path, announce: &impl Fn(&[String])) {
+    fn request(&mut self, state: &Path, announce: &impl Fn(ChangedIds)) {
         let Some(ask) = self.queue.pop(&mut self.draw) else {
             return;
         };
@@ -259,7 +260,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     }
 
     /// What `ask`, begun at `started`, got decides what is asked next, and when.
-    fn settle(&mut self, ask: &Ask, started: Time, got: Got, announce: &impl Fn(&[String])) {
+    fn settle(&mut self, ask: &Ask, started: Time, got: Got, announce: &impl Fn(ChangedIds)) {
         let now = self.inbox.now();
         if !matches!(got, Got::Nothing { asked: false }) {
             self.asked = Some(started);
@@ -297,7 +298,8 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         }
         match got {
             Cover::Stored => {
-                self.news.add(wanted.id.clone(), self.inbox.now());
+                self.news
+                    .add(wanted.id.clone(), wanted.role, self.inbox.now());
                 Got::Answer
             }
             Cover::Missed => Got::Answer,
@@ -314,7 +316,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
 
     /// Pass `system` with the state folder `state` opened for it (logged when it does not open);
     /// what the request for its table got, if one was made.
-    fn pass(&mut self, state: &Path, system: &str, announce: &impl Fn(&[String])) -> Got {
+    fn pass(&mut self, state: &Path, system: &str, announce: &impl Fn(ChangedIds)) -> Got {
         self.identifier.source().close();
         let mut store = match StateDir::open(state) {
             Ok(store) => store,
@@ -327,8 +329,11 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         };
         let changed = self.identifier.pass(system, &mut store);
         if !changed.is_empty() {
-            announce(&changed);
             self.pictures_now(&changed);
+            announce(ChangedIds {
+                changed,
+                ..ChangedIds::default()
+            });
         }
         match self.identifier.take_asked() {
             Some(Asked::Answered) => Got::Answer,
@@ -340,7 +345,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
 
     /// Nothing is wanted now: a try is due when the run set anything aside, the connection is
     /// closed, what the run learned is on disk and what arrived is told.
-    fn end_run(&mut self, announce: &impl Fn(&[String])) {
+    fn end_run(&mut self, announce: &impl Fn(ChangedIds)) {
         if self.queue.has_set_aside() {
             self.retry.failed(self.inbox.now());
         }
@@ -350,7 +355,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         self.tell(announce);
     }
 
-    fn tell_due(&mut self, announce: &impl Fn(&[String])) {
+    fn tell_due(&mut self, announce: &impl Fn(ChangedIds)) {
         let now = self.inbox.now();
         if self.news.due().is_some_and(|due| due <= now) {
             self.tell(announce);
@@ -358,11 +363,11 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     }
 
     /// Tell of the arrived pictures' entries, without one that was deleted since.
-    fn tell(&mut self, announce: &impl Fn(&[String])) {
+    fn tell(&mut self, announce: &impl Fn(ChangedIds)) {
         let arrived = self.news.take(self.inbox.now());
         let there = self.covers.there(arrived);
         if !there.is_empty() {
-            announce(&there);
+            announce(there);
         }
     }
 }
@@ -372,8 +377,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::art::{tests::store_with, ART_QUOTA};
     use crate::covers::tests::{identified, with_snaps};
+    use crate::fetch::tests::webp;
     use crate::ident::tests::{encode, row, FakeSource, Ident};
     use crate::index::Change;
+    use crate::testsupport::changed;
     use ruya_romfetch_wire::reply::Refusal;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -572,9 +579,12 @@ pub(crate) mod tests {
         let (told, tell) = std::sync::mpsc::channel();
         let worker = Worker::new(t.identifier(source), t.covers(), wakes);
         let state = t.w.state.path().to_path_buf();
-        std::thread::spawn(move || worker.run(&state, |c| told.send(c.to_vec()).unwrap()));
+        std::thread::spawn(move || worker.run(&state, |c| told.send(c).unwrap()));
         // The limit is a failure's only: a thread that never asks would run on.
-        assert_eq!(tell.recv_timeout(Duration::from_secs(60)), Ok(ids));
+        assert_eq!(
+            tell.recv_timeout(Duration::from_secs(60)),
+            Ok(changed(&ids))
+        );
     }
 
     const MINUTE: Duration = Duration::from_secs(60);
@@ -696,7 +706,7 @@ pub(crate) mod tests {
             "nothing waited for after the last one"
         );
         assert_eq!(told.len(), 2, "after 1 s and at the end");
-        let mut all = told.concat();
+        let mut all: Vec<String> = told.into_iter().flat_map(|c| c.changed).collect();
         all.sort();
         ids.sort();
         assert_eq!(all, ids);
@@ -719,7 +729,7 @@ pub(crate) mod tests {
             }
         }));
         let told = t.run(&source, vec![Work::ArtAll]);
-        assert_eq!(told, [vec![ids[1].clone()]]);
+        assert_eq!(told, [changed(&ids[1..])]);
     }
 
     /// RUY-1442 criterion: an import during a run comes first, then the rest by title.
@@ -828,6 +838,39 @@ pub(crate) mod tests {
         }
     }
 
+    /// RUY-1952 (A38 point 2 for the snaps): with every cover stored and every second request for a
+    /// snap failing, the eighth failure ends the run; the next try is 15 minutes later.
+    #[test]
+    fn eight_failed_snaps_end_a_run() {
+        let mut t = Ident::new();
+        let (_, mut source) = with_snaps(&mut t, 20);
+        // The requests are counted from 1; the first 20 are the covers'.
+        source.unreachable = Some(Box::new(|n| n > 20 && n % 2 == 1));
+        let at = asked_in(&t, &mut source, 20, vec![Work::ArtAll]);
+        let calls = source.art_calls();
+        assert!(calls[..20].iter().all(|c| !c.contains("snap")));
+        assert!(calls[20..].iter().all(|c| c.contains("snap")));
+        assert_eq!(at[..35], [0; 35], "8 failures and the 7 answers between");
+        assert_eq!(at[35..], [15; 13], "the snaps that are left, once each");
+    }
+
+    /// RUY-1952 (A40 point 4): an entry is told as `changed` when its cover arrived, as `behind`
+    /// when only a snap or a title picture did, and never as both at once.
+    #[test]
+    fn a_picture_behind_is_told_apart() {
+        let mut t = Ident::new();
+        let (ids, mut source) = with_snaps(&mut t, 2);
+        source.covers.remove("Game 0 (USA)");
+        source.covers.remove("snap Game 0 (USA)");
+        source.covers.insert("title Game 0 (USA)".into(), webp(9));
+        let told = t.run(&source, vec![Work::ArtAll]);
+        let first = ChangedIds {
+            behind: ids[..1].to_vec(),
+            ..changed(&ids[1..])
+        };
+        assert_eq!(told, [first]);
+    }
+
     /// RUY-2196: a table that always fails for now holds up no other table and no picture.
     #[test]
     fn a_table_that_always_fails_holds_up_nothing() {
@@ -884,7 +927,7 @@ pub(crate) mod tests {
         }));
         // The third picture keeps the run from ending with the second.
         let told = t.run(&source, vec![Work::Art(ids.clone())]);
-        assert_eq!(told[..2], [ids[..2].to_vec(), new]);
+        assert_eq!(told[..2], [changed(&ids[..2]), changed(&new)]);
     }
 
     /// The time the console sleeps counts: a try that fell due meanwhile is made when it wakes up.

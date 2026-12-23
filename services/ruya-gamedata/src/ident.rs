@@ -394,12 +394,13 @@ impl<D: DatSource> Identifier<D> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::changes::ChangedIds;
     use crate::collection::{Collection, Work};
     use crate::covers::Covers;
     use crate::fetch::{ArtSource, FetchError};
     use crate::index::Index;
     use crate::settings::{Setting, SettingsFile};
-    use crate::testsupport::{ok, World};
+    use crate::testsupport::{changed, ok, World};
     use crate::worker::tests::FakeTime;
     use crate::worker::{Draw, Worker};
     use ruya_romfetch_wire::reply::Refusal;
@@ -647,7 +648,7 @@ pub(crate) mod tests {
 
         /// Run the identification thread over `work` (and what is sent to `time`) until nothing
         /// is left to do; what it announced.
-        pub(crate) fn run(&self, source: &FakeSource, work: Vec<Work>) -> Vec<Vec<String>> {
+        pub(crate) fn run(&self, source: &FakeSource, work: Vec<Work>) -> Vec<ChangedIds> {
             self.run_with(self.covers(), source, work)
         }
 
@@ -656,16 +657,14 @@ pub(crate) mod tests {
             covers: Covers,
             source: &FakeSource,
             work: Vec<Work>,
-        ) -> Vec<Vec<String>> {
+        ) -> Vec<ChangedIds> {
             work.into_iter().for_each(|w| self.time.send(w));
             self.time.start();
             let announced = Mutex::new(Vec::new());
             let draw = Arc::clone(&self.draw);
             Worker::new(self.identifier(source), covers, self.time.clone())
                 .with_draw(Box::new(move |n| (draw.lock().unwrap())(n)))
-                .run(self.w.state.path(), |c| {
-                    announced.lock().unwrap().push(c.to_vec())
-                });
+                .run(self.w.state.path(), |c| announced.lock().unwrap().push(c));
             announced.into_inner().unwrap()
         }
 
@@ -1022,7 +1021,7 @@ pub(crate) mod tests {
                 Work::Systems(vec!["nes".to_owned(), "psx".to_owned()]),
             ],
         );
-        assert_eq!(announced, [ids]);
+        assert_eq!(announced, [changed(&ids)]);
         // The match's cover is asked next (it has none: not-found, nothing more announced).
         assert_eq!(source.calls(), ["dat nes", "art nes A (USA)"]);
     }

@@ -21,11 +21,12 @@ use zbus::zvariant::{OwnedValue, Value};
 use ruya_ids::ArtRole;
 
 use crate::art::{ArtStore, Tokens};
+use crate::changes::ChangedIds;
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
-use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
+use crate::index::{Entry, EntryState, Filter, ManageFilter};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
@@ -47,11 +48,6 @@ pub type ScanResultReply = (String, Dict, Vec<Dict>, Vec<Dict>, Vec<Dict>);
 
 /// The bytes free on the collection's file system, for ListLocations' `free`.
 pub use crate::fsio::FreeBytes;
-
-/// The most ids one `EntriesChanged` carries across its three arrays (ADR-048 A12.2 point 5): a
-/// change of more is sent with all three empty, "list again" (a follower reads pages of
-/// `MAX_PAGE`).
-pub const MAX_SIGNAL_IDS: usize = MAX_PAGE;
 
 /// The folders Delete, FixMatch and SetSystem write: the collection (`/var/lib/ruyaos/roms`) and the
 /// service's state with the index and `pending.json` (`/var/lib/ruyaos/gamedata`); each call opens
@@ -114,24 +110,6 @@ pub fn now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0)
-}
-
-/// The three arrays `EntriesChanged` carries for a change (ADR-048 A12.2 point 5): `None` when
-/// nothing changed (no signal); all three empty when more than `MAX_SIGNAL_IDS` ids changed (the
-/// reader lists again); else the ids as they are.
-pub fn signal_ids(
-    added: &[String],
-    removed: &[String],
-    changed: &[String],
-) -> Option<[Vec<String>; 3]> {
-    let total = added.len() + removed.len() + changed.len();
-    if total == 0 {
-        None
-    } else if total > MAX_SIGNAL_IDS {
-        Some([Vec::new(), Vec::new(), Vec::new()])
-    } else {
-        Some([added.to_vec(), removed.to_vec(), changed.to_vec()])
-    }
 }
 
 pub struct GameDataIface {
@@ -375,18 +353,16 @@ impl GameDataIface {
         self.collection.read()
     }
 
-    /// `EntriesChanged` for what a job, a Delete, a FixMatch or a SetSystem changed (each set's id once), as
-    /// `signal_ids` caps it; nothing is sent when nothing changed.
-    pub async fn announce(
-        emitter: &SignalEmitter<'_>,
-        added: &[String],
-        removed: &[String],
-        changed: &[String],
-    ) {
-        let Some([added, removed, changed]) = signal_ids(added, removed, changed) else {
+    /// `EntriesChanged` for what a job, a Delete, a FixMatch, a SetSystem or arrived pictures
+    /// changed (each set's id once), as `ChangedIds::signal` caps it; nothing is sent when nothing
+    /// changed.
+    pub async fn announce(emitter: &SignalEmitter<'_>, ids: ChangedIds) {
+        let Some(ids) = ids.signal() else {
             return;
         };
-        if let Err(e) = Self::entries_changed(emitter, &added, &removed, &changed).await {
+        let (added, removed) = (&ids.added, &ids.removed);
+        let sent = Self::entries_changed(emitter, added, removed, &ids.changed, &ids.behind);
+        if let Err(e) = sent.await {
             eprintln!("ruya-gamedata: EntriesChanged not sent: {e}");
         }
     }
@@ -397,9 +373,9 @@ impl GameDataIface {
         delete_in(&self.collection, &self.art, &self.folders, ids)
     }
 
-    /// DeleteArtwork: the status and the entries whose art it removed (for EntriesChanged's
-    /// `changed`). Blocking, as `delete_reply`.
-    pub fn delete_artwork_reply(&self) -> (String, Vec<String>) {
+    /// DeleteArtwork: the status and the entries whose art it removed (for
+    /// EntriesChanged). Blocking, as `delete_reply`.
+    pub fn delete_artwork_reply(&self) -> (String, ChangedIds) {
         delete_artwork_in(&self.collection, &self.art, &self.missed)
     }
 
@@ -555,7 +531,7 @@ fn delete_in(
 /// when the index cannot be read), and "failed" when the folder did not read or a file stayed.
 /// The missed covers are forgotten first, and the cover fetch is woken after (ADR-048 A14,
 /// RUY-1450 decision 7: with artwork on the art downloads again; off, the fetch does nothing).
-fn delete_artwork_in(shared: &Shared, art: &ArtStore, missed: &Missed) -> (String, Vec<String>) {
+fn delete_artwork_in(shared: &Shared, art: &ArtStore, missed: &Missed) -> (String, ChangedIds) {
     missed.clear();
     let (mut removed, done) = art.delete_all();
     shared.wake_art_all();
@@ -565,7 +541,7 @@ fn delete_artwork_in(shared: &Shared, art: &ArtStore, missed: &Missed) -> (Strin
         Ok(())
     }) {
         Ok(()) => {}
-        Err(_) => removed.clear(),
+        Err(_) => removed = ChangedIds::default(),
     }
     (reply(done).0, removed)
 }
@@ -680,9 +656,10 @@ fn start_import(
                 move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
                     Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
                         &emitter,
-                        added,
-                        &[],
-                        &[],
+                        ChangedIds {
+                            added: added.to_vec(),
+                            ..ChangedIds::default()
+                        },
                     )),
                     Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
                 },
@@ -1131,7 +1108,7 @@ macro_rules! gamedata_interface {
                 let (status, changed) =
                     blocking::unblock(move || fix_in(&shared, &tables, &art, &folders, &id, &fix))
                         .await;
-                Self::announce(&emitter, &[], &[], &changed).await;
+                Self::announce(&emitter, ChangedIds { changed, ..ChangedIds::default() }).await;
                 status
             }
 
@@ -1147,7 +1124,7 @@ macro_rules! gamedata_interface {
                     set_system_in(&shared, &art, &folders, &ids, &system)
                 })
                 .await;
-                Self::announce(&emitter, &[], &[], &filed).await;
+                Self::announce(&emitter, ChangedIds { changed: filed, ..ChangedIds::default() }).await;
                 (status, kept)
             }
 
@@ -1160,20 +1137,21 @@ macro_rules! gamedata_interface {
                 let (shared, art, folders) = (self.shared(), self.art(), self.folders.clone());
                 let reply =
                     blocking::unblock(move || delete_in(&shared, &art, &folders, &ids)).await;
-                Self::announce(&emitter, &[], &reply.1, &[]).await;
+                let removed = reply.1.clone();
+                Self::announce(&emitter, ChangedIds { removed, ..ChangedIds::default() }).await;
                 reply
             }
 
             /// Removes every art file off the executor, then announces the entries whose art
-            /// went as `changed`.
+            /// went.
             async fn delete_artwork(
                 &self,
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
             ) -> String {
                 let (shared, art, missed) = (self.shared(), self.art(), self.missed());
-                let (status, changed) =
+                let (status, removed) =
                     blocking::unblock(move || delete_artwork_in(&shared, &art, &missed)).await;
-                Self::announce(&emitter, &[], &[], &changed).await;
+                Self::announce(&emitter, removed).await;
                 status
             }
 
@@ -1284,13 +1262,15 @@ macro_rules! gamedata_interface {
             ) -> zbus::Result<()>;
 
             /// The collection changed (`announce`): an import added sets, a Delete removed some, a
-            /// FixMatch changed one, a SetSystem filed some; at most `MAX_SIGNAL_IDS` ids, else all three empty.
+            /// FixMatch changed one, a SetSystem filed some, pictures arrived or went; at most
+            /// `MAX_SIGNAL_IDS` ids, else all four empty.
             #[zbus(signal)]
             async fn entries_changed(
                 emitter: &SignalEmitter<'_>,
                 added: &[String],
                 removed: &[String],
                 changed: &[String],
+                behind: &[String],
             ) -> zbus::Result<()>;
 
             $($linux_only)*
@@ -1341,30 +1321,6 @@ gamedata_interface! {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ids(n: usize, tag: &str) -> Vec<String> {
-        (0..n).map(|i| format!("{tag}{i}")).collect()
-    }
-
-    /// Criterion 2 (ADR-048 A12.2 point 5): at most 500 ids across the three arrays; 501 sends
-    /// three empty arrays ("list again"); nothing changed sends nothing; otherwise never empty.
-    #[test]
-    fn entries_changed_carries_at_most_500_ids() {
-        assert_eq!(signal_ids(&[], &[], &[]), None);
-        let empty = Some([Vec::new(), Vec::new(), Vec::new()]);
-        assert_eq!(signal_ids(&ids(501, "a"), &[], &[]), empty);
-        assert_eq!(
-            signal_ids(&ids(200, "a"), &ids(200, "r"), &ids(101, "c")),
-            empty
-        );
-        let at_cap = signal_ids(&ids(300, "a"), &ids(199, "r"), &ids(1, "c")).unwrap();
-        assert_eq!(at_cap, [ids(300, "a"), ids(199, "r"), ids(1, "c")]);
-        assert_eq!(
-            signal_ids(&[], &ids(1, "r"), &[]),
-            Some([vec![], ids(1, "r"), vec![]])
-        );
-        assert_eq!(MAX_SIGNAL_IDS, 500);
-    }
 
     fn dict(pairs: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
         pairs

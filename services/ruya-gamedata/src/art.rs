@@ -50,6 +50,7 @@ use ruya_ids::ArtRole;
 
 pub use crate::art_folder::Tokens;
 use crate::art_folder::{self, folder_at, ArtFiles, Holding, OpenFolder};
+use crate::changes::ChangedIds;
 use crate::collection::{Collection, IndexWrite, Opener, Shared};
 use crate::fsio::{free_bytes, poisoned, FreeBytes, StateStore};
 use crate::index::Change;
@@ -330,25 +331,25 @@ impl ArtStore {
     }
 
     /// DeleteArtwork: remove every art file and every temporary file (an odd name is left for the
-    /// start's sweep), from a fresh read of the folder. The entries whose art was removed, and
-    /// `Failed` (logged) when the folder does not read or a file is not removed (what was removed
-    /// stays removed and is in the list).
-    pub fn delete_all(&self) -> (Vec<String>, Result<(), Status>) {
+    /// start's sweep), from a fresh read of the folder. The entries whose art was removed (`behind`:
+    /// those that had no cover), and `Failed` (logged) when the folder does not read or a file is
+    /// not removed (what was removed stays removed and is in the list).
+    pub fn delete_all(&self) -> (ChangedIds, Result<(), Status>) {
         let done = self.change(Memory::ReadAgain, |w| {
             let had = match w.tokens.read() {
                 Ok(tokens) => tokens.clone(),
-                Err(e) => return (Vec::new(), Err(poisoned(e))),
+                Err(e) => return (ChangedIds::default(), Err(poisoned(e))),
             };
             let all = w.remove(&w.held.files());
             let gone = match w.tokens.read() {
                 Ok(tokens) => had.changed(&tokens),
-                Err(e) => return (Vec::new(), Err(poisoned(e))),
+                Err(e) => return (ChangedIds::default(), Err(poisoned(e))),
             };
             (gone, if all { Ok(()) } else { Err(Status::Failed) })
         });
         match done {
-            Ok(done) => done.unwrap_or((Vec::new(), Ok(()))),
-            Err(_) => (Vec::new(), Err(Status::Failed)),
+            Ok(done) => done.unwrap_or((ChangedIds::default(), Ok(()))),
+            Err(_) => (ChangedIds::default(), Err(Status::Failed)),
         }
     }
 
@@ -604,12 +605,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::art_folder::classify;
     use crate::index::Index;
+    use crate::testsupport::changed;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     pub(crate) const A: &str = "0123456789abcdef0123456789abcdef";
     pub(crate) const B: &str = "fedcba9876543210fedcba9876543210";
+    const C: &str = "ffffffffffffffffffffffffffffffff";
 
     pub(crate) const COVER: ArtRole = ArtRole::Cover;
 
@@ -796,7 +799,7 @@ pub(crate) mod tests {
         store.sweep(Some(&HashSet::new()));
         agrees(&store, folder, "the sweep");
         store.store(A, COVER, "a5", &[1; 10], || Ok(())).unwrap();
-        assert_eq!(store.delete_all(), (vec![A.to_owned()], Ok(())));
+        assert_eq!(store.delete_all(), (changed(&[A]), Ok(())));
         agrees(&store, folder, "DeleteArtwork");
         assert!(names(folder).is_empty());
     }
@@ -890,7 +893,9 @@ pub(crate) mod tests {
             art(A, "a1"),
             art(A, "a2"),
             art(B, "b1"),
+            ruya_ids::art_file_name(B, ArtRole::Snap, "b1").unwrap(),
             ruya_ids::art_temp_name(B, COVER, "b2").unwrap(),
+            ruya_ids::art_file_name(C, ArtRole::Title, "c1").unwrap(),
             "odd".to_owned(),
         ] {
             plant(dir.path(), &name, 1);
@@ -899,10 +904,19 @@ pub(crate) mod tests {
         store.load();
         let (entries, done) = store.delete_all();
         assert_eq!(done, Ok(()));
-        assert_eq!(entries, [A, B]);
+        let behind = vec![C.to_owned()];
+        let want = ChangedIds {
+            behind,
+            ..changed(&[A, B])
+        };
+        assert_eq!(entries, want, "each in one array");
         assert_eq!(names(dir.path()), ["odd"]);
         assert_eq!(*store.tokens().unwrap(), Tokens::default());
-        assert_eq!(store.delete_all(), (Vec::new(), Ok(())), "nothing left");
+        assert_eq!(
+            store.delete_all(),
+            (ChangedIds::default(), Ok(())),
+            "nothing left"
+        );
     }
 
     /// RUY-2119: what the sweep and DeleteArtwork take for a cut write is what ruya-fs leaves.
@@ -1056,8 +1070,7 @@ pub(crate) mod tests {
         store.sweep(Some(&HashSet::from([B.to_owned()])));
         left(&[B], "a4");
         fill("a5");
-        let both = vec![A.to_owned(), B.to_owned()];
-        assert_eq!(store.delete_all(), (both, Ok(())));
+        assert_eq!(store.delete_all(), (changed(&[A, B]), Ok(())));
         left(&[], "");
     }
 

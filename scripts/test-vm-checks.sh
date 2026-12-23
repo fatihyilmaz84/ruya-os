@@ -5844,7 +5844,7 @@ if tool == "busctl":
             print("withheld: JOB check job-1 finished ok")   # the line the check waits for (ADR-058); none of the job's signals
         else:
             ids = bus_ids[:3] if "few_ids" in bugs else bus_ids
-            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasas", [ids, [], []])}))
+            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasasas", [ids, [], [], []])}))
             print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", [
                 "check", {"id": var("s", "job-1"), "state": var("s", "finished"), "status": var("s", "ok")}])}))
         sys.exit(0)

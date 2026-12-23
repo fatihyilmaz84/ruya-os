@@ -53,6 +53,7 @@ use ruya_romfetch_wire::request::ArtKind;
 use ruya_systems::System;
 
 use crate::art::{ArtStore, StoreError, Tokens};
+use crate::changes::ChangedIds;
 use crate::collection::Shared;
 use crate::fetch::{ArtSource, FetchError, Later};
 use crate::ident::Tables;
@@ -64,7 +65,7 @@ use crate::settings::SettingsStore;
 /// What became of one picture ([`Covers::fetch`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cover {
-    /// Stored: its entry's record changed (`EntriesChanged` `changed`).
+    /// Stored: its entry's record changed (`EntriesChanged`, `schedule::News`).
     Stored,
     /// Not asked: no entry, unidentified, has it, a remembered miss, skipped before, no table or
     /// row, no room for a picture behind.
@@ -181,7 +182,7 @@ impl Covers {
     }
 
     /// Those of the entries `ids` that the index has.
-    pub fn there(&self, mut ids: Vec<String>) -> Vec<String> {
+    pub fn there(&self, mut ids: ChangedIds) -> ChangedIds {
         let c = self.shared.read();
         let index = c.as_ref().ok().and_then(|c| c.index().ok());
         ids.retain(|id| index.is_some_and(|index| index.get(id).is_some()));
@@ -350,6 +351,7 @@ pub(crate) mod tests {
     use crate::manage::{self, Fix};
     use crate::missed::MISSED_FILE;
     use crate::settings::Setting;
+    use crate::testsupport::changed;
     use std::collections::HashMap;
     use std::sync::mpsc;
 
@@ -611,8 +613,8 @@ pub(crate) mod tests {
             ..FakeSource::default()
         };
         let announced = t.run(&source, vec![Work::Systems(vec!["nes".into()])]);
-        assert_eq!(announced[0].len(), 2, "the matches");
-        assert_eq!(announced[1], ids, "one group, by title");
+        assert_eq!(announced[0].changed.len(), 2, "the matches");
+        assert_eq!(announced[1], changed(&ids), "one group, by title");
         assert_eq!(announced.len(), 2);
         assert_eq!(source.art_calls().len(), 2);
         let tokens: Vec<String> = ids.iter().map(|id| token(&t, id)).collect();
@@ -764,7 +766,7 @@ pub(crate) mod tests {
         let work = t.take_work();
         assert_eq!(work, [Work::Art(vec![ids[0].clone()])]);
         let announced = t.run(&source, work);
-        assert_eq!(announced, [vec![ids[0].clone()]]);
+        assert_eq!(announced, [changed(&ids[..1])]);
         assert_eq!(
             source.art_calls(),
             ["art nes Game 0 (USA)", "art nes Game 1 (USA)"],

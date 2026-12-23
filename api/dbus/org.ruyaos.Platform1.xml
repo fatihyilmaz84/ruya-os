@@ -927,13 +927,14 @@
       <arg name="art" type="a(ssh)" direction="out"/>
     </method>
 
-    <!-- An admin's (RUY-1834): removes every box art file of the collection, and nothing else
-         (GameData1's DeleteArtwork, the Settings tab's "Delete downloaded artwork", ADR-048 A14):
+    <!-- An admin's (RUY-1834): removes every box art file of the collection and the console's
+         own pictures of the games, nothing else (GameData1's DeleteArtwork, the Settings tab's
+         "Delete downloaded artwork", ADR-048 A14):
          the entries, their matches and the identification tables stay. It is console-wide: the
-         collection is shared by every profile, so the art goes for all of them. The entries that
-         had art are announced in EntriesChanged's `changed`, their `art` now ""; after "failed"
-         the entries whose art was removed are still announced. A repeat call is "ok" with no
-         EntriesChanged when no entry had art (idempotent). An fd OpenArt already handed out
+         collection is shared by every profile, so the art goes for all of them. The entries whose
+         `art` changed (it is now "") are announced in EntriesChanged's `changed`, also after
+         "failed"; one that had only the console's own picture is not. A repeat call is "ok" with
+         no EntriesChanged when no entry had box art (idempotent). An fd OpenArt already handed out
          stays readable until it is closed. With `artwork` on, the art is fetched again. Direct:
          no card, no request. The call counts against the caller's token bucket (Limits above);
          "rate-limited" changes nothing. "ok", "not-an-app", "not-allowed" (not admitted, a

@@ -7,6 +7,7 @@ use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+use crate::changes::ChangedIds;
 use crate::collection::{Collection, Shared, Work};
 use crate::fsio::{
     CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
@@ -24,6 +25,14 @@ use ruya_systems::Systems;
 pub(crate) const HELPER: u32 = 977;
 /// The clock of the jobs in these tests: every entry they add has it as `added`.
 pub(crate) const ADDED: u64 = 1_764_460_800;
+
+/// What is told when the records of the entries `ids` changed.
+pub(crate) fn changed(ids: &[impl AsRef<str>]) -> ChangedIds {
+    ChangedIds {
+        changed: ids.iter().map(|id| id.as_ref().to_owned()).collect(),
+        ..ChangedIds::default()
+    }
+}
 
 pub(crate) fn systems() -> Systems {
     // The image's disc images (ADR-048 A16 point 3): a loose `.bin` is a game only through its
