@@ -11,6 +11,7 @@ import RuyaKit
 // - A picture asked for while a fade runs waits for its end. Of several, the last one counts.
 // - A picture that cannot be loaded emits `failed` and leaves the one that is shown. The shown one is read again when the
 //   item's size changes; if that fails it goes, with `failed` too, so nobody is left with an empty picture that `covers`.
+// - A picture that failed is still the one asked for: the next change of the decode size tries it again.
 // - Pixel art (04 §5.16) is drawn at the smallest whole multiple of the file's pixels that covers the item, counted in
 //   device pixels, not smoothed. What is left over is cropped evenly on both sides.
 Item {
@@ -127,8 +128,7 @@ Item {
         }
     }
 
-    onWidthChanged: retarget()
-    onHeightChanged: retarget()
+    onDecodeSizeChanged: retarget()
 
     component Pic: Image {
         id: pic

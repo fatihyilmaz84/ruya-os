@@ -17,6 +17,9 @@ import RuyaShell
 //   the brightest part for a dark theme, over the darkest part for Daylight (a light wash).
 // - A picture that cannot be loaded (or an id that no longer exists) emits `failed`; the shell
 //   toasts and goes back to the default look.
+// - A wallpaper that has been shown and cannot be read again (at another size or scale) does not: the player chose it, and
+//   its file may only be busy. The default look shows, the setting stays, and the next change of size or the next start
+//   tries it again.
 Item {
     id: layer
 
@@ -37,6 +40,13 @@ Item {
     readonly property bool blurActive: blurred && Theme.blurMax > 0
     readonly property real requiredDim: Wallpapers.requiredDim(entry.peak ?? 0, entry.floor ?? 0, Theme.background, Theme.text)
     readonly property real effectiveDim: Math.max(dim, requiredDim, blurred && Theme.blurMax <= 0 ? Theme.wallpaperDimUnblurred : 0)
+
+    // The source that was shown last since the player chose it: a failure of this one is one of a later read.
+    property string readBefore: ""
+    onWallpaperChanged: {
+        if (wallpaper === "")
+            readBefore = ""
+    }
 
     signal failed(string id, string reason)
 
@@ -74,9 +84,14 @@ Item {
         id: pictures
         objectName: "wallpaperPictures"
         anchors.fill: parent
-        onFailed: {
+        onShownChanged: {
+            if (has)
+                layer.readBefore = shown
+        }
+        onFailed: source => {
             console.warn("ruya-shell: cannot load the wallpaper", layer.wallpaper)
-            layer.failed(layer.wallpaper, "load")
+            if (source !== layer.readBefore)
+                layer.failed(layer.wallpaper, "load")
         }
     }
 
