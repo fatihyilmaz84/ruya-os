@@ -828,9 +828,11 @@
 
     <!-- A request to let the player choose the default app of the system `system` (ADR-048 A17.5).
          The shell shows its own Play-with picker for the system over the app, stores the choice
-         itself and answers; the app never names, passes or receives an app. ManageResponse tells
-         "ok" (stored: read DefaultApp again), "cancelled" (the player went back) or "failed" (it
-         could not be stored). A system no installed app plays is no refusal: the picker says so.
+         itself and answers; the app never names, passes or receives an app. The picker waits until
+         the asking app is shown and never pulls the player out of a game or Home. ManageResponse
+         tells "ok" (stored), "cancelled" (the player went back; also after 600 s, a profile switch
+         or a lock) or "failed" (it could not be stored). Read DefaultApp again after any of them: a
+         choice may already be stored. A system no installed app plays is no refusal: the picker says so.
          Any admitted profile but a guest may ask. The answer: "ok" and the request id,
          "not-an-app", "invalid-argument" (malformed, or no system of the console), "not-allowed",
          "busy", "rate-limited", "failed" (the library did not answer: nothing was opened). -->

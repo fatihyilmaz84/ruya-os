@@ -887,7 +887,8 @@ pub(crate) fn has_open(door: &mut Platform, inst: &Instance) -> bool {
 }
 
 /// A request from `caller` (`StartImport`, `Delete`, `Play`): its id, or the status it is refused
-/// with. No call of another service; the shell is told at the next [`drain`].
+/// with. No call of another service; the shell is told at the next [`drain`]. `ChooseDefaultApp` asks
+/// Library1 first: [`request_default_app`].
 pub fn request(
     door: &mut Platform,
     caller: &Caller<'_>,
@@ -3386,8 +3387,8 @@ mod tests {
         assert_eq!(names, [apps[0].name.clone()]);
     }
 
-    /// ADR-048 A22: a Play the shell cannot start is answered `no-app` (Library1's candidate set for the
-    /// system is empty) or `unavailable` (a member's drive is absent); both reach the instance as they are.
+    /// ADR-048 A22, A31: a Play the shell cannot start is answered `no-app` (Library1's candidate set for the
+    /// entry is empty) or `unavailable` (a member's drive is absent); both reach the instance as they are.
     #[test]
     fn a_play_is_answered_no_app_or_unavailable() {
         let (t, apps) = setup(&[(1, MANAGER, "1")]);

@@ -830,7 +830,9 @@ fn of_the_library_the_door_reads_the_installed_apps_and_who_plays_only() {
     );
     // Launching and storing a choice stay the shell's (ADR-048 A12.1, A17.3).
     let all = methods.as_array().expect("a table");
-    assert!(all.iter().all(|row| row["destination"] != "org.ruyaos.Session1"));
+    assert!(all
+        .iter()
+        .all(|row| row["destination"] != "org.ruyaos.Session1"));
     let followers = &baseline["signal_followers"]["followers"];
     assert_eq!(
         members(followers, "name", Some("ruya-platform")),
