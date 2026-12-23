@@ -202,7 +202,7 @@ qsoundeffect_note() { # <the image's lib64> <the app runtime's lib64>
     local image runtime
     image=$(qt_multimedia "$1"); runtime=$(qt_multimedia "$2")
     if qt_has_fix "$image" && qt_has_fix "$runtime"; then
-        echo "NOTE: the image's Qt $image and the app runtime's Qt $runtime both have the fix of QTBUG-151895: ADR-015's A4.3 amendment, point 7 (docs/specs/00-overview.md) says how QSoundEffect comes back"
+        echo "NOTE: the image's Qt $image and the app runtime's Qt $runtime both have the fix of QTBUG-151895: ADR-015's A4.3 amendment, point 7, says how QSoundEffect comes back"
     else
         echo "    QtMultimedia: image ${image:-not found}, app runtime ${runtime:-not found}; the console's own cue player stays until both are 6.12.2 or newer"
     fi
