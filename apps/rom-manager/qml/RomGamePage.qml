@@ -14,8 +14,11 @@ import RuyaPlatform
 //   Play        asks the shell to start the game (RomsManage.play, RUY-1416: no card; the shell starts it with its Play with
 //               app, or opens its picker first when none is chosen). The outcome is ManageResponse for that request only
 //               (RomRequest): "ok" says nothing (the shell has taken over), a refusal is a caption under the buttons; a second
-//               Accept while the request is open does nothing. Dimmed (focusable) until the game is read, and for a set with a
-//               member missing, which says which as a warning ("Can't play: <name> is missing.", the name capped at 30)
+//               Accept while the request is open does nothing. Dimmed (focusable) until the game is read, for a set with a
+//               member missing, which says which as a warning ("Can't play: <name> is missing.", the name capped at 30), and
+//               when no installed app plays this game (HasApp "ok" false, ADR-048 A31: a port of this one game counts;
+//               "No app on this console plays %1 games yet."). HasApp is read when the page is shown (RomAnswer) and after a
+//               Play answered "no-app"; while it loads, or for any other status, Play stays alive and the shell decides
 //   Fix match…  opens the Fix match sheet (RomFixSheet, RUY-1614: candidates, the title entry, the system picker; one FixMatch
 //               key per choice; the page reads the game again when EntriesChanged names it). Dimmed with Delete… for a profile
 //               that is no admin (`settings.notAdmin`: the door serves no role, the app learns it from a refusal: SetSetting's,
@@ -66,6 +69,9 @@ RomPage {
     readonly property var missing: record.missing ?? []
     readonly property bool isSet: members.length > 1
     readonly property bool unavailable: reader.loaded && record.available === false
+    // Only an "ok" says no app plays this game (ADR-048 A31); the reader is the page's tests' too.
+    readonly property RomAnswer playable: hasApp
+    readonly property bool noApp: hasApp.status === "ok" && !hasApp.answer.hasApp
     readonly property bool identified: record.identified === true
     // The Files block takes the focus when it holds more than it shows.
     readonly property int shownMembers: 6
@@ -173,9 +179,10 @@ RomPage {
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
     })
     // A refused Play has its own words: its "not-found" is the console's Games not holding the game (yet), its
-    // "not-allowed" a profile that may not play from here; "no-app" no installed app plays its system and "unavailable" a
-    // member's drive is absent (the shell answers both, ADR-048 A22, and shows nothing itself); "failed" is the shell not
-    // starting a game now.
+    // "not-allowed" a profile that may not play from here; "no-app" no installed app plays this game, neither one of its
+    // system nor a port made for it (ADR-048 A31), and "unavailable" a member's drive is absent (the shell answers both and
+    // shows nothing itself); "failed" is the shell not starting a game now. A "no-app" the page's own status line already
+    // says is no caption too.
     readonly property var playWords: ({
         "not-found": qsTr("Games doesn't list this game yet. Try again in a moment."),
         "not-allowed": qsTr("This profile can't start games from here."),
@@ -183,11 +190,20 @@ RomPage {
         "unavailable": qsTr("Connect this game's drive."),
         "failed": qsTr("The console can't start this game now. Try again.")
     })
-    readonly property string refusalText: starting.problem !== "" ? refusalCaption(starting.problem, playWords)
+    readonly property string refusalText: starting.problem !== "" ? (starting.problem === "no-app" && noApp ? "" : refusalCaption(starting.problem, playWords))
         : refusal !== "" ? refusalCaption(refusal, refusalWords)
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
+
+    // An app that plays the game came while the page is up: the refusal that said there was none is stale.
+    onNoAppChanged: {
+        if (!noApp && starting.problem === "no-app")
+            starting.problem = ""
+    }
+
+    // The system the record said last: a match fixed to another system changes which apps play the game.
+    property string readSystem: ""
 
     // On screen: shown, in the app's active window.
     readonly property bool onScreen: visible && Window.active
@@ -354,8 +370,12 @@ RomPage {
         id: reader
         entryId: page.entryId
         onRecordChanged: {
-            if (record)
-                page.title = record.title
+            if (!record)
+                return
+            page.title = record.title
+            if (page.readSystem !== "" && record.system !== page.readSystem)
+                hasApp.reload()
+            page.readSystem = record.system
         }
         onGoneChanged: {
             if (gone)
@@ -363,9 +383,20 @@ RomPage {
         }
     }
 
+    // Whether an installed app plays the game: one call when the page is shown, not one per card (ADR-048 A31).
+    RomAnswer {
+        id: hasApp
+        ask: () => RomsManage.hasApp(page.entryId)
+        shown: page.onScreen
+    }
+
     // Play: the shell starts the game (or opens its picker); "ok" leaves the page as it is.
     RomRequest {
         id: starting
+        onProblemChanged: {
+            if (problem === "no-app")
+                hasApp.reload()
+        }
     }
 
     RomRequest {
@@ -418,12 +449,13 @@ RomPage {
             ]
             line: page.lineText()
             actions: [
-                { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: !reader.loaded || page.unavailable },
+                { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: !reader.loaded || page.unavailable || page.noApp },
                 { key: "fix", name: "gameFix", text: qsTr("Fix match…"), dimmed: !reader.loaded || page.notAdmin },
                 { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin }
             ]
             status: [
                 { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
+                { name: "gameNoApp", shown: reader.loaded && page.noApp, text: page.playWords["no-app"] },
                 { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
             ]
