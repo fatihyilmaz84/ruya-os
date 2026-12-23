@@ -230,9 +230,13 @@
            "all"     no key: the whole collection
          `system` is a system id of the image's systems file. For "hash", "system" and "all" the
          player's stored choices are read first, before the collection is looked at: a stored no
-         ends the request as cancelled (RomAccessResponse), an allow grants it without asking
-         ("hash": the matching entries, except the next rule; with none the player is asked as for
-         an unset key), and unset asks the player. "pick" reads no stored choice and opens the
+         ends the request as cancelled (RomAccessResponse), an allow grants it without asking, and
+         unset asks the player. For a "hash" a no for any one of the sha1s is a no, and an allow for
+         at least one of them, or for the system or the whole collection, is enough: it ends as "ok"
+         with the matching entries that an allow covers, and only those (except the next rule). A
+         match that no stored allow covers is neither granted nor named; to get it, name only that
+         game's sha1s. When no allowed entry is in the collection the player is asked as for an unset key
+         (ADR-048 A39). "pick" reads no stored choice and opens the
          picker, except for a request that waited for the launch record and got a ROM of its system
          (next). Every "hash" without a stored no, a stored allow's too, and every "pick" waits,
          shown to nobody and with nothing granted, while the console does not know yet what it
@@ -467,7 +471,7 @@
          Flathub may supply. Then: the profile is no guest (a temporary guest or a kept
          guest-role profile); "roms.manage" is allowed for (profile, app) (allowed while unset: the
          admission list is the gate, an admin may deny it per profile); and for Delete, FixMatch,
-         SetSetting, DeleteArtwork, Move, AddLocation and RemoveLocation the profile is an admin.
+         SetSystem, SetSetting, DeleteArtwork, Move, AddLocation and RemoveLocation the profile is an admin.
          Anything else
          is "not-allowed", whatever the arguments were, so an app that is not admitted learns
          nothing. All of it holds only while no code runs unsandboxed as a profile user (ADR-048
@@ -478,21 +482,25 @@
          refuses the same), and nothing of an argument is read into the door's own types before
          admission. After it, a dict or value argument is checked on the decoded message and only
          then converted: at most 4 keys of at most 16 bytes, texts of at most 256 bytes, arrays of
-         at most 500 elements; a larger one is "invalid-argument", and so is Delete's `ids` past
-         500.
+         at most 500 elements; a larger one is "invalid-argument", and so are Delete's and
+         SetSystem's `ids` past 500.
 
          Residual risk (accepted, ADR-048 A12): ruya-platform may call GameData1's FixMatch,
-         SetSetting and CancelJob (with the actor's admin flag) and DeleteArtwork (which carries no
-         actor: the admin gate lives in ruya-platform alone) for whichever caller it admits, so a compromised ruya-platform could change the collection's metadata, remove
-         its box art and cancel its jobs as an admin would; it can never import, delete or move a
-         ROM file, which only the shell asks GameData1 for.
+         SetSystem, SetSetting and CancelJob (with the actor's admin flag) and DeleteArtwork (which
+         carries no actor: the admin gate lives in ruya-platform alone) for whichever caller it
+         admits, so a compromised ruya-platform could change the collection's metadata and the
+         systems its games are filed under, remove its box art and cancel its jobs as an admin
+         would; it can never import or delete a ROM file or move one out of the collection, which
+         only the shell asks GameData1 for.
 
          Residual risk (accepted, ADR-015 A3.3 amendment, RUY-1790): a first-party UI app's pad
          input carries the signed-in profile's authority, never more. Any process of the profile
          can write events into the app's ruya-input/pad1 (its node is rw for the profile, for
-         rumble), so another app of the same admin profile can drive FixMatch, SetSetting,
+         rumble), so another app of the same admin profile can drive FixMatch, SetSystem, SetSetting,
          DeleteArtwork and CancelJob while the ROM Manager is focused; they are reversible (with
-         artwork on, the box art is fetched again) and shown on screen.
+         artwork on, the box art is fetched again) and shown on screen. SetSystem is not fully
+         reversible: it drops a filed entry's match, an entry cannot be returned to needing a
+         system, and one call files up to 500 entries. It deletes no ROM file.
          Anything irreversible stays a request the shell confirms with its own card and input
          (ADR-048 A12.4).
 
@@ -597,8 +605,8 @@
            match   a Candidates match: the entry's `match`, title and region become the row's,
                    unless the player set the title; an empty match is "invalid-argument", one
                    that is no row of the entry's system's table "not-found"
-           system  a system id: the entry is filed under it and its match is dropped
            title   the player's own title, which every later match keeps
+         An entry gets its system from SetSystem.
          "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "busy" (an import
          or another change of the collection runs: ask again when it ended), "rate-limited",
          "failed". -->
@@ -608,6 +616,39 @@
       <arg name="id" type="s" direction="in"/>
       <arg name="fix" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- An admin's: files the entries `ids` (1 to 500 distinct entry ids; a set is one id and goes
+         whole) under `system`, an id of the image's systems file: the one way to give a system, to
+         entries that need one or to entries under another system. An entry already under it is
+         neither changed nor in `kept`, which has one record per entry not filed, in the order of
+         `ids`; all others are filed. `kept` is empty unless the status is "ok"; only then does it
+         say what was not filed. A filed entry loses its match and its box art and is
+         identified again under the new system; a single file's `header` and `hashes` may change
+         with it (the copier header `system` has a rule for, ADR-048 A37). EntriesChanged names the filed ones, once.
+
+         KeptEntry record (a{sv}), keys:
+           id          s  the entry
+           reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
+                          same member sha1s, as they are under `system`, whatever the file names; of two such entries in `ids`
+                          the first is filed and the second is its duplicate, or takes its reason
+                          when the first fails), "not-found" (no such entry) or "failed" (it could
+                          not be moved: it is where it was)
+           twin        s  the id of that other entry, the lowest when several; absent unless
+                          `reason` is "duplicate"
+           twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
+
+         "ok" (also with a `kept`), "not-an-app", "invalid-argument" (nothing changed),
+         "not-allowed", "busy" (an import or another change of the collection runs: ask again when
+         it ended), "rate-limited", "failed" (what was filed is not known: list the entries
+         again). -->
+    <method name="SetSystem">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="system" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="kept" type="aa{sv}" direction="out"/>
     </method>
 
     <!-- An admin's request: delete the entries `ids` (1 to 500 distinct entry ids; a set is one

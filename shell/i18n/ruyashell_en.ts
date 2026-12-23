@@ -570,7 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+214"/>
+        <location filename="../qml/AppDetailPage.qml" line="+222"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -580,7 +580,7 @@ This can&apos;t be undone.</translation>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+76"/>
         <source>Your copy</source>
         <translation>Your copy</translation>
     </message>
@@ -590,7 +590,7 @@ This can&apos;t be undone.</translation>
         <translation>Games that use this copy</translation>
     </message>
     <message>
-        <location line="-149"/>
+        <location line="-153"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
@@ -2905,7 +2905,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameInformation</name>
     <message>
-        <location filename="../qml/GameInformation.qml" line="+24"/>
+        <location filename="../qml/GameInformation.qml" line="+9"/>
+        <source>Information</source>
+        <translation>Information</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <location line="+6"/>
         <location line="+8"/>
         <source>Source</source>
@@ -3002,12 +3007,7 @@ This can&apos;t be undone.</translation>
         <translation>App ID</translation>
     </message>
     <message>
-        <location line="-42"/>
-        <source>Information</source>
-        <translation>Information</translation>
-    </message>
-    <message>
-        <location line="+90"/>
+        <location line="+52"/>
         <source>Play time for Steam games is not counted yet.</source>
         <translation>Play time for Steam games is not counted yet.</translation>
     </message>
@@ -3202,27 +3202,12 @@ This can&apos;t be undone.</translation>
         <translation>Update ready</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>%1 % · It keeps going if you leave this page.</source>
-        <translation>%1 % · It keeps going if you leave this page.</translation>
-    </message>
-    <message>
-        <location line="-10"/>
+        <location line="+0"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
-        <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Needs a newer RuyaOS</source>
-        <translation>Needs a newer RuyaOS</translation>
-    </message>
-    <message>
-        <location line="-6"/>
+        <location line="+2"/>
         <source>The update adds: %1</source>
         <translation>The update adds: %1</translation>
     </message>
@@ -3242,7 +3227,22 @@ This can&apos;t be undone.</translation>
         <translation>Store details are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+3"/>
+        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
+        <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Needs a newer RuyaOS</source>
+        <translation>Needs a newer RuyaOS</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 % · It keeps going if you leave this page.</source>
+        <translation>%1 % · It keeps going if you leave this page.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Start this game from Steam for now.</source>
         <translation>Start this game from Steam for now.</translation>
     </message>
@@ -3610,7 +3610,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+202"/>
+        <location filename="../qml/HomeColumn.qml" line="+246"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, row %2 of %3</translation>
@@ -3619,12 +3619,23 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+46"/>
+        <location filename="../qml/HomePane.qml" line="+60"/>
         <source>App row</source>
         <translation>App row</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+11"/>
+        <location line="+56"/>
+        <source>Move</source>
+        <translation>Move</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+119"/>
         <source>Hidden items</source>
         <translation>Hidden items</translation>
     </message>
@@ -3647,6 +3658,37 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Show</source>
         <translation>Show</translation>
+    </message>
+</context>
+<context>
+    <name>HomeReorder</name>
+    <message>
+        <location filename="../qml/HomeReorder.qml" line="+121"/>
+        <source>Move</source>
+        <translation>Move</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Drop</source>
+        <comment>Hint: put the moved row or game down here</comment>
+        <translation>Drop</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%5, moving, %1 of %2. Left and right to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a game, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, moving, %1 of %2. Left and right to move, %3 to drop, %4 to cancel</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a row of Home, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</translation>
     </message>
 </context>
 <context>
@@ -4373,12 +4415,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+227"/>
+        <location filename="../qml/ManageConfirm.qml" line="+286"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-121"/>
+        <location line="-145"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
     </message>
@@ -4412,7 +4454,7 @@ This can&apos;t be undone.</translation>
         <translation>Delete this game?</translation>
     </message>
     <message numerus="yes">
-        <location line="+32"/>
+        <location line="+44"/>
         <source>%n of them have several discs. Every disc is deleted.</source>
         <translation>
             <numerusform>%n of them has several discs. Every disc is deleted.</numerusform>
@@ -4429,8 +4471,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
+        <source>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</source>
+        <translation>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The games in your library stay.</source>
+        <translation>The games in your library stay.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The game in your library stays.</source>
+        <translation>The game in your library stays.</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -7782,7 +7839,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+487"/>
+        <location line="+489"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7800,12 +7857,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+987"/>
+        <location line="+1001"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2729"/>
+        <location line="-2745"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7830,7 +7887,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1135"/>
+        <location line="+1137"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7890,7 +7947,7 @@ This can&apos;t be undone.</translation>
         <translation>Separate %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Show on Home</source>
         <translation>Show on Home</translation>
     </message>
@@ -7903,6 +7960,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Pin to Home</source>
         <translation>Pin to Home</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Move</source>
+        <translation>Move</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7921,27 +7983,32 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Move row</source>
+        <translation>Move row</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Hide row</source>
         <translation>Hide row</translation>
     </message>
     <message>
-        <location line="+141"/>
+        <location line="+149"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
     <message>
         <location line="+767"/>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-18"/>
+        <location line="-20"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <location line="+4"/>
         <source>Options</source>
         <translation>Options</translation>
@@ -7957,12 +8024,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-294"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2644"/>
+        <location line="-2658"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7983,19 +8050,19 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1252"/>
+        <location line="+1257"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+934"/>
+        <location line="+943"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Open</source>
         <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
         <translation>Open</translation>

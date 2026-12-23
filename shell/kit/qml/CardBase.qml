@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
 
@@ -27,7 +28,13 @@ Item {
     // The options button opens a menu on it: the options mark (OptionsMark) shows while it is focused, and goes for the menu
     // and the Hold ring. The owner sets it from the rule that puts Options in its hint bar.
     property bool optionsOffered: false
-    readonly property bool lit: focused || anchored
+    // It is picked up to be moved (04 §5.7): larger, above every other card, over a deeper shadow, with the Moving badge in
+    // place of the state pill (a small cover has no room for both; the pill is back at the drop). Internal (RUY-2077): this is
+    // the look only. The owner moves the card, keeps the focus on it, dims the others and sets the place that the badge says.
+    property bool lifted: false
+    property int movePlace: 0       // from 1, of `moveCount`
+    property int moveCount: 0
+    readonly property bool lit: focused || anchored || lifted
     property bool running: facts ? facts.running : false
     property bool closing: facts ? facts.closing : false    // Close game was asked and the game has not ended yet (T-458)
     property bool installing: false
@@ -75,8 +82,12 @@ Item {
                                       : needsCopy ? qsTr("Copy needed", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
                                       : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
 
-    scale: lit ? Theme.focusScale : 1.0
-    z: lit ? 1 : 0
+    // The same as a picture, for a cover that is too narrow for the word (04 §5 Badge).
+    readonly property string stateGlyph: closing ? "close" : running ? "play_arrow" : installing ? "download"
+                                       : unavailable ? "link_off" : needsCopy ? "note_add" : unidentified ? "help" : ""
+
+    scale: lifted ? Theme.liftScale : lit ? Theme.focusScale : 1.0
+    z: lifted ? 2 : lit ? 1 : 0
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
 
     Accessible.role: Accessible.Button
@@ -102,7 +113,7 @@ Item {
         anchors.fill: art         // the art, not a caption under it
         u: card.u
         radius: art.radius
-        kind: "lift"
+        kind: card.lifted ? "move" : "lift"
         active: card.lit
         glow: art.glowColor       // the colour of the picture (T-281): the lift shadow takes it, and a halo on High
         glowStrength: art.glowStrength
@@ -138,15 +149,28 @@ Item {
         Badge {
             objectName: "artCardPill"
             anchors { right: parent.right; top: parent.top; margins: Theme.spaceXs * card.u }
-            // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); eliding is
-            // the safety net, and the accessible name has them whole.
-            width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceXs * card.u)
+            // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); where they do
+            // not (a large UI size) the state's glyph says it, and the accessible name has the word.
+            maxWidth: card.width - 2 * Theme.spaceXs * card.u
+            glyph: card.stateGlyph
             u: card.u
-            visible: card.pillOffered && card.stateText.length > 0
+            visible: card.pillOffered && card.stateText.length > 0 && !card.lifted
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
             text: card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
                 : card.unavailable ? "neutral" : card.unidentified ? "warning" : "neutral"
+        }
+
+        Loader {
+            anchors { left: parent.left; top: parent.top; margins: Theme.spaceXs * card.u }
+            active: card.lifted
+            sourceComponent: MovingBadge {
+                objectName: "cardMovingBadge"
+                maxWidth: card.width - 2 * Theme.spaceXs * card.u     // a 224 u cover: English whole, Turkish up to 9 places
+                place: card.movePlace
+                count: card.moveCount
+                u: card.u
+            }
         }
 
         OptionsMark {
@@ -154,7 +178,7 @@ Item {
             anchors { right: parent.right; bottom: parent.bottom; margins: Theme.spaceXs * card.u }
             u: card.u
             onArt: true
-            shown: card.optionsOffered && card.focused && !card.anchored && !card.holdShown
+            shown: card.optionsOffered && card.focused && !card.anchored && !card.holdShown && !card.lifted
         }
     }
 
@@ -176,6 +200,6 @@ Item {
         scale: art.scale
         radius: art.radius
         u: card.u
-        shown: card.focused && !card.anchored
+        shown: (card.focused || card.lifted) && !card.anchored
     }
 }

@@ -232,6 +232,7 @@ qt_add_qml_module(ruyashell
         qml/HomeColumn.qml
         qml/HomeRow.qml
         qml/HomeRowModel.qml
+        qml/HomeReorder.qml
         qml/HomePane.qml
         qml/IdModel.qml
         qml/OptionsMenu.qml
@@ -264,7 +265,6 @@ qt_add_qml_module(ruyashell
         qml/AccessCard.qml
         qml/AccessPicker.qml
         qml/ImportSheet.qml
-        qml/WholeRowsList.qml
         qml/SearchText.qml
         qml/RomDoorHost.qml
         qml/GuideHold.qml

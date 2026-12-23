@@ -89,6 +89,7 @@ qt_add_qml_module(ruyakit
         qml/FocusGlide.qml
         qml/CardFocusLayers.qml
         qml/Badge.qml
+        qml/MovingBadge.qml
         qml/ProgressBar.qml
         qml/PrimaryButton.qml
         qml/SecondaryButton.qml
@@ -114,6 +115,7 @@ qt_add_qml_module(ruyakit
         qml/CoverCard.qml
         qml/SystemTile.qml
         qml/RowGrid.qml
+        qml/WholeRowsList.qml
         qml/CoverArt.qml
         qml/CoverGrid.qml
         qml/CoverRoom.qml

@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+56"/>
+        <location filename="../qml/CardBase.qml" line="+77"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>
@@ -41,7 +41,7 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+57"/>
+        <location filename="../qml/ControlState.qml" line="+66"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, kullanılamıyor</translation>
@@ -303,9 +303,24 @@
     </message>
 </context>
 <context>
+    <name>MovingBadge</name>
+    <message>
+        <location filename="../qml/MovingBadge.qml" line="+19"/>
+        <source>Moving</source>
+        <comment>A badge: this game or row is picked up and is being moved to another place</comment>
+        <translation>Taşınıyor</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Moving · %1/%2</source>
+        <comment>A badge: this game or row is being moved; it is now at place %1 of %2</comment>
+        <translation>Taşınıyor · %1/%2</translation>
+    </message>
+</context>
+<context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+95"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+114"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -315,7 +330,7 @@
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -362,7 +377,7 @@
 <context>
     <name>SystemTile</name>
     <message numerus="yes">
-        <location filename="../qml/SystemTile.qml" line="+18"/>
+        <location filename="../qml/SystemTile.qml" line="+20"/>
         <source>%n game(s)</source>
         <comment>A system tile: how many games the system holds</comment>
         <translation>
@@ -373,7 +388,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+61"/>
+        <location filename="../qml/TextEntry.qml" line="+64"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Sil</translation>
@@ -400,14 +415,14 @@
         <translation>İptal etmek için Geri&apos;ye basın</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+93"/>
         <source>Space</source>
         <translation>Boşluk</translation>
     </message>
     <message>
-        <location line="-89"/>
+        <location line="-98"/>
         <location line="+3"/>
-        <location line="+87"/>
+        <location line="+96"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>
@@ -440,7 +455,7 @@
 <context>
     <name>TextSheet</name>
     <message>
-        <location filename="../qml/TextSheet.qml" line="+49"/>
+        <location filename="../qml/TextSheet.qml" line="+43"/>
         <source>Scroll</source>
         <translation>Kaydır</translation>
     </message>

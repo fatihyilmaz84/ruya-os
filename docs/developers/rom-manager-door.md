@@ -20,7 +20,7 @@ On every member, in this order, before any argument is read:
 4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no extension the image did not ship, neither of the runtime nor of the app's own extension points such as `org.ruyaos.Platform`).
 5. The profile is no guest.
 6. The `roms.manage` permission is allowed for that profile and app ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)): allowed while unset, and an admin may deny it.
-7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, `org.ruyaos.Platform1.RomsManage.DeleteArtwork`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
+7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSystem`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, `org.ruyaos.Platform1.RomsManage.DeleteArtwork`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
 
 Anything else is `not-allowed`, the same answer for every reason, so a refused app learns nothing about the collection or the admission.
 
@@ -46,7 +46,57 @@ Reads, for every admitted manager:
 - `org.ruyaos.Platform1.RomsManage.HasApp` `(id s) -> (status s, has_app b)` (experimental): whether an installed app plays the entry, an app of its system or a port made for this very game. Read `has_app` only on `ok`: any other status (`not-found`: the console's Games do not list the entry (yet), so also one that still needs a system; `failed`: the library did not answer) does not mean no, so dim your Play only on `ok` with `false`. It is one call per game: ask it when the game's page opens, when the page is shown again and after a Play answered `no-app`, never for each record of a list. It says nothing about drives (that is the record's `available`), nor which app it is.
 - `org.ruyaos.Platform1.RomsManage.DefaultApp` `(system s) -> (status s, name s, chosen b, installed b)` (experimental): the app that plays the games of a system for the player who runs you. Read `name`, `chosen` and `installed` only on `ok`: an id that is no system of the console is `invalid-argument`, and `failed` (the library did not answer) does not mean no. `name` is its title, `""` when there is none (no app, or several and none chosen yet); `chosen` is `false` when it is only the one app there is; `installed` is `false` when no installed app plays the system. A port of one game counts for none of them: ask `HasApp` for a game. There is no change signal: read it again after the `ManageResponse` to `ChooseDefaultApp` and when your app is shown again.
 
-Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match, a system or a title, one at a time; `busy` while an import runs), `org.ruyaos.Platform1.RomsManage.SetSetting` and `org.ruyaos.Platform1.RomsManage.DeleteArtwork` (experimental: every box art file goes, nothing else; the entries that had art come in `EntriesChanged` (`changed`) with `art` `""`, and with `artwork` on the console fetches them again; no card, the call itself is the act, so ask the player first in your own UI). DeleteArtwork is console-wide: the collection is shared by every profile, so the art goes for all of them. After `failed` the entries whose art was removed are still announced (what was removed stays removed). A repeat call is `ok` and, when no entry had art, sends no `EntriesChanged`. An fd `OpenArt` already gave you stays readable until you close it. The call counts against the same call bucket as every member; `rate-limited` changes nothing.
+Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match or a title, one at a time; `busy` while an import runs), `org.ruyaos.Platform1.RomsManage.SetSystem` (below), `org.ruyaos.Platform1.RomsManage.SetSetting` and `org.ruyaos.Platform1.RomsManage.DeleteArtwork` (experimental: every box art file goes, nothing else; the entries that had art come in `EntriesChanged` (`changed`) with `art` `""`, and with `artwork` on the console fetches them again; no card, the call itself is the act, so ask the player first in your own UI). DeleteArtwork is console-wide: the collection is shared by every profile, so the art goes for all of them. After `failed` the entries whose art was removed are still announced (what was removed stays removed). A repeat call is `ok` and, when no entry had art, sends no `EntriesChanged`. An fd `OpenArt` already gave you stays readable until you close it. The call counts against the same call bucket as every member; `rate-limited` changes nothing.
+
+`org.ruyaos.Platform1.RomsManage.SetSystem` `(ids as, system s) -> (status s, kept aa{sv})` (experimental) files 1 to 500 distinct entries under one system of the console, each set whole, and counts as one call, so never call it once per game:
+
+- **`ok` means the console did what it could, not that every entry was filed.** Read `kept`: one record per entry that was not, in the order of your `ids`, with its `id` and a `reason`: `duplicate` (that system has an entry with exactly the same member sha1s already, whatever the file names; `twin` is its id and `twin_title` its title), `not-found` (it left the collection meanwhile) or `failed` (its files could not be moved; the player may try again). An entry that was under the system already is not in `kept`. `kept` is empty unless the status is `ok`; only then does it say what was not filed.
+- Of two entries with the same member sha1s in one call the first is filed and the second is its `duplicate`, or takes its reason when the first fails.
+- The console does not check that the system takes such a file: the player decides.
+- The `header` and `hashes` of a single file may change when it is filed: a copier header counts only under a system that has a rule for it (SNES, NES, Famicom Disk System, Atari 7800, Lynx), and the hashes are of the bytes after it. `duplicate` compares the hashes the file has under the new system. The entry's id stays. An app that was allowed a ROM by its old sha1 asks again.
+- A filed entry has no match and no box art at first; the console looks for both under the new system by itself. One `EntriesChanged` names every entry that was filed: update your list from it.
+- `invalid-argument` (no id, more than 500, one twice, an unknown system) and `busy` (an import or another change runs, which may be the console's own work after an import or an earlier call: try again a moment later) change nothing. `failed` means that nothing was filed or that the console cannot tell: list the entries again. A `failed` can also mean that the console is still working: an `EntriesChanged` may follow, and a repeat call is safe (what is filed is not filed again).
+
+A QML manager files any number of entries in calls of 500, one after another, and stops at the first refusal, so what it has not asked for yet stays the player's choice (the ROM Manager's own code):
+
+```qml
+// sample: apps/rom-manager/qml/RomFiling.qml
+QtObject {
+    id: filing
+...
+    signal finished(string status)
+
+    function begin(ids, systemId) {
+...
+    }
+
+    function next() {
+        asked = waiting.slice(0, 500)
+        call = RomsManage.setSystem(asked, system)
+    }
+
+    property Connections door: Connections {
+        target: RomsManage
+
+        function onSetSystemFinished(call, status, kept) {
+            if (call !== filing.call)
+                return
+            filing.call = 0
+            if (status === "ok") {
+                filing.kept = filing.kept.concat(kept)
+                filing.filed += filing.asked.length - kept.length
+                filing.waiting = filing.waiting.slice(filing.asked.length)
+            }
+            if (status === "ok" && filing.waiting.length > 0)
+                filing.next()
+            else
+                filing.finished(status)
+        }
+    }
+}
+```
+
+On the mock `RomsManage.mockKeep([id])` makes `SetSystem` answer those entries in `kept` with the reason `failed`, until `mockKeep([])`.
 
 Requests, which return `ok` and a request id at once; the shell shows its own card or sheet over your app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone. Your app is **not frozen** while the card is up: it keeps running, but it gets no keys and its controllers stay idle until the card closes, so do not wait on input meanwhile. The card shows only while your app is the one in front; while it is not (the Hub is open, a game or another app is in front) the request waits, and it shows when your app is in front again (the Delete card, the import sheet and the default app's picker are built). A refusal is not shown by the shell: word the outcome yourself from the response.
 
@@ -116,7 +166,7 @@ With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture in a 
 
 ## Residual risk
 
-The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, change a setting or cancel a job with the admitted caller's admin flag, and to remove the box art (that call carries no caller at all: the admin check is the door's alone), so a compromised `ruya-platform` could change the collection's metadata, remove its box art and cancel its jobs as an admin would. It can never import, delete or move a ROM file: only the shell asks for those.
+The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, file entries under another system, change a setting or cancel a job with the admitted caller's admin flag, and to remove the box art (that call carries no caller at all: the admin check is the door's alone), so a compromised `ruya-platform` could change the collection's metadata and the systems its games are filed under, remove its box art and cancel its jobs as an admin would. SetSystem is not fully reversible: it drops a filed entry's match, an entry cannot be returned to needing a system, and one call files up to 500 entries. It deletes no ROM file. The service can never import or delete a ROM file or move one out of the collection: only the shell asks for those.
 
 ## Testing
 
@@ -124,4 +174,4 @@ The developer mock (`ruya-platform-mock`, [Testing and debugging](testing-and-de
 
 ## Sources
 
-Written on 2026-12-12 for RUY-1390 (`HasApp`, `DefaultApp` and `ChooseDefaultApp` on 2026-12-23 for RUY-1817, ADR-048 A17 and A31, `services/ruya-platform/src/library1.rs`) against: `api/dbus/org.ruyaos.Platform1.xml` (the RomsManage interface, its admission, bounds and residual risk); `docs/specs/00-overview.md` ADR-048 A12, A12.1, A12.2 (points 6 and 7), A15.5 with amendments (k).6, (l) and (m).5; `image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Platform1.conf` and `image/security-baseline.json` (`public_bus_doors`); `services/ruya-platform/src/roms_manage.rs`, `roms_manage_dbus.rs` and `limits.rs` (`MANAGE_ARGS`, `BUS_MESSAGE_MAX`); `services/ruya-platform/src/bin/ruya-platform-conformance/cases.rs`; dbus-broker `src/dbus/message.h` (`MESSAGE_SIZE_MAX`, tag v37 and main).
+Written on 2026-12-12 for RUY-1390 (`SetSystem` on 2026-12-23 for RUY-1872, ADR-048 A36; `HasApp`, `DefaultApp` and `ChooseDefaultApp` on 2026-12-23 for RUY-1817, ADR-048 A17 and A31, `services/ruya-platform/src/library1.rs`) against: `api/dbus/org.ruyaos.Platform1.xml` (the RomsManage interface, its admission, bounds and residual risk); `docs/specs/00-overview.md` ADR-048 A12, A12.1, A12.2 (points 6 and 7), A15.5 with amendments (k).6, (l) and (m).5; `image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Platform1.conf` and `image/security-baseline.json` (`public_bus_doors`); `services/ruya-platform/src/roms_manage.rs`, `roms_manage_dbus.rs` and `limits.rs` (`MANAGE_ARGS`, `BUS_MESSAGE_MAX`); `services/ruya-platform/src/bin/ruya-platform-conformance/cases.rs`; dbus-broker `src/dbus/message.h` (`MESSAGE_SIZE_MAX`, tag v37 and main).

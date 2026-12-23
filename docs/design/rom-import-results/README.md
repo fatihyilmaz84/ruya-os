@@ -1,6 +1,8 @@
 # ROM import results, files that need a system, and copies
 
-Boards for three tickets, designed by RUY-2058 (2026-12-23). **Nothing here is built.** The behaviour and
+Boards for three tickets, designed by RUY-2058 (2026-12-23). **Pages 2 and 3 are built** (RUY-1872 with
+RUY-2086); page 1 is not. The words changed after the UX review: the row, the resting line and the line
+in the question are the spec's, not the boards'. The behaviour and
 the numbers are in `docs/specs/04-design-system.md` §5.6 ("The result of an import", "Files that need a
 system", "A copy of a game you have"); this file lists the boards, every state's focus and Back, and the
 contract text the build tickets need.
@@ -31,7 +33,7 @@ fonts, no network).
 | Result, error | Try again (Right: Close) | the same |
 | Import tab, refused | stays on the job's row, caption under it | as built |
 | Systems tab with the row | the first tile, as built (Up: the row, Up again: the tab pill); with no games: the row | as built |
-| Files that need a system | the first file ("All files" is one row up) | back to the Systems tab, focus on the row |
+| Files that need a system | the first file ("All files" is one row up); at 200 % "All files" | back to the Systems tab, focus on the row |
 | The same, a button focused | with a file chosen only: Right from any row, or Down from the last one, reaches Choose a system; Left goes to Delete…; Up goes back to the row it came from | the same |
 | Which system is it? | the system last chosen on this visit, else the first row; after a refusal the one just tried; LB and RB jump by group, then by initial letter | closes the picker, focus on Choose a system |
 | Add 22 files to …? | Cancel | back to the picker, on that system |
@@ -39,8 +41,8 @@ fonts, no network).
 | Some files could not be filed | Choose a system | back to the Systems tab |
 | Some files are copies, none failed | Delete… | back to the Systems tab |
 | The shell's delete card | Cancel, as built | cancels, focus on Delete… |
-| Every file filed or deleted | the page closes; focus on the tile of that system, else the first tile | |
-| Loading, empty | the tab pill | back to the Systems tab |
+| Every file filed or deleted | the page closes; focus on the tile of that system, else (the last ones were deleted) the first tile; a player on the tab pill stays there | |
+| Loading, empty | the tab pill; loading: the list takes it when the files come | back to the Systems tab |
 | Error | Try again | back to the Systems tab |
 
 ## Contract text (decided: ADR-048 A36; the XML is changed by the build tickets)
@@ -76,7 +78,8 @@ fonts, no network).
 `RomsManage` (Platform1) has the same method, `org.ruyaos.Stability=experimental`, with the door's own
 statuses besides: "not-an-app", "not-allowed" (not a manager, or the profile is no admin) and
 "rate-limited" (a call takes one token). FixMatch loses its `system` key ("invalid-argument").
-`security-baseline.json` gets `SetSystem` in `method_callers`.
+`security-baseline.json` gets `SetSystem` in `method_callers`. *Built (RUY-1872): the binding text is now
+the one in `api/dbus/`.*
 
 ### 2. Open an import's result (`org.ruyaos.Platform1`, `RomsManage`), RUY-2058
 

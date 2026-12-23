@@ -2410,6 +2410,8 @@ FocusScope {
             u: root.u
             marginX: root.marginX
             rows: homeModel.rows
+            storedRows: Library.homeRows.map(r => r.id)
+            storedPins: Library.pinnedIds
             heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
             clearBottom: hintShade.y
@@ -2681,8 +2683,8 @@ FocusScope {
     // Somebody is signed in and is not a guest (02 §1.7): Your activity, and the changes to the player's own Home (the Pin and
     // Hide rows, a row's title as a stop).
     readonly property bool notGuest: Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest"
-    // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
-    function gameRows(id) {
+    // The rows of a game or app card on `surface`, in order; a false condition leaves its row out (never dimmed).
+    function gameRows(id, surface) {
         const item = Library.items.find(i => i.id === id)
         if (!item)
             return []
@@ -2719,13 +2721,16 @@ FocusScope {
             }
         }
         // The player's Home (02 §1.10): one row that pins or unpins and one that hides or shows. A hidden item has only Show:
-        // a pin would change nothing that can be seen.
+        // a pin would change nothing that can be seen. Move: on a card of the Pinned row that has another place to go to.
         const homeRows = []
+        const inPinnedRow = surface === "home" && id === homeColumn.currentId && homeColumn.cardMoves
         if (notGuest && homeModel.isHidden(id)) {
             homeRows.push({ id: "show", label: qsTr("Show on Home"), icon: "visibility" })
         } else if (notGuest) {
             homeRows.push(homeModel.isPinned(id) ? { id: "unpin", label: qsTr("Unpin"), icon: "keep_off" }
                                                  : { id: "pin", label: qsTr("Pin to Home"), icon: "push_pin" })
+            if (inPinnedRow)
+                homeRows.push({ id: "move", label: qsTr("Move"), icon: "open_with" })
             homeRows.push({ id: "hide", label: qsTr("Hide from Home"), icon: "visibility_off" })
         }
         const suggestions = []
@@ -2755,11 +2760,17 @@ FocusScope {
 
     // The menu of a row's title on Home (04 §5.7), in the form of `Page.surfaceOptions`; the id is the row's.
     readonly property var homeRowOptions: ({
-        rows: id => [{ id: "hide", label: qsTr("Hide row"), icon: "visibility_off" }],
+        rows: id => (homeColumn.rowMoves ? [{ id: "move", label: qsTr("Move row"), icon: "swap_vert" }] : [])
+            .concat([{ id: "hide", label: qsTr("Hide row"), icon: "visibility_off" }]),
         title: id => homeModel.rows.find(r => r.id === id)?.title ?? "",
         note: id => "",
         exists: id => homeModel.rows.some(r => r.id === id && r.ids.length > 0),
-        run: (id, action) => Library.setHomeRowHidden(id, true)
+        run: (id, action) => {
+            if (action === "move")
+                homeColumn.liftRow()
+            else
+                Library.setHomeRowHidden(id, true)
+        }
     })
 
     // Who owns the rows of the menu that was opened last (`Page.surfaceOptions` or a row's title), else null: the Library's
@@ -2770,7 +2781,7 @@ FocusScope {
     function optionRows(surface, id) {
         if (ownedOptions)
             return ownedOptions.rows(id)
-        return gameRows(id)
+        return gameRows(id, surface)
     }
 
     function optionNote(surface, id) {
@@ -2855,6 +2866,9 @@ FocusScope {
             break
         case "unpin":
             Library.unpinItem(id)
+            break
+        case "move":
+            homeColumn.liftCard()
             break
         case "hide":
             Library.setItemHidden(id, true)
@@ -3681,6 +3695,8 @@ FocusScope {
         const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
         if (homeBlank && !homeEmpty && heroBlock.activeFocus)
             return [sections]
+        if (homeColumn.reorder)
+            return homeColumn.reorder.hints
         if (homeColumn.activeFocus && homeColumn.onTitle)       // a row's title has only its menu
             return [{ action: "accept", text: qsTr("Options") }, sections]
         const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens") }

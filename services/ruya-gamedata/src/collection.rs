@@ -3,19 +3,22 @@
 //! the order of the checks and the all-or-nothing answer are tested on any host. The service
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
 //! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
-//! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`) and the
+//! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`),
+//! SetSystem's filed entries (`set_system.rs`) and the
 //! identification's matches (`ident.rs`) are each an `index::Change` (the index file written first,
 //! then the index in memory swapped, so the two never differ).
 //!
 //! **Lock order** (ADR-056; the service's one order, every thread takes its locks in it):
 //! `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
 //! `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the collection's lock by
-//! the record replies, written after the writer's listing). A Delete or a FixMatch holds the job
-//! lock and takes the others in turn; the cover fetch (`covers.rs`) never takes the job lock and
+//! the record replies, written after the writer's listing). A Delete holds the job lock and takes the
+//! others in turn; a FixMatch of `match` and a SetSystem hold it and the art writer while they write
+//! the index (`ArtStore::write_index_without`, ADR-048 A36 point 10); the cover fetch (`covers.rs`) never takes the job lock and
 //! reads the collection under the art writer, in the store's precondition. Every other lock (the
 //! missed covers' set, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
 //! taken while it is held. No lock is held across a helper connection (a table's or a cover's
-//! fetch).
+//! fetch). The wake ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that
+//! takes its own locks.
 
 use std::collections::HashSet;
 use std::io;
@@ -37,13 +40,13 @@ pub struct Shared {
     /// for the swap only, never for the file.
     writer: Mutex<()>,
     /// One change of the collection at a time: an import job (`mover::import` holds it from its
-    /// first read to its last write), a Delete or a FixMatch (`manage.rs`, which never wait for
-    /// it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
+    /// first read to its last write), a Delete, a FixMatch or a SetSystem (`manage.rs`,
+    /// `set_system.rs`, which never wait for it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
     /// Readers never take it.
     job: Mutex<()>,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
-    /// FixMatch's entry filed under another system) and the covers to fetch (RUY-1797); none
+    /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
     /// until the service sets it ([`Shared::on_wake`]).
     wake: OnceLock<Wake>,
 }
@@ -60,6 +63,8 @@ pub enum Work {
     ArtAll,
     /// Artwork was turned off: nothing is tried again by itself.
     ArtOff,
+    /// The console is connected (Devices1): a waiting try is due.
+    Connected,
 }
 
 /// What [`Shared`] tells the identification thread.
@@ -88,8 +93,9 @@ impl Shared {
         }
     }
 
-    /// From now on the identification thread's work goes to `wake`: every index write that adds or
-    /// changes an unidentified entry sends their systems (after the write, no lock held), and
+    /// From now on the identification thread's work goes to `wake`, which queues it and takes no lock
+    /// of the service (it is called with some held): every index write that adds or
+    /// changes an unidentified entry sends their systems (after the write), and
     /// [`Self::wake_art`], [`Self::wake_art_all`] and [`Self::wake_art_off`] the covers; set once, a second call is
     /// ignored.
     pub fn on_wake(&self, wake: Wake) {
@@ -117,8 +123,8 @@ impl Shared {
         }
     }
 
-    /// Wake the cover fetch of the entries `ids` (a FixMatch that changed what its entry shows,
-    /// after its old art was removed: `manage.rs`); nothing for none. Call it with no lock held.
+    /// Wake the cover fetch of the entries `ids` (a FixMatch or a SetSystem, after their old art was
+    /// removed: `ArtStore::write_index_without`); nothing for none.
     pub fn wake_art(&self, ids: Vec<String>) {
         if !ids.is_empty() {
             self.send(Work::Art(ids));
@@ -134,6 +140,11 @@ impl Shared {
     /// Tell the cover fetch that artwork was turned off. Call it with no lock held.
     pub fn wake_art_off(&self) {
         self.send(Work::ArtOff);
+    }
+
+    /// Tell the identification thread that the console is connected.
+    pub fn wake_connected(&self) {
+        self.send(Work::Connected);
     }
 
     fn send(&self, work: Work) {
@@ -152,7 +163,7 @@ impl Shared {
         self.job.lock().map_err(poisoned)
     }
 
-    /// The changes' lock for a Delete or a FixMatch, which never wait: `Busy` while an import job
+    /// The changes' lock for a Delete, a FixMatch or a SetSystem, which never wait: `Busy` while an import job
     /// or another change holds it.
     pub fn try_job(&self) -> Result<MutexGuard<'_, ()>, Status> {
         match self.job.try_lock() {

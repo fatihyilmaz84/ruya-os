@@ -45,7 +45,7 @@ FocusScope {
     readonly property var tabLabels: [qsTr("Systems"), qsTr("Import"), qsTr("Settings")]
     readonly property var tabPages: [systemsTab, importTab, settingsTab]
     // The pages a page can push (RomPage.pushRequested), by kind.
-    readonly property var pageKinds: ({ system: systemPage, game: gamePage })
+    readonly property var pageKinds: ({ system: systemPage, game: gamePage, needs: needsPage })
 
     // The pages on screen, the tab's root first; only the last one is shown. `page` is that one.
     property var stack: []
@@ -81,8 +81,9 @@ FocusScope {
         item.visible = false
         item.pushRequested.connect(root.push)
         item.leaveRequested.connect(root.leaveToTab)
-        item.popRequested.connect(() => root.popTo(item))
+        item.popRequested.connect(() => root.popTo(item, tabBar.activeFocus && root.parked !== item))
         item.focusStopChanged.connect(() => root.settleFocus(item))
+        item.modalChanged.connect(() => root.settleFocus(item))
         return item
     }
 
@@ -137,8 +138,9 @@ FocusScope {
     }
 
     // Takes `item` away with every page over it (a page asked for it: it has nothing left to show) and gives the focus to
-    // the page below, as Back does. The root of a tab stays.
-    function popTo(item) {
+    // the page below, as Back does; `keepBar`: it stays on the tab pill (the player is there, and pressed nothing). The root of
+    // a tab stays.
+    function popTo(item, keepBar) {
         const at = stack.indexOf(item)
         if (at < 1)
             return
@@ -146,23 +148,33 @@ FocusScope {
         returnItem = null
         setStack(stack.slice(0, at))
         dropPages(dropped)
-        focusPage()
+        if (!keepBar)
+            focusPage()
     }
+
+    // The page whose focus rests on the tab pill because it has no stop (it is loading, or empty): it takes it when a stop comes,
+    // unless the focus has left the pill since.
+    property RomPage parked: null
 
     // The focus goes where a page takes it, else the tab pill (a page with no focus stop rests it there).
     function focusPage() {
-        if (!page || !page.focusFirst())
+        if (!page || !page.focusFirst()) {
             tabBar.forceActiveFocus()
+            parked = page
+        }
     }
 
     // A page's focus stop moved (its state changed): when the focus was in it and lost its item (it rests on the
-    // page itself, or on nothing of the app), take it back to where the page takes it.
+    // page itself, or on nothing of the app), take it back to where the page takes it. Never from under an open dialog:
+    // that is on `dialogLayer`, outside the page, and has every key. Its closing asks again, for the item it would give
+    // the focus back to may be gone.
     function settleFocus(item) {
         Qt.callLater(() => {
-            if (item !== root.page)
+            // `root` is null when the app went before the call came.
+            if (!root || item !== root.page || item.modal)
                 return
             const focused = root.Window.activeFocusItem
-            if (focused === item || (!tabBar.activeFocus && !item.activeFocus))
+            if (focused === item || (!tabBar.activeFocus && !item.activeFocus) || root.parked === item)
                 root.focusPage()
         })
     }
@@ -214,10 +226,11 @@ FocusScope {
 
     RomSettings { id: romSettings }
 
-    Component { id: systemsTab; RomSystemsPage { library: romLibrary; u: root.u } }
+    Component { id: systemsTab; RomSystemsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: importTab; RomImportPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
+    Component { id: needsPage; RomNeedsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: gamePage; RomGamePage { library: romLibrary; settings: romSettings; u: root.u } }
 
     PageTitle {
@@ -228,7 +241,7 @@ FocusScope {
         marginY: root.marginY
         text: root.page ? root.page.title : ""
         visible: !root.page || !root.page.ownScreen
-        opacity: root.page ? root.page.headOpacity : 1
+        opacity: root.page ? root.page.headShown : 1
     }
 
     // The content area: 204 u under the safe area's top, y 258 at 1080p (04 §5.6 "Frame": where the first row of every
@@ -266,6 +279,7 @@ FocusScope {
     HintShade {
         id: hintShade
         objectName: "hintShade"
+        opacity: root.page && !root.page.shadeShown ? 0 : 1
         z: 29.5
         u: root.u
         marginY: root.marginY
@@ -309,6 +323,10 @@ FocusScope {
         onCurrentIndexChanged: {
             if (romLibrary.phase !== "loading")
                 root.showTab(currentIndex, false)
+        }
+        onActiveFocusChanged: {
+            if (!activeFocus)
+                root.parked = null
         }
         onStepRequested: direction => root.stepTab(direction)
         onBackRequested: root.back()

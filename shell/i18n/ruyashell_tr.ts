@@ -561,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+214"/>
+        <location filename="../qml/AppDetailPage.qml" line="+222"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -571,7 +571,7 @@ Bu geri alınamaz.</translation>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+76"/>
         <source>Your copy</source>
         <translation>Kopyanız</translation>
     </message>
@@ -581,7 +581,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kopyayı kullanan oyunlar</translation>
     </message>
     <message>
-        <location line="-149"/>
+        <location line="-153"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
@@ -2893,7 +2893,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameInformation</name>
     <message>
-        <location filename="../qml/GameInformation.qml" line="+24"/>
+        <location filename="../qml/GameInformation.qml" line="+9"/>
+        <source>Information</source>
+        <translation>Bilgiler</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <location line="+6"/>
         <location line="+8"/>
         <source>Source</source>
@@ -2990,12 +2995,7 @@ Bu geri alınamaz.</translation>
         <translation>Uygulama kimliği</translation>
     </message>
     <message>
-        <location line="-42"/>
-        <source>Information</source>
-        <translation>Bilgiler</translation>
-    </message>
-    <message>
-        <location line="+90"/>
+        <location line="+52"/>
         <source>Play time for Steam games is not counted yet.</source>
         <translation>Steam oyunlarının oynama süresi henüz sayılmıyor.</translation>
     </message>
@@ -3189,27 +3189,12 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme hazır</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>%1 % · It keeps going if you leave this page.</source>
-        <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
-    </message>
-    <message>
-        <location line="-10"/>
+        <location line="+0"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
-        <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Needs a newer RuyaOS</source>
-        <translation>Daha yeni bir RuyaOS gerekiyor</translation>
-    </message>
-    <message>
-        <location line="-6"/>
+        <location line="+2"/>
         <source>The update adds: %1</source>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
@@ -3229,7 +3214,22 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza ayrıntıları şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+3"/>
+        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
+        <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Needs a newer RuyaOS</source>
+        <translation>Daha yeni bir RuyaOS gerekiyor</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 % · It keeps going if you leave this page.</source>
+        <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>
@@ -3595,7 +3595,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+202"/>
+        <location filename="../qml/HomeColumn.qml" line="+246"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, satır %2 / %3</translation>
@@ -3604,12 +3604,23 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomePane</name>
     <message>
-        <location filename="../qml/HomePane.qml" line="+46"/>
+        <location filename="../qml/HomePane.qml" line="+60"/>
         <source>App row</source>
         <translation>Uygulama satırı</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+11"/>
+        <location line="+56"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+119"/>
         <source>Hidden items</source>
         <translation>Gizlenen öğeler</translation>
     </message>
@@ -3632,6 +3643,37 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Show</source>
         <translation>Göster</translation>
+    </message>
+</context>
+<context>
+    <name>HomeReorder</name>
+    <message>
+        <location filename="../qml/HomeReorder.qml" line="+121"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Drop</source>
+        <comment>Hint: put the moved row or game down here</comment>
+        <translation>Bırak</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%5, moving, %1 of %2. Left and right to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a game, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, taşınıyor, %1. sırada, toplam %2. Taşımak için sol ve sağ, bırakmak için %3, iptal için %4</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel</source>
+        <comment>%5: a row of Home, at place %1 of %2; %3 and %4: buttons</comment>
+        <translation>%5, taşınıyor, %1. sırada, toplam %2. Taşımak için yukarı ve aşağı, bırakmak için %3, iptal için %4</translation>
     </message>
 </context>
 <context>
@@ -4346,12 +4388,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+227"/>
+        <location filename="../qml/ManageConfirm.qml" line="+286"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-121"/>
+        <location line="-145"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
@@ -4382,7 +4424,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyun silinsin mi?</translation>
     </message>
     <message numerus="yes">
-        <location line="+32"/>
+        <location line="+44"/>
         <source>%n of them have several discs. Every disc is deleted.</source>
         <translation>
             <numerusform>Bunlardan çok diskli: %n. Her disk silinir.</numerusform>
@@ -4397,8 +4439,23 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
+        <source>The file is removed from this console&apos;s ROM collection, for every profile. The drive it came from keeps its own copy. This can&apos;t be undone.</source>
+        <translation>Dosya bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldiği sürücü kendi kopyasını korur. Bu geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
         <translation>Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The games in your library stay.</source>
+        <translation>Kitaplığınızdaki oyunlar kalır.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The game in your library stays.</source>
+        <translation>Kitaplığınızdaki oyun kalır.</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -7731,7 +7788,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+487"/>
+        <location line="+489"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7749,12 +7806,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-251"/>
         <location line="+256"/>
-        <location line="+987"/>
+        <location line="+1001"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2729"/>
+        <location line="-2745"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7779,7 +7836,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1135"/>
+        <location line="+1137"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7839,7 +7896,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kurulumunu ayır</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Show on Home</source>
         <translation>Ana ekranda göster</translation>
     </message>
@@ -7852,6 +7909,11 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Pin to Home</source>
         <translation>Ana ekrana sabitle</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Move</source>
+        <translation>Taşı</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7870,27 +7932,32 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Move row</source>
+        <translation>Satırı taşı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Hide row</source>
         <translation>Satırı gizle</translation>
     </message>
     <message>
-        <location line="+141"/>
+        <location line="+149"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
         <location line="+767"/>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-18"/>
+        <location line="-20"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <location line="+4"/>
         <source>Options</source>
         <translation>Seçenekler</translation>
@@ -7906,12 +7973,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-292"/>
+        <location line="-294"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2644"/>
+        <location line="-2658"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7932,19 +7999,19 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1252"/>
+        <location line="+1257"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+934"/>
+        <location line="+943"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Open</source>
         <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
         <translation>Aç</translation>

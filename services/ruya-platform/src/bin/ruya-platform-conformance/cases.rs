@@ -55,6 +55,7 @@ const LIST_ENTRIES: &str = "org.ruyaos.Platform1.RomsManage.ListEntries";
 const LIST_SYSTEMS: &str = "org.ruyaos.Platform1.RomsManage.ListSystems";
 const CANDIDATES: &str = "org.ruyaos.Platform1.RomsManage.Candidates";
 const FIX_MATCH: &str = "org.ruyaos.Platform1.RomsManage.FixMatch";
+const SET_SYSTEM: &str = "org.ruyaos.Platform1.RomsManage.SetSystem";
 const DELETE: &str = "org.ruyaos.Platform1.RomsManage.Delete";
 const MOVE: &str = "org.ruyaos.Platform1.RomsManage.Move";
 const START_IMPORT: &str = "org.ruyaos.Platform1.RomsManage.StartImport";
@@ -148,6 +149,10 @@ const FADED_NEWER_COVER: &str = "Faded newer cover";
 /// An entry that needs a system (its system ""), with art: GameData1's OpenArt finds it, no app
 /// may learn that it exists (RUY-1798).
 const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+/// A single file that needs a system, which the SetSystem case files under `nes` (ADR-048 A36).
+const MYSTERY: &str = "0dd00dd00dd00dd00dd00dd00dd00dd0";
+/// A single file that needs a system, of the same bytes as [`ONE`]: `nes` refuses it as its copy.
+const COPY: &str = "c09ec09ec09ec09ec09ec09ec09ec09e";
 /// An art member as [`Ctx::covers`] calls it: the peer's command and the element.
 type ArtDoor = (&'static str, &'static str);
 /// Roms.OpenRomArt.
@@ -200,8 +205,8 @@ fn rom_entry(
 }
 
 /// The collection: [`SET3`], [`ONE`] (with a cover), [`BIG`], [`GONE`], [`DOOMED`], [`FADED`],
-/// [`ADRIFT`] (needs a system, with a cover), [`PALE`] (with a cover) and [`HEADERED`], every
-/// member's and cover's bytes inline.
+/// [`ADRIFT`] (needs a system, with a cover), [`PALE`] (with a cover), [`HEADERED`],
+/// [`MYSTERY`] and [`COPY`] (both need a system), every member's and cover's bytes inline.
 fn entries() -> Vec<ScenarioEntry> {
     let set = vec![
         member(
@@ -254,6 +259,8 @@ fn entries() -> Vec<ScenarioEntry> {
             1,
             vec![member("Headered.smc", &headered)],
         ),
+        rom_entry(MYSTERY, "", 0, 1, vec![member("Mystery.bin", "mystery")]),
+        rom_entry(COPY, "", 0, 1, vec![member("Copy.bin", "cart")]),
     ]
 }
 
@@ -1201,6 +1208,7 @@ fn oversized_manage() -> Vec<(&'static str, String)> {
             FIX_MATCH,
             format!(r#"fix {ONE} {{"title":"{}"}}"#, "t".repeat(BIG_TEXT)),
         ),
+        (SET_SYSTEM, format!("set-system nes [{ids}]")),
         (DELETE, format!("delete [{ids}]")),
     ]
 }
@@ -1221,6 +1229,7 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (LIST_SYSTEMS, "systems"),
     (CANDIDATES, "candidates x -"),
     (FIX_MATCH, "fix x {}"),
+    (SET_SYSTEM, "set-system x []"),
     (DELETE, "delete []"),
     (START_IMPORT, r#"import {"bogus":"x"}"#),
     (PLAY, "play x"),
@@ -1796,6 +1805,44 @@ pub const CASES: &[Case] = &[
                 }
             }
             Ok(())
+        },
+    },
+    Case {
+        name: "one-allowed-dump-of-several-is-enough",
+        covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A39: the app names several dumps. Always for one of them answers its next
+            // request without the player, with that one only.
+            let (allowed, unset) = (primary_sha1(SET3)?, primary_sha1(BIG)?);
+            let absent = "ab".repeat(20);
+            let dumps =
+                |a: &str, b: &str| format!(r#"{{"system":"{SET3_SYSTEM}","sha1s":["{a}","{b}"]}}"#);
+            // The other dump: one the player has no copy of, then one they have and never allowed.
+            for other in [&absent, &unset] {
+                let hash = dumps(other, &allowed);
+                let mut app = ctx.launched()?;
+                ctx.granted(&mut app, "hash", &hash, "always", &[SET3])?;
+                let request = ctx.request(&mut app, "hash", &hash)?;
+                ctx.response(&mut app, &request, Status::Ok, &[SET3])?;
+                let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+                if held != SET3 {
+                    return Err(format!("ListRoms held: {held}, expected {SET3}"));
+                }
+                let open = format!("open-rom 0 {BIG}");
+                ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+                // A no for the other dump refuses the whole request, with no card.
+                let set = ctx.set_key(&app, &format!("rom.{other}"), false)?;
+                ctx.expect(SET, &set, Status::Ok)?;
+                let request = ctx.request(&mut app, "hash", &hash)?;
+                ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            }
+            // The allowed dump is not in the collection, the unset one is: the player is asked.
+            let mut app = ctx.launched()?;
+            let set = ctx.set_key(&app, &format!("rom.{absent}"), true)?;
+            ctx.expect(SET, &set, Status::Ok)?;
+            let request = ctx.request(&mut app, "hash", &dumps(&absent, &unset))?;
+            ctx.answer(&request, "once", &[BIG], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[BIG])
         },
     },
     Case {
@@ -2549,8 +2596,46 @@ pub const CASES: &[Case] = &[
             ctx.roms(&mut m, &empty, FIX_MATCH, Status::InvalidArgument)?;
             let two = format!(r#"fix 0 {ONE} {{"match":"{sha1}","title":"x"}}"#);
             ctx.roms(&mut m, &two, FIX_MATCH, Status::InvalidArgument)?;
+            // A system is SetSystem's, no fix (ADR-048 A36).
+            let system = format!(r#"fix 0 {ONE} {{"system":"snes"}}"#);
+            ctx.roms(&mut m, &system, FIX_MATCH, Status::InvalidArgument)?;
             let gone = format!(r#"fix 0 {MISSING} {{"match":"{sha1}"}}"#);
             ctx.roms(&mut m, &gone, FIX_MATCH, Status::NotFound)?;
+            ctx.fenced(&mut m)
+        },
+    },
+    Case {
+        name: "the-manager-files-entries-under-a-system",
+        covers: &[SET_SYSTEM, ENTRIES_CHANGED, LIST_ENTRIES],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            for refused in [
+                "set-system 0 nes []".to_owned(),
+                format!(r#"set-system 0 nes ["{MYSTERY}","{MYSTERY}"]"#),
+                format!(r#"set-system 0 nes ["{MYSTERY}","x"]"#),
+                format!(r#"set-system 0 bogus ["{MYSTERY}"]"#),
+            ] {
+                ctx.roms(&mut m, &refused, SET_SYSTEM, Status::InvalidArgument)?;
+            }
+            // What cannot be filed is answered in the order asked, the rest is filed: `ok`.
+            let ask = format!(r#"set-system 0 nes ["{MISSING}","{MYSTERY}","{COPY}"]"#);
+            let kept = ctx.roms(&mut m, &ask, SET_SYSTEM, Status::Ok)?;
+            let want = format!("{MISSING}:not-found:-|{COPY}:duplicate:{ONE}");
+            if kept != want {
+                return Err(format!("SetSystem kept {kept}, expected {want}"));
+            }
+            ctx.signal(&mut m, 0, &format!("EntriesChanged - - {MYSTERY}"))?;
+            let nes = format!(r#"entries 0 {{"system":"nes","ids":["{MYSTERY}","{COPY}"]}}"#);
+            let listed = ctx.roms(&mut m, &nes, LIST_ENTRIES, Status::Ok)?;
+            if listed != MYSTERY {
+                return Err(format!("ListEntries of nes: {listed}, expected {MYSTERY}"));
+            }
+            // It is there already: neither changed nor kept, nothing announced (the fence below).
+            let again = format!(r#"set-system 0 nes ["{MYSTERY}"]"#);
+            let kept = ctx.roms(&mut m, &again, SET_SYSTEM, Status::Ok)?;
+            if kept != "-" {
+                return Err(format!("SetSystem again kept {kept}, expected none"));
+            }
             ctx.fenced(&mut m)
         },
     },
@@ -2938,6 +3023,7 @@ pub const CASES: &[Case] = &[
             LIST_SYSTEMS,
             CANDIDATES,
             FIX_MATCH,
+            SET_SYSTEM,
             DELETE,
             START_IMPORT,
             PLAY,
@@ -2997,6 +3083,7 @@ pub const CASES: &[Case] = &[
         name: "a-standard-profile-reads-and-imports-but-changes-nothing",
         covers: &[
             FIX_MATCH,
+            SET_SYSTEM,
             SET_SETTING,
             DELETE,
             LIST_SYSTEMS,
@@ -3008,6 +3095,8 @@ pub const CASES: &[Case] = &[
             ctx.as_standard(|| {
                 let fix = format!(r#"fix 0 {ONE} {{"match":"{}"}}"#, primary_sha1(ONE)?);
                 ctx.roms(&mut m, &fix, FIX_MATCH, Status::NotAllowed)?;
+                let file = format!(r#"set-system 0 snes ["{ONE}"]"#);
+                ctx.roms(&mut m, &file, SET_SYSTEM, Status::NotAllowed)?;
                 ctx.roms(
                     &mut m,
                     "set 0 artwork false",
@@ -3176,7 +3265,7 @@ pub const CASES: &[Case] = &[
     },
     Case {
         name: "an-oversized-manage-argument-is-invalid",
-        covers: &[LIST_ENTRIES, FIX_MATCH, DELETE, LIST_SYSTEMS],
+        covers: &[LIST_ENTRIES, FIX_MATCH, SET_SYSTEM, DELETE, LIST_SYSTEMS],
         run: |ctx| {
             // Past the door's caps and within the bus's: refused by the door once admitted, and
             // the door answers the next call; an app that is not admitted gets not-allowed from
@@ -3237,6 +3326,7 @@ mod tests {
         LIST_SYSTEMS,
         CANDIDATES,
         FIX_MATCH,
+        SET_SYSTEM,
         DELETE,
         MOVE,
         START_IMPORT,
@@ -3332,11 +3422,20 @@ mod tests {
                 .destination(BUS_NAME)
                 .expect("a name")
         };
+        // Distinct entry ids, more than a call may name.
+        let too_many = |json: &str| {
+            let ids: Vec<String> = serde_json::from_str(json).expect("ids");
+            let distinct: BTreeSet<&String> = ids.iter().collect();
+            assert_eq!(distinct.len(), ids.len());
+            assert!(ids.iter().all(|id| ruya_ids::valid_entry_id(id)));
+            assert!(ids.len() > MAX_PAGE as usize);
+            ids
+        };
         let calls = oversized_manage();
         assert_eq!(
             calls.len(),
-            4,
-            "an id filter, a filter key, a title and a delete"
+            5,
+            "an id filter, a filter key, a title, a system and a delete"
         );
         for (element, command) in calls {
             let words: Vec<&str> = command.splitn(3, ' ').collect();
@@ -3365,14 +3464,10 @@ mod tests {
                     );
                     size(call("FixMatch").build(&(*id, dict)))
                 }
-                (DELETE, ["delete", json]) => {
-                    let ids: Vec<String> = serde_json::from_str(json).expect("ids");
-                    let distinct: BTreeSet<&String> = ids.iter().collect();
-                    assert_eq!(distinct.len(), ids.len());
-                    assert!(ids.iter().all(|id| ruya_ids::valid_entry_id(id)));
-                    assert!(ids.len() > MAX_PAGE as usize);
-                    size(call("Delete").build(&(ids,)))
+                (SET_SYSTEM, ["set-system", system, json]) => {
+                    size(call("SetSystem").build(&(too_many(json), *system)))
                 }
+                (DELETE, ["delete", json]) => size(call("Delete").build(&(too_many(json),))),
                 _ => panic!("an unexpected call {element}"),
             };
             assert!(bytes > 1 << 20, "{element}: {bytes} bytes is not large");
@@ -3410,7 +3505,7 @@ mod tests {
         let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(
             ids,
-            [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT, PALE, HEADERED]
+            [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT, PALE, HEADERED, MYSTERY, COPY]
         );
         let count = |id: &str| rom(id).expect("there").members.len();
         assert_eq!(
@@ -3423,10 +3518,16 @@ mod tests {
                 count(FADED),
                 count(ADRIFT),
                 count(PALE),
-                count(HEADERED)
+                count(HEADERED),
+                count(MYSTERY),
+                count(COPY)
             ],
-            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1, 1, 1]
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1, 1, 1, 1, 1]
         );
+        // The SetSystem case's entries: both need a system, COPY of ONE's bytes.
+        let system = |id: &str| rom(id).expect("there").system;
+        assert_eq!([system(MYSTERY), system(COPY)], ["", ""]);
+        assert_eq!(primary_sha1(COPY), primary_sha1(ONE));
         // The art cases' entries (RUY-1798, RUY-1834): ONE, ADRIFT and PALE have a cover, FADED
         // none until the case delivers it; ADRIFT needs a system.
         let art = |id: &str| rom(id).expect("there").art.is_some();

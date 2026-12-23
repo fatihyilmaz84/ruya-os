@@ -23,7 +23,8 @@ run_one() {
   local f="$1" base log code
   base=$(basename "$f" .qml)
   log="$LOGDIR/$base.txt"
-  timeout "${RUYA_QML_TIMEOUT:-600}" "$EXE" -o "$log,txt" -input "$f" >"$log.out" 2>"$log.err"
+  # -k: a hung program that ignores the first signal is killed 5 s later (RUY-2197).
+  timeout -k 5 "${RUYA_QML_TIMEOUT:-600}" "$EXE" -o "$log,txt" -input "$f" >"$log.out" 2>"$log.err"
   code=$?
   if ! grep -aq '^Totals:' "$log" 2>/dev/null; then
     echo "SHARD FAILED: $base: crashed or hung (exit code $code, no Totals line) - log $log"

@@ -114,16 +114,6 @@ RomPage {
         return known ? known.name : id
     }
 
-    // A file name, cut at 30 characters with an ellipsis as the 30th (04 §5 "Names from outside").
-    function cappedName(name) {
-        return name.length > 30 ? name.slice(0, 29) + "…" : name
-    }
-
-    // A member's name as the door gave it, never a path: what follows the last separator.
-    function baseName(name) {
-        return name.split(/[\\/]/).pop()
-    }
-
     // Why Play does not start the game: the first member that is missing, the others counted.
     function missingLine() {
         const first = missing.length > 0 ? cappedName(baseName(missing[0])) : ""
@@ -690,10 +680,10 @@ RomPage {
                 u: page.u
                 entryId: page.entryId
                 record: page.record
-                systems: page.library.allSystems
+                library: page.library
                 systemName: id => page.systemName(id)
                 fileName: page.members.length > 0 ? page.baseName(page.members[0].name) : ""
-                caption: page.refusalCaption(problem, page.refusalWords)
+                refusal: problem === "duplicate" ? page.twinSentence(twinTitle) : page.refusalCaption(problem, page.refusalWords)
                 onProblemChanged: {
                     if (problem === "not-allowed")
                         page.settings.notAdmin = true      // the door's only way to say the profile is no admin

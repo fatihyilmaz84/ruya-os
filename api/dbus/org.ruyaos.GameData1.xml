@@ -9,7 +9,8 @@
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
   the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
   ListEntries and OpenEntry, the manager's reads ManageList, ManageSystems, Candidates,
-  GetSettings, SetSetting and ListLocations, the manager's FixMatch and the jobs' ListJobs, CancelJob and
+  GetSettings, SetSetting and ListLocations, the manager's FixMatch and SetSystem
+  (ADR-048 A36) and the jobs' ListJobs, CancelJob and
   ImportAvailable, and the box art's OpenArt and DeleteArtwork (RUY-1796; the doors that forward them
   are RUY-1798's) (ADR-047, its per-method allow-list in security-baseline.json "method_callers"), and
   receives exactly EntriesChanged, JobChanged and ImportAvailableChanged, which the manager door passes on
@@ -22,14 +23,14 @@
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
   service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
-  trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
+  trust their caller for who may (A12.2 point 1: the admin gate of SetSetting, FixMatch and SetSystem is the
   door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
 
   The collection: /var/lib/ruyaos/roms/<system>/<entry-id>/<member files, original names>
   (directories 0700, files 0644, all owned by ruya-gamedata). The index of the entries (titles,
   hashes, member names) is the service's own state, /var/lib/ruyaos/gamedata/index.json, written
-  by one writer: the mover of an import (RUY-1310), Delete and FixMatch (RUY-1399), one at a time.
+  by one writer: the mover of an import (RUY-1310), Delete and FixMatch (RUY-1399) and SetSystem, one at a time.
   Each set is copied into a hidden folder, renamed into place whole, and the index written once per
   job, so no half set is ever an entry; what a change will touch is planned first in pending.json
   beside the index, and the service's start makes the collection agree with the index again after a
@@ -51,10 +52,10 @@
   disc, whose row a dat titles "Game (Region) (Disc 1)": its title drops every "(Disc N...)"
   group and reads "Game (Region)"; a lone disc keeps the row's title. Fetch policy: a system's
   table is fetched when the system has an
-  unidentified entry and no table: at start, when an import adds an entry to it, when FixMatch
+  unidentified entry and no table: at start, when an import adds an entry to it, when SetSystem
   files an entry under it, and when artwork is turned on. One fetch at a time; a fetch that failed
-  because the server could not be reached is tried again after 15 minutes, doubled up to 4 hours; a
-  table that is refused is not asked again until the next start. The table is
+  because the server could not be reached is tried again after 15 minutes, doubled up to 4 hours,
+  or as soon as the console is connected again (ADR-048 A38); a table that is refused is not asked again until the next start. The table is
   kept as the helper sent it, /var/lib/ruyaos/gamedata/dat-<system>.table (0600), decoded and
   checked again whenever it is read (a damaged one is moved aside to <name>.corrupt), and never
   fetched again once kept. With the Settings record's `artwork` off the service does not connect
@@ -75,8 +76,10 @@
   cut short before its old file was removed) the newest is its art. A name that is not of that form
   is never served. Art is rebuildable: the service's start removes every temporary file and every
   older file of an entry, and, only when the index read cleanly, every file that is not the art of
-  an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match` or
-  `system` removes the entry's art (it showed another game), a `title` fix keeps it. Art already
+  an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match`
+  and SetSystem remove the entry's art (it showed another game) before they write the index, so it
+  is gone also when they answer "failed" for an index that was not written, and is then fetched
+  again; a `title` fix keeps it. Art already
   stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
   box art of every identified entry without art is fetched by the title of its match (ADR-048 A14
   point 3, A35), and the entries whose art arrived go out in EntriesChanged's `changed`, in groups.
@@ -106,11 +109,11 @@
                         words, a limit above 500; Candidates: a query longer than 256 bytes or not
                         plain text; SetSetting: a key the Settings record does not have, a value of
                         another type; Delete: no id or more than 500, an id that is not 32 lowercase
-                        hex digits; FixMatch: a fix that is not exactly one key of its three, each a
+                        hex digits; FixMatch: a fix that is not exactly one key of its two, each a
                         string, a title that is empty, longer than 256 bytes or not plain text, a
-                        system that is not in systems.toml, a match that is empty, longer than 64 bytes or not
-                        plain text, a system that would make the entry a duplicate (another entry of
-                        that system has exactly the same member sha1s); Import: an owner that is
+                        match that is empty, longer than 64 bytes or not plain text; SetSystem: no id
+                        or more than 500, an id that is not 32 lowercase hex digits or is there twice,
+                        a system that is not in systems.toml; Import: an owner that is
                         not a profile id
                         ([A-Za-z0-9_-], 1 to 32 bytes), a volume id that is empty, longer than 256 bytes or not
                         plain text, a key in `args` that is not `scan` or `systems` (`location`
@@ -130,7 +133,7 @@
     "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
                         job (a non-admin another profile's job, an empty or malformed profile);
                         ruya-platform's manager door forwards it unchanged; Import: an empty owner
-    "busy"              Delete, FixMatch: an import job or another change of the collection runs;
+    "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs
     "failed"            internal error: the index could not be read (a corrupt index is never
@@ -141,8 +144,8 @@
                         DeleteArtwork: the art folder could not be read or a file not removed;
                         SetSetting: the settings file could not be written (the setting is
                         unchanged); ListLocations: the free space could not be read; Delete,
-                        FixMatch: the index or a folder could not be written (nothing changed, or
-                        the service's next start completes or takes back the change); Import: the job
+                        FixMatch, SetSystem: the index or a folder could not be written (nothing
+                        changed, or the service's next start completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
                         job's thread did not start (no job); Scan: the import helper's user does not
                         exist, or the scan's thread did not start (no scan); ListJobs, JobProblems, CancelJob: the
@@ -393,21 +396,14 @@
     <!-- Corrects the entry `id` (a set whole, every member) with exactly one key of `fix`, a string:
            title   the new display title (leading and trailing white space removed; then 1 to 256
                    bytes of plain text)
-           system  a system id of systems.toml: the entry is filed under that system (an entry that
-                   needs a system gets one); its folder moves from <old>/<id> to <system>/<id>,
-                   all or nothing, with its plan in pending.json, so a crash at any step leaves the
-                   folder where the index says. Refused ("invalid-argument") when another entry of
-                   that system has exactly the same member sha1s. A set that holds the entry's
-                   files does not refuse it: a disc imported before its whole set stays beside it
-                   and can be filed under the same system (ADR-048 A28 point 3)
            match   a row of the entry's system's identification table (a Candidates match): the
                    entry's `match` becomes it, its title (an m3u set's without the row's "(Disc N)"
                    group, IDENTIFICATION above) and region the row's, unless the title is
                    the player's (a title fix before; the player's title wins over every later
-                   match). A title fix makes the title the player's. A system fix drops the entry's
-                   match (it named a row of the other system's table). A match or a system that
-                   changes the entry removes its box art (BOX ART above); a title fix keeps it
-         A fix that changes nothing (the player's title again, the same system, the match the entry
+                   match). A title fix makes the title the player's. A match that changes the
+                   entry removes its box art (BOX ART above); a title fix keeps it
+         An entry gets its system from SetSystem alone (ADR-048 A36).
+         A fix that changes nothing (the player's title again, the match the entry
          has) is "ok" and writes nothing. A changed entry's id goes out in
          EntriesChanged's `changed`. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
          It waits for no import: while a job or another change runs it is "busy". Statuses: "ok",
@@ -416,6 +412,43 @@
       <arg name="id" type="s" direction="in"/>
       <arg name="fix" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Files the entries `ids` (1 to 500, each once) under `system` (an id of systems.toml), each
+         entry whole or not at all: the one way to give a system (ADR-048 A36), to an entry that
+         needs one or to one under another system. An entry already under it is neither changed nor
+         in `kept`, which has one record per entry not filed, in the order of `ids`.
+
+         KeptEntry record (a{sv}), keys:
+           id          s  the entry
+           reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
+                          same member sha1s; a disc whose whole set is there is no duplicate and is
+                          filed, ADR-048 A28 point 3), "not-found" (no entry has that id) or
+                          "failed" (its folder could not be moved: it is where it was)
+           twin        s  the id of that other entry, the lowest when several; absent unless
+                          `reason` is "duplicate"
+           twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
+
+         Of two entries in `ids` with the same members the first is filed and the second is its
+         duplicate; if the first fails, the second takes its reason. Members are compared by the
+         hashes they have under `system`: a single file's `header` and `hashes` become those of its
+         copier-header rule (ADR-048 A37), from the index, no file is read. A filed entry keeps its title
+         and region, loses its match (it named a row of the other system's table) and its box art
+         (BOX ART above), and is identified under the new system next (IDENTIFICATION above).
+
+         The filed entries are one change: one plan in pending.json, then their folders move from
+         <old>/<id> to <system>/<id>, then one index write, so a crash at any step leaves each
+         folder where the index says after the next start. Their ids go out in one EntriesChanged
+         (`changed`). "failed" as the status: the index was not written and the folders went back,
+         or that could not be confirmed (the next start puts the folders right); `kept` is empty,
+         list the entries again. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
+         It waits for no import: while a job or another change runs it is "busy". Statuses: "ok"
+         (also with a `kept`), "invalid-argument" (nothing changed), "busy", "failed". -->
+    <method name="SetSystem">
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="system" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="kept" type="aa{sv}" direction="out"/>
     </method>
 
     <!-- The console-wide manager settings (settings.json beside the index; absent or moved aside
@@ -608,8 +641,8 @@
          "signature-mismatch", and nothing of its set is left) and writes the index once (phase
          "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set the
          helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
-         staging folder is removed whatever happened. One import job runs at a time; Delete and
-         FixMatch answer "busy" while its sets are copied in.
+         staging folder is removed whatever happened. One import job runs at a time; Delete,
+         FixMatch and SetSystem answer "busy" while its sets are copied in.
 
          Statuses: "ok", "invalid-argument", "not-allowed", "not-found", "busy", "failed" (the index
          could not be read: a corrupt index is never written). -->
@@ -756,7 +789,7 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed, those the
+         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem filed, those the
          identification matched (IDENTIFICATION above) or those whose art DeleteArtwork removed
          (their record's `art` changed). At most 500 ids
          across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three

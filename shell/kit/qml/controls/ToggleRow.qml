@@ -7,6 +7,13 @@ SettingControl {
     id: row
 
     property bool checked: false
+    // From the row's right end to the switch: more in a row with something of its own after it (HomePane's Move chip).
+    property real trackInset: Theme.spaceL * u
+    // False: something else stands in the switch's place for now (the Moving badge in a row of two lines). Internal (RUY-2077):
+    // Accept still toggles, so the owner takes the keys meanwhile.
+    property bool trackShown: true
+
+    readonly property real trackWidth: 96 * u       // token-ok: switch track, 04 §5 Setting row kinds
 
     signal toggled(bool checked)
 
@@ -15,15 +22,16 @@ SettingControl {
     Accessible.checked: checked
 
     hintKind: "toggle"
-    trailingWidth: track.width + Theme.spaceS * u       // a long label (an app's name) ends before the switch
+    trailingWidth: trailingLine > 0 ? 0 : (trackShown ? track.width + Theme.spaceS * u : 0) + trackInset - Theme.spaceL * u       // a long label (an app's name) ends before the switch
 
     // The outline carries the state in both positions (RUY-512): `text` on the row is 3.6:1 or better on every
     // theme (04 §7), where the old glass track was 1.0 to 1.3:1. Off: empty; on: `primaryFill`, the knob `onPrimary`.
     Rectangle {
         id: track
         objectName: "switchTrack"
-        anchors { right: parent.right; rightMargin: Theme.spaceL * row.u; verticalCenter: parent.verticalCenter }
-        width: 96 * row.u           // token-ok: switch track, 04 §5 Setting row kinds
+        visible: row.trackShown
+        anchors { right: parent.right; rightMargin: row.trackInset; verticalCenter: parent.top; verticalCenterOffset: row.trailingCenter }
+        width: row.trackWidth
         height: 48 * row.u          // token-ok: switch track
         radius: height / 2
         opacity: row.dimmed ? Theme.disabledOpacity : 1

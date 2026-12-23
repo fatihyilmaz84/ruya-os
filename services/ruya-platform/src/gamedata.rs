@@ -20,7 +20,7 @@ pub enum GameDataStatus {
     NotFound,
     /// CancelJob's actor may not cancel that job (ADR-048 A12.2 point 1).
     NotAllowed,
-    /// FixMatch: an import or another change of the collection runs (RUY-1399).
+    /// FixMatch, SetSystem: an import or another change of the collection runs (RUY-1399).
     Busy,
     Failed,
 }
@@ -154,11 +154,10 @@ pub struct ManageFilter {
     pub state: Option<String>,
 }
 
-/// `FixMatch`'s fix: exactly one of the three.
+/// `FixMatch`'s fix: exactly one of the two.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
     Match(String),
-    System(String),
     Title(String),
 }
 
@@ -175,7 +174,7 @@ pub type OwnedJob<V> = (String, Record<V>);
 pub type SystemCount = (String, String, u32, u64);
 
 /// The GameData1 methods the manager door forwards (ADR-048 A12.10, A12.1 and A12.2: ManageList,
-/// ManageSystems, Candidates, FixMatch, GetSettings, SetSetting, ListJobs, CancelJob,
+/// ManageSystems, Candidates, FixMatch, SetSystem (A36), GetSettings, SetSetting, ListJobs, CancelJob,
 /// ImportAvailable, ListLocations; DeleteArtwork since RUY-1834, whose OpenArt is the ROM door's
 /// [`GameData::open_art`]), as a trait so the pure tests use a fake (RUY-1364), the
 /// service the bus client (`roms_dbus::GameDataClient`, RUY-1677) and the developer mock its
@@ -213,6 +212,13 @@ pub trait GameDataManage: Sync {
         id: &str,
         fix: &Fix,
     ) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
+
+    /// Files the entries `ids` under `system`: a KeptEntry record per entry not filed.
+    fn set_system(
+        &self,
+        ids: &[String],
+        system: &str,
+    ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
 
     fn get_settings(
         &self,
@@ -541,6 +547,8 @@ pub(crate) mod fake {
         pub candidate: Mutex<Record<FakeValue>>,
         pub settings: Mutex<Record<FakeValue>>,
         pub locations: Mutex<Vec<Record<FakeValue>>>,
+        /// The records SetSystem answers.
+        pub kept: Mutex<Vec<Record<FakeValue>>>,
         pub calls: Mutex<Vec<String>>,
         /// Every call answers this status instead, when set.
         pub fail: Mutex<Option<GameDataStatus>>,
@@ -555,6 +563,7 @@ pub(crate) mod fake {
                 candidate: one("match", FakeValue::Text("m".into())),
                 settings: one("artwork", FakeValue::Other("b")),
                 locations: Mutex::default(),
+                kept: Mutex::default(),
                 calls: Mutex::default(),
                 fail: Mutex::default(),
             }
@@ -601,6 +610,14 @@ pub(crate) mod fake {
         }
         async fn fix_match(&self, id: &str, fix: &Fix) -> Result<(), GameDataStatus> {
             self.call(format!("FixMatch {id} {fix:?}"))
+        }
+        async fn set_system(
+            &self,
+            ids: &[String],
+            system: &str,
+        ) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
+            self.call(format!("SetSystem {} {system}", ids.join(",")))?;
+            Ok(self.kept.lock().expect("fake").clone())
         }
         async fn get_settings(&self) -> Result<Record<FakeValue>, GameDataStatus> {
             self.call("GetSettings".into())?;

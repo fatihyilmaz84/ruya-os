@@ -11,9 +11,9 @@
 #   .\scripts\dev.ps1 rust      # Rust checks only (fmt, clippy for Windows + Linux, tests)
 #   .\scripts\dev.ps1 shell     # shell checks only (build, token lint, qmllint, Qt Quick tests)
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
-#   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
+#   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files, then qmllint and the test member lint
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
-#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849)
+#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849) and the kit's lints
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
@@ -69,6 +69,9 @@ if ($refusal) {
     exit $HostLockNotRunExit
 }
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
+# A build ends its MSBuild nodes (RUY-2197): the reused ones stayed, 11 per build and about 140 MB each, for 1 to 3 s
+# saved on the next build. cmake --build passes the variable on to MSBuild.
+$env:MSBUILDDISABLENODEREUSE = "1"
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
 $KitBuild = Join-Path $Repo "shell\build-kit-win"
@@ -175,7 +178,10 @@ function Invoke-Native([string]$Name, [scriptblock]$Block) {
 # cl/link) held a cold configure or the Rust tests for 10 minutes to 2 hours. So: no -Wait, wait on the main
 # process only, read the files with a share mode that lets an orphan keep its write handle open. The same
 # loop is the watchdog: a step whose files stay the same size for RUYA_STALL_MINUTES (default 10) prints one
-# STALLED line naming the step; it never kills anything (the wait goes on).
+# STALLED line naming the step; it never kills anything (the wait goes on), unless the caller gives -LimitMin.
+# -LimitMin (RUY-2197): past it the step and every process it started are ended, also one whose own parent is gone
+# (Git Bash leaves such: a kill by parent and child misses them), through a job object. LimitHit says so,
+# Survivors names what was still there 30 s later (it is printed too).
 function Get-StallMinutes {
     $n = 0.0
     if ($env:RUYA_STALL_MINUTES -and [double]::TryParse($env:RUYA_STALL_MINUTES, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -gt 0) { return $n }
@@ -187,14 +193,22 @@ function Read-SharedText([string]$Path) {
     try { return (New-Object IO.StreamReader($fs, $true)).ReadToEnd() } finally { $fs.Dispose() }
 }
 # -Clock: self-check only (RUY-2048), minutes that go on when the check says so, not when the PC is slow.
-function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock) {
+function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock, [double]$LimitMin = 0) {
     $dir = Join-Path $Repo "output"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $outFile = Join-Path $dir "$Tag.out.txt"
     $errFile = Join-Path $dir "$Tag.err.txt"
+    # Made before the start: the step is put into it at once, before it starts processes of its own.
+    $job = if ($LimitMin -gt 0) { New-ProcessJob }
     $p = Start-Process $Exe -ArgumentList $ArgumentList -WorkingDirectory (Get-Location).Path `
         -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
     $null = $p.Handle   # keeps the exit code readable after the exit
+    if ($job -and -not [RuyaOS.ProcessJob]::AssignProcessToJobObject($job, $p.Handle) -and -not $p.HasExited) {
+        $p.Kill()
+        throw "$Tag could not be put into a job object, so its time limit would not hold"
+    }
+    $limitHit = $false
+    $survivors = @()
     $stepName = if ($script:StepName) { $script:StepName } else { $Tag }
     $stallMin = Get-StallMinutes
     $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
@@ -206,6 +220,12 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
     while (-not $p.WaitForExit(250)) {
         # The clock before the files: what a step wrote up to $now is in the size.
         $now = & $Clock
+        if ($job -and $now -ge $LimitMin) {
+            $limitHit = $true
+            $survivors = @(Stop-ProcessJob $job)
+            if ($survivors) { Write-Host "NOT ENDED: $Tag is past its limit of $LimitMin min and these are still there: $($survivors -join ', ')" -ForegroundColor Yellow }
+            break
+        }
         $size = 0L
         foreach ($f in $files) { $f.Refresh(); if ($f.Exists) { $size += $f.Length } }
         if ($size -ne $lastSize) { $lastSize = $size; $quietSince = $now; continue }
@@ -219,7 +239,51 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
         }
     }
     $text = ((Read-SharedText $outFile) + (Read-SharedText $errFile)).TrimEnd()
-    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
+    if ($job) { $null = [RuyaOS.ProcessJob]::CloseHandle($job) }
+    $exitCode = if ($p.HasExited) { $p.ExitCode }   # none for a step that survived its end
+    [pscustomobject]@{ ExitCode = $exitCode; Text = $text; LimitHit = $limitHit; Survivors = $survivors }
+}
+
+# A Windows job object: what a process in it starts is in it too, whatever becomes of the parents.
+function New-ProcessJob {
+    if (-not ("RuyaOS.ProcessJob" -as [type])) {
+        Add-Type -Namespace RuyaOS -Name ProcessJob -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateJobObject(IntPtr security, string name);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool QueryInformationJobObject(IntPtr job, int what, IntPtr buffer, int length, IntPtr used);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);
+'@
+    }
+    $job = [RuyaOS.ProcessJob]::CreateJobObject([IntPtr]::Zero, $null)
+    if ($job -eq [IntPtr]::Zero) { throw "no job object: a time limit would not hold" }
+    return $job
+}
+
+# The pids of the processes in the job (the first 500).
+function Get-ProcessJobPids([IntPtr]$Job) {
+    $m = [Runtime.InteropServices.Marshal]
+    $size = 8 + 500 * [IntPtr]::Size
+    $buffer = $m::AllocHGlobal($size)
+    try {
+        # 3 = JobObjectBasicProcessIdList: two counts (assigned, listed), then the pids. 234 = more than fit: the list is good.
+        if (-not [RuyaOS.ProcessJob]::QueryInformationJobObject($Job, 3, $buffer, $size, [IntPtr]::Zero)) {
+            $why = $m::GetLastWin32Error()
+            if ($why -ne 234) { throw "the job's processes cannot be listed (error $why)" }
+        }
+        $n = $m::ReadInt32($buffer, 4)
+        for ($i = 0; $i -lt $n; $i++) { [int]$m::ReadIntPtr($buffer, 8 + $i * [IntPtr]::Size) }
+    } finally { $m::FreeHGlobal($buffer) }
+}
+
+# Ends every process in the job and waits up to 30 s for them; returns what is still there, "name pid" each.
+function Stop-ProcessJob([IntPtr]$Job) {
+    if (-not [RuyaOS.ProcessJob]::TerminateJobObject($Job, 1)) {
+        Write-Host "    the job was not ended (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" -ForegroundColor Yellow
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (($left = @(Get-ProcessJobPids $Job)) -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
+    foreach ($id in $left) { "$((Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName) $id" }
 }
 
 # One cargo-deny call: its report goes into the log, the exit code is returned.
@@ -692,18 +756,22 @@ function Test-QmlShardRunner {
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
-            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) exec sleep 600;;`n" +
+            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) trap '' TERM; exec sleep 600;;`n" +
             "  *) echo 'Totals: 3 passed, 0 failed, 1 skipped, 0 blacklisted, 5ms' > `"`$log`";;`nesac`n"
         $fakePath = Join-Path $fx "fake-tst.sh"
         [IO.File]::WriteAllText($fakePath, $fake, (New-Object System.Text.UTF8Encoding($false)))
         # Only the hanging file gets the real limit of 2 s: a loaded PC can need longer for a file that ends (RUY-2048).
         $limitHang = Join-Path $fx "limit-hang.sh"
-        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift; `"`$@`";; esac; }`n" +
+        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift 3; `"`$@`";; esac; }`n" +
             "export -f timeout`nexec bash `"`$@`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:RUYA_QML_TIMEOUT = "2"
         $logsSh = (Join-Path $fx "logs-sh") -replace '\\', '/'
-        $out = (& $bash ($limitHang -replace '\\', '/') ((Join-Path $PSScriptRoot "run-qml-tests.sh") -replace '\\', '/') ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
-        $shExit = $LASTEXITCODE
+        # The hanging file ignores the polite signal, so only the script's -k ends it. The limit on the whole call is for a
+        # hang of Git Bash itself: its timeout and sleep once stood still for an hour, and docs with them (RUY-2197).
+        $shArgs = @($limitHang, (Join-Path $PSScriptRoot "run-qml-tests.sh"), $fakePath, "2", $logsSh, $fx | ForEach-Object { "`"$($_ -replace '\\', '/')`"" })
+        $sh = Invoke-NativeCaptured $bash $shArgs "shard-runner-sh" -LimitMin 3
+        $out = $sh.Text
+        $shExit = if ($sh.LimitHit) { "none: ended after 3 minutes" } else { $sh.ExitCode }
         Remove-Item Env:\RUYA_QML_TIMEOUT -ErrorAction SilentlyContinue
         $shOk = ($shExit -eq 1) -and ($out -match 'tst_fail: failed .*logs-sh/tst_fail\.txt') -and ($out -match 'tst_crash: crashed or hung .*logs-sh/tst_crash\.txt') `
             -and ($out -match 'tst_hang: crashed or hung .*logs-sh/tst_hang\.txt') -and ($out -notmatch 'tst_ok\d: ') `
@@ -3439,19 +3507,87 @@ function Test-QmlTests {
     Record "test lint" ($LASTEXITCODE -eq 0)
 }
 
-# The rules live in scripts\lint-test-members.ps1 (shared with CI). It needs the shell build's
-# qmllint response file, so it runs after Do-Build.
-function Test-TestMembers {
-    Step "test member lint (no test reads a member QML cannot see)"
-    $rspFile = Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp"
-    $lint = Join-Path $PSScriptRoot "lint-test-members.ps1"
-    & $lint -RspFile $rspFile
-    Record "test member lint" ($LASTEXITCODE -eq 0)
-    # RuyaKit's own tests in the kit's module context (RUY-1404).
-    & $lint -RspFile (Join-Path $ShellBuild "kit\.rcc\qmllint\ruyakit.rsp") -TestDir (Join-Path $Repo "shell\kit\tests") -CanaryType Theme
-    Record "test member lint (RuyaKit's tests)" ($LASTEXITCODE -eq 0)
+# One module: qmllint in its context (zero warnings) and the test member lint over its tests (the rules live in
+# scripts\lint-test-members.ps1, shared with CI). $Rsp is the response file its build wrote; $Name "" is the shell.
+function Test-ModuleLints([string]$Name, [string]$Rsp, [string]$TestDir, [string]$CanaryType) {
+    $module = if ($Name) { " ($Name)" } else { "" }
+    Step "qmllint and test member lint$module"
+    $lint = Invoke-QmlLint "@$Rsp"
+    # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
+    if ($lint.Text) { Write-Host $lint.Text }
+    Record "qmllint$module" ($lint.ExitCode -eq 0)
+    & $TestMemberLint -RspFile $Rsp -TestDir $TestDir -CanaryType $CanaryType
+    Record "test member lint$(if ($Name) { " ($Name's tests)" })" ($LASTEXITCODE -eq 0)
+}
+$TestMemberLint = Join-Path $PSScriptRoot "lint-test-members.ps1"
+# After Do-Build (any target) for the shell, which holds RuyaKit too; after Build-Apps for an app.
+function Test-ShellLints {
+    Test-ModuleLints "" (Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp") (Join-Path $Repo "shell\tests") "Storage"
+    Test-KitLints (Join-Path $ShellBuild "kit")
+}
+function Test-KitLints([string]$Build) {
+    Test-ModuleLints "RuyaKit" (Join-Path $Build ".rcc\qmllint\ruyakit.rsp") (Join-Path $Repo "shell\kit\tests") "Theme"
+}
+function Test-AppLints($App) {
+    Test-ModuleLints $App.Name (Join-Path (Get-AppBuild $App) ".rcc\qmllint\$($App.Module).rsp") (Join-Path (Join-Path $Repo $App.Dir) "tests") "Theme"
+}
+# The lints of what `qml` and `kit` built (RUY-2077: three findings reached main behind green targeted runs). Not in a
+# revert check: it asks whether a test sees the mutation, and a lint's red would read as CAUGHT.
+function Test-TargetedLints([string]$Mode, $App) {
+    if ($env:RUYA_REVERT_CHECK_PID) { Write-Host "    no lints in a revert check: the tests alone judge the mutation"; return }
+    if ($App) { Test-AppLints $App } elseif ($Mode -eq "kit") { Test-KitLints $KitBuild } else { Test-ShellLints }
+}
 
-    # Self-check: the lint must reject a test that waits on a member Storage does not expose (the
+# Self-check: a finding of either lint makes the run red, each targeted mode lints its own modules (the mode calls it
+# after its tests) and a revert check none.
+function Test-TargetedLintsSelfCheck {
+    $savedFailures = $script:Failures; $savedPid = $env:RUYA_REVERT_CHECK_PID
+    $env:RUYA_REVERT_CHECK_PID = $null
+    $app = [pscustomobject]@{ Name = "Fixture"; Dir = "apps\fixture"; Module = "fixture" }
+    $wrong = @()
+    try {
+        # The functions called below see these stand-ins (dynamic scope).
+        function Step([string]$Name) { }
+        function Invoke-QmlLint([string]$Target) { return @{ ExitCode = $qmllintCode; Text = "" } }
+        $TestMemberLint = { param($RspFile, $TestDir, $CanaryType) $global:LASTEXITCODE = $memberCode }
+        foreach ($case in @(@(0, 0, ""), @(1, 0, "qmllint (X)"), @(0, 1, "test member lint (X's tests)"))) {
+            $qmllintCode = $case[0]; $memberCode = $case[1]
+            $script:Failures = @()
+            Test-ModuleLints "X" "x.rsp" "tests" "Theme" 6>&1 | Out-Null
+            if (($script:Failures -join ", ") -cne $case[2]) { $wrong += "exit codes $($case[0]) and $($case[1]) gave '$($script:Failures -join ', ')'" }
+        }
+        function Test-ModuleLints([string]$Name, [string]$Rsp) { $linted.Add("$Name@$Rsp") }
+        foreach ($case in @(
+            @("qml", $null, "", "@$ShellBuild\.rcc\qmllint\ruyashell.rsp, RuyaKit@$ShellBuild\kit\.rcc\qmllint\ruyakit.rsp"),
+            @("kit", $null, "", "RuyaKit@$KitBuild\.rcc\qmllint\ruyakit.rsp"),
+            @("qml", $app, "", "Fixture@$(Get-AppBuild $app)\.rcc\qmllint\fixture.rsp"),
+            @("qml", $null, "1", ""), @("kit", $null, "1", ""), @("qml", $app, "1", ""))) {
+            $linted = New-Object Collections.Generic.List[string]
+            $env:RUYA_REVERT_CHECK_PID = $case[2]
+            Test-TargetedLints $case[0] $case[1] 6>&1 | Out-Null
+            if (($linted -join ", ") -cne $case[3]) { $wrong += "$($case[0])$(if ($case[1]) { ' -App' })$(if ($case[2]) { ' in a revert check' }) linted '$($linted -join ', ')'" }
+        }
+    } finally {
+        $script:Failures = $savedFailures; $env:RUYA_REVERT_CHECK_PID = $savedPid
+    }
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "dev.ps1"), [ref]$null, [ref]$null)
+    $modes = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true) | ForEach-Object { $_.Clauses }
+    foreach ($mode in "qml", "kit") {
+        $body = $modes | Where-Object { $_.Item1.Extent.Text -eq "`"$mode`"" } | ForEach-Object { $_.Item2 }
+        $called = $body -and $body.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq "Test-TargetedLints" }, $true)
+        if (-not $called) { $wrong += "the mode $mode does not call Test-TargetedLints" }
+    }
+    $wrong | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
+    Record "targeted lints self-check (qml and kit end red on a qmllint or member lint finding; a revert check lints nothing)" ($wrong.Count -eq 0)
+}
+
+# The test member lint's self-check; it needs the shell build's qmllint response file, so it runs after Do-Build.
+function Test-TestMembers {
+    Step "test member lint self-check"
+    $rspFile = Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp"
+    $lint = $TestMemberLint
+
+    # The lint must reject a test that waits on a member Storage does not expose (the
     # T-184 round-1 mistake: `wait(Storage.groupWindowMs + 200)` waited nothing because QML could
     # not see the member), a wait whose timeout is NaN from a typo on the shell, and accept
     # the same test reading a member that exists.
@@ -3704,10 +3840,13 @@ function Test-ScriptSelfChecks {
     Test-StageTimesFormat
     Test-NativeCapture
     Test-NativeCaptureStalls
+    Test-NativeCaptureLimit
     Step "services\target limit self-check (RUY-2066)"
     Test-RustTargetLimit
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
+    Step "Targeted lints self-check (RUY-2077)"
+    Test-TargetedLintsSelfCheck
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
 }
@@ -3749,6 +3888,47 @@ function Test-NativeCapture {
         -and ($global:Error.Count -eq $errBefore)
     if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
     Record "native capture self-check (stderr comes back as text and an exit code, with no error record)" $ok
+}
+
+# Self-check (RUY-2197): past -LimitMin a step ends with everything it started, also a process whose parent is gone. The
+# clock passes the limit when that process has written its pid, so a slow PC decides nothing.
+function Test-NativeCaptureLimit {
+    $ps = (Get-Command powershell).Source
+    $fx = Join-Path $Repo "output\native-capture-limit-fixture"
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $fx | Out-Null
+    $pidFile = Join-Path $fx "orphan.pid"
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $start = "`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile {0}'; `$i.UseShellExecute = `$false; `$c = [Diagnostics.Process]::Start(`$i)`n"
+    $middle = Join-Path $fx "middle.ps1"
+    [IO.File]::WriteAllText($middle, ($start -f "-Command Start-Sleep 120") + "[IO.File]::WriteAllText('$($pidFile -replace "'", "''")', [string]`$c.Id)`n", $utf8)
+    $top = Join-Path $fx "top.ps1"
+    [IO.File]::WriteAllText($top, ($start -f "-File `"$($middle -replace "'", "''")`"") + "`$c.WaitForExit(); 'middle gone'; Start-Sleep 120`n", $utf8)
+    $topOut = Join-Path $Repo "output\native-capture-limit.out.txt"
+    $clock = { if ((Read-SharedText $topOut) -match "middle gone") { 5 } else { 0 } }
+    $orphan = $null; $one = $null
+    try {
+        $r = Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$top`"") "native-capture-limit" $clock -LimitMin 5
+        $orphanPid = [int](Get-Content -LiteralPath $pidFile)
+        $orphan = Get-Process -Id $orphanPid -ErrorAction SilentlyContinue
+        $orphanGone = -not $orphan -or $orphan.WaitForExit(10000)
+        $quick = Invoke-NativeCaptured $ps @("-NoProfile", "-Command", "`"exit 3`"") "native-capture-limit" -LimitMin 5
+        # The list of survivors is read from the job: it names a process that is there, and none once it is ended.
+        $job = New-ProcessJob
+        $one = Start-Process $ps -ArgumentList "-NoProfile", "-Command", "Start-Sleep 120" -NoNewWindow -PassThru
+        $null = $one.Handle
+        $null = [RuyaOS.ProcessJob]::AssignProcessToJobObject($job, $one.Handle)
+        $listed = @(Get-ProcessJobPids $job) -contains $one.Id
+        $left = @(Stop-ProcessJob $job)
+        $null = [RuyaOS.ProcessJob]::CloseHandle($job)
+        $ok = $r.LimitHit -and $orphanGone -and $r.Survivors.Count -eq 0 -and $listed -and $left.Count -eq 0 -and $one.HasExited `
+            -and -not $quick.LimitHit -and $quick.ExitCode -eq 3
+        if (-not $ok) { Write-Host "    limit hit $($r.LimitHit), orphan gone $orphanGone, survivors '$($r.Survivors -join ', ')'; one process: listed $listed, left '$($left -join ', ')', exited $($one.HasExited); a quick step: limit hit $($quick.LimitHit), exit $($quick.ExitCode)" -ForegroundColor Yellow }
+    } finally {
+        foreach ($q in $orphan, $one) { if ($q -and -not $q.HasExited) { $q.Kill() } }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "native capture limit self-check (a step past its limit ends with a process whose parent is gone; one inside it keeps its exit code)" $ok
 }
 
 # Self-check (RUY-1714): a step returns when its own process exits even though a child it left behind (the
@@ -3869,16 +4049,8 @@ function Test-QmlLintCapture {
 function Do-Shell {
     Do-Build
     Test-SoundThemes
+    Test-ShellLints
     Test-TestMembers
-    Step "qmllint (module context)"
-    $lint = Invoke-QmlLint "@$ShellBuild\.rcc\qmllint\ruyashell.rsp"
-    # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
-    if ($lint.Text) { Write-Host $lint.Text }
-    Record "qmllint" ($lint.ExitCode -eq 0)
-    Step "qmllint (RuyaKit module context, RUY-1404)"
-    $kitLint = Invoke-QmlLint "@$ShellBuild\kit\.rcc\qmllint\ruyakit.rsp"
-    if ($kitLint.Text) { Write-Host $kitLint.Text }
-    Record "qmllint (RuyaKit)" ($kitLint.ExitCode -eq 0)
     Test-QmlLintCapture
     Test-RuyaKitModule
     Test-Apps
@@ -3986,24 +4158,18 @@ function Test-Apps {
     if (-not (Test-Path (Join-Path $KitBuild "Release\ruyakit.dll"))) { Record "apps (no kit build to build them on)" $false; return }
     Use-KitLibraries
     Build-Apps
-    $memberLint = Join-Path $PSScriptRoot "lint-test-members.ps1"
     foreach ($app in $Apps) {
         $build = Get-AppBuild $app
         $exe = Join-Path $build "Release\$($app.Test).exe"
         if (-not (Test-Path $exe)) { Record "$($app.Name) tests (no $($app.Test).exe: the build failed)" $false; continue }
         Invoke-OffscreenTestExe $exe (Join-Path $build "ruya-$($app.Test).txt") "$($app.Name) tests ($($app.Test), offscreen, mock services)"
-        $rsp = Join-Path $build ".rcc\qmllint\$($app.Module).rsp"
-        $lint = Invoke-QmlLint "@$rsp"
-        if ($lint.Text) { Write-Host $lint.Text }
-        Record "qmllint ($($app.Name))" ($lint.ExitCode -eq 0)
-        & $memberLint -RspFile $rsp -TestDir (Join-Path (Join-Path $Repo $app.Dir) "tests") -CanaryType Theme
-        Record "test member lint ($($app.Name)'s tests)" ($LASTEXITCODE -eq 0)
+        Test-AppLints $app
         # Self-check: in the app's module context, a test that reads a member a Platform1 binding does not
         # expose is caught (the lint sees RuyaPlatform there, not only the shell's types).
         $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-app-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $fx | Out-Null
         [IO.File]::WriteAllText((Join-Path $fx "tst_bad.qml"), "import QtQuick`nimport QtTest`nimport RuyaKit`nimport RuyaPlatform`nTestCase {`n    name: `"Fixture`"`n    function test_x() { verify(Lifecycle.noSuchMember) }`n}`n", (New-Object System.Text.UTF8Encoding($false)))
-        & $memberLint -RspFile $rsp -TestDir $fx -CanaryType Theme 6>&1 | Out-Null
+        & $TestMemberLint -RspFile (Join-Path $build ".rcc\qmllint\$($app.Module).rsp") -TestDir $fx -CanaryType Theme 6>&1 | Out-Null
         $rejected = ($LASTEXITCODE -eq 1)
         Remove-Item -Recurse -Force $fx
         Record "test member lint self-check ($($app.Name): an unexposed Lifecycle member is rejected)" $rejected
@@ -4220,8 +4386,8 @@ function Get-NamedSteps {
     return @(@($map.core.steps) + @($calls) | Where-Object { $_ -match '^Test-' } | Select-Object -Unique)
 }
 
-$PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
-$KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners (no lints, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
+$PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files, qmllint and the test member lint (no other lint, no Rust, no other tests). NOT a substitute for dev.ps1 test."
+$KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners and the kit's qmllint and test member lint (no other lint, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
 if ($PSBoundParameters.ContainsKey("Repeat") -and $Command -ne "qml") {
     Write-Host "-Repeat only applies to 'qml': .\scripts\dev.ps1 qml tst_themes -Repeat 20" -ForegroundColor Red
@@ -4318,6 +4484,7 @@ switch ($Command) {
         if ($LASTEXITCODE -eq 0) {
             Step "Kit runners (offscreen): $($KitNames -join ', ') only"
             Invoke-KitRunners $KitNames
+            Test-TargetedLints "kit"
         }
         $script:Ended = "done"
     }
@@ -4358,6 +4525,7 @@ switch ($Command) {
                     Close-Step
                     Write-Host "qml repeat: $runs runs, $($runs - $red) passed, $red failed"
                 }
+                Test-TargetedLints "qml" $AppRow
             }
         }
         $script:Ended = "done"

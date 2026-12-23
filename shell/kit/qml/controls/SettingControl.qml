@@ -59,6 +59,11 @@ FocusScope {
     // name. With a detail the label is one line and elided too. `trailingWidth` is what a subtype draws
     // on the right (SettingRow's value), so the two lines end before it.
     property string detail
+    // The second line's colour, for a row whose detail is its state (`warningText`, `errorText`); the label's by default.
+    property color detailColor: labelColor
+    // Where a label that is too long is cut: at its end, or in its middle for a file's own name, whose end tells it apart
+    // (04 §5.6). A label with a `labelTail` is always cut before the tail.
+    property int labelElide: Text.ElideRight
     // A second line a kind supplies when `detail` is empty (an action's status, RUY-512).
     property string detailFallback
     readonly property string detailShown: detail !== "" ? detail : detailFallback
@@ -79,6 +84,19 @@ FocusScope {
     // Its Options menu is open (04 §5, anchor look): `selectedFill` while the menu holds the focus, the way a
     // category list shows its selection without focus. The owner (SettingRow) also sets the label's weight.
     property bool anchored: false
+    // The focus is on a part of the row that draws it itself (HomePane's Move chip): the row has neither the fill nor the
+    // ring of the focus, and the hint bar shows `partHints` when set.
+    // Internal (RUY-2077): the owner moves the focus to the part and back, and draws the part's own ring.
+    property bool partFocused: false
+    property var partHints: null
+    readonly property bool ringed: activeFocus && !partFocused
+    // It is picked up to be moved (04 §5.7): opaque under its ring. The owner raises it.
+    property bool lifted: false
+    // A row with two lines (HomePane at a large UI size): what the subtype draws at the right stands in the bottom
+    // `trailingLine` px, and the label, with its detail, has the rest over the whole width. 0: one line. Internal (RUY-2077):
+    // the owner's `height` is for both, and only a ToggleRow knows how.
+    property real trailingLine: 0
+    readonly property real trailingCenter: trailingLine > 0 ? height - trailingLine / 2 : height / 2
     // The label's colour (onPrimary on a primary action).
     property color labelColor: Theme.text
 
@@ -95,6 +113,8 @@ FocusScope {
     property var hints: {
         const back = { action: "back", text: qsTr("Back") }
         const options = { action: "options", text: qsTr("Options") }
+        if (partHints)
+            return partHints
         switch (hintKind) {
         case "info":
             return [back]
@@ -139,11 +159,12 @@ FocusScope {
         // A flat row (a fact, a message) has no fill at rest: the clear colour is focusFill's own, at alpha 0,
         // so the focus fade does not pass through black. A primary action keeps its fill when focused.
         color: control.primary ? Theme.primaryFill
+               : control.lifted ? Theme.glassOpaque
                : control.anchored ? Theme.selectedFill
-               : control.activeFocus ? Theme.focusFill
+               : control.ringed ? Theme.focusFill
                : control.flat ? Qt.alpha(Theme.focusFill, 0)
                : (Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque)
-        border.width: control.activeFocus && !control.primary ? Theme.focusRingWidth * control.u : 0     // unfocused: the lit rim below
+        border.width: control.ringed && !control.primary ? Theme.focusRingWidth * control.u : 0     // unfocused: the lit rim below
         border.color: Theme.focusRing
         Behavior on color { ColorAnimation { duration: Theme.focusMs } }
     }
@@ -152,15 +173,15 @@ FocusScope {
         anchors.fill: parent
         u: control.u
         radius: control.cornerRadius
-        visible: !control.primary && (!control.flat || control.activeFocus)
+        visible: !control.primary && (!control.flat || control.ringed)
         grain: false                // a row is not blurred
-        rim: !control.activeFocus   // the focus ring replaces the rim
+        rim: !control.ringed   // the focus ring replaces the rim
     }
 
     // The focus ring of a primary action: outside the pill, a dark gap between (as PrimaryButton).
     Rectangle {
         objectName: "rowRingOutside"
-        visible: control.primary && control.activeFocus
+        visible: control.primary && control.ringed
         anchors.fill: parent
         anchors.margins: -Theme.focusRingOffset * control.u
         radius: height / 2
@@ -172,7 +193,7 @@ FocusScope {
     // Between two facts (the pane sets ruleBelow): a hairline along the bottom edge.
     Rectangle {
         objectName: "rowRule"
-        visible: control.ruleBelow && control.flat && !control.activeFocus
+        visible: control.ruleBelow && control.flat && !control.ringed
         anchors { left: parent.left; leftMargin: Theme.spaceL * control.u; right: parent.right; rightMargin: Theme.spaceL * control.u; bottom: parent.bottom }
         height: Theme.hairlineAt(control.u)
         color: Theme.glassBorder
@@ -265,11 +286,12 @@ FocusScope {
                          : Theme.spaceL) * control.u
             verticalCenter: parent.verticalCenter
             // With a detail the pair is centred: the label moves up by half the detail and its gap.
-            verticalCenterOffset: control.hasDetail ? -(detailText.height + Theme.spaceXxs * control.u) / 2 : 0
+            verticalCenterOffset: -control.trailingLine / 2
+                                  - (control.hasDetail ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
         }
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
-        elide: Text.ElideRight
+        elide: control.labelElide
         textFormat: Text.PlainText      // a label can be a device's own name (Bluetooth, UPower): never markup
         text: control.labelTail === "" ? control.label : labelMetrics.elidedText + control.labelTail
         color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)
@@ -291,7 +313,7 @@ FocusScope {
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
         text: control.detailShown
-        color: Qt.alpha(control.labelColor, control.dimmed ? Theme.disabledOpacity : 1)
+        color: Qt.alpha(control.detailColor, control.dimmed ? Theme.disabledOpacity : 1)
         font.pixelSize: Theme.typeCaption * control.u
     }
 }
