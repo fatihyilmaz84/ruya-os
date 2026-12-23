@@ -823,7 +823,8 @@ steam_check() {
     wait_steam "$want" 40 "$me" >/dev/null || bad "$me's items did not come back on the sign-in"
     reader_slow "$user" 0
     before="$(signals)"
-    t0="$(date +%s)"
+    # milliseconds: with whole seconds the fast reader of the sign-in just before could count as this one
+    t0="$(date +%s.%3N)"
     systemctl restart ruya-library
     seen="$(statuses "$me" 60)"
     out="$(echo "$seen" | reads_judge "$(reader_ms "$me" "$t0")")"
@@ -836,7 +837,7 @@ steam_check() {
     echo "--- a reader that fails: ok still comes, with what is known"
     reader_slow "$user" 1
     before="$(signals)"
-    t0="$(date +%s)"
+    t0="$(date +%s.%3N)"
     systemctl restart ruya-library
     seen="$(statuses "$me" 40)"   # under the 45 s after which the service ends a read by itself
     out="$(echo "$seen" | reads_judge "$(reader_ms "$me" "$t0")")"
