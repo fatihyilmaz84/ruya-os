@@ -123,7 +123,7 @@ Item {
         // the Store is down, with its game options (RUY-1616), and the ROM Manager's three.
         function longestRows() {
             DeviceSettings.language = "tr"
-            const shell = ["Resume", "Close game", "Try again"].map(source => qsTranslate("AppDetailPage", source))
+            const shell = ["Resume", "Close game", "Try again"].map(source => qsTranslate("GamePageHeader", source))
             verify(shell[0] !== "Resume", "the Turkish catalogue is in")
             return [buttons(shell.concat(["gear"])), buttons(["Oyna", "Eşleştir…", "Sil…"])]
         }

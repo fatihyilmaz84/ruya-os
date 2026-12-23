@@ -89,7 +89,7 @@ Item {
         function test_the_button_row_stays_in_its_column(data) {
             const u = data.u
             DeviceSettings.language = data.lang
-            const words = ["Resume", data.close, "Try again"].map(source => qsTranslate("AppDetailPage", source))
+            const words = ["Resume", data.close, "Try again"].map(source => qsTranslate("GamePageHeader", source))
             const header = makeHeader({ u: u })
             header.actions = words.map((w, i) => ({ key: "k" + i, text: w, primary: i === 0 }))
             const buttons = header.actionItems()
