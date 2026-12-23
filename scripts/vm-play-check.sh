@@ -331,7 +331,7 @@ elif what == "active":
     # check'"'"'s own package (the file or the drive) count too
     for j in (data[0] if data else []):
         app, path = val(j.get("app")), val(j.get("path")) or ""
-        ours = path.rsplit("/", 1)[-1].startswith("vm-") or path.startswith("/run/media/ruya-shell/PLAY")
+        ours = "/incoming/vm-" in path or path.startswith(("/run/media/ruya-shell/PLAYCHECK/", "/run/media/ruya-shell/PLAYLOOSE/"))
         if val(j.get("state")) != "finished" and (app == arg or not app and val(j.get("kind")) == "install" and ours):
             print(val(j.get("id")))
 elif what == "sources":

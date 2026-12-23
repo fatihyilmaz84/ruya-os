@@ -3418,7 +3418,7 @@ case "$*" in
     *" ListJobs"*)
         state=running; [ "$polls" -lt "$FAKE_POLLS" ] || state=finished
         echo $((polls + 1)) > "$FAKE_LOG.polls"
-        echo "{\"type\":\"aa{sv}\",\"data\":[[$(job job-7 $state "$FAKE_APP" /var/lib/ruya-play/incoming/vm-play-check.play.zip),$(job job-8 running "" /run/media/ruya-shell/MYSTICK/game.play.zip),$(job job-9 finished play.com.example.hello "")]]}" ;;
+        echo "{\"type\":\"aa{sv}\",\"data\":[[$(job job-7 $state "$FAKE_APP" /var/lib/ruya-play/incoming/vm-play-check.play.zip),$(job job-8 running "" /run/media/ruya-shell/PLAYSTATION/game.play.zip),$(job job-9 finished play.com.example.hello "")]]}" ;;
     *" Cancel s "*) echo '{"type":"s","data":["ok"]}' ;;
     *" Remove "*) if [ "$polls" -gt "$FAKE_POLLS" ]; then echo '{"type":"ss","data":["ok","job-9"]}'; else echo '{"type":"ss","data":["unknown-app",""]}'; fi ;;
 esac
