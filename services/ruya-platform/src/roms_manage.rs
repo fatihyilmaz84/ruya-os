@@ -1407,20 +1407,26 @@ pub fn recipients(door: &mut Platform) -> Vec<Recipient> {
 
 /// `EntriesChanged(added, removed, changed)` as the door sends it, from GameData1's: only entry
 /// ids, and at most [`MAX_PAGE`] across the three arrays; above that, or when GameData1 sent all
-/// three empty, all three are empty, which means "list again" (A12.2 point 5).
+/// its arrays empty, all three are empty, which means "list again" (A12.2 point 5). GameData1's
+/// `behind`, the entries whose record here did not change, is not passed on: `None` (no signal)
+/// when it sent nothing else (A40 point 4).
 pub fn entries_changed(
     added: Vec<String>,
     removed: Vec<String>,
     changed: Vec<String>,
-) -> [Vec<String>; 3] {
+    behind: &[String],
+) -> Option<[Vec<String>; 3]> {
+    if !behind.is_empty() && added.is_empty() && removed.is_empty() && changed.is_empty() {
+        return None;
+    }
     let ids = |list: Vec<String>| -> Vec<String> {
         list.into_iter().filter(|id| valid_entry_id(id)).collect()
     };
     let lists = [ids(added), ids(removed), ids(changed)];
     if lists.iter().map(Vec::len).sum::<usize>() > MAX_PAGE as usize {
-        return Default::default();
+        return Some(Default::default());
     }
-    lists
+    Some(lists)
 }
 
 /// At most two `JobChanged` a second per job (A12.2 point 5; the one pace, `ruya_jobs::pace`).
@@ -1484,6 +1490,8 @@ pub enum Announced<V> {
         added: Vec<String>,
         removed: Vec<String>,
         changed: Vec<String>,
+        /// Only their snap or title picture changed, which no record here names.
+        behind: Vec<String>,
     },
     /// `JobChanged(owner, job)`: GameData1's record, with the profile that started the job.
     JobChanged {
@@ -1614,7 +1622,11 @@ impl<V: RecordValue> Follower<V> {
                 added,
                 removed,
                 changed,
-            } => vec![Told::Entries(entries_changed(added, removed, changed))],
+                behind,
+            } => entries_changed(added, removed, changed, &behind)
+                .map(Told::Entries)
+                .into_iter()
+                .collect(),
             Announced::JobChanged { owner, job } => self
                 .jobs
                 .offer(owner, job, now)
@@ -4011,9 +4023,9 @@ pub(crate) mod tests {
         let ids = |n: usize, from: usize| -> Vec<String> {
             (from..from + n).map(|i| format!("{i:032x}")).collect()
         };
-        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(100, 2000));
+        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(100, 2000), &[]).unwrap();
         assert_eq!((a.len(), r.len(), c.len()), (200, 200, 100), "500 pass");
-        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(101, 2000));
+        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(101, 2000), &[]).unwrap();
         assert!(
             a.is_empty() && r.is_empty() && c.is_empty(),
             "501: all three empty, list again"
@@ -4022,12 +4034,41 @@ pub(crate) mod tests {
             vec!["/var/lib/ruyaos/roms".into(), entry(1)],
             vec!["NOT-AN-ID".into()],
             Vec::new(),
-        );
+            &[],
+        )
+        .unwrap();
         assert_eq!(
             (a, r, c),
             (vec![entry(1)], Vec::new(), Vec::new()),
             "ids only"
         );
+    }
+
+    /// RUY-1952 (A40 point 4): entries of which only a picture the door does not serve changed are
+    /// not passed on, and a signal of nothing else sends nothing, as three empty arrays would mean
+    /// "list again".
+    #[test]
+    fn a_picture_behind_is_no_news_to_the_managers() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        register(&t, &[&apps[0]]);
+        let mut f = Follower::default();
+        let news = |changed: usize, behind: usize| Announced::EntriesChanged {
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: ids(changed),
+            behind: ids(behind),
+        };
+        let sent = |lists| {
+            [Signal {
+                names: vec![apps[0].name.clone()],
+                change: super::Change::Entries(lists),
+            }]
+        };
+        assert!(take(&t, &mut f, news(0, 3), t.now).is_empty());
+        let told = take(&t, &mut f, news(2, 3), t.now);
+        assert_eq!(told, sent([vec![], vec![], ids(2)]));
+        let told = take(&t, &mut f, news(0, 0), t.now);
+        assert_eq!(told, sent(Default::default()), "list again");
     }
 
     fn job(id: &str, state: &str) -> Record<FakeValue> {
@@ -4302,6 +4343,7 @@ pub(crate) mod tests {
             added: ids(n),
             removed: Vec::new(),
             changed: Vec::new(),
+            behind: Vec::new(),
         };
         assert!(
             take(&t, &mut f, changed(3), t.now).is_empty(),

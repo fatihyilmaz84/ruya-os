@@ -70,6 +70,10 @@ struct Result
 // Checks the theme in `dir` (theme.json and the files it names).
 Result check(const QString &dir);
 
+// The sound of a cue file the checker accepts (the same parser and size limit), for CueOutput: interleaved
+// stereo at CueSampleRate, -1..1, a mono file on both sides. Empty, and `why`, for any other file.
+QList<float> readCue(const QString &path, QString *why);
+
 // A fixture folder for tests and for the lint: `root` gets one sub-folder for each case below.
 struct FixtureCase
 {

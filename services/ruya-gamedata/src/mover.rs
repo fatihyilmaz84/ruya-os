@@ -1374,8 +1374,8 @@ mod tests {
             let e = c.index().unwrap().get(&moved.added[0]).unwrap();
             let served = format!(
                 "{:?} {:?}",
-                crate::dbus::entry_record(e, ""),
-                crate::dbus::manage_record(e, "")
+                crate::dbus::entry_record(e, &crate::art::Tokens::default()),
+                crate::dbus::manage_record(e, &crate::art::Tokens::default())
             );
             assert!(served.contains(&read(512).1), "{served}");
             assert!(!served.contains(&read(0).1), "{served}");

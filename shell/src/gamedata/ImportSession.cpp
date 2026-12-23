@@ -163,7 +163,12 @@ void ImportSession::onScanReply(quint64 call, const QString &status, const QStri
         emit changed();
         return;
     }
-    end(status == QLatin1String("not-found") ? QStringLiteral("gone") : QStringLiteral("failed"), status);
+    // "not-found" is the service's one answer for a drive that left and for one it refuses
+    // (GameData1.Scan): a drive the console still lists did not leave.
+    if (status == QLatin1String("not-found"))
+        endNotHeld(QStringLiteral("unreadable"), status);
+    else
+        end(QStringLiteral("failed"), status);
 }
 
 void ImportSession::askResult()
@@ -186,7 +191,7 @@ void ImportSession::onResult(quint64 call, const QString &status, const QVariant
         return;
     m_resultCall = 0;
     if (status == QLatin1String("not-found")) {
-        end(QStringLiteral("gone"));
+        endNotHeld(QStringLiteral("failed"), status);
         return;
     }
     if (status != QLatin1String("ok")) {
@@ -197,7 +202,7 @@ void ImportSession::onResult(quint64 call, const QString &status, const QVariant
         return; // ScanFinished asks again
     const QString scanStatus = result.value(QStringLiteral("status")).toString();
     if (scanStatus == QLatin1String("cancelled")) {
-        end(QStringLiteral("gone"));
+        endNotHeld(QStringLiteral("failed"), scanStatus);
         return;
     }
     m_result = result;
@@ -274,8 +279,10 @@ void ImportSession::onImported(quint64 call, const QString &status, const QStrin
         m_reason.clear();
         emit changed();
         emit jobChanged();
+    } else if (status == QLatin1String("not-found")) {
+        endNotHeld(QStringLiteral("failed"), status);
     } else {
-        end(status == QLatin1String("not-found") ? QStringLiteral("gone") : QStringLiteral("failed"), status);
+        end(QStringLiteral("failed"), status);
     }
     emit finished(status, status == QLatin1String("ok") ? job : QString());
 }
@@ -304,6 +311,16 @@ void ImportSession::onVolumes()
     // A volume Storage listed and no longer does was unplugged: the service drops its scan (a
     // finished one silently), so the sheet says so now rather than at Import.
     if (m_volumeSeen)
+        end(QStringLiteral("gone"));
+}
+
+void ImportSession::endNotHeld(const QString &listedState, const QString &reason)
+{
+    // Where the service hears of an unplug first, Storage's own word follows: onVolumes() then
+    // turns this into "gone".
+    if (volumePresent())
+        end(listedState, reason);
+    else
         end(QStringLiteral("gone"));
 }
 

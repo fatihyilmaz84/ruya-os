@@ -3,7 +3,7 @@
 //! that holds a `play.json`, at the top of a drive or one folder down. Only drives under
 //! [`MEDIA_ROOT`] mounted `nosuid,nodev,noexec` are looked at; links are never followed.
 
-use crate::service::gates::Mount;
+use ruya_fs::mountinfo::Mount;
 use std::path::{Path, PathBuf};
 
 /// Where udisks mounts removable drives.
@@ -144,7 +144,7 @@ pub fn list(mounts: &[Mount]) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::gates::parse_mountinfo;
+    use ruya_fs::mountinfo::parse_mountinfo;
 
     #[test]
     fn the_drive_id_is_the_udisks_object_path() {
@@ -193,6 +193,7 @@ mod tests {
         std::fs::write(p.join("Games/deep/deeper/three.play.zip"), b"x").unwrap();
         std::fs::create_dir(p.join("empty")).unwrap();
         let mount = Mount {
+            id: 61,
             point: p.to_path_buf(),
             options: vec!["nosuid".into(), "nodev".into(), "noexec".into()],
             fstype: "vfat".into(),

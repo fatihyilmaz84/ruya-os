@@ -13,6 +13,7 @@ pub mod sources;
 use crate::core::codes;
 use crate::core::deps::{Exit, Helper};
 use crate::core::helper::{Finish, Line, Request};
+use ruya_fs::mountinfo;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -32,7 +33,7 @@ pub struct SystemEnvironment;
 
 impl Environment for SystemEnvironment {
     fn mountinfo(&self) -> String {
-        std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()
+        std::fs::read_to_string(mountinfo::SELF).unwrap_or_default()
     }
     fn shell_uid(&self) -> Option<u32> {
         let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
@@ -87,7 +88,7 @@ impl<H: Helper> Helper for GatedHelper<H> {
         cancel: &AtomicBool,
         on_output: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Exit {
-        let mounts = gates::parse_mountinfo(&self.env.mountinfo());
+        let mounts = mountinfo::parse_mountinfo(&self.env.mountinfo());
         if !gates::mount_is_safe_for(&mounts, Path::new(&request.source)) {
             eprintln!(
                 "ruya-play: {}: the drive is not mounted nosuid,nodev,noexec; nothing on it is read",

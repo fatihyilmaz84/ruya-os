@@ -532,14 +532,25 @@ fn pairs(table: Table) -> BTreeSet<(String, String)> {
 }
 
 /// ListRoms serves GameData1's Entry records rebuilt from its table (ADR-048 A10 point 9, A12.2
-/// point 2): both files document the same Entry record, key for key, and the table is that
+/// point 2): both files document the same Entry record, key for key, but `art_snap` and `art_title`,
+/// which are the console's own (A35 point 13): no door's record names them. The table is that
 /// block, each key with its signature.
 #[test]
 fn list_roms_documents_gamedata1s_entry_record() {
     let ours = parse_records(&read_contract(FILE)).expect("Platform1 parses");
     let theirs =
         parse_records(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
-    assert_eq!(ours.get("Entry"), theirs.get("Entry"));
+    let mut shared = theirs["Entry"].clone();
+    for own in ["art_snap", "art_title"] {
+        assert!(shared.remove(own).is_some(), "GameData1's Entry has {own}");
+        for (name, record) in &ours {
+            assert!(!record.contains_key(own), "{name} has {own}");
+        }
+        for (name, table) in [("ROM_KEYS", ROM_KEYS), ("ENTRY_KEYS", ENTRY_KEYS)] {
+            assert!(!table.iter().any(|(key, _)| *key == own), "{name}: {own}");
+        }
+    }
+    assert_eq!(ours["Entry"], shared);
     assert_eq!(
         block(FILE, "Entry"),
         pairs(ROM_KEYS),

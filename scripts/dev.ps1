@@ -3459,12 +3459,22 @@ function Test-ApiChangelog {
 
 # RUY-158: every public element of org.ruyaos.Platform1.xml has a conformance case. The public
 # elements come from the apis.json that Test-DevDocs wrote (lint-dev-docs.ps1, the one parser of
-# the stability tags); the cases from ruya-platform-conformance. The run against the mock needs a
+# the stability tags; not run here, as this step reads no docs: test-parts.json); the
+# cases from ruya-platform-conformance. The run against the mock needs a
 # Linux session bus (scripts/conformance.sh, CI's samples job).
 function Test-Conformance {
     Step "Platform conformance coverage (a case for every public Platform1 element)"
     $apis = Join-Path $Repo "output\apis.json"
+    if (-not (Test-Path $apis)) {
+        Record "conformance coverage: no output\apis.json yet, run 'dev.ps1 step Test-DevDocs' first (it writes it)" $false
+        return
+    }
     Push-Location $Services
+    try { Invoke-ConformanceCoverage $apis } finally { Pop-Location }
+}
+
+# Test-Conformance's runs, in services\.
+function Invoke-ConformanceCoverage([string]$apis) {
     $runner = { param($file) cargo run -q --locked -p ruya-platform --features dev-mock --bin ruya-platform-conformance -- coverage --apis $file 2>&1 | Out-String }
     $out = & $runner $apis
     $code = $LASTEXITCODE
@@ -3493,7 +3503,6 @@ function Test-Conformance {
     $lintCode = $LASTEXITCODE
     $out = & $runner (Join-Path $fx "output\apis.json")
     $code = $LASTEXITCODE
-    Pop-Location
     Remove-Item -Recurse -Force $fx
     $ok = ($lintCode -eq 0) -and ($code -ne 0) -and $out.Contains("no conformance case for org.ruyaos.Platform1.Lifecycle.Extra")
     if (-not $ok) { Write-Host "    lint exit $lintCode, coverage exit $code"; Write-Host $out }

@@ -382,7 +382,7 @@ Item {
             return [{ tag: "busy", fault: "busy", word: "busy", view: "failed", text: "The game library is busy. Try again in a moment." },
                     { tag: "failed", fault: "failed", word: "failed", view: "failed", text: "Something went wrong. Try again." },
                     { tag: "not-allowed", fault: "not-allowed", word: "failed", view: "failed", text: "Something went wrong. Try again." },
-                    { tag: "not-found", fault: "not-found", word: "not-found", view: "gone", text: "The drive was unplugged." }]
+                    { tag: "not-found", fault: "not-found", word: "not-found", view: "failed", text: "Something went wrong. Try again." }]
         }
         function test_an_import_refusal_stays_then_close_answers_it(data) {
             const open = openPreview()
@@ -506,6 +506,26 @@ Item {
             }
             tryVerify(() => answers().length === 1)
             compare([answers()[0].request, answers()[0].status], [id, "cancelled"])
+        }
+
+        // The service refuses a drive the console lists as mounted (RUY-2203): it can't be read, never "unplugged"; Try
+        // again reads it again, and once it is really pulled the message says so.
+        function test_a_refused_drive_that_is_plugged_in_cannot_be_read() {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockFault("not-found")
+            ask()
+            waitView("unreadable")
+            compare(text("importSheetMessageText"), "Ruya Stick can't be read.")
+            tryVerify(() => find("importSheetTryAgain").activeFocus)
+            const scans = calls("scan").length
+            keyClick(Qt.Key_Return)
+            tryVerify(() => calls("scan").length === scans + 1)
+            waitView("unreadable")
+            Storage.eject("vol-stick")
+            waitView("gone")
+            compare(text("importSheetMessageText"), "The drive was unplugged.")
         }
 
         // The drive is pulled while the preview shows: the unplugged message.

@@ -22,6 +22,7 @@ Item {
 
     SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
     SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
+    SignalSpy { id: entriesSpy; target: GameData; signalName: "entriesFinished" }
 
     // What an elided text draws (a Text's own `text` is always the whole one).
     TextMetrics { id: drawn; elide: Text.ElideRight }
@@ -327,6 +328,69 @@ Item {
             compare(primary().text, "Play")
             verify(!primary().dimmed, "Play stays enabled: the port hears cancelled and may say so")
             compare(line().text, "You didn't allow it to use your copy. Change this in Settings, Privacy, Tiny Tanks DX.")
+        }
+
+        // RUY-2202 (ADR-048 A39), the door's rule: a no refuses its own copy only. Beside an allow the page asks once which
+        // copy each key is about; a copy no key is about counts as allowed only under a library key.
+        function test_a_no_denies_only_while_no_copy_here_is_allowed_data() {
+            return [
+                { tag: "one refused, one allowed", port: tc.dx, no: [tc.usa], yes: [tc.europe], state: "several" },
+                { tag: "one refused, one unset", port: tc.dx, no: [tc.usa], yes: [], state: "denied" },
+                { tag: "one refused, the system allowed", port: tc.dx, no: [tc.usa], yes: ["roms.megadrive"], state: "several" },
+                { tag: "both refused, all allowed", port: tc.dx, no: [tc.usa, tc.europe], yes: ["roms.all"], state: "denied" },
+                { tag: "a no for a dump that is not here", port: tc.tanks, no: ["rom." + "ab".repeat(20)], yes: [tc.tanksRom], state: "has" },
+                { tag: "an allow for a dump that is not here", port: tc.tanks, no: [tc.tanksRom], yes: ["rom." + "ab".repeat(20)], state: "denied" }
+            ]
+        }
+        function test_a_no_denies_only_while_no_copy_here_is_allowed(data) {
+            const ids = [tc.europe, tc.usa, tc.tanksRom].map(id => id.slice(4))
+            const sizes = {}
+            for (const id of ids)
+                sizes[id] = 1024
+            GameData.mockSetEntries(sizes)
+            entriesSpy.clear()
+            GameData.listEntries({ ids: ids }, 0, ids.length)
+            tryCompare(entriesSpy, "count", 1)
+            const entries = entriesSpy.signalArguments[0][2]
+            const keyOf = k => k.startsWith("rom:") ? "rom." + entries.find(e => e.id === k.slice(4)).sha1 : k
+            start()
+            Platform.refreshCapabilities()
+            tryVerify(() => Platform.capabilities.length > 0)
+            const appId = data.port.slice("flatpak:".length)
+            for (const k of data.no)
+                Platform.setPermission("p2", appId, keyOf(k), false)
+            for (const k of data.yes)
+                Platform.setPermission("p2", appId, keyOf(k), true)
+            tryCompare(setSpy, "count", data.no.length + data.yes.length)
+            verify(setSpy.signalArguments.every(a => a[3] === "ok"))
+            // Platform keeps the list it read last (the row before this one's, mockReset does not clear it): read this row's.
+            const want = data.no.map(k => keyOf(k) + " false").concat(data.yes.map(k => keyOf(k) + " true")).sort().join()
+            Platform.refreshPermissions("p2")
+            tryVerify(() => Platform.permissions.map(p => p.capability + " " + p.allowed).sort().join() === want)
+            const before = GameData.mockCalls().filter(c => c.op === "list").length
+            openPage(data.port)
+            tryVerify(() => page().portCopy.refusedOne, 2000, "the page read the choices")
+            if (data.yes.length > 0)
+                tryVerify(() => page().portCopy.copySha1s !== null, 2000, "and which copies they are about")
+            compare(page().portCopy.copyState, data.state)
+            const reads = GameData.mockCalls().filter(c => c.op === "list").slice(before).filter(c => c.filter.ids !== undefined)
+            compare(reads.length, data.yes.length > 0 ? 1 : 0, "one read, and none without an allow")
+        }
+
+        // A failed read never says "denied".
+        function test_a_failed_read_of_the_copies_is_not_denied() {
+            start()
+            Platform.refreshCapabilities()
+            tryVerify(() => Platform.capabilities.length > 0)
+            Platform.setPermission("p2", "play.com.example.tinytanksdx", "rom." + "ab".repeat(20), false)
+            Platform.setPermission("p2", "play.com.example.tinytanksdx", "rom." + "cd".repeat(20), true)
+            tryCompare(setSpy, "count", 2)
+            GameData.mockFault("failed")
+            entriesSpy.clear()
+            openPage(tc.tanks)
+            tryVerify(() => page().portCopy.refusedOne)
+            tryVerify(() => entriesSpy.count > 0)
+            compare(page().portCopy.copyState, "has")
         }
 
         function test_a_system_or_all_denial_does_not_deny_a_hash_request() {

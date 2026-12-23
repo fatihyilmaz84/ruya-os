@@ -266,14 +266,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     std::thread::Builder::new()
         .name("identification".into())
         .spawn(move || {
-            Worker::new(identifier, covers, wakes).run(&state, |changed| {
+            Worker::new(identifier, covers, wakes).run(&state, |ids| {
                 match zbus::object_server::SignalEmitter::new(&signals, OBJECT_PATH) {
-                    Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
-                        &emitter,
-                        &[],
-                        &[],
-                        changed,
-                    )),
+                    Ok(emitter) => {
+                        futures_lite::future::block_on(GameDataIface::announce(&emitter, ids))
+                    }
                     Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
                 }
             })

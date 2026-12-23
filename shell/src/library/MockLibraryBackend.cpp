@@ -51,7 +51,7 @@ int rank(const LibraryItem &i)
 }
 
 // A ROM entry of the console's collection as Library1 serves it (RUY-144): one item per entry, a set
-// included; no launch spec and no art (the "romart:<dir>" scenario gives one a cover).
+// included; no launch spec and no art (the "romart:<dir>" scenario gives one a cover and a snap).
 LibraryItem rom(const char *entry, const char *title, const char *system, const char *systemName,
                 int members, int discs)
 {
@@ -602,13 +602,15 @@ void MockLibraryBackend::reset(const QString &scenario)
             m_items.append(cardOnly);
             m_items.append(coverOnly);
         }
-        // "romart:<dir>": the default library and one ROM entry with a portrait cover, 683 x 1024 as <dir>/romcover.png (tests
-        // and screenshots, RUY-1823): a surface wider than 0.75 x its aspect draws it fitted, not cropped (04 §5.4). Nothing
-        // is played yet, so the ROM is the first of Home's row and its hero.
+        // "romart:<dir>": the default library and one ROM entry with a portrait cover, 683 x 1024 as <dir>/romcover.png, and
+        // the picture behind it, 256 x 224 as <dir>/snap.png (RUY-1952) (tests and screenshots, RUY-1823): a surface wider
+        // than 0.75 x its aspect draws the cover fitted, not cropped (04 §5.4). Nothing is
+        // played yet, so the ROM is the first of Home's row and its hero.
         const bool romArt = scenario.startsWith(QLatin1String("romart:"));
         if (romArt) {
             LibraryItem cover = rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2);
-            cover.art = {{QStringLiteral("cover"), scenario.mid(7) + QStringLiteral("/romcover.png")}};
+            cover.art = {{QStringLiteral("cover"), scenario.mid(7) + QStringLiteral("/romcover.png")},
+                         {QStringLiteral("snap"), scenario.mid(7) + QStringLiteral("/snap.png")}};
             m_items.append(cover);
         }
         if (withArt) {

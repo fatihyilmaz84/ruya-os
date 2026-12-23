@@ -180,12 +180,15 @@ fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
     let body = msg.body();
     let read = match member.as_str() {
         "EntriesChanged" => body
-            .deserialize::<(Vec<String>, Vec<String>, Vec<String>)>()
-            .map(|(added, removed, changed)| Announced::EntriesChanged {
-                added,
-                removed,
-                changed,
-            }),
+            .deserialize::<(Vec<String>, Vec<String>, Vec<String>, Vec<String>)>()
+            .map(
+                |(added, removed, changed, behind)| Announced::EntriesChanged {
+                    added,
+                    removed,
+                    changed,
+                    behind,
+                },
+            ),
         "JobChanged" => body
             .deserialize::<(String, ManageRecord)>()
             .map(|(owner, job)| Announced::JobChanged { owner, job }),
@@ -930,15 +933,27 @@ mod tests {
     #[test]
     fn gamedata1s_signals_are_read_by_member() {
         let ids = |s: &str| vec![s.to_owned()];
-        match announced_of(&message(
+        let sent = message(
             "EntriesChanged",
-            &(ids("a"), ids("r"), Vec::<String>::new()),
-        )) {
+            &(ids("a"), ids("r"), Vec::<String>::new(), ids("b")),
+        );
+        let gamedata =
+            ruya_contract_test::parse(include_str!("../../../api/dbus/org.ruyaos.GameData1.xml"))
+                .expect("parses");
+        assert_eq!(
+            gamedata["org.ruyaos.GameData1"]["signal EntriesChanged"],
+            "(as, as, as, as)"
+        );
+        match announced_of(&sent) {
             Some(Announced::EntriesChanged {
                 added,
                 removed,
                 changed,
-            }) => assert_eq!((added, removed, changed), (ids("a"), ids("r"), vec![])),
+                behind,
+            }) => assert_eq!(
+                (added, removed, changed, behind),
+                (ids("a"), ids("r"), vec![], ids("b"))
+            ),
             other => panic!("{other:?}"),
         }
         let job: ManageRecord = [("id".to_owned(), owned(Value::from("job-1")))].into();

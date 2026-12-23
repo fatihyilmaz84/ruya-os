@@ -5844,7 +5844,7 @@ if tool == "busctl":
             print("withheld: JOB check job-1 finished ok")   # the line the check waits for (ADR-058); none of the job's signals
         else:
             ids = bus_ids[:3] if "few_ids" in bugs else bus_ids
-            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasas", [ids, [], []])}))
+            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasasas", [ids, [], [], []])}))
             print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", [
                 "check", {"id": var("s", "job-1"), "state": var("s", "finished"), "status": var("s", "ok")}])}))
         sys.exit(0)
@@ -5853,23 +5853,41 @@ if tool == "busctl":
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
         vols = [] if gone else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
                                                "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/STICK")}]
+        # RUY-2203 (ntfs): the volume on the scsi_debug disk ($rt/ntfs-disk, what the check wrote to it) once it is NTFS;
+        # ntfs_dirty_unmounted: one with the dirty flag set stays unmounted, as with udisks' ntfs3 driver.
+        disk_p = os.path.join(rt, "ntfs-disk")
+        disk = open(disk_p, "rb").read(16384) if os.path.exists(disk_p) else b""
+        if disk[3:7] == b"NTFS":
+            dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
+            open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
+            up = not (dirty and "ntfs_dirty_unmounted" in bugs)
+            vols.append({"id": var("s", "ntfs-1"), "label": var("s", "RUYANTFS"), "removable": var("b", True), "mounted": var("b", up),
+                         "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS" if up else "")})
         print(json.dumps(var("aa{sv}", [vols])))
         sys.exit(0)
     member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
     denied = "Call failed: Access denied"
     # RUY-1796: the box art. The token of an entry is its file's in $ROMS_ART (ruya_ids::art_file_name).
     art_dir = os.environ["ROMS_ART"]
-    def art_of(eid):
-        if "art_token_missing" in bugs:
+    def art_of(eid, role):
+        if "art_token_missing" in bugs or ("art_behind_missing" in bugs and role != "cover"):
             return ""
+        start = "%s-%s-" % (eid, role)
         for name in os.listdir(art_dir):
-            if name.startswith(eid + "-") and name.endswith(".webp"):
-                return name[len(eid) + 1:-len(".webp")]
+            if name.startswith(start) and name.endswith(".webp"):
+                return name[len(start):-len(".webp")]
         return ""
+    def tokens_of(eid, behind):
+        # RUY-1952: the picture behind a game is in ListEntries' records only (art_managed: in the manager's too).
+        roles = [("art", "cover")] + ([("art_snap", "snap"), ("art_title", "title")] if behind else [])
+        return "".join(' "%s" s "%s"' % (key, art_of(eid, role)) for key, role in roles)
     art_ids = ["c0ffee%026x" % n for n in (29, 31, 32)]   # seed cover's, and the art mode's two
     if member == "ListEntries" and any(i in args for i in art_ids):
         ids = [i for i in art_ids if i in args]
-        print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['2 "id" s "%s" "art" s "%s"' % (i, art_of(i)) for i in ids]))
+        print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['4 "id" s "%s"%s' % (i, tokens_of(i, True)) for i in ids]))
+        sys.exit(0)
+    if member == "ManageList" and art_ids[1] in args:
+        print(" ".join(['saa{sv} "ok" 2'] + ['2 "id" s "%s"%s' % (i, tokens_of(i, "art_managed" in bugs)) for i in art_ids[1:]]))
         sys.exit(0)
     if member in ("OpenArt", "DeleteArtwork"):
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "art_platform_denied" not in bugs) or (who == "1000" and "art_profile_calls" in bugs)
@@ -5884,7 +5902,7 @@ if tool == "busctl":
                     os.remove(os.path.join(art_dir, name))
             # With artwork on the service fetches the covers again (RUY-1824).
             if open(os.path.join(rt, "artwork")).read() == "true":
-                open(os.path.join(art_dir, "c0ffee%026x-0badf00d.webp" % 31), "w").write("fetched again")
+                open(os.path.join(art_dir, "c0ffee%026x-cover-0badf00d.webp" % 31), "w").write("fetched again")
             print('s "ok"')
         sys.exit(0)
     if member == "ListSystems":
@@ -5937,6 +5955,8 @@ if tool == "busctl":
             held = []
         if not (who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_scan" in bugs)):
             print(denied)
+        elif member == "Scan" and rest[1] == "ntfs-1" and "ntfs_refused" in bugs:
+            print('ss "not-found" ""')   # RUY-2203: the service that took no FUSE mount
         elif member == "Scan":
             n_p = os.path.join(rt, "scan-n")
             n = int(open(n_p).read()) + 1 if os.path.exists(n_p) else 1
@@ -5960,6 +5980,10 @@ if tool == "busctl":
             rows = [{"system": var("s", s), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", b),
                      "unchecked": var("u", int(s == "" and "unchecked_lost" not in bugs))} for s, b in (("nes", 256), ("gb", 128), ("", 4096))]
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, rows, [], []])))
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-ntfs", "Ruya.nes")):
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2203 (ntfs)
+            row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", 256), "unchecked": var("u", 0)}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [] if "ntfs_empty" in bugs else [row], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -6014,7 +6038,7 @@ if tool == "busctl":
             print(denied)
         elif rest[2] == "":
             print('ss "not-allowed" ""')
-        elif rest[1] != "stick-1" or (scan is not None and scan not in held):
+        elif rest[1] not in ("stick-1", "ntfs-1") or (scan is not None and scan not in held):
             print('ss "not-found" ""')
         else:
             # RUY-1960: which import the job is, by what the drive holds: "first" and "again" of the whole stick (no scan),
@@ -6022,7 +6046,7 @@ if tool == "busctl":
             kind_p = os.path.join(rt, "import-kind")
             here = lambda *p: os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", *p))
             before = open(kind_p).read() if os.path.exists(kind_p) else ""
-            kind = ("again" if before == "first" else "first") if scan is None else "zip" if here("ruya-roms-check", "cart.zip") \
+            kind = ("again" if before == "first" else "first") if scan is None else "ntfs" if rest[1] == "ntfs-1" else "zip" if here("ruya-roms-check", "cart.zip") \
                 else "sig" if here("ruya-roms-signature", "Signed.iso") else "gb"
             open(kind_p, "w").write(kind)
             if scan is not None:
@@ -6037,7 +6061,9 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+                if kind == "ntfs":
+                    doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
+                elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
                     # RUY-2060: the entries of the groups `systems` names, every one without it (systems_lost: as if the
                     # check gave none; zip_not_chosen: no archive's, as the mover that chose each by the "" row).
                     chosen = rest[rest.index("systems") + 3:] if "systems" in rest and "systems_lost" not in bugs else ["nes", "gb", ""]
@@ -6078,7 +6104,7 @@ if tool == "busctl":
         # What the import did (RUY-1960): added, duplicates, not_games, problems.
         kind_p = os.path.join(rt, "import-kind")
         kind = open(kind_p).read() if os.path.exists(kind_p) else "first"
-        did = {"first": (7, 0, 0, 3), "again": (0, 7, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2)}[kind]
+        did = {"first": (7, 0, 0, 3), "again": (0, 7, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2), "ntfs": (1, 0, 0, 0)}[kind]
         if "dups_problems" in bugs:   # one count for both, as the codes were kept before A21
             did = (did[0], 0, did[2], did[1] + did[3])
         if "counts_lost" not in bugs:
@@ -6470,13 +6496,13 @@ if tool == "probe":
         status = "ok" if well else "invalid-argument"
         if "art_twice" not in bugs:
             ids = list(dict.fromkeys(ids))
-        files = {f.split("-", 1)[0]: f for f in os.listdir(os.environ["ROMS_ART"])}
+        files = {f.split("-")[0]: f for f in os.listdir(os.environ["ROMS_ART"]) if f.split("-")[1] == "cover"}
         given = [i for i in ids if well and i in files]
         fds = len(given) or (1 if bugs & {"art_pipe_on_empty", "art_file_on_empty"} else 0)
         print("ART status=%s covers=%d fds=%d" % (status, fds, fds))
         for i in given:
             print("COVER id=%s token=%s kind=file flags=%s mode=0640 bytes=%d" % (
-                i, "c0ffee00" if "art_old_token" in bugs else files[i].split("-", 1)[1].split(".")[0],
+                i, "c0ffee00" if "art_old_token" in bugs else files[i].split("-")[2].split(".")[0],
                 "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", os.path.getsize(os.path.join(os.environ["ROMS_ART"], files[i]))))
         if len(given) == 1:
             print("REOPEN art as root O_RDONLY: ok")
@@ -6574,7 +6600,52 @@ cat > "$rt/bin/umount" <<SHIMEOF
 case "\$1" in */media/ruya-shell/*) : > "$rt/unplugged"; exit 0 ;; esac
 if grep -qxF "\$1" "$rt/binds" 2>/dev/null; then grep -vxF "\$1" "$rt/binds" > "$rt/binds.new"; mv "$rt/binds.new" "$rt/binds"; else rm -f "$rt/mounted"; fi
 SHIMEOF
-printf '#!/bin/sh\necho "/dev/sdb1 vfat rw,nosuid,nodev,relatime"\n' > "$rt/bin/findmnt"
+cat > "$rt/bin/findmnt" <<SHIMEOF
+#!/bin/sh
+case "\$*" in
+    *"FSTYPE,SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo "ntfs3 /dev/sdz" ;; *) echo "fuseblk /dev/sdz" ;; esac ;;
+    *) echo "/dev/sdb1 vfat rw,nosuid,nodev,relatime" ;;
+esac
+SHIMEOF
+# RUY-2203 (ntfs): scsi_debug's disk is the file \$rt/ntfs-disk while the module is loaded (ntfs_no_module: no such module;
+# ntfs_stuck: it does not unload); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
+# ntfs_dirty reads: the boot sector and record 3 of the MFT (cluster 1) and of its mirror (cluster 2).
+cat > "$rt/bin/modprobe" <<SHIMEOF
+#!/bin/sh
+echo "\$*" >> "$rt/modprobe-log"
+case ",\$FAKE_BUG,:\$1" in
+    *,ntfs_no_module,*) exit 1 ;;
+    *,ntfs_stuck,*:-r) exit 1 ;;
+    *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
+    *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
+esac
+SHIMEOF
+cat > "$rt/bin/lsblk" <<SHIMEOF
+#!/bin/sh
+echo "/dev/sdb Portable_SSD"
+[ ! -e "$rt/ntfs-disk" ] || echo "$rt/ntfs-disk scsi_debug"
+SHIMEOF
+cat > "$rt/mkntfs.py" <<'PYEOF'
+import struct, sys
+record = bytearray(1024)
+record[:4] = b"FILE"
+struct.pack_into("<H", record, 0x14, 0x20)
+struct.pack_into("<II", record, 0x20, 0x60, 0x18)              # $VOLUME_NAME, skipped
+struct.pack_into("<II", record, 0x38, 0x70, 0x28)              # $VOLUME_INFORMATION, its value 0x18 in
+struct.pack_into("<H", record, 0x38 + 0x14, 0x18)
+struct.pack_into("<I", record, 0x60, 0xffffffff)
+boot = bytearray(512)
+boot[3:11] = b"NTFS    "
+struct.pack_into("<HB", boot, 0x0b, 512, 8)
+struct.pack_into("<QQb", boot, 0x30, 1, 2, -10)
+with open(sys.argv[-1], "r+b") as f:
+    f.write(boot)
+    for table in (0x1000, 0x2000):
+        f.seek(table + 3 * 1024)
+        f.write(record)
+PYEOF
+printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$realpy" "$rt/mkntfs.py" > "$rt/bin/mkntfs"
+chmod +x "$rt/bin/modprobe" "$rt/bin/lsblk" "$rt/bin/mkntfs"
 chmod +x "$rt/bin/mount" "$rt/bin/umount" "$rt/bin/findmnt"
 printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
 # sleep: the real one (ADR-058). The check's waits end on their event or a sentinel the fake writes (withheld: ...), so
@@ -6596,7 +6667,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -6745,14 +6816,14 @@ seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
 # RUY-1798, RUY-2140: and 32 covers in the art store's form, the single file's first, each of an entry of the index and with
 # the token and the bytes seedart names.
-f="$rt/romart/c0ffee$(printf '%026x' 23)-c0ffee02.webp"
+f="$rt/romart/c0ffee$(printf '%026x' 23)-cover-c0ffee02.webp"
 roms seedart > "$rt/work/seedart"
 planted="$("$realpy" -c '
 import hashlib, json, os, sys
 art, index, lines = sys.argv[1], sys.argv[2], open(sys.argv[3]).read().split()
 ids = {e["id"] for e in json.load(open(index, encoding="utf-8"))["entries"]}
 good = [l for l in lines for i, t, how, sha in [l.split(":")] if i in ids and how == "O_RDONLY"
-        and hashlib.sha1(open(os.path.join(art, "%s-%s.webp" % (i, t)), "rb").read()).hexdigest() == sha]
+        and hashlib.sha1(open(os.path.join(art, "%s-cover-%s.webp" % (i, t)), "rb").read()).hexdigest() == sha]
 print(len(lines), len(good), len(set(l.split(":")[3] for l in good)), len(os.listdir(art)), lines[0].split(":")[0][-2:])
 ' "$rt/romart" "$rt/state/index.json" "$rt/work/seedart" 2>&1)"
 [ "$planted" = "32 32 32 32 17" ] && pass "roms seed big: 32 covers are planted, each the token and the bytes seedart names" \
@@ -6785,7 +6856,7 @@ roms clean >/dev/null
     || fail "roms clean after seed chip8: '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
 # RUY-1800: seed cover <file> <picture>: that entry with the picture as its box art; clean removes both.
 printf 'RIFF a picture' > "$rt/work/cover.pic"
-f="$rt/romart/$ids-c0ffee01.webp"
+f="$rt/romart/$ids-cover-c0ffee01.webp"
 out="$(roms seed cover "$rt/work/c8.rom" "$rt/work/cover.pic")"
 expect_contains "roms seed cover: the entry is listed" "$out" "PASS: the chip8 entry is listed"
 expect_contains "roms seed cover: with its art" "$out" "PASS: the entry has the cover's token as art"
@@ -7140,6 +7211,31 @@ for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_m
 done
 # RUY-1399: manage, the ROM Manager's members: who may call which, then SetSystem, FixMatch and Delete on a planted
 # collection (the fake GameData1 moves and removes the planted folders and rewrites the index as the service does).
+#@@ section roms-ntfs uses roms-fake
+# RUY-2203: ntfs, an NTFS drive as udisks mounts it (ntfs-3g, fuseblk): a scsi_debug disk with a clean volume, then one
+# whose dirty flag the check really sets (in both copies of MFT record 3), each scanned and imported from.
+out="$(roms ntfs)"
+for kind in clean dirty; do
+    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is a fuseblk mount of a device" \
+        "PASS: ruya-shell's Scan of the $kind volume answers ok" "PASS: the scan of the $kind volume lists its game" \
+        "PASS: the import from the $kind volume finished ok" "PASS: the $kind volume's game is in the index under nes"; do
+        expect_contains "roms ntfs: $want" "$out" "$want"
+    done
+done
+expect_contains "roms ntfs: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
+[ "$(uniq "$rt/ntfs-seen" | tr '\n' ' ')" = "clean dirty " ] && pass "roms ntfs: the first volume is clean, the second has the dirty flag in both records" \
+    || fail "roms ntfs: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
+[ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
+    && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
+for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
+    "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
+    "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
+    "ntfs_stuck:FAIL: scsi_debug stays loaded"; do
+    roms_case ntfs "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
@@ -7177,9 +7273,11 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms art)"
 for want in "PASS: $rt/romart is 2750 ruya-gamedata:ruya-shell" "PASS: an art file is 640 ruya-gamedata:ruya-shell" \
     "PASS: ruya-shell opens the art file" "PASS: a profile uid cannot open it (EACCES)" "PASS: ListEntries carries the planted file's token as art" \
+    "PASS: ListEntries carries the snap's token as art_snap" "PASS: and the title picture's as art_title" "PASS: ManageList carries the cover's token too" \
+    "PASS: and names no picture behind" "PASS: and as art_snap" \
     "PASS: and \"\" for the entry without art" "PASS: OpenArt of a batch with one entry with art: ok, one record and one fd" \
     "PASS: it is that entry's: its id, its token and an O_RDONLY fd of the file" "PASS: root cannot reopen it for writing: EROFS" \
-    "PASS: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "PASS: OpenArt of an entry without a cover (it has a title picture) and an id no entry has: ok and nothing" \
     "PASS: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" "PASS: OpenArt of no id: invalid-argument and no fd" "PASS: ruya-gamedata.service is still active after those answers" \
     "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
     "PASS: a profile uid may not call DeleteArtwork" "PASS: ruya-platform may call DeleteArtwork" "PASS: DeleteArtwork emptied $rt/romart" \
@@ -7220,10 +7318,11 @@ for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_
     "art_platform_denied:FAIL: ruya-platform may call OpenArt" "art_platform_denied:FAIL: ruya-platform may call DeleteArtwork" \
     "art_profile_calls:FAIL: a profile uid may not call OpenArt" "art_profile_calls:FAIL: a profile uid may not call DeleteArtwork" \
     "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart" \
-    "art_pipe_on_empty:FAIL: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "art_pipe_on_empty:FAIL: OpenArt of an entry without a cover (it has a title picture) and an id no entry has: ok and nothing" \
     "art_pipe_on_empty:FAIL: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" \
     "art_file_on_empty:FAIL: OpenArt of no id: invalid-argument and no fd" "art_cut:FAIL: ruya-gamedata.service is still active after those answers" \
-    "art_ah_reply:FAIL: ruya-platform may call OpenArt"; do
+    "art_ah_reply:FAIL: ruya-platform may call OpenArt" "art_behind_missing:FAIL: ListEntries carries the snap's token as art_snap" \
+    "art_behind_missing:FAIL: and the title picture's as art_title" "art_managed:FAIL: ManageList names a picture behind"; do
     out="$(FAKE_BUG="${case%%:*}" roms art)"
     expect_contains "roms art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7326,14 +7425,20 @@ def fetch(gamedata_journal):
         if not artwork() and "off_fetch" not in bugs:
             continue
         if marked("fake-offline"):
-            glines.append("ruya-gamedata: art: %s: the helper refused: %s" % (e["id"], "not-found; not asked again" if "offline_miss" in bugs else "unreachable; asked again later"))
+            glines.append("ruya-gamedata: art: %s: cover: the helper refused: %s" % (e["id"], "not-found; not asked again" if "offline_miss" in bugs else "unreachable; asked again later"))
             if "offline_miss" in bugs:
                 open(os.path.join(gd, "missed-art"), "w").write("format 2\nnes %s boxart\n" % SMB)
             continue
         body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
-        open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
+        open(os.path.join(art, e["id"] + "-cover-c0ffee01.webp"), "wb").write(body)
+        # RUY-1952: then the snap ("no_snap": none; "both_behind": a title picture beside it).
+        for role in ([] if "no_snap" in bugs else ["snap"]) + (["title"] if "both_behind" in bugs else []):
+            open(os.path.join(art, "%s-%s-c0ffee03.webp" % (e["id"], role)), "wb").write(body)
+            glines.append("ruya-gamedata: art: %s: %s: stored, %d bytes" % (e["id"], role, len(body)))
+            # "snap_boxart": the box art asked again as the snap.
+            rlines.append("ruya-romfetch: art nes %s: webp of %d bytes, vetted in 9 ms" % ("boxart" if "snap_boxart" in bugs else role, len(body)))
         rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
-        glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
+        glines.append("ruya-gamedata: art: %s: cover: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
     # The helper's journal only grows (the check counts its art lines before and after a restart); ruya-gamedata's is
@@ -7343,15 +7448,16 @@ def fetch(gamedata_journal):
 if tool == "busctl":
     if args[-3:] == ["ListItems", "s", ""]:
         # RUY-1799: Library1 as ruya-shell sees it (busctl --json=short): each index entry one ROM item, its `art` the
-        # cover of the art folder's file when it has one ("no_cover": a library that does not list it).
+        # files of the art folder by role ("no_cover": a library that does not list the cover).
         recs = []
         try:
             entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
         except (OSError, ValueError):
             entries = []
         for e in entries:
-            files = art_of(e["id"])
-            cover = {"cover": art + "/" + files[0]} if files and "no_cover" not in bugs else {}
+            cover = {n.split("-")[1]: art + "/" + n for n in art_of(e["id"])}
+            if "no_cover" in bugs:
+                cover.pop("cover", None)
             recs.append({"id": {"type": "s", "data": "rom:" + e["id"]}, "art": {"type": "a{ss}", "data": cover}})
         print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
         sys.exit(0)
@@ -7372,7 +7478,7 @@ if tool == "busctl":
         print('s "ok"')
     elif member == "ListEntries":
         eid = args[11]
-        token = art_of(eid)[0][len(eid) + 1:-5] if art_of(eid) else ""
+        token = art_of(eid)[0][len(eid) + len("-cover-"):-5] if art_of(eid) else ""
         print('saa{sv} "ok" 1 1 "art" s "%s"' % token)
     sys.exit(0)
 if tool == "nmcli":
@@ -7547,8 +7653,9 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the journal has the table's line" "PASS: and the WebP's" \
     "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" \
     "PASS: SetSetting turns artwork on" "PASS: the kept nes table has the row 'Super Mario Bros. (World)'" \
+    "PASS: and its snap as c0ffee" "PASS: and no title picture beside the snap" \
     "PASS: the identified entry's cover is stored as c0ffee" "PASS: the cover is 640 ruya-gamedata:ruya-shell" "PASS: the cover is a WebP" \
-    "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
+    "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: and the snap's" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
     "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
     "PASS: a multi-disc set's first disc title names a thumbnail" "PASS: one connection answers 4 pictures" \
@@ -7596,6 +7703,7 @@ for m in fetch art; do
 done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
+    "snap_boxart:FAIL: and the snap's" "no_snap:FAIL: no snap of the identified entry arrived" "both_behind:FAIL: a title picture beside the snap" \
     "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail" \
     "session_ends:FAIL: one connection answered 2 pictures, want 4" "two_helpers:FAIL: the 5 answers came from helper instances with '1 1 1 1 1' answers each"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"
@@ -7622,7 +7730,7 @@ expect_lacks "romfetch check: never turns networking off" "$(romfetch check)" "n
 out="$(romfetch offline)"; rc=$?
 for want in "PASS: networking is off" "PASS: offline: the cover is refused and asked again later" "PASS: offline: no cover is stored" \
     "PASS: a reset now would bring networking back" "s after networking was turned on, without the 15-minute wait" \
-    "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed file is as before the outage" "ALL CHECKS PASSED"; do
+    "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed covers are as before the outage" "ALL CHECKS PASSED"; do
     expect_contains "romfetch offline: $want" "$out" "$want"
 done
 [ "$rc" = 0 ] && pass "romfetch offline: exit 0" || fail "romfetch offline: exit $rc"
@@ -7633,7 +7741,7 @@ expect_contains "romfetch offline: its unit ends a run that hangs" "$(cat "$rf/g
 [ "$(cat "$rf/gd/index.json")" = "$rf_index" ] && [ -z "$(ls -A "$rf/art")" ] && [ ! -d "$rf/art-backup" ] && [ "$(rf_setting)" = true ] \
     && pass "romfetch offline: puts back what it planted" || fail "romfetch offline: leaves the index '$(cat "$rf/gd/index.json")', art '$(ls -A "$rf/art")'"
 for case in "stays_on:FAIL: networking is 'enabled' after nmcli networking off" "no_signal:FAIL: no cover " \
-    "offline_miss:FAIL: the outage changed the missed file" "nm_other:FAIL: $rf/nm.state does not say that networking is on at the next start" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
+    "offline_miss:FAIL: the outage changed the missed covers" "nm_other:FAIL: $rf/nm.state does not say that networking is on at the next start" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
     "run_dies:FAIL: no run of offline left its lines"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch offline)"; rc=$?
     expect_contains "romfetch offline: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -10865,10 +10973,10 @@ def call(i, member, user):
         return "not-allowed"
     return "ok"
 def covers():
-    """The fake GameData1's box art: {entry id: (its token, the bytes of its file)} in ROMART (named <id>-<token>.webp)."""
+    """The fake GameData1's box art: {entry id: (its token, the bytes of its file)} in ROMART (named <id>-cover-<token>.webp)."""
     if not ROMART or not os.path.isdir(ROMART):
         return {}
-    return {f.split("-", 1)[0]: (f.split("-", 1)[1].split(".")[0], open(os.path.join(ROMART, f), "rb").read()) for f in os.listdir(ROMART)}
+    return {f.split("-")[0]: (f.split("-")[2].split(".")[0], open(os.path.join(ROMART, f), "rb").read()) for f in os.listdir(ROMART)}
 def open_art(i, ids, user):
     """The manager's OpenArt line, as vm-platform-probe.py prints it (ADR-048 A33)."""
     s = call(i, "OpenArt", user)
@@ -10891,7 +10999,7 @@ def delete_artwork(i, user):
             st["changed"] = had
         # With artwork on ruya-gamedata fetches the covers again (RUY-1824).
         if had and st["artwork"]:
-            open(os.path.join(ROMART, "%s-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
+            open(os.path.join(ROMART, "%s-cover-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
     return s
 common_tool()
 if tool == "probe":
@@ -11162,7 +11270,7 @@ os.makedirs(mb + "/romart", exist_ok=True)
 with open(mb + "/arts", "w", newline="\n") as lines:
     for n in range(32):
         eid, token, data = one if n == 0 else "c0ffeeca%024x" % n, "c0ff%04x" % n, b"cover %d" % n
-        open("%s/romart/%s-%s.webp" % (mb, eid, token), "wb").write(data)
+        open("%s/romart/%s-cover-%s.webp" % (mb, eid, token), "wb").write(data)
         lines.write("%s:%s:O_RDONLY:%s\n" % (eid, token, hashlib.sha1(data).hexdigest()))
 PYEOF
 cat > "$mb/roms-check.sh" <<SHEOF
