@@ -35,6 +35,9 @@ Item {
     Item {
         id: gridPlace
         height: 400
+        // A Down the grid leaves unused (RUY-2167).
+        property int downsPassedOn: 0
+        Keys.onDownPressed: downsPassedOn++
         RowGrid {
             id: rowGrid
             height: parent.height
@@ -45,6 +48,11 @@ Item {
                 height: rowGrid.itemHeight * rowGrid.u
             }
         }
+    }
+
+    Component {
+        id: otherWindow
+        Window { width: 80; height: 60; visible: true }
     }
 
     // RUY-2082: a cover grid in a page's place at any UI size and overscan, as 04 §5.13 "Room" counts it: a top bar 92 u high
@@ -81,6 +89,25 @@ Item {
             }
         }
     }
+
+    // RUY-2166: the full name of a focused card, beside its hint bar.
+    Item {
+        id: nameHost
+        width: 1000
+        height: 200
+        HintBar {
+            id: nameHints
+            y: 160
+            hints: [{ action: "accept", text: "Open" }]
+        }
+        FocusedName {
+            id: nameLine
+            marginX: 20
+            hintBar: nameHints
+        }
+    }
+
+    SignalSpy { id: lineSpy; signalName: "textChanged" }
 
     TestCase {
         name: "RuyaKit"
@@ -228,6 +255,51 @@ Item {
             }
         }
 
+        // RUY-2167 (04 §5.2): Down from a column the short last row does not reach goes to its last card; every other Down
+        // is the view's own. 600 items in 7 columns end on a row of 5 (595 to 599), 595 items on a full row.
+        function test_down_reaches_the_last_card_of_a_short_last_row() {
+            gridPlace.LayoutMirroring.enabled = false
+            rowGrid.u = 1
+            rowGrid.itemWidth = 100
+            rowGrid.itemHeight = 100
+            gridPlace.width = 7 * rowGrid.cellWidth - rowGrid.cellGap
+            rowGrid.model = 600
+            rowGrid.forceLayout()
+            rowGrid.forceActiveFocus()
+            compare(rowGrid.columns, 7)
+            gridPlace.downsPassedOn = 0
+
+            function down(from, to) {
+                rowGrid.currentIndex = from
+                keyClick(Qt.Key_Down)
+                compare(rowGrid.currentIndex, to, "Down from " + from)
+            }
+            down(580, 587)          // a row further up: by column
+            down(588, 595)          // the row above the last, a column the last row has: by column
+            down(592, 599)          // its last such column
+            down(593, 599)          // no card below: the last one
+            down(594, 599)
+            compare(gridPlace.downsPassedOn, 0, "the grid used every one")
+            compare(rowGrid.rowsAbove() + rowGrid.wholeRows, 86, "the last row is scrolled into the clear zone")
+            const card = rowGrid.currentItem
+            verify(card.y + card.height - rowGrid.contentY <= rowGrid.clearBottom + 0.5, "the card is whole above the shade")
+            // Held or pressed on: it stays on the last card, and Down goes on below the grid as before.
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            compare(rowGrid.currentIndex, 599)
+            compare(gridPlace.downsPassedOn, 2)
+            keyClick(Qt.Key_Up)
+            compare(rowGrid.currentIndex, 592, "Up goes by column")
+            down(596, 596)          // on the last row, not its end: no jump
+            compare(gridPlace.downsPassedOn, 3)
+
+            rowGrid.model = 595
+            rowGrid.forceLayout()
+            down(587, 594)          // a full last row: by column
+            down(589, 589)          // on a full last row Down does not move
+            rowGrid.model = 24
+        }
+
         // RUY-2082 (04 §5.13 "Picture"): the cover; for a game the wide pictures after it, never for an app.
         function test_the_picture_of_a_card_data() {
             const wide = { tile: "t", card: "c", hero: "h", icon: "i" }
@@ -304,7 +376,7 @@ Item {
                         const top = firstCardTop()
                         verify(top - more >= 1080 * area + 92 * u, at + ": under the top bar")
                         verify(top + high + more <= 1080 * (1 - area) - (64 + Theme.spaceXxl) * u + 0.01, at + ": above the shade")
-                        verify(coverGrid.itemWidth <= coverGrid.askedWidth, at + ": never larger than asked")
+                        verify(coverGrid.itemWidth <= (size === "small" ? Theme.cardWidthCoverSmall : Theme.cardWidthCover), at + ": never larger than asked")
                     }
                 }
             }
@@ -368,8 +440,86 @@ Item {
             coverPage.uiScale = 1
         }
 
+        // Another window takes the activation: no item has the focus then, and the page must not move under that window.
+        function test_a_risen_grid_stays_while_the_window_is_inactive() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverPage.uiScale = 1.25
+            coverGrid.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 0)
+            const other = createTemporaryObject(otherWindow, root)
+            other.requestActivate()
+            tryVerify(() => other.active && !coverGrid.activeFocus, 2000, "the other window is active")
+            wait(0)
+            compare(coverGrid.raised, true, "it stays risen")
+            compare(coverGrid.headOpacity, 0)
+            other.destroy()
+            root.Window.window.requestActivate()
+            tryVerify(() => coverGrid.activeFocus, 2000, "the page is back")
+            wait(0)
+            compare(coverGrid.raised, true)
+            playButton.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 1, 2000, "and it still comes down when the focus leaves it")
+            coverPage.uiScale = 1
+        }
+
+        function test_the_focused_name_keeps_its_brackets_data() {
+            // Too long for 960 px in every font: Linux's letters are narrower than those of the offscreen run on Windows.
+            const longName = "A name that is far too long for the line".repeat(4)
+            const longTail = " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)".repeat(4)
+            return [
+                { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
+                { tag: "long", full: longName + " (Europe) (Rev 1)", name: longName, tail: " (Europe) (Rev 1)" },
+                { tag: "long brackets", full: "Alpha" + longTail, name: "Alpha", tail: longTail },
+                { tag: "nested", full: "Alpha (USA) (Rev (1))", name: "Alpha", tail: " (USA) (Rev (1))" },
+                { tag: "unclosed", full: "Alpha (USA) (Rev 1", name: "Alpha", tail: " (USA) (Rev 1" },
+                { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
+                { tag: "in the middle", full: "Alpha (Beta) Gamma (USA)", name: "Alpha (Beta) Gamma", tail: " (USA)" },
+                { tag: "none", full: "Alpha", name: "Alpha", tail: "" },
+                { tag: "brackets only", full: "(USA)", name: "(USA)", tail: "" }
+            ]
+        }
+        function test_the_focused_name_keeps_its_brackets(data) {
+            const line = findChild(nameLine, "focusedNameLine")
+            nameLine.fullName = data.full
+            compare([line.name, line.tail], [data.name, data.tail])
+            verify(nameLine.visible)
+            verify(line.text.endsWith(data.tail), line.text)
+            verify(line.contentWidth <= 961, "between the margins")
+            compare(line.text === data.full && !line.truncated, !data.tag.startsWith("long"))
+            compare(line.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
+            compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
+            nameLine.fullName = ""
+            verify(!nameLine.visible)
+        }
+
+        // A step to another name is one measurement: the name never stands with the old one's tail.
+        function test_a_step_sets_the_line_once() {
+            const line = findChild(nameLine, "focusedNameLine")
+            nameLine.fullName = "Alpha (USA)"
+            lineSpy.target = line
+            lineSpy.clear()
+            nameLine.fullName = "Beta (Europe) (Rev 1)"
+            compare(line.text, "Beta (Europe) (Rev 1)")
+            compare(lineSpy.count, 1)
+            lineSpy.target = null
+            nameLine.fullName = ""
+        }
+
+        // The line stands at the left edge for a right-to-left name too, and has no place without a hint bar.
+        function test_the_focused_names_place() {
+            nameLine.fullName = "שלום (USA)"
+            compare(findChild(nameLine, "focusedNameLine").effectiveHorizontalAlignment, Text.AlignLeft)
+            verify(nameLine.visible)
+            nameLine.hintBar = null
+            verify(!nameLine.visible)
+            nameLine.hintBar = nameHints
+            nameLine.fullName = ""
+        }
+
         // The guide's page (docs/developers/cover-cards.md) is this file.
         function test_the_sample_page() {
+            failOnWarning(/TypeError/)
             const component = Qt.createComponent("../../../samples/kit-covers/CoverWall.qml")
             compare(component.status, Component.Ready, component.errorString())
             const icon = Qt.resolvedUrl("fixtures/icon-orange.png").toString()
@@ -392,7 +542,12 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             compare(seen, ["b"])
+            keyClick(Qt.Key_Enter)
+            compare(seen, ["b", "b"])
             tryCompare(cards[1], "scale", Theme.focusScale)
+            page.items = []
+            keyClick(Qt.Key_Return)
+            compare(seen, ["b", "b"], "an empty grid opens nothing")
         }
     }
 }

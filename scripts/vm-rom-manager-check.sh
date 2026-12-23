@@ -20,6 +20,8 @@
 # own connection to the door, through its xdg-dbus-proxy (/proc/<pid>/root of its sandbox, as the instance's user), asks
 # RomsManage.Play(<id>). The shell takes the request when the app that asked is the one in front (its window needs a moment
 # to be: the ask is repeated while the answer is `failed`, up to PLAT_RM_TRIES times, PLAT_RM_PAUSE seconds apart). Asserted:
+# first, with no emulator of chip8 installed (Library1 knows the entry and lists no candidate), Play's ManageResponse is
+# `no-app`; then the fixture is installed and chosen and
 # Play answers ok with a request id; the shell's ManageResponse for it is ok; Session1.ListRunning has rom:<id>; the door's
 # journal shows ruya-session's launch record of the chip8 fixture with that ROM; after both ended, Session1.GetLastPlayed has
 # the ROM and the manager's Flatpak app, the ROM later, and again after a restart of ruya-session (RUY-2120). The fixtures, the choice and the planted entry
@@ -27,12 +29,12 @@
 # Mode `art` (RUY-1800; the profile and the console as for play, no sample): vm-roms-check.sh seed cover plants one chip8 entry
 # with a WebP cover of 200 x 300; the manager is launched as in play, and Return, injected by vm-inject-key.py as a player's A
 # (at most twice, PLAT_RM_ART_WAIT seconds apart: the first may come before the window is in front), opens that system. The
-# app's own log then says `ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)`: the kit asked OpenArt
-# through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime read the picture. A picture the runtime
+# app's own log then says `ruya-platform-binding: box art: the first cover is decoded (webp, 200 x 300)`: the kit asked OpenArt
+# through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime decoded the picture for its card. A picture the runtime
 # cannot read says `it is no webp picture` there, and that line is the FAIL. The picture on the screen is not looked at.
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -50,10 +52,10 @@ rm_out=""; rm_req=""; rm_status=""
 rm_inject="${PLAT_INJECT:-$here/vm-inject-key.py}"
 rm_art_wait="${PLAT_RM_ART_WAIT:-30}"
 rm_cover=UklGRsYAAABXRUJQVlA4ILoAAAAQEQCdASrIACwBPu12uFappyUjoCgBMB2JaW7hdrEaHAAAE9gHvtk5D32ych77ZOQ99snIfRqa5OQ9+AIB77ZOR/zych77cy/T2yciIHk5D32zGWntk5D6F9LteLlAy8XJyHwH6Xa8XJziIuTkPfgCAe+2Tkf88nIe+3Mv09snIiB5OQ99sxlp7ZOQ+hfS7XcAAP7+Gwf+HLHsVX/8OO/PV6+t9OTB1pl/bKCH6IUB4hQAAAAAAAAAAAA=
-rm_cover_read="ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)"
+rm_cover_read="ruya-platform-binding: box art: the first cover is decoded (webp, 200 x 300)"
 
 # The game's item as Library1 and Session1 name it; the conditions the mode waits for.
-rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | grep -qF "\"$c8_app\""; }
+rm_candidate() { candidates_of "$rm_item" | grep -qF "\"$c8_app\""; }
 rm_running() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$rm_item\""; }
 # rm_record <since> <entry id>: the door's journal has ruya-session's launch record of the fixture with that ROM.
 rm_record() { door_since "$1" | grep -qF ": launch record of $c8_app (rom $2)"; }
@@ -95,16 +97,6 @@ rm_play() {
         n=$((n + 1)); sleep "$rm_pause"
     done
 }
-# rm_launch: launches the manager through Session1 as the shell does and waits for its instance; sets inst, dir and sc.
-rm_launch() {
-    local before out
-    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
-    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
-    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return 1; }
-    dir="$(mg_instance "$uid" "$image_app" "$before")"
-    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
-    sc="$(mg_scope "$dir")"
-}
 
 check_rom_manager_play() {
     local rom id out t0 inst dir sc game
@@ -112,7 +104,7 @@ check_rom_manager_play() {
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     uid="$(id -u "$user")"
 
-    echo "--- the entry: a chip8 ROM in the collection, the fixture that plays chip8, the player's choice"
+    echo "--- the entry: a chip8 ROM in the collection, no emulator of chip8 installed"
     rom="$work/test.ch8"
     c8_rom "$rom" && ok "the test ROM is $c8_bytes bytes, made from its text" \
         || { bad "the test ROM made from $c8_hex is '$(stat -c %s "$rom" 2>&1)' bytes, want $c8_bytes"; return; }
@@ -120,21 +112,31 @@ check_rom_manager_play() {
     out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    rm_build && ok "the chip8 fixture is built (an emulator of chip8; its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
-    sample_install "$c8_app" chip8 || return
+    wait_for "$rm_lib_wait" library_knows "$rm_item" && ok "Library1 knows $rm_item" \
+        || { bad "Library1 does not know $rm_item: $(candidates_of "$rm_item" | cut -c1-200)"; return; }
+    out="$(candidates_of "$rm_item")"
+    [ "$out" = 'saa{sv} "ok" 0' ] && ok "no installed app plays it" || bad "candidates before the fixture is installed: $(echo "$out" | cut -c1-200) (another chip8 emulator in the image?)"
     put_helpers || { bad "cannot copy the helpers to $helpers"; return; }
-    rm -rf "$home/.var/app/$c8_app"
-    wait_for "$rm_lib_wait" rm_candidate && ok "Library1 lists $rm_item with the fixture as its Play with candidate" \
-        || { bad "Library1 does not list the fixture as a candidate for $rm_item: $(play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | cut -c1-200)"; return; }
-    out="$(play_with_as_shell SetPlayWith sssb "$pid" system:chip8 "$c8_app" false)"
-    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:chip8 the fixture: ok (the shell starts a chip8 game without its picker)" \
-        || { bad "SetPlayWith system:chip8: $out"; return; }
-
     echo "--- the real RomManager, launched through Session1 as the shell does"
     t0="$(date +%s)"
     rm_launch || return
     mg_door_line "$t0" "$pid" "$sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($sc)" \
         || bad "no '$pid $sc: launch record of $image_app (rom none)' in the door's journal"
+
+    echo "--- its Play before any emulator of chip8 is installed: the shell answers no-app"
+    rm_play "$dir" "$id"
+    [ "$rm_status" = no-app ] && ok "Play($id) with no emulator installed: ManageResponse($rm_req, no-app)" \
+        || bad "Play with no emulator installed: '${rm_status:-none}' (the lines: '$(echo $rm_out)'), want no-app"
+
+    echo "--- the fixture that plays chip8 is installed, the player chooses it"
+    rm_build && ok "the chip8 fixture is built (an emulator of chip8; its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
+    sample_install "$c8_app" chip8 || return
+    rm -rf "$home/.var/app/$c8_app"
+    wait_for "$rm_lib_wait" rm_candidate && ok "Library1 lists $rm_item with the fixture as its Play with candidate" \
+        || { bad "Library1 does not list the fixture as a candidate for $rm_item: $(candidates_of "$rm_item" | cut -c1-200)"; return; }
+    out="$(play_with_as_shell SetPlayWith sssb "$pid" system:chip8 "$c8_app" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:chip8 the fixture: ok (the shell starts a chip8 game without its picker)" \
+        || { bad "SetPlayWith system:chip8: $out"; return; }
 
     echo "--- its Play of the chip8 entry, on its own connection to the door: the live shell starts the game"
     t0="$(date +%s)"
@@ -193,7 +195,7 @@ check_rom_manager_art() {
         python3 "$rm_inject" return >/dev/null 2>&1 || { bad "the key could not be injected (is /dev/uinput there?)"; return; }
         wait_for "$rm_art_wait" rm_art_said
     done
-    rm_logged "$rm_cover_read" && ok "the app read the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \
+    rm_logged "$rm_cover_read" && ok "the app decoded the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \
         || bad "no '$rm_cover_read' in the app's log after $n presses of Return: $(rm_log | grep -F ruya-platform-binding | tail -3 | tr '\n' ' ')"
     stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
 }

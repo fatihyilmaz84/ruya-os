@@ -9,6 +9,7 @@
 //! through one open folder, its deployment's, so they are of one build. Below an installation
 //! only Flatpak's own two links are followed (`current`, `active`), each read and checked here.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{self, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -34,6 +35,9 @@ pub struct App {
     /// `None`: it cannot be told now.
     pub build: Option<Build>,
 }
+
+/// The builds of some installed apps, by app id; one whose build cannot be told now is not there.
+pub type Builds = BTreeMap<String, Build>;
 
 /// Reads the two installations, and says in the log what of them stops or starts being readable.
 pub struct Installed {
@@ -76,6 +80,32 @@ impl Installed {
         }
         read.ok()
     }
+
+    /// The builds of `apps` as they are deployed now, for an answer about these few. Nothing is
+    /// logged: what cannot be read is a fault of the watch's `read` too. File I/O.
+    pub fn builds(&self, apps: &BTreeSet<String>) -> Builds {
+        let mut builds = Builds::new();
+        for (installation, root) in [
+            (Installation::System, &self.system),
+            (Installation::Image, &self.image),
+        ] {
+            let mut here = apps
+                .iter()
+                .filter(|id| valid_app_id(id) && installation_for(id) == installation)
+                .peekable();
+            if here.peek().is_none() {
+                continue;
+            }
+            let Ok((remotes, Some(folder))) = open(installation, root) else {
+                continue;
+            };
+            builds.extend(here.filter_map(|id| {
+                let build = build_of(&folder, id, installation, &remotes).ok()??;
+                Some((id.clone(), build))
+            }));
+        }
+        builds
+    }
 }
 
 /// Decides when `InstalledAppsChanged` is sent: when a good read differs from the last one that
@@ -88,21 +118,21 @@ pub struct Announcer {
 }
 
 impl Announcer {
-    /// A look at the installations, asked for on every tick. `changed`: something happened since the
-    /// last one. A read that fails or leaves an app without a build is tried again on the next
-    /// tick (a reinstall of the same commit ends as it began, so nothing would ask again). True:
-    /// send the signal.
-    pub fn look(&mut self, installed: &Installed, changed: bool) -> bool {
-        if self.settled && !changed {
-            return false;
-        }
-        let Some(apps) = installed.read() else {
-            self.settled = false;
+    /// Are the installations to be read on this tick? `changed`: something happened since the last
+    /// one. A read that failed or left an app without a build is tried again on the next tick (a
+    /// reinstall of the same commit ends as it began, so nothing would ask again).
+    pub fn due(&self, changed: bool) -> bool {
+        changed || !self.settled
+    }
+
+    /// `apps` is what [`Installed::read`] answered. True: it is news, send the signal.
+    pub fn heard(&mut self, apps: Option<&[App]>) -> bool {
+        self.settled = apps.is_some_and(|apps| apps.iter().all(|app| app.build.is_some()));
+        let Some(apps) = apps else {
             return false;
         };
-        self.settled = apps.iter().all(|app| app.build.is_some());
-        let news = self.told.as_ref() != Some(&apps);
-        self.told = Some(apps);
+        let news = self.told.as_deref() != Some(apps);
+        self.told = Some(apps.to_vec());
         news
     }
 }
@@ -121,12 +151,9 @@ fn found<T>(read: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// The apps of `installation` at `root`; `faults` gets why one of them has no build.
-fn apps_in(
-    installation: Installation,
-    root: &Path,
-    faults: &mut Vec<String>,
-) -> Result<Vec<App>, String> {
+/// The remotes of `installation` at `root` and its `app` folder, `None` when no app was ever
+/// installed.
+fn open(installation: Installation, root: &Path) -> Result<(Remotes, Option<Dir>), String> {
     let shown = root.display();
     let dir = Dir::open(root).map_err(fault(&shown))?;
     // The image's apps are the image's whatever its repository says.
@@ -137,9 +164,19 @@ fn apps_in(
             .and_then(|config| Remotes::read(BufReader::new(config)))
             .map_err(fault(format!("{shown}/repo/config")))?,
     };
-    let Some(apps) = found(dir.walk(Path::new("app"))).map_err(fault(format!("{shown}/app")))?
-    else {
-        return Ok(Vec::new()); // No app was ever installed.
+    let apps = found(dir.walk(Path::new("app"))).map_err(fault(format!("{shown}/app")))?;
+    Ok((remotes, apps))
+}
+
+/// The apps of `installation` at `root`; `faults` gets why one of them has no build.
+fn apps_in(
+    installation: Installation,
+    root: &Path,
+    faults: &mut Vec<String>,
+) -> Result<Vec<App>, String> {
+    let shown = root.display();
+    let (remotes, Some(apps)) = open(installation, root)? else {
+        return Ok(Vec::new());
     };
     let names = apps
         .list(Path::new(""), MAX_APPS, &|| false)

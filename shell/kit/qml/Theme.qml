@@ -100,6 +100,9 @@ QtObject {
     readonly property color scrimOverlay: tok("scrimOverlay")      // behind the Guide overlay
     // Behind an open Options menu (04 §5, RUY-2041): the same light dim on every theme and tier, not themeable.
     readonly property color menuDim: Qt.rgba(0, 0, 0, 0.3)
+    // The veil over a page's blurred artwork while a block below the header has the focus (04 §5.16, RUY-2151): the ground at
+    // 80 %, not themeable. At 75 % Aurora's text on `focusFill` falls under 4.5:1.
+    readonly property color pageArtVeil: ThemeMath.pageArtVeil(background)
     readonly property color panel: tok("panel")                    // card of the Guide overlay
     readonly property color dangerFill: tok("dangerFill")          // confirm button of restart / power off
     readonly property color primaryFill: tok("primaryFill")        // the one main verb per screen (Play, Open Store)
@@ -118,6 +121,7 @@ QtObject {
     readonly property color inkLight: Themes.byKey("dreamglass").text
     readonly property color inkLightWarning: Themes.byKey("dreamglass").warningText
     readonly property color inkDark: Themes.byKey("daylight").text
+    readonly property color focusRingEdge: ThemeMath.ringEdge(focusRing, inkLight, inkDark)    // ArtRing's inner line (04 §4)
     readonly property color inkDarkWarning: Themes.byKey("daylight").warningText
     readonly property real trayHaloAlpha: 0.6
     readonly property color errorText: tok("errorText")
@@ -197,12 +201,10 @@ QtObject {
     // the profile card is a portrait with a round avatar. Design px (times `u`); corner radius is
     // `radiusM`, the gap between neighbours `cardGap`, the caption under a card that has one (Store)
     // `cardCaptionHeight`. An art's height comes from `cardArtHeight(width)`, a cover's from `cardCoverHeight(width)`.
-    readonly property real cardWidthLarge: 544      // the large card size of a filtered grid (04 §5.8: 3 columns at 1080p)
-    readonly property real cardWidthHero: 400       // Apps grid
+    readonly property real cardWidthHero: 400       // screenshots
     readonly property real cardWidthShelf: 320      // the small 16:9 card
-    readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games grid, 6 columns at 1080p
-    readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns
-    readonly property real cardWidthCompact: 288    // Store rows and results
+    readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games and Apps grids, 6 columns at 1080p
+    readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns: Home and the Store
     readonly property real cardIconSize: 160        // square app icon card (the art is drawn at this size; no page lists them yet)
     readonly property real cardProfileWidth: 260    // profile picker card ...
     readonly property real cardProfileHeight: 320   // ... avatar (`avatarSize`) over the name
@@ -214,6 +216,7 @@ QtObject {
     function cardCoverCaption(lines) { return lines > 1 ? cardCaptionHeight : spaceXs + 30 }
     readonly property real glyphSize: 40    // controller button glyph (hint bar)
     readonly property real focusRingWidth: 4
+    readonly property real focusRingEdgeWidth: 2    // the line inside a ring that lies on a picture (ArtRing, 04 §4)
     readonly property real focusRingOffset: 7
     readonly property real hairline: 1      // outline of unfocused glass and neutral badges
     function hairlineAt(u) { return Math.max(1, hairline * u) }   // never thinner than a pixel
@@ -264,7 +267,7 @@ QtObject {
     readonly property int toastMs: 4000      // how long a toast stays on screen
     readonly property int caretMs: 530       // text caret blink half-period
     readonly property int osdMs: 1500        // how long the volume OSD stays after the last change
-    readonly property int guideHoldMs: 2000  // holding Guide this long opens the power menu (spec 01 §2.2)
+    readonly property int guideHoldMs: 800   // holding Guide this long opens the power choices (02 §1.4b); a shorter press, Ruya Hub
     // Input times (04 §3.4): not multiplied by motionScale, a held button takes as long under reduced
     // motion as in full motion. Holding Accept this long on an item with an Options menu opens it;
     // the Hold ring shows after `holdRingDelayMs` of that hold (RUY-16).

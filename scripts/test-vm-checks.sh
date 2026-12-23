@@ -68,6 +68,10 @@
 #                          stored in another form, its negation refused), a scratch override left behind, a changed
 #                          global file, /run/host/root or a baseline token in the fixture's sandbox, host-root
 #                          negated by the Store and a kept entry lost under the global each can FAIL
+#   - vm-roms-check.sh     (RUY-1817, RUY-1820: a ROM only a port plays, and vm-play-check.sh romport) the `default-app` mode against a fake door and Library1: a refused PlayWithCandidates, a
+#                          SetPlayWith or PlayWith the bus lets through as ruya-platform, a HasApp unlike Library1's word, an
+#                          unknown entry that is not not-found, a wrong chosen, installed or name (an app id too) and a
+#                          fixture left behind each can FAIL
 #   - vm-rom-manager-check.sh (RUY-1662) `play` against a fake door and shell: the fixture is an emulator of chip8 that plays
 #                          its held ROM, Library1 lists it, the choice is stored, the real RomManager's launch record, the
 #                          manager's Play (refused, `failed` asked again up to the tries and then final, any other answer
@@ -118,8 +122,17 @@ fixture_ns=test.ruyaos.fixture
 # each section is a session of its own, ended when it is over or the runner is killed, so no process a section started outlives
 # it, unless it made a session of its own) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
-# `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
+# `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs (internal: on the whole file it runs everything).
+# `VMT_ONLY="<name> [<name>...]"` runs only those sections, with their shared blocks, for work on one of them: an unknown
+# name is a FAIL that lists the names, the last line says PARTIAL and the run never ends with 0 (3 when what ran passed,
+# 1 when it failed), so no gate and no lint can take it for green.
 if [ -z "${VMT_SECTION:-}" ]; then
+    # A job is told which section it is by the environment. A setsid of another MSYS runtime (devkitPro's, first in Git
+    # Bash's PATH on a Windows host) drops it: every job would run the whole runner again, without end (RUY-1820).
+    if [ "$(VMT_PROBE=1 setsid bash -c 'echo "${VMT_PROBE:-}"' 2>/dev/null)" != 1 ]; then
+        echo "    FAIL $self: no setsid here that keeps the environment ($(command -v setsid || echo none)): run it in Linux (WSL, docs/dev-setup.md)"
+        exit 1
+    fi
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
     # A killed runner leaves no section running: each section's session gets TERM (its own traps run), then KILL.
@@ -152,6 +165,15 @@ if [ -z "${VMT_SECTION:-}" ]; then
         else shared_from[$cur]="$no"; fi
     done < <(grep -n '^#@@ ' "$self")
     if [ "${#names[@]}" = 0 ] || [ "$endmark" = 0 ]; then echo "    FAIL $self has no '#@@ section' lines or no '#@@ end' line"; exit 1; fi
+    read -r -a only <<< "${VMT_ONLY:-}"
+    for n in "${only[@]}"; do
+        case " ${names[*]} " in *" $n "*) ;; *) echo "    FAIL VMT_ONLY: there is no section '$n'; the sections: ${names[*]}"; exit 1 ;; esac
+    done
+    if [ "${#only[@]}" != 0 ]; then
+        for i in "${!names[@]}"; do
+            case " ${only[*]} " in *" ${names[$i]} "*) ;; *) unset "names[$i]" "starts[$i]" "ends[$i]" "slows[$i]" "uses[$i]" ;; esac
+        done
+    fi
     order=()
     for i in "${!names[@]}"; do
         n="${names[$i]}"
@@ -206,6 +228,10 @@ if [ -z "${VMT_SECTION:-}" ]; then
     echo "    ${#names[@]} sections, $jobs at a time, $((SECONDS - started)) s; slowest: $(printf '%s\n' "${slow[@]}" | sort -nr | head -3 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd, - | sed 's/,/, /g')"
     [ -z "${VMT_TIMES:-}" ] || printf '    %s\n' "${slow[@]}"   # every section's seconds, in the file's order
     echo
+    if [ "${#only[@]}" != 0 ]; then
+        echo "vm-check tests: PARTIAL run, only ${names[*]} (VMT_ONLY): $([ "$total" = 0 ] && echo "all passed" || echo "$total failed"); not a test of the checks"
+        exit $(( total > 0 ? 1 : 3 ))
+    fi
     if [ "$total" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $total failed"; fi
     exit $(( total > 0 ))
 fi
@@ -293,7 +319,7 @@ echo x > "$rtroot/src/usr/lib64/python3.99/os.py"; echo x > "$rtroot/src/usr/lib
 printf '#!/bin/sh
 case "$*" in *DESTSHARED*) echo "${FAKE_DESTSHARED:-/usr/lib64/python3.99/lib-dynload}" ;; *platstdlib*) echo /usr/local/lib64/python3.99 ;; *stdlib*) echo /usr/lib64/python3.99 ;; *) exec "%s" "$@" ;; esac
 ' "$realpy" > "$rtroot/bin/python3"; chmod +x "$rtroot/bin/python3"
-ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
+ij_list() { local IFS=,; printf '{"type":"saa{sv}","data":["ok",[%s]]}' "$*"; }
 
 #@@ section devices
 # --- vm-devices-check.sh: volumes are picked by key, not by position in the text --------------------
@@ -953,16 +979,19 @@ out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in
 expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
 expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
 # quick_stops (`restart`, RUY-2097), with a console in files: a Stop ends the app, but for the launch numbers in $STUCK.
+# FAKE_STOP is what Stop answers; from launch $MUTE on ListRunning fails, or with
+# FAKE_LIST ends well with that text.
 qsrc="$tmp/quick-stops.sh"
 sed -n '/^# --- quick_stops begin/,/^# --- quick_stops end/p' "$here/vm-session-check.sh" > "$qsrc"
 [ -s "$qsrc" ] && pass "vm-session-check.sh has the quick_stops block" || fail "no quick_stops block in vm-session-check.sh"
-runqs() { # <launch numbers whose Stop is lost>
+runqs() { # <launch numbers whose Stop is lost>; FAKE_STOP, MUTE and FAKE_LIST from the environment
     rm -rf "$tmp/qs"; mkdir "$tmp/qs"
     STUCK=" $1 " QS="$tmp/qs" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; user=u
         launch() { echo x >> \"\$QS/launches\"; echo unit > \"\$QS/running\"; echo unit; }; unit_of() { cat; }
-        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; }
+        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; echo \"\${FAKE_STOP-s \\\"ok\\\"}\"; }
         kill_app() { echo x >> \"\$QS/kills\"; rm -f \"\$QS/running\"; }; wait_unit_gone() { :; }
-        running() { [ -f \"\$QS/running\" ] && echo '\"unit\"'; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
+        running() { [ \"\$(wc -l < \"\$QS/launches\")\" -lt \"\${MUTE:-99}\" ] || { [ -n \"\${FAKE_LIST+x}\" ] && echo \"\$FAKE_LIST\" || { echo 'Call failed' >&2; return 1; }; return; }
+            echo \"{\\\"type\\\":\\\"aa{sv}\\\",\\\"data\\\":[[\$([ -f \"\$QS/running\" ] && echo '{\"instance\":{\"type\":\"s\",\"data\":\"unit\"}}')]]}\"; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
     echo "launches $(wc -l < "$tmp/qs/launches" | tr -d ' ') kills $(cat "$tmp/qs/kills" 2>/dev/null | wc -l | tr -d ' ')"
 }
 out="$(runqs "")"
@@ -971,6 +1000,19 @@ expect_contains "quick_stops: 20 launches, nothing killed" "$out" "launches 20 k
 out="$(runqs "3 20")"
 expect_contains "quick_stops: apps that live on are a FAIL with their delays" "$out" "FAIL: still listed 1 s after a Stop, by seconds from the launch to the Stop: 0.002 0.019"
 expect_contains "quick_stops: they are killed and the rest still runs" "$out" "launches 20 kills 2"
+expect_lacks "quick_stops: and no PASS beside it" "$out" "PASS"
+# RUY-2173: neither a failed Stop nor a failed ListRunning is an app that has gone.
+out="$(MUTE=19 runqs "")"
+expect_contains "quick_stops: a ListRunning that fails is a FAIL with its delays" "$out" "FAIL: ListRunning gave no answer 1 s after a Stop, by seconds from the launch to the Stop: 0.018 0.019"
+expect_lacks "quick_stops: and no PASS beside it either" "$out" "PASS"
+out="$(MUTE=20 FAKE_LIST= runqs "")"
+expect_contains "quick_stops: an empty ListRunning is no answer" "$out" "FAIL: ListRunning gave no answer 1 s after a Stop, by seconds from the launch to the Stop: 0.019"
+out="$(FAKE_STOP= runqs "1")"
+expect_contains "quick_stops: a Stop without an answer is a FAIL" "$out" "FAIL: quick stop 1 of 20, 0.000 s after the launch: Stop answered nothing"
+expect_contains "quick_stops: it kills that app and ends there" "$out" "launches 1 kills 1"
+out="$(FAKE_STOP='s "not-allowed"' MUTE=1 runqs "")"
+expect_contains "quick_stops: a refused Stop is a FAIL although ListRunning fails too" "$out" 'FAIL: quick stop 1 of 20, 0.000 s after the launch: Stop answered s "not-allowed"'
+expect_lacks "quick_stops: both failing is no PASS" "$out" "PASS"
 sed -n '/^restart)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh" | grep -q '^ *quick_stops "$sleeper" "$pid"$' \
     && pass "vm-session-check.sh restart runs the quick stops" || fail "vm-session-check.sh restart does not run quick_stops"
 # ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in is frozen before its process
@@ -3299,7 +3341,7 @@ got="$(echo '{"type":"ss","data":["ok","job-7"]}' | pc second)"
 srcs='{"type":"aa{sv}","data":[[{"size":{"type":"t","data":5},"path":{"type":"s","data":"/run/media/ruya-shell/A/x.play.zip"},"kind":{"type":"s","data":"zip"}},{"path":{"type":"s","data":"/run/media/ruya-shell/A/Game"}}]]}'
 got="$(echo "$srcs" | pc sources | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "/run/media/ruya-shell/A/x.play.zip /run/media/ruya-shell/A/Game " ] && pass "play: ListSources paths by key" || fail "play: sources read as '$got'"
-got="$(echo '{"type":"aa{sv}","data":[[{"name":{"type":"s","data":"Hello"},"id":{"type":"s","data":"flatpak:play.com.example.hello"}}]]}' | pc items)"
+got="$(echo '{"type":"saa{sv}","data":["ok",[{"name":{"type":"s","data":"Hello"},"id":{"type":"s","data":"flatpak:play.com.example.hello"}}]]}' | pc items)"
 [ "$got" = flatpak:play.com.example.hello ] && pass "play: Library1 ids by key" || fail "play: items read as '$got'"
 # RUY-876: Library1 item ids are flatpak:<id>; the check's greps must match that form.
 appid=com.example.hello
@@ -3317,6 +3359,14 @@ got="$(echo "$insp" | pc artpaths | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "/run/ruya-play/inspect/inspect-1/icon-512.webp /run/ruya-play/inspect/inspect-1/hero-2160.webp /run/ruya-play/inspect/inspect-1/screenshot-0-1080.webp " ] && pass "play: an Inspect record's art paths (RUY-1038)" || fail "play: art paths read as '$got'"
 got="$(echo '{"type":"sa{sv}","data":["ok",{"verdict":{"type":"s","data":"ok"}}]}' | pc artpaths)"
 [ -z "$got" ] && pass "play: a record without art has no art paths (RUY-1038)" || fail "play: art paths of a bare record read as '$got'"
+# RUY-2009: the ROM a port needs, as Inspect says it before an install.
+got="$(echo '{"type":"sa{sv}","data":["ok",{"verdict":{"type":"s","data":"ok"}}]}' | pc romneed)"
+[ "$got" = none ] && pass "parse romneed: a package that needs no ROM" || fail "parse romneed without the keys: '$got'"
+need='"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_size":{"type":"t","data":246},"play_rom_sha1s":{"type":"as","data":["aa","bb"]}'
+got="$(echo '{"type":"sa{sv}","data":["ok",{'"$need"',"play_rom_name":{"type":"s","data":"Test"}}]}' | pc romneed)"
+[ "$got" = "chip8 246 aa bb" ] && pass "parse romneed: the system, the size and the dumps in order" || fail "parse romneed: '$got'"
+got="$(echo '{"type":"sa{sv}","data":["ok",{'"$need"'}]}' | pc romneed)"
+[ "$got" = "a need without the name of its game or its system" ] && pass "parse romneed: a need without its game's name is told" || fail "parse romneed without the name: '$got'"
 # RUY-866: an Inspect record's problem codes, one per line (inspect_clean looks for staging.*/helper.*).
 insp='{"type":"sa{sv}","data":["ok",{"problems":{"type":"a(sss)","data":[["trust.unsigned","","x"],["staging.io","","Not a directory"]]},"verdict":{"type":"s","data":"needs-developer-mode"}}]}'
 got="$(echo "$insp" | pc codes | tr -d '\r' | tr '\n' ' ')"
@@ -3351,6 +3401,50 @@ out="$(FAKE_REMOVE='{"type":"ss","data":["busy",""]}' rmrun)"; rc=$?
 [ "$rc" != 0 ] && expect_contains "play: a refused Remove is a FAIL line" "$out" "FAIL: Play1.Remove of play.com.example.hello: busy -" || fail "play: a refused Remove exited 0"
 out="$(FAKE_REMOVE='{"type":"ss","data":["unknown-app",""]}' rmrun)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q FAIL && pass "play: removeapp of an app that is not installed is nothing to remove" || fail "play: removeapp of an unknown app: exit $rc, '$out'"
+# RUY-1820: an install job still on the way (the check interrupted, or past install_wait) has the app not installed yet:
+# Remove would answer unknown-app and the app arrive afterwards. The job is cancelled and waited for first. This fake's job
+# runs for $FAKE_POLLS answers of ListJobs (its app "" until the manifest is read), then it is finished; Remove answers
+# unknown-app until then. Beside it, always running, the player's own install from a drive. `sleep` moves the clock on.
+rml="$tmp/removelate"; mkdir -p "$rml"
+cp "$rm/id" "$rm/runuser" "$rml/"
+cat > "$rml/busctl" <<'SHIMEOF'
+#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+polls=$(cat "$FAKE_LOG.polls" 2>/dev/null || echo 0)
+job() { # <id> <state> <app> <path>
+    printf '{"id":{"type":"s","data":"%s"},"kind":{"type":"s","data":"install"},"state":{"type":"s","data":"%s"},"status":{"type":"s","data":"ok"},"app":{"type":"s","data":"%s"},"path":{"type":"s","data":"%s"}}' "$@"
+}
+case "$*" in
+    *" ListJobs"*)
+        state=running; [ "$polls" -lt "$FAKE_POLLS" ] || state=finished
+        echo $((polls + 1)) > "$FAKE_LOG.polls"
+        echo "{\"type\":\"aa{sv}\",\"data\":[[$(job job-7 $state "$FAKE_APP" /var/lib/ruya-play/incoming/vm-play-check.play.zip),$(job job-8 running "" /run/media/ruya-shell/PLAYSTATION/game.play.zip),$(job job-9 finished play.com.example.hello "")]]}" ;;
+    *" Cancel s "*) echo '{"type":"s","data":["ok"]}' ;;
+    *" Remove "*) if [ "$polls" -gt "$FAKE_POLLS" ]; then echo '{"type":"ss","data":["ok","job-9"]}'; else echo '{"type":"ss","data":["unknown-app",""]}'; fi ;;
+esac
+SHIMEOF
+chmod +x "$rml/busctl"
+rmlate() { # <polls the job runs> <the app its record names>
+    rm -f "$tmp/removelate.log" "$tmp/removelate.log.polls"
+    (
+        sleep() { SECONDS=$((SECONDS + 100)); }
+        export -f sleep
+        FAKE_LOG="$tmp/removelate.log" FAKE_POLLS="$1" FAKE_APP="$2" PATH="$rml:$PATH" bash "$here/vm-play-check.sh" removeapp play.com.example.hello 2>&1
+    )
+}
+for named in play.com.example.hello ""; do
+    out="$(rmlate 2 "$named")"; rc=$?
+    what="its app '$named'"
+    [ "$rc" = 0 ] && ! echo "$out" | grep -q FAIL && pass "play: removeapp of a job that ends late is exit 0 ($what)" || fail "play: removeapp of a late job ($what): exit $rc, '$out'"
+    got="$(grep -oE ' (Cancel s job-[0-9]+|Remove sa\{sv\} play[^ ]*|ListJobs)' "$tmp/removelate.log" | sed 's/^ //; s/ sa{sv}//' | tr '\n' ',')"
+    [ "$got" = "ListJobs,Cancel s job-7,ListJobs,Cancel s job-7,ListJobs,Remove play.com.example.hello,ListJobs," ] \
+        && pass "play: removeapp cancels the job, waits for its end, then removes; the player's install is not touched ($what)" \
+        || fail "play: removeapp of a late job ($what) called: $got"
+done
+out="$(rmlate 1000 play.com.example.hello)"; rc=$?
+[ "$rc" != 0 ] && expect_contains "play: a job that never ends is a FAIL line saying the app may stay" "$out" "FAIL: the job job-7 of play.com.example.hello did not end: the app may stay installed" \
+    || fail "play: removeapp of a job that never ends exited 0: $out"
+grep -q ' Remove ' "$tmp/removelate.log" && fail "play: removeapp removed while the job was still running" || pass "play: removeapp calls no Remove while the job runs"
 ! grep -v '^ *#' "$here/vm-play-check.sh" | grep -q 'flatpak uninstall' && pass "vm-play-check.sh removes no .play app with flatpak uninstall" || fail "vm-play-check.sh: a flatpak uninstall"
 grep -q 'remove_app "play.$appid"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: the cleanup removes the app through remove_app" || fail "vm-play-check.sh: the cleanup does not use remove_app"
 ! sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'flatpak uninstall' && sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'vm-play-check.sh" removeapp' && pass "vm-library-check.sh play_clean removes the sample through vm-play-check.sh removeapp" || fail "vm-library-check.sh play_clean: not through removeapp"
@@ -3385,13 +3479,38 @@ gid() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" guestid 2>&1; }
 [ -z "$(gid 'ssu "not-allowed" "" 0')" ] && pass "vm-library-check.sh guestid: nothing for a refused CreateGuest" || fail "vm-library-check.sh guestid refused: '$(gid 'ssu "not-allowed" "" 0')'"
 [ -z "$(gid 'ssu "ok" "../p1" 1')" ] && pass "vm-library-check.sh guestid: nothing for an id that is no profile id" || fail "vm-library-check.sh guestid: a bad id gave '$(gid 'ssu "ok" "../p1" 1')'"
 # RUY-1056: the steam mode reads the steam: ids of ListItems (busctl's text), each once and sorted.
-sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
+sids="$(printf '%s\n' 'saa{sv} "ok" 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"
-sids="$(printf '%s\n' 'aa{sv} 1 7 "id" s "flatpak:org.x.A" "launch" s "flatpak:org.x.A"' | bash "$here/vm-library-check.sh" steamids 2>&1)"
+sids="$(printf '%s\n' 'saa{sv} "ok" 1 7 "id" s "flatpak:org.x.A" "launch" s "flatpak:org.x.A"' | bash "$here/vm-library-check.sh" steamids 2>&1)"
 [ -z "$sids" ] && pass "vm-library-check.sh steamids: none in a Flatpak-only list" || fail "vm-library-check.sh steamids: '$sids'"
 # RUY-137: a game's installations are nested in its record; steamids still reads each id once.
-sids="$(printf '%s\n' 'aa{sv} 1 9 "id" s "steam:220" "installations" aa{sv} 1 5 "id" s "steam:220" "launch" s "steam://rungameid/220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
+sids="$(printf '%s\n' 'saa{sv} "ok" 1 9 "id" s "steam:220" "installations" aa{sv} 1 5 "id" s "steam:220" "launch" s "steam://rungameid/220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 " ] && pass "vm-library-check.sh steamids: a nested installation's id once" || fail "vm-library-check.sh steamids nested: '$sids'"
+# RUY-2091: readsjudge reads the statuses a restarted Library1 answers, one a line: reading first, then ok.
+rds() { printf '%s\n' "$@" | bash "$here/vm-library-check.sh" readsjudge 2>&1; }
+expect_contains "vm-library-check.sh readsjudge: reading, then ok passes" "$(rds reading reading ok)" "PASS"
+expect_contains "vm-library-check.sh readsjudge: ok at once fails" "$(rds ok)" "FAIL: ListItems said 'ok'"
+expect_contains "vm-library-check.sh readsjudge: reading without an end fails" "$(rds reading reading)" "FAIL: ListItems said 'reading'"
+expect_contains "vm-library-check.sh readsjudge: reading that comes back fails" "$(rds reading ok reading ok)" "FAIL: ListItems said 'reading ok reading ok'"
+expect_contains "vm-library-check.sh readsjudge: no answer fails" "$(rds "")" "FAIL: ListItems said ''"
+rdms() { printf 'ok\nok\n' | bash "$here/vm-library-check.sh" readsjudge "$1" 2>&1; }
+expect_contains "vm-library-check.sh readsjudge: ok at once passes when the reader was over in 150 ms" "$(rdms 150)" "PASS"
+expect_contains "vm-library-check.sh readsjudge: ok at once fails when the reader took 3 s" "$(rdms 3150)" "FAIL: ListItems said 'ok' and the reader took '3150' ms"
+# The reader's drop-in: it is the user's, and nothing of it stays but what was there before.
+rdi="$tmp/readerdropin"; mkdir -p "$rdi/run/7/systemd" "$rdi/run/8/systemd/user/run-.service.d"; touch "$rdi/run/8/systemd/user/run-.service.d/own.conf"
+sed -n '/^# --- reader drop-in begin/,/^# --- reader drop-in end/p' "$here/vm-library-check.sh" > "$rdi/block.sh"
+[ -s "$rdi/block.sh" ] && pass "vm-library-check.sh has the reader drop-in block" || fail "no reader drop-in block in vm-library-check.sh"
+rdrun() { # <uid> <after the drop-in is made>
+    READER_RUN="$rdi/run" RDI="$rdi" RD_UID="$1" bash -c 'id() { echo "$RD_UID"; }; systemctl() { echo "$*" >> "$RDI/systemctl"; }
+        runuser() { echo "$2 $4" >> "$RDI/runuser"; shift 3; "$@"; }
+        . "$RDI/block.sh"; reader_slow ruya-p1 0; reader_slow ruya-p1 1; eval "$1"; reader_mend' _ "$2"
+}
+out="$(rdrun 7 'cat "$READER_RUN/7/systemd/user/run-.service.d/ruya-check.conf"')"
+expect_contains "vm-library-check.sh reader drop-in: the reader waits and then fails" "$out" "ExecStartPre=/usr/bin/sh -c 'sleep 3; exit 1'"
+[ -d "$rdi/run/7/systemd" ] && [ ! -e "$rdi/run/7/systemd/user" ] && pass "vm-library-check.sh reader drop-in: the folders it made are gone, the one it found stays" || fail "vm-library-check.sh reader drop-in left: $(find "$rdi/run/7")"
+[ "$(sort -u "$rdi/runuser" | tr '\n' ' ')" = "ruya-p1 mkdir ruya-p1 tee " ] && pass "vm-library-check.sh reader drop-in: made as the user" || fail "vm-library-check.sh reader drop-in was made by: $(cat "$rdi/runuser")"
+rdrun 8 ''
+[ "$(ls -A "$rdi/run/8/systemd/user/run-.service.d")" = own.conf ] && pass "vm-library-check.sh reader drop-in: another drop-in stays" || fail "vm-library-check.sh reader drop-in: $(find "$rdi/run/8")"
 # RUY-137: installjudge reads ListItems (busctl --json=short): one game of two installations, or two games.
 ij_inst() { # <id> <preferred true|false>
     printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"launch":{"type":"s","data":"flatpak:%s"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":%s}}' "$1" "${1#flatpak:}" "$2"
@@ -3573,7 +3692,7 @@ case "$user:$FAKE_BUG" in ruya-shell:shell_blind) exit 1;; ruya-shell:*|nobody:n
 FAKEEOF
 chmod +x "$ic/bin/"*
 icj() { # <path> [bug]
-    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
+    printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
         "$fixture_ns" "${1:+\"icon\":\"$1\"}" \
         | LIBRARY_ART_DIR="$ic/art" FAKE_BUG="${2:-}" PATH="$ic/bin:$PATH" bash "$here/vm-library-check.sh" iconjudge "${fixture_ns}.TestGame" 2>&1
 }
@@ -3612,7 +3731,7 @@ icon="\"icon\":\"$LIBRARY_ART_DIR/x.webp\""; id="flatpak:$IC_APP"
 [ -d "$LIBRARY_ART_DIR" ] || [ "$FAKE_BUG" = stale ] || icon=""
 [ -d "$LIBRARY_ART_DIR" ] && [ "$FAKE_BUG" = lost ] && icon=""
 [ "$FAKE_BUG" = unlisted ] && id="flatpak:x"
-printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
+printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
 FAKEEOF
 chmod +x "$ic/bin/"*
 icf() ( # [bug]; the check's waits run on a clock of their own: a sleep is over at once and took two minutes
@@ -3914,7 +4033,7 @@ echo "== vm-library-check.sh: a .play app in Library1 (RUY-852) =="
 plroot="$tmp/plroot"; mkdir -p "$plroot"; : > "$plroot/icon-512.webp"; : > "$plroot/card-540.webp"
 for i in 0 1; do : > "$plroot/screenshot-$i-1080.webp"; done
 play_rec() { # <play value> <tier json fragment> <icon path>
-    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:org.example.Tux"}},{"play":{"type":"b","data":%s},"id":{"type":"s","data":"flatpak:play.com.example.hello"},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":["platformer"]},"players":{"type":"(uu)","data":[1,2]}%s,"art":{"type":"a{ss}","data":{"card":"%s/card-540.webp","icon":"%s"}}}]]}' "$1" "$2" "$plroot" "$3"
+    printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:org.example.Tux"}},{"play":{"type":"b","data":%s},"id":{"type":"s","data":"flatpak:play.com.example.hello"},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":["platformer"]},"players":{"type":"(uu)","data":[1,2]}%s,"art":{"type":"a{ss}","data":{"card":"%s/card-540.webp","icon":"%s"}}}]]}' "$1" "$2" "$plroot" "$3"
 }
 pj() { PLAY_FIXTURE_ROOT="$plroot" PATH="$shims:$PATH" bash "$here/vm-library-check.sh" playjudge com.example.hello "$@"; }
 tier=',"play_tier":{"type":"s","data":"developer"}'
@@ -3930,9 +4049,9 @@ out="$(play_rec true "$tier" "$plroot/gone.webp" | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an art path that cannot be read FAILs" || fail "library play: a missing art file passed"
 out="$(play_rec true "$tier" "/etc/passwd" | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an art path outside the deployment FAILs" || fail "library play: an outside path passed"
-out="$(echo '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:org.example.Tux"}}]]}' | pj)"; rc=$?
+out="$(echo '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:org.example.Tux"}}]]}' | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an app that is not listed FAILs" || fail "library play: a missing item passed"
-out="$(printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:play.com.example.hello"},"play":{"type":"b","data":true},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":[]},"art":{"type":"a{ss}","data":{}}}]]}' | pj)"; rc=$?
+out="$(printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:play.com.example.hello"},"play":{"type":"b","data":true},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":[]},"art":{"type":"a{ss}","data":{}}}]]}' | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an item without art FAILs" || fail "library play: an item without icon passed"
 # RUY-886: play_signer_key_id and play_screenshots. The sample installs unsigned and declares n shots.
 shots() { printf ',"play_screenshots":{"type":"as","data":[%s]}' "$1"; }
@@ -5489,7 +5608,29 @@ bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 who = os.environ.get("FAKE_AS", "root")
 rt = os.environ["FAKE_RT"]
 line = " ".join(args)
+def index_flush():
+    # RUY-1824: a running service writes what it loaded at its start when it stops, over a plant made beside it.
+    if os.path.exists(os.path.join(rt, "stopped")):
+        return
+    loaded = os.path.join(rt, "loaded-index")
+    text = open(loaded).read() if os.path.exists(loaded) else '{"version": 1, "entries": []}'
+    if os.path.exists(os.path.join(rt, "state", "index.json")):
+        open(os.path.join(rt, "state", "index.json"), "w").write(text)
+def index_load():
+    loaded, ip = os.path.join(rt, "loaded-index"), os.path.join(rt, "state", "index.json")
+    if os.path.exists(ip):
+        open(loaded, "w").write(open(ip).read())
+    elif os.path.exists(loaded):
+        os.remove(loaded)
 if tool == "systemctl":
+    gamedata = args[-1:] == ["ruya-gamedata.service"]
+    if gamedata and args[0] == "stop":
+        index_flush()
+        open(os.path.join(rt, "stopped"), "w").close()
+    elif gamedata and args[0] == "restart":
+        index_flush()
+        if os.path.exists(os.path.join(rt, "stopped")):
+            os.remove(os.path.join(rt, "stopped"))
     if args[0] == "is-active":
         # RUY-1826: art_cut, the image 0.0.121 failure: an answer of OpenArt without art cut the service off the bus.
         print("inactive" if "down" in bugs or os.path.exists(os.path.join(rt, "art-cut")) else "active")
@@ -5540,6 +5681,8 @@ if tool == "systemctl":
             if hit:
                 json.dump(d, open(ip, "w", encoding="utf-8"))
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
+    if gamedata and args[0] == "restart":
+        index_load()
     sys.exit(0)
 if tool == "id":
     if args[0] == "-nG":
@@ -5646,6 +5789,9 @@ if tool == "busctl":
             if "art_delete_keeps" not in bugs:
                 for name in os.listdir(art_dir):
                     os.remove(os.path.join(art_dir, name))
+            # With artwork on the service fetches the covers again (RUY-1824).
+            if open(os.path.join(rt, "artwork")).read() == "true":
+                open(os.path.join(art_dir, "c0ffee%026x-0badf00d.webp" % 31), "w").write("fetched again")
             print('s "ok"')
         sys.exit(0)
     if member == "ListSystems":
@@ -5924,7 +6070,13 @@ if tool == "busctl":
             games = len(held) if "locations_all" in bugs else len(held) - needs
             print('saa{sv} "ok" 1 8 "id" s "internal" "name" s "" "kind" s "internal" "present" b true "entries" u %d '
                   '"needs_system" u %d "bytes" t 0 "free" t 0' % (games, needs))
+        elif member == "GetSettings":
+            saved = os.path.join(rt, "artwork")
+            print("Call failed: no answer" if "settings_silent" in bugs else 'sa{sv} "ok" 1 "artwork" b %s' % open(saved).read())
+        elif member == "SetSetting" and "artwork" in args and "set_stuck" in bugs and args[-1] == "true":
+            print('s "failed"')
         elif member == "SetSetting" and "artwork" in args:
+            open(os.path.join(rt, "artwork"), "w").write(args[-1])
             # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
             # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
             import json, struct
@@ -5968,7 +6120,7 @@ if tool == "busctl":
             print('s "ok"')
         else:
             print({"ManageList": 'saa{sv} "ok" 0', "ManageSystems": 'sa(ssut) "ok" 1 "nes" "N" 0 0',
-                   "Candidates": 'saa{sv} "not-found" 0', "GetSettings": 'sa{sv} "ok" 1 "artwork" b true',
+                   "Candidates": 'saa{sv} "not-found" 0',
                    "SetSetting": 's "invalid-argument"', "ListLocations": 'saa{sv} "ok" 1'}[member])
     sys.exit(0)
 zips_drive = [d for d in (os.path.join(rt, "work", "zips-drive"), os.path.join(os.environ.get("ROMS_MEDIA", ""), "STICK", "ruya-roms-zips"))
@@ -6183,6 +6335,8 @@ if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "sta
         print("REMOVED ok")
     sys.exit(0)
 if tool == "probe":
+    if "art_term" in bugs and args[0] == "gd-art":
+        os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
     if args[0] == "gd-call":
         print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
@@ -6324,9 +6478,11 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
     rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
+    printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
+    rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
-        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
+        FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
 # mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
@@ -6911,6 +7067,30 @@ done
 expect_lacks "roms art: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ -z "$(ls -A "$rt/romart")" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms art: the planted entries and the art file are gone and the real index is back" || fail "roms art: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" "$rt/romart" 2>&1 | tr '\n' ' ')"
+# RUY-1824: artwork is off while the mode empties the art folder (the fake fetches again when it is on) and as it was
+# after every end, also a TERM.
+expect_contains "roms art: artwork is off for the mode" "$out" "PASS: SetSetting turns artwork off"
+[ "$(cat "$rt/artwork")" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms art: artwork on is put back" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
+FAKE_ARTWORK=false roms art >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && pass "roms art: artwork off stays off" || fail "roms art: artwork was off, is '$(cat "$rt/artwork")'"
+{ FAKE_BUG=art_term roms art; } >/dev/null 2>&1
+[ "$(cat "$rt/artwork")" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms art: a TERM still puts the artwork setting back" || fail "roms art: after a TERM artwork is '$(cat "$rt/artwork")'"
+out="$(FAKE_BUG=set_stuck roms art)"
+expect_contains "roms art: a restore the service refuses FAILs" "$out" "FAIL: the artwork setting was not put back: it was true"
+expect_contains "roms art: set_stuck ends failed" "$out" "SOME CHECKS FAILED"
+rm -f "$tmp/ruya-artwork-was"
+# `clean` puts back what a killed run kept, also with nothing planted.
+echo false > "$tmp/ruya-artwork-was"
+roms clean >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms clean: puts a kept artwork setting back" || fail "roms clean: artwork is '$(cat "$rt/artwork")'"
+# A run of this script under a check that holds the setting (vm-platform-check.sh manage) leaves it to that check.
+echo false > "$tmp/ruya-artwork-was"
+artwork_held_by=1 roms clean >/dev/null
+[ "$(cat "$rt/artwork")" = true ] && [ -f "$tmp/ruya-artwork-was" ] && pass "roms clean: leaves a setting its caller holds" || fail "roms clean under a holder: artwork is '$(cat "$rt/artwork")'"
+rm -f "$tmp/ruya-artwork-was"
+out="$(FAKE_BUG=settings_silent roms art)"
+expect_contains "roms art: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
+[ "$(cat "$rt/artwork")" = true ] && pass "roms art: and is left alone" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
 for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_group:FAIL: the art file is '640 ruya-gamedata ruya-gamedata'" \
     "art_profile_reads:FAIL: a profile uid cannot open it" "art_token_missing:FAIL: ListEntries carries the planted file's token as art" \
     "art_rdwr:FAIL: it is that entry's: its id, its token" "art_old_token:FAIL: it is that entry's: its id, its token" \
@@ -6945,6 +7125,9 @@ done
 expect_lacks "roms ident: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -e "$rt/state/dat-nes.table" ] && [ ! -d "$rt/work/ident-backup" ] \
     && pass "roms ident: the planted entries and the fetched table are gone" || fail "roms ident: left '$(cat "$rt/state/index.json")', $(ls "$rt/state" 2>&1 | tr '\n' ' ')"
+# RUY-1824: the mode turns artwork on last; a console that had it off has it off again.
+FAKE_ARTWORK=false roms ident >/dev/null
+[ "$(cat "$rt/artwork")" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms ident: artwork off is put back" || fail "roms ident: artwork was off, is '$(cat "$rt/artwork")'"
 for case in "ident_net:FAIL: the service lacks PrivateNetwork=yes" "ident_af:FAIL: the service lacks RestrictAddressFamilies=AF_UNIX" \
     "ident_fetch_off:FAIL: artwork off: a table of nes was fetched" "ident_asked:FAIL: artwork off: the helper was asked" \
     "ident_nofetch:FAIL: the service kept the table the helper sent" "table_open:FAIL: $rt/state/dat-nes.table is '644 ruya-gamedata'" \
@@ -6977,7 +7160,7 @@ who = os.environ.get("FAKE_AS", "root")
 # art (RUY-1797): ruya-gamedata as files. Its artwork setting is a file in its state folder; a restart does what the
 # service's start does (the nes table fetched for an unknown entry, the cover of the entry of the table's row stored)
 # and writes the journals (the helper's grows, ruya-gamedata's is what --since would show).
-import json, struct
+import json, shutil, struct
 gd, art = os.environ.get("ROMFETCH_GD_STATE", ""), os.environ.get("ROMFETCH_ART", "")
 SMB = "ea343f4e445a9050d4b4fbac2c77d0693b1d0922"
 def artwork():
@@ -6985,9 +7168,23 @@ def artwork():
         return open(os.path.join(gd, "fake-artwork")).read().strip() != "false"
     except OSError:
         return True
+def mark(name):
+    open(os.path.join(gd, name), "w").close()
+def marked(name):
+    return os.path.exists(os.path.join(gd, name))
+def flush():
+    # A running service writes the index it loaded at its start when it stops (RUY-1824: a plant made beside a running
+    # service is replaced).
+    if not marked("fake-stopped"):
+        shutil.copyfile(os.path.join(gd, "fake-loaded"), os.path.join(gd, "index.json"))
 def art_of(eid):
     return sorted(n for n in os.listdir(art) if n.startswith(eid + "-")) if os.path.isdir(art) else []
 def restart():
+    flush()
+    if marked("fake-stopped"):
+        os.remove(os.path.join(gd, "fake-stopped"))
+    if os.path.exists(os.path.join(gd, "index.json")):
+        shutil.copyfile(os.path.join(gd, "index.json"), os.path.join(gd, "fake-loaded"))
     table, rlines, glines = os.path.join(gd, "dat-nes.table"), [], []
     try:
         entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
@@ -7014,7 +7211,7 @@ def restart():
     for name, lines, mode in (("fake-journal-romfetch", rlines, "a"), ("fake-journal-gamedata", glines, "w")):
         open(os.path.join(gd, name), mode).write("".join(l + "\n" for l in lines))
 if tool == "busctl":
-    if "ListItems" in args:
+    if args[-3:] == ["ListItems", "s", ""]:
         # RUY-1799: Library1 as ruya-shell sees it (busctl --json=short): each index entry one ROM item, its `art` the
         # cover of the art folder's file when it has one ("no_cover": a library that does not list it).
         recs = []
@@ -7026,16 +7223,19 @@ if tool == "busctl":
             files = art_of(e["id"])
             cover = {"cover": art + "/" + files[0]} if files and "no_cover" not in bugs else {}
             recs.append({"id": {"type": "s", "data": "rom:" + e["id"]}, "art": {"type": "a{ss}", "data": cover}})
-        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+        print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
         sys.exit(0)
     member = args[5]
     if member == "ListSystems":
         print('sa(sss) "ok" 0')
     elif member == "GetSettings":
-        print('sa{sv} "ok" 1 "artwork" b %s' % ("true" if artwork() else "false"))
+        print("Call failed: no answer" if "settings_silent" in bugs else 'sa{sv} "ok" 1 "artwork" b %s' % ("true" if artwork() else "false"))
     elif member == "SetSetting":
-        open(os.path.join(gd, "fake-artwork"), "w").write(args[-1])
-        print('s "ok"')
+        if "set_stuck" in bugs and args[-1] == "true":
+            print('s "failed"')
+        else:
+            open(os.path.join(gd, "fake-artwork"), "w").write(args[-1])
+            print('s "ok"')
     elif member == "DeleteArtwork":
         for n in os.listdir(art):
             os.remove(os.path.join(art, n))
@@ -7048,10 +7248,17 @@ if tool == "busctl":
 if tool == "systemctl":
     if args[0] == "restart":
         restart()
+    elif args == ["stop", "ruya-gamedata.service"]:
+        flush()
+        mark("fake-stopped")
+    elif args == ["stop", "ruya-romfetch@*"]:
+        mark("fake-helpers-stopped")
     elif args[0] == "is-active":
         print("inactive" if "down" in bugs else "active")
     elif args[0] == "list-units":
-        if "left" in bugs:
+        # gd_busy: an identified collection; ruya-gamedata runs a helper for a cover while artwork is on, and the one it
+        # ran before lives until it is stopped.
+        if "left" in bugs or "gd_busy" in bugs and (artwork() or not marked("fake-helpers-stopped")):
             print("ruya-romfetch@3-1-2.service loaded active running RuyaOS ROM fetch helper")
     elif args[0] == "show":
         deny = "127.0.0.0/8 ::1/128 169.254.0.0/16 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16"
@@ -7097,6 +7304,8 @@ if tool == "systemd-analyze":
 if tool == "probe":
     # vm-roms-probe.py romfetch <request>: what the real helper answers each caller.
     req = args[1]
+    if "term" in bugs:
+        os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     if who == "nobody":
         print("CONNECT EACCES")
     elif who == "root":
@@ -7138,13 +7347,18 @@ rf_reset() {
     rm -rf "${rf:?}/gd" "${rf:?}/coll" "${rf:?}/art" "${rf:?}/art-backup"
     mkdir -p "$rf/gd" "$rf/coll" "$rf/art"
     printf '%s' "$rf_index" > "$rf/gd/index.json"
+    printf '%s' "$rf_index" > "$rf/gd/fake-loaded"
+    printf '%s' "${FAKE_ARTWORK:-true}" > "$rf/gd/fake-artwork"
+    rm -f "$tmp/ruya-artwork-was"
+    [ -z "${FAKE_KEPT:-}" ] || echo "$FAKE_KEPT" > "$tmp/ruya-artwork-was"
 }
 romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
         ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 \
-        PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
+        FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
+rf_setting() { cat "$rf/gd/fake-artwork"; }
 out="$(romfetch check)"
 for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock is 600 ruya-gamedata" "PASS: ruya-romfetch exists and is in no other group" \
     "PASS: the helper unit has User=ruya-romfetch" "PASS: the helper unit has CapabilityBoundingSet=" "PASS: the helper unit has PrivateNetwork=no" \
@@ -7172,7 +7386,36 @@ expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
 [ -z "$(ls -A "$rf/art")" ] && pass "romfetch art: leaves no cover" || fail "romfetch art: leaves $(ls -A "$rf/art")"
 [ ! -d "$rf/coll/nes/$(printf 'c0ffee%026x' 40)" ] && pass "romfetch art: removes the entry's folder" || fail "romfetch art: leaves the entry's folder"
 [ ! -d "$rf/art-backup" ] && pass "romfetch art: removes its backup" || fail "romfetch art: leaves $rf/art-backup"
-[ "$(cat "$rf/gd/fake-artwork")" = true ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(cat "$rf/gd/fake-artwork")'"
+[ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(rf_setting)', kept '$(cat "$tmp/ruya-artwork-was" 2>&1)'"
+# RUY-1824: the art mode says what it empties; a console with artwork off has it off again after every mode, also after
+# a TERM in the middle; fetch pauses artwork and ends ruya-gamedata's own instances, so an identified collection's
+# cover fetch is no failure.
+out="$(FAKE_ARTWORK=false romfetch art)"
+expect_contains "romfetch art: says that it empties the art folder" "$out" "info: this mode EMPTIES $rf/art "
+expect_contains "romfetch art: passes with artwork off before it" "$out" "ALL CHECKS PASSED"
+[ "$(rf_setting)" = false ] && pass "romfetch art: artwork off is put back" || fail "romfetch art: artwork was off, is '$(rf_setting)'"
+out="$(FAKE_BUG=gd_busy romfetch fetch)"
+expect_contains "romfetch fetch: artwork is off for the mode" "$out" "PASS: SetSetting turns artwork off"
+expect_contains "romfetch fetch: ruya-gamedata's own cover fetch is no failure" "$out" "PASS: no helper instance is left running"
+expect_contains "romfetch fetch: gd_busy ends passed" "$out" "ALL CHECKS PASSED"
+[ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: puts the artwork setting back" || fail "romfetch fetch: artwork is '$(rf_setting)'"
+for m in fetch art; do
+    { FAKE_BUG=term romfetch "$m"; } >/dev/null 2>&1   # (braces: bash's own "Terminated" line too)
+    [ "$(rf_setting)" = true ] && [ ! -e "$tmp/ruya-artwork-was" ] && [ "$(cat "$rf/gd/index.json")" = "$rf_index" ] \
+        && pass "romfetch $m: a TERM still puts the artwork setting and the index back" || fail "romfetch $m: after a TERM artwork is '$(rf_setting)', the index '$(cat "$rf/gd/index.json")'"
+done
+# What a killed run kept is the console's setting: never replaced by what the run left, put back by the next.
+FAKE_ARTWORK=true FAKE_KEPT=false romfetch fetch >/dev/null
+[ "$(rf_setting)" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: a setting a killed run kept is put back, not overwritten" || fail "romfetch fetch: kept false, artwork is '$(rf_setting)'"
+out="$(FAKE_BUG=set_stuck romfetch fetch)"
+expect_contains "romfetch fetch: a restore the service refuses FAILs" "$out" "FAIL: the artwork setting was not put back: it was true, kept in $tmp/ruya-artwork-was"
+expect_contains "romfetch fetch: set_stuck ends failed" "$out" "SOME CHECKS FAILED"
+[ -f "$tmp/ruya-artwork-was" ] && pass "romfetch fetch: the refused value stays kept" || fail "romfetch fetch: the kept setting is gone"
+for m in fetch art; do
+    out="$(FAKE_BUG=settings_silent romfetch "$m")"
+    expect_contains "romfetch $m: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
+    [ "$(rf_setting)" = true ] && pass "romfetch $m: and is left alone" || fail "romfetch $m: artwork is '$(rf_setting)'"
+done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
     "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
@@ -8241,6 +8484,77 @@ out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/test.hex" PLAY_ROMPKG="$rd/non
 expect_contains "rom-door: without the sample's package it is SKIPPED, naming how to make it" "$out" "SKIPPED: no sample package at $rd/none.zip: zip samples/hello-recomp/package"
 expect_contains "rom-door: without the sample's package it exits 2" "$out" "exit 2"
 
+#@@ section play-romport uses rom-door-fake
+# RUY-1820: vm-play-check.sh romport, rom-door's port left installed for vm-roms-check.sh default-app. rom_port and what it
+# calls, as the file has them, over fakes of Play1's calls (they log to $rp/log): an install replaces an older copy and leaves
+# developer mode and the check's files as they were, also when the job fails; without its parts it is SKIPPED.
+echo "== vm-play-check.sh romport: rom-door's port left installed, and removed (RUY-1820) =="
+rp="$tmp/romport"; mkdir -p "$rp/bin"
+rp_id=org.example.hellorecomp_defaultapp
+printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [ -x "$2/payload/run" ] && cp "$2/play.json" "$4"\n' > "$rp/bin/ruya-pack"; chmod +x "$rp/bin/ruya-pack"
+{
+    cat <<'FAKEEOF'
+call() { [ "$1" = GetDeveloperMode ] && echo false; }
+parse() { cat; }
+dev_mode() { echo "dev_mode $1" >> "$rp/log"; }
+remove_app() { echo "remove_app $1" >> "$rp/log"; case ",${FAKE_BUG:-}," in *,remove_fails,*) return 1 ;; esac; }
+install_wait() {
+    [ -s "$1" ] || { echo "no package at $1"; return; }
+    echo "install $(python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["build"], "requires" in m)' "$1")" >> "$rp/log"
+    case ",${FAKE_BUG:-}," in *,job_fails,*) echo failed ;; *) echo ok ;; esac
+}
+FAKEEOF
+    for f in rom_sample_there rom_pkg rom_door_install rom_port id_of pkg_id; do
+        sed -n "/^$f() {/,/^}\$/p" "$here/vm-play-check.sh"
+    done
+    echo 'set -u; PLAY_MAX_ID_BYTES=120'
+    echo 'rom_port "$@"'
+} > "$rp/run.sh"
+romport() { # <install|remove>: in a folder and a log of its own; FAKE_BUG in the environment
+    rm -rf "$rp/work" "$rp/state" "$rp/log"; mkdir -p "$rp/work"; : > "$rp/log"
+    rp="$rp" rd_bin="${RP_CHIP8:-$rd/chip8}" rd_hex="$here/../samples/chip8/rom/test.ch8.hex" rd_pkg="$rd/in.zip" work="$rp/work" state="$rp/state" PLAY_PACK="${PLAY_PACK:-$rp/bin/ruya-pack}" \
+        PATH="$rd/bin:$PATH" bash "$rp/run.sh" "$1" defaultapp 2>&1
+    echo "exit $?"
+}
+out="$(romport install)"
+[ "$(echo "$out" | tail -2 | tr '\n' ' ')" = "play.$rp_id exit 0 " ] && pass "romport install: the app id last, exit 0" || fail "romport install: $out"
+[ "$(cat "$rp/log")" = "$(printf '%s\n' "remove_app play.$rp_id" 'dev_mode true' "install $rp_id 1 True" 'dev_mode false')" ] \
+    && pass "romport install: an older copy removed, developer mode on for the sample's own requires.rom and back" || fail "romport install did: $(tr '\n' ' ' < "$rp/log")"
+[ -z "$(find "$rp/work" "$rp/state" -type f 2>/dev/null)" ] && pass "romport install: no file of the package is left" || fail "romport install left: $(find "$rp/work" "$rp/state" -type f | tr '\n' ' ')"
+out="$(FAKE_BUG=job_fails romport install)"
+expect_contains "romport install: a failed job FAILs" "$out" "FAIL: the port's install: failed"
+expect_contains "romport install: a failed job is exit 1" "$out" "exit 1"
+[ "$(tail -1 "$rp/log")" = "dev_mode false" ] && [ -z "$(find "$rp/work" "$rp/state" -type f 2>/dev/null)" ] \
+    && pass "romport install: after a failed job developer mode and the files are as before" || fail "romport after a failed job: $(tr '\n' ' ' < "$rp/log")"
+out="$(FAKE_BUG=remove_fails romport install)"
+expect_contains "romport install: a copy that cannot be removed ends it" "$out" "exit 1"
+grep -q '^install' "$rp/log" && fail "romport installed over a copy it could not remove" || pass "romport install: nothing installed over a copy that stays"
+out="$(PLAY_PACK="$rp/none" romport install)"
+expect_contains "romport install: without ruya-pack it is SKIPPED" "$out" "SKIPPED: no ruya-pack at $rp/none"
+expect_contains "romport install: without ruya-pack exit 2" "$out" "exit 2"
+[ ! -s "$rp/log" ] && pass "romport install: a skip touches nothing" || fail "romport's skip did: $(tr '\n' ' ' < "$rp/log")"
+out="$(romport remove)"
+[ "$(cat "$rp/log")" = "remove_app play.$rp_id" ] && expect_contains "romport remove: the port goes through remove_app" "$out" "exit 0" || fail "romport remove did: $(tr '\n' ' ' < "$rp/log")"
+out="$(FAKE_BUG=remove_fails romport remove)"
+expect_contains "romport remove: a removal that fails is its exit status" "$out" "exit 1"
+out="$(RP_CHIP8="$rp/none" romport install)"
+expect_contains "romport install: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $rp/none"
+expect_contains "romport install: without the built sample exit 2" "$out" "exit 2"
+# The script itself reaches rom_port (as root, a fake id): the same skip, exit 2.
+printf '#!/bin/sh\necho 0\n' > "$rp/bin/id"; chmod +x "$rp/bin/id"
+out="$(PATH="$rp/bin:$PATH" PLAY_CHIP8="$rp/none" bash "$here/vm-play-check.sh" romport install defaultapp 2>&1; echo "exit $?")"
+[ "$out" = "$(printf '%s\n' "SKIPPED: no chip8 at $rp/none: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script" "exit 2")" ] \
+    && pass "romport: the script itself skips an install without the built sample" || fail "romport: the script without chip8: $out"
+
+#@@ section runner-setsid
+# RUY-1820: the runner refuses a setsid that drops the environment (its jobs would each start the runner again). VMT_ONLY
+# names no section, so that a runner without the refusal stops at the name instead of running anything.
+echo "== the runner: a setsid that drops the environment =="
+printf '#!/bin/sh\nexec env -i PATH="$PATH" "$@"\n' > "$tmp/setsid"; chmod +x "$tmp/setsid"
+out="$(env -u VMT_SECTION PATH="$tmp:$PATH" VMT_ONLY=no-such-section bash "$here/test-vm-checks.sh" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && expect_contains "runner: a setsid without the environment is refused" "$out" "no setsid here that keeps the environment ($tmp/setsid)" \
+    || fail "runner with a setsid without the environment: exit $rc, $out"
+
 #@@ section play-rom-tile slow uses rom-door-fake
 # RUY-1994 (ADR-048 A24): vm-play-check.sh rom-tile. Its own code (rom_tile_checks, rom_door_ready, rom_door_install,
 # rom_door_choice, start_app, start_monitor, rom_end and the judges, as the file has them) runs over a fake console: busctl is
@@ -8440,8 +8754,9 @@ fi
 #@@ section play-rom-build uses rom-door-fake
 # RUY-2146 (ADR-064): vm-play-check.sh rom-build. Its own code (rom_build_checks, rom_build_start, rom_stored and what they
 # call, as the file has them) runs over a fake console that keeps what the real one does: the installed build with its
-# signer, and the stored Always with the build and signer it was given to. The fake door goes through it at an install and
-# at its start, never while it is stopped. A bug variant breaks one rule; the check must name it.
+# signer, and the stored Always with the build and signer it was given to; ruya-library's Play with choices of both layers
+# likewise (RUY-2147), and the pin. The fake services go through them at an install and at their start, never while they are
+# stopped. A bug variant breaks one rule; the check must name it.
 echo "== vm-play-check.sh rom-build: an Always is for one build or one maker (RUY-2146) =="
 bu="$tmp/rombuild"; mkdir -p "$bu/guest" "$bu/bin"
 (cd "$here/../samples/hello-recomp/package" && python3 -c 'import os, sys, zipfile
@@ -8462,6 +8777,19 @@ answer_once() {
     ok "AnswerAccess ${4:-once} $1 ($2): ok"
     bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
 }
+play_with_as_shell() {
+    case "$1 ${2:-}" in
+        "PlayWithCandidates ss") echo "saa{sv} \"ok\" 1 1 \"app\" s \"play.$appid\"" ;;
+        "SetPlayWith sssb")
+            [ "$4" = "item:rom:$id" ] || { echo 's "invalid"'; return; }
+            has all_refused && [ "$6" = true ] && { echo 's "failed"'; return; }
+            cp "$work/installed" "$work/chosen-$6"; lib_files; echo 's "ok"' ;;
+        "PinItem ss") : > "$work/pin"; lib_files; echo 's "ok"' ;;
+        "PlayWith ss")
+            if counts chosen-true lib_; then echo "sss \"ok\" \"play.$appid\" \"item_all\""
+            else echo "sss \"ok\" \"play.$appid\" \"only\""; fi ;;
+    esac
+}
 PLATEOF
 } > "$bu/guest/vm-platform-check.sh"
 cat > "$bu/fakes.sh" <<'FAKEEOF'
@@ -8476,20 +8804,37 @@ port_plays() {
     mkdir -p "${log%/*}"
     XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$rom"
 }
-# "<build> <signer>" of the installed app and of the build the Always was given to; no file: none.
-counts() { # the stored Always is for the installed app
-    [ -f "$work/stored" ] && [ -f "$work/installed" ] || return 1
-    cmp -s "$work/stored" "$work/installed" && return 0
-    has any_build && return 0
+# "<build> <signer>" of the installed app and of the build a choice was made for; no file: none.
+counts() { # <the choice's file> [<the bugs' prefix>]: it is for the installed app
+    [ -f "$work/$1" ] && [ -f "$work/installed" ] || return 1
+    cmp -s "$work/$1" "$work/installed" && return 0
+    has "${2:-}any_build" && return 0
     local signer; signer="$(cut -d' ' -f2 "$work/installed")"
-    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/stored")" ] && ! has same_key_asks
+    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/$1")" ] && ! has "${2:-}same_key_asks"
 }
-follow() { # the door with a whole list of the installed apps
+follow_one() { # <the choice's file> [<the bugs' prefix>]
+    if counts "$@"; then cp "$work/installed" "$work/$1"; return 0; fi
+    has "${2:-}keeps_all" && return 0
+    [ ! -f "$work/installed" ] && has "${2:-}keeps_removed" && return 0
+    rm -f "$work/$1"
+}
+follow() { # the door and the library with a whole list of the installed apps
     [ -e "$work/down" ] && return 0
-    if counts; then cp "$work/installed" "$work/stored"; return 0; fi
-    has keeps_all && return 0
-    [ ! -f "$work/installed" ] && has keeps_removed && return 0
-    rm -f "$work/stored"
+    follow_one stored; follow_one chosen-false lib_; follow_one chosen-true lib_
+    { [ -f "$work/installed" ] || has lib_keeps_pin; } && ! has lib_unpins || rm -f "$work/pin"
+    lib_files
+}
+lib_files() { # ruya-library's two files
+    local all app="play.$appid" pin=""
+    [ ! -f "$work/pin" ] || pin="\"flatpak:$app\""
+    mkdir -p "$work/library"
+    for all in false true; do
+        [ ! -f "$work/chosen-$all" ] && echo '{"play_with":{}}' > "$work/library/$all" && continue
+        echo "{\"play_with\":{\"item:rom:$id\":{\"app\":\"$app\",\"commit\":\"$(cut -d' ' -f1 "$work/chosen-$all")\"}}}" > "$work/library/$all"
+    done
+    sed "s/^{/{\"home\":{\"pinned\":[$pin]},/" "$work/library/false" > "$work/library/p1.json"
+    mv "$work/library/true" "$work/library/all-profiles.console.json"
+    [ -f "$work/chosen-true" ] || rm "$work/library/all-profiles.console.json"
 }
 busctl() {
     case "$*" in
@@ -8505,7 +8850,7 @@ busctl() {
             echo "$(cat "$work/installed")" >> "$work/launches"
             bus_msg signal AppStarted "\"i\",\"play.$appid\""
             bus_msg method_call RequestRomAccess '"hash",{}'
-            if counts && ! has always_asks; then
+            if counts stored && ! has always_asks; then
                 bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
             else
                 bus_msg signal AccessRequested "\"req\",\"p1\",\"play.$appid\",\"hash\",{}"
@@ -8518,7 +8863,7 @@ systemctl() {
     case "$1" in
         stop) has starts_itself || : > "$work/down"; echo "stop ${*:2}" >> "$work/units" ;;
         start) rm -f "$work/down"; echo "start ${*:2}" >> "$work/units"; follow ;;
-        is-active) [ ! -e "$work/down" ] ;;
+        is-active) [ ! -e "$work/down" ] || { has library_back && [ "$3" = ruya-library.service ]; } ;;
     esac
 }
 install_wait() { cp "$1" "$work/installed"; follow; echo ok; }
@@ -8541,16 +8886,16 @@ PACKEOF
 chmod +x "$bu/bin/ruya-pack"
 {
     cat "$bu/fakes.sh"
-    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_stored rom_build_start rom_build_checks; do
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_stored rom_choose rom_chosen rom_library rom_build_start rom_build_checks; do
         sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
     done
     sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
     echo 'set -u'
-    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always=""'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always="" rd_choice="" rd_library="$work/library"'
     echo 'appid=org.example.hello'
     echo 'rom_build_checks; echo "always=$rd_always"; echo "fail=$fail"'
 } | sed "s|/var/home|$bu/home|g" > "$bu/run.sh"
-for f in rom_build_checks rom_build_start rom_stored rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+for f in rom_build_checks rom_build_start rom_stored rom_choose rom_chosen rom_library rom_door_choice rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
     grep -q "^$f() " "$bu/run.sh" || fail "rom-build fixture: $f is not taken from vm-play-check.sh"
 done
 rombuild() { # FAKE_BUG in the environment
@@ -8562,7 +8907,10 @@ out="$(rombuild)"
 for want in "build 1 installs unsigned" "AnswerAccess always $bu_id (build 1): ok" "build 1: the port read the ROM" "build 1: the Always is stored" \
     "build 1 again: 1 request(s), each ended, no card" "the Always of build 1 is gone" "AnswerAccess always $bu_id (build 2): ok" \
     "the Always went with the app, seen at the next start" "build 3 installs signed" "AnswerAccess always $bu_id (build 3): ok" \
-    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" "fail=0"; do
+    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" \
+    "build 1 is chosen for the game and pinned" "build 1: PlayWith has the choice" "build 2: PlayWith has no choice" "both choices of build 1 are gone, the pin is not" \
+    "its choices and its pin went with it" "build 3: PlayWith has no choice" "build 4: PlayWith has the choice" \
+    "build 4 has the choices and the pin of build 3" "fail=0"; do
     expect_contains "rom-build: $want" "$out" "$want"
 done
 expect_lacks "rom-build: no FAIL when all is well" "$out" "FAIL"
@@ -8575,6 +8923,14 @@ for case in "any_build:FAIL: after build 2 the Always of build 1 is still stored
     "keeps_all:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
     "keeps_removed:FAIL: the app was removed and its Always is still stored: sa(ssb)" \
     "starts_itself:FAIL: ruya-platform came back during the removal" \
+    "library_back:FAIL: ruya-library came back during the removal" \
+    "all_refused:FAIL: SetPlayWith item:rom:$bu_id play.org.example.hello_" \
+    "lib_any_build:FAIL: build 2: PlayWith: sss" \
+    "lib_keeps_all:FAIL: after build 2 the library keeps (choice, for all, pin): 1 1 1" \
+    "lib_unpins:FAIL: after build 2 the library keeps (choice, for all, pin): 0 0 0" \
+    "lib_keeps_removed:FAIL: the app was removed and the library keeps (choice, for all, pin): 1 1 0" \
+    "lib_keeps_pin:FAIL: the app was removed and the library keeps (choice, for all, pin): 0 0 1" \
+    "lib_same_key_asks:FAIL: build 4: PlayWith: sss" \
     "same_key_asks:FAIL: build 4 ends by itself: no AppExited" \
     "always_asks:FAIL: build 1 again ends by itself: no AppExited"; do
     out="$(FAKE_BUG="${case%%:*}" rombuild)"
@@ -9657,7 +10013,7 @@ if tool == "busctl":
         print('s "ok"')
     elif "ListRunning" in args:
         print('aa{sv} 1 1 "instance" s "%s"' % open(ii + "/state/running").read() if flag("running") else "aa{sv} 0")
-    elif "ListItems" in args:
+    elif args[-3:] == ["ListItems", "s", ""]:
         def s(v):
             return {"type": "s", "data": v}
         title = APP if "dup_wrongtitle" in bugs else "ROM Manager"
@@ -9666,7 +10022,7 @@ if tool == "busctl":
             inst.append({"id": s("flatpak:" + APP), "source": s("flatpak")})
         rec = {"id": s("flatpak:" + APP), "title": s(title), "source": s("flatpak"), "installations": {"type": "aa{sv}", "data": inst}}
         recs = [rec] + ([dict(rec)] if "dup_two" in bugs else [])
-        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+        print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
     sys.exit(0)
 if tool == "journalctl":
     if "-b" in args and "--since" in args and "avc" in bugs:
@@ -9820,7 +10176,7 @@ dl() { # <app id> <title>: a ListItems reply on stdin
     bash -c ". '$dlsrc'; dup_listed \"\$1\" \"\$2\"" _ "$1" "$2"
 }
 jl() { # <reply JSON of ListItems built by the fake>
-    FAKE_II="$ii" FAKE_BUG="$1" "$realpy" "$ii/fake.py" busctl --json=short call x y z ListItems
+    FAKE_II="$ii" FAKE_BUG="$1" "$realpy" "$ii/fake.py" busctl --json=short call x y z ListItems s ""
 }
 [ "$(jl "" | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')" = PASS ] && pass "dup_listed: one record, one installation, the image copy's title" || fail "dup_listed on a good reply: $(jl "" | dl org.ruyaos.RomManager "ROM Manager")"
 for case in "dup_two:2 records hold flatpak:org.ruyaos.RomManager" "dup_twoinst:holds 2 installations, want 1" "dup_wrongtitle:is titled 'org.ruyaos.RomManager', the image copy is 'ROM Manager'"; do
@@ -9828,7 +10184,7 @@ for case in "dup_two:2 records hold flatpak:org.ruyaos.RomManager" "dup_twoinst:
     expect_contains "dup_listed: ${case%%:*} FAILs" "$out" "FAIL: "
     expect_contains "dup_listed: ${case%%:*} says why" "$out" "${case#*:}"
 done
-out="$(printf '{"type":"aa{sv}","data":[[]]}' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
+out="$(printf '{"type":"saa{sv}","data":["ok",[]]}' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
 expect_contains "dup_listed: no record at all FAILs" "$out" "0 records hold flatpak:org.ruyaos.RomManager"
 out="$(echo 'not json' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
 expect_contains "dup_listed: no ListItems reply FAILs" "$out" "FAIL: no ListItems reply"
@@ -10214,11 +10570,13 @@ UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
-        ("Play", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
+        ("Play", "invalid-argument"), ("HasApp", "invalid-argument"), ("DefaultApp", "invalid-argument"),
+        ("ChooseDefaultApp", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
 # RUY-1834: the box art folder the fake roms-check.sh seeds and the fake DeleteArtwork empties.
 ROMART = os.environ.get("FAKE_ROMART", "")
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
-      "restarted": False, "request": "", "answered": False, "std": False, "changed": []})
+      "restarted": False, "request": "", "answered": False, "std": False, "changed": [],
+      "artwork": os.environ.get("FAKE_ARTWORK", "true") == "true"})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False):
@@ -10289,6 +10647,9 @@ def delete_artwork(i, user):
             os.remove(os.path.join(ROMART, f))
         if had and "art_unannounced" not in bugs:
             st["changed"] = had
+        # With artwork on ruya-gamedata fetches the covers again (RUY-1824).
+        if had and st["artwork"]:
+            open(os.path.join(ROMART, "%s-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
     return s
 common_tool()
 if tool == "probe":
@@ -10357,6 +10718,8 @@ if tool == "probe":
         elif word.startswith("OpenArt="):
             print(open_art(i, word.split("=", 1)[1], user), flush=True)
         elif word == "DeleteArtwork":
+            if "term" in bugs:
+                os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
             print("manage DeleteArtwork " + delete_artwork(i, user), flush=True)
         elif word.startswith("entries="):
             print("entries - - " + "|".join(st["changed"]) if st["changed"] else "entries none", flush=True)
@@ -10440,6 +10803,14 @@ if tool == "systemctl":
     elif "list-units" in args:
         list_units()
     save()
+    sys.exit(0)
+if tool == "busctl" and args[2:3] == ["org.ruyaos.GameData1"]:
+    if args[5] == "GetSettings":
+        print('sa{sv} "ok" 1 "artwork" b %s' % ("true" if st["artwork"] else "false"))
+    elif args[5] == "SetSetting":
+        st["artwork"] = args[-1] == "true"
+        save()
+        print('s "ok"')
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -10563,18 +10934,25 @@ esac
 SHEOF
 manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
     local rd="$1"
-    rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/tmp"
+    [ -z "${FAKE_KEPT:-}" ] || echo "$FAKE_KEPT" > "$rd/tmp/ruya-artwork-was"
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
     case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$mb_app"; dead_instance "$rd/run/1002" "$mb_app" ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
         FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" VMT_DEADLINES="$vmt_deadlines" \
-        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" manage > "$rd.out" 2>&1
+        CHECK_TMP="$rd/tmp" FAKE_PIDFILE="$rd/pid" RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" \
+        bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-platform-check.sh" "${MODE:-manage}" > "$rd.out" 2>&1
 }
+# artwork_of <run folder>: the setting at the run's end, and what is still kept of it.
+artwork_of() { printf '%s %s' "$(grep -o '"artwork": [a-z]*' "$1/state.json" | cut -d' ' -f2)" "$(cat "$1/tmp/ruya-artwork-was" 2>/dev/null)"; }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
 mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only,no_jobs play_unanswered,seed_failed hub_left art_rdwr,art_unannounced,art_leak art_refused,job_counts art_role_ignored std_stays,art_short leftover"
 manage "$mb/good" &
+FAKE_ARTWORK=false manage "$mb/artoff" &
+(FAKE_BUG=term manage "$mb/term" >/dev/null 2>&1; true) &
+(MODE=clean FAKE_KEPT=false manage "$mb/clean") &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
 out="$(cat "$mb/good.out")"
@@ -10611,6 +10989,13 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     expect_contains "platform manage: $want" "$out" "$want"
 done
 expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
+# RUY-1824: artwork is off for the mode (the fake fetches again after a DeleteArtwork when it is on) and as it was after
+# every end: a normal one, a TERM inside it, and `clean` after a killed run.
+expect_contains "platform manage: artwork is off for the mode" "$out" "PASS: artwork is off for the mode"
+[ "$(artwork_of "$mb/good")" = "true " ] && pass "platform manage: artwork on is put back" || fail "platform manage: artwork at the end '$(artwork_of "$mb/good")'"
+[ "$(artwork_of "$mb/artoff")" = "false " ] && pass "platform manage: artwork off stays off" || fail "platform manage: artwork was off, at the end '$(artwork_of "$mb/artoff")'"
+[ "$(artwork_of "$mb/term")" = "true " ] && pass "platform manage: a TERM still puts the artwork setting back" || fail "platform manage: after a TERM '$(artwork_of "$mb/term")'"
+[ "$(artwork_of "$mb/clean")" = "false " ] && pass "platform manage: clean puts back what a killed run kept" || fail "platform manage: after clean '$(artwork_of "$mb/clean")'"
 [ "$(cat "$mb/good/ruyaos.conf")" = "$(cat "$mb/ruyaos.conf.good")" ] && [ ! -e "$mb/good/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
 grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \
@@ -10685,8 +11070,251 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 15"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 18"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
+
+#@@ section roms-default-app uses door-fake
+# RUY-1817: vm-roms-check.sh default-app (ADR-048 A17, A31): ruya-platform's one call at Library1, and HasApp and DefaultApp
+# as the launched ROM Manager reads them. One fake door, Session1 and Library1 over busctl, runuser (the probe on the
+# manager's own connection), setpriv (the door's user), systemctl, journalctl, flatpak and date; FAKE_BUG breaks one fact.
+echo "== vm-roms-check.sh default-app: who plays a game, as the ROM Manager reads it (RUY-1817) =="
+dax="$tmp/defaultapp"; mkdir -p "$dax/bin"
+door_fake_lib "$dax"
+da_set=c0ffee00000000000000000000000022
+da_one=c0ffee00000000000000000000000023
+da_c8=c0ffee00000000000000000000000029
+da_port=play.org.example.hellorecomp_defaultapp
+sed "s/@FIXTURE_NS@/$fixture_ns/g; s/@ONE@/$da_one/g; s/@C8@/$da_c8/g; s/@PORT@/$da_port/g" > "$dax/fake.py" <<'PYEOF'
+import re
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
+MANAGER, EMU, ONE = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@ONE@"
+REMOTE, UID = "ruya-platform-test", 1001
+C8, PORT, OTHER = "@C8@", "@PORT@", "org.example.OtherEmu"
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": OTHER if "nes_taken" in bugs else "",
+      "port": False, "ported": False})
+def unit(app):
+    return "ruya-app-ruya-p1-%s.service" % app
+def plays(item):
+    """Library1's one set of who plays an item: the emulator of nes, for the system and its entry (with nes_taken another
+    one beside it); the port, for the chip8 entry alone, never for its system."""
+    if item == "rom:" + C8:
+        return [PORT] if st["port"] else []
+    if item not in ("system:nes", "rom:" + ONE):
+        return []
+    return ([EMU] if EMU in st["installed"] and st.get("emu") else []) + ([OTHER] if "nes_taken" in bugs else [])
+def low(*values):
+    return " ".join(str(v).lower() for v in values)
+common_tool()
+if tool == "playcheck":
+    verb = args[1]
+    if verb == "install":
+        if "port_skip" in bugs:
+            print("SKIPPED: no chip8 at /root/chip8")
+            sys.exit(2)
+        if "port_install_fails" in bugs:
+            st["port"] = True   # as a job that stops half way: the mode has to remove it
+            save()
+            print("FAIL: the port's install: failed")
+            sys.exit(1)
+        st["port"] = st["ported"] = True
+        save()
+        print(PORT)
+    elif "port_kept" in bugs:
+        print("FAIL: Play1.Remove of %s: busy -" % PORT)
+        sys.exit(1)
+    else:
+        st["port"] = False
+        save()
+    sys.exit(0)
+if tool == "probe":
+    user, role, rest = args[0], args[1], args[2:]
+    m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
+    if not m or not any(x["apid"] == m.group(1) for x in st["inst"].values()):
+        print("manage connect FileNotFoundError")
+        sys.exit(0)
+    for word in rest[1:]:
+        member, arg = word.split("=", 1)
+        if "library_failed" in bugs:
+            print("manage %s failed %s" % (member, low(*[False] * (1 if member == "HasApp" else 2))))
+        elif member == "HasApp" and arg not in (ONE, C8):
+            print("manage HasApp " + ("ok false" if "ghost_ok" in bugs else "not-found false"))
+        elif member == "HasApp" and arg == C8:
+            has = bool(plays("rom:" + arg)) and "port_hidden" not in bugs or "has_stuck" in bugs and st["ported"]
+            print("manage HasApp ok " + low(bool(has)))
+        elif member == "HasApp":
+            print("manage HasApp ok " + low("has_always" in bugs or ("has_never" not in bugs and bool(plays("rom:" + arg)))))
+        elif member == "DefaultApp":
+            if arg == "chip8" and st["port"] and "port_counted" in bugs:
+                print("manage DefaultApp ok false true Hello Recomp")
+                continue
+            there = bool(plays("system:" + arg))
+            chosen = there and st["choice"] == EMU or (there and "chosen_only" in bugs)
+            name = "" if not there else EMU if "app_id" in bugs else "Test Platform Emu"
+            print("manage DefaultApp ok %s %s" % (low(chosen and "chosen_lost" not in bugs, there or "installed_always" in bugs), name))
+    sys.exit(0)
+if tool == "flatpak":
+    verb = args[0]
+    if verb == "install":
+        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
+    elif verb == "uninstall":
+        st["installed"] = [a for a in st["installed"] if a not in args or (a == EMU and "emu_kept" in bugs)]
+    elif verb == "build-export" and os.path.basename(args[2]) == EMU:
+        meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
+        st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
+    elif verb == "remote-add" and REMOTE in args:
+        st["remote"] = True
+    elif verb == "remote-delete" and REMOTE in args:
+        st["remote"] = False
+    elif verb == "remotes" and st["remote"]:
+        print(REMOTE)
+    elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
+        sys.exit(1)
+    save()
+    sys.exit(0)
+if tool == "systemctl":
+    if "stop" in args:
+        for i in list(st["inst"].values()):
+            if scope(i) in args or "ruya-app-*.service" in args:
+                drop_instance(i, UID)
+    elif "list-units" in args:
+        list_units()
+    save()
+    sys.exit(0)
+# busctl; the door's user reaches it through setpriv (asdoor), as the bus policy of Library1 sees it.
+door = tool == "asdoor"
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if door and (method != "PlayWithCandidates" or "door_denied" in bugs) and method + "_open" not in bugs:
+    print("Call failed: Access denied")
+    sys.exit(1)
+if method == "Launch":
+    iid, cpid, apid = new_ids()
+    i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
+    launch_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    save()
+    print('ss "ok" "%s"' % unit(rest[1]))
+elif method == "PlayWithCandidates":
+    apps = plays(rest[2])
+    records = " ".join('2 "app" s "%s" "name" s "Test Platform Emu"' % a for a in apps)
+    print(('saa{sv} "ok" %d %s' % (len(apps), records)).rstrip())
+elif method == "PlayWith":
+    print('sss "none" "" ""')
+elif method == "SetPlayWith":
+    if rest[2] == "system:nes":
+        st["choice"] = rest[3]
+    save()
+    print('s "ok"')
+elif method == "ListRunning":
+    items = ['3 "instance" s "%s" "app_id" s "%s" "item" s ""' % (i["unit"], i["app"]) for i in st["inst"].values()]
+    print("aa{sv} %d %s" % (len(items), " ".join(items)))
+elif method == "Stop":
+    for i in list(st["inst"].values()):
+        if i["unit"] == rest[1]:
+            drop_instance(i, UID)
+    save()
+    print('s "ok"')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak systemctl journalctl busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$dax/fake.py" "$t" > "$dax/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$dax/bin/ldd"
+door_sleep "$dax/bin" "$dax/fake.py"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$dax/fake.py" > "$dax/bin/date"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$dax/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$dax/bin/id"
+# setpriv: the door's user and no other; runuser: the probe is the fake's, anything else runs as it is.
+printf '#!/bin/sh\n[ "$1 $2" = "--reuid=ruya-platform --regid=ruya-platform" ] || exit 9\nwhile [ "$1" != "--" ]; do shift; done\nshift 2\nexec "%s" "%s" asdoor "$@"\n' "$realpy" "$dax/fake.py" > "$dax/bin/setpriv"
+cat > "$dax/bin/runuser" <<SHIMEOF
+#!/bin/sh
+u=""
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift; done
+shift
+case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$dax/fake.py" probe "\$u" "\$@" ;; esac
+exec "\$@"
+SHIMEOF
+# The seeder is the script itself on an image; here its seed, ids and clean alone.
+cat > "$dax/roms-check.sh" <<SEEDEOF
+#!/bin/sh
+case "\$1" in
+seedids) if [ "\$2" = chip8 ]; then echo "$da_c8"; else echo "$da_set $da_one"; fi ;;
+seed) case ",\${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac; mkdir -p "\$FAKE_COLL" && echo "ALL CHECKS PASSED" ;;
+clean) rm -rf "\$FAKE_COLL" ;;
+esac
+SEEDEOF
+# The port is vm-play-check.sh romport's (its own section: play-romport).
+printf '#!/bin/sh\nexec "%s" "%s" playcheck "$@"\n' "$realpy" "$dax/fake.py" > "$dax/play-check.sh"
+chmod +x "$dax/bin/"*
+: > "$vmt_deadlines"   # every run passes it to the mode (ADR-058; the summary fails on a line in it)
+da_run() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
+    local rd="$1"
+    mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_ROMS_CHECK="$dax/roms-check.sh" PLAT_PLAY_CHECK="$dax/play-check.sh" PLAT_CHIP8_HEX="$here/../samples/chip8/rom/test.ch8.hex" VMT_DEADLINES="$vmt_deadlines" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$dax/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" default-app > "$rd.out" 2>&1
+    echo "exit $?" >> "$rd.out"
+}
+da_run "$dax/good" &
+for b in seed_fails door_denied SetPlayWith_open PlayWith_open library_failed has_always has_never ghost_ok installed_always chosen_only chosen_lost app_id emu_kept \
+    nes_taken port_skip port_install_fails port_hidden port_counted has_stuck port_kept; do
+    FAKE_BUG="$b" da_run "$dax/bug-$b" &
+done
+wait
+out="$(cat "$dax/good.out")"
+for want in "PASS: profile p1 is signed in" "PASS: GameData1 holds the seeded nes entries" "PASS: Library1 knows rom:$da_one" \
+    "PASS: ruya-platform may call PlayWithCandidates: system:nes, no app" "PASS: ruya-platform may not call SetPlayWith" \
+    "PASS: ruya-platform may not call PlayWith (" "PASS: no emulator: HasApp is ok false" \
+    "PASS: no emulator: DefaultApp (chosen, installed, name) is ok false false" "PASS: no emulator: that is what Library1 says" \
+    "PASS: HasApp of an id no entry has: not-found" "PASS: Library1 lists the fixture as the entry's candidate" \
+    "PASS: the only emulator: HasApp is ok true" "PASS: the only emulator: DefaultApp (chosen, installed, name) is ok false true Test Platform Emu" \
+    "PASS: the only emulator: that is what Library1 says" \
+    "PASS: the chosen emulator: DefaultApp (chosen, installed, name) is ok true true Test Platform Emu" \
+    "PASS: GameData1 holds the chip8 entry $da_c8" "PASS: Library1 lists the port $da_port as the ROM's candidate" \
+    "PASS: only a port: HasApp is ok true" "PASS: only a port: DefaultApp (chosen, installed, name) is ok false false" \
+    "PASS: only a port: that is what Library1 says" "PASS: the port uninstalled: HasApp is ok false" \
+    "PASS: the port uninstalled: DefaultApp (chosen, installed, name) is ok false false" "PASS: the port uninstalled: that is what Library1 says" \
+    "PASS: the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "roms default-app: $want" "$out" "$want"
+done
+expect_lacks "roms default-app: no FAIL when all is well" "$out" "FAIL"
+grep -q '"installed": \[\]' "$dax/good/state.json" && grep -q '"remote": false' "$dax/good/state.json" && grep -q '"choice": ""' "$dax/good/state.json" \
+    && grep -q '"inst": {}' "$dax/good/state.json" && grep -q '"port": false' "$dax/good/state.json" && [ ! -e "$dax/good/coll" ] \
+    && pass "roms default-app: the fixtures, the port, the remote, the choice, the manager and the seed are gone at the end" \
+    || fail "roms default-app: something the mode made is left: $(head -c 400 "$dax/good/state.json")"
+for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
+    "door_denied:FAIL: PlayWithCandidates system:nes as ruya-platform: Call failed: Access denied" \
+    "SetPlayWith_open:FAIL: SetPlayWith as ruya-platform: s \"ok\"" \
+    "PlayWith_open:FAIL: PlayWith as ruya-platform: sss \"none\"" \
+    "library_failed:FAIL: no emulator: HasApp is 'failed false'" \
+    "has_always:FAIL: no emulator: HasApp is 'ok true', Library1's candidates of the entry: false" \
+    "has_never:FAIL: the only emulator: HasApp is 'ok false', Library1's candidates of the entry: true" \
+    "ghost_ok:FAIL: HasApp of an id no entry has: 'ok false', want not-found" \
+    "installed_always:FAIL: no emulator: DefaultApp is 'ok false true'" \
+    "chosen_only:FAIL: the only emulator: DefaultApp is 'ok true true Test Platform Emu'" \
+    "chosen_lost:FAIL: the chosen emulator: DefaultApp is 'ok false true Test Platform Emu'" \
+    "app_id:FAIL: the only emulator: DefaultApp is 'ok false true ${fixture_ns}.TestPlatformA'" \
+    "emu_kept:FAIL: left on the VM after the mode: ${fixture_ns}.TestPlatformA" \
+    "nes_taken:FAIL: another app plays nes, the player's choice for it is left alone" \
+    "port_install_fails:FAIL: the port is not installed: FAIL: the port's install: failed" \
+    "port_hidden:FAIL: only a port: HasApp is 'ok false', Library1's candidates of the entry: true" \
+    "port_counted:FAIL: only a port: DefaultApp is 'ok false true Hello Recomp'" \
+    "has_stuck:FAIL: the port uninstalled: HasApp is 'ok true', Library1's candidates of the entry: false" \
+    "port_kept:FAIL: the port was not removed: FAIL: Play1.Remove of $da_port: busy -"; do
+    out="$(cat "$dax/bug-${case%%:*}.out" 2>&1)"
+    expect_contains "roms default-app: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms default-app: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+grep -q '"choice": "org.example.OtherEmu"' "$dax/bug-nes_taken/state.json" && pass "roms default-app: a choice of another emulator of nes is left as it was" \
+    || fail "roms default-app: the player's choice for nes: $(head -c 400 "$dax/bug-nes_taken/state.json")"
+for b in port_install_fails port_hidden port_counted has_stuck; do
+    grep -q '"port": false' "$dax/bug-$b/state.json" && [ ! -e "$dax/bug-$b/coll" ] && pass "roms default-app: $b leaves no port and no seeded ROM" || fail "roms default-app: $b left the port or the seed"
+done
+out="$(cat "$dax/bug-port_skip.out")"
+expect_contains "roms default-app: without the built sample the port step says SKIP" "$out" "SKIP: the port step: no chip8 at /root/chip8"
+expect_contains "roms default-app: and the rest of the mode still passes" "$out" "ALL CHECKS PASSED"
 
 #@@ section rom-manager uses door-fake
 # RUY-1662: vm-rom-manager-check.sh play (ADR-048 A12): the real RomManager, launched by Session1, asks the manager door to
@@ -10738,6 +11366,9 @@ if tool == "probe":
                 answer = "failed"
             elif "play_other" in bugs:
                 answer = "not-found"
+            # By what is installed, as the shell reads it: no emulator of chip8, no-app ("no_app_ok": a shell that says ok).
+            if answer == "ok" and C8 not in st["installed"] and "no_app_ok" not in bugs:
+                answer = "no-app"
             if "play_unanswered" in bugs:
                 print("response none", flush=True)
             else:
@@ -10759,7 +11390,7 @@ if tool == "key":
     st["keys"] = st.get("keys", 0) + 1
     seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
     if seen and "art_silent" not in bugs:
-        words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is read (webp, 200 x 300)"
+        words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is decoded (webp, 200 x 300)"
         st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
     save()
     sys.exit(0)
@@ -10822,7 +11453,10 @@ if method == "Launch":
     print('ss "ok" "%s"' % unit(app))
 elif method == "PlayWithCandidates":
     listed = C8 in st["installed"] and st.get("emu") and "no_candidate" not in bugs
-    print('sa{sv} "ok" 1 1 "app" s "%s"' % C8 if listed else 'sa{sv} "ok" 0')
+    if "other_emulator" in bugs and C8 not in st["installed"]:
+        print('saa{sv} "ok" 1 1 "app" s "org.example.Chip8"')
+    else:
+        print('saa{sv} "ok" 1 1 "app" s "%s"' % C8 if listed else 'saa{sv} "ok" 0')
 elif method == "SetPlayWith":
     if rest[3] == "":
         st["choice"] = ""
@@ -10917,7 +11551,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
 # vm-inject-key.py: the key goes to the fake.
 printf 'import os, sys\nos.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake.py"), "key"] + sys.argv[1:])\n' > "$rmx/key.py"
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
+rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_app_ok other_emulator no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -10930,6 +11564,7 @@ for b in $rm_art_bugs; do (MODE=art FAKE_BUG="$b" rmplay "$rmx/art-$b" "$rmx/non
 wait
 out="$(cat "$rmx/good.out")"
 for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry $rm_id" \
+    "PASS: Library1 knows rom:$rm_id" "PASS: no installed app plays it" "PASS: Play($rm_id) with no emulator installed: ManageResponse(req-play, no-app)" \
     "the chip8 fixture is built" "chip8 installed" "Library1 lists rom:$rm_id with the fixture as its Play with candidate" \
     "SetPlayWith system:chip8 the fixture: ok" "Launch $rm_app through Session1: ruya-app-ruya-p1-$rm_app.service" \
     "ruya-session sent the door its launch record (app-flatpak-$rm_app-" "RomsManage.Play($rm_id) from the manager: ok, request req-play" \
@@ -10946,14 +11581,14 @@ expect_lacks "rom manager: no FAIL when all is well" "$out" "FAIL"
     && grep -q '"choice": ""' "$rmx/good/state.json" && grep -q '"inst": {}' "$rmx/good/state.json" && [ ! -e "$rmx/good/coll" ] \
     && pass "rom manager: the fixtures, the remote, the choice, every instance and the planted entry are gone at the end" \
     || fail "rom manager: something the mode made is left: $(head -c 400 "$rmx/good/state.json") coll: $(ls "$rmx/good" | tr '\n' ' ')"
-grep -q '"plays": 1' "$rmx/good/state.json" && pass "rom manager: one Play when the shell answers ok at once" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
+grep -q '"plays": 2' "$rmx/good/state.json" && pass "rom manager: one Play answered no-app, one ok, neither asked again" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
 out="$(cat "$rmx/check.out")"
 expect_contains "rom manager: check passes" "$out" "ALL CHECKS PASSED"
 expect_contains "rom manager: check is play" "$out" "the game is starting"
-expect_contains "rom manager: and art" "$out" "PASS: the app read the cover: webp, 200 x 300"
+expect_contains "rom manager: and art" "$out" "PASS: the app decoded the cover: webp, 200 x 300"
 # art (RUY-1800): the app's own word that it read the planted WebP cover; no chip8 sample is needed.
 out="$(cat "$rmx/art.out")"
-for want in "GameData1 holds the chip8 entry $rm_id with a cover" "Launch $rm_app through Session1" "PASS: the app read the cover: webp, 200 x 300" \
+for want in "GameData1 holds the chip8 entry $rm_id with a cover" "Launch $rm_app through Session1" "PASS: the app decoded the cover: webp, 200 x 300" \
     "the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "rom manager art: $want" "$out" "$want"
 done
@@ -10975,6 +11610,8 @@ for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_candidate:FAIL: Library1 does not list the fixture as a candidate for rom:$rm_id" \
     "setplay_refused:FAIL: SetPlayWith system:chip8: s \"invalid\"" \
     "no_manager_record:FAIL: no 'p1 app-flatpak-$rm_app-" \
+    "no_app_ok:FAIL: Play with no emulator installed: 'ok'" \
+    "other_emulator:FAIL: candidates before the fixture is installed: saa{sv} \"ok\" 1 1 \"app\" s \"org.example.Chip8\"" \
     "play_refused:FAIL: the manager's Play: 'manage Play not-allowed" \
     "play_failed:FAIL: the shell's answer to the Play: 'failed'" \
     "play_other:FAIL: the shell's answer to the Play: 'not-found'" \
@@ -11000,12 +11637,12 @@ expect_contains "rom manager: hub_left says to reset the console" "$out" "vm-got
 expect_lacks "rom manager: hub_left asks nothing of the shell" "$out" "Launch"
 # The shell is asked again while it answers failed (the manager's window is not in front yet), up to the tries; any other
 # answer is final.
-grep -q '"plays": 3' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
-grep -q '"plays": 1' "$rmx/bug-play_other/state.json" && pass "rom manager: not-found is final, asked once" || fail "rom manager: plays with not-found: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_other/state.json")"
+grep -q '"plays": 6' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more (before the install and after it)" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
+grep -q '"plays": 2' "$rmx/bug-play_other/state.json" && pass "rom manager: not-found is final, asked once each time" || fail "rom manager: plays with not-found: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_other/state.json")"
 out="$(cat "$rmx/bug-late_front.out")"
 expect_contains "rom manager: a shell that answers failed at first and ok at the second ask passes" "$out" "the shell answered the request: ManageResponse(req-play, ok)"
 expect_contains "rom manager: late_front ends passed" "$out" "ALL CHECKS PASSED"
-grep -q '"plays": 2' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
+grep -q '"plays": 3' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice before the no-app, once after it" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
 # leftover (no bug): a dead RomManager folder from an earlier run and the Launch's folder written after Launch answered;
 # the mode skips the newest folder from before the Launch, so it finds the run's own instance.
 out="$(cat "$rmx/bug-leftover.out")"
@@ -11581,6 +12218,104 @@ for line in "/bin/sh /tmp/tmp.AbCdEf0123/bin/podman build --target first-party-t
 done
 grep -q '^#!/bin/sh$' <<<"$(sed -n '/^cat > "\$fpr\/bin\/podman" <<.FP.$/{n;p;q}' "$here/test-vm-checks.sh")" \
     && pass "linux-bash builds: the fake podman above is a /bin/sh script (the shape the not-a-build case uses)" || fail "linux-bash builds: the fake podman's first line changed; update the not-a-build case"
+
+#@@ section ci-services-linux
+# RUY-2192: ci-services-linux.sh with a fake podman and no image build (a fake pgrep), on a small repository of its own:
+# what is green, red or "could not run", and that its work folder is gone after each.
+cis="$tmp/cis"; mkdir -p "$cis/repo/scripts" "$cis/bin"
+cp "$here/ci-services-linux.sh" "$here/linux-bash.sh" "$cis/repo/scripts/"
+mkdir -p "$cis/repo/.git/info" && printf 'output/\n' > "$cis/repo/.git/info/exclude"
+git -C "$cis/repo" -c init.defaultBranch=main init -q
+git -C "$cis/repo" add -A
+git -C "$cis/repo" -c user.name=check -c user.email=check@example.org commit -q -m fixture
+cat > "$cis/bin/podman" <<'CISEOF'
+#!/bin/bash
+echo "$*" >> "$CIS/calls"
+case "$1" in
+    image) exit "${FAKE_NO_IMAGE:-0}" ;;
+    rm) exit 0 ;;
+esac
+case "$*" in
+    *"cp -a /root/.cargo"*) echo "rustc 1.2.3 (fake)"; exit "${FAKE_PREP_RC:-0}" ;;
+    *"cargo fetch"*) printf '%s\n' "${FAKE_FETCH_OUT:-}"; exit "${FAKE_FETCH_RC:-0}" ;;
+    *"cargo test"*) printf '%s\n' "${FAKE_TEST_OUT:-test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured}"
+        # Another run of this checkout writes its own log meanwhile.
+        [ -z "${FAKE_OTHER_LOG:-}" ] || printf '%s\n' "$FAKE_OTHER_LOG" > "$CIS/repo/output/ci-services-linux.log"
+        [ -z "${FAKE_HANG:-}" ] || exec /usr/bin/sleep 120
+        exit "${FAKE_TEST_RC:-0}" ;;
+esac
+exit 99
+CISEOF
+printf '#!/bin/sh\nexit "${FAKE_BUILD:-1}"\n' > "$cis/bin/pgrep"
+chmod +x "$cis/bin/"*
+mkdir -p "$cis/work"
+export CIS="$cis" RUYA_CI_WORK_ROOT="$cis/work"
+marker="$cis/repo/output/last-green-linux-services.txt"
+# <name> <exit code> <needle in the output>, the fake's variables from the caller's prefix
+cis_case() {
+    local out code work
+    rm -f "$cis/calls" "$marker"
+    out="$(PATH="$cis/bin:$PATH" bash "$cis/repo/scripts/ci-services-linux.sh" 2>&1)"; code=$?
+    [ "$code" = "$2" ] && pass "ci-services $1: exit $2" || fail "ci-services $1: exit $code, wanted $2: $out"
+    expect_contains "ci-services $1: says it" "$out" "$3"
+    [ "$(wc -l <<<"$out")" -le 15 ] || fail "ci-services $1: a summary of more than 15 lines: $out"
+    if [ "$2" = 0 ]; then
+        grep -q "^commit $(git -C "$cis/repo" rev-parse HEAD)\$" "$marker" 2>/dev/null && pass "ci-services $1: marker for HEAD" || fail "ci-services $1: no marker for HEAD"
+    else
+        [ ! -e "$marker" ] && pass "ci-services $1: no marker" || fail "ci-services $1: wrote a marker"
+    fi
+    work="$(grep -o "$cis/work/ruya-ci-services\.[^:/]*" "$cis/calls" 2>/dev/null | head -1)"
+    if [ -n "$work" ]; then
+        [ ! -e "$work" ] && pass "ci-services $1: its work folder is gone" || { fail "ci-services $1: left $work"; rm -rf "$work"; }
+    fi
+}
+# A day-old folder of a killed run goes; a young one, one a run holds and one of another name stay.
+other="$cis/work/ruya-ci-services.young1"
+left="$cis/work/ruya-ci-services.killed"; held="$cis/work/ruya-ci-services.held01"; foreign="$cis/work/ruya-ci-shell.older1"
+mkdir -p "$other" "$left/target" "$held" "$foreign"
+touch -d '2 days ago' "$left" "$held" "$foreign"
+exec 8<"$held"; flock -n 8 || fail "ci-services: the fixture could not lock its folder"
+cis_case "green" 0 "tests: 7 passed, 0 failed, 1 ignored"
+runs="$(grep '^run ' "$cis/calls")"
+[ "$(grep -c . <<<"$runs")" = 3 ] && [ "$(grep -c -- '--network=none' <<<"$runs")" = 3 ] \
+    && pass "ci-services green: three containers, none with a network" || fail "ci-services green: not three containers without a network: $runs"
+[ "$(grep -c -- '--user 1000:1000 .* cargo \(fetch\|test\) --.*' <<<"$runs")" = 2 ] \
+    && pass "ci-services green: cargo runs as uid 1000" || fail "ci-services green: cargo not as uid 1000: $runs"
+expect_contains "ci-services green: CI's test line, offline" "$runs" "cargo test --features ruya-platform/dev-mock --locked --offline --no-fail-fast -j 6"
+[ -d "$other" ] && pass "ci-services green: another run's young folder stays" || fail "ci-services green: removed a young folder of another run"
+[ ! -e "$left" ] && pass "ci-services green: a killed run's day-old folder is removed" || fail "ci-services green: a day-old leftover stayed"
+[ -d "$held" ] && pass "ci-services green: a day-old folder a run holds stays" || fail "ci-services green: removed a folder that is in use"
+[ -d "$foreign" ] && pass "ci-services green: a folder of another name stays" || fail "ci-services green: removed a folder of another name"
+exec 8<&-
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'test a::b ... FAILED\ntest result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test" 10 "test a::b ... FAILED"
+FAKE_TEST_RC=101 FAKE_TEST_OUT='error[E0425]: cannot find value' cis_case "a build error" 10 "E0425"
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: failed to write x: No space left on device\n' cis_case "a full disk" 4 "out of disk or memory"
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: No space left on device\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test that names a full disk" 10 "RED"
+FAKE_TEST_RC=137 cis_case "a killed container" 4 "ended with 137"
+FAKE_TEST_RC=137 FAKE_TEST_OUT=$'test a::b ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test, then a killed container" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='test a::b ... FAILED' cis_case "a failed test of a binary that was killed" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='error[E0425]: cannot find value' cis_case "a compile error, then a killed container" 10 "RED"
+FAKE_TEST_RC=137 FAKE_TEST_OUT='error: could not compile `x` (lib)' cis_case "a syntax error, then a killed container" 10 "RED"
+FAKE_TEST_RC=101 FAKE_TEST_OUT='error: expected `;`' FAKE_OTHER_LOG='error: No space left on device' cis_case "another run's log" 10 "RED"
+expect_contains "ci-services another run's log: the kept log is this run's" "$(cat "$cis/repo/output/ci-services-linux.log")" 'error: expected `;`'
+FAKE_HANG=1 RUYA_CI_LIMIT_SECS=5 cis_case "a hung test" 4 "the time limit of"
+grep -q '^rm -f ruya-ci-services-' "$cis/calls" && pass "ci-services a hung test: the container is ended" || fail "ci-services a hung test: no podman rm: $(cat "$cis/calls")"
+FAKE_HANG=1 RUYA_CI_LIMIT_SECS=5 FAKE_TEST_OUT='test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test, then a hang" 10 "RED"
+FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: no matching package named `x` found' cis_case "a missing crate" 7 "a crate is missing offline"
+FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: cannot update the lock file x because --locked was passed to prevent this' cis_case "a stale Cargo.lock" 10 "RED"
+FAKE_FETCH_RC=125 cis_case "a container that does not start" 4 "cargo fetch ended with 125"
+FAKE_PREP_RC=1 cis_case "a work folder that cannot be prepared" 4 "could not be prepared"
+FAKE_NO_IMAGE=1 cis_case "no image" 6 "no image localhost/ruyaos-cache:services-build"
+FAKE_BUILD=0 cis_case "an image build" 3 "an image or disk build runs"
+# A worktree's .git is a file that names the git folder, with a Windows path when Windows git made the worktree
+# (stood for here by "Z:" and a fake wslpath).
+git -C "$cis/repo" worktree add -q "$cis/tree" -b side
+cp -r "$cis/repo/scripts/." "$cis/tree/scripts/"
+sed -i 's|^gitdir: |gitdir: Z:|' "$cis/tree/.git"
+printf '#!/bin/sh\necho "${2#Z:}"\n' > "$cis/bin/wslpath"; chmod +x "$cis/bin/wslpath"
+rm -f "$cis/calls"
+out="$(PATH="$cis/bin:$PATH" bash "$cis/tree/scripts/ci-services-linux.sh" 2>&1)" && [ -s "$cis/tree/output/last-green-linux-services.txt" ] \
+    && pass "ci-services worktree: its .git file leads to the commit" || fail "ci-services worktree: $out"
 
 #@@ end
 if [ -e "$vmt_deadlines" ]; then

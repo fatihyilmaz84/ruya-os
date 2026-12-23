@@ -45,6 +45,7 @@ use crate::gamedata::{
     Setting, SystemCount,
 };
 use crate::identity::{FileError, Procfs, Reply, Users};
+use crate::library1::{DefaultApp, LibraryRefusal, PlayApps, PlayWith};
 use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
@@ -1017,6 +1018,13 @@ impl MockGameData {
         self.delete(&[id.to_owned()]) == 1
     }
 
+    /// The system of the entry `id`, "" when it needs one; `None` when there is no such entry.
+    fn system_of(&self, id: &str) -> Option<String> {
+        let entries = self.entries.lock().ok()?;
+        let entry = entries.iter().find(|e| e.id == id)?;
+        Some(entry.system.clone())
+    }
+
     /// The member names OpenEntry opens for `id`, as GameData1's `served` finds the entry: one
     /// that needs a system (system "") is not served and answers `not-found`, like a missing id.
     /// Off Linux nothing is opened (no fd type), so only the tests call it there.
@@ -1530,6 +1538,130 @@ fn installed_apps(scenario: &Instances) -> AppList {
     })
 }
 
+/// The one app every system of the mock has until `SetPlayApps` says otherwise.
+pub const MOCK_EMULATOR: &str = "Mock Emulator";
+/// `SetPlayApps`: this many titles at most, each of at most this many bytes.
+const MAX_PLAY_APPS: usize = 16;
+const MAX_PLAY_APP: usize = 128;
+
+/// The apps of an item, by title, and the one a player chose ("" for none).
+type AppsOf = (Vec<String>, String);
+
+/// The mock's Library1 for the manager door: which apps play what (RUY-1817). A game has its
+/// system's apps and the ports made for it, as Library1 has them (ADR-048 A13.2).
+pub struct MockLibrary {
+    gd: Arc<MockGameData>,
+    /// By item, `system:<id>` or `rom:<entry id>`; a system not in it has [`MOCK_EMULATOR`], a game
+    /// not in it has no port.
+    apps: Mutex<BTreeMap<String, AppsOf>>,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+/// An item as the mock knows it.
+enum Played {
+    System(String),
+    /// The entry's system.
+    Game(String),
+}
+
+impl MockLibrary {
+    pub fn new(gd: Arc<MockGameData>) -> MockLibrary {
+        MockLibrary {
+            gd,
+            apps: Mutex::default(),
+            stopped: false.into(),
+        }
+    }
+
+    /// `item` read as Library1 reads it.
+    fn played(&self, item: &str) -> Result<Played, LibraryRefusal> {
+        if let Some(system) = item.strip_prefix("system:") {
+            let systems = image_systems().map_err(|_| LibraryRefusal::Failed)?;
+            return if systems.contains(system) {
+                Ok(Played::System(system.to_owned()))
+            } else {
+                Err(LibraryRefusal::Invalid)
+            };
+        }
+        match item.strip_prefix("rom:") {
+            Some(id) if valid_entry_id(id) => {
+                let system = self.gd.system_of(id).filter(|system| !system.is_empty());
+                system.map(Played::Game).ok_or(LibraryRefusal::Unknown)
+            }
+            _ => Err(LibraryRefusal::Invalid),
+        }
+    }
+
+    /// `SetPlayApps`: the apps of `item` from now on.
+    fn set(&self, item: &str, names: Vec<String>, chosen: &str) -> Status {
+        let distinct: BTreeSet<&String> = names.iter().collect();
+        let known = names.iter().any(|name| name == chosen);
+        if names.len() > MAX_PLAY_APPS
+            || distinct.len() != names.len()
+            || names.iter().any(|name| arg(name, MAX_PLAY_APP).is_err())
+            || !(chosen.is_empty() || known)
+        {
+            return Status::InvalidArgument;
+        }
+        match self.played(item) {
+            Ok(Played::Game(_)) if !chosen.is_empty() => return Status::InvalidArgument,
+            Ok(_) => {}
+            Err(LibraryRefusal::Unknown) => return Status::NotFound,
+            Err(LibraryRefusal::Invalid) => return Status::InvalidArgument,
+            Err(LibraryRefusal::Failed) => return Status::Failed,
+        }
+        let Ok(mut apps) = self.apps.lock() else {
+            return Status::Failed;
+        };
+        apps.insert(item.to_owned(), (names, chosen.to_owned()));
+        Status::Ok
+    }
+
+    fn of_system(&self, system: &str) -> Result<AppsOf, LibraryRefusal> {
+        let apps = self.apps.lock().map_err(|_| LibraryRefusal::Failed)?;
+        let own = apps.get(&format!("system:{system}")).cloned();
+        Ok(own.unwrap_or_else(|| (vec![MOCK_EMULATOR.to_owned()], String::new())))
+    }
+
+    /// The player's choice in the shell's picker for `system`: its first app that is not chosen
+    /// yet. Without an app nothing changes.
+    fn choose(&self, system: &str) {
+        let Ok((names, chosen)) = self.of_system(system) else {
+            return;
+        };
+        let next = names.iter().find(|name| **name != chosen).cloned();
+        if let (Some(next), Ok(mut apps)) = (next, self.apps.lock()) {
+            apps.insert(format!("system:{system}"), (names, next));
+        }
+    }
+}
+
+impl PlayWith for MockLibrary {
+    async fn play_apps(&self, _profile: &str, item: &str) -> Result<PlayApps, LibraryRefusal> {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err(LibraryRefusal::Failed);
+        }
+        let (system, ported) = match self.played(item)? {
+            Played::System(system) => (system, false),
+            Played::Game(system) => {
+                let apps = self.apps.lock().map_err(|_| LibraryRefusal::Failed)?;
+                let ported = apps.get(item).is_some_and(|(ports, _)| !ports.is_empty());
+                (system, ported)
+            }
+        };
+        let (names, chosen) = self.of_system(&system)?;
+        let default = match &names[..] {
+            _ if !chosen.is_empty() => Some((chosen, true)),
+            [only] => Some((only.clone(), false)),
+            _ => None,
+        };
+        Ok(PlayApps {
+            installed: ported || !names.is_empty(),
+            default: default.map(|(name, chosen)| DefaultApp { name, chosen }),
+        })
+    }
+}
+
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
 /// interface sets), the service's own Manage (unchecked, as its `--session`), Roms and RomsManage
 /// over the mock's collection at `/org/ruyaos/Platform1`, and the control interface at
@@ -1540,7 +1672,7 @@ pub struct Objects {
     pub lifecycle: MockLifecycle,
     pub manage: ManageIface<MockGameData>,
     pub roms: RomsIface<MockGameData>,
-    pub roms_manage: RomsManageIface<MockGameData>,
+    pub roms_manage: RomsManageIface<MockGameData, MockLibrary>,
     pub control: MockIface,
     pub opened: async_channel::Receiver<()>,
 }
@@ -1560,6 +1692,7 @@ impl Objects {
         };
         let (wake, opened) = async_channel::bounded(1);
         let apps = Arc::new(installed_apps(&scenario));
+        let library = Arc::new(MockLibrary::new(gd.clone()));
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
             manage: ManageIface::new(
@@ -1570,8 +1703,14 @@ impl Objects {
                 after.clone(),
             ),
             roms: RomsIface::new(core.clone(), gd.clone(), apps, after.clone(), wake.clone()),
-            roms_manage: RomsManageIface::new(core.clone(), gd.clone(), after, wake),
-            control: MockIface::new(core, scenario, faults, gd),
+            roms_manage: RomsManageIface::new(
+                core.clone(),
+                gd.clone(),
+                library.clone(),
+                after,
+                wake,
+            ),
+            control: MockIface::new(core, scenario, faults, gd, library),
             opened,
         }
     }
@@ -1583,6 +1722,7 @@ pub struct MockIface {
     scenario: Arc<Instances>,
     faults: Faults,
     gd: Arc<MockGameData>,
+    library: Arc<MockLibrary>,
 }
 
 impl MockIface {
@@ -1591,12 +1731,14 @@ impl MockIface {
         scenario: Arc<Instances>,
         faults: Faults,
         gd: Arc<MockGameData>,
+        library: Arc<MockLibrary>,
     ) -> MockIface {
         MockIface {
             core,
             scenario,
             faults,
             gd,
+            library,
         }
     }
 
@@ -1737,8 +1879,8 @@ impl MockIface {
     }
 
     /// `AnswerManage`: with "ok", a delete takes the request's entries out (announced), a
-    /// start-import starts a job for the request's profile and a play changes nothing (the
-    /// launch is the shell's); then the door's `answer`, as
+    /// start-import starts a job for the request's profile, a choose-default-app chooses the
+    /// system's next app and a play changes nothing (the launch is the shell's); then the door's `answer`, as
     /// Manage.AnswerManage. The answer's status and the job ("" for none).
     fn answer(&self, request: &str, status: &str) -> (Status, String) {
         let Ok(request) = arg(request, crate::limits::MAX_REQUEST) else {
@@ -1753,10 +1895,11 @@ impl MockIface {
         };
         let mut job = String::new();
         if status == Status::Ok.as_str() {
-            match (p.action.as_str(), p.args.get("ids")) {
+            match (p.action.as_str(), p.args.values().next()) {
                 ("delete", Some(ArgValue::Strs(ids))) => {
                     self.gd.delete(ids);
                 }
+                ("choose-default-app", Some(ArgValue::Str(system))) => self.library.choose(system),
                 ("start-import", _) => job = self.gd.start_import(&p.profile),
                 // Anything else, a play included, has no GameData1 side: the shell starts the
                 // game (RUY-1416), and the mock's collection and jobs stay as they are.
@@ -1910,6 +2053,15 @@ impl MockIface {
 
     async fn set_import_available(&self, available: bool) -> String {
         self.gd.set_import_available(available).as_str().to_owned()
+    }
+
+    async fn set_play_apps(&self, item: &str, names: Vec<String>, chosen: &str) -> String {
+        self.library.set(item, names, chosen).as_str().to_owned()
+    }
+
+    async fn stop_library(&self, stopped: bool) -> String {
+        self.library.stopped.store(stopped, Ordering::Relaxed);
+        Status::Ok.as_str().to_owned()
     }
 
     async fn restart_game_data(&self) -> String {
@@ -2255,7 +2407,69 @@ mod tests {
         let store = Store::open(&dir.path().join("platform")).expect("opens");
         let core =
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
-        MockIface::new(core, scenario, Faults::default(), Arc::new(collection(dir)))
+        let gd = Arc::new(collection(dir));
+        let library = Arc::new(MockLibrary::new(gd.clone()));
+        MockIface::new(core, scenario, Faults::default(), gd, library)
+    }
+
+    /// RUY-1817: the mock's Library1 keeps Library1's rule. A game has its system's apps and its own
+    /// ports, so it may have an app that its system lacks; a system never has a port.
+    #[test]
+    fn the_mock_library_gives_a_game_an_app_its_system_lacks() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        let entries = with_entries();
+        let entry = &entries["entries"][0];
+        let game = format!("rom:{}", entry["id"].as_str().expect("an id"));
+        let system = format!("system:{}", entry["system"].as_str().expect("a system"));
+        let ask = |item: &str| futures_lite::future::block_on(m.library.play_apps("p1", item));
+        let names = |of: &[&str]| of.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let app = |name: &str, chosen| {
+            let name = name.to_owned();
+            Some(DefaultApp { name, chosen })
+        };
+        let told = |installed, default| Ok(PlayApps { installed, default });
+        assert_eq!(
+            ask(&system),
+            told(true, app(MOCK_EMULATOR, false)),
+            "at start"
+        );
+        assert_eq!(m.library.set(&system, vec![], ""), Status::Ok);
+        assert_eq!(ask(&system), told(false, None));
+        assert_eq!(ask(&game), told(false, None));
+        assert_eq!(m.library.set(&game, names(&["A Port"]), ""), Status::Ok);
+        assert_eq!(ask(&game), told(true, None), "a port is no default");
+        assert_eq!(ask(&system), told(false, None), "a port is no system's");
+
+        assert_eq!(m.library.set(&system, names(&["A", "B"]), ""), Status::Ok);
+        assert_eq!(ask(&system), told(true, None), "two and none chosen");
+        let id = system.strip_prefix("system:").expect("a system");
+        m.library.choose(id);
+        assert_eq!(ask(&system), told(true, app("A", true)));
+        m.library.choose(id);
+        assert_eq!(ask(&system), told(true, app("B", true)));
+
+        for (item, of, chosen, want) in [
+            ("system:nonsense", vec![], "", Status::InvalidArgument),
+            ("nes", vec![], "", Status::InvalidArgument),
+            (&system, names(&["A", "A"]), "", Status::InvalidArgument),
+            (&system, names(&[""]), "", Status::InvalidArgument),
+            (&system, names(&["A"]), "B", Status::InvalidArgument),
+            (&game, names(&["A"]), "A", Status::InvalidArgument),
+            (
+                &format!("rom:{}", "f".repeat(32)),
+                vec![],
+                "",
+                Status::NotFound,
+            ),
+        ] {
+            assert_eq!(m.library.set(item, of, chosen), want, "{item}");
+        }
+        assert_eq!(ask("system:nonsense"), Err(LibraryRefusal::Invalid));
+        let gone = format!("rom:{}", "f".repeat(32));
+        assert_eq!(ask(&gone), Err(LibraryRefusal::Unknown));
+        futures_lite::future::block_on(m.stop_library(true));
+        assert_eq!(ask(&system), Err(LibraryRefusal::Failed));
     }
 
     /// RUY-1390: `SetAdmin` changes a profile's role and the service follows it at once (the

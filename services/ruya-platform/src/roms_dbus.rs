@@ -12,6 +12,8 @@
 //!   the fds, is dropped right after it was read.
 //! - `GrantLaunch` (`dbus.rs`) replies before the lookup that may answer a request waiting for that
 //!   launch record ([`run_lookup`]).
+//! - `AnswerAccess` and `AnswerManage` (`dbus.rs`) reply before what the answer queued is sent.
+//!   Every "after the reply" goes through `dbus::after_reply`.
 //! - Requests, and their waits for a launch record, run out ([`watch_requests`]): the timer sleeps
 //!   until the next deadline.
 
@@ -28,7 +30,7 @@ use zbus::zvariant::{OwnedValue, Signature, Type, Value};
 use zbus::{interface, Connection};
 
 use crate::builds::AppList;
-use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
+use crate::dbus::{after_reply, as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
 use crate::door::{with, Gate};
 use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::identity::Identity;
@@ -518,28 +520,25 @@ impl<G: BusGameData> RomsIface<G> {
         }
     }
 
-    /// Once `sent` fires (the reply went out): the request's response may go (`replied`), the
-    /// outbox is sent, then the request's lookup runs and its outcome is sent.
-    fn after_reply(
+    /// `reply`, and once it was sent: the request's response may go (`replied`), the outbox is
+    /// sent, then the request's lookup runs and its outcome is sent.
+    fn then_send<R>(
         &self,
         conn: &Connection,
-        sent: impl std::future::Future<Output = ()> + Send + 'static,
+        reply: R,
         request: Option<String>,
         lookup: Option<Lookup>,
-    ) {
+    ) -> ResponseDispatchNotifier<R> {
         let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
-        self.after
-            .spawn(async move {
-                sent.await;
-                if let Some(request) = request {
-                    with(&core, |door| roms::replied(door, &request));
-                }
-                send_pending::<G>(&core, &conn).await;
-                if let Some(lookup) = lookup {
-                    run_lookup(&core, &*gd, &conn, lookup).await;
-                }
-            })
-            .detach();
+        after_reply(&self.after, reply, async move {
+            if let Some(request) = request {
+                with(&core, |door| roms::replied(door, &request));
+            }
+            send_pending::<G>(&core, &conn).await;
+            if let Some(lookup) = lookup {
+                run_lookup(&core, &*gd, &conn, lookup).await;
+            }
+        })
     }
 
     /// Who makes the call `app`, for a call that a stored permission may answer.
@@ -593,13 +592,14 @@ impl<G: BusGameData> RomsIface<G> {
     async fn open(
         &self,
         id: &str,
+        max_fds: u32,
         header: &Header<'_>,
         conn: &Connection,
     ) -> Result<Vec<(String, Held<BusFd>)>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
         let set = async {
             let who = self.enter(&app).await?;
-            roms::open_rom(&self.core, &*self.gd, &who, id).await
+            roms::open_rom(&self.core, &*self.gd, &who, id, max_fds).await
         }
         .await;
         app.settle(&self.core, conn).await;
@@ -648,11 +648,13 @@ macro_rules! roms_interface {
                 #[zbus(connection)] conn: &Connection,
             ) -> (String, ResponseDispatchNotifier<String>) {
                 let opened = self.request(scope, &args, &header, conn).await;
-                let (request, sent) = ResponseDispatchNotifier::new(opened.request.clone());
-                if opened.status == Status::Ok {
+                let id = opened.request.clone();
+                let request = if opened.status == Status::Ok {
                     let _ = self.opened.try_send(());
-                    self.after_reply(conn, sent, Some(opened.request), opened.lookup);
-                }
+                    self.then_send(conn, id, Some(opened.request), opened.lookup)
+                } else {
+                    ResponseDispatchNotifier::new(id).0
+                };
                 (opened.status.as_str().to_owned(), request)
             }
 
@@ -666,9 +668,7 @@ macro_rules! roms_interface {
                     roms::cancel_access(door, caller, request, Instant::now())
                 })
                 .await;
-                let (reply, sent) = ResponseDispatchNotifier::new(status.as_str().to_owned());
-                self.after_reply(conn, sent, None, None);
-                reply
+                self.then_send(conn, status.as_str().to_owned(), None, None)
             }
 
             async fn list_roms(
@@ -704,10 +704,11 @@ roms_interface! {
     async fn open_rom(
         &self,
         id: &str,
+        max_fds: u32,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, Vec<(String, Held<BusFd>)>) {
-        listed(self.open(id, &header, conn).await)
+        listed(self.open(id, max_fds, &header, conn).await)
     }
 
     /// The covers on "ok", none otherwise (never a placeholder); their fds drop once the reply was
@@ -879,8 +880,10 @@ mod tests {
         let core = Mutex::new(f.door);
         let before = open_here();
 
-        let set = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)))
-            .expect("its launch rom");
+        let open = |app: &crate::identity::Identity, max_fds: u32| {
+            futures_lite::future::block_on(open_rom(&core, &files, app, &entry(2), max_fds))
+        };
+        let set = open(&app, 3).expect("its launch rom");
         let members = set.into_members();
         assert_eq!(open_here(), before + 3, "the reply's fds");
         let reply = zbus::Message::signal("/org/ruyaos/Platform1", "org.ruyaos.Test", "Reply")
@@ -903,15 +906,15 @@ mod tests {
         drop(reply);
         assert_eq!(open_here(), before, "success: the door keeps none");
 
-        // Errors: GameData1 failed after opening; no grant at all; the instance holds none.
+        // Errors: GameData1 failed after opening; the instance holds none; a set over the app's bound.
         files.fail.store(true, Ordering::SeqCst);
-        let failed = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)));
-        assert_eq!(failed.err(), Some(Status::Failed));
+        assert_eq!(open(&app, 3).err(), Some(Status::Failed));
         assert_eq!(open_here(), before, "failed: nothing kept");
         files.fail.store(false, Ordering::SeqCst);
-        let refused = futures_lite::future::block_on(open_rom(&core, &files, &other, &entry(2)));
-        assert_eq!(refused.err(), Some(Status::NotAllowed));
+        assert_eq!(open(&other, 3).err(), Some(Status::NotAllowed));
         assert_eq!(open_here(), before, "not-allowed: nothing kept");
+        assert_eq!(open(&app, 2).err(), Some(Status::TooManyFds));
+        assert_eq!(open_here(), before, "too-many-fds: nothing kept");
     }
 
     #[test]

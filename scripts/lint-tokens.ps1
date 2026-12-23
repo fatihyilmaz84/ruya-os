@@ -3,6 +3,7 @@
 # "duration: <non-zero number>", a quoted hex colour, a quoted colour name ("white", "black", ... ;
 # "transparent" is allowed), Qt.rgba(...), Qt.hsla(...), Qt.hsva(...), a literal "font.pixelSize: <digit>"
 # (use Theme.type*), Font.AllUppercase / Font.AllLowercase (they ignore the UI language: Turkish I; use CapsText.upper, RUY-804) and .toUpperCase( (same reason; an id or address may carry token-ok). Colours must come from Theme so every colour theme (T-209) reaches every screen.
+# Outside the kit also `ArtCard {` and `cardArtHeight(`: a game or an app is a 2:3 CoverCard everywhere (04 5.13, RUY-2083).
 # A line opts out with a trailing "// token-ok: <reason>". It also checks that the token list of the
 # themes (Themes.tokenNames) is exactly the `required property` list of ThemeSet.qml.
 #
@@ -36,7 +37,9 @@ $files = @(foreach ($r in $Roots) {
 })
 $hits = @($files | Select-String -Pattern $patterns -CaseSensitive |
     Where-Object { $_.Line -notmatch 'token-ok:' })
-foreach ($h in $hits) {
+$wideHits = @($files | Where-Object { $_.FullName -notmatch '[\\/]kit[\\/]qml[\\/]' } |
+    Select-String -Pattern '\bArtCard\s*\{', '\bcardArtHeight\(' -CaseSensitive | Where-Object { $_.Line -notmatch 'token-ok:' })
+foreach ($h in ($hits + $wideHits)) {
     $rel = $h.Path
     if ($rel.StartsWith($Repo)) { $rel = $rel.Substring($Repo.Length).TrimStart('\', '/') }
     Write-Host "    ${rel}:$($h.LineNumber): $($h.Line.Trim())" -ForegroundColor Yellow
@@ -79,6 +82,9 @@ if ($weightHits.Count -gt 0) { Write-Host "    Add font.weight: Theme.weightLigh
 if ($hits.Count -gt 0) {
     Write-Host "    Move these into Theme.qml tokens (and the theme sets), or add '// token-ok: <reason>'. Capitals: CapsText.upper(text), not Font.AllUppercase or .toUpperCase()."
 }
+if ($wideHits.Count -gt 0) {
+    Write-Host "    A game or an app is a CoverCard (2:3, 04 5.13). For a picture that is not an item's card add '// token-ok: <what it is>'."
+}
 # Theme sets: ThemeSet.qml (required properties) and Themes.tokenNames must list the same tokens.
 $setHits = @()
 $sets = 0
@@ -96,7 +102,7 @@ foreach ($r in $Roots) {
 }
 if (-not $PSBoundParameters.ContainsKey("QmlDir")) { Assert-Read $sets "themes/ThemeSet.qml with Themes.qml under $($Roots -join ', ')" }
 foreach ($w in $setHits) { Write-Host "    $w" -ForegroundColor Yellow }
-if ($hits.Count -gt 0 -or $weightHits.Count -gt 0 -or $setHits.Count -gt 0) {
+if ($hits.Count -gt 0 -or $wideHits.Count -gt 0 -or $weightHits.Count -gt 0 -or $setHits.Count -gt 0) {
     exit 1
 }
 exit 0

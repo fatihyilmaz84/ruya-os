@@ -22,6 +22,14 @@ FocusScope {
     readonly property real marginY: height * Theme.safeArea
     signal opened(string id)
 
+    // Once per press: a held button does not open again and again. An empty grid has nothing to open.
+    function open(event) {
+        ControlState.once(event, () => {
+            if (grid.currentIndex >= 0)
+                page.opened(page.items[grid.currentIndex].id)
+        })
+    }
+
     PageTitle {
         u: page.u
         marginX: page.marginX
@@ -35,7 +43,7 @@ FocusScope {
         x: page.marginX
         y: page.marginY + 220 * page.u
         width: page.width - 2 * page.marginX
-        height: page.height - page.marginY - 64 * page.u - y
+        height: page.height - page.marginY - 64 * page.u - y      // 64: the hint bar's row
 
         CoverGrid {
             id: grid
@@ -43,7 +51,8 @@ FocusScope {
             headRoom: place.y - page.marginY
             focus: true
             model: page.items
-            Keys.onReturnPressed: event => ControlState.once(event, () => page.opened(page.items[currentIndex].id))
+            Keys.onReturnPressed: event => page.open(event)
+            Keys.onEnterPressed: event => page.open(event)
 
             delegate: CoverCard {
                 id: card
@@ -63,7 +72,17 @@ FocusScope {
 }
 ```
 
+The page has to do these things itself:
+
+- **Give the grid an `Item` of its own as its place** (`place` above). The grid sets its own `y`, `height`, width and left edge from that item, so do not anchor it.
+- **Set the delegate's `u`, `width`, `captionLines`, `focused` and `opacity`** as above. Without them the cards have the wrong size, no focus or no scroll hint.
+- **Keep the hint bar's 64 design pixels free** under the place. A page with a hint bar puts RuyaKit's `HintShade` under it; the grid keeps the focused card clear of the shade's fade.
+- **Handle Up from the first row**, if something above the grid can take the focus.
+- **Change a list with `changeList(change)`.** A new `model` starts again at the first card. With a `ListModel`, pass a function that changes it: the cards and the cursor stay, and the grid stays on the row it showed.
+
 What you get from it: the columns that fit, the first one in line with the title; scrolling by whole rows, with the next row dimmed as a hint; the focused card's scale, ring and glow; and the rule for large UI sizes below. `CoverCard` also draws the state pills (`running`, `installing`, `unavailable`, ...) and a second line (`detail`).
+
+**Only what this chapter names is meant for apps:** of `CoverGrid` `u`, `model`, `delegate`, `cardSize`, `headRoom`, `headOpacity`, `keepRaised`, `itemWidth`, `captionLines`, `opacityOf()` and `changeList()`; of `CoverCard` the properties in the page above, `detail` and the state pills; and `PageTitle`, `HintShade`, `Theme.uiScale`, `Theme.safeArea` and `ControlState.once()`. Everything else in these files is internal and can change without notice. The line with the focused card's full name (`FocusedName`, `CoverGrid.focusedName`) is the console's own.
 
 ## Which picture a card shows
 
@@ -98,7 +117,7 @@ A player can choose a UI size of up to 200 %. The card keeps its size and the pa
 1. While the focus is in the grid, the grid rises over the title. Tell it how much room is above it (`headRoom`, in pixels, from the foot of whatever stays on screen) and draw the title at `headOpacity`. The title comes back when the focus leaves the grid. Without `headRoom` the grid never rises.
 2. Where that is still too little, the cards shrink, keep 2:3 and show the name on one line.
 
-If you open a menu over the grid, set `keepRaised` before the menu takes the focus, so the grid does not move under it.
+If you open a menu over the grid, set `keepRaised` before the menu takes the focus, so the grid does not move under it. When the app's window loses the activation, the grid stays as it is by itself.
 
 ## Sources
 

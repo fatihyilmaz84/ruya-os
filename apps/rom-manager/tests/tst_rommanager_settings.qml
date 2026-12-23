@@ -360,6 +360,22 @@ Item {
         }
 
         // Cancel and Back close the card with nothing asked and the focus on the row.
+        // Back at the tab root leaves nothing, so it is silent (04 §5.6); in the confirm card it sounds.
+        function test_back_at_the_tab_root_is_silent() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const backs = soundLog.backs()
+            for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Left]) {
+                keyClick(key)
+                verify(remove.activeFocus, "the focus stays after key " + key)
+                compare(soundLog.backs(), backs, "key " + key)
+            }
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "artworkDialog").shown)
+            keyClick(Qt.Key_Escape)
+            compare(soundLog.backs(), backs + 1)
+        }
+
         function test_cancel_and_back_close_the_card_with_the_focus_on_the_row() {
             const app = openSettings()
             const remove = onDeleteRow(app)

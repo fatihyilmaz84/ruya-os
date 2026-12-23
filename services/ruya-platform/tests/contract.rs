@@ -15,6 +15,7 @@ use ruya_platform::gamedata::{
     Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
     Setting, SystemCount,
 };
+use ruya_platform::library1::{LibraryClient, LibraryRefusal, PlayApps, PlayWith};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
 use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
@@ -102,7 +103,7 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
 /// AddLocation and RemoveLocation until in-place locations exist (RUY-1155). OpenArt is served
 /// since RUY-1834, but zvariant has no fd type off Unix, so the host build serves it not (the
 /// Linux build, CI and the image, compares it); DeleteArtwork is served everywhere. Play is served
-/// since RUY-1416. DefaultApp and ChooseDefaultApp are not declared at all.
+/// since RUY-1416, HasApp, DefaultApp and ChooseDefaultApp since RUY-1817.
 fn roms_manage_not_built() -> &'static [&'static str] {
     if cfg!(target_os = "linux") {
         &["Move", "AddLocation", "RemoveLocation"]
@@ -156,10 +157,23 @@ impl GameDataManage for NoGameData {
     }
 }
 
-/// RomsManage over `gd`, as `main.rs` and the mock build it.
-fn roms_manage<M: BusManage>(core: Shared, gd: Arc<M>) -> RomsManageIface<M> {
+/// Library1, which answers nothing.
+struct NoLibrary;
+impl PlayWith for NoLibrary {
+    async fn play_apps(&self, _: &str, _: &str) -> Result<PlayApps, LibraryRefusal> {
+        Err(LibraryRefusal::Failed)
+    }
+}
+
+/// RomsManage over `gd` and `library`, as `main.rs` and the mock build it.
+fn roms_manage<M: BusManage, L: PlayWith + 'static>(
+    core: Shared,
+    gd: Arc<M>,
+    library: L,
+) -> RomsManageIface<M, L> {
     let (wake, _) = async_channel::bounded(1);
-    RomsManageIface::new(core, gd, Arc::new(async_executor::Executor::new()), wake)
+    let after = Arc::new(async_executor::Executor::new());
+    RomsManageIface::new(core, gd, Arc::new(library), after, wake)
 }
 
 /// The service's own door (`main.rs`, RUY-1677): RomsManage over the GameData1 client, the one
@@ -170,7 +184,8 @@ fn roms_manage<M: BusManage>(core: Shared, gd: Arc<M>) -> RomsManageIface<M> {
 /// collection (`the_mock_serves_the_contract_and_its_control_interface`).
 #[allow(dead_code)]
 fn the_services_door(core: Shared, conn: zbus::Connection) -> impl zbus::object_server::Interface {
-    roms_manage(core, Arc::new(GameDataClient::new(conn)))
+    let library = LibraryClient::new(conn.clone());
+    roms_manage(core, Arc::new(GameDataClient::new(conn)), library)
 }
 
 #[test]
@@ -196,7 +211,7 @@ fn platform1_matches_the_contract() {
     assert_serves(FILE, &roms(core.clone()), roms_not_built());
     assert_serves(
         FILE,
-        &roms_manage(core, Arc::new(NoGameData)),
+        &roms_manage(core, Arc::new(NoGameData), NoLibrary),
         roms_manage_not_built(),
     );
     assert_interfaces_are(
@@ -207,15 +222,15 @@ fn platform1_matches_the_contract() {
 
 /// The manager door is open (RUY-1390, ADR-048 A12.2 points 6 and 7): every element of it, the
 /// declared-only ones included, is tagged org.ruyaos.Stability `experimental` and Since 0 (the
-/// bus-policy lint refuses its `public_bus_doors` entry otherwise), and DefaultApp,
-/// ChooseDefaultApp and CancelManage are not declared (A12.1 point 2, A12.10 point 3).
+/// bus-policy lint refuses its `public_bus_doors` entry otherwise), and CancelManage is not
+/// declared (A12.10 point 3).
 #[test]
-fn the_manager_door_is_tagged_and_declares_no_default_app() {
+fn the_manager_door_is_tagged_and_declares_no_cancel_manage() {
     let xml = read_contract(FILE);
     let members = &parse(&xml).expect("the contract parses")[ROMS_MANAGE];
     let stability = member_annotations(&xml, "org.ruyaos.Stability").expect("parses");
     let since = member_annotations(&xml, "org.ruyaos.Since").expect("parses");
-    assert_eq!(members.len(), 23, "the manager door's elements");
+    assert_eq!(members.len(), 26, "the manager door's elements");
     for key in members.keys() {
         let element = format!(
             "{ROMS_MANAGE}.{}",
@@ -232,11 +247,18 @@ fn the_manager_door_is_tagged_and_declares_no_default_app() {
             "{element}"
         );
     }
-    for member in ["DefaultApp", "ChooseDefaultApp", "CancelManage"] {
-        assert!(
-            !members.keys().any(|k| k.ends_with(&format!(" {member}"))),
-            "{member} is not declared"
-        );
+    assert!(
+        !members.keys().any(|k| k.ends_with(" CancelManage")),
+        "CancelManage is not declared"
+    );
+    // RUY-1817 (ADR-048 A17.4, A17.5, A31): what a manager learns of the apps that play is a title and
+    // three booleans, and it never names an app itself.
+    for (member, shape) in [
+        ("HasApp", "(in:s, out:s, out:b)"),
+        ("DefaultApp", "(in:s, out:s, out:s, out:b, out:b)"),
+        ("ChooseDefaultApp", "(in:s, out:s, out:s)"),
+    ] {
+        assert_eq!(members[&format!("method {member}")], shape, "{member}");
     }
 }
 
@@ -351,13 +373,16 @@ fn the_manage_request_record_has_the_documented_keys() {
     };
     let import: Args = [("location".to_owned(), ArgValue::Str("internal".into()))].into();
     let delete: Args = [("ids".to_owned(), ArgValue::Strs(vec!["0".repeat(32)]))].into();
+    let choose: Args = [("system".to_owned(), ArgValue::Str("nes".into()))].into();
     let records = [
         manage_request_record(&pending("start-import", import)),
         manage_request_record(&pending("delete", delete)),
+        manage_request_record(&pending("choose-default-app", choose)),
     ];
     let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
         ("an import", record_signatures(&records[0])),
         ("a delete", record_signatures(&records[1])),
+        ("a default app", record_signatures(&records[2])),
     ];
     assert_record_served(FILE, "ManageRequest", &samples);
     let served: BTreeSet<&str> = samples[0].1.keys().map(String::as_str).collect();
@@ -607,6 +632,7 @@ fn every_rom_member_documents_its_statuses() {
                 InvalidArgument,
                 NotAllowed,
                 NotFound,
+                TooManyFds,
                 Unavailable,
                 Busy,
                 RateLimited,
@@ -629,7 +655,14 @@ fn every_rom_member_documents_its_statuses() {
         (
             MANAGE,
             "AnswerAccess",
-            &[Ok, InvalidArgument, NotAllowed, LimitReached, Failed],
+            &[
+                Ok,
+                InvalidArgument,
+                NotAllowed,
+                LimitReached,
+                TooManyHeld,
+                Failed,
+            ],
         ),
         (MANAGE, "ListAccessRequests", &[Ok, NotAllowed, Failed]),
         (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),
@@ -785,9 +818,9 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
 
 /// ADR-064 point 3 and ADR-048 A17.3: of Library1 the door every sandbox talks to calls these
 /// methods and hears this signal, and nothing else (`lint-bus-policies.ps1` holds the bus policy to
-/// the two tables, this holds the tables). RUY-1817 adds PlayWithCandidates.
+/// the two tables, this holds the tables).
 #[test]
-fn of_the_library_the_door_reads_the_installed_apps_only() {
+fn of_the_library_the_door_reads_the_installed_apps_and_who_plays_only() {
     const LIBRARY1: &str = "org.ruyaos.Library1";
     let baseline: serde_json::Value =
         serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
@@ -798,7 +831,15 @@ fn of_the_library_the_door_reads_the_installed_apps_only() {
             .collect()
     };
     let methods = &baseline["method_callers"]["ruya-platform"]["methods"];
-    assert_eq!(members(methods, "destination", None), ["InstalledApps"]);
+    assert_eq!(
+        members(methods, "destination", None),
+        ["InstalledApps", "PlayWithCandidates"]
+    );
+    // Launching and storing a choice stay the shell's (ADR-048 A12.1, A17.3).
+    let all = methods.as_array().expect("a table");
+    assert!(all
+        .iter()
+        .all(|row| row["destination"] != "org.ruyaos.Session1"));
     let followers = &baseline["signal_followers"]["followers"];
     assert_eq!(
         members(followers, "name", Some("ruya-platform")),

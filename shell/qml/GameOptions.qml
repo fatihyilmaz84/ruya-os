@@ -9,7 +9,7 @@ QtObject {
     // Play with: a ROM game (which app starts it, RUY-1415), or a game with two or more installations (which one Play
     // uses, RUY-137).
     function playWith(item) {
-        return (item?.source ?? "") === "rom" || (item?.installations ?? []).length >= 2
+        return InstallationText.romOf(item) !== "" || (item?.installations ?? []).length >= 2
     }
 
     // Compatibility (RUY-905): the installation Play uses is a .play app (CompatibilityPage resolves the app with

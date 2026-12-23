@@ -48,8 +48,16 @@ public:
     // A request: the shell's import sheet; args: {location}, optional.
     Q_INVOKABLE int startImport(const QVariantMap &args);
     // A request with no card (RUY-1416): the shell starts the game rom:<id> with its Play with app (with
-    // none chosen yet, its picker first); manageResponse tells ok, not-found or failed. No guest.
+    // none chosen yet, its picker first); manageResponse tells ok, not-found, no-app, unavailable or failed. No guest.
     Q_INVOKABLE int play(const QString &id);
+    // Whether an installed app plays the entry, a port of this one game included (RUY-1817, ADR-048 A31). Only an "ok"
+    // says so: any other status is no "no".
+    Q_INVOKABLE int hasApp(const QString &id);
+    // The default app of a system for the caller's profile: `name` "" when there is none, `chosen` when a player chose it
+    // (else it is the only one), `installed` when an app plays the system. A port of one game never counts.
+    Q_INVOKABLE int defaultApp(const QString &system);
+    // A request: the shell's Play-with picker for the system; after manageResponse "ok" read defaultApp again. No guest.
+    Q_INVOKABLE int chooseDefaultApp(const QString &system);
     Q_INVOKABLE int listLocations();
     Q_INVOKABLE int getSettings();
     // An admin's.
@@ -79,18 +87,23 @@ public:
     // mockFail(member, ""). mockHold(member, true): its replies wait, in order, until mockHold(member, false) (the page
     // before a first answer; RUY-1609). mockAnswer(status): the shell's answer to the open request; false when none
     // is open. mockOpenRequest(): its id, "" when none; mockOpenAction(): what it asks, {action, ids} as the shell is
-    // shown it ("delete" its entries, "play" its one entry, "start-import" none), {} when none. mockReset(): all of it
-    // back to the start.
+    // shown it ("delete" its entries, "play" its one entry, "start-import" none; "choose-default-app" has its `system`
+    // too), {} when none. mockReset(): all of it back to the start.
     // mockClear(): an empty collection (a first run's library; the mock starts with five entries), the
     // systems kept; EntriesChanged names the removed ids (RUY-1408). mockPut(records): adds or changes entries, each
     // a map with an `id` and any ManageEntry keys (a library of any size, an incomplete set: `available` false;
     // RUY-1409); mockRemove(ids): removes entries; both send EntriesChanged as the door does.
     // mockSetSystems(records): the door's systems become these `{id, name}` records (the systems file's order; a library
     // with the image's whole table of 100 and more systems, RUY-1876); the entries stay.
+    // mockSetApps(item, names, chosen): the apps by title for "system:<id>", `chosen` the one a player chose ("" for none;
+    // every system starts with the one app "Mock Emulator"), or for "rom:<id>" the ports made for that game, so a game can
+    // have an app that its system lacks; false for an item or a choice the door would not know. An "ok" to a
+    // "choose-default-app" chooses the system's first app that is not the chosen one (RUY-1817).
     // An entry with an `art` token (mockPut) has a cover: a small picture in a colour made of its id and token.
     // mockArt(id, kind): what OpenArt gives for it instead: "left-out", "newer" (the token "newer"), "broken" (no
     // picture), "huge" (over the kit's 1024 px), "300x200" (a cover of that size); "" the cover again. mockArtState(): {calls: the ids of each OpenArt
-    // call since mockReset(), files: how many of the files it gave are open}.
+    // call since mockReset(), files: how many of the files it gave are open,
+    // waiting: how many pictures wait for a call or its answer}.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
@@ -104,6 +117,7 @@ public:
     Q_INVOKABLE void mockPut(const QVariantList &records);
     Q_INVOKABLE void mockRemove(const QStringList &ids);
     Q_INVOKABLE void mockSetSystems(const QVariantList &records);
+    Q_INVOKABLE bool mockSetApps(const QString &item, const QStringList &names, const QString &chosen = QString());
     Q_INVOKABLE void mockArt(const QString &id, const QString &kind);
     Q_INVOKABLE QVariantMap mockArtState() const;
 
@@ -115,6 +129,9 @@ signals:
     void deleteEntriesFinished(int call, const QString &status, const QString &request);
     void startImportFinished(int call, const QString &status, const QString &request);
     void playFinished(int call, const QString &status, const QString &request);
+    void hasAppFinished(int call, const QString &status, bool hasApp);
+    void defaultAppFinished(int call, const QString &status, const QString &name, bool chosen, bool installed);
+    void chooseDefaultAppFinished(int call, const QString &status, const QString &request);
     void listLocationsFinished(int call, const QString &status, const QVariantList &locations);
     void getSettingsFinished(int call, const QString &status, const QVariantMap &settings);
     void setSettingFinished(int call, const QString &status);
@@ -123,7 +140,7 @@ signals:
     void importAvailableFinished(int call, const QString &status, bool available);
     void deleteArtworkFinished(int call, const QString &status);
 
-    // The outcome of the app's request (deleteEntries, startImport, play), always after its call answered the
+    // The outcome of the app's request (deleteEntries, startImport, play, chooseDefaultApp), always after its call answered the
     // request id; job: the import job's id for an "ok" startImport, else "".
     void manageResponse(const QString &request, const QString &status, const QString &job);
     // Entry ids; all three empty: list again.

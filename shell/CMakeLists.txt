@@ -36,7 +36,7 @@ set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
 # Everything except main() and the kit is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/SoundPlayer.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/SoundPlayer.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/NamedToasts.qml qml/RunnerText.qml qml/InstallationText.qml qml/PortCopy.qml qml/GameOptions.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml qml/SearchText.qml qml/TextTemplate.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
@@ -107,7 +107,7 @@ qt_add_qml_module(ruyashell
         src/store/Store.h src/store/Store.cpp
         src/play/PlayBackend.h
         src/play/MockPlayBackend.h src/play/MockPlayBackend.cpp
-        src/play/DBusPlayBackend.h src/play/DBusPlayBackend.cpp
+        src/play/DBusPlayBackend.h src/play/DBusPlayBackend.cpp src/play/PlayInfoRecord.h
         src/play/Play.h src/play/Play.cpp
         src/library/LibraryBackend.h
         src/library/MockLibraryBackend.h src/library/MockLibraryBackend.cpp
@@ -258,6 +258,9 @@ qt_add_qml_module(ruyashell
         qml/WholeRowsList.qml
         qml/SearchText.qml
         qml/RomDoorHost.qml
+        qml/GuideHold.qml
+        qml/GuideHoldLayer.qml
+        qml/PointerCatcher.qml
         qml/HubPause.qml
         qml/QuickMenu.qml
         qml/HubGameCard.qml
@@ -286,6 +289,7 @@ qt_add_qml_module(ruyashell
         qml/PlayWithState.qml
         qml/PortCopyState.qml
         qml/GameLinkRow.qml
+        qml/ManageDefaultApp.qml
         qml/ManagePlay.qml
         qml/InstallationChoice.qml
         qml/ProfileAddFlow.qml
@@ -312,6 +316,7 @@ qt_add_qml_module(ruyashell
         qml/ScreenshotRow.qml
         qml/ScreenshotViewer.qml
         qml/DurationText.qml
+        qml/TextTemplate.qml
         qml/ArtRoles.qml
         qml/UsagePresence.qml
         qml/InputRoute.qml
@@ -360,18 +365,6 @@ target_link_libraries(ruyashell PUBLIC ruyakit)
 # (RuyaKitPads, kit/CMakeLists.txt: PadDevices, PadMapper; ADR-015 A3.3): one copy, shell -> kit.
 # PUBLIC: EmergencyReader.h, a header of this module, includes PadDevices.h.
 target_link_libraries(ruyashell PUBLIC RuyaKitPads)
-
-# Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
-# English is the source language, but its .ts carries the plural forms ("1 attempt left").
-# RuyaKit's strings have their own catalogue (kit/i18n/ruyakit_<lang>.ts, kit/CMakeLists.txt).
-# To add a language: add i18n/ruyashell_<code>.ts here and kit/i18n/ruyakit_<code>.ts there, add the code to DeviceSettings::isValidLanguage
-# and to the language rows (SystemPane.qml, Setup.qml). Refresh the .ts files with:
-#   cmake --build build-win --config Release --target update_translations
-qt_add_translations(ruyashell
-    TS_FILES i18n/ruyashell_en.ts i18n/ruyashell_tr.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_OPTIONS -locations relative
-)
 
 # Visual Studio generators skip qmltyperegistrar on the first build after a header changed, so a
 # new QML_ELEMENT type is "not defined" until the second build, and a removed one breaks the
@@ -431,8 +424,23 @@ if(RUYA_BUILD_TESTS)
     qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform src/common src/audio src/library kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")
 endif()
+
+# Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
+# English is the source language, but its .ts carries the plural forms ("1 attempt left").
+# RuyaKit's strings have their own catalogue (kit/i18n/ruyakit_<lang>.ts, kit/CMakeLists.txt).
+# To add a language: add i18n/ruyashell_<code>.ts here and kit/i18n/ruyakit_<code>.ts there, add the code to DeviceSettings::isValidLanguage
+# and to the language rows (SystemPane.qml, Setup.qml). Refresh the .ts files with:
+#   cmake --build build-win --config Release --target update_translations
+# The last call of this file and IMMEDIATE_CALL: it reads the targets above (their sources are the catalogue), and Qt's own
+# deferral comes too late with Visual Studio, where update_translations is made before it and then lacks this catalogue.
+qt_add_translations(ruyashell
+    IMMEDIATE_CALL
+    TS_FILES i18n/ruyashell_en.ts i18n/ruyashell_tr.ts
+    RESOURCE_PREFIX /i18n
+    LUPDATE_OPTIONS -locations relative
+)

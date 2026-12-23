@@ -5,6 +5,7 @@
 //! the GameData1 client are `roms_dbus.rs`, the manager door `roms_manage_dbus.rs`; Manage's
 //! members of both ROM doors are here.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,24 @@ use crate::roms_dbus::{request_record, run_lookup, send_notices, send_pending, B
 use crate::roms_manage_dbus::{manage_request_record, send_manage_notices, send_manage_pending};
 use crate::{roms, roms_manage};
 use crate::{Platform, Status};
+
+/// `reply` for the caller, and `then` on `after` once that reply was sent: the one way a method of
+/// this service sends what follows its reply. zbus fires when it drops the notifier, so `then` runs
+/// too when the reply is never sent (a caller that asked for none, a send that failed).
+pub(crate) fn after_reply<R>(
+    after: &Executor<'static>,
+    reply: R,
+    then: impl Future<Output = ()> + Send + 'static,
+) -> ResponseDispatchNotifier<R> {
+    let (reply, sent) = ResponseDispatchNotifier::new(reply);
+    after
+        .spawn(async move {
+            sent.await;
+            then.await;
+        })
+        .detach();
+    reply
+}
 
 pub const BUS_NAME: &str = "org.ruyaos.Platform1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Platform1";
@@ -350,6 +369,19 @@ impl<G: BusGameData> ManageIface<G> {
         status
     }
 
+    /// The reply of a door's answer, and once it was sent what the answer queued on either door.
+    fn then_send_queued(
+        &self,
+        conn: &Connection,
+        reply: String,
+    ) -> ResponseDispatchNotifier<String> {
+        let (core, conn) = (self.core.clone(), conn.clone());
+        after_reply(&self.after, reply, async move {
+            send_pending::<G>(&core, &conn).await;
+            send_manage_pending(&core, &conn).await;
+        })
+    }
+
     /// A launch record call, root only (`GrantLaunch`, `EndLaunch`): `call` on the core; the
     /// `HeldChanged` it queued (a bind that grew, an end that shrank what an instance holds) goes
     /// out through the ROM door's outbox. The lookup a `GrantLaunch` leaves (a request that waited
@@ -361,22 +393,22 @@ impl<G: BusGameData> ManageIface<G> {
         call: impl FnOnce(&mut Platform) -> (Status, Option<Lookup>),
     ) -> ResponseDispatchNotifier<String> {
         if self.caller(header, conn, may_notify).await.is_none() {
-            return ResponseDispatchNotifier::new(Status::NotAllowed.as_str().to_owned()).0;
+            return refused();
         }
         let (status, lookup) = with(&self.core, call).unwrap_or((Status::Failed, None));
         send_pending::<G>(&self.core, conn).await;
-        let (reply, sent) = ResponseDispatchNotifier::new(status.as_str().to_owned());
-        if let Some(lookup) = lookup {
-            let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
-            self.after
-                .spawn(async move {
-                    sent.await;
-                    run_lookup(&core, &*gd, &conn, lookup).await;
-                })
-                .detach();
-        }
-        reply
+        let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
+        after_reply(&self.after, status.as_str().to_owned(), async move {
+            if let Some(lookup) = lookup {
+                run_lookup(&core, &*gd, &conn, lookup).await;
+            }
+        })
     }
+}
+
+/// The reply of a caller that may not: nothing follows it.
+fn refused() -> ResponseDispatchNotifier<String> {
+    ResponseDispatchNotifier::new(Status::NotAllowed.as_str().to_owned()).0
 }
 
 /// A `Manage` method's status, `failed` when the core's lock is poisoned.
@@ -488,6 +520,8 @@ impl<G: BusGameData> ManageIface<G> {
             .to_owned()
     }
 
+    /// The player's answer. The reply goes first, then what the answer ended and queued, as after
+    /// a Request or a Cancel.
     async fn answer_access(
         &self,
         request: &str,
@@ -495,13 +529,12 @@ impl<G: BusGameData> ManageIface<G> {
         ids: Vec<String>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> String {
+    ) -> ResponseDispatchNotifier<String> {
         let Some(by) = self.manager(&header, conn).await else {
-            return Status::NotAllowed.as_str().to_owned();
+            return refused();
         };
         let status = roms::answer_access(&self.core, &*self.gd, request, choice, &ids, by).await;
-        send_pending::<G>(&self.core, conn).await;
-        status.as_str().to_owned()
+        self.then_send_queued(conn, status.as_str().to_owned())
     }
 
     /// Both ROM doors' open requests, oldest first: a Request record for a ROM request, a
@@ -527,8 +560,8 @@ impl<G: BusGameData> ManageIface<G> {
         .await
     }
 
-    /// The shell's (or root's) answer to a manager door request; the app hears ManageResponse, and
-    /// the shell ManageClosed "root" when root answered.
+    /// The shell's (or root's) answer to a manager door request; after the reply the app hears
+    /// ManageResponse, and the shell ManageClosed "root" when root answered.
     async fn answer_manage(
         &self,
         request: &str,
@@ -536,15 +569,14 @@ impl<G: BusGameData> ManageIface<G> {
         job: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> String {
+    ) -> ResponseDispatchNotifier<String> {
         let Some(by) = self.manager(&header, conn).await else {
-            return Status::NotAllowed.as_str().to_owned();
+            return refused();
         };
         let result = answer(with(&self.core, |door| {
             roms_manage::answer(door, request, status, job, by)
         }));
-        send_manage_pending(&self.core, conn).await;
-        result
+        self.then_send_queued(conn, result)
     }
 
     async fn held_open(
@@ -718,4 +750,135 @@ pub async fn watch_profiles<G: BusGameData>(
         },
     )
     .await;
+}
+
+/// The order on the wire of a shell's (or root's) answer: its reply, then what the answer queued.
+/// `ManageIface` over a connected pair without a bus (as ruya-library's interface tests).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roms::tests::{setup, sys};
+    use crate::roms_manage;
+    use crate::roms_manage::tests::{import, setup as manage_setup, MANAGER};
+    use futures_lite::{future, StreamExt};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use zbus::connection::socket::Channel;
+    use zbus::connection::Builder;
+    use zbus::message::{Flags, Message, Type};
+
+    const MANAGE: &str = "org.ruyaos.Platform1.Manage";
+
+    /// Calls `Manage.<member>(body)` with `flags` and reads what the caller gets until the signal
+    /// `until` is there: every message's type and member, in the order they arrived.
+    fn call<B>(core: &Shared, member: &str, flags: &[Flags], body: &B, until: &str) -> Vec<String>
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType,
+    {
+        let after = Arc::new(Executor::new());
+        let read = async {
+            let (served, called) = Channel::pair();
+            let guid = zbus::Guid::generate();
+            let end = |socket| {
+                Builder::authenticated_socket(socket, guid.clone())
+                    .expect("socket")
+                    .p2p()
+            };
+            let caller = end(called).build().await.expect("the caller's end");
+            let checks = Checks {
+                enforce: false,
+                shell_uid: None,
+            };
+            // The answers here name no ROM, so GameData1 is never asked.
+            let gd = Arc::new(crate::roms_dbus::GameDataClient::new(caller.clone()));
+            let apps = Arc::new(AppList::new(|| async { None }));
+            let iface = ManageIface::new(core.clone(), checks, gd, apps, after.clone());
+            let _served = end(served)
+                .serve_at(OBJECT_PATH, iface)
+                .expect("serves")
+                .build()
+                .await
+                .expect("the service's end");
+            let mut messages = MessageStream::from(&caller);
+            let mut message = Message::method_call(OBJECT_PATH, member)
+                .and_then(|m| m.interface(MANAGE))
+                .expect("a call");
+            for flag in flags {
+                message = message.with_flags(*flag).expect("a flag");
+            }
+            let message = message.build(body).expect("builds");
+            caller.send(&message).await.expect("sends");
+            let mut got = Vec::new();
+            while let Some(message) = messages.next().await {
+                let message = message.expect("a message");
+                let header = message.header();
+                let name = header.member().map(|m| m.to_string()).unwrap_or_default();
+                if message.message_type() == Type::MethodReturn {
+                    got.push("reply".to_owned());
+                } else {
+                    got.push(name);
+                }
+                if got.iter().any(|g| g == until) {
+                    break;
+                }
+            }
+            got
+        };
+        let late = async {
+            async_io::Timer::after(Duration::from_secs(10)).await;
+            panic!("no {until} within 10 s");
+        };
+        zbus::block_on(after.run(future::or(read, late)))
+    }
+
+    #[test]
+    fn after_reply_runs_only_once_the_reply_is_gone() {
+        let after = Executor::new();
+        let ran = Arc::new(AtomicBool::new(false));
+        let then = ran.clone();
+        let reply = after_reply(
+            &after,
+            (),
+            async move { then.store(true, Ordering::SeqCst) },
+        );
+        while after.try_tick() {}
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "ran while the reply was still unsent"
+        );
+        drop(reply);
+        while after.try_tick() {}
+        assert!(
+            ran.load(Ordering::SeqCst),
+            "did not run after the reply was dropped"
+        );
+    }
+
+    #[test]
+    fn answer_access_replies_before_its_notices() {
+        for flags in [&[][..], &[Flags::NoReplyExpected][..]] {
+            let (t, apps) = setup(&[(1, crate::door::tests::APP, "1")]);
+            let opened = t.request(&apps[0], "system", &sys("snes"));
+            t.notices();
+            let body = (opened.request.as_str(), "once", Vec::<String>::new());
+            let got = call(&t.core, "AnswerAccess", flags, &body, "RomAccessResponse");
+            // A reply nobody asked for is never sent; the app still hears its answer.
+            if flags.is_empty() {
+                assert_eq!(got.first().map(String::as_str), Some("reply"), "{got:?}");
+            } else {
+                assert!(!got.iter().any(|g| g == "reply"), "{got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn answer_manage_replies_before_its_notices() {
+        let (t, apps) = manage_setup(&[(1, MANAGER, "1")]);
+        let request = t
+            .ask(&apps[0], roms_manage::Asked::StartImport(&import()))
+            .expect("asked");
+        t.notices();
+        let body = (request.as_str(), "cancelled", "");
+        let got = call(&t.core, "AnswerManage", &[], &body, "ManageResponse");
+        assert_eq!(got.first().map(String::as_str), Some("reply"), "{got:?}");
+    }
 }

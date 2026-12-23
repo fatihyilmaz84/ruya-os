@@ -616,6 +616,15 @@ Item {
                       tryVerify(() => app.page.stillFailing, 2000)
                       tryVerify(() => !child(app, "stateButton").dimmed, 2000)
                   } },
+                // Try again while its answer is open (RUY-1639): the button dimmed, no caption.
+                { name: "failed-busy", focus: "stateButton", prepare: () => RomsManage.mockFail("ListSystems", "failed"),
+                  after: app => {
+                      tryVerify(() => child(app, "stateButton").activeFocus)
+                      RomsManage.mockHold("ListSystems", true)
+                      press(Qt.Key_Return)
+                      verify(child(app, "stateButton").dimmed)
+                      verify(!child(app, "stateCaption").visible)
+                  } },
                 // ListSystems failing leaves the Settings tab usable (RUY-1588).
                 { name: "settings-library-failed", focus: "artworkRow", prepare: () => RomsManage.mockFail("ListSystems", "failed"),
                   titles: { en: "Settings", tr: "Ayarlar" },

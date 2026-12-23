@@ -34,6 +34,7 @@
 //! `steam_game_id` (`parse_answer`); any other end (a failure, a timeout) is the parent's.
 
 use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use ruya_ids::valid_steam_appid;
 
@@ -53,7 +54,7 @@ pub const UNDECIDED_EXIT: i32 = 3;
 /// The most stdout the service takes from the helper (an app id and a newline is 11 bytes).
 pub const MAX_ANSWER: usize = 64;
 /// The most bytes read of `cgroup.procs` or a `stat` file.
-const MAX_SMALL_FILE: u64 = 64 * 1024;
+pub(crate) const MAX_SMALL_FILE: u64 = 64 * 1024;
 
 /// One process of the scope as the helper read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +151,7 @@ pub fn parse_answer(code: Option<i32>, out: &str) -> Verdict {
     }
 }
 
-fn read_capped(path: &str, cap: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: impl AsRef<Path>, cap: u64) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(cap).read_to_end(&mut bytes).ok()?;
@@ -163,10 +164,15 @@ pub(crate) fn own_app_slice() -> Option<String> {
     app_slice(&String::from_utf8(own).ok()?)
 }
 
-/// The processes of `scope` in `slice` (at most `MAX_PROCS`), `None` when they cannot be read.
-pub(crate) fn scope_pids(slice: &str, scope: &str) -> Option<Vec<u32>> {
-    let path = format!("/sys/fs/cgroup{slice}/{scope}/cgroup.procs");
-    let listing = String::from_utf8(read_capped(&path, MAX_SMALL_FILE)?).ok()?;
+/// The cgroup folder of `scope` in `slice`.
+pub(crate) fn scope_dir(slice: &str, scope: &str) -> PathBuf {
+    PathBuf::from(format!("/sys/fs/cgroup{slice}/{scope}"))
+}
+
+/// The processes of the scope with this folder (at most `MAX_PROCS`), without those of cgroups
+/// below it; `None` when they cannot be read.
+pub(crate) fn scope_pids(dir: &Path) -> Option<Vec<u32>> {
+    let listing = String::from_utf8(read_capped(dir.join("cgroup.procs"), MAX_SMALL_FILE)?).ok()?;
     Some(
         listing
             .lines()
@@ -192,17 +198,17 @@ pub fn main_step(args: &[String]) -> i32 {
         eprintln!("ruya-session {SUBCOMMAND}: not running in a user manager");
         return 1;
     };
-    let Some(pids) = scope_pids(&slice, scope) else {
+    let Some(pids) = scope_pids(&scope_dir(&slice, scope)) else {
         eprintln!("ruya-session {SUBCOMMAND}: cannot read the processes of {scope}");
         return 1;
     };
     let procs: Vec<Proc> = pids
         .into_iter()
         .filter_map(|pid| {
-            let stat = read_capped(&format!("/proc/{pid}/stat"), MAX_SMALL_FILE)?;
+            let stat = read_capped(format!("/proc/{pid}/stat"), MAX_SMALL_FILE)?;
             let start = start_time(&String::from_utf8_lossy(&stat))?;
             let environ =
-                read_capped(&format!("/proc/{pid}/environ"), MAX_ENVIRON).unwrap_or_default();
+                read_capped(format!("/proc/{pid}/environ"), MAX_ENVIRON).unwrap_or_default();
             Some(Proc {
                 pid,
                 start,

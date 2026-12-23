@@ -11,6 +11,8 @@ Page {
     id: page
 
     title: qsTr("Games")
+    headOpacity: grid.headOpacity
+    focusedName: grid.focusedName
 
     property string sourceFilter: "all"
 
@@ -22,9 +24,13 @@ Page {
     // On the filter row A steps the choice: the row's own hints (Change, Next) and the section switch (RUY-542).
     // A on a card opens the game (resumes it while it runs), the verb the Apps page uses (RUY-1337); the empty page
     // has the Store button to select.
-    readonly property string acceptVerb: Library.games.length === 0 ? qsTr("Select")
-        : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app")
-    hints: filterRow.activeFocus ? filterRow.hints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
+    // No game is known. While the library is still read that says nothing (`Library.itemsLoaded`): the page says "Loading…".
+    readonly property bool noGames: Library.games.length === 0
+    readonly property bool loading: noGames && !Library.itemsLoaded
+    readonly property string acceptVerb: noGames ? qsTr("Select")
+        : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens")
+    hints: page.loading ? [{ action: "back", text: qsTr("Back") }, { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
+         : filterRow.activeFocus ? filterRow.hints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
          : grid.optionsOffered ? [{ action: "accept", text: page.acceptVerb },
                                   { action: "options", text: qsTr("Options") },
                                   { action: "back", text: qsTr("Back") },
@@ -34,7 +40,9 @@ Page {
                                   { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
 
     function focusContent() {
-        if (Library.games.length === 0)
+        if (page.loading)
+            loadingText.forceActiveFocus()
+        else if (page.noGames)
             storeButton.forceActiveFocus()
         else if (grid.count > 0)
             grid.forceActiveFocus()
@@ -49,6 +57,7 @@ Page {
     Connections {
         target: Library
         function onItemsChanged() { Qt.callLater(page.settleFocus) }
+        function onItemsLoadedChanged() { Qt.callLater(page.settleFocus) }
     }
 
     FocusScope {
@@ -59,9 +68,10 @@ Page {
         ChoiceRow {
             id: filterRow
             objectName: "gamesFilter"
-            visible: Library.games.length > 0
+            visible: !page.noGames
             width: parent.width * 0.5
             u: page.u
+            opacity: page.headOpacity
             label: qsTr("Show")
             options: [
                 { value: "all", label: qsTr("All") },
@@ -77,35 +87,50 @@ Page {
             Keys.onDownPressed: { if (grid.count > 0) { Sfx.navigate(); grid.forceActiveFocus() } }
         }
 
-        ArtGrid {
-            id: grid
-            objectName: "gamesGrid"
-            visible: Library.games.length > 0
+        Item {
+            id: gridPlace
             anchors {
-                top: filterRow.bottom; topMargin: Theme.spaceM * page.u - grid.glowPadV
-                bottom: parent.bottom; bottomMargin: -grid.glowPadV
+                left: parent.left; right: parent.right
+                top: filterRow.bottom; topMargin: Theme.spaceM * page.u
+                bottom: parent.bottom
             }
-            u: page.u
-            placeWidth: root.width
-            cover: true
-            ids: page.shownIds
-            surface: "games"
-            cardPrefix: "gameCard_"
-            heading: qsTr("Games")
-            optionsOpenFor: page.optionsOpenFor
-            optionRows: page.optionRows
-            runState: page.itemRunState
-            onDetailsRequested: id => page.openRequested("appDetail", { id: id })
-            onOptionsRequested: (id, anchor) => page.optionsRequested("games", id, anchor, "card")
-            onTopReached: {
-                Sfx.navigate()
-                filterRow.forceActiveFocus()
+
+            ArtGrid {
+                id: grid
+                objectName: "gamesGrid"
+                visible: !page.noGames
+                u: page.u
+                headRoom: page.headRoom + gridPlace.y
+                keepRaised: page.covered
+                ids: page.shownIds
+                surface: "games"
+                cardPrefix: "gameCard_"
+                heading: qsTr("Games")
+                optionsOpenFor: page.optionsOpenFor
+                optionRows: page.optionRows
+                runState: page.itemRunState
+                acceptItem: page.acceptItem
+                onOptionsRequested: (id, anchor) => page.optionsRequested("games", id, anchor, "card")
+                onTopReached: {
+                    Sfx.navigate()
+                    filterRow.forceActiveFocus()
+                }
             }
+        }
+
+        Text {
+            id: loadingText
+            objectName: "gamesLoading"
+            visible: page.loading
+            anchors.centerIn: parent
+            text: qsTr("Loading…")
+            color: Theme.text
+            font.pixelSize: Theme.typeBody * page.u
         }
 
         Column {
             objectName: "gamesEmpty"
-            visible: Library.games.length === 0
+            visible: page.noGames && !page.loading
             anchors.centerIn: parent
             spacing: Theme.spaceL * page.u
 

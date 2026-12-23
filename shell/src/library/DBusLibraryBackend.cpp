@@ -14,8 +14,6 @@ namespace {
 const QString Service = QStringLiteral("org.ruyaos.Library1");
 const QString Path = QStringLiteral("/org/ruyaos/Library1");
 const QString Interface = QStringLiteral("org.ruyaos.Library1");
-const QString PropertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
-const QString ActiveProfile = QStringLiteral("ActiveProfile");
 
 QDBusConnection chooseBus()
 {
@@ -184,6 +182,7 @@ LibraryItem toItem(const QVariantMap &d)
             i.playRomSystemName = d.value(QStringLiteral("play_rom_system_name")).toString();
             i.playRomName = d.value(QStringLiteral("play_rom_name")).toString();
             i.playRomSize = d.value(QStringLiteral("play_rom_size")).toLongLong();
+            i.playRomMatchesKnown = d.contains(QStringLiteral("play_rom_matches"));
             i.playRomMatches = d.value(QStringLiteral("play_rom_matches")).toStringList();
             const QVariant labels = d.value(QStringLiteral("play_rom_match_labels"));
             if (labels.canConvert<QDBusArgument>())
@@ -219,7 +218,6 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
 {
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
-        fetchActive();
         emit itemsChanged(); // the facade reads the list and the signed-in profile's Home
         listRunners();
     });
@@ -227,42 +225,6 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("RunnerChoiceChanged"), this,
                   SIGNAL(runnerChoiceChanged(QString, QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("HomeChanged"), this, SIGNAL(homeChanged(QString)));
-    m_bus.connect(Service, Path, PropertiesInterface, QStringLiteral("PropertiesChanged"), this,
-                  SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
-    fetchActive();
-}
-
-void DBusLibraryBackend::fetchActive()
-{
-    auto msg = QDBusMessage::createMethodCall(Service, Path, PropertiesInterface, QStringLiteral("Get"));
-    msg << Interface << ActiveProfile;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QDBusVariant> reply = *w;
-        if (reply.isValid())
-            setActive(reply.value().variant().toString());
-    });
-}
-
-void DBusLibraryBackend::setActive(const QString &profile)
-{
-    if (profile == m_activeProfile)
-        return;
-    m_activeProfile = profile;
-    dropLists();
-    emit activeProfileChanged(profile);
-}
-
-void DBusLibraryBackend::onPropertiesChanged(const QString &interface, const QVariantMap &changed,
-                                             const QStringList &invalidated)
-{
-    if (interface != Interface)
-        return;
-    if (changed.contains(ActiveProfile))
-        setActive(changed.value(ActiveProfile).toString());
-    else if (invalidated.contains(ActiveProfile))
-        fetchActive();
 }
 
 void DBusLibraryBackend::call(const QString &method, const QVariantList &args, int outArgs, Answer done)
@@ -281,15 +243,14 @@ void DBusLibraryBackend::call(const QString &method, const QVariantList &args, i
             });
 }
 
-void DBusLibraryBackend::listItems()
+void DBusLibraryBackend::listItems(const QString &profile)
 {
     const quint64 request = beginListRequest();
-    call(QStringLiteral("ListItems"), {}, 1, [this, request](bool ok, const QVariantList &out) {
-        if (!ok) {
-            failList(request);
-            return;
-        }
-        deliverList(request, records<LibraryItem>(out.constFirst(), toItem));
+    call(QStringLiteral("ListItems"), {profile}, 2, [this, request, profile](bool ok, const QVariantList &out) {
+        if (ok)
+            deliverList(request, profile, out.at(0).toString(), records<LibraryItem>(out.at(1), toItem));
+        else
+            deliverList(request, profile, QStringLiteral("failed"), {});
     });
 }
 
@@ -377,11 +338,24 @@ void DBusLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     });
 }
 
-void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+void DBusLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
+{
+    const quint64 request = beginMatchRequest();
+    call(QStringLiteral("MatchRom"), {system, sha1s}, 2, [this, request, system, sha1s](bool ok, const QVariantList &out) {
+        if (ok)
+            deliverMatch(request, system, sha1s, out.at(0).toString(), out.at(1).toStringList());
+        else
+            deliverMatch(request, system, sha1s, QStringLiteral("failed"), {});
+    });
+}
+
+void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                                      quint64 number)
 {
     call(QStringLiteral("SetPlayWith"), {profile, key, app, allProfiles}, 1,
-         [this, profile, key, app, allProfiles](bool ok, const QVariantList &out) {
-             emit playWithSet(profile, key, app, allProfiles, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+         [this, profile, key, app, allProfiles, number](bool ok, const QVariantList &out) {
+             emit playWithSet(profile, key, app, allProfiles,
+                              ok ? out.constFirst().toString() : QStringLiteral("failed"), number);
          });
 }
 
@@ -435,7 +409,7 @@ void DBusLibraryBackend::setItemHidden(const QString &profile, const QString &it
     homeCall(QStringLiteral("SetItemHidden"), profile, item, {profile, item, hidden}, hidden);
 }
 
-void DBusLibraryBackend::rescan()
+void DBusLibraryBackend::rescan(const QString &profile)
 {
-    call(QStringLiteral("Rescan"), {}, 0, [this](bool, const QVariantList &) { emit rescanFinished(); });
+    call(QStringLiteral("Rescan"), {profile}, 0, [this](bool, const QVariantList &) { emit rescanFinished(); });
 }

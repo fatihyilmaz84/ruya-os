@@ -22,7 +22,7 @@ import RuyaShell
 // the "Your game library can't be read." card with Cancel only.
 //
 // Buttons: Don't allow (`deny`, stored) · Only this time (`once`, focused first: it works and keeps nothing) · Always
-// allow (`always`); a guest (a temporary guest or a guest-role profile, Platform.mayChange's rule) has no Always allow:
+// allow (`always`); a guest (a temporary guest or a guest-role profile, Profiles.activeIsGuest) has no Always allow:
 // the service would keep nothing. Back answers `cancel` (stores nothing). Both Back and Don't allow count toward the
 // service's three refusals of an app instance: after three, its further requests end cancelled at once
 // (Platform1.xml, RequestRomAccess and AnswerAccess). Each answer goes to Platform.answerAccess(requestId, ...), which
@@ -63,7 +63,7 @@ RomDoorDialog {
     readonly property var match: scope === "hash" && matches !== null && matches.length === 1 ? matches[0] : null
     // "match", "none", "error", "system" or "all".
     readonly property string kind: scope !== "hash" ? scope : matches === null ? "error" : match !== null ? "match" : "none"
-    // The active profile keeps no choice (the host's rule, RomDoorHost.guestSeat).
+    // The active profile keeps no choice (Profiles.activeIsGuest).
     property bool guest: false
 
     function systemOf(id) {

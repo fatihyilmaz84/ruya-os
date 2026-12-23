@@ -14,11 +14,15 @@
 #          `art nes boxart Super Mario Bros. (World)` answers `ok webp <n>` with a WebP, a title with no thumbnail
 #          answers `error not-found`, and `dat n64x` `error unknown-system`, each with nothing after a refusal;
 #          root is refused (not-the-peer), nobody cannot connect, the helper's journal lines name the system
-#          but never a title, and no instance is left running
+#          but never a title, and no instance is left running; artwork is off for the mode and the instances
+#          ruya-gamedata runs then (cover fetches) are stopped first, the setting put back after
 #   art    needs the Internet; ruya-gamedata's cover fetch (RUY-1797, ADR-048 A14 point 3): with artwork on, an nes entry
-#          is planted in the collection and the index (the index, the kept nes table, the missed covers and the
-#          artwork setting backed up first and put back after), its member's sha1 the kept table's row titled
-#          "Super Mario Bros. (World)" (the table is fetched first, through an unknown entry, when none is kept);
+#          is planted in the collection and the index (the index, the kept nes table and the missed covers backed up
+#          first and put back after, ruya-gamedata stopped while the index is written; the artwork setting likewise,
+#          lib/vm-artwork.sh: every exit puts it back). The planted one-entry index (the start's art sweep) and
+#          DeleteArtwork EMPTY /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it
+#          fetches them again; on the Dell that is one helper run per identified entry). Its member's sha1 is the kept
+#          table's row titled "Super Mario Bros. (World)" (the table is fetched first, through an unknown entry, when none is kept);
 #          after a restart the service identifies it and stores its cover in /var/lib/ruyaos/romart as
 #          <id>-<token>.webp, 640 ruya-gamedata:ruya-shell, a RIFF/WEBP file; ListEntries carries the token, Library1
 #          ListItems (as ruya-shell) lists rom:<id> with `art` exactly {cover: <that file's path>} (RUY-1799, within
@@ -26,11 +30,13 @@
 #          then artwork off, DeleteArtwork and a restart: the cover is gone and the helper is asked for no art (0
 #          connections). Last, `art psx boxart Final Fantasy VII (USA) (Disc 1)`, a multi-disc set's first disc's
 #          raw dat title (what the service sends for an m3u set), answers a WebP (RUY-1797's Dell question)
-# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
+# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-romfetch-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-romfetch-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/lib/vm-artwork.sh" || { echo "FAIL: lib/vm-artwork.sh must be next to this script"; exit 1; }
 mode="${1:-check}"
 # Overridable for the host tests (test-vm-checks.sh).
 sock="${ROMFETCH_SOCK:-/run/ruya-romfetch.sock}"
@@ -68,14 +74,14 @@ gd_call() { busctl --system call "$gd_dest" "$gd_path" "$gd_dest" "$@" 2>&1 | tr
 # lib_cover <entry id> <path>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one record
 # of the id "rom:<entry id>" and its `art` is {"cover": <path>}; else "FAIL: <why>".
 lib_cover() {
-    runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems 2>&1 \
+    runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" 2>&1 \
         | python3 -I -c '
 import json, sys
 entry, path = sys.argv[1:3]
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or ["", []])[1]]
 except (ValueError, AttributeError):
     print("FAIL: no ListItems reply")
     sys.exit(0)
@@ -125,6 +131,11 @@ check_fetch() {
     local out since
     echo "--- fetch: requests of ruya-gamedata over the network (needs the Internet)"
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/" || { bad "cannot copy the probe to $helpers"; return; }
+    # ruya-gamedata fetching covers of an identified collection would run instances of its own: artwork off, and the
+    # ones it has now are ended, so that what is left at the end is this mode's.
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
+    expect "SetSetting turns artwork off" "$(gd_call SetSetting sv artwork b false)" '^s "ok"$'
+    systemctl stop 'ruya-romfetch@*'
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "dat nes" 2>&1 | tr -d '\r')"
     echo "$out" | sed 's/^/    /'
@@ -151,6 +162,7 @@ check_fetch() {
     else pass "the helper's journal names no title"; fi
     out="$(systemctl list-units --no-legend --state=active 'ruya-romfetch@*' 2>&1 | tr -d '\r' | grep -c 'ruya-romfetch@')"
     if [ "$out" = 0 ]; then pass "no helper instance is left running"; else bad "$out helper instances still run"; fi
+    artwork_restore || fail=1
     rm -rf "$work"
 }
 
@@ -167,7 +179,9 @@ gd_restart() {
 }
 
 # gd_index <sha1>: an index of one nes entry, $art_id, whose one member art.nes has <sha1> (index.rs's form).
+# ruya-gamedata is stopped first (its own write would replace the plant); gd_restart starts it on it.
 gd_index() {
+    systemctl stop "$gd_unit" || return 1
     python3 -I - "$gd_state/index.json" "$art_id" "$1" <<'PY'
 import json, sys, time
 out, eid, sha = sys.argv[1:]
@@ -210,46 +224,54 @@ art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-"; }
 # mark is shown again, RUY-1854). It assumes the journal is not rotated or vacuumed between the two counts.
 helper_art_lines() { journalctl -u 'ruya-romfetch@*' -o cat --no-pager 2>&1 | tr -d '\r' | grep '^ruya-romfetch: art '; }
 
-# art_unplant: puts back what check_art planted and restarts ruya-gamedata.
+# art_unplant: puts back what check_art planted (ruya-gamedata stopped meanwhile, then restarted) and the artwork
+# setting a mode kept. Also the exit trap.
 art_unplant() {
+    if [ -d "$art_backup" ]; then art_restore_files; fi
+    artwork_restore || fail=1
+}
+art_restore_files() {
     local f
-    [ -d "$art_backup" ] || return 0
+    systemctl stop "$gd_unit"
     rm -f "${art_dir:?}/${art_id:?}-"* "${art_dir:?}/.${art_id:?}-"*
     rm -rf "${gd_coll:?}/nes/${art_id:?}"
     for f in index.json dat-nes.table missed-art; do
         if [ -f "$art_backup/$f" ]; then cp -p "$art_backup/$f" "$gd_state/$f"; else rm -f "${gd_state:?}/$f"; fi
     done
-    [ -f "$art_backup/artwork" ] && gd_call SetSetting sv artwork b "$(cat "$art_backup/artwork")" >/dev/null
     rm -rf "${art_backup:?}"
     gd_restart >/dev/null 2>&1 || { echo "FAIL: $gd_unit did not come back after the clean-up"; fail=1; }
 }
 
 check_art() {
-    local out since sha i f token was table="$gd_state/dat-nes.table"
+    local out since sha i f token table="$gd_state/dat-nes.table"
     echo "--- art: ruya-gamedata fetches an identified entry's cover (RUY-1797; needs the Internet)"
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/" || { bad "cannot copy the probe to $helpers"; return; }
+    echo "info: this mode EMPTIES $art_dir (the planted one-entry index, then DeleteArtwork); with artwork on the covers are fetched again afterwards"
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
     # What it changes, kept once (a backup an earlier run left is put back, never overwritten).
     if [ ! -d "$art_backup" ]; then
-        { mkdir -p "$art_backup" && chmod 0700 "$art_backup"; } || { bad "cannot make $art_backup"; return; }
-        for f in index.json dat-nes.table missed-art; do [ -f "$gd_state/$f" ] && cp -p "$gd_state/$f" "$art_backup/"; done
-        was="$(gd_call GetSettings | sed -n 's/.*"artwork" b \(true\|false\).*/\1/p')"
-        echo "${was:-true}" > "$art_backup/artwork"
+        # Whole or not there: a run ended in the middle must not put half a backup back.
+        rm -rf "${art_backup:?}.new"
+        { mkdir -p "$art_backup.new" && chmod 0700 "$art_backup.new"; } || { bad "cannot make $art_backup.new"; return; }
+        for f in index.json dat-nes.table missed-art; do
+            [ ! -f "$gd_state/$f" ] || cp -p "$gd_state/$f" "$art_backup.new/" || { bad "cannot keep $f"; return; }
+        done
+        mv -T "$art_backup.new" "$art_backup" || { bad "cannot make $art_backup"; return; }
     fi
-    trap art_unplant EXIT
     expect "SetSetting turns artwork on" "$(gd_call SetSetting sv artwork b true)" '^s "ok"$'
     { mkdir -p "$gd_coll/nes/$art_id" && chmod 0700 "$gd_coll/nes" "$gd_coll/nes/$art_id" \
         && chown "$gd_user:$gd_user" "$gd_coll/nes" "$gd_coll/nes/$art_id"; } || { bad "cannot make the entry's folder"; return; }
     head -c 16 /dev/urandom > "$gd_coll/nes/$art_id/art.nes" && chown "$gd_user:$gd_user" "$gd_coll/nes/$art_id/art.nes"
     if [ ! -f "$table" ]; then
         # No kept table: an unknown entry makes the service fetch it.
-        gd_index 0000000000000000000000000000000000000000
+        gd_index 0000000000000000000000000000000000000000 || { bad "cannot plant the index"; return; }
         gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
         for i in $(seq 1 "$art_tries"); do [ -f "$table" ] && break; sleep 1; done
     fi
     sha="$(row_sha "$table" "$title" 2>&1)"
     if ! echo "$sha" | grep -qE '^[0-9a-f]{40}$'; then bad "the kept nes table has no row '$title': '$sha'"; return; fi
     pass "the kept nes table has the row '$title'"
-    gd_index "$sha"
+    gd_index "$sha" || { bad "cannot plant the index"; return; }
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
     for i in $(seq 1 "$art_tries"); do [ -n "$(art_files)" ] && break; sleep 1; done
@@ -288,7 +310,6 @@ check_art() {
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "art psx boxart $disc_title" 2>&1 | tr -d '\r')"
     expect "a multi-disc set's first disc title names a thumbnail ($disc_title)" "$out" '^HEADER ok webp [1-9][0-9]*$'
     art_unplant
-    trap - EXIT
     rm -rf "${work:?}"
 }
 
@@ -296,6 +317,7 @@ case "$mode" in
 check|unit|fetch|art) ;;
 *) echo "usage: $0 [check|unit|fetch|art]"; exit 2 ;;
 esac
+trap art_unplant EXIT
 [ "$mode" = check ] || [ "$mode" = unit ] && check_unit
 [ "$mode" = check ] || [ "$mode" = fetch ] && check_fetch
 [ "$mode" = check ] || [ "$mode" = art ] && check_art

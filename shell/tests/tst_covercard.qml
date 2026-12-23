@@ -49,6 +49,31 @@ Item {
         }
     }
 
+    Component {
+        id: ringBoardComponent
+        Rectangle {
+            width: 1520
+            height: 560
+            color: Theme.background
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.spaceXl
+                Repeater {
+                    model: ["coverwhite", "coverblack", "coverbusy", "romcover"]
+                    CoverCard {
+                        required property string modelData
+                        width: Theme.cardWidthCoverSmall
+                        itemId: modelData
+                        title: modelData
+                        game: true
+                        focused: true
+                        art: ({ cover: artFixtures + "/" + modelData + ".png" })
+                    }
+                }
+            }
+        }
+    }
+
     readonly property string kitFixtures: Qt.resolvedUrl("../kit/tests/fixtures").toString()
 
     Component {
@@ -86,7 +111,14 @@ Item {
         }
 
         function cleanup() {
+            useTheme("dreamglass")
             DeviceSettings.language = "en"
+        }
+
+        // The theme cross-fades: its colours are there when the fade is over.
+        function useTheme(key) {
+            DeviceSettings.theme = key
+            tryVerify(() => Qt.colorEqual(Theme.text, Themes.byKey(key).text) && Qt.colorEqual(Theme.focusRing, Themes.byKey(key).focusRing), 5000, key)
         }
 
         function make(props) {
@@ -314,6 +346,85 @@ Item {
             orange.art = { cover: artFixtures + "/romcover.png", icon: host.kitFixtures + "/icon-orange.png" }
             tryVerify(() => art(orange).pictureReady, 20000)
             verify(!findChild(orange, "artIcon").visible, "the cover covers the card")
+        }
+
+        // While the picture loads there is no icon card that it would replace a moment later; a picture that fails leaves it.
+        function test_no_icon_card_before_the_picture() {
+            const icon = host.kitFixtures + "/icon-orange.png"
+            const card = make({ game: true, art: { icon: icon } })
+            tryVerify(() => findChild(card, "artIcon").visible, 5000)
+            const art = findChild(card, "artMonogram").parent
+            card.art = { tile: artFixtures + "/fourthree.png", icon: icon }
+            verify(!art.pictureReady, "it is still loading")
+            verify(!findChild(card, "artIcon").visible, "no icon meanwhile")
+            tryVerify(() => art.pictureReady, 20000)
+            verify(!findChild(card, "artIcon").visible)
+            card.art = { tile: artFixtures + "/no-such-picture.png", icon: icon }
+            tryVerify(() => findChild(card, "artIcon").visible, 5000, "the picture cannot be loaded: the icon")
+        }
+
+        // RUY-2180 (04 §4 "The ring on art"): what is really on the screen from the card's edge inwards. The ring or its edge
+        // stands out from the art at 3:1, on both themes' rings and at both sizes; the ring itself is as it was.
+        function test_the_ring_on_white_black_and_busy_art_data() {
+            const rows = []
+            for (const theme of ["dreamglass", "daylight"]) {
+                for (const picture of ["coverwhite", "coverblack", "coverbusy"]) {
+                    for (const u of [1, 2 / 3])
+                        rows.push({ tag: theme + ", " + picture + (u === 1 ? "" : ", 720p"), theme: theme, picture: picture, u: u })
+                }
+            }
+            return rows
+        }
+        // The pixel of `shot` (a picture of the host) at a point of the card.
+        function pixelOf(shot, card, x, y) {
+            const p = card.mapToItem(host, x, y)
+            return shot.pixel(Math.floor(p.x), Math.floor(p.y))
+        }
+        function test_the_ring_on_white_black_and_busy_art(data) {
+            useTheme(data.theme)
+            const card = make({ x: 100, y: 60, game: true, u: data.u, width: 264 * data.u, art: { cover: artFixtures + "/" + data.picture + ".png" }, focused: true })
+            const ring = findChild(card, "cardRing")
+            const edge = findChild(ring, "artRingEdge")
+            tryVerify(() => artOf(card).pictureReady, 5000)
+            tryCompare(card, "scale", Theme.focusScale)
+            compare(ring.border.width, Theme.focusRingWidth * data.u)
+            compare(ring.border.color, Theme.focusRing)
+            verify(edge.visible)
+            waitForRendering(card)
+            const shot = grabImage(host)        // the card draws larger than its own box
+            const y = artOf(card).height * 0.6  // under the sheen
+            const at = x => pixelOf(shot, card, x * data.u, y)
+            verify(ThemeMath.contrast(at(1.5), Theme.focusRing) < 1.2, "the ring at the edge: " + at(1.5))
+            const line = at(Theme.focusRingWidth + Theme.focusRingEdgeWidth / 2)
+            verify(ThemeMath.contrast(line, Theme.focusRingEdge) < 1.6, "its edge: " + line)
+            for (let x = 9; x < 60; x += 3)
+                verify(Math.max(ThemeMath.contrast(at(1.5), at(x)), ThemeMath.contrast(line, at(x))) >= 3, "against the art at " + x + ": " + at(x))
+        }
+
+        function test_the_edge_goes_with_the_ring() {
+            const card = make({ focused: true })
+            const edge = findChild(card, "artRingEdge")
+            verify(edge.visible)
+            card.anchored = true
+            verify(!edge.visible, "its menu is open: neither")
+            card.anchored = false
+            card.focused = false
+            verify(!edge.visible)
+        }
+
+        // White, black and busy art, focused, on a dark theme and on Daylight (dev.ps1 shots).
+        function test_zz_screenshots_ring_data() {
+            return [{ tag: "dreamglass" }, { tag: "daylight" }]
+        }
+        function test_zz_screenshots_ring(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            useTheme(data.tag)
+            host.width = 1520
+            const board = createTemporaryObject(ringBoardComponent, host)
+            wait(900)
+            grabImage(board).save(shotsDir + "/covercard-ring-" + data.tag + ".png")
+            host.width = 600
         }
 
         // The icon card at both sizes: a coloured icon, a grey one, and the letter beside them (dev.ps1 shots).

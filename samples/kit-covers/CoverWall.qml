@@ -11,6 +11,14 @@ FocusScope {
     readonly property real marginY: height * Theme.safeArea
     signal opened(string id)
 
+    // Once per press: a held button does not open again and again. An empty grid has nothing to open.
+    function open(event) {
+        ControlState.once(event, () => {
+            if (grid.currentIndex >= 0)
+                page.opened(page.items[grid.currentIndex].id)
+        })
+    }
+
     PageTitle {
         u: page.u
         marginX: page.marginX
@@ -24,7 +32,7 @@ FocusScope {
         x: page.marginX
         y: page.marginY + 220 * page.u
         width: page.width - 2 * page.marginX
-        height: page.height - page.marginY - 64 * page.u - y
+        height: page.height - page.marginY - 64 * page.u - y      // 64: the hint bar's row
 
         CoverGrid {
             id: grid
@@ -32,7 +40,8 @@ FocusScope {
             headRoom: place.y - page.marginY
             focus: true
             model: page.items
-            Keys.onReturnPressed: event => ControlState.once(event, () => page.opened(page.items[currentIndex].id))
+            Keys.onReturnPressed: event => page.open(event)
+            Keys.onEnterPressed: event => page.open(event)
 
             delegate: CoverCard {
                 id: card

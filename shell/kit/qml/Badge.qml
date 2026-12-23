@@ -8,6 +8,8 @@ Rectangle {
 
     property string text
     property string kind: "neutral"
+    // The text is a product or brand name that is not translated: its capitals do not follow the UI language (CapsText).
+    property bool properName: false
     property real u: 1
     // A pill over art (the card's state pill): its own opaque fill (toastBackground) so the word reads at
     // 4.5:1 over any art tint; the status colour is the word and a 4 px edge only (04 §5 Art card, T-147).
@@ -51,7 +53,7 @@ Rectangle {
         objectName: "badgeLabel"
         width: Math.min(implicitWidth, Math.ceil(badge.width - 2 * Theme.spaceS * badge.u - badge.edge))
         elide: Text.ElideRight
-        text: CapsText.upper(badge.text)
+        text: CapsText.upper(badge.text, badge.properName)
         color: badge.tone
         font.pixelSize: Theme.typeMicro * badge.u
         font.weight: Theme.weightDemiBold

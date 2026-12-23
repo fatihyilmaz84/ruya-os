@@ -4,19 +4,19 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+27"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+29"/>
         <source>Cancel this import?</source>
         <translation>Cancel this import?</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Copying from %1 stops.</source>
-        <translation>Copying from %1 stops.</translation>
+        <location line="+2"/>
+        <source>While %1 is being looked at, cancelling adds nothing.</source>
+        <translation>While %1 is being looked at, cancelling adds nothing.</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Copying from the drive stops.</source>
-        <translation>Copying from the drive stops.</translation>
+        <location line="+1"/>
+        <source>While the drive is being looked at, cancelling adds nothing.</source>
+        <translation>While the drive is being looked at, cancelling adds nothing.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -126,7 +126,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+78"/>
+        <location filename="../qml/RomGamePage.qml" line="+86"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -237,12 +237,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+245"/>
+        <location line="+280"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-238"/>
+        <location line="-272"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -267,7 +267,12 @@
         <translation>The console can&apos;t start this game now. Try again.</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+6"/>
+        <source>This page may be out of date. Open the game again to update it.</source>
+        <translation>This page may be out of date. Open the game again to update it.</translation>
+    </message>
+    <message>
+        <location line="+250"/>
         <source>Identified</source>
         <translation>Identified</translation>
     </message>
@@ -298,7 +303,7 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+41"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -326,7 +331,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+32"/>
+        <location filename="../qml/RomImportPage.qml" line="+38"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>Import</translation>
@@ -347,7 +352,7 @@
         <translation>Only the profile that started this import, or an admin, can cancel it.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+108"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -544,7 +549,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+187"/>
+        <location line="+189"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -562,7 +567,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+63"/>
+        <location filename="../qml/RomPage.qml" line="+72"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -702,7 +707,7 @@
         <translation>%1</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+44"/>
         <source>Download artwork and game info</source>
         <translation>Download artwork and game info</translation>
     </message>
@@ -753,13 +758,13 @@
         <translation>Delete</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-204"/>
         <location line="+10"/>
         <source>Admin only</source>
         <translation>Admin only</translation>
     </message>
     <message>
-        <location line="+136"/>
+        <location line="+137"/>
         <source>Storage</source>
         <translation>Storage</translation>
     </message>
@@ -792,12 +797,22 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+33"/>
+        <location filename="../qml/RomSystemPage.qml" line="+56"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <source>No games in this system yet. Plug in a USB drive with your game files to add them.</source>
         <translation>No games in this system yet. Plug in a USB drive with your game files to add them.</translation>
     </message>
@@ -811,8 +826,43 @@
         <source>Details: %1</source>
         <translation>Details: %1</translation>
     </message>
+    <message>
+        <location line="+79"/>
+        <source>Default app</source>
+        <translation>Default app</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Not available</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>None installed</source>
+        <translation>None installed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <translation>Choose</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Default app can&apos;t be read right now.</source>
+        <translation>Default app can&apos;t be read right now.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not chosen yet</source>
+        <translation>Not chosen yet</translation>
+    </message>
     <message numerus="yes">
-        <location line="+53"/>
+        <location line="+67"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>

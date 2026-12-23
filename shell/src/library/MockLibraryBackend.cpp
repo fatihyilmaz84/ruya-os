@@ -269,11 +269,18 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_holdHome = false;
     m_holdList = false;
     m_failList = false;
-    m_holdActive = false;
+    m_heldReads.clear();
+    // "samekey": two Flatpak apps that name the same key, one game for every profile.
+    m_sameKey.clear();
+    if (scenario == QLatin1String("samekey"))
+        m_sameKey = {QStringLiteral("flatpak:org.example.Racer"), QStringLiteral("flatpak:org.example.Player")};
+    m_failedReads.clear();
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
     m_unavailable.clear();
+    m_romSha1.clear();
+    m_collectionRead = true;
     m_emulates.clear();
     m_playWith.clear();
     m_playWithAll.clear();
@@ -318,9 +325,10 @@ void MockLibraryBackend::reset(const QString &scenario)
             manager.art = {{QStringLiteral("icon"), QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/ember.jpg")}};
             m_items.append(manager);
         }
-        // "apps": nine more apps, eleven with the default two: three rows of four at 1080p (the Apps section's peek
-        // row, RUY-1150). Some carry a picture (a tile) or only an icon, the rest neither; four have been used.
-        if (scenario == QLatin1String("apps")) {
+        // "apps": nine more apps, eleven with the default two: two rows of six covers at 1080p (RUY-1150, RUY-2083). Some
+        // carry a wide picture (a tile) or only an icon, the rest neither; four have been used.
+        // "apps:<dir>": those with icons from <dir>, one with a cover and one with neither (the shots).
+        if (scenario == QLatin1String("apps") || scenario.startsWith(QLatin1String("apps:"))) {
             const QString bundled = QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/");
             auto picture = [&](const char *role, const char *file) {
                 return QMap<QString, QString>{{QLatin1String(role), bundled + QLatin1String(file)}};
@@ -339,6 +347,14 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Terminal", "app", "Terminal", 0),
                             item("flatpak:org.example.Clock", "app", "Clock", 0),
                             item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
+            if (scenario.startsWith(QLatin1String("apps:"))) {
+                const QString dir = scenario.mid(5) + QLatin1Char('/');
+                for (int i = 0; i < m_items.size() - 1; ++i) {
+                    if (m_items[i].kind == QLatin1String("app"))
+                        m_items[i].art.insert(QStringLiteral("icon"), dir + QStringLiteral("appicon%1.png").arg(i % 3));
+                }
+                m_items[m_items.size() - 2].art.insert(QStringLiteral("cover"), dir + QStringLiteral("playcover.png"));
+            }
         }
         // "manygames": eight more games, sixteen with the default eight: rows of 6, 6 and 4 covers at 1080p (the Games
         // grid that scrolls by rows, RUY-1336).
@@ -347,7 +363,10 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "home:<dir>": those, the last four never played and new (1, 2, 4 and 13 days): Home with a Recently added row (RUY-1881).
         const bool home = scenario.startsWith(QLatin1String("home:"));
         const bool covers = home || scenario.startsWith(QLatin1String("covers:"));
-        if (scenario == QLatin1String("manygames") || covers) {
+        // "versions": the same sixteen games and four ROM games never played (RUY-2182): two versions of one long name, a name whose
+        // region only its record has, and one whose drive is absent.
+        const bool versions = scenario == QLatin1String("versions");
+        if (scenario == QLatin1String("manygames") || covers || versions) {
             m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
                             item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
                             item("flatpak:org.example.Game11", "game", "Game Eleven", 1747000000),
@@ -356,6 +375,18 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Game14", "game", "Game Fourteen", 1744000000),
                             item("flatpak:org.example.Game15", "game", "Game Fifteen", 1743000000),
                             item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
+        }
+        if (versions) {
+            LibraryItem usagi = rom("7a00000000000000000000000000000c", "Usagi Story", "psx", "PlayStation", 1, 1);
+            usagi.romRegion = QStringLiteral("USA");
+            LibraryItem parade = rom("7a00000000000000000000000000000d", "Tin Parade", "psx", "PlayStation", 1, 1);
+            parade.romRegion = QStringLiteral("Japan");
+            m_unavailable.insert(parade.id);
+            m_items.append({rom("7a00000000000000000000000000000a",
+                                "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper (Europe) (Rev 1)", "psx", "PlayStation", 1, 1),
+                            rom("7a00000000000000000000000000000b",
+                                "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper (Europe) (Rev 2)", "psx", "PlayStation", 1, 1),
+                            usagi, parade});
         }
         if (covers) {
             const QString dir = scenario.mid(scenario.indexOf(QLatin1Char(':')) + 1);
@@ -579,6 +610,7 @@ void MockLibraryBackend::reset(const QString &scenario)
         if (withArt) {
             const QString dir = scenario.mid(4);
             for (int i = 0; i < m_items.size(); ++i) {
+                m_items[i].art.insert(QStringLiteral("hero"), mockArtPath(dir, i)); // Home's hero takes no tile (RUY-2154)
                 m_items[i].art.insert(QStringLiteral("tile"), mockArtPath(dir, i));
                 m_items[i].art.insert(QStringLiteral("icon"), mockArtPath(dir, i));
             }
@@ -604,7 +636,46 @@ void MockLibraryBackend::reset(const QString &scenario)
 void MockLibraryBackend::removeItem(const QString &id)
 {
     m_items.removeIf([&](const LibraryItem &i) { return i.id == id; });
+    static const QString flatpak = QStringLiteral("flatpak:");
+    if (id.startsWith(flatpak))
+        forgetApp(id, id.mid(flatpak.size()));
     emit itemsChanged();
+}
+
+void MockLibraryBackend::forgetApp(const QString &id, const QString &app)
+{
+    for (QMap<QString, QString> &runners : m_choices)
+        runners.remove(id);
+    auto forgetPlayWith = [&](QMap<QString, QString> &layer) {
+        layer.removeIf([&](const auto &choice) { return choice.value() == app; });
+    };
+    for (QMap<QString, QString> &layer : m_playWith)
+        forgetPlayWith(layer);
+    forgetPlayWith(m_playWithAll);
+    // While the links still say which game the app was in.
+    const QStringList homes = m_homes.keys();
+    for (const QString &profile : homes)
+        settleHome(profile);
+    for (auto links = m_links.begin(); links != m_links.end(); ++links) {
+        QMap<QString, QString> &preferred = m_preferred[links.key()];
+        QMap<QString, QStringList> left;
+        for (auto link = links->cbegin(); link != links->cend(); ++link) {
+            QStringList ids = QStringList{link.key()} + link.value();
+            const QString used = preferred.take(link.key());
+            ids.removeAll(id);
+            if (ids.isEmpty())
+                continue;
+            // The next linked installation is the anchor when the anchor went.
+            const QString anchor = ids.takeFirst();
+            if (!used.isEmpty())
+                preferred.insert(anchor, used);
+            if (!ids.isEmpty())
+                left.insert(anchor, ids);
+        }
+        *links = left;
+    }
+    for (QMap<QString, QString> &preferred : m_preferred)
+        preferred.removeIf([&](const auto &choice) { return choice.key() == id || choice.value() == id; });
 }
 
 void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)
@@ -621,17 +692,84 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
     emit itemsChanged();
 }
 
-void MockLibraryBackend::listItems()
+void MockLibraryBackend::addRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
+                                bool available)
+{
+    LibraryItem entry = rom("", "", "", "", 1, 1);
+    entry.id = id;
+    entry.title = title;
+    entry.romSystem = system;
+    entry.romSystemName = system;
+    m_items.append(entry);
+    std::sort(m_items.begin(), m_items.end(), before);
+    m_romSha1.insert(id, sha1);
+    if (!available)
+        m_unavailable.insert(id);
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::setCollectionRead(bool read)
+{
+    m_collectionRead = read;
+    for (LibraryItem &i : m_items)
+        i.playRomMatchesKnown = read;
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
+{
+    matchRomDelayed(system, sha1s, 0);
+}
+
+void MockLibraryBackend::matchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    const quint64 request = beginMatchRequest();
+    QStringList entries;
+    for (const QString &sha1 : sha1s) {
+        QStringList ofDump;
+        for (const LibraryItem &i : m_items) {
+            if (i.romSystem == system && m_romSha1.value(i.id) == sha1)
+                ofDump.append(i.id);
+        }
+        ofDump.sort();
+        entries += ofDump;
+    }
+    const QString status = m_collectionRead ? QStringLiteral("ok") : QStringLiteral("failed");
+    if (!m_collectionRead)
+        entries.clear();
+    ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, system, sha1s, status, entries] {
+        --m_pending;
+        deliverMatch(request, system, sha1s, status, entries);
+    });
+}
+
+void MockLibraryBackend::listItems(const QString &profile)
 {
     if (m_holdList)
         beginListRequest();         // sent, and never answered
     else
-        listItemsDelayed(0);
+        listItemsDelayed(profile, 0);
+}
+
+void MockLibraryBackend::holdFirstRead(const QString &profile, bool hold)
+{
+    if (hold)
+        m_heldReads.insert(profile);
+    else if (m_heldReads.remove(profile))
+        emit itemsChanged();
+}
+
+void MockLibraryBackend::failFirstRead(const QString &profile)
+{
+    m_failedReads.insert(profile);
+    m_heldReads.remove(profile);
+    emit itemsChanged();
 }
 
 QList<LibraryItem> MockLibraryBackend::installationsOf(const QString &profile) const
 {
-    if (hasSteamGames(profile))
+    if (hasSteamGames(profile) && !m_heldReads.contains(profile) && !m_failedReads.contains(profile))
         return m_items;
     QList<LibraryItem> out;
     for (const LibraryItem &i : m_items) {
@@ -650,6 +788,10 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
     // Each link's installations that are here are one game, under the first of them (its anchor while it is
     // installed).
     QMap<QString, QString> gameOf;
+    if (!m_sameKey.isEmpty() && std::all_of(m_sameKey.cbegin(), m_sameKey.cend(), [&](const QString &id) { return here.contains(id); })) {
+        for (const QString &id : m_sameKey)
+            gameOf.insert(id, m_sameKey.constFirst());
+    }
     const QMap<QString, QStringList> links = m_links.value(profile);
     for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
         QStringList ids;
@@ -679,7 +821,8 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         }
         LibraryItem game = members.at(preferred);
         game.id = it.key();
-        game.confidence = members.size() > 1 ? QStringLiteral("confirmed") : QStringLiteral("single");
+        game.confidence = members.size() < 2 ? QStringLiteral("single")
+            : m_sameKey.contains(it.key()) ? QStringLiteral("id") : QStringLiteral("confirmed");
         for (int n = 0; n < members.size(); ++n) {
             const LibraryItem &m = members.at(n);
             game.lastPlayed = std::max(game.lastPlayed, m.lastPlayed);
@@ -710,7 +853,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
 
 void MockLibraryBackend::answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed)
 {
-    if (changed && profile == m_active)
+    if (changed)
         emit itemsChanged();
     QTimer::singleShot(0, this, [this, profile, call, status] { emit installationCallFinished(profile, call, status); });
 }
@@ -972,7 +1115,8 @@ void MockLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     });
 }
 
-void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                                      quint64 call)
 {
     // Library1's checks in its order: the profile, the key's grammar, its system (or its game), the app, the guest rule.
     static const QRegularExpression itemKey(QRegularExpression::anchoredPattern(QStringLiteral("item:(rom:[0-9a-f]{32})")));
@@ -992,6 +1136,8 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         status = QStringLiteral("invalid");
     if (status == QLatin1String("ok") && allProfiles && m_temporaryGuests.contains(profile))
         status = QStringLiteral("not_allowed");
+    if (m_failing.contains(QLatin1String("setplaywith")))
+        status = QStringLiteral("failed");
     if (status == QLatin1String("ok")) {
         QMap<QString, QString> &layer = allProfiles ? m_playWithAll : m_playWith[profile];
         if (app.isEmpty())
@@ -999,38 +1145,27 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         else
             layer.insert(key, app);
     }
-    QTimer::singleShot(m_playWithSetDelayMs, this, [this, profile, key, app, allProfiles, status] {
-        emit playWithSet(profile, key, app, allProfiles, status);
+    QTimer::singleShot(m_playWithSetDelayMs, this, [this, profile, key, app, allProfiles, status, call] {
+        emit playWithSet(profile, key, app, allProfiles, status, call);
     });
 }
 
-void MockLibraryBackend::profileSelected(const QString &profile)
-{
-    // As ruya-session: SetActiveProfile after the switch, then ItemsChanged when the list differs.
-    QTimer::singleShot(0, this, [this, profile] {
-        if (m_holdActive || profile == m_active)
-            return;
-        // The list differs when one has Steam games and the other not, or either grouped its games.
-        auto grouped = [this](const QString &p) { return !m_links.value(p).isEmpty() || !m_preferred.value(p).isEmpty(); };
-        const bool differs = hasSteamGames(m_active) != hasSteamGames(profile) || grouped(m_active) || grouped(profile);
-        m_active = profile;
-        dropLists();
-        emit activeProfileChanged(profile);
-        if (differs)
-            emit itemsChanged();
-    });
-}
-
-void MockLibraryBackend::listItemsDelayed(int ms)
+void MockLibraryBackend::listItemsDelayed(const QString &profile, int ms)
 {
     const quint64 request = beginListRequest();
+    QString status = m_heldReads.contains(profile) ? QStringLiteral("reading") : QStringLiteral("ok");
+    QList<LibraryItem> snapshot;
+    if (profile.isEmpty() || validProfileId(profile))
+        snapshot = gamesOf(profile);
+    else
+        status = QStringLiteral("invalid");
     ++m_pending;
-    QTimer::singleShot(ms, this, [this, request, snapshot = gamesOf(m_active)] {
+    QTimer::singleShot(ms, this, [this, request, profile, status, snapshot] {
         --m_pending;
         if (m_failList)
-            failList(request);
+            deliverList(request, profile, QStringLiteral("failed"), {});
         else
-            deliverList(request, snapshot);
+            deliverList(request, profile, status, snapshot);
     });
 }
 
@@ -1157,7 +1292,7 @@ void MockLibraryBackend::setItemHidden(const QString &profile, const QString &it
                [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.setItemHidden(item, hidden, seen); });
 }
 
-void MockLibraryBackend::rescan()
+void MockLibraryBackend::rescan(const QString &)
 {
     QTimer::singleShot(0, this, [this] { emit rescanFinished(); });
 }

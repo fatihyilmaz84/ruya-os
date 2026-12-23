@@ -5,10 +5,13 @@
 use std::collections::HashMap;
 
 use ruya_library::catalog::{Item, Kind, Source};
-use ruya_library::dbus::{record, Dict};
+use ruya_library::choices::Status;
+use ruya_library::dbus::{record, Dict, LibraryIface, Sources};
+use ruya_library::flatpak::FixtureLister;
 use ruya_library::games::GameChoices;
 use ruya_library::play::{PlayInfo, PlayRom};
 use ruya_library::profile_items::{self, Game as SteamGame, SteamRead};
+use ruya_library::romlink::requirement;
 use ruya_library::roms::RomInfo;
 use ruya_library::view::View;
 use ruya_play_format::manifest::{RomDump, RomRequirement};
@@ -129,7 +132,12 @@ fn collection() -> Vec<Item> {
 }
 
 fn served(view: &View) -> Vec<Dict> {
-    view.games().iter().map(record).collect()
+    served_to(view, "", &GameChoices::default())
+}
+
+fn served_to(view: &View, profile: &str, choices: &GameChoices) -> Vec<Dict> {
+    let games = view.games_of(profile, choices);
+    games.iter().map(record).collect()
 }
 
 fn find<'a>(list: &'a [Dict], id: &str) -> &'a Dict {
@@ -303,8 +311,7 @@ fn the_ids_are_installation_ids_after_the_grouping() {
         "steam:10".into(),
         vec![entry_id(3), "flatpak:play.one".into()],
     );
-    view.set_active("p1", choices);
-    let list = served(&view);
+    let list = served_to(&view, "p1", &choices);
     let game_ids: Vec<String> = list.iter().map(|r| text(r, "id")).collect();
     assert!(
         !game_ids.contains(&entry_id(3)),
@@ -330,6 +337,70 @@ fn the_ids_are_installation_ids_after_the_grouping() {
     // The entry's own link back still names the port by its installation id.
     let entry7 = find(&list, &entry_id(7));
     assert!(strings(entry7, "rom_ports").contains(&"flatpak:play.one".to_string()));
+}
+
+/// Before the collection was read once, nobody says that the player has no copy: not the port's own
+/// record, not `MatchRom` (RUY-2009). The first read is told even when it is empty and the list stays
+/// as it is, because who asked `MatchRom` waits for it.
+#[test]
+fn before_the_first_read_a_copy_is_not_known_and_the_first_read_is_told() {
+    let need = requirement("megadrive", &[B.to_owned()]).unwrap();
+    let plain = || vec![flatpak("org.example.App", "App", None)];
+    for (items, collection, entries) in [
+        (plain(), Vec::new(), Vec::new()),
+        (library(), Vec::new(), Vec::new()),
+        (library(), collection(), vec![entry_id(7)]),
+    ] {
+        let ported = items.len() > 1;
+        let mut view = View::new(items.clone());
+        // A new scan does not make it known.
+        view.set_flatpak(items, true);
+        assert_eq!(view.rom_matches(&need), None);
+        if ported {
+            let list = served(&view);
+            let port = find(&list, "flatpak:play.one");
+            assert_eq!(text(port, "play_rom_name"), "Lanternfall");
+            for key in ["play_rom_matches", "play_rom_match_labels"] {
+                assert!(!port.contains_key(key), "{key}");
+            }
+        }
+        assert!(view.set_roms(collection.clone()), "the first read");
+        assert!(!view.set_roms(collection), "the same read again");
+        assert_eq!(view.rom_matches(&need), Some(entries.clone()));
+        if ported {
+            let list = served(&view);
+            let port = find(&list, "flatpak:play.one");
+            assert_eq!(strings(port, "play_rom_matches"), entries);
+        }
+    }
+}
+
+/// `MatchRom` as the service answers it, for a package that is not installed.
+#[test]
+fn match_rom_answers_for_a_package_that_is_not_installed() {
+    let state = tempfile::tempdir().unwrap();
+    let lib = LibraryIface::new(Sources {
+        lister: Box::new(FixtureLister::new("")),
+        play_root: "/nonexistent".into(),
+        play_runners: "/nonexistent".into(),
+        choices_dir: state.path().to_path_buf(),
+        systems: Some(Systems::parse(SYSTEMS).unwrap()),
+    });
+    let ask = |system: &str, sha1s: &[&str]| {
+        let sha1s: Vec<String> = sha1s.iter().map(|s| s.to_string()).collect();
+        lib.rom_match(system, &sha1s)
+    };
+    let known = |ids: &[u8]| Ok(ids.iter().map(|n| entry_id(*n)).collect::<Vec<_>>());
+    assert_eq!(ask("megadrive", &[A]), Err(Status::Failed), "not read yet");
+    assert_eq!(ask("megadrive", &["a"]), Err(Status::Invalid));
+    lib.set_roms(Vec::new());
+    assert_eq!(ask("megadrive", &[A]), known(&[]));
+    lib.set_roms(collection());
+    assert_eq!(ask("megadrive", &[A, B]), known(&[3, 5, 7]));
+    assert_eq!(ask("megadrive", &[B, A]), known(&[7, 3, 5]));
+    assert_eq!(ask("megadrive", &[C]), known(&[]));
+    assert_eq!(ask("chip8", &[A]), known(&[]), "another system");
+    assert_eq!(ask("megadrive", &[]), Err(Status::Invalid));
 }
 
 /// The collection changes (GameData1's EntriesChanged reads it again): an emptied collection

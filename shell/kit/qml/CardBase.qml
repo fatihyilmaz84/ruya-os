@@ -44,6 +44,19 @@ Item {
     // game cards set none (RUY-1870). Each card draws it its own way; it is part of the accessible name.
     property string detail
 
+    // The name with the game's region, which tells two versions apart: what a screen reader says and FocusedName shows. A title
+    // from the identification database names its region in brackets; one the player gave may not.
+    property string region: facts ? facts.region : ""
+    readonly property string fullName: region === "" || words((title.match(/[(\[][^)\]]*/g) ?? []).join(" ")).includes(words(region))
+        ? title : title + " (" + region + ")"
+    // `text` as lower case words with one space around each.
+    function words(text) {
+        return " " + text.toLowerCase().split(/[\s,()\[\]]+/).filter(w => w !== "").join(" ") + " "
+    }
+    // The owner hides the pill where it would stand in the way (a dimmed card under FocusedName, 04 §5.13); the accessible
+    // name keeps the state.
+    property bool pillOffered: true
+
     // The art is the card's top `artHeight` px, as wide as the card: all of it unless the card has a caption under the art.
     property real artHeight: height
     readonly property alias artRadius: art.radius      // one radius for the picture, the shadow's cut-out and the ring (T-314)
@@ -52,6 +65,7 @@ Item {
     property alias monogramTop: art.monogramTop
     property alias cropKeep: art.cropKeep
     property alias iconShare: art.iconShare
+    property alias artOpacity: art.artOpacity      // the art alone; what lies on it keeps full strength
     property alias decodeSize: art.decodeSize
 
     readonly property string stateText: closing ? qsTr("Closing")
@@ -66,7 +80,7 @@ Item {
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
 
     Accessible.role: Accessible.Button
-    Accessible.name: [title, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
+    Accessible.name: [fullName, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
 
     // Accept feedback, run by the owner. It shrinks the art, not the card, so it does not fight
     // the focus scale; skipped under reduced motion (the launch toast that follows is the feedback).
@@ -128,7 +142,7 @@ Item {
             // the safety net, and the accessible name has them whole.
             width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceXs * card.u)
             u: card.u
-            visible: card.stateText.length > 0
+            visible: card.pillOffered && card.stateText.length > 0
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
             text: card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
@@ -156,14 +170,12 @@ Item {
     // The focus ring (04 §4): its own item above the picture, what lies on it, the badge and the card
     // layers (a border on the art would be covered by the picture). It follows the art's scale, so
     // the Accept pulse shrinks it with the art.
-    Rectangle {
-        id: ring
+    ArtRing {
         objectName: "cardRing"
         anchors.fill: art
         scale: art.scale
         radius: art.radius
-        color: "transparent"
-        border.width: card.focused && !card.anchored ? Theme.focusRingWidth * card.u : 0
-        border.color: Theme.focusRing
+        u: card.u
+        shown: card.focused && !card.anchored
     }
 }

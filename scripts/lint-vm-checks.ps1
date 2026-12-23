@@ -732,11 +732,12 @@ try {
     [IO.File]::WriteAllText((Join-Path $sd "rom-reader"), "x")
     $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
     if ($got.Count -ne 2 -or $got[0] -ne "chip8" -or $got[1] -ne "rom-reader") { $problems.Add("vm-queue rules: Get-SampleVmFiles with both lists: $($got -join ' ')") }
-    # Built files older than their sources (RUY-2168): every file the queue copies, whatever is queued.
+    # Built files older than their sources (RUY-2168): every file the queue copies, whatever is queued. Names are joined
+    # with "/": [IO.File] takes a backslash as part of the name on CI's Linux runner.
     New-Item -ItemType Directory -Force (Join-Path $qt "samples\src") | Out-Null
     $source = Join-Path $qt "samples\src\a.c"
     $write = { [IO.File]::WriteAllText($source, "old"); $h = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLower()
-        foreach ($b in "$pd\ruya-pack", "$pd\hello-play-native.play.zip", "$pd\hello-play-wine.play.zip", "$sd\rom-reader", "$sd\chip8") { [IO.File]::WriteAllText("$b.sources", "$h  samples/src/a.c`n") } }
+        foreach ($b in "$pd/ruya-pack", "$pd/hello-play-native.play.zip", "$pd/hello-play-wine.play.zip", "$sd/rom-reader", "$sd/chip8") { [IO.File]::WriteAllText("$b.sources", "$h  samples/src/a.c`n") } }
     $expect = { param($Name, [string[]]$Want)
         $got = @(Get-StaleVmFiles $qt)
         $ok = $got.Count -eq $Want.Count; for ($i = 0; $ok -and $i -lt $got.Count; $i++) { $ok = $got[$i] -match $Want[$i] }
@@ -747,13 +748,13 @@ try {
     & $expect "a changed source" @("native\.play\.zip is older than its sources: samples/src/a\.c has changed; build it again: wsl .*/play-vm-files\.sh$", "ruya-pack is", "wine\.play\.zip is", "rom-reader is .*/sample-vm-files\.sh$", "chip8 is")
     Remove-Item -LiteralPath $source
     & $expect "a source that is gone" @("native\.play\.zip was built from samples/src/a\.c, which is not there", "ruya-pack", "wine", "rom-reader", "chip8")
-    & $write; Remove-Item -LiteralPath "$sd\chip8.sources"; [IO.File]::WriteAllText("$sd\rom-reader.sources", "")
+    & $write; Remove-Item -LiteralPath "$sd/chip8.sources"; [IO.File]::WriteAllText("$sd/rom-reader.sources", "")
     & $expect "an empty list, no list" @("rom-reader has an empty \.sources list", "chip8 has no \.sources list")
-    & $write; [IO.File]::WriteAllText("$sd\chip8.sources", "abc samples/src/a.c`n")
+    & $write; [IO.File]::WriteAllText("$sd/chip8.sources", "abc samples/src/a.c`n")
     & $expect "a broken list" @("chip8\.sources has a line that is no hash")
     # The queue itself, in the stand-in checkout with only chip8 stale: refused before the boot. The boot is a stand-in, and
     # so are the two commands with which a queue that went on would find and end the VMs of this PC.
-    & $write; [IO.File]::WriteAllText("$sd\chip8.sources", "$("0" * 64)  samples/src/a.c`n")
+    & $write; [IO.File]::WriteAllText("$sd/chip8.sources", "$("0" * 64)  samples/src/a.c`n")
     foreach ($s in "vm-queue.ps1", "vm-queue-lib.ps1", "lib-bash.ps1", "vm-lib.ps1") { Copy-Item -LiteralPath (Join-Path $Scripts $s) -Destination $qs }
     [IO.File]::WriteAllText((Join-Path $qs "smoke-test.ps1"), "Set-Content -LiteralPath '$(Join-Path $qt "booted")' -Value x; exit 1`n")
     Push-Location $qt

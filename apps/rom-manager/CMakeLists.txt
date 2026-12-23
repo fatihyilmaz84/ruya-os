@@ -67,6 +67,7 @@ qt_add_qml_module(rommanager
         qml/RomFixSheet.qml
         qml/RomEntry.qml
         qml/RomRequest.qml
+        qml/RomAnswer.qml
         qml/RomJobs.qml
         qml/RomJobRow.qml
         qml/RomConfirmDialog.qml

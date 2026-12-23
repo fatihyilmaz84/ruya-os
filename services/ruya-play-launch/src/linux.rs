@@ -10,6 +10,7 @@ use crate::door::{
 use crate::os::{Command, Exit, Kind, LaunchOs, MAX_COPY_DEPTH};
 use ruya_fs::Dir;
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -221,6 +222,11 @@ pub fn exec(cmd: &Command) -> io::Error {
 /// a local socket only, a path or an abstract name, opened close-on-exec (std's), so the bus is
 /// never a game's. Any other transport is refused: a TCP address would resolve a host name (NSS,
 /// which this static program cannot load), and `unixexec:` or `ibus` would start a program.
+///
+/// The same rule holds for what is done with the stream. The static program links zbus's
+/// peer-credentials lookup (`getpwuid_r`, `getgrouplist`: NSS), which only a peer-to-peer server
+/// connection or `Connection::peer_creds` runs; a client connection authenticates by `geteuid`
+/// alone. Never call either here.
 pub fn connect_bus(address: &str) -> io::Result<UnixStream> {
     use zbus::address::transport::{Transport, UnixSocket};
     let address: zbus::Address = address
@@ -254,11 +260,28 @@ fn system_bus_address() -> String {
         .unwrap_or_else(|_| "unix:path=/var/run/dbus/system_bus_socket".to_string())
 }
 
+/// How long one door call may take, and opening the connection. The door gives each of its
+/// GameData1 calls 10 s and a call makes at most two (`OpenRom`); the player's own answer is a
+/// signal, not a reply ([`crate::rom::ANSWER_WAIT`]).
+pub const CALL_LIMIT: Duration = Duration::from_secs(30);
+
+/// `work`'s result, or `None` when it takes longer than `limit` (zbus itself waits without end).
+fn bounded<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
+    zbus::block_on(futures_lite::future::or(
+        async { Some(work.await) },
+        async {
+            async_io::Timer::after(limit).await;
+            None
+        },
+    ))
+}
+
 /// The real [`DoorClient`]: one zbus connection to the system bus (blocking on zbus's own
 /// executor), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
 /// `OpenRom` are kept here until the process `exec`s or ends.
-#[derive(Default)]
 pub struct LinuxDoor {
+    address: String,
+    limit: Duration,
     proxy: Option<zbus::Proxy<'static>>,
     signals: Option<zbus::proxy::SignalStream<'static>>,
     members: Vec<OwnedFd>,
@@ -314,9 +337,20 @@ fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
 }
 
 impl LinuxDoor {
-    /// A door not yet opened.
+    /// The door on the system bus, not yet opened, each call bounded by [`CALL_LIMIT`].
     pub fn new() -> Self {
-        Self::default()
+        Self::at(system_bus_address(), CALL_LIMIT)
+    }
+
+    /// The door on the bus at `address`, each call bounded by `limit`.
+    pub fn at(address: String, limit: Duration) -> Self {
+        LinuxDoor {
+            address,
+            limit,
+            proxy: None,
+            signals: None,
+            members: Vec::new(),
+        }
     }
 
     fn proxy(&self) -> Result<&zbus::Proxy<'static>, DoorError> {
@@ -331,16 +365,29 @@ impl LinuxDoor {
         R: serde::de::DeserializeOwned + zbus::zvariant::Type,
     {
         let proxy = self.proxy()?;
-        let msg = zbus::block_on(proxy.call_method(method, body)).map_err(bus_error)?;
+        let msg = bounded(self.limit, proxy.call_method(method, body))
+            .ok_or_else(|| {
+                reply_error(format!(
+                    "{method} was not answered within {} s",
+                    self.limit.as_secs()
+                ))
+            })?
+            .map_err(bus_error)?;
         msg.body().deserialize::<R>().map_err(reply_error)
+    }
+}
+
+impl Default for LinuxDoor {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 impl DoorClient for LinuxDoor {
     fn open(&mut self) -> Result<(), DoorError> {
-        let stream = connect_bus(&system_bus_address())
+        let stream = connect_bus(&self.address)
             .map_err(|e| DoorError::Bus(format!("the system bus: {e}")))?;
-        zbus::block_on(async {
+        bounded(self.limit, async {
             let conn = zbus::connection::Builder::async_io_unix_stream(stream)
                 .build()
                 .await
@@ -359,6 +406,12 @@ impl DoorClient for LinuxDoor {
             self.proxy = Some(proxy);
             self.signals = Some(signals);
             Ok(())
+        })
+        .unwrap_or_else(|| {
+            Err(DoorError::Bus(format!(
+                "the system bus did not answer within {} s",
+                self.limit.as_secs()
+            )))
         })
     }
 
@@ -394,14 +447,7 @@ impl DoorClient for LinuxDoor {
         let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let next = zbus::block_on(futures_lite::future::or(
-                async { Some(signals.next().await) },
-                async {
-                    async_io::Timer::after(left).await;
-                    None
-                },
-            ));
-            let msg = match next {
+            let msg = match bounded(left, signals.next()) {
                 None => return Ok(None),
                 Some(None) => return Err(DoorError::Bus("the bus connection ended".into())),
                 Some(Some(msg)) => msg,
@@ -425,7 +471,7 @@ impl DoorClient for LinuxDoor {
 
     fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {
         let (word, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) =
-            self.call("OpenRom", &(id,))?;
+            self.call("OpenRom", &(id, ruya_ids::MAX_ENTRY_MEMBERS as u32))?;
         let mut out = Vec::with_capacity(members.len());
         for (name, fd) in members {
             let fd = OwnedFd::from(fd);

@@ -67,6 +67,9 @@ const LIST_JOBS: &str = "org.ruyaos.Platform1.RomsManage.ListJobs";
 const CANCEL_JOB: &str = "org.ruyaos.Platform1.RomsManage.CancelJob";
 const IMPORT_AVAILABLE: &str = "org.ruyaos.Platform1.RomsManage.ImportAvailable";
 const PLAY: &str = "org.ruyaos.Platform1.RomsManage.Play";
+const HAS_APP: &str = "org.ruyaos.Platform1.RomsManage.HasApp";
+const DEFAULT_APP: &str = "org.ruyaos.Platform1.RomsManage.DefaultApp";
+const CHOOSE_DEFAULT_APP: &str = "org.ruyaos.Platform1.RomsManage.ChooseDefaultApp";
 const MANAGE_OPEN_ART: &str = "org.ruyaos.Platform1.RomsManage.OpenArt";
 const DELETE_ARTWORK: &str = "org.ruyaos.Platform1.RomsManage.DeleteArtwork";
 const MANAGE_RESPONSE: &str = "org.ruyaos.Platform1.RomsManage.ManageResponse";
@@ -779,7 +782,7 @@ impl Ctx {
                 text(r, "request"),
                 text(r, "profile"),
                 text(r, "action"),
-                text(&args, "id"),
+                ["id", "system"].map(|key| text(&args, key)).concat(),
                 args.len(),
             ));
         }
@@ -1019,6 +1022,11 @@ impl Ctx {
         result.and(restored)
     }
 
+    /// The mock's SetPlayApps: `item` has the apps `names`, `chosen` the one a player chose.
+    fn play_apps(&self, item: &str, names: &[&str], chosen: &str) -> Result<(), String> {
+        self.mock_ok("SetPlayApps", &(item, names, chosen))
+    }
+
     /// The mock's StartJob: an import the shell started for `profile`; its job id.
     fn start_job(&self, profile: &str) -> Result<String, String> {
         let (status, job) = self.mock_pair("StartJob", &(profile,))?;
@@ -1216,6 +1224,9 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (DELETE, "delete []"),
     (START_IMPORT, r#"import {"bogus":"x"}"#),
     (PLAY, "play x"),
+    (HAS_APP, "has-app x"),
+    (DEFAULT_APP, "default-app x"),
+    (CHOOSE_DEFAULT_APP, "choose-app x"),
     (LIST_LOCATIONS, "locations"),
     (GET_SETTINGS, "settings"),
     (SET_SETTING, r#"set bogus "x""#),
@@ -2299,6 +2310,29 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-set-over-max-fds-is-too-many-fds",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A34: never a part of the set, and the call's place is free again after it;
+            // without a grant the size is not told, and 0 is no number of fds.
+            let mut app = ctx.launched()?;
+            let open = |max: u32| format!("open-rom 0 {BIG} {max}");
+            ctx.roms(&mut app, &open(16), OPEN_ROM, Status::NotAllowed)?;
+            let pick = r#"{"system":"psx"}"#;
+            ctx.granted(&mut app, "pick", pick, "once", &[BIG])?;
+            for max in [16, 127] {
+                let names = ctx.roms(&mut app, &open(max), OPEN_ROM, Status::TooManyFds)?;
+                if names != "-" {
+                    return Err(format!(
+                        "OpenRom with max_fds {max} gave the members {names}"
+                    ));
+                }
+            }
+            ctx.roms(&mut app, &open(0), OPEN_ROM, Status::InvalidArgument)?;
+            ctx.opens_whole(&mut app, BIG)
+        },
+    },
+    Case {
         name: "an-ungranted-and-a-missing-id-answer-alike",
         covers: &[REQUEST, RESPONSE, OPEN_ROM, LIST_ROMS],
         run: |ctx| {
@@ -2588,6 +2622,98 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-game-may-have-an-app-its-system-lacks",
+        covers: &[HAS_APP, DEFAULT_APP],
+        run: |ctx| {
+            // RUY-1817 (ADR-048 A17.4, A31): HasApp asks the game, DefaultApp the system; an answer
+            // the library did not give is `failed`, never "no app".
+            let mut m = ctx.launched_manager()?;
+            let game = format!("has-app 0 {ONE}");
+            let system = "default-app 0 nes";
+            let mut told = |has: &str, default: &str| -> Result<(), String> {
+                let got = ctx.roms(&mut m, &game, HAS_APP, Status::Ok)?;
+                if got != has {
+                    return Err(format!("HasApp: {got}, expected {has}"));
+                }
+                let got = ctx.roms(&mut m, system, DEFAULT_APP, Status::Ok)?;
+                if got != default {
+                    return Err(format!("DefaultApp: {got}, expected {default}"));
+                }
+                Ok(())
+            };
+            ctx.play_apps("system:nes", &[], "")?;
+            told("false", "false:false:-")?;
+            ctx.play_apps(&format!("rom:{ONE}"), &["Port"], "")?;
+            told("true", "false:false:-")?;
+            ctx.play_apps(&format!("rom:{ONE}"), &[], "")?;
+            ctx.play_apps("system:nes", &["First"], "")?;
+            told("true", "false:true:First")?;
+            // The rate: each connection has its own budget.
+            let mut m = ctx.launched_manager()?;
+            ctx.play_apps("system:nes", &["First", "Second"], "")?;
+            let got = ctx.roms(&mut m, system, DEFAULT_APP, Status::Ok)?;
+            if got != "false:true:-" {
+                return Err(format!("DefaultApp of two apps, none chosen: {got}"));
+            }
+            let gone = format!("has-app 0 {MISSING}");
+            ctx.roms(&mut m, &gone, HAS_APP, Status::NotFound)?;
+            ctx.roms(&mut m, "has-app 0 x", HAS_APP, Status::InvalidArgument)?;
+            let unknown = "default-app 0 nonsense";
+            ctx.roms(&mut m, unknown, DEFAULT_APP, Status::InvalidArgument)?;
+            ctx.mock_ok("StopLibrary", &(true,))?;
+            let failed = ctx
+                .roms(&mut m, &game, HAS_APP, Status::Failed)
+                .and_then(|_| ctx.roms(&mut m, system, DEFAULT_APP, Status::Failed));
+            ctx.mock_ok("StopLibrary", &(false,))?;
+            failed.map(drop)
+        },
+    },
+    Case {
+        name: "a-player-chooses-a-default-app-in-the-shell",
+        covers: &[CHOOSE_DEFAULT_APP, DEFAULT_APP, MANAGE_RESPONSE],
+        run: |ctx| {
+            // RUY-1817 (ADR-048 A17.5): any admitted non-guest may ask; the shell is shown the system,
+            // stores the player's choice itself and answers; the manager reads the default again.
+            let mut m = ctx.registered_manager()?;
+            ctx.play_apps("system:nes", &["First", "Second"], "")?;
+            ctx.as_standard(|| {
+                let unknown = "choose-app 0 nonsense";
+                ctx.roms(&mut m, unknown, CHOOSE_DEFAULT_APP, Status::InvalidArgument)?;
+                for (answer, word, default) in [
+                    (Status::Cancelled, "cancelled", "false:true:-"),
+                    (Status::Ok, "ok", "true:true:First"),
+                ] {
+                    let ask = "choose-app 0 nes";
+                    let asked = ctx.roms(&mut m, ask, CHOOSE_DEFAULT_APP, Status::Ok)?;
+                    let request = request_id(&asked)?;
+                    let shown = ctx.manage_waiting()?;
+                    let want = (
+                        request.clone(),
+                        PROFILE.to_owned(),
+                        "choose-default-app".to_owned(),
+                        "nes".to_owned(),
+                        1,
+                    );
+                    if shown != [want.clone()] {
+                        return Err(format!("the shell is shown {shown:?}, expected [{want:?}]"));
+                    }
+                    let job = ctx.answer_manage(&request, answer)?;
+                    if !job.is_empty() {
+                        return Err(format!("a choice answered the job {job:?}"));
+                    }
+                    ctx.signal(&mut m, 0, &format!("ManageResponse {request} {word} -"))?;
+                    let got = ctx.roms(&mut m, "default-app 0 nes", DEFAULT_APP, Status::Ok)?;
+                    if got != default {
+                        return Err(format!(
+                            "DefaultApp after {word}: {got}, expected {default}"
+                        ));
+                    }
+                }
+                Ok(())
+            })
+        },
+    },
+    Case {
         name: "the-manager-imports-and-follows-its-job",
         covers: &[
             START_IMPORT,
@@ -2815,6 +2941,9 @@ pub const CASES: &[Case] = &[
             DELETE,
             START_IMPORT,
             PLAY,
+            HAS_APP,
+            DEFAULT_APP,
+            CHOOSE_DEFAULT_APP,
             LIST_LOCATIONS,
             GET_SETTINGS,
             SET_SETTING,
@@ -3120,6 +3249,9 @@ mod tests {
         CANCEL_JOB,
         IMPORT_AVAILABLE,
         PLAY,
+        HAS_APP,
+        DEFAULT_APP,
+        CHOOSE_DEFAULT_APP,
         MANAGE_OPEN_ART,
         DELETE_ARTWORK,
         MANAGE_RESPONSE,

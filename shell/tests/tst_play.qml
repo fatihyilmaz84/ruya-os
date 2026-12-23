@@ -49,7 +49,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Play.mockReset()
             tryCompare(Play, "available", true)
-            tryVerify(() => Play.sources.length === 14)
+            tryVerify(() => Play.sources.length === 15)
             host.answers = []
             host.finished = []
             host.progress = []
@@ -93,7 +93,7 @@ Item {
 
         function test_sources_are_data_only() {
             const names = Play.sources.map(s => s.name).sort()
-            compare(names.length, 14)
+            compare(names.length, 15)
             verify(names.indexOf("starhopper") >= 0 && names.indexOf("pixelforest.play.zip") >= 0)
             const s = Play.sources.find(x => x.name === "pixelforest.play.zip")
             compare(s.kind, "zip")
@@ -111,7 +111,7 @@ Item {
             tryVerify(() => Play.sources.length === 0, 2000, "unmounted: no candidates")
             compare(runCall("inspect", p("starhopper"), () => Play.inspect(p("starhopper"))), "unknown-source")
             Play.mockSetDriveMounted(true)
-            tryVerify(() => Play.sources.length === 14, 2000, "mounted again")
+            tryVerify(() => Play.sources.length === 15, 2000, "mounted again")
         }
 
         function test_inspect_wine_game_has_every_field() {

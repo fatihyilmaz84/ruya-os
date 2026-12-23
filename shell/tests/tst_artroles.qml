@@ -3,7 +3,8 @@ import QtTest
 import RuyaShell
 
 // ArtRoles (RUY-873): the one rule that picks a Library item's art role. The function tests cover each role
-// missing, empty strings and a null art map; the surface tests give an item that carries only a card (and one
+// missing, empty strings and a null art map, and one test for each step of the picture behind a page or a hero
+// (`behind`, RUY-2154); the surface tests give an item that carries only a card (and one
 // that carries only a cover, besides the icon) to every surface that draws a Library item's picture: the launch
 // splash, the close card, the quick menu, the games grid, the Home Recent row and the screen saver. Properties,
 // not pixels. Fixtures: the mock `artroles:<dir>` library (Card Only, Cover Only). Signs in as "Ada" (p2).
@@ -110,17 +111,54 @@ Item {
             compare(ArtRoles.tile(undefined), "")
         }
 
-        function test_cover_is_cover_tile_card_hero() {
-            compare(ArtRoles.cover({ hero: "h", card: "c", cover: "v", tile: "t" }), "v")
-            compare(ArtRoles.cover({ hero: "h", card: "c", tile: "t" }), "t")
-            compare(ArtRoles.cover({ hero: "h", card: "c" }), "c")
-            compare(ArtRoles.cover({ hero: "h" }), "h")
-            compare(ArtRoles.cover({ icon: "i", logo: "l" }), "", "icon and logo are no roles of this rule")
-            compare(ArtRoles.cover({ cover: "", tile: undefined, card: null, hero: "h" }), "h", "empty roles are skipped")
-            compare(ArtRoles.cover({ cover: "", tile: "", card: "", hero: "" }), "")
-            compare(ArtRoles.cover({}), "")
-            compare(ArtRoles.cover(null), "")
-            compare(ArtRoles.cover(undefined), "")
+        // ---- the picture behind a page or a hero (RUY-2154): one test a step ---------------------------
+
+        // `behind` of a game with every picture from `step` on in the order, and none before it.
+        function behindFrom(step) {
+            const all = ["hero", "card", "screenshot", "snap", "title", "cover"].slice(step)
+            const has = name => all.indexOf(name) >= 0 ? name : ""
+            return ArtRoles.behind({ kind: "game", art: { hero: has("hero"), card: has("card"), cover: has("cover"), tile: "tile" } },
+                                   { screenshot: has("screenshot"), snap: has("snap"), title: has("title") })
+        }
+        function check(got, picture, kind) {
+            compare(got.picture, picture)
+            compare(got.kind, kind)
+        }
+
+        function test_behind_1_the_hero() {
+            check(behindFrom(0), "hero", "wide")
+            check(ArtRoles.behind({ art: { hero: "h", card: "c" } }, { hero: "store" }), "store", "wide")
+        }
+        function test_behind_2_the_card() { check(behindFrom(1), "card", "wide") }
+        function test_behind_3_the_first_screenshot() {
+            check(behindFrom(2), "screenshot", "wide")
+            check(ArtRoles.behind({ art: { cover: "v" }, playScreenshots: ["one", "two"] }), "one", "wide")
+        }
+        function test_behind_4_the_snap() { check(behindFrom(3), "snap", "pixel") }
+        function test_behind_5_the_title_picture() { check(behindFrom(4), "title", "pixel") }
+        function test_behind_6_the_own_cover() { check(behindFrom(5), "cover", "cover") }
+        function test_behind_7_nothing_is_the_ground() {
+            check(behindFrom(6), "", "")            // a tile is no step of this order
+            check(ArtRoles.behind({ art: { icon: "i", logo: "l" }, playScreenshots: [] }), "", "")
+            check(ArtRoles.behind({}), "", "")
+            check(ArtRoles.behind(null), "", "")
+        }
+        function test_behind_8_an_app_has_its_hero_only() {
+            const app = { kind: "app", art: { card: "c", cover: "v", tile: "t" }, playScreenshots: ["s"] }
+            check(ArtRoles.behind(app, { screenshot: "s", snap: "n", title: "i" }), "", "")
+            app.art.hero = "h"
+            check(ArtRoles.behind(app), "h", "wide")
+        }
+
+        // Home's hero takes its picture from `behind`: an app's card is not drawn, a game's first screenshot is.
+        function test_home_hero_takes_the_picture_behind() {
+            start()
+            const hero = find("heroArt")
+            const shown = () => find(hero.showB ? "heroArtB" : "heroArtA").picture
+            hero.show({ id: "test:app", title: "App", kind: "app", art: { card: cardArt } })
+            compare(shown(), "")
+            hero.show({ id: "test:game", title: "Game", kind: "game", art: { tile: coverArt }, playScreenshots: [cardArt] })
+            compare(shown(), cardArt)
         }
 
         // The 2:3 cards of the Games grid and of Home's rows ask for the cover.
@@ -167,7 +205,7 @@ Item {
         function test_running_strip_picture_is_the_tile_role_data() { return artData() }
         function test_running_strip_picture_is_the_tile_role(data) {
             start()
-            compare(tc.shell.cardArtOfApp(Library.sessionAppId(data.id)), data.art)
+            compare(tc.shell.cardArtOfRun({ item: "", appId: Library.sessionAppId(data.id) }), data.art)
         }
 
         function test_home_recent_card_data() { return artData() }
@@ -215,6 +253,10 @@ Item {
             tc.shell = null
             Session.mockReset()
             start()
+            // An app without hero art (RUY-2154): its card stays off the background, which is its own ground.
+            find("heroArt").show({ id: cardOnly, title: "Card Only", kind: "app", art: { card: cardArt } })
+            wait(900)
+            grabImage(tc.shell).save(shotsDir + "/" + "164-artroles-home-app-without-hero-1080p.png")
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)

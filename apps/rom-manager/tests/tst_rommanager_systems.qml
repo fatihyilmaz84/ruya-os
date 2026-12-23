@@ -21,6 +21,16 @@ Item {
         }
     }
 
+    // The full name's line by itself, in a page of any width.
+    Component {
+        id: nameComponent
+        Item {
+            property alias name: name
+            HintBar { id: hints }
+            FocusedName { id: name; hintBar: hints }
+        }
+    }
+
     SignalSpy {
         id: registerSpy
         target: Lifecycle
@@ -37,9 +47,24 @@ Item {
         signalName: "listEntriesFinished"
     }
     SignalSpy {
+        id: defaultSpy
+        target: RomsManage
+        signalName: "defaultAppFinished"
+    }
+    SignalSpy {
+        id: chooseSpy
+        target: RomsManage
+        signalName: "chooseDefaultAppFinished"
+    }
+    SignalSpy {
         id: driveSpy
         target: RomsManage
         signalName: "importAvailableFinished"
+    }
+
+    Component {
+        id: spyComponent
+        SignalSpy {}
     }
 
     TestCase {
@@ -61,7 +86,7 @@ Item {
             hooks.setSafeArea(0.05)
             Lifecycle.mockReset()
             RomsManage.mockReset()
-            for (const spy of [registerSpy, systemsSpy, entriesSpy, driveSpy])
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, driveSpy, defaultSpy, chooseSpy])
                 spy.clear()
         }
 
@@ -224,10 +249,10 @@ Item {
             compare(grid.count, 3, "no tile left")
             compare(grid.items.get(2).systemId, "psx")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
-            tryCompare(child(app, "systemTile_psx"), "opacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
             RomsManage.mockPut([{ id: gamma, system: "psx" }])       // and comes back
             tryVerify(() => grid.items.get(2).count === 1, 2000)
-            tryCompare(child(app, "systemTile_psx"), "opacity", 1, 2000, "psx is lit again")
+            tryCompare(child(app, "systemTile_psx"), "artOpacity", 1, 2000, "psx is lit again")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
             compare(grid.items.get(2).systemId, "psx")
 
@@ -280,16 +305,16 @@ Item {
             compare(grid.currentKey("systemId"), "megadrive", "the focus went with the tile")
             compare(grid.currentIndex, 2)
             verify(grid.activeFocus)
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", 1, 2000, "a focused tile has full strength")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", 1, 2000, "a focused tile has full strength")
             press(Qt.Key_Left)
             compare(grid.currentKey("systemId"), "psx")
-            tryCompare(child(app, "systemTile_megadrive"), "opacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
+            tryCompare(child(app, "systemTile_megadrive"), "artOpacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
         }
 
         // A system with no game is a tile like the others (RUY-1890: a player sees "32X, 0 games" and knows it is supported):
-        // the count line says "0 games" (Turkish "0 oyun"), the tile is dimmed at rest, behind the used ones, takes the
+        // the count line says "0 games" (Turkish "0 oyun"), the tile's art is dimmed at rest (not its words, RUY-1910), takes the
         // focus and A opens its page, which says it holds no game and offers the import.
-        function test_a_system_with_no_game_is_a_dimmed_focusable_tile() {
+        function test_a_system_with_no_game_is_a_focusable_tile_with_dimmed_art() {
             RomsManage.mockSetSystems([{ id: "nes", name: "Nintendo Entertainment System" }, { id: "megadrive", name: "Mega Drive" },
                                        { id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }])
             const app = systemsApp()
@@ -298,10 +323,18 @@ Item {
             compare(grid.items.get(3).systemId, "x32", "last: the empty ones follow the used ones")
             const tile = child(app, "systemTile_x32")
             compare(findChild(tile, "artCardDetail").text, "0 games")
-            tryCompare(tile, "opacity", Theme.disabledOpacity, 2000, "dimmed at rest")
-            compare(child(app, "systemTile_psx").opacity, 1, "a used tile is not")
+            tryCompare(tile, "artOpacity", Theme.disabledOpacity, 2000, "the art is dimmed at rest")
+            compare(tile.opacity, 1, "the tile is not")
+            const count = findChild(tile, "artCardDetail")
+            compare(count.opacity, 1)
+            verify(Qt.colorEqual(count.color, Theme.textDim), "the count in textDim")
+            verify(Qt.colorEqual(findChild(tile, "artCardTitle").color, Theme.text), "the name in text")
+            compare(findChild(tile, "artMonogram").opacity, 0.85 * Theme.disabledOpacity, "the letter is part of the art")
+            compare(child(app, "systemTile_psx").artOpacity, 1, "a used tile is not")
+            verify(Qt.colorEqual(findChild(child(app, "systemTile_psx"), "artCardDetail").color, Theme.text))
             grid.currentIndex = 3
-            tryCompare(tile, "opacity", 1, 2000, "full strength while it has the focus")
+            tryCompare(tile, "artOpacity", 1, 2000, "full strength while it has the focus")
+            verify(Qt.colorEqual(count.color, Theme.text))
             verify(grid.activeFocus, "focusable")
             compare(grid.currentKey("systemId"), "x32")
             compare(hintTexts(app).join("|"), "Open|Tabs")
@@ -470,8 +503,8 @@ Item {
 
         // ---- one system's grid ----------------------------------------------------------------------
 
-        // Medium cover cards (04 §5.13), 24 apart, 6 columns from the safe area's left edge (x 96), from y 274; the focus on the
-        // first card.
+        // Medium cover cards (04 §5.13), 24 apart, 6 columns from the safe area's left edge (x 96), from y 366 under the
+        // "Default app" row (900 u wide at y 258); the focus on the first card.
         function test_card_geometry_data() {
             return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
         }
@@ -494,12 +527,18 @@ Item {
             const card = (i) => child(app, "entryCard_" + grid.items.get(i).entryId)    // the i-th card of the grid
             const at = (i) => placeOf(app, grid, card(i))
             fuzzyCompare(at(1).x, (96 + 264 + 24) * u, 0.5, "x 96 for the first column, 24 apart")
-            fuzzyCompare(at(1).y, 274 * u, 0.5, "from y 274")
+            fuzzyCompare(at(1).y, 366 * u, 0.5, "from y 366")
+            const row = child(app, "defaultAppRow"), rowAt = row.mapToItem(app, 0, 0)
+            fuzzyCompare(rowAt.x, 96 * u, 0.5, "the row at the left edge")
+            fuzzyCompare(rowAt.y, 258 * u, 0.5, "the row at y 258")
+            fuzzyCompare(row.width, 900 * u, 0.5)
+            fuzzyCompare(row.height, 84 * u, 0.5)
+            compare(child(app, "defaultAppHead").opacity, 1)
             fuzzyCompare(at(2).x, (96 + 2 * (264 + 24)) * u, 0.5)
             fuzzyCompare(card(1).width, 264 * u, 0.5)
             fuzzyCompare(card(1).height, (396 + 72) * u, 0.5)
             fuzzyCompare(at(5).x, (96 + 5 * (264 + 24)) * u, 0.5, "six in a row")
-            fuzzyCompare(at(6).y, (274 + 396 + 72 + 24) * u, 0.5, "the second row")
+            fuzzyCompare(at(6).y, (366 + 396 + 72 + 24) * u, 0.5, "the second row")
             fuzzyCompare(at(0).x, 96 * u, 0.5, "the first card is at x 96 (its scale left out)")
             // The fade-in animation ends at the peek opacity: wait for that end state, never read it mid-fade (RUY-1637).
             tryCompare(card(9), "opacity", Theme.peekOpacity, 2000, "the second row peeks")
@@ -518,10 +557,18 @@ Item {
             tryCompare(title, "opacity", 0)
             compare(grid.itemWidth, Theme.cardWidthCover, "the size is kept")
             fuzzyCompare(y(), 54 + (92 + 40) * 1.25, 0.5, "40 u under the tab bar")
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead")
+            tryCompare(head, "opacity", 0, 2000, "the risen grid stands where the row was")
+            compare(head.opacity, title.opacity, "gone with the title, not after it")
+            press(Qt.Key_Up)
+            verify(row.activeFocus)
+            tryCompare(title, "opacity", 1)
+            tryCompare(head, "opacity", 1)
+            fuzzyCompare(y(), 54 + (204 + 84 + 24) * 1.25, 0.5)
             press(Qt.Key_Up)
             verify(child(app, "tabBar").activeFocus)
-            tryCompare(title, "opacity", 1)
-            fuzzyCompare(y(), 54 + 220 * 1.25, 0.5)
+            press(Qt.Key_Down)
+            verify(row.activeFocus, "Down from the pill returns to the row")
             press(Qt.Key_Down)
             tryCompare(title, "opacity", 0)
             press(Qt.Key_Return)
@@ -534,6 +581,305 @@ Item {
             RomsManage.mockPut([{ id: gamma, title: "Changed" }])
             tryCompare(app.page, "condition", "failed")
             compare(title.opacity, 1, "a state panel has its title")
+        }
+
+        // ---- the "Default app" row (RUY-1819) --------------------------------------------------------
+
+        // The nes page with the row's first answer in; `apps` and `chosen` are what the console says of the system.
+        function openRow(apps, chosen) {
+            if (apps !== undefined)
+                verify(RomsManage.mockSetApps("system:nes", apps, chosen ?? ""))
+            const app = systemsApp()
+            openSystem(app, "nes")
+            tryVerify(() => app.page.defaultApp.answer.status !== "")
+            return app
+        }
+
+        function rowSays(app, value, detail, label) {
+            const row = child(app, "defaultAppRow")
+            tryCompare(row, "value", value, 2000, label)
+            compare(row.detail, detail, label)
+        }
+
+        function test_the_default_app_row_says_each_state_data() {
+            return [
+                { tag: "chosen", apps: ["Snes9x", "Mesen"], chosen: "Mesen", en: ["Mesen", ""], tr: ["Mesen", ""] },
+                { tag: "two, none chosen", apps: ["Snes9x", "Mesen"], en: ["Choose", "Not chosen yet"], tr: ["Seç", "Henüz seçilmedi"] },
+                { tag: "the only app, not chosen", apps: ["Mesen"], en: ["Choose", "Not chosen yet"], tr: ["Seç", "Henüz seçilmedi"] },
+                { tag: "none installed", apps: [], en: ["None installed", ""], tr: ["Kurulu uygulama yok", ""] }
+            ]
+        }
+        function test_the_default_app_row_says_each_state(data) {
+            const app = openRow(data.apps, data.chosen)
+            rowSays(app, data.en[0], data.en[1], "English")
+            hooks.setLanguage("tr")
+            rowSays(app, data.tr[0], data.tr[1], "Turkish")
+            compare(child(app, "defaultAppRow").label, "Varsayılan uygulama")
+            compare(defaultSpy.count, 1, "one read for the page")
+        }
+
+        // Up from the grid's first row reaches the row and Up again the tab pill; the bar names the row's A. A card page over
+        // it and Back read the answer once more, and only once.
+        function test_the_default_app_row_is_read_again_when_the_page_is_shown() {
+            const app = openRow(["Snes9x"], "Snes9x")
+            const grid = child(app, "entriesGrid"), row = child(app, "defaultAppRow")
+            verify(grid.activeFocus, "the page opens on the first card")
+            press(Qt.Key_Up)
+            verify(row.activeFocus)
+            compare(hintTexts(app).join("|"), "Select|Back|Tabs")
+            press(Qt.Key_Down)
+            verify(grid.activeFocus)
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            verify(RomsManage.mockSetApps("system:nes", ["Mesen"], "Mesen"))
+            wait(30)
+            compare(defaultSpy.count, 1, "no polling under another page")
+            press(Qt.Key_Escape)
+            rowSays(app, "Mesen", "", "read again")
+            wait(30)
+            compare(defaultSpy.count, 2)
+        }
+
+        // A on the row asks the shell's picker; whatever it answers, the row reads again and says what is stored. A second A
+        // while the request is open asks nothing.
+        function test_a_on_the_default_app_row_chooses_and_reads_again_data() {
+            return [{ tag: "ok", answer: "ok" }, { tag: "cancelled", answer: "cancelled" }, { tag: "failed", answer: "failed" }]
+        }
+        function test_a_on_the_default_app_row_chooses_and_reads_again(data) {
+            const app = openRow(["Snes9x", "Mesen"], "Snes9x")
+            const page = app.page
+            press(Qt.Key_Up)
+            press(Qt.Key_Return)
+            tryCompare(chooseSpy, "count", 1)
+            compare(RomsManage.mockOpenAction(), { action: "choose-default-app", ids: [], system: "nes" })
+            const refused = createTemporaryObject(spyComponent, host, { target: page, signalName: "refused" })
+            press(Qt.Key_Return)
+            wait(30)
+            compare(chooseSpy.count, 1, "a second A asks nothing")
+            compare(refused.count, 1, "and says so (the error cue)")
+            // A choice stored before a "cancelled" or a "failed" is shown too.
+            if (data.answer !== "ok")
+                verify(RomsManage.mockSetApps("system:nes", ["Snes9x", "Mesen"], "Mesen"))
+            verify(RomsManage.mockAnswer(data.answer))
+            rowSays(app, "Mesen", "", data.answer)
+            compare(defaultSpy.count, 2)
+            const caption = child(app, "defaultAppRefusal")
+            compare(caption.visible, data.answer === "failed")
+            if (data.answer === "failed") {
+                compare(caption.text, "Something went wrong. Try again.")
+                press(Qt.Key_Return)
+                tryVerify(() => !caption.visible, 2000, "the next try clears it")
+                RomsManage.mockAnswer("cancelled")
+            }
+        }
+
+        // While the answer is on its way the row is dimmed, names no A and asks nothing; a failed read says so and A reads
+        // it again.
+        function test_the_default_app_row_loading_and_failed() {
+            RomsManage.mockHold("DefaultApp", true)
+            RomsManage.mockFail("DefaultApp", "failed")       // the held answer is this one
+            const app = systemsApp()
+            openSystem(app, "nes")
+            const row = child(app, "defaultAppRow")
+            press(Qt.Key_Up)
+            verify(row.activeFocus)
+            compare(row.value, "Loading…")
+            verify(row.dimmed)
+            compare(hintTexts(app).join("|"), "Back|Tabs", "no A on a row with no answer")
+            press(Qt.Key_Return)
+            wait(30)
+            compare(chooseSpy.count, 0)
+            RomsManage.mockHold("DefaultApp", false)
+            rowSays(app, "Not available", "Default app can't be read right now.", "failed")
+            verify(!row.dimmed)
+            compare(hintTexts(app).join("|"), "Try again|Back|Tabs")
+            hooks.setLanguage("tr")
+            rowSays(app, "Kullanılamıyor", "Varsayılan uygulama şu an okunamıyor.", "Turkish")
+            hooks.setLanguage("en")
+            RomsManage.mockFail("DefaultApp", "")
+            press(Qt.Key_Return)
+            rowSays(app, "Choose", "Not chosen yet", "read again")
+            compare(chooseSpy.count, 0, "Try again chooses nothing")
+            verify(row.activeFocus)
+        }
+
+        // A refused choice is said whole and on screen at every UI size: beside the row, which narrows for it, else under it.
+        function test_a_refused_choice_has_room_at_every_ui_size_data() {
+            const rows = []
+            for (const scale of [1, 1.25, 1.5, 2]) {
+                for (const status of ["busy", "failed", "rate-limited"])
+                    rows.push({ tag: scale + " " + status, scale: scale, status: status })
+            }
+            return rows
+        }
+        function test_a_refused_choice_has_room_at_every_ui_size(data) {
+            hooks.setUiScale(data.scale)
+            RomsManage.mockFail("ChooseDefaultApp", data.status)
+            const app = openRow(["Snes9x", "Mesen"], "Mesen")
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead"), grid = child(app, "entriesGrid")
+            const caption = child(app, "defaultAppRefusal"), host = child(app, "pageHost")
+            const right = item => item.mapToItem(host, item.width, 0).x
+            press(Qt.Key_Up)
+            tryVerify(() => row.activeFocus)
+            tryCompare(head, "opacity", 1)
+            verify(right(row) <= host.width + 0.5, "the row ends inside the content before a refusal")
+            press(Qt.Key_Return)
+            tryVerify(() => caption.visible, 2000)
+            for (const lang of ["en", "tr"]) {
+                hooks.setLanguage(lang)
+                const at = lang + " at " + data.scale
+                tryVerify(() => !caption.truncated && caption.contentHeight > 0, 2000, at + ": said whole: " + caption.text)
+                verify(right(row) <= host.width + 0.5, at + ": the row ends inside the content")
+                verify(caption.mapToItem(host, 0, 0).x >= 0 && right(caption) <= host.width + 0.5, at + ": the caption too")
+                verify(caption.width >= 360 * data.scale - 0.5, at + ": at least 360 u")
+                const beside = caption.x >= row.width
+                if (!beside)
+                    verify(caption.y >= row.height, at + ": else under the row")
+                verify(head.height >= caption.y + caption.height - 0.5, at + ": the head holds it")
+                // The cards start under the head, caption and all.
+                tryVerify(() => grid.itemAtIndex(0).mapToItem(host, 0, 0).y >= caption.mapToItem(host, 0, caption.height).y, 2000, at + ": over the cards")
+            }
+        }
+
+        // A name so long that the narrowed row could not hold it: the row keeps its width and the refusal stands under it.
+        function test_a_refusal_goes_under_a_row_that_would_get_too_narrow() {
+            const lengthy = "RetroArch Multi System Emulator Frontend"
+            hooks.setUiScale(2)
+            RomsManage.mockFail("ChooseDefaultApp", "busy")
+            const app = openRow([lengthy, "Mesen"], lengthy)
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead"), grid = child(app, "entriesGrid")
+            const caption = child(app, "defaultAppRefusal"), content = child(app, "pageHost")
+            press(Qt.Key_Up)
+            tryVerify(() => row.activeFocus)
+            const width = row.width
+            press(Qt.Key_Return)
+            tryVerify(() => caption.visible, 2000)
+            tryVerify(() => caption.y >= row.height && caption.x === 0, 2000, "under the row")
+            compare(row.width, width, "the row keeps its width")
+            verify(!caption.truncated)
+            verify(head.height >= caption.y + caption.height - 0.5)
+            tryVerify(() => grid.itemAtIndex(0).mapToItem(content, 0, 0).y >= caption.mapToItem(content, 0, caption.height).y,
+                      2000, "the cards start under the caption")
+        }
+
+        // Two versions of one long name, and a title of the player's that names no region.
+        function seedVersions() {
+            RomsManage.mockPut([
+                { id: idOf(600), title: longName + " (Europe) (Rev 1)", region: "Europe", system: "psx" },
+                { id: idOf(601), title: longName + " (Europe) (Rev 2)", region: "Europe", system: "psx" },
+                { id: idOf(602), title: longName + " and the Lighthouse Keeper's Daughter of the Northern Harbour (Europe) (En,Fr,De,Es,It) (Rev 2)", region: "Europe", system: "psx" },
+                { id: idOf(603), title: "Tin Parade", region: "Japan", system: "psx" },
+                { id: idOf(604), title: "Usagi Story", region: "USA", system: "psx" },
+                { id: idOf(605), title: "Usagi Story (Europe, USA)", region: "USA", system: "psx" }])
+        }
+        readonly property string longName: "Harbour Lights Chronicles - The Long Winter"
+
+        // The focus alone tells two versions of one long name apart (RUY-2166, 04 §5.13): the full name over the hint bar.
+        function test_the_focused_games_full_name_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080, scale: 1 }, { tag: "720p", w: 1280, h: 720, scale: 1 },
+                    { tag: "125 %", w: 1920, h: 1080, scale: 1.25 }, { tag: "150 %", w: 1920, h: 1080, scale: 1.5 },
+                    { tag: "200 %", w: 1920, h: 1080, scale: 2 }, { tag: "200 %, 720p", w: 1280, h: 720, scale: 2 }]
+        }
+        function test_the_focused_games_full_name(data) {
+            hooks.setUiScale(data.scale)
+            seedVersions()
+            const app = systemsApp(data.w, data.h)
+            const name = child(app, "focusedName"), line = findChild(name, "focusedNameLine")
+            verify(!name.visible, "a tile is no game")
+            const grid = openSystem(app, "psx")
+            const u = data.h / 1080 * data.scale
+            const say = (n) => {
+                grid.currentIndex = grid.indexOfKey("entryId", idOf(n))
+                tryVerify(() => line.visible && line.fullText === grid.currentItem.fullName)
+                verify(!line.truncated && line.contentWidth <= name.width + 1, "inside the safe area")
+                return line.text
+            }
+            const first = say(600)
+            verify(first.endsWith(" (Europe) (Rev 1)"), first)
+            compare(say(601), first.replace("Rev 1", "Rev 2"))
+            verify(findChild(grid.currentItem, "artCardTitle").truncated, "the card cuts it")
+            verify(say(602).endsWith(" (Europe) (En,Fr,De,Es,It) (Rev 2)"), line.text)
+            compare(say(604), "Usagi Story (USA)", "a word that holds the region does not name it")
+            compare(say(605), "Usagi Story (Europe, USA)")
+            compare(say(603), "Tin Parade (Japan)")
+            compare(grid.currentItem.Accessible.name, "Tin Parade (Japan)", "a screen reader says it too")
+
+            fuzzyCompare(name.x, data.w * 0.05, 0.5, "from the safe edge")
+            fuzzyCompare(name.height, 30 * u, 1)
+            fuzzyCompare(name.y + name.height, child(app, "hintBar").y - 16 * u, 0.5, "over the hints")
+            const card = grid.currentItem
+            tryCompare(card, "scale", Theme.focusScale)
+            tryVerify(() => card.mapToItem(app, 0, card.height).y <= name.y, 2000, "under the focused card")
+
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            verify(!line.visible, "the game page has its own title")
+            press(Qt.Key_Escape)
+            tryVerify(() => line.visible && line.text === "Tin Parade (Japan)", 2000, "back on the card")
+            grid.currentIndex = 0
+            press(Qt.Key_Up)
+            verify(child(app, "defaultAppRow").activeFocus)
+            verify(!line.visible, "no card has the focus")
+        }
+
+        // The cut line is as wide as the page allows and never wider: `Text` would cut it a second time, in its middle. With
+        // the app's font, whose letters are no whole pixels wide.
+        function test_a_long_name_is_cut_once() {
+            const words = ["Harbour", "Lights", "Chronicles", "and", "the", "Will", "o'", "Wisp", "Keeper", "of", "North"]
+            const tail = " (Europe) (Rev 1)"
+            const page = createTemporaryObject(nameComponent, host)
+            const line = findChild(page, "focusedNameLine")
+            let cut = 0
+            for (const [width, u] of [[1728, 1], [1728, 1.25], [1728, 1.5], [1728, 2], [1152, 2 / 3], [1152, 4 / 3], [701, 1]]) {
+                page.width = width
+                page.name.u = u
+                for (let n = 0; n < 60; ++n) {
+                    const full = Array.from({ length: 24 }, (_, i) => words[(n * 3 + i * (n % 5 + 1)) % words.length]).join(" ") + " " + n + tail
+                    page.name.fullName = full
+                    const label = width + " px, u " + u + ": " + line.text
+                    verify(!line.truncated && line.implicitWidth <= width, label)
+                    if (line.text === full)
+                        continue
+                    ++cut
+                    verify(line.text.endsWith("…" + tail), label)
+                    verify(line.implicitWidth > width - 2 * line.font.pixelSize, label + ": no more is cut than must be")
+                }
+            }
+            verify(cut > 300, cut + " names were cut")
+        }
+
+        // The pill of a card in the row that peeks would stand in the focused name's way (04 §5.13): it comes with the row.
+        function test_a_peeking_card_draws_no_state_pill() {
+            const many = []
+            for (let i = 0; i < 12; ++i)
+                many.push({ id: idOf(700 + i), title: "Game " + String.fromCharCode(65 + i), system: "psx", available: false })
+            RomsManage.mockPut(many)
+            const app = systemsApp()
+            const grid = openSystem(app, "psx")
+            tryCompare(grid, "count", 13)
+            const card = (i) => child(app, "entryCard_" + idOf(700 + i))
+            const pill = (i) => findChild(card(i), "artCardPill")
+            verify(pill(0).visible && pill(5).visible)
+            verify(!pill(6).visible && !pill(11).visible, "the row under them peeks")
+            compare(card(6).Accessible.name, "Game G, Unavailable", "its state is still said")
+            press(Qt.Key_Down)
+            tryVerify(() => pill(6).visible && pill(11).visible, 2000)
+        }
+
+        // Releases the held OpenArt call once all `cards` covers wait, and after their answers checks the calls (RUY-2188):
+        // the first takes what had asked by then, one more for each 16 of the rest, and no cover twice. However slowly the
+        // cards are made, the number follows from that rule. Returns the ids asked for.
+        function releaseArtCall(cards) {
+            tryVerify(() => RomsManage.mockArtState().waiting === cards, 20000,
+                      cards + " covers asked for, waiting: " + RomsManage.mockArtState().waiting)
+            RomsManage.mockHold("OpenArt", false)
+            tryVerify(() => RomsManage.mockArtState().waiting === 0, 20000, "every cover is answered")
+            const calls = RomsManage.mockArtState().calls
+            compare(calls.length, 1 + Math.ceil((cards - calls[0].length) / 16), "calls of " + calls.map(ids => ids.length))
+            const asked = calls.reduce((all, ids) => all.concat(ids), [])
+            compare(asked.length, cards, "no cover is asked for twice")
+            compare(new Set(asked).size, cards)
+            return asked
         }
 
         function imageOf(card) {
@@ -555,12 +901,18 @@ Item {
         // letter and asks for nothing. The focused card's glow takes the picture's colour.
         function test_a_games_card_shows_its_box_art() {
             const token = "sys1"                                      // another one for each test: Qt Quick keeps the pictures of a URL
+            // Four covers: with fewer, one call per card would look like the rule.
+            const covers = [gamma, idOf(60), idOf(65), idOf(66)]
             RomsManage.mockPut([{ id: gamma, art: token }, { id: idOf(60), title: "Wide", system: "psx", art: token },
+                                { id: idOf(65), title: "Third", system: "psx", art: token },
+                                { id: idOf(66), title: "Fourth", system: "psx", art: token },
                                 { id: idOf(61), title: "Bare", system: "psx" }])
             RomsManage.mockArt(idOf(60), "300x200")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
-            tryCompare(grid, "count", 3)
+            tryCompare(grid, "count", 5)
+            compare(releaseArtCall(4).slice().sort(), covers.slice().sort(), "none for the bare one")
             const wide = child(app, "entryCard_" + idOf(60))
             const card = child(app, "entryCard_" + gamma)
             verifyCover(card, true, "a cover")
@@ -571,8 +923,6 @@ Item {
             verify(findChild(bare, "artMonogram").visible)
             grid.currentIndex = grid.indexOfKey("entryId", gamma)
             tryVerify(() => card.focused && artOf(card).sampled, 5000, "the glow has the picture's colour")
-            compare(RomsManage.mockArtState().calls.length, 1, "one call for the screen")
-            compare(RomsManage.mockArtState().calls[0].slice().sort(), [idOf(60), gamma].sort(), "none for the bare one")
         }
 
         // The cover comes from every reading of the list: a renamed game keeps it (the same URL, no second call), a new token
@@ -609,14 +959,15 @@ Item {
             verifyCover(card, false, "left out")
             verifyCover(there, true, "there")
             const url = there.picture
+            const asked = RomsManage.mockArtState().calls.length      // one or two: this test's rule is what comes after
             RomsManage.mockArt(gamma, "")
             RomsManage.mockPut([{ id: idOf(64), title: "Another", system: "psx" }])
             verifyCover(card, true, "after the reading")
             compare(child(app, "entryCard_" + gamma), card, "the same card")
             compare(there.picture, url)
             const calls = RomsManage.mockArtState().calls
-            compare(calls.length, 2)
-            compare(calls[1], [gamma])
+            compare(calls.length, asked + 1)
+            compare(calls[asked], [gamma])
         }
 
         // Delete downloaded artwork takes the covers off an open page (the entries stay, the focus too).
@@ -633,20 +984,19 @@ Item {
             verify(card.focused)
         }
 
-        // What the covers of a system of 40 games cost: one ListEntries and as many OpenArt calls as 16 ids each need for the
-        // cards that exist, one after the other; the rest when the grid gets there.
+        // What the covers of a system of 40 games cost: one ListEntries, and OpenArt calls of 16 ids for the cards that
+        // exist, one after the other (releaseArtCall); the rest when the grid gets there.
         function test_what_the_covers_of_forty_games_cost() {
             seedMany("sys5")
             const app = systemsApp()
+            RomsManage.mockHold("OpenArt", true)
             const grid = openSystem(app, "psx")
             compare(grid.count, 41)
             const cards = () => grid.contentItem.children.filter(c => c.objectName.startsWith("entryCard_"))
+            releaseArtCall(17)     // the row in view, the one that peeks and Qt's spare one: 18 cards, Gamma Saga without art
             tryVerify(() => cards().length > 0 && cards().every(c => c.picture === "" || imageOf(c).status === Image.Ready), 5000)
             const made = cards().filter(c => c.picture !== "").length
-            const calls = RomsManage.mockArtState().calls
-            compare(calls.reduce((n, ids) => n + ids.length, 0), made, "each card once, no card that does not exist")
-            verify(made >= 12 && made <= 24, made + " cards exist: the row in view, the one that peeks and Qt's spare ones")
-            compare(calls.length, Math.ceil(made / 16), "calls for " + made + " cards")
+            compare(made, 17, "each card once, no card that does not exist")
             compare(entriesSpy.count, 1)
         }
 
@@ -871,12 +1221,15 @@ Item {
             const pill = child(app, "tabBar")
             tryVerify(() => grid.activeFocus, 2000, "the page waits with the focus on its (empty) grid")
             press(Qt.Key_Up)
-            tryVerify(() => pill.activeFocus, 2000, "Up goes to the pill")
+            press(Qt.Key_Up)
+            tryVerify(() => pill.activeFocus, 2000, "Up goes to the row, then to the pill")
             release()
             tryCompare(grid, "count", 2)
             wait(50)
             verify(pill.activeFocus, "the answer took no focus from the pill")
             verify(!grid.activeFocus)
+            press(Qt.Key_Down)
+            verify(child(app, "defaultAppRow").activeFocus, "back where the focus left")
             press(Qt.Key_Down)
             tryVerify(() => grid.activeFocus, 2000)
             compare(grid.currentKey("entryId"), alpha)
@@ -1144,7 +1497,7 @@ Item {
         }
 
         // The Systems tab (Rm-sys) and with systems that hold no game (Rm-sys-empty), the page of a system with no game
-        // (Rm-grid-empty), a set card in a grid beside an incomplete set (Rm-grid-set), one with box art (Rm-grid-covers), a grid with an incomplete
+        // (Rm-grid-empty), a set card in a grid beside an incomplete set (Rm-grid-set), one with box art (Rm-grid-covers), one with two versions of a long name (grid-versions), a grid with an incomplete
         // set and an unidentified game (Rm-grid-gone) and a system page whose ListEntries failed (Rm-grid-failed), EN and TR
         // at 1080p and 720p. One app per size and setup, the language switched
         // under it.
@@ -1159,10 +1512,19 @@ Item {
                 { name: "grid-gone", prepare: () => seedGone() },
                 { name: "grid-many", prepare: () => seedMany() },
                 { name: "grid-covers", prepare: () => seedCovers() },
-                { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
+                { name: "grid-versions", prepare: () => { seedCovers(); seedVersions() } },
+                { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") },
+                // The "Default app" row's states, the focus on it.
+                { name: "row-app", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"], "DuckStation") } },
+                { name: "row-choose", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"]) } },
+                { name: "row-none", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", []) } },
+                { name: "row-failed", prepare: () => { seedSet(); RomsManage.mockFail("DefaultApp", "failed") } },
+                { name: "row-refused", prepare: () => { seedSet(); RomsManage.mockFail("ChooseDefaultApp", "busy") } }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
-                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers"] }]) {
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions", "row-app", "row-none", "row-refused"] },
+                                { w: 1920, h: 1080, tag: "ui150-1080", scale: 1.5, only: ["grid-versions", "row-refused"] },
+                                { w: 1920, h: 1080, tag: "ui200-1080", scale: 2, only: ["grid-versions", "row-refused"] }]) {
                 for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
                     init()
                     hooks.setUiScale(size.scale ?? 1)
@@ -1190,8 +1552,18 @@ Item {
                     } else {
                         openSystem(app, "psx")
                         tryVerify(() => child(app, "entriesGrid").count >= 2)
-                        if (setup.name === "grid-set")
+                        if (setup.name.startsWith("row-")) {
+                            tryVerify(() => app.page.defaultApp.answer.status !== "")
+                            press(Qt.Key_Up)
+                            verify(child(app, "defaultAppRow").activeFocus)
+                            if (setup.name === "row-refused") {
+                                press(Qt.Key_Return)
+                                tryVerify(() => child(app, "defaultAppRefusal").visible)
+                            }
+                        } else if (setup.name === "grid-set")
                             child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
+                        else if (setup.name === "grid-versions")
+                            child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", idOf(size.scale === 1.5 ? 601 : 602))
                         else if (setup.name === "grid-many")
                             child(app, "entriesGrid").currentIndex = 8
                         else if (setup.name === "grid-covers") {

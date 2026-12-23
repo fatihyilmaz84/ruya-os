@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile rompkg romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile rompkg romport romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -14,6 +14,8 @@
 #          `flatpak uninstall` leaves the build recorded, and the next install of that build is refused
 #          build.not_newer). Exit 0 when the job finishes ok or the app is not installed; vm-library-check.sh
 #          calls it, so copy this script next to that one. Every cleanup here goes through it too
+#          First every queued or running job of the app is cancelled and waited for (RUY-1820, 300 s): an interrupted
+#          install would arrive after the Remove; a job that does not end is a FAIL that says the app may stay
 #   helper the helper's sandbox only: systemd-analyze security of ruya-play.service and of a probe
 #          unit started with the helper's own properties (ruya-play --helper-argv), no network and
 #          no write outside its state folder from inside it, reading a USB source and an incoming/
@@ -79,7 +81,9 @@
 #          game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never Register or a ROM).
 #          Build 2, the update with the sample's own requires.rom (system chip8, the test ROM's SHA-1 and size, asserted
 #          equal to what c8_rom makes), installs without an admin gate and has exactly `[System Bus Policy]
-#          org.ruyaos.Platform1=talk`. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
+#          org.ruyaos.Platform1=talk`. Before the starts what the package page asks before an install (RUY-2009): Play1
+#          Inspect of build 1 names no ROM, of build 2 that system, size and SHA-1, and Library1 MatchRom of that need is
+#          the seeded entry, of another SHA-1 no entry. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
 #          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
 #          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
@@ -111,7 +115,14 @@
 #          Then ruya-platform and ruya-library are stopped, Play1.Remove takes the app away, and once both run again the
 #          permission is gone (the first whole list of installed apps after the start). Build 3, signed with a key made
 #          for this run, has the card once; build 4, its update with the same key, has none and keeps the permission.
+#          RUY-2147 (ruya-library's half of it): each build is also chosen with Play with for the game, for the profile and
+#          for all profiles, and is pinned. Build 1's choice counts until build 2 and is gone from both files then, the pin
+#          is not; the removal takes the choices and the pin; build 3's choice goes along with build 4.
 #          Needs what rom-door needs, and is SKIPPED (exit 2) without it. Leaves one small trust record, as check does
+#   romport `romport install|remove <part>` (RUY-1820, vm-roms-check.sh default-app): rom-door's build 2 left installed as
+#          a port, under the sample's id with _<part>. install (developer mode, from incoming/; the mode is put back) replaces
+#          a copy an earlier run left and prints the Flatpak app id last; exit 2, SKIPPED, without chip8, the sample package
+#          or ruya-pack (env PLAY_CHIP8, PLAY_ROMPKG, PLAY_PACK). remove is removeapp of that id
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
 #   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
@@ -315,11 +326,19 @@ elif what == "job":
         if val(j.get("id")) == arg:
             print(val(j.get("state")), val(j.get("status")))
             break
+elif what == "active":
+    # the jobs queued or running of the app arg; an install names no app until its manifest is read, so those of a
+    # check'"'"'s own package (the file or the drive) count too
+    for j in (data[0] if data else []):
+        app, path = val(j.get("app")), val(j.get("path")) or ""
+        ours = "/incoming/vm-" in path or path.startswith(("/run/media/ruya-shell/PLAYCHECK/", "/run/media/ruya-shell/PLAYLOOSE/"))
+        if val(j.get("state")) != "finished" and (app == arg or not app and val(j.get("kind")) == "install" and ours):
+            print(val(j.get("id")))
 elif what == "sources":
     for s in (data[0] if data else []):
         print(val(s.get("path")))
 elif what == "items":
-    for s in (data[0] if data else []):
+    for s in (data[1] if len(data) > 1 else []):
         print(val(s.get("id")))
 elif what == "keys":
     # A Store1 GetPermissions answer (sasasasas): the list named by arg
@@ -335,6 +354,16 @@ elif what == "artpaths":
         print(p)
     for p in (val(rec.get("screenshots")) or []):
         print(p)
+elif what == "romneed":
+    # What an Inspect record says of the ROM a port needs (RUY-2009): "<system> <size> <sha1>...", "none" without the keys
+    rec = data[1] if len(data) > 1 else {}
+    keys = ("play_rom_system", "play_rom_size", "play_rom_sha1s", "play_rom_name", "play_rom_system_name")
+    if not any(k in rec for k in keys):
+        print("none")
+    elif not val(rec.get("play_rom_name")) or not val(rec.get("play_rom_system_name")):
+        print("a need without the name of its game or its system")
+    else:
+        print(val(rec.get("play_rom_system")), val(rec.get("play_rom_size")), *(val(rec.get("play_rom_sha1s")) or []))
 elif what == "codes":
     rec = data[1] if len(data) > 1 else {}
     for p in (val(rec.get("problems")) or []):
@@ -627,6 +656,13 @@ rd_bin="${PLAY_CHIP8:-$(dirname "$0")/chip8}"
 rd_hex="${PLAY_CHIP8_HEX:-$(dirname "$0")/test.ch8.hex}"
 # samples/hello-recomp's package/ (play.json and art), zipped by scripts/vm-queue-lib.ps1 (Get-SampleVmFiles).
 rd_pkg="${PLAY_ROMPKG:-$(dirname "$0")/hello-recomp-package.zip}"
+
+# rom_sample_there: the built sample rom-door's package is made of is next to this script; else one SKIPPED line and 2.
+rom_sample_there() {
+    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; return 2; }
+    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; return 2; }
+    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; return 2; }
+}
 
 # rom_pkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]: the source folder of a .play that is
 # samples/hello-recomp (RUY-1973, the one ROM-door sample: scripts/vm-queue-lib.ps1 zips its package/ for the guest):
@@ -1190,9 +1226,7 @@ fi
 # rom-door, rom-tile and rom-build need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
 # vm-platform-check.sh chip8 says it).
 if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ]; then
-    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
-    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
-    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; exit 2; }
+    rom_sample_there || exit 2
 fi
 [ "$(id -u)" = 0 ] || { echo "FAIL: run as root"; exit 1; }
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -1357,11 +1391,28 @@ override_text() { flatpak override --system --show "$1" 2>&1 | tr '\n' ' '; }
 # Remove <app id> as an admin and wait for the job (RUY-816).
 remove_wait() { job_wait "$(call Remove 'sa{sv}' "$1" 1 admin_approved b true)"; }
 
+# settle_jobs <flatpak app id>: no job of the app is queued or running afterwards. Remove answers unknown-app while the
+# app's install job is still on the way (a check interrupted, or past install_wait), and the app arrives later: each job
+# is cancelled and waited for, 300 s by the clock.
+settle_jobs() {
+    local jobs job end=$((SECONDS + 300))
+    while :; do
+        jobs="$(call ListJobs | parse active "$1")" || { bad "Play1.ListJobs did not answer: $1 may stay installed"; return 1; }
+        [ -n "$jobs" ] || return 0
+        [ "$SECONDS" -lt "$end" ] || break
+        for job in $jobs; do call Cancel s "$job" >/dev/null 2>&1; done
+        sleep 1
+    done
+    bad "the job $(echo $jobs) of $1 did not end: the app may stay installed"
+    return 1
+}
+
 # remove_app <flatpak app id> (RUY-1001): the one way a check removes a .play app, the `removeapp` mode:
 # through Play1.Remove and the job's end, so ruya-play forgets the build too. An app that is not
-# installed is nothing to remove.
+# installed is nothing to remove, once no job of it is left (settle_jobs).
 remove_app() {
     local st job
+    settle_jobs "$1" || return 1
     read -r st job _ <<< "$(remove_wait "$1")"
     case "$st $job" in
         "ok ok" | "unknown-app -") return 0 ;;
@@ -2130,14 +2181,17 @@ drop_media_dirs() {
 cleanup() {
     launch_cleanup
     local key
-    for key in ${rd_choice:-}; do platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" false >/dev/null 2>&1; done
+    for key in ${rd_choice:-}; do
+        platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" false >/dev/null 2>&1
+        platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" true >/dev/null 2>&1
+    done
     for key in ${rd_always:-}; do door_manage ClearPermission sss "$lprof" "play.$appid" "$key" >/dev/null 2>&1; done
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
     [ -n "${appid:-}" ] && remove_app "play.$appid"
     [ -n "${before_dev:-}" ] && dev_mode "$before_dev" >/dev/null 2>&1
     drop_media_dirs
-    rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip"
+    rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip" "$state/incoming/vm-play-check-need.play.zip"
     # An exit inside the EXIT trap sets the script's status.
     [ -z "$finish_label" ] || verdict "$finish_label"
     [ "$fail" = 0 ] || exit 1
@@ -2165,6 +2219,35 @@ rom_door_install() {
     install -m 0600 "$pkg" "$state/incoming/vm-play-check.play.zip"
     install_wait "$state/incoming/vm-play-check.play.zip"
 }
+
+# rom_port <install|remove> <part>: the romport mode (header).
+rom_port() {
+    local out
+    [ "$1" != install ] || rom_sample_there || return 2
+    appid="$(pkg_id "$(id_of "$rd_pkg")" "$2")" || return 1
+    case "$1" in
+    remove) remove_app "play.$appid"; return ;;
+    install) ;;
+    *) echo "FAIL: romport install|remove <part>"; return 1 ;;
+    esac
+    pack="${PLAY_PACK:-/root/ruya-pack}"
+    chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
+    [ -x "$pack" ] || { echo "SKIPPED: no ruya-pack at $pack"; return 2; }
+    remove_app "play.$appid" || return 1
+    before_dev="$(call GetDeveloperMode | parse status)"
+    [ -n "$before_dev" ] || { echo "FAIL: Play1 did not answer GetDeveloperMode"; return 1; }
+    trap 'dev_mode "$before_dev" >/dev/null 2>&1; rm -rf "$work"/romdoor-* "$state/incoming/vm-play-check.play.zip"' EXIT
+    trap 'exit 143' TERM; trap 'exit 130' INT
+    dev_mode true >/dev/null
+    mkdir -p "$work" "$state/incoming"
+    out="$(rom_door_install 1 "")"
+    [ "$out" = ok ] || { echo "FAIL: the port's install: $out"; return 1; }
+    echo "play.$appid"
+}
+if [ "$mode" = romport ]; then
+    rom_port "${2:?install|remove}" "${3:?part}"
+    exit $?
+fi
 
 # rom_end <n> <what>: the n-th start of play.$appid ends (AppExited, 60 s) and its instance is gone, so that the next case's
 # answer_once (which answers the first request of any app) cannot meet this one's card.
@@ -2207,19 +2290,40 @@ print(len(r), r[0]["system"], " ".join(d["sha1"] for d in r[0]["dumps"]), r[0]["
 # door_manage <member> <signature> <args>: a call of the ROM door's Manage as root; prints busctl's answer, `s "ok"`.
 door_manage() { busctl --system call org.ruyaos.Platform1 /org/ruyaos/Platform1 org.ruyaos.Platform1.Manage "$@" 2>&1; }
 
-# rom_door_choice <id>: the player's choice of play.$appid for the game rom:<id> (LaunchItem answers no-app for a single candidate,
+# rom_door_choice <id> [<all profiles: true|false>]: the player's choice of play.$appid for the game rom:<id> (LaunchItem answers no-app for a single candidate,
 # A13.3), as the shell stores it: under the game's key, for Library1 refuses a port under a system's (RUY-2095). `cleanup`
 # takes it back (rd_choice, the keys).
 rom_door_choice() {
-    local out have id="$1" key="item:rom:$1"
+    local out have id="$1" key="item:rom:$1" all="${2:-false}"
     rd_choice="${rd_choice:-} $key"
     have=$((SECONDS + 60))
     until platform play_with_as_shell PlayWithCandidates ss "$lprof" "rom:$id" | grep -qF "\"play.$appid\""; do
         [ "$SECONDS" -gt "$have" ] && { bad "Library1 lists no play.$appid as a candidate for rom:$id within 60 s"; return 1; }
         sleep 1
     done
-    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "play.$appid" false)"
+    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "play.$appid" "$all")"
     [ "$out" = 's "ok"' ] && ok "SetPlayWith $key play.$appid: ok" || { bad "SetPlayWith $key play.$appid: $out"; return 1; }
+}
+
+# rom_door_need <build> <want>: Inspect of that build's package, as the shell opens it before an install, says <want> of the
+# ROM it needs (`parse romneed`).
+rom_door_need() {
+    local got file="$state/incoming/vm-play-check-need.play.zip"
+    install -m 0600 "$work/romdoor-$1.play.zip" "$file"
+    got="$(call Inspect s "$file" | parse romneed)"
+    rm -f "$file"
+    [ "$got" = "$2" ] && ok "Inspect of build $1 before an install: the ROM it needs is '$2'" || bad "Inspect of build $1: the ROM it needs is '$got', want '$2'"
+}
+
+# rom_door_match <sha1> <want>: Library1's MatchRom of a chip8 package with that dump answers <want> (busctl's line) within
+# 60 s: the library reads the collection again after a seed.
+rom_door_match() {
+    local got have=$((SECONDS + 60))
+    until got="$(platform play_with_as_shell MatchRom sas chip8 1 "$1")"; [ "$got" = "$2" ]; do
+        [ "$SECONDS" -gt "$have" ] && { bad "MatchRom chip8 $1: $got, want $2"; return 1; }
+        sleep 1
+    done
+    ok "MatchRom chip8 $1: $got"
 }
 
 # rom-door (RUY-1937, RUY-1973): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2,
@@ -2249,6 +2353,12 @@ rom_door_checks() {
     [ "$out" = ok ] && ok "the update with requires.rom installs (developer mode, low risk: no admin gate)" || { bad "the update with requires.rom: $out"; return; }
     bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
     [ "$bus" = "$ROM_DOOR_LINE" ] && ok "play.$appid has exactly $ROM_DOOR_LINE" || bad "play.$appid's system-bus lines: '$bus', want '$ROM_DOOR_LINE'"
+
+    echo "--- the package page before an install: what the package needs and the player's copy of it (RUY-2009)"
+    rom_door_need 1 none
+    rom_door_need 2 "chip8 $(stat -c %s "$rom") $sha"
+    rom_door_match "$sha" "sas \"ok\" 1 \"rom:$id\""
+    rom_door_match 0000000000000000000000000000000000000000 'sas "ok" 0'
 
     echo "--- start 1, a hash request the shell answers once: the port reads the ROM through the fd"
     rm -f "$log"
@@ -2380,6 +2490,48 @@ rom_stored() {
     done
 }
 
+# rom_choose <what>: the player's Play with choice of play.$appid for the game, for the profile and for all profiles, and its pin.
+rom_choose() {
+    local out
+    rom_door_choice "$id" && rom_door_choice "$id" true || return 1
+    out="$(platform play_with_as_shell PinItem ss "$lprof" "flatpak:play.$appid")"
+    [ "$out" = 's "ok"' ] && ok "$1 is chosen for the game and pinned" || { bad "$1: PinItem: $out"; return 1; }
+}
+
+# rom_chosen <yes|no> <what>: PlayWith answers play.$appid by the all-profiles choice (yes), or by no choice (no: "only" is the
+# one candidate, which starts nothing).
+rom_chosen() {
+    local out want="no choice"
+    [ "$1" = no ] || want="the choice"
+    out="$(platform play_with_as_shell PlayWith ss "$lprof" "rom:$id")"
+    case "$1 $out" in
+        "yes sss \"ok\" \"play.$appid\" \"item_all\"" | "no sss \"ok\" \"play.$appid\" \"only\"" | 'no sss "no_app" "" ""')
+            ok "$2: PlayWith has $want" ;;
+        *) bad "$2: PlayWith: $out, want $want"; return 1 ;;
+    esac
+}
+
+# rom_library <want>: within 15 s the library's files say <want> of play.$appid: "<choices of the profile> <of all profiles>
+# <pins>", 0 or 1 each.
+rom_library() {
+    local out="" end=$((SECONDS + 15))
+    while :; do
+        out="$(python3 -I -c 'import json, os, sys
+folder, profile, app = sys.argv[1:]
+def of(name):
+    try:
+        return json.load(open(os.path.join(folder, name), encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+mine, everyone = of(profile + ".json"), of("all-profiles.console.json")
+chosen = lambda state: sum(c["app"] == app for c in state.get("play_with", {}).values())
+print(chosen(mine), chosen(everyone), mine.get("home", {}).get("pinned", []).count("flatpak:" + app))' "${rd_library:-/var/lib/ruyaos/library}" "$lprof" "play.$appid" 2>&1)"
+        [ "$out" = "$1" ] && return 0
+        [ "$SECONDS" -lt "$end" ] || { echo "$out"; return 1; }
+        sleep 1
+    done
+}
+
 # rom_build_start <what> <always|none>: one start of play.$appid from its own page, which reads the ROM: `always` has the
 # card, which the shell answers so; `none` has no card (answer_once is not armed).
 rom_build_start() {
@@ -2398,7 +2550,7 @@ rom_build_start() {
     out="$(rom_stored yes)" && ok "$1: the Always is stored" || { bad "$1: no stored Always: $out"; return 1; }
 }
 
-# rom-build (RUY-2146): the header of this file says what each step shows.
+# rom-build (RUY-2146, RUY-2147): the header of this file says what each step shows.
 rom_build_checks() {
     local rom id sha out log failed_json
     rom_door_ready "c$(date +%s)x$$" org.ruyaos.Platform1 || return
@@ -2409,28 +2561,39 @@ rom_build_checks() {
     [ "$out" = ok ] && ok "build 1 installs unsigned (developer mode)" || { bad "build 1: $out"; return; }
     rom_build_start "build 1" always || return
     rom_build_start "build 1 again" none || return
+    rom_choose "build 1" && rom_chosen yes "build 1" || return
 
     echo "--- build 2, unsigned, the same id: nobody can say it is the same maker's"
     out="$(rom_door_install 2 "")"
     [ "$out" = ok ] && ok "build 2 installs over it" || { bad "build 2: $out"; return; }
     out="$(rom_stored no)" && ok "the Always of build 1 is gone" || { bad "after build 2 the Always of build 1 is still stored: $out"; return; }
+    rom_chosen no "build 2" || return
+    out="$(rom_library "0 0 1")" && ok "both choices of build 1 are gone, the pin is not" || { bad "after build 2 the library keeps (choice, for all, pin): $out, want 0 0 1"; return; }
     rom_build_start "build 2" always || return
+    rom_choose "build 2" && rom_chosen yes "build 2" || return
 
     echo "--- removed while ruya-platform and ruya-library are down"
     systemctl stop ruya-platform.service ruya-library.service
     remove_app "play.$appid" || return
-    systemctl is-active -q ruya-platform.service && { bad "ruya-platform came back during the removal: this run proves nothing of it"; return; }
+    for out in ruya-platform ruya-library; do
+        systemctl is-active -q "$out.service" && { bad "$out came back during the removal: this run proves nothing of it"; return; }
+    done
     systemctl start ruya-library.service ruya-platform.service
     out="$(rom_stored no)" && ok "the Always went with the app, seen at the next start" || { bad "the app was removed and its Always is still stored: $out"; return; }
+    out="$(rom_library "0 0 0")" && ok "its choices and its pin went with it" || { bad "the app was removed and the library keeps (choice, for all, pin): $out"; return; }
 
     echo "--- build 3, signed, and its update with the same key"
     (cd "$work" && "$pack" keygen a >/dev/null) || { bad "ruya-pack keygen"; return; }
     out="$(rom_door_install 3 "" a)"
     [ "$out" = ok ] && ok "build 3 installs signed" || { bad "build 3: $out"; return; }
+    rom_chosen no "build 3" || return
     rom_build_start "build 3" always || return
+    rom_choose "build 3" || return
     out="$(rom_door_install 4 "" a)"
     [ "$out" = ok ] && ok "build 4, signed with the same key, installs over it" || { bad "build 4: $out"; return; }
+    rom_chosen yes "build 4" || return
     rom_build_start "build 4" none
+    out="$(rom_library "1 1 1")" && ok "build 4 has the choices and the pin of build 3" || bad "after build 4 the library keeps (choice, for all, pin): $out, want 1 1 1"
 }
 
 [ -f "$zip" ] || { echo "FAIL: no package at $zip (build it as scripts/ci-samples-linux.sh does)"; exit 1; }
@@ -2750,7 +2913,7 @@ flatpak info --system --show-metadata "play.$appid" 2>/dev/null | grep -q '^comm
 recommit_check "$appid"
 n=0; listed=""
 while [ "$n" -lt 20 ]; do
-    listed="$(as_shell busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems | parse items)"
+    listed="$(as_shell busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" | parse items)"
     echo "$listed" | grep -qx "flatpak:play.$appid" && break
     sleep 1; n=$((n + 1))
 done

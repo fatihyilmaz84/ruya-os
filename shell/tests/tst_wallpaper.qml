@@ -25,6 +25,7 @@ Item {
     Component { id: probeComponent; Image { asynchronous: true; cache: false } }
 
     SignalSpy { id: copySpy; target: Wallpapers; signalName: "copyFinished" }
+    SignalSpy { id: failedSpy; signalName: "failed" }
 
     TestCase {
         id: tc
@@ -163,7 +164,10 @@ Item {
 
         function setWallpaper(id) {
             DeviceSettings.wallpaper = id
-            tryVerify(() => find("wallpaperLayer").covering, tc.slowMs, "the picture covers the backdrop")
+            // `covering` alone holds from the last picture on, while this one is still being decoded.
+            const layer = find("wallpaperLayer"), pictures = find("wallpaperPictures")
+            tryVerify(() => layer.covering && pictures.settled && pictures.shown === layer.target.toString(), tc.slowMs,
+                      "the picture covers the backdrop")
         }
 
         function test_default_look_has_no_wallpaper() {
@@ -736,6 +740,57 @@ Item {
             compare(find("wallpaperLayer").has, false)
             compare(find("backdrop").shown, true)
             compare(find("wallpaperLayer").decoded, 0, "nothing stays decoded")
+        }
+
+        // A shown wallpaper is read again at another decode size (another screen or size). A file that cannot be read then may only
+        // be busy: the default look shows, the player's choice stays, and the next read brings it back (RUY-2151).
+        function test_a_shown_wallpaper_that_fails_when_it_is_read_again() {
+            const id = Wallpapers.mockPlantCorrupt()     // its file, made a good picture first
+            const file = decodeURIComponent(Wallpapers.user[0].source.toString()).replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "")
+            const good = grabImage(find("backdrop"))
+            good.save(file)
+            verify(loadable(Wallpapers.user[0].source))
+            setWallpaper(id)
+            const pictures = find("wallpaperPictures")
+            tryCompare(find("backdrop"), "shown", false)
+            failedSpy.target = pictures
+            failedSpy.clear()
+
+            Wallpapers.mockPlantCorrupt()                // the same file, broken
+            compare(find("wallpaperLayer").has, true, "what is decoded still shows")
+            for (let i = 1; i <= 2; ++i) {               // the shown one, then the next try
+                pictures.dpr *= 2
+                tryCompare(failedSpy, "count", i, tc.slowMs)
+                compare(find("wallpaperLayer").has, false)
+                compare(find("wallpaperLayer").covering, false)
+                compare(find("backdrop").shown, true, "the default look")
+                compare(find("wallpaperLayer").decoded, 0)
+                compare(DeviceSettings.wallpaper, id, "the choice stays")
+                compare(toastTexts().length, 0, "and nothing is said")
+            }
+
+            good.save(file)
+            pictures.dpr /= 4
+            tryCompare(pictures, "settled", true, tc.slowMs)
+            compare(find("wallpaperLayer").covering, true, "it is back")
+            compare(DeviceSettings.wallpaper, id)
+
+            // Chosen anew while it is broken, it is a first read: the default look and a word about it.
+            DeviceSettings.wallpaper = ""
+            tryCompare(find("wallpaperLayer"), "decoded", 0)
+            Wallpapers.mockPlantCorrupt()
+            DeviceSettings.wallpaper = id
+            tryCompare(DeviceSettings, "wallpaper", "", tc.slowMs)
+            tryVerify(() => toastTexts().includes("Wallpaper could not be loaded"))
+        }
+
+        function test_an_old_wallpaper_that_fails_does_not_cost_the_new_one() {
+            setWallpaper("dusk")
+            const pictures = find("wallpaperPictures")
+            compare(find("wallpaperLayer").has, true)
+            pictures.failed("file:///an/older/one.png")      // it was fading out under this one
+            compare(DeviceSettings.wallpaper, "dusk", "the choice stays")
+            compare(toastTexts().length, 0)
         }
 
         function test_unsafe_ids_are_rejected() {

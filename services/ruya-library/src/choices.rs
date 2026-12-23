@@ -6,17 +6,21 @@
 //! console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
-//! StateDirectory), format 4: `{"format":4,"choices":{"play.<id>":"bundled"},
+//! StateDirectory), format 5: `{"format":5,"choices":{"play.<id>":"bundled"},
 //! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"},
-//! "play_with":{"system:psx":"<app id>","item:rom:<entry-id>":"<app id>"},
+//! "play_with":{"system:psx":{"app":"<app id>","commit":"<commit>","maker":"<maker>"}},
 //! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]}}`
-//! (no rows: the default ones). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
-//! profile id), format 1: `{"format":1,"play_with":{...}}`. No setter is stored. Any other format is
+//! (no rows: the default ones; `maker` only when the app has one, ADR-064). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
+//! profile id), format 2: `{"format":2,"play_with":{...}}`. No setter is stored. Any other format is
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
 //! not parse is logged and moved aside (`<file>.corrupt-<time>`) before the next write, never
 //! overwritten silently; until then it reads as empty (all of that is `store.rs`, shared with
 //! `added.rs`).
+//!
+//! What a profile chose about a Flatpak app goes with the app (ADR-064 point 6, `ProfileState::forget`):
+//! the watch hands every complete list of the installed apps here, with what was kept before the list
+//! was read (`Kept`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,9 +28,11 @@ use std::path::{Path, PathBuf};
 use crate::catalog::Item;
 use crate::games::GameChoices;
 use crate::home::HomeLayout;
-use crate::play_with::{self, Layer};
+use crate::installed::App;
+use crate::play_with::{self, Choice, Layer};
 use crate::store::{document, object, original_name, Store, Stored};
-use ruya_ids::valid_profile_id;
+use ruya_flatpak::maker::Build;
+use ruya_ids::{parse_item, valid_profile_id, ItemId};
 
 /// The choice a game has when its profile stored none.
 pub const DEFAULT_CHOICE: &str = "package";
@@ -35,14 +41,18 @@ pub const CONSOLE_FILE: &str = "all-profiles.console.json";
 /// After the profile's id in the name of its file.
 const PROFILE_SUFFIX: &str = ".json";
 /// The format of a profile's file.
-const PROFILE_FORMAT: u64 = 4;
+const PROFILE_FORMAT: u64 = 5;
 /// The format of the console's file.
-const CONSOLE_FORMAT: u64 = 1;
+const CONSOLE_FORMAT: u64 = 2;
+/// The most bytes of either file: `play_with::MAX_KEYS` choices with their builds and a full Home.
+pub const MAX_BYTES: u64 = 1024 * 1024;
 
-/// The answer of a choice call, and of the root-only calls (Library1 status strings).
+/// The answer of a choice call, of `ListItems` and of the root-only call (Library1 status strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
+    /// `ListItems`: a first read of the profile's library has not ended (`first_reads.rs`).
+    Reading,
     /// No item (an installation, or a game for SetPreferredInstallation; a ROM item for the Play
     /// with calls) with that id is installed; for the Home calls also a row or a pin the layout
     /// does not hold.
@@ -56,7 +66,7 @@ pub enum Status {
     Invalid,
     /// The choice could not be stored.
     Failed,
-    /// A root-only call (PutProfileItems, SetActiveProfile) from a caller whose uid is not 0; an
+    /// The root-only call (PutProfileItems) from a caller whose uid is not 0; an
     /// all-profiles SetPlayWith from a temporary guest.
     NotAllowed,
     /// PlayWith: no app plays the item.
@@ -67,6 +77,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Ok => "ok",
+            Status::Reading => "reading",
             Status::Unknown => "unknown",
             Status::NotPlay => "not_play",
             Status::Invalid => "invalid",
@@ -77,8 +88,12 @@ impl Status {
     }
 }
 
-/// The Flatpak id of the `.play` item `id` in `items`: the key its choice is stored under.
+/// The Flatpak id of the `.play` item `id` among the Flatpak items `items`: the key its choice is
+/// stored under. An item of another source is no `.play` app, whoever has it.
 pub fn play_app(items: &[Item], id: &str) -> Result<String, Status> {
+    if matches!(parse_item(id), Some(ItemId::Steam(_) | ItemId::Rom(_))) {
+        return Err(Status::NotPlay);
+    }
     let item = items.iter().find(|i| i.id == id).ok_or(Status::Unknown)?;
     if item.play.is_none() {
         return Err(Status::NotPlay);
@@ -119,7 +134,35 @@ pub struct ConsoleState {
     pub play_with: Layer,
 }
 
+/// The installed Flatpak apps with their build, `None` while it cannot be told: a whole list.
+pub type InstalledApps<'a> = BTreeMap<&'a str, Option<&'a Build>>;
+
+/// `apps`, a whole list of `Installed::read`, by app id.
+pub fn by_id(apps: &[App]) -> InstalledApps<'_> {
+    apps.iter()
+        .map(|app| (app.id.as_str(), app.build.as_ref()))
+        .collect()
+}
+
+/// Everything that is kept, as it was read at one moment.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    /// The profiles that chose something.
+    pub profiles: BTreeMap<String, ProfileState>,
+    pub console: ConsoleState,
+}
+
+/// The Flatpak app that the item `id` is.
+fn app_of(id: &str) -> Option<&str> {
+    match parse_item(id)? {
+        ItemId::Flatpak(app) => Some(app),
+        _ => None,
+    }
+}
+
 impl Stored for ProfileState {
+    const MAX_BYTES: u64 = MAX_BYTES;
+
     fn parse(bytes: &[u8]) -> Result<Self, String> {
         parse_profile(bytes)
     }
@@ -130,7 +173,7 @@ impl Stored for ProfileState {
             "choices": self.runners,
             "links": self.games.links,
             "preferred": self.games.preferred,
-            "play_with": self.play_with,
+            "play_with": layer_json(&self.play_with),
             "home": self.home.to_json(),
         })
         .to_string()
@@ -146,6 +189,8 @@ impl Stored for ProfileState {
 }
 
 impl Stored for ConsoleState {
+    const MAX_BYTES: u64 = MAX_BYTES;
+
     fn parse(bytes: &[u8]) -> Result<Self, String> {
         let v = document(bytes, CONSOLE_FORMAT)?;
         Ok(ConsoleState {
@@ -154,7 +199,7 @@ impl Stored for ConsoleState {
     }
 
     fn serialise(&self) -> Vec<u8> {
-        serde_json::json!({ "format": CONSOLE_FORMAT, "play_with": self.play_with })
+        serde_json::json!({ "format": CONSOLE_FORMAT, "play_with": layer_json(&self.play_with) })
             .to_string()
             .into_bytes()
     }
@@ -167,6 +212,39 @@ impl Stored for ConsoleState {
 impl ProfileState {
     pub fn is_empty(&self) -> bool {
         Stored::is_empty(self)
+    }
+
+    /// The Flatpak apps the runner choices, the links, the preferences and Home name.
+    fn apps(&self) -> BTreeSet<&str> {
+        let links = self.games.links.iter();
+        let linked = links.flat_map(|(anchor, members)| std::iter::once(anchor).chain(members));
+        let preferred = self.games.preferred.iter();
+        linked
+            .chain(preferred.flat_map(|(game, installation)| [game, installation]))
+            .chain(self.home.items())
+            .filter_map(|id| app_of(id))
+            .chain(self.runners.keys().map(String::as_str))
+            .collect()
+    }
+
+    /// Forgets the runner choice, the link, the preference, the pin and the hidden mark of each
+    /// Flatpak app that is not `installed`, and brings the Play with choices in line with the list
+    /// (`play_with::reconcile`). Only what `held`, the state before the list was read, names too: an
+    /// app installed since is not gone. A pin or a hidden mark of an app the player had linked goes
+    /// on under the rest of the link. Every other installation keeps its own: a Steam game whose
+    /// drive is out is absent, not removed. True when the state changed.
+    pub fn forget(&mut self, held: &ProfileState, installed: &InstalledApps) -> bool {
+        let mut gone = held.apps();
+        gone.retain(|app| !installed.contains_key(app));
+        let changed = play_with::reconcile(&mut self.play_with, &held.play_with, installed);
+        if self.apps().is_disjoint(&gone) {
+            return changed;
+        }
+        let is_gone = |id: &str| app_of(id).is_some_and(|app| gone.contains(app));
+        self.home.leave(is_gone, |id| self.games.heir(id, is_gone));
+        self.games.forget(is_gone);
+        self.runners.retain(|app, _| !gone.contains(app.as_str()));
+        true
     }
 }
 
@@ -207,6 +285,19 @@ impl Choices {
     /// (logged).
     pub fn console(&self) -> Result<ConsoleState, Status> {
         Store::load(&self.console_path())
+    }
+
+    /// Everything that is kept now. A file that cannot be read is left out (logged): nothing of it is
+    /// forgotten.
+    pub fn kept(&self) -> Kept {
+        let state = |id: String| {
+            let state = self.state(&id).ok().filter(|state| !state.is_empty())?;
+            Some((id, state))
+        };
+        Kept {
+            profiles: self.profiles().into_iter().filter_map(state).collect(),
+            console: self.console().unwrap_or_default(),
+        }
     }
 
     /// The profile's choice for the game with Flatpak id `app`: [`DEFAULT_CHOICE`] when none is
@@ -293,7 +384,39 @@ impl Choices {
     }
 }
 
-/// The `play_with` object of a file: every key in the grammar, every app a Flatpak id, at most
+/// `layer` as the `play_with` object of a file.
+fn layer_json(layer: &Layer) -> serde_json::Value {
+    let choice = |choice: &Choice| {
+        let mut json = serde_json::json!({ "app": choice.app, "commit": choice.build.commit });
+        if let Some(maker) = &choice.build.maker {
+            json["maker"] = maker.as_str().into();
+        }
+        json
+    };
+    layer
+        .iter()
+        .map(|(key, stored)| (key.clone(), choice(stored)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// The choice `v` is in a file; `None` when it is none.
+fn stored_choice(v: &serde_json::Value) -> Option<Choice> {
+    let text = |key: &str| v.get(key)?.as_str().map(str::to_owned);
+    let maker = match v.get("maker") {
+        Some(_) => Some(text("maker").filter(|maker| !maker.is_empty())?),
+        None => None,
+    };
+    Some(Choice {
+        app: text("app")?,
+        build: Build {
+            commit: text("commit")?,
+            maker,
+        },
+    })
+}
+
+/// The `play_with` object of a file: every entry a `play_with::valid_entry`, at most
 /// `play_with::MAX_KEYS`.
 fn play_with_layer(v: &serde_json::Value) -> Result<Layer, String> {
     let layer = object(v, "play_with")?;
@@ -302,8 +425,8 @@ fn play_with_layer(v: &serde_json::Value) -> Result<Layer, String> {
     }
     layer
         .iter()
-        .map(|(key, app)| match app.as_str() {
-            Some(app) if play_with::valid_entry(key, app) => Ok((key.clone(), app.to_owned())),
+        .map(|(key, choice)| match stored_choice(choice) {
+            Some(choice) if play_with::valid_entry(key, &choice) => Ok((key.clone(), choice)),
             _ => Err(format!("{key:?} has no valid Play with choice")),
         })
         .collect()
@@ -359,8 +482,8 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
 mod tests {
     use super::*;
     use crate::catalog::{Kind, Source};
+    use crate::home;
     use crate::play::PlayInfo;
-    use crate::store::MAX_FILE_BYTES;
     use std::fs;
 
     fn item(id: &str, play: bool) -> Item {
@@ -383,6 +506,16 @@ mod tests {
             systems: Vec::new(),
             image: false,
             remote: String::new(),
+        }
+    }
+
+    fn made(app: &str, maker: Option<&str>) -> Choice {
+        Choice {
+            app: app.into(),
+            build: Build {
+                commit: "a".repeat(64),
+                maker: maker.map(str::to_owned),
+            },
         }
     }
 
@@ -519,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_4() {
+    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_5() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
@@ -537,7 +670,7 @@ mod tests {
         let again = Choices::new(dir.path()).state("p1").unwrap();
         assert_eq!(again, after, "back after a restart");
         let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":4"), "{text}");
+        assert!(text.contains("\"format\":5"), "{text}");
         assert_eq!(
             c.state("p2").unwrap(),
             ProfileState::default(),
@@ -561,13 +694,13 @@ mod tests {
     fn an_older_format_is_garbled_and_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("p1.json");
-        fs::write(&file, br#"{"format":3,"choices":{"play.a":"bundled"}}"#).unwrap();
+        fs::write(&file, br#"{"format":4,"choices":{"play.a":"bundled"}}"#).unwrap();
         let c = Choices::new(dir.path());
         assert_eq!(c.state("p1").unwrap(), ProfileState::default());
         c.set("p1", "play.b", "system").unwrap();
         assert_eq!(c.get("p1", "play.a").as_deref(), Ok("package"));
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"format\":4"), "{text}");
+        assert!(text.contains("\"format\":5"), "{text}");
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
             2,
@@ -582,7 +715,7 @@ mod tests {
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
         let grown = c.update("p1", |s| {
-            for n in 0..MAX_FILE_BYTES / 200 {
+            for n in 0..MAX_BYTES / 200 {
                 let app = format!("play.{n}.{}", "x".repeat(200));
                 s.runners.insert(app, "bundled".into());
             }
@@ -596,27 +729,81 @@ mod tests {
     #[test]
     fn a_link_or_preference_that_is_no_item_id_garbles_the_file() {
         for body in [
-            r#"{"format":4,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
-            r#"{"format":4,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
-            r#"{"format":4,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
-            r#"{"format":4,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
-            r#"{"format":4,"choices":{},"links":[],"preferred":{}}"#,
-            r#"{"format":4,"play_with":{"system:PSX":"org.example.Emu"}}"#,
-            r#"{"format":4,"play_with":{"system:psx":"../../bin/sh"}}"#,
-            r#"{"format":4,"play_with":{"item:steam:220":"org.example.Emu"}}"#,
-            r#"{"format":4,"play_with":{"system:psx":7}}"#,
-            r#"{"format":4,"play_with":[]}"#,
-            r#"{"format":4,"home":[]}"#,
-            r#"{"format":4,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
-            r#"{"format":4,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":4,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
-            r#"{"format":3,"choices":{}}"#,
-            r#"{"format":5}"#,
+            r#"{"format":5,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
+            r#"{"format":5,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
+            r#"{"format":5,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
+            r#"{"format":5,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
+            r#"{"format":5,"choices":{},"links":[],"preferred":{}}"#,
+            r#"{"format":5,"play_with":[]}"#,
+            r#"{"format":5,"home":[]}"#,
+            r#"{"format":5,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
+            r#"{"format":5,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":5,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":4,"choices":{}}"#,
+            r#"{"format":6}"#,
             r#"{"choices":{}}"#,
         ] {
             assert!(parse_profile(body.as_bytes()).is_err(), "{body}");
         }
-        assert!(parse_profile(br#"{"format":4}"#).unwrap().is_empty());
+        assert!(parse_profile(br#"{"format":5}"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_play_with_choice_without_its_build_garbles_the_file() {
+        let commit = "a".repeat(64);
+        let file = |key: &str, choice: &str| {
+            let text = format!(r#"{{"format":5,"play_with":{{"{key}":{choice}}}}}"#);
+            parse_profile(text.as_bytes()).map(|state| state.play_with)
+        };
+        let of = |app: &str, rest: &str| format!(r#"{{"app":"{app}"{rest}}}"#);
+        let full = format!(r#","commit":"{commit}""#);
+        let good = of("org.example.Emu", &full);
+        assert_eq!(file("system:psx", &good).unwrap().len(), 1);
+        for (key, choice) in [
+            ("system:PSX", good.clone()),
+            ("item:steam:220", good.clone()),
+            ("system:psx", of("../../bin/sh", &full)),
+            ("system:psx", of("org.example.Emu", "")),
+            ("system:psx", of("org.example.Emu", r#","commit":"a""#)),
+            (
+                "system:psx",
+                of("org.example.Emu", &format!(r#"{full},"maker":"""#)),
+            ),
+            (
+                "system:psx",
+                of("org.example.Emu", &format!(r#"{full},"maker":7"#)),
+            ),
+            ("system:psx", r#""org.example.Emu""#.to_owned()),
+            ("system:psx", "7".to_owned()),
+        ] {
+            assert!(file(key, &choice).is_err(), "{key} {choice}");
+        }
+    }
+
+    /// As many Play with choices, pins and hidden marks as there can be still fit, with ids and makers
+    /// far longer than real ones.
+    #[test]
+    fn a_full_profile_fits_in_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Choices::new(dir.path());
+        let long = "x".repeat(200);
+        let stored = c.update("p1", |s| {
+            for n in 0..play_with::MAX_KEYS {
+                let maker = format!("remote:{long}");
+                let choice = made(&format!("org.{long}.Emu"), Some(&maker));
+                s.play_with.insert(format!("item:rom:{n:032x}"), choice);
+            }
+            let items: Vec<String> = (0..home::MAX_ITEMS)
+                .map(|n| format!("flatpak:org.{long}.A{n}"))
+                .collect();
+            let lists = serde_json::json!({ "rows": [], "pinned": items, "hidden": items });
+            s.home = HomeLayout::from_json(Some(&lists)).unwrap();
+            Ok(true)
+        });
+        assert!(stored.is_ok());
+        let state = c.state("p1").unwrap();
+        assert_eq!(state.play_with.len(), play_with::MAX_KEYS);
+        assert_eq!(state.home.items().count(), 2 * home::MAX_ITEMS);
     }
 
     #[test]
@@ -642,13 +829,15 @@ mod tests {
         let c = Choices::new(dir.path());
         c.update("p1", |s| {
             s.play_with
-                .insert("system:psx".into(), "org.example.Emu".into());
+                .insert("system:psx".into(), made("org.example.Emu", None));
             Ok(true)
         })
         .unwrap();
         c.update_console(|s| {
-            s.play_with
-                .insert("system:snes".into(), "org.example.Other".into());
+            s.play_with.insert(
+                "system:snes".into(),
+                made("org.example.Other", Some("remote:flathub")),
+            );
             Ok(true)
         })
         .unwrap();
@@ -659,8 +848,8 @@ mod tests {
                 .unwrap()
                 .play_with
                 .get("system:psx")
-                .map(String::as_str),
-            Some("org.example.Emu")
+                .cloned(),
+            Some(made("org.example.Emu", None))
         );
         assert!(
             again.state("p2").unwrap().play_with.is_empty(),
@@ -672,12 +861,16 @@ mod tests {
                 .unwrap()
                 .play_with
                 .get("system:snes")
-                .map(String::as_str),
-            Some("org.example.Other")
+                .cloned(),
+            Some(made("org.example.Other", Some("remote:flathub")))
         );
         let console = fs::read_to_string(dir.path().join(CONSOLE_FILE)).unwrap();
         assert_eq!(
-            console, r#"{"format":1,"play_with":{"system:snes":"org.example.Other"}}"#,
+            console,
+            format!(
+                r#"{{"format":2,"play_with":{{"system:snes":{{"app":"org.example.Other","commit":"{}","maker":"remote:flathub"}}}}}}"#,
+                "a".repeat(64)
+            ),
             "no setter is stored"
         );
         // The console layer emptied: its file goes.
@@ -703,7 +896,7 @@ mod tests {
         );
         c.update_console(|s| {
             s.play_with
-                .insert("system:psx".into(), "org.example.Emu".into());
+                .insert("system:psx".into(), made("org.example.Emu", None));
             Ok(true)
         })
         .unwrap();
@@ -720,7 +913,7 @@ mod tests {
         assert_eq!(fs::read(aside[0].path()).unwrap(), b"{ not json");
         assert_eq!(c.console().unwrap().play_with.len(), 1);
         // Too big is garbled too.
-        fs::write(&file, vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+        fs::write(&file, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(c.console().unwrap(), ConsoleState::default());
     }
 

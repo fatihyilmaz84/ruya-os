@@ -22,6 +22,8 @@ Item {
 
     SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
     SignalSpy { id: clearSpy; target: Platform; signalName: "clearPermissionFinished" }
+    // One per answered ListPermissions.
+    SignalSpy { id: readSpy; target: Platform; signalName: "permissionsChanged" }
 
     TestCase {
         id: tc
@@ -231,6 +233,92 @@ Item {
             compare(rowKeys().join(","), ["roms.all", "roms.psx", "roms.snes", "rom." + tc.quest, "rom." + tc.sha1Of(2)].join(","))
         }
 
+        // RUY-1787: the games stand by key until the titles are in, then by title in the locale's order; the focused row
+        // keeps the focus while it moves. A title in lower case shows the locale's order ("homebrew-demo" before "Mock").
+        function test_late_titles_put_the_games_in_order_of_title() {
+            const chronicle = sha1Of(5).slice(0, -1) + "1"          // a set: its primary is the first disc
+            const homebrew = sha1Of(6)
+            signIn("p1", "1234")
+            for (const sha1 of [tc.quest, chronicle, homebrew, tc.gone])
+                seedOk("p1", tc.app, "rom." + sha1, true)
+            seedOk("p1", tc.app, "roms.snes", true)
+            seedOk("p1", tc.app, "roms.all", true)
+            GameData.mockReplyDelay(800)
+            openPage(tc.app)
+            tryVerify(() => row("rom." + homebrew) !== null && row("rom." + homebrew).visible, 2000)
+            const first = ["roms.all", "roms.snes"]
+            compare(rowKeys().join(","), first.concat(["rom." + tc.quest, "rom." + chronicle, "rom." + homebrew, "rom." + tc.gone]).join(","))
+            const quest = row("rom." + tc.quest)
+            tryVerify(() => !quest.dimmed, 2000)
+            quest.forceActiveFocus()
+            tryCompare(quest, "label", "Mock Quest", 5000)
+            const byTitle = first.concat(["rom." + homebrew, "rom." + chronicle, "rom." + tc.quest, "rom." + tc.gone])
+            tryVerify(() => rowKeys().join(",") === byTitle.join(","), 2000, "by title")
+            compare(row("rom." + tc.quest), quest, "the same row, moved")
+            verify(quest.activeFocus, "the focus stays on its key")
+            // Up and Down follow the new order.
+            keyClick(Qt.Key_Up)
+            verify(row("rom." + chronicle).activeFocus)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(row("rom." + tc.gone).activeFocus)
+            // Two games with one title stand by key.
+            const choices = find("romKeys")
+            choices.titles = { [homebrew]: "Zed", [chronicle]: "Zed", [tc.quest]: "Abc", [tc.gone]: null }
+            const tied = first.concat(["rom." + tc.quest, "rom." + chronicle, "rom." + homebrew, "rom." + tc.gone])
+            tryVerify(() => rowKeys().join(",") === tied.join(","), 2000, "ties by key")
+            verify(row("rom." + tc.gone).activeFocus)
+        }
+
+        // The focused row that moves far takes the view with it: "Mock Quest" goes from the first game to the last.
+        function test_a_focused_row_that_moves_stays_in_view() {
+            signIn("p1", "1234")
+            for (let i = 0; i < 12; ++i)
+                seedOk("p1", tc.app, "rom." + sha1Of(0x1000 + i), true)
+            seedOk("p1", tc.app, "rom." + tc.quest, true)
+            GameData.mockReplyDelay(800)
+            openPage(tc.app)
+            const quest = row("rom." + tc.quest)
+            tryVerify(() => quest !== null && quest.visible && !quest.dimmed, 2000)
+            quest.forceActiveFocus()
+            const pane = find("appPermissionsBody")
+            const topInView = () => quest.mapToItem(pane.viewport, 0, 0).y
+            const inView = () => topInView() >= -0.5 && topInView() + quest.height <= pane.viewport.height + 0.5
+            tryVerify(inView, 2000)
+            compare(rowKeys()[0], "rom." + tc.quest)
+            tryVerify(() => rowKeys()[12] === "rom." + tc.quest, 5000, "last by title")
+            verify(quest.activeFocus)
+            tryVerify(inView, 2000, "the view follows the focused row")
+        }
+
+        // A change that is refused reads the list again, once (an answered "ok" does too).
+        function test_a_refused_change_reads_the_list_again_once() {
+            signIn("p1", "1234")
+            seedOk("p1", tc.app, "roms.psx", true)
+            openPage(tc.app)
+            const r = row("roms.psx")
+            tryVerify(() => r !== null && r.visible && !r.dimmed, 2000)
+            r.forceActiveFocus()
+            // What the row says when the refusal arrives, before the list is read (connected after the page's own handler).
+            let atAnswer = ""
+            const look = () => atAnswer = r.currentLabel
+            Platform.setPermissionFinished.connect(look)
+            Platform.clearPermissionFinished.connect(look)
+            for (const fault of ["limit-reached", "failed"]) {
+                Platform.mockPermissionFault(fault)
+                tryVerify(() => Platform.mockPendingReplies() === 0)
+                readSpy.clear()
+                keyClick(Qt.Key_Right)
+                tryVerify(() => caption("roms.psx").visible, 2000)
+                compare(atAnswer, "Always allowed", "taken back at once: " + fault)
+                tryCompare(readSpy, "count", 1)
+                wait(100)
+                compare(readSpy.count, 1, "once: " + fault)
+            }
+            Platform.setPermissionFinished.disconnect(look)
+            Platform.clearPermissionFinished.disconnect(look)
+        }
+
         function test_the_three_values_are_allowed_unset_and_denied() {
             signIn("p1", "1234")
             seedOk("p1", tc.app, "roms.snes", true)
@@ -346,6 +434,9 @@ Item {
             verify(Qt.colorEqual(caption("rom." + tc.quest).color, Theme.errorText))
             compare(r.currentLabel, "Ask each time", "back to what is true")
             compare(choiceOf("p1", tc.app, "rom." + tc.quest), "unset")
+            // The read after the refusal brought the other instance's key: no title was asked for it.
+            tryVerify(() => row(other) !== null)
+            compare(row(other).label, "A game")
             verify(rowKeys().every(k => k === "rom." + tc.quest || !caption(k).visible), "under that row only")
             verify(r.activeFocus)
             // The next change (here one that fits, after another choice is removed) takes it away.

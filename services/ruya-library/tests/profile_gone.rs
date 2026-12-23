@@ -12,7 +12,7 @@ use zbus::object_server::InterfaceRef;
 use zbus::Connection;
 
 mod common;
-use common::{steam_read, Lister};
+use common::{listed, steam_read, Lister};
 
 /// The library of a console where p1, p2 and `all-profiles` (a valid id) have a Home, Steam games
 /// a copy moved aside and a write that never ended, and the console its Play with layer with a copy.
@@ -24,7 +24,7 @@ struct Library {
 }
 
 const PROFILES: [&str; 3] = ["p1", "p2", "all-profiles"];
-const CONSOLE: &str = r#"{"format":1,"play_with":{"system:psx":"org.example.Emu"}}"#;
+const CONSOLE: &str = r#"{"format":2,"play_with":{}}"#;
 
 fn serve(connection: Connection, state: tempfile::TempDir) -> Library {
     let lister = Lister::default();
@@ -97,12 +97,7 @@ impl Library {
             .as_array()
             .unwrap()
             .contains(&baseline.into());
-        let steam = self.with(|lib| {
-            lib.activate(profile).unwrap();
-            let steam = lib.list().len();
-            lib.activate("").unwrap();
-            steam
-        });
+        let steam = self.with(|lib| listed(lib, profile).len());
         let record = added["steam"].get(profile).is_some();
         (files.count(), record, baseline, steam)
     }
@@ -227,16 +222,15 @@ fn a_good_empty_answer_removes_every_profile() {
     library.check(&[], "nobody exists");
 }
 
-/// The active profile's games leave the served list with it, and the shell hears it.
+/// A profile's games go with it, and the shell hears it.
 #[test]
-fn the_list_of_a_removed_active_profile_is_announced() {
+fn the_list_of_a_removed_profile_is_announced() {
     let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
     let library = Library::new(service);
-    library.with(|lib| lib.activate("p2")).unwrap();
-    assert_eq!(library.with(|lib| lib.list().len()), 2);
+    assert_eq!(library.with(|lib| listed(lib, "p2").len()), 2);
     library.follow(&mut profiles1);
     profiles1.signal("ItemsChanged");
-    assert_eq!(library.with(|lib| lib.list().len()), 0);
+    assert_eq!(library.with(|lib| listed(lib, "p2").len()), 0);
 }
 
 /// A profile made after ListProfiles answered is in neither list of that read; what it stored before
@@ -264,9 +258,9 @@ fn what_is_stored_between_the_two_lists_stays() {
     assert_eq!(library.kept("p9"), (0, false, false, 0), "it is gone later");
 }
 
-/// The links of a removed active profile no longer group the console's games.
+/// The links of a removed profile no longer group the console's games.
 #[test]
-fn the_choices_of_a_removed_active_profile_are_forgotten() {
+fn the_choices_of_a_removed_profile_are_forgotten() {
     let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
     let library = Library::new(service);
     let (a, b) = ("org.example.A", "org.example.B");
@@ -275,14 +269,12 @@ fn the_choices_of_a_removed_active_profile_are_forgotten() {
         .set(&format!("{a}\tA\tflathub\n{b}\tB\tflathub\n"));
     let games = library.with(|lib| {
         lib.refresh();
-        lib.put_steam("p2", steam_read(&[], &[], true));
-        lib.activate("p2").unwrap();
         lib.link("p2", &format!("flatpak:{a}"), &format!("flatpak:{b}"))
             .unwrap();
-        lib.list().len()
+        listed(lib, "p2").len()
     });
-    assert_eq!(games, 1, "linked");
+    assert_eq!(games, 3, "the linked game and p2's two");
     library.follow(&mut profiles1);
     profiles1.signal("ItemsChanged");
-    assert_eq!(library.with(|lib| lib.list().len()), 2);
+    assert_eq!(library.with(|lib| listed(lib, "p2").len()), 2);
 }

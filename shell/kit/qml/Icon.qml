@@ -72,6 +72,8 @@ Item {
         "search": 0xef7a,
         "filter_list": 0xe152,
         "sort": 0xe164,
+        "apps": 0xe5c3,
+        "home": 0xe9b2,
         "pad_8bitdo_pro2": 0xee00,
         "pad_8bitdo_sn30pro": 0xee01,
         "pad_8bitdo_ultimate": 0xee02,

@@ -288,14 +288,16 @@ void MockPlatformBackend::answerAccess(const QString &request, const QString &ch
 {
     // As the service: an unknown request or another choice is "invalid-argument" and changes
     // nothing. A fault answers the way the service does when it cannot do what the player chose:
-    // "limit-reached" took the answer (an "always" counted once), "failed" left the request open.
+    // "limit-reached" (an "always" counted once) and "too-many-held" (nothing granted) ended the
+    // request, "failed" left it open.
     static const QStringList choices{QStringLiteral("always"), QStringLiteral("once"), QStringLiteral("deny"),
                                      QStringLiteral("cancel")};
     const int index = indexOfRequest(request);
     QString result = QStringLiteral("invalid-argument");
     if (index >= 0 && choices.contains(choice)) {
         result = m_accessFault.isEmpty() ? QStringLiteral("ok") : m_accessFault;
-        if (result == QLatin1String("ok") || result == QLatin1String("limit-reached"))
+        if (result == QLatin1String("ok") || result == QLatin1String("limit-reached")
+            || result == QLatin1String("too-many-held"))
             m_openRequests.removeAt(index);
     }
     m_accessAnswers.append(QVariantMap{{QStringLiteral("request"), request},

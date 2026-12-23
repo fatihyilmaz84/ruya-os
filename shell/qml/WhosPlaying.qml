@@ -23,7 +23,7 @@ import RuyaShell
 // Not now keeps the pad quiet: over a game until that game exits, over Home until the pad disconnects
 // or the profile changes.
 //
-// Wake mode (RUY-707, ADR-017 amendment 7): a resume from sleep (`wake()`, from IdleClock.resumed) while
+// Wake mode (RUY-707, ADR-017 point 13): a resume from sleep (`wake()`, from IdleClock.resumed) while
 // seat 1 has no connected pad opens step "pick" with no asking pad: the signed-in profile's card first
 // and focused ("Continue as <name>."), the other kept profiles after it (Accept = Switch, through its
 // PIN), no Guest card and no Not now. Accept on the signed-in card, Back and Guide continue (no PIN):
@@ -142,11 +142,6 @@ FocusScope {
         return wakeMode && pad === "" ? hints.map(h => Object.assign({ family: "keyboard" }, h)) : hints
     }
 
-    // "%1 ... %2" filled in one pass, so a name with "%2" in it stays a name.
-    function fill(template, one, two) {
-        return template.replace(/%([12])/g, (m, n) => n === "1" ? one : two)
-    }
-
     function seatOf(profileId) {
         return Input.players.find(s => s.profile === profileId)
     }
@@ -205,7 +200,7 @@ FocusScope {
         if (record.id === Profiles.activeProfile)
             return qsTr("Continue as %1.").arg(name)
         return signedInRunning
-            ? fill(qsTr("Switches to %1. %2's games are paused and kept."), name,
+            ? TextTemplate.fill(qsTr("Switches to %1. %2's games are paused and kept."), name,
                    Notifications.named(Profiles.nameOf(Profiles.activeProfile)))
             : qsTr("Switches to %1.").arg(name)
     }
@@ -219,7 +214,7 @@ FocusScope {
             return qsTr("This controller stops playing as %1.").arg(Notifications.named(Profiles.nameOf(ownSeatProfile())))
         if (!record || !hasPad(record.id) || onThisPad(record.id))
             return ""
-        return fill(qsTr("Now on %2. Picking it moves %1 here."), record.name, seatPadName(record.id))
+        return TextTemplate.fill(qsTr("Now on %2. Picking it moves %1 here."), record.name, seatPadName(record.id))
     }
 
     function inside(item) {
@@ -1171,10 +1166,10 @@ FocusScope {
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
             text: prompt.step === "move"
-                  ? prompt.fill(qsTr("%2 stops playing as %1."),
+                  ? TextTemplate.fill(qsTr("%2 stops playing as %1."),
                                 prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
                                 prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
-                  : prompt.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
+                  : TextTemplate.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
                                 prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
                                 Notifications.named(prompt.player1Name))
             color: Theme.textDim

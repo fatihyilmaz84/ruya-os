@@ -3,7 +3,8 @@
 #
 # The steps of `make test`, inside the private bus of tests/run.sh: session.sh <sample> <mock>.
 # The reader uses the system bus as on a console; here that is the private bus. The scenario's
-# collection (tests/scenario.json) holds a cue set of three members, a cartridge and an .smc with a
+# collection (tests/scenario.json) holds a cue set of three members, one of 20 tracks (21 members,
+# more than the 16 fds libdbus and QtDBus take in one message), a cartridge and an .smc with a
 # copier header; its bytes are text, never a ROM.
 set -eu
 
@@ -25,6 +26,7 @@ export XDG_RUNTIME_DIR="$work/run"
 mkdir -m 0700 "$XDG_RUNTIME_DIR"
 cue=0123456789abcdef0123456789abcdef
 cart=fedcba9876543210fedcba9876543210
+tracks=2020202020202020202020202020202a
 smc=5bc05bc05bc05bc05bc05bc05bc05bc0
 
 fail() {
@@ -71,6 +73,12 @@ sha1_of() {
     printf '%s' "$1" | sha1sum | cut -d' ' -f1
 }
 
+# 0. A wrong command line: the usage, exit 2.
+code=0
+"$reader" --pick > "$work/usage.log" 2>&1 || code=$?
+[ "$code" -eq 2 ] || fail "a wrong command line exited $code, not 2"
+has usage.log "usage: rom-reader [--held] | --pick <system>"
+
 # 1. No service on the bus: the reader says so and exits 0.
 "$reader" --pick psx > "$work/alone.log" 2>&1 || fail "the reader failed with no service"
 has alone.log "no Platform service: no ROM to read"
@@ -101,6 +109,9 @@ has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
 has pick.log "OpenRomArt: ok, 1 of 1 covers"
 has pick.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 has pick.log "done"
+# Done with the set, it took the folder away again.
+has pick.log "released: the fds are closed, the folder is removed"
+[ ! -e "$XDG_RUNTIME_DIR/ruya-roms/$cue" ] || fail "the set's folder is left after the reader"
 
 # 3. The same instance holds the set this time: --held reads it without asking.
 "$reader" --held > "$work/held.log" 2>&1 || fail "the reader failed reading what it holds"
@@ -114,7 +125,9 @@ token=$(grep -o 'token [0-9a-z]*' "$work/held.log") || fail "no box art token in
 grep -qF "$token" "$work/pick.log" || fail "the token changed without a new cover"
 cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock could not deliver a cover"
 [ "$cover" = ok ] || fail "DeliverCover answered '$cover', not 'ok'"
-"$reader" --held > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
+# No argument is --held: what the console and the Flatpak manifest run.
+"$reader" > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
+has cover.log "ListRoms(held): ok, 1 entries"
 has cover.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 
@@ -130,6 +143,33 @@ has smc.log "the dump starts after a header of 512 bytes"
 dump=$(head -c 1024 /dev/zero | tr '\0' d)
 has smc.log "member Mock Headered.smc: 1536 bytes, sha1 $(sha1_of "$dump"), as the record says"
 if grep -qF "header of" "$work/pick.log"; then fail "a set has a header"; fi
+
+# 3d. A cue with 20 tracks is one entry and comes whole in one reply.
+launch tracks
+RUYA_MOCK_APP=tracks "$reader" --pick psx > "$work/tracks.log" 2>&1 &
+reader_pid=$!
+wait_for tracks.log "RequestRomAccess: ok"
+answer=$("$mock" answer once "$tracks" --app org.example.Tracks 2>> "$work/mock.log") || fail "the mock could not answer"
+[ "$answer" = ok ] || fail "AnswerAccess of the 20 tracks answered '$answer', not 'ok'"
+finish tracks.log
+has tracks.log "entry $tracks: Mock Tracks (psx), 21 members"
+has tracks.log "member Mock Tracks (Track 20).bin: 8 bytes, sha1 $(sha1_of "track 20"), as the record says"
+
+# 3e. The same set for an app on libdbus or QtDBus (make test-libraries): asked for 16 fds, the
+# status, and the app is still on the bus for its next call; with its limit raised, the whole set.
+if [ -n "${RUYA_TEST_LIBRARIES:-}" ]; then
+    for library in libdbus qtdbus; do
+        sleep 2 # the instance's budget: a burst of 10 calls, then 2 a second
+        RUYA_MOCK_APP=tracks timeout 30 "$here/bus-$library" "$tracks" > "$work/$library.log" 2>&1 || fail "the $library client failed ($?)"
+        has "$library.log" "OpenRom 16: too-many-fds, 0 fds"
+        has "$library.log" "OpenRom 128: ok, 21 fds"
+        has "$library.log" "on the bus: yes"
+    done
+    # What the raise is for: libdbus drops the connection at a reply with more fds than it takes.
+    RUYA_MOCK_APP=tracks timeout 30 "$here/bus-libdbus" "$tracks" cut > "$work/cut.log" 2>&1 || fail "the libdbus client failed ($?)"
+    has cut.log "OpenRom 128: org.freedesktop.DBus.Error."
+    has cut.log "on the bus: no"
+fi
 
 # 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
 launch other

@@ -117,9 +117,10 @@
                         in all in this profile, or the profile's permission file would pass 1 MiB;
                         nothing was written and nothing was dropped to make room (a key that is
                         set may still change while the file does not grow past 1 MiB);
-                        AnswerAccess: an "always" could not be stored for those reasons (the
-                        player's answer counted only this time), or the instance holds as many
-                        ROMs as it may this time (256)
+                        AnswerAccess: the choices of an "always" or a "deny" could not be stored
+                        for those reasons (an "always" counted only this time)
+    "too-many-held"     AnswerAccess: the instance holds as many ROMs as it may this time (256):
+                        nothing was granted or stored, and the app hears "failed"
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
@@ -145,19 +146,25 @@
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
                         deleted; RomsManage (which sees the whole collection): no such entry or
                         job
-    "no-app"            ManageResponse of Play (ADR-048 A22): no installed app plays the entry's
-                        system, Library1's candidate set for it is empty; narrower than Session1's
-                        "no-app" (which also covers an app the player has not chosen)
-    "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
-                        never returned until in-place locations exist (ADR-048 A11 point 10);
-                        ManageResponse of Play: a member of the entry is on a drive that is absent
+    "too-many-fds"      OpenRom: the entry has more members than the `max_fds` the app gave; none is
+                        opened (ADR-048 A34). The app's own limit, for its developer to raise
+    "no-app"            ManageResponse of Play (ADR-048 A22, A31): no installed app plays the entry,
+                        Library1's candidate set for it (its system's apps and the ports made for
+                        this game) is empty; narrower than Session1's "no-app" (which also covers an
+                        app the player has not chosen)
+    "unavailable"       Roms.OpenRom: a held id whose drive is absent; declared, not returned.
+                        ManageResponse of Play (no other request's): a member of the entry is on a
+                        drive that is absent. Today the whole collection is on the console
+                        ("internal"), so a console sends neither; a mock can send the second.
+                        In-place locations are planned (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission: an allow for an app that
                         is not installed, or whose build is not known now; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
-                        may this time; RomsManage: GameData1 did not answer, or answered a word
-                        that is no status of its header)
+                        may this time; RomsManage: GameData1 (HasApp, DefaultApp and
+                        ChooseDefaultApp: Library1) did not answer, or answered a word that is no
+                        status of its header)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -349,20 +356,32 @@
     <!-- Read-only fds of every member of the entry `id`, one per member in the record's order,
          each with its file name (a multi-disc or cue/bin set is one entry and is never split; at
          most 128 members). The order is the record's `members` order, so the first fd is the one
-         to open. The service keeps no fd after its reply; the app's fds stay valid until
+         to open.
+         `max_fds` is the most fds the app's connection takes in one message (ADR-048 A34): 16 for
+         libdbus and QtDBus as they come; 128 once the app raised that limit
+         (dbus_connection_set_max_message_unix_fds), or with sd-bus, GDBus or zbus; 16 when the
+         library is not known (dbus-python and other bindings are built on libdbus). An app that
+         passes 128 on libdbus or QtDBus without raising it is cut off the bus by the reply to a
+         larger set, and a blocking QtDBus call never returns. A set with more members than
+         `max_fds` is "too-many-fds" and no fd; the record's `members` has the count beforehand. That
+         is the app's limit and its developer's to fix: with 128 the status cannot happen. 0
+         is "invalid-argument", any higher number is taken as it is.
+         The service keeps no fd after its reply; the app's fds stay valid until
          it closes them, also when the permission is taken back later. One OpenRom in flight per
          instance (a second is "busy"), and the door holds at most 512 fds in flight for every app
          together ("rate-limited"). An id the instance holds no grant for is "not-allowed", whether
          or not it exists. The caller is identified (and counted in its bucket) before `id` is
          looked at: a caller that is no app is "not-an-app" and a flood "rate-limited" whatever
          the id, "invalid-argument" is for an app's id that is too long, has a control character
-         or is no entry id. "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (an
-         id the instance holds whose entry has since been deleted), "unavailable" (declared: a
-         held id whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
+         or is no entry id, and for a `max_fds` of 0. "ok", "not-an-app", "invalid-argument",
+         "not-allowed", "not-found" (an id the instance holds whose entry has since been deleted),
+         "too-many-fds" (only for a set the instance may open), "unavailable" (declared: a held id
+         whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
     <method name="OpenRom">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
+      <arg name="max_fds" type="u" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
@@ -479,9 +498,15 @@
          table (a key not in its block below, or of another type, is dropped). Locations have
          opaque ids: "internal", or 32 lowercase hex digits.
 
-         Requests (StartImport, Delete, Play) return (status, request) at once; the shell shows
-         its own card or sheet over the app (not frozen: ADR-048 A12.4 as amended; Play has
-         none), executes the action itself (through GameData1; Play through its own launch path)
+         Which apps play a game or a system is Library1's to say: the door asks it one question per
+         call (PlayWithCandidates, with the profile it identified the caller as, never a value of
+         the app's) and answers what HasApp and DefaultApp declare: no app id, no kind, no count and
+         never a port (ADR-048 A17.3, A31.4).
+
+         Requests (StartImport, Delete, Play, ChooseDefaultApp) return (status, request) at once;
+         the shell shows its own card, sheet or picker over the app (not frozen: ADR-048 A12.4 as
+         amended; Play has none), executes the action itself (through GameData1; Play through its
+         own launch path; ChooseDefaultApp through Library1)
          and answers. The outcome is ManageResponse, sent to the calling instance's connections
          alone (unicast), always after the call replied its id. One
          request per instance across Roms and RomsManage ("busy"); a request ends with the
@@ -693,7 +718,8 @@
            state        s  "queued", "running", "paused" or "finished"
            status       s  how a finished job ended, a word of the job vocabulary; "" before
            reason       s  why it is paused or failed, a word; "" otherwise
-           phase        s  the step it is in, a word
+           phase        s  the step it is in: "scan" (the drive is read) or "copy" (the files are
+                           copied in); CancelJob has an effect only in "scan"
            percent      u  0 to 100
            bytes_done   t  bytes done
            bytes_total  t  bytes in all
@@ -725,7 +751,9 @@
     </method>
 
     <!-- Cancels the job `job`: an admin's profile any job, any other profile only the jobs it
-         started (GameData1 applies the rule to the caller's profile). "ok", "not-an-app",
+         started (GameData1 applies the rule to the caller's profile). It stops an import only in
+         phase "scan", which then adds nothing; in "copy" it answers "ok" and the job ends as it
+         would. "ok", "not-an-app",
          "invalid-argument", "not-allowed" (also: not this profile's job), "not-found",
          "rate-limited", "failed". -->
     <method name="CancelJob">
@@ -749,22 +777,78 @@
          shell takes the game page's own Play decision through its own launch path (with no app
          chosen yet, its Play-with picker opens over the shell and the game starts on the
          player's choice) as soon as it has read the game's Play-with answer, and answers.
-         ManageResponse tells "ok" (the shell took the act: the game is starting, or the picker
+
+         Two answers. The call's own, at once: "ok" and the request id (the request is open,
+         nothing has started yet), or "not-an-app", "invalid-argument", "not-allowed", "busy",
+         "rate-limited" or "failed" with no request. Later, the ManageResponse of that id tells
+         "ok" (the shell took the act: the game is starting, or the picker
          is shown; how the launch ends is the shell's to show, not the app's), "not-found" (the
-         Library holds no such game), "no-app" (no installed app plays the entry's system:
-         Library1's candidate set is empty), "unavailable" (a member's drive is absent: the
-         game cannot start now) or "failed" (the asking app is not the one in front, as the
+         Library holds no such game), "no-app" (no installed app plays the entry: Library1's
+         candidate set for it is empty, as HasApp tells), "unavailable" (a member's drive is absent: the
+         game cannot start now), "cancelled" (below) or "failed" (the asking app is not the one in front, as the
          player uses it: behind a game or Home, under the shell's menu, the screen covered;
          another launch or play in progress; or an error). The shell shows no notice for a
          refused Play of an app: the app tells the player. Only the app in front may start a game: consent follows a
          player act. A request of a profile that is no longer the active one is not answered
-         by the shell: the door closes it ("cancelled"). Any admitted profile but a guest may
-         ask. The answer: "ok" and the request id, "not-an-app",
-         "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
+         by the shell: the door closes it ("cancelled"), as it closes one after 600 s or on a
+         deny of "roms.manage". Any admitted profile but a guest may ask. -->
     <method name="Play">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Whether an installed app plays the entry `id` (ADR-048 A31): an app for its system, or a
+         port made for this very game. Asked of the game, never of its system. It says nothing
+         about drives (that is the ManageEntry's `available`), nor which app or what kind of app it
+         is. `has_app` is false unless the status is "ok": read it only then. Any admitted profile
+         may ask. "ok", "not-an-app", "invalid-argument" (not an entry id), "not-allowed",
+         "not-found" (the console's Games do not list the entry (yet)), "rate-limited", "failed"
+         (the library did not answer: not a no). -->
+    <method name="HasApp">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="has_app" type="b" direction="out"/>
+    </method>
+
+    <!-- The default app of the system `system` (an id of ListSystems) for the caller's profile
+         (ADR-048 A17.4, A31.3): what Play uses for a game of the system without a choice of its own.
+         `name` is the default's title in the library, "" when there is none (no app, or several and
+         none chosen). `chosen` is true when a player chose it, false when it is only the one app
+         there is. `installed` is true when an installed app plays the system. A port of one game
+         counts for none of them: ask HasApp for a game. "" and false unless "ok". No change
+         signal: read it again after a ManageResponse to ChooseDefaultApp and when the app is shown
+         again. Any admitted profile may ask. "ok", "not-an-app", "invalid-argument" (malformed, or
+         no system of the console), "not-allowed", "rate-limited", "failed" (the library did not
+         answer: not a no). -->
+    <method name="DefaultApp">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="system" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="name" type="s" direction="out"/>
+      <arg name="chosen" type="b" direction="out"/>
+      <arg name="installed" type="b" direction="out"/>
+    </method>
+
+    <!-- A request to let the player choose the default app of the system `system` (ADR-048 A17.5).
+         The shell shows its own Play-with picker for the system over the app, stores the choice
+         itself and answers; the app never names, passes or receives an app. The picker waits until
+         the asking app is shown and never pulls the player out of a game or Home. ManageResponse
+         tells "ok" (stored), "cancelled" (the player went back; also after 600 s, a profile switch
+         or a lock) or "failed" (it could not be stored). Read DefaultApp again after any of them: a
+         choice may already be stored. A system no installed app plays is no refusal: the picker says so.
+         Any admitted profile but a guest may ask. The answer: "ok" and the request id,
+         "not-an-app", "invalid-argument" (malformed, or no system of the console), "not-allowed",
+         "busy", "rate-limited", "failed" (the library did not answer: nothing was opened). -->
+    <method name="ChooseDefaultApp">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="system" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
@@ -820,7 +904,7 @@
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
-         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" or "failed". `job` is the import
+         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play only) or "failed". `job` is the import
          job's id for an "ok" StartImport, else "". A "cancelled" after the profile left the
          active seat (a switch or a lock) does not say the action did not run: a confirmed
          delete may have finished, a started import may still run; list the entries again
@@ -1043,7 +1127,9 @@
          "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
          guest's), "once" (only this time: kept in memory for this instance, never written),
          "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
-         stored). What is stored is for the build of the app that asked (Permissions above). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
+         stored). What is stored is for the build of the app that asked (Permissions above). An
+         "always" for an instance of a build that is not the installed one is "ok" but not stored when
+         the installed app has its own choice for that key: it counts only this time. `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
          checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
          request's); empty for "system", "all", "deny" and "cancel". The app then hears
          RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"
@@ -1054,9 +1140,11 @@
          granted and the request stays open; a late answer to a request that already ended,
          by AccessClosed or a profile switch, is "invalid-argument" too and changes nothing,
          counts nothing), "not-allowed" (the caller may not
-         manage), "limit-reached" (an "always" was granted only this time: the store's caps, as
-         SetPermission; or the instance holds as many ROMs as it may: the app hears "failed"),
-         "failed" (GameData1 did not answer: the request stays open). -->
+         manage), "limit-reached" (the store's caps, as SetPermission: an "always" was granted
+         only this time, a "deny" was not stored), "too-many-held" (an "always" or "once" for an
+         instance that holds as many ROMs as it may: nothing is granted or stored, the request
+         ends and the app hears "failed"), "failed" (GameData1 did not answer: the request stays
+         open). -->
     <method name="AnswerAccess">
       <arg name="request" type="s" direction="in"/>
       <arg name="choice" type="s" direction="in"/>
@@ -1066,10 +1154,11 @@
 
     <!-- A manager door request the shell has to execute (ADR-048 A12 point 9, A12.1 point 4):
          `action` "start-import" (args: location s; the import sheet), "delete" (args: ids as;
-         the confirm card) or "play" (args: id s; no card: the shell's launch path). Every
-         key of args is written. Sent once per request, as a broadcast that the bus policy lets
-         only root and ruya-shell receive; the shell executes the action through GameData1 and
-         answers with AnswerManage. -->
+         the confirm card), "play" (args: id s; no card: the shell's launch path) or
+         "choose-default-app" (args: system s, one Library1 knows; the Play-with picker for the
+         system, the choice stored with Library1.SetPlayWith). Every key of args is written. Sent
+         once per request, as a broadcast that the bus policy lets only root and ruya-shell
+         receive; the shell executes the action itself and answers with AnswerManage. -->
     <signal name="ManageRequested">
       <arg name="request" type="s"/>
       <arg name="profile" type="s"/>
@@ -1122,7 +1211,7 @@
            request  s      the request id
            profile  s      the profile of the app that asked
            app      s      the app id
-           action   s      "start-import", "delete" or "play"
+           action   s      "start-import", "delete", "play" or "choose-default-app"
            args     a{sv}  the action's arguments, every key written (as ManageRequested)
 
          "ok", "not-allowed", "failed". -->

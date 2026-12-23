@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use ruya_play_launch::door::{DoorEvent, HeldRom, RecordMember};
+use ruya_play_launch::door::{DoorError, DoorEvent, HeldRom, RecordMember};
 use ruya_play_launch::fake::{DoorCall, FakeDoor, FakeOs, Node};
 use ruya_play_launch::os::Command;
 use ruya_play_launch::rom::{self, codes};
@@ -136,6 +136,17 @@ fn rom_in_the_command_is_fetched_once_and_substituted() {
 }
 
 #[test]
+fn a_rom_placeholder_in_run_env_stays_literal() {
+    let mut g = rom_port();
+    g.manifest["run"]["env"] = json!({"GAME_ROM": "${rom}"});
+    let mut os = installed(&g);
+    let mut door = FakeDoor::reachable(vec![single(ID1, SHA_A)], one_fd());
+    let cmd = start(&mut os, &mut door).unwrap();
+    assert_eq!(cmd.argv, ["/app/payload/game", "/proc/self/fd/20"]);
+    assert_eq!(cmd.env["GAME_ROM"], "${rom}");
+}
+
+#[test]
 fn a_once_step_that_is_done_asks_for_nothing_and_one_that_is_pending_asks_once() {
     let mut g = port(json!(["${payload}/game"]));
     g.manifest["run"]["setup"] = json!([{"id": "unpack", "command": ["${payload}/game", "--unpack", "${rom}"], "once": true}]);
@@ -194,7 +205,7 @@ fn a_held_entry_that_is_no_match_is_never_used_the_door_is_asked_by_hash() {
         "ok".into(),
         vec![single(ID2, SHA_OTHER), single(ID1, SHA_A)],
     )));
-    door.events.push_back(answer("ok", &[ID1]));
+    door.events.push_back(Ok(answer("ok", &[ID1])));
     let cmd = start(&mut os, &mut door).unwrap();
     assert_eq!(
         door.calls,
@@ -217,12 +228,12 @@ fn the_answer_of_another_request_is_not_this_ones() {
     let mut door = FakeDoor::reachable(vec![], one_fd());
     door.held
         .push_back(Ok(("ok".into(), vec![single(ID1, SHA_A)])));
-    door.events.push_back(DoorEvent::Response {
+    door.events.push_back(Ok(DoorEvent::Response {
         request: "an-old-one".into(),
         status: "cancelled".into(),
         roms: vec![],
-    });
-    door.events.push_back(answer("ok", &[ID1]));
+    }));
+    door.events.push_back(Ok(answer("ok", &[ID1])));
     start(&mut os, &mut door).unwrap();
     assert_eq!(
         door.calls.iter().filter(|c| **c == DoorCall::Wait).count(),
@@ -236,7 +247,7 @@ fn a_launch_rom_bound_while_the_request_waits_ends_the_wait() {
     let mut door = FakeDoor::reachable(vec![], one_fd());
     door.held
         .push_back(Ok(("ok".into(), vec![single(ID1, SHA_A)])));
-    door.events.push_back(DoorEvent::HeldChanged);
+    door.events.push_back(Ok(DoorEvent::HeldChanged));
     start(&mut os, &mut door).unwrap();
     assert_eq!(
         &door.calls[2..],
@@ -266,7 +277,7 @@ fn the_copy_the_player_started_is_opened_although_the_other_is_first_in_the_list
         let mut os = installed(&rom_port());
         let mut door = FakeDoor::reachable(vec![], one_fd());
         door.held.push_back(Ok(("ok".into(), held)));
-        door.events.extend(events);
+        door.events.extend(events.into_iter().map(Ok));
         start(&mut os, &mut door).unwrap();
         assert_eq!(door.calls[2], request_call());
         let opens: Vec<_> = door
@@ -344,7 +355,7 @@ fn fails(mut door: FakeDoor, code: &str) {
 /// A door that holds nothing and answers the request with `event`.
 fn asked(event: DoorEvent) -> FakeDoor {
     let mut door = FakeDoor::reachable(vec![], one_fd());
-    door.events.push_back(event);
+    door.events.push_back(Ok(event));
     door
 }
 
@@ -375,7 +386,7 @@ fn each_answer_maps_to_its_code_in_the_status_file() {
     // No bus, no talk line, no door on the bus.
     fails(FakeDoor::new(), codes::BUS);
     let mut door = FakeDoor::reachable(vec![], one_fd());
-    door.held = [Err(ruya_play_launch::door::DoorError::Bus(
+    door.held = [Err(DoorError::Bus(
         "org.freedesktop.DBus.Error.AccessDenied".into(),
     ))]
     .into();
@@ -389,6 +400,36 @@ fn no_answer_in_time_cancels_the_request_and_fails() {
     let err = start(&mut os, &mut door).unwrap_err();
     assert_eq!(err.code, codes::FAILED);
     assert!(door.calls.contains(&DoorCall::Cancel("request-1".into())));
+}
+
+/// However the wait is left without the door's answer, the request is cancelled, once.
+#[test]
+fn a_wait_left_on_an_error_cancels_the_request_once() {
+    let lost = || DoorError::Bus("the bus connection ended".into());
+    // The list after a `HeldChanged` is refused; it cannot be read; the wait itself fails.
+    for (list, event, code) in [
+        (
+            Some(Ok(("not-allowed".to_string(), vec![]))),
+            Ok(DoorEvent::HeldChanged),
+            codes::NOT_ALLOWED,
+        ),
+        (Some(Err(lost())), Ok(DoorEvent::HeldChanged), codes::BUS),
+        (None, Err(lost()), codes::BUS),
+    ] {
+        let mut os = installed(&rom_port());
+        let mut door = FakeDoor::reachable(vec![], one_fd());
+        door.held.extend(list);
+        door.events.push_back(event);
+        let err = start(&mut os, &mut door).unwrap_err();
+        assert_eq!(err.code, code, "{}", err.message);
+        let cancels: Vec<_> = door
+            .calls
+            .iter()
+            .filter(|c| matches!(c, DoorCall::Cancel(_)))
+            .collect();
+        assert_eq!(cancels, [&DoorCall::Cancel("request-1".into())], "{code}");
+        assert_eq!(door.calls.last(), Some(&DoorCall::Close), "{code}");
+    }
 }
 
 #[test]

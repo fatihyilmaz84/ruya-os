@@ -6,7 +6,8 @@
  *  - full screen, drawn for 1920x1080 and scaled, inside the safe area;
  *  - a controller (any SDL gamepad, hot-plugged) through SDL's gamepad API, the keyboard as a
  *    fallback; it never sees the Guide button (the console pauses the game itself);
- *  - the ROM from the door: the one it was started with, else a pick of the player;
+ *  - the ROM from the door: the one it was started with, else a pick of the player (only when
+ *    nothing is held: a held read that fails ends it with its sentence);
  *  - one save per ROM in $XDG_DATA_HOME/saves/, written atomically with a .bak;
  *  - Platform1.Lifecycle: it registers, saves and answers SaveDone on Stopping; SIGTERM saves too.
  *
@@ -280,7 +281,7 @@ static int keep_held(void *arg)
         fflush(stdout);
         w->told = 1;
     }
-    return wait_events(w->app, "Starting the game.");
+    return wait_events(w->app, "Waiting for the console.");
 }
 
 /* Shows a plain sentence until a button, a key, SIGTERM or 15 s, then returns: the app leaves
@@ -325,7 +326,8 @@ static int get_rom(struct app *a, enum mode mode, struct door_rom *rom, char *me
          * console's identify of our scope (about 1 s) and its call (up to 2 s), and it then sends
          * HeldChanged, which door_held_wait follows (one more ListRoms per signal, not a retry
          * loop). A launch without a ROM never gets the signal, so the wait is bounded; then the
-         * player is asked. */
+         * player is asked. Only then: a read that failed (rate-limited, busy, no answer) ends
+         * chip8 with its sentence, and asks nothing. */
         struct held_wait waiting = {a, message, 0};
         int r = door_held_wait(a->bus, SYSTEM_ID, HELD_WAIT_MS, keep_held, &waiting, rom, message, cap);
         if (r == 0)

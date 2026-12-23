@@ -225,6 +225,21 @@ pub fn inspect_record(report: &InspectReport) -> Dict {
             e.push(("controller", Value::from(c.clone())));
         }
         e.push(("size", Value::from(insp.package.installed_bytes)));
+        // What an installed port's Library1 record says of its requires.rom (RUY-2009), and the SHA-1s
+        // Library1 MatchRom takes.
+        if let Some(rom) = m.requires.rom.first() {
+            e.push(("play_rom_system", Value::from(rom.system.clone())));
+            if let Some(name) = &report.rom_system {
+                e.push(("play_rom_system_name", Value::from(name.clone())));
+            }
+            if let Some(name) = english(&rom.name) {
+                e.push(("play_rom_name", Value::from(name.to_string())));
+            }
+            if let Some(size) = rom.size() {
+                e.push(("play_rom_size", Value::from(size)));
+            }
+            e.push(("play_rom_sha1s", Value::from(rom.sha1s())));
+        }
         e.push(("tier", Value::from(insp.tier.tier.as_str().to_string())));
         if let Some(key) = insp.signatures.key() {
             e.push(("signer_key_id", Value::from(key.key_id())));

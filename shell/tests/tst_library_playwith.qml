@@ -28,7 +28,7 @@ Item {
         function init() {
             Library.resetMockForTests("playwith")
             Library.profile = "p1"
-            tryCompare(Library, "activeProfile", "p1")
+            tryCompare(Library, "itemsLoaded", true)
             answered.clear()
             listed.clear()
             stored.clear()
@@ -128,10 +128,10 @@ Item {
             compare(resolve(ashen), ["ok", mednafen, "item"])
             compare(candidates(ashen)[1], [[duck, false, true], [mednafen, true, false]])
             Library.profile = "p2"
-            tryCompare(Library, "activeProfile", "p2")
+            tryCompare(Library, "itemsLoaded", true)
             compare(resolve(ashen), ["no_app", "", ""], "Ada chose nothing")
             Library.profile = "p1"
-            tryCompare(Library, "activeProfile", "p1")
+            tryCompare(Library, "itemsLoaded", true)
             compare(set("item:" + ashen, "", false), "ok")
             compare(resolve(ashen), ["ok", duck, "system"], "the clear gives the system's back")
         }
@@ -143,24 +143,36 @@ Item {
             compare(set("item:" + ashen, duck, true), "ok")
             compare(resolve(ashen), ["ok", duck, "item_all"])
             Library.profile = "p2"
-            tryCompare(Library, "activeProfile", "p2")
+            tryCompare(Library, "itemsLoaded", true)
             compare(resolve(ashen), ["ok", duck, "item_all"], "for every profile")
             compare(set("item:" + ashen, "", true), "ok")
             compare(set("system:psx", "", true), "ok")
             compare(resolve(ashen), ["no_app", "", ""])
             Library.profile = "p1"
-            tryCompare(Library, "activeProfile", "p1")
+            tryCompare(Library, "itemsLoaded", true)
             compare(resolve(ashen), ["ok", duck, "system"], "p1's own value is back")
+        }
+
+        // ADR-064 point 6: an app that comes back after it was removed is a new one, in both layers.
+        function test_a_removed_app_loses_its_choices() {
+            compare(set("system:psx", duck, false), "ok")
+            compare(set("item:" + ashen, duck, true), "ok")
+            compare(set("system:snes", mednafen, false), "ok")
+            Library.mockRemoveItem("flatpak:" + duck)
+            compare(resolve(ashen), ["ok", mednafen, "only"])
+            Library.mockAddEmulator(duck, "DuckStation", ["psx"])
+            compare(resolve(ashen), ["no_app", "", ""], "two candidates, none chosen")
+            compare(resolve("system:snes"), ["ok", mednafen, "system"], "the other app keeps its own")
         }
 
         function test_a_temporary_guest_may_not_set_the_all_profiles_layer() {
             Library.mockSetTemporaryGuests(["p11"])
             Library.profile = "p11"
-            tryCompare(Library, "activeProfile", "p11")
+            tryCompare(Library, "itemsLoaded", true)
             compare(set("system:psx", duck, true), "not_allowed")
             compare(set("system:psx", duck, false), "ok", "its own layer is its own")
             Library.profile = "p3"
-            tryCompare(Library, "activeProfile", "p3")
+            tryCompare(Library, "itemsLoaded", true)
             compare(set("system:psx", duck, true), "ok", "a kept guest-role profile may")
         }
 
@@ -206,7 +218,7 @@ Item {
             compare(resolve("system:psx"), ["ok", mednafen, "system_all"])
             compare(originsOf("system:psx"), [null, "system_all"])
             Library.profile = "p2"
-            tryCompare(Library, "activeProfile", "p2")
+            tryCompare(Library, "itemsLoaded", true)
             compare(resolve("system:psx"), ["ok", mednafen, "system_all"], "for every profile")
         }
 

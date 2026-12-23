@@ -23,6 +23,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 connection): `register` (Lifecycle.Register), a member without arguments by its name
                 (ListSystems, ListJobs), `jobs` (ListJobs, "jobs <status> <records> <of its form>": a record of the
                 form has the four counts of what an import did as u and a boolean mine, RUY-1960), `Delete=<id>` (also prints the request id after the status),
+                `HasApp=<id>` ("manage HasApp <status> <has_app>") and `DefaultApp=<system>` ("manage DefaultApp
+                <status> <chosen> <installed> <name>"), booleans as true or false (RUY-1817),
                 `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
                 <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
                 `OpenArt=<id>[,<id>...]` (RUY-1834, a batch since ADR-048 A33: "art <ids> <answer>", the answer as
@@ -135,9 +137,9 @@ def roms_probe():
 
 
 def open_rom(rp, conn, rom):
-    """OpenRom(rom): (status, [(member name, fd)]); the fds are the caller's to close."""
+    """OpenRom(rom, 128): (status, [(member name, fd)]); the fds are the caller's to close."""
     try:
-        (status, members), fds = conn.call(DEST, PATH, ROMS, "OpenRom", "s", (rom,))
+        (status, members), fds = conn.call(DEST, PATH, ROMS, "OpenRom", "su", (rom, 128))
     except rp.DBusError as e:
         return "error %s" % e.name, []
     return status, [(name, fds[i]) for name, i in members if i < len(fds)]
@@ -401,6 +403,9 @@ INVALID = [
     ("CancelJob", "s", (TOO_LONG,)),
     ("ImportAvailable", "", ()),
     ("Play", "s", (TOO_LONG,)),
+    ("HasApp", "s", (TOO_LONG,)),
+    ("DefaultApp", "s", (TOO_LONG,)),
+    ("ChooseDefaultApp", "s", (TOO_LONG,)),
     ("OpenArt", "as", ([TOO_LONG],)),
     ("DeleteArtwork", "", ()),
 ]
@@ -418,6 +423,12 @@ def manage_call(rp, conn, iface, member, sig, args):
 
 def manage_line(member, reply):
     return "manage %s %s" % (member, reply if isinstance(reply, str) else reply[0])
+
+
+def app_values(reply):
+    """HasApp's and DefaultApp's values behind the status: the booleans in their order, then the name (it may have spaces)."""
+    flags = [str(v).lower() for v in reply[1:] if isinstance(v, bool)]
+    return " " + " ".join(flags + [v for v in reply[1:] if isinstance(v, str)])
 
 
 def jobs_line(reply):
@@ -453,6 +464,10 @@ def manage(sock, words):
             else:
                 request = reply[1] if reply[0] == "ok" else ""
                 print("manage %s %s%s" % (member, reply[0], " " + request if request else ""), flush=True)
+        elif word.startswith(("HasApp=", "DefaultApp=")):
+            member, arg = word.split("=", 1)
+            reply = manage_call(rp, conn, ROMS_MANAGE, member, "s", (arg,))
+            print(manage_line(member, reply) + ("" if isinstance(reply, str) else app_values(reply)), flush=True)
         elif word == "jobs":
             print(jobs_line(manage_call(rp, conn, ROMS_MANAGE, "ListJobs", "", ())), flush=True)
         elif word.startswith("OpenArt="):

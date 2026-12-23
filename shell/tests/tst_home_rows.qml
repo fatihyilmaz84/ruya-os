@@ -76,7 +76,7 @@ Item {
             tryCompare(Profiles, "activeProfile", "p2")
             const first = scenario === "steamonly" ? "homeDetails" : "homePlay"      // Ada cannot play a Steam game here
             tryVerify(() => find(first).activeFocus, 2000, "the hero's first button takes the focus after sign-in")
-            tryCompare(Library, "activeProfile", "p2")
+            tryCompare(Library, "itemsLoaded", true)
             if (scenario === "empty")
                 tryVerify(() => Library.items.length === 0)
             else
@@ -87,6 +87,19 @@ Item {
             const n = launchedSpy.count
             Session.launch(appId, "p2")
             tryCompare(launchedSpy, "count", n + 1)
+        }
+
+        // A card of a row says the game's region too (CardBase.fullName, RUY-2182): the row has no name line.
+        function test_a_cards_accessible_name_has_the_region() {
+            start("versions")
+            const id = "rom:7a00000000000000000000000000000c"
+            Library.pinItem(id)                     // a game never played is in no row of its own
+            tryVerify(() => column().rows.some(r => r.ids.includes(id)), 2000, "the game is in a row")
+            const row = column().rows.find(r => r.ids.includes(id))
+            const card = () => find("homeCard_" + row.id + "_" + id)
+            find("homeCards_" + row.id).positionViewAtIndex(row.ids.indexOf(id), ListView.Contain)
+            tryVerify(() => card() !== null, 2000, "its card")
+            compare(card().Accessible.name, "Usagi Story (USA)")
         }
 
         // ---- the places ----
@@ -874,7 +887,6 @@ Item {
             start("steamonly")
             Library.mockHoldList(true)
             signInHeld()
-            tryCompare(Library, "activeProfile", "p2")
             blankHome()
             let empty = 0
             const count = () => ++empty
@@ -897,23 +909,22 @@ Item {
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
             compare(find("homeRow_continue").count, 5)
         }
-        // Library1 is not told who signed in (SetActiveProfile is late or fails): the items that are nobody's in particular are
-        // on Home and play. The Steam games join them later. A player on a card stays on it. While the player has not gone into
+        // The first read of the profile's Steam games is under way (ADR-065): what is known so far is on Home and plays. The Steam games join them later. A player on a card stays on it. While the player has not gone into
         // the row the hero shows its first card, the newest game: here that is still the same one, in the next test a Steam game.
-        function test_a_sign_in_the_library_never_hears_of_data() {
+        function test_a_first_read_under_way_data() {
             return [{ tag: "on Play", card: false }, { tag: "on a card", card: true }]
         }
-        function test_a_sign_in_the_library_never_hears_of(data) {
+        function test_a_first_read_under_way(data) {
             start("home:" + artFixtures)
             Profiles.lock()
-            tryCompare(Library, "activeProfile", "")
+            tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => find("profileList").activeFocus)
-            Library.mockHoldActiveProfile(true)
+            Library.mockHoldFirstRead("p2", true)
             keyClick(Qt.Key_Return)                                 // the picker stands on Ada
             tryCompare(Profiles, "activeProfile", "p2")
             tryCompare(Library, "homeLoaded", true)
             tryVerify(() => Library.mockPendingReplies() === 0)
-            compare([Library.activeProfile, Library.itemsLoaded], ["", false])
+            compare(Library.itemsLoaded, false)
             compare(rowsNow(), "continue,added")
             compare(continueIds().filter(id => Library.item(id).source === "steam"), [], "no Steam game yet")
             tryVerify(() => find("homePlay").activeFocus)
@@ -926,7 +937,7 @@ Item {
             const id = column().currentId
             const title = find("heroTitle").text
             verify(title !== "")
-            Library.mockHoldActiveProfile(false)
+            Library.mockHoldFirstRead("p2", false)
             tryCompare(tc.shell, "homeRead", true)
             verify(continueIds().some(i => Library.item(i).source === "steam"), "the Steam games are in")
             compare([column().currentId, find("heroTitle").text], [id, title])
@@ -937,15 +948,15 @@ Item {
             Library.mockRemoveItem("flatpak:org.example.Racer")     // the newest is Counter Strike now, a Steam game
             tryVerify(() => find("heroTitle").text === "Counter Strike")
             Profiles.lock()
-            tryCompare(Library, "activeProfile", "")
+            tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => find("profileList").activeFocus)
-            Library.mockHoldActiveProfile(true)
+            Library.mockHoldFirstRead("p2", true)
             keyClick(Qt.Key_Return)                                 // the picker stands on Ada
             tryCompare(Profiles, "activeProfile", "p2")
             tryCompare(Library, "homeLoaded", true)
             tryVerify(() => find("homePlay").activeFocus)
             verify(Library.item(column().currentId).source !== "steam", column().currentId)
-            Library.mockHoldActiveProfile(false)
+            Library.mockHoldFirstRead("p2", false)
             tryCompare(tc.shell, "homeRead", true)
             compare(continueIds()[0], column().currentId)
             compare(find("heroTitle").text, "Counter Strike")
@@ -953,20 +964,33 @@ Item {
             verify(find("homeDetails").activeFocus, "the first button that can be used")
         }
         // Nothing but Steam games, or nothing at all: which of the two is not known, so Home says neither.
-        function test_a_sign_in_the_library_never_hears_of_with_steam_only() {
+        function test_a_first_read_under_way_with_steam_only_data() {
+            return [{ tag: "it ends in games", fails: false }, { tag: "it fails", fails: true }]
+        }
+        function test_a_first_read_under_way_with_steam_only(data) {
             start("steamonly")
+            let empty = 0
+            const count = () => { if (tc.shell.libraryEmpty) ++empty }
+            tc.shell.libraryEmptyChanged.connect(count)
             Profiles.lock()
-            tryCompare(Library, "activeProfile", "")
+            tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => find("profileList").activeFocus)
-            Library.mockHoldActiveProfile(true)
+            Library.mockHoldFirstRead("p2", true)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
             tryCompare(Library, "homeLoaded", true)
             tryVerify(() => Library.mockPendingReplies() === 0)
             blankHome()
-            Library.mockHoldActiveProfile(false)
+            compare(empty, 0)
+            if (data.fails)
+                Library.mockFailFirstRead("p2")
+            else
+                Library.mockHoldFirstRead("p2", false)
             tryCompare(tc.shell, "homeRead", true)
-            compare(find("heroTitle").text, "Counter Strike")
+            tc.shell.libraryEmptyChanged.disconnect(count)
+            compare(find("heroTitle").text, data.fails ? "Your library is empty" : "Counter Strike")
+            compare(empty, data.fails ? 1 : 0, "never on the way")
+            tryVerify(() => find(data.fails ? "homePlay" : "homeDetails").activeFocus)
         }
         // Ada's sign-in is cut short: what was read for her is not Sam's.
         function test_a_late_list_and_a_switch() {
@@ -1318,6 +1342,22 @@ Item {
             choose("hide")
             wait(1700)
             save("toast")
+        }
+
+        // The hero's menu at a large UI size: open, and at its last row.
+        function test_zz_shot_hero_menu_large_data() { return [{ tag: "150", scale: 150 }, { tag: "200", scale: 200 }] }
+        function test_zz_shot_hero_menu_large(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(data.scale)
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Menu)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + ".png")
+            for (let i = 0; i < 8; ++i)
+                keyClick(Qt.Key_Down)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + "-last.png")
         }
 
         function test_zz_shot_hero_menu() {

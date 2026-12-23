@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The Store (spec 02 §1, 03 §4.2): a toolbar (Search, Show all apps) above four rows of app
-// cards. Apps without controller support are hidden unless "Show all apps" is on; the service
+// The Store (spec 02 §1, 03 §4.2): a toolbar (Search, Show all apps) above four rows of cover
+// cards (04 §5.13). Apps without controller support are hidden unless "Show all apps" is on; the service
 // does the filtering (Store.controllerFilter). A search replaces the rows with its results
 // until Back. Accept on a card opens the detail page.
 //
@@ -29,6 +29,8 @@ Page {
     readonly property var gridIds: bySystem ? systemIds : resultIds
 
     title: bySystem ? qsTr("Apps that play %1").arg(systemName) : qsTr("Store")
+    focusedName: resultsGrid.focusedName
+    headOpacity: searching || bySystem ? resultsGrid.headOpacity : rowRoom.headOpacity
     // The view by system with no app has nothing to select: B only.
     hints: page.bySystem && page.systemIds.length === 0 ? page.backOnlyHints : page.selectHints
 
@@ -48,9 +50,12 @@ Page {
     // Counts the catalogue's changes: a card looks its record up again when it moves (Store.app).
     property int catalogueRevision: 0
 
-    readonly property real cardWidth: Theme.cardWidthCompact * u
-    readonly property real cardHeight: (Theme.cardArtHeight(Theme.cardWidthCompact) + Theme.cardCaptionHeight) * u
+    // The rows' cards: the small cover, or what the room leaves of it (04 §5.13 "Room").
+    readonly property real cardWidth: rowRoom.coverWidth * u
+    readonly property real cardHeight: rowRoom.cardHeight * u
     readonly property real rowTitleHeight: 56 * u
+    // From a row's top to its cards.
+    readonly property real cardsTop: rowTitleHeight + Theme.spaceS * u
     readonly property real rowHeight: rowTitleHeight + cardHeight + Theme.spaceL * u
     // The lists are `glowPad` larger than their place on every side, so the glow of a card at an edge
     // is not cut off (04 §3.8).
@@ -113,6 +118,20 @@ Page {
     // Theme.uiScale; the shell binds `u` after the page is made, and the page lives on behind other pages).
     onRowHeightChanged: page.updateSlots()
 
+    // The rows scroll by whole rows, as the grids do, just far enough that the row the player is in (or was in last) is whole
+    // above the hint shade: `wholeRows` is how many fit there while he is in them, `rowsAbove` how many are scrolled away.
+    property StoreRow currentRow: null
+    property int rowsAbove: 0
+    readonly property int wholeRows: Math.max(1, Math.floor((rowsPlace.height + (rowRoom.rises ? rowRoom.rise : 0)
+        - Theme.spaceXxl * u + Theme.spaceL * u) / rowHeight))
+    function showRow() {
+        if (!currentRow)
+            return
+        const at = Math.round(currentRow.slotY / rowHeight)
+        rowsAbove = at < rowsAbove ? at : Math.max(rowsAbove, at - wholeRows + 1)
+    }
+    onWholeRowsChanged: page.showRow()
+
     function sourceKind(source) {
         return source === "official" ? "success" : source === "developer" ? "warning" : "info"
     }
@@ -151,8 +170,13 @@ Page {
         page.toContent()
     }
 
-    // First card of the first non-empty row, or the results grid, else the toolbar.
+    // First card of the first non-empty row, or the results grid, else the toolbar. The view by system has no toolbar: its
+    // grid keeps the focus while it is empty, and an app that arrives has it then.
     function focusContent() {
+        if (page.bySystem) {
+            resultsGrid.forceActiveFocus()
+            return
+        }
         if (page.searching) {
             if (resultsGrid.count > 0)
                 resultsGrid.forceActiveFocus()
@@ -171,7 +195,7 @@ Page {
     }
 
     // Rows fill in after the service answers, and a row can vanish under the focus: `settleFocus` then takes the first card.
-    idleHolders: [root]
+    idleHolders: resultsGrid.count === 0 ? [root, rowsPlace, resultsGrid] : [root, rowsPlace]
 
     function currentRowIndex() {
         for (let i = 0; i < rowRepeater.count; ++i) {
@@ -190,14 +214,7 @@ Page {
             searchRow.forceActiveFocus()
         } else if (i < rowRepeater.count) {
             Sfx.navigate()
-            const row = rowRepeater.itemAt(i)
-            row.forceActiveFocus()
-            const top = row.y                      // in the column, which sits `glowPadV` into the flickable
-            const bottom = row.y + row.height + page.glowPadV
-            if (top < flick.contentY)
-                flick.contentY = top
-            else if (bottom > flick.contentY + flick.height - page.glowPadV)
-                flick.contentY = Math.min(bottom + page.glowPadV - flick.height, Math.max(0, flick.contentHeight - flick.height))
+            rowRepeater.itemAt(i).forceActiveFocus()
         }
     }
 
@@ -241,100 +258,36 @@ Page {
         }
     }
 
-    component AppCard: Item {
+    // A card of the Store: the small cover, the source on its art, and under it the name and one line: an update, else
+    // "Installed", else who made it.
+    component AppCard: CoverCard {
         id: card
 
-        required property int index
         required property string modelData
-        property real u: 1
 
         // The record from the Store's index (one lookup, not a scan of the catalogue: T-377), again
         // whenever the catalogue changes (installed flags, details).
         readonly property var app: page.catalogueRevision >= 0 ? Store.app(modelData) : ({})
-        // A .play app is named by the title of its package (the Library's), as on its page: the Store only knows the id's
-        // last part (RUY-1244). Only a play.* id asks AppName, so a card of a real catalogue costs no Library lookup.
-        readonly property string title: (Play.isPlayApp(modelData) ? AppName.of(modelData) : "") || (app.name ?? "")
-        readonly property bool focused: (ListView.view ? ListView.isCurrentItem && ListView.view.activeFocus
-                                                       : GridView.isCurrentItem && GridView.view.activeFocus)
 
         objectName: "appCard_" + modelData
-        Accessible.role: Accessible.Button
-        Accessible.name: title + (app.updateAvailable ? ", " + qsTr("Update available")
-                                              : app.installed ? ", " + qsTr("Installed") : "")
-        width: page.cardWidth
-        height: page.cardHeight
-        scale: focused ? Theme.focusScale : 1.0
-        z: focused ? 1 : 0
-        Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
-
-        GlassShadow {
-            objectName: "cardLiftShadow"
-            anchors.fill: art
+        u: page.u
+        itemId: modelData
+        // A .play app is named by the title of its package (the Library's), as on its page: the Store only knows the id's
+        // last part (RUY-1244). Only a play.* id asks AppName, so a card of a real catalogue costs no Library lookup.
+        title: (Play.isPlayApp(modelData) ? AppName.of(modelData) : "") || (app.name ?? "")
+        detail: app.updateAvailable ? qsTr("Update available") : app.installed ? qsTr("Installed") : (app.developer ?? "")
+        detailColor: app.updateAvailable ? Theme.warningText : Theme.textDim
+        art: ({ tile: app.tile ?? "", hero: app.hero ?? "", icon: app.icon ?? "" })
+        game: (app.categories ?? []).includes("Game")
+        focused: ListView.view ? ListView.isCurrentItem && ListView.view.activeFocus
+                               : GridView.isCurrentItem && GridView.view.activeFocus
+        artContent: Badge {
+            objectName: "storeSource"
+            solid: true         // its own ground: readable on any picture (04 §5.9 "Pills")
+            anchors { left: parent.left; bottom: parent.bottom; margins: Theme.spaceXs * card.u }
             u: card.u
-            radius: art.radius        // one radius for the picture, the shadow's cut-out and the ring (T-314)
-            kind: "lift"
-            active: card.focused
-            glow: art.glowColor
-            glowStrength: art.glowStrength
-            halo: true
-        }
-
-        AppArt {
-            id: art
-            width: parent.width
-            height: Theme.cardArtHeight(width)
-            u: card.u
-            glowing: true
-            appId: card.modelData
-            appName: card.title
-            picture: card.app.tile ?? ""
-
-            CardFocusLayers {
-                objectName: "cardFocusLayers"
-                anchors.fill: parent
-                u: card.u
-                radius: art.radius
-                focused: card.focused
-            }
-
-            Badge {
-                anchors { left: parent.left; bottom: parent.bottom; margins: Theme.spaceXs * card.u }
-                u: card.u
-                text: page ? page.sourceText(card.app.source ?? "") : ""
-                kind: page ? page.sourceKind(card.app.source ?? "") : "info"
-            }
-        }
-
-        // The focus ring: above the picture and its badge (a border on the art is covered by the picture).
-        Rectangle {
-            objectName: "cardRing"
-            anchors.fill: art
-            radius: art.radius
-            color: "transparent"
-            border.width: card.focused ? Theme.focusRingWidth * card.u : 0
-            border.color: Theme.focusRing
-        }
-
-        Text {
-            id: nameText
-            anchors { left: parent.left; right: parent.right; top: art.bottom; topMargin: Theme.spaceXs * card.u }
-            textFormat: Text.PlainText
-            text: card.title
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * card.u
-            font.weight: Theme.weightDemiBold
-            elide: Text.ElideRight
-        }
-
-        Text {
-            anchors { left: parent.left; right: parent.right; top: nameText.bottom }
-            textFormat: Text.PlainText
-            text: card.app.updateAvailable ? qsTr("Update available")
-                : card.app.installed ? qsTr("Installed") : (card.app.developer ?? "")
-            color: card.app.updateAvailable ? Theme.warningText : Theme.text
-            font.pixelSize: Theme.typeMicro * card.u
-            font.weight: Theme.weightDemiBold
-            elide: Text.ElideRight
+            text: page ? page.sourceText(card.app.source ?? "") : ""
+            kind: page ? page.sourceKind(card.app.source ?? "") : "info"
         }
     }
 
@@ -357,8 +310,12 @@ Page {
         property int pendingIndex: -1
         readonly property bool onScreen: page.glowPadV + slotY < flick.contentY + flick.height
         property bool cardsBuilt: false
-        readonly property bool wantsCards: onScreen || activeFocus
-        onWantsCardsChanged: if (wantsCards) cardsBuilt = true
+        // Asked once the change that moved the rows is over: half way through a new layout every row is on screen.
+        function buildCards() {
+            if (onScreen)
+                cardsBuilt = true
+        }
+        onOnScreenChanged: Qt.callLater(row.buildCards)
 
         function refresh() {
             const next = page.rowIds[modelData] ?? []
@@ -383,16 +340,24 @@ Page {
 
         objectName: "storeRow_" + modelData
         width: rowColumn.width
+        onActiveFocusChanged: {
+            if (activeFocus) {
+                cardsBuilt = true
+                page.currentRow = row
+                page.showRow()
+            }
+        }
+        onSlotYChanged: if (page.currentRow === row) page.showRow()
         visible: ids.length > 0
         height: visible ? page.rowHeight : 0
         Component.onCompleted: {
             refresh()
-            if (wantsCards)
-                cardsBuilt = true      // on screen from the start: no change signal to latch it
+            Qt.callLater(row.buildCards)        // on screen from the start: no change signal says so
         }
 
         Text {
             id: rowHeading
+            objectName: "storeRowHeading"
             height: page.rowTitleHeight
             verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
@@ -407,21 +372,19 @@ Page {
             objectName: "storeCards_" + row.modelData
             Accessible.role: Accessible.List
             Accessible.name: currentItem ? currentItem.Accessible.name : page.rowTitle(row.modelData)
-            anchors { left: parent.left; right: parent.right; top: rowHeading.bottom }
-            height: page.cardHeight + Theme.cardGap * page.u
+            anchors { left: parent.left; right: parent.right }
+            y: page.cardsTop
+            height: page.cardHeight
             focus: true
             orientation: ListView.Horizontal
             spacing: Theme.cardGap * page.u
-            leftMargin: Theme.spaceS * page.u
-            rightMargin: Theme.spaceS * page.u
-            topMargin: Theme.spaceS * page.u
             keyNavigationEnabled: true
             highlightMoveDuration: 0
-            model: row.cardsBuilt || row.wantsCards ? row.ids : []
+            model: row.cardsBuilt ? row.ids : []
             onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
             onCountChanged: Qt.callLater(row.applyPendingIndex)
 
-            delegate: AppCard { u: page.u }
+            delegate: AppCard { width: page.cardWidth; captionLines: rowRoom.captionLines }
 
             Keys.onReturnPressed: if (currentIndex >= 0) page.openApp(row.ids[currentIndex])
             Keys.onEnterPressed: if (currentIndex >= 0) page.openApp(row.ids[currentIndex])
@@ -448,6 +411,7 @@ Page {
             id: toolbar
             objectName: "storeToolbar"
             visible: !page.bySystem
+            opacity: page.headOpacity
             width: parent.width
             height: page.bySystem ? 0 : Theme.rowHeight * page.u      // not `visible`: that follows the page's
             // Search, Show all apps and Install from USB share the width (two when the last is not offered).
@@ -498,76 +462,99 @@ Page {
             }
         }
 
-        Flickable {
-            id: flick
-            objectName: "storeRows"
+        // The rows. Where a whole row does not fit under the toolbar they rise over it, and over the title, while the player
+        // is in them: a row then starts `spaceS` under the top bar.
+        FocusScope {
+            id: rowsPlace
             visible: !page.searching && !page.bySystem
             anchors {
-                left: parent.left; leftMargin: -page.glowPad
-                right: parent.right; rightMargin: -page.glowPad
-                top: toolbar.bottom; topMargin: Theme.spaceM * page.u - page.glowPadV
-                bottom: parent.bottom; bottomMargin: -page.glowPadV
+                left: parent.left; right: parent.right
+                top: toolbar.bottom; topMargin: Theme.spaceM * page.u
+                bottom: parent.bottom
             }
-            contentWidth: width
-            contentHeight: rowColumn.height + 2 * page.glowPadV
-            clip: true
-            interactive: false
-            Behavior on contentY { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.OutCubic } }
 
-            Column {
-                id: rowColumn
-                x: page.glowPad
-                y: page.glowPadV
-                width: flick.width - 2 * page.glowPad
+            CoverRoom {
+                id: rowRoom
+                u: page.u
+                cardSize: "small"
+                restRoom: rowsPlace.height - Theme.spaceXxl * page.u - page.cardsTop
+                rise: Math.max(0, page.headRoom + rowsPlace.y - Theme.spaceS * page.u)
+                known: rowsPlace.height > 0
+                active: rowsPlace.activeFocus
+                keep: page.covered
+                live: rowsPlace.visible && rowsPlace.Window.activeFocusItem !== null
+            }
 
-                Repeater {
-                    id: rowRepeater
-                    model: page.bySystem ? [] : page.rowKeys
+            Flickable {
+                id: flick
+                objectName: "storeRows"
+                x: -page.glowPad
+                y: -page.glowPadV - rowRoom.risen * rowRoom.rise
+                width: rowsPlace.width + 2 * page.glowPad
+                height: rowsPlace.height + 2 * page.glowPadV + rowRoom.risen * rowRoom.rise
+                contentWidth: width
+                contentHeight: rowColumn.height + height      // so the last row can rest at the top too
+                contentY: page.rowsAbove * page.rowHeight
+                clip: true
+                interactive: false
+                Behavior on contentY { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.OutCubic } }
 
-                    delegate: StoreRow { }
+                Column {
+                    id: rowColumn
+                    x: page.glowPad
+                    y: page.glowPadV
+                    width: rowsPlace.width
+
+                    Repeater {
+                        id: rowRepeater
+                        model: page.bySystem ? [] : page.rowKeys
+
+                        delegate: StoreRow { }
+                    }
                 }
             }
         }
 
-        GridView {
-            id: resultsGrid
-            objectName: "storeResults"
-            Accessible.role: Accessible.List
-            Accessible.name: currentItem ? currentItem.Accessible.name : page.bySystem ? page.title : qsTr("Search results")
+        Item {
+            id: resultsPlace
             visible: page.searching || page.bySystem
-            // The view by system opens with its first card focused (Shell focuses the page, the page its grid).
-            focus: page.bySystem
-            anchors {
-                left: parent.left; leftMargin: -page.glowPad
-                right: parent.right; rightMargin: -page.glowPad
-                top: toolbar.bottom; topMargin: Theme.spaceM * page.u - page.glowPadV
-                bottom: parent.bottom; bottomMargin: -page.glowPadV
-            }
-            clip: true
-            cellWidth: page.cardWidth + Theme.cardGap * page.u
-            cellHeight: page.cardHeight + Theme.cardGap * page.u
-            leftMargin: page.glowPad + Theme.spaceS * page.u
-            topMargin: page.glowPadV + Theme.spaceS * page.u
-            keyNavigationEnabled: true
-            highlightMoveDuration: 0
-            // Only while searching: hidden behind the rows, it would build a screen of cards for nothing (T-377).
-            model: page.searching || page.bySystem ? page.gridIds : []
-            onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
+            anchors.fill: rowsPlace
 
-            delegate: AppCard { u: page.u }
+            CoverGrid {
+                id: resultsGrid
+                objectName: "storeResults"
+                Accessible.role: Accessible.List
+                Accessible.name: currentItem ? currentItem.Accessible.name : page.bySystem ? page.title : qsTr("Search results")
+                // The view by system opens with its first card focused (Shell focuses the page, the page its grid).
+                focus: page.bySystem
+                u: page.u
+                cardSize: "small"
+                topPad: Theme.spaceS
+                headRoom: page.headRoom + rowsPlace.y
+                keepRaised: page.covered
+                // Only while searching: hidden behind the rows, it would build a screen of cards for nothing (T-377).
+                model: page.searching || page.bySystem ? page.gridIds : []
+                onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
 
-            Keys.onReturnPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
-            Keys.onEnterPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
-            Keys.onUpPressed: event => {
-                if (currentIndex < Math.max(1, Math.floor((width - 2 * page.glowPad) / cellWidth))) {
-                    if (page.bySystem) {
+                delegate: AppCard {
+                    width: resultsGrid.itemWidth * page.u
+                    captionLines: resultsGrid.captionLines
+                    opacity: resultsGrid.opacityOf(y, height, GridView.isCurrentItem)
+                    pillOffered: !resultsGrid.peeks(y, height, GridView.isCurrentItem)
+                    Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+                }
+
+                Keys.onReturnPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
+                Keys.onEnterPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
+                Keys.onUpPressed: event => {
+                    if (currentIndex >= columns) {
+                        moveCurrentIndexUp()
+                    } else if (page.bySystem) {
                         event.accepted = false      // no toolbar above: the page's Up
-                        return
+                    } else {
+                        Sfx.navigate()
+                        searchRow.forceActiveFocus()
                     }
-                    Sfx.navigate()
-                    searchRow.forceActiveFocus()
-                } else {
-                    moveCurrentIndexUp()
                 }
             }
         }

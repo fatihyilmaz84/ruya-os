@@ -16,33 +16,28 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
     : QObject(parent)
     , m_backend(std::move(backend))
 {
-    connect(m_backend.get(), &LibraryBackend::itemsListed, this, [this](const QList<LibraryItem> &items) {
-        m_listed = items;
-        rebuild(true);
-        if (!m_available) {
-            m_available = true;
-            emit availableChanged();
-        }
-        m_list = List::Read;
-        if (!m_profile.isEmpty() && m_backend->activeProfile() == m_profile)
-            setItemsLoaded(true);
-    });
-    connect(m_backend.get(), &LibraryBackend::itemsListFailed, this, [this] {
-        m_list = List::Failed;
-        if (!m_profile.isEmpty())
-            setItemsLoaded(true);
-    });
-    // A list read before the change holds the previous profile's Steam items (the service's replies and
-    // its PropertiesChanged arrive in order): they leave at once, and the list is read again.
-    connect(m_backend.get(), &LibraryBackend::activeProfileChanged, this, [this] {
-        m_list = List::Asked;
-        m_listed.removeIf([](const LibraryItem &i) { return i.hasSteam(); });
-        emit activeProfileChanged();
-        rebuild(false);
-        m_backend->listItems();
-    });
+    // An answer for a profile that is not in front any more is dropped.
+    connect(m_backend.get(), &LibraryBackend::itemsListed, this,
+            [this](const QString &profile, const QString &status, const QList<LibraryItem> &items) {
+                if (profile != m_profile)
+                    return;
+                // Never a part of the library with "it is whole": the word changes before the items on "reading", else after.
+                const bool whole = status != QLatin1String("reading");
+                if (!whole)
+                    setItemsLoaded(false);
+                if (status != QLatin1String("failed")) {
+                    m_listed = items;
+                    rebuild(true);
+                    if (!m_available) {
+                        m_available = true;
+                        emit availableChanged();
+                    }
+                }
+                if (whole)
+                    setItemsLoaded(true);
+            });
     connect(m_backend.get(), &LibraryBackend::itemsChanged, this, [this] {
-        m_backend->listItems();
+        m_backend->listItems(m_profile);
         readHome(); // which pins and hidden items are served, and under which ids, follows the list
     });
     connect(m_backend.get(), &LibraryBackend::rescanFinished, this, &Library::rescanned);
@@ -94,11 +89,12 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                     list.append(c.toVariant());
                 emit playWithCandidatesListed(item, status, list);
             });
+    connect(m_backend.get(), &LibraryBackend::romMatched, this, &Library::romMatched);
     connect(m_backend.get(), &LibraryBackend::playWithSet, this,
             [this](const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                   const QString &status) {
+                   const QString &status, quint64 call) {
                 if (profile == m_profile)
-                    emit playWithSet(key, app, allProfiles, status);
+                    emit playWithSet(key, app, allProfiles, status, call);
             });
     connect(m_backend.get(), &LibraryBackend::homeAnswered, this,
             [this](const QString &profile, const QString &status, const LibraryHome &home) {
@@ -120,7 +116,7 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile == m_profile)
                     emit homeCallFinished(call, target, status, hidden);
             });
-    m_backend->listItems();
+    m_backend->listItems(m_profile);
     m_backend->listRunners();
 }
 
@@ -160,7 +156,7 @@ void Library::followUsage()
 
 void Library::rescan()
 {
-    m_backend->rescan();
+    m_backend->rescan(m_profile);
 }
 
 void Library::setProfile(const QString &profile)
@@ -168,20 +164,17 @@ void Library::setProfile(const QString &profile)
     if (profile == m_profile)
         return;
     m_profile = profile;
+    // What the last list holds of the profile before leaves at once: its Steam games, and every game of more than one
+    // installation (its links made it, or it is drawn and started as the installation that profile prefers).
+    m_listed.removeIf([](const LibraryItem &i) { return i.hasSteam() || i.installations.size() > 1; });
+    for (LibraryItem &i : m_listed)
+        i.suggestions.clear();
+    setItemsLoaded(false);      // first: a Home without rows and a library that is whole read as an empty one
     setHome(LibraryHome(), false);
-    setItemsLoaded(false);
     m_waitingHome.reset();
     emit profileChanged();
-    m_backend->profileSelected(profile);
     followUsage();
-    if (!m_profile.isEmpty()) {
-        if (m_list == List::Failed) {
-            m_list = List::Asked;
-            m_backend->listItems(); // the failure was not this profile's
-        } else if (m_list == List::Read && m_backend->activeProfile() == m_profile) {
-            setItemsLoaded(true); // the service switched first
-        }
-    }
+    m_backend->listItems(profile);
     readHome();
 }
 
@@ -253,12 +246,16 @@ void Library::mockHoldList(bool hold)
         mock->holdList(hold);
 }
 
-void Library::mockHoldActiveProfile(bool hold)
+void Library::mockHoldFirstRead(const QString &profile, bool hold)
 {
-    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get())) {
-        mock->holdActiveProfile(hold);
-        mock->profileSelected(m_profile);
-    }
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->holdFirstRead(profile, hold);
+}
+
+void Library::mockFailFirstRead(const QString &profile)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->failFirstRead(profile);
 }
 
 void Library::mockFailList(bool fail)
@@ -294,7 +291,6 @@ void Library::mockSetHomeRows(const QString &profile, const QVariantList &rows)
 
 void Library::rebuild(bool listed)
 {
-    const bool hideSteam = !m_profile.isEmpty() && m_backend->activeProfile() != m_profile;
     QVariantList items;
     QVariantList games;
     QVariantList apps;
@@ -310,8 +306,6 @@ void Library::rebuild(bool listed)
     std::stable_sort(ordered.begin(), ordered.end(),
                      [](const LibraryItem &a, const LibraryItem &b) { return a.lastPlayed > b.lastPlayed; });
     for (const LibraryItem &i : std::as_const(ordered)) {
-        if (hideSteam && i.hasSteam())
-            continue;
         const QVariantMap v = i.toVariant();
         items.append(v);
         if (i.kind == QLatin1String("game"))
@@ -387,9 +381,16 @@ void Library::playWithCandidates(const QString &item)
     m_backend->playWithCandidates(m_profile, item);
 }
 
-void Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+void Library::matchRom(const QString &system, const QStringList &sha1s)
 {
-    m_backend->setPlayWith(m_profile, key, app, allProfiles);
+    m_backend->matchRom(system, sha1s);
+}
+
+quint64 Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+{
+    const quint64 call = ++m_playWithCalls;
+    m_backend->setPlayWith(m_profile, key, app, allProfiles, call);
+    return call;
 }
 
 void Library::mockSetTemporaryGuests(const QStringList &guests)
@@ -542,7 +543,7 @@ void Library::mockPlayWithSetDelayMs(int ms)
 void Library::mockListDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
-        mock->listItemsDelayed(ms);
+        mock->listItemsDelayed(m_profile, ms);
 }
 
 void Library::mockRemoveItem(const QString &id)
@@ -555,6 +556,24 @@ void Library::mockSetRomMatches(const QString &port, const QStringList &matches,
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
         mock->setRomMatches(port, matches, labels);
+}
+
+void Library::mockAddRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->addRom(id, title, system, sha1, available);
+}
+
+void Library::mockSetCollectionRead(bool read)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setCollectionRead(read);
+}
+
+void Library::mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->matchRomDelayed(system, sha1s, ms);
 }
 
 int Library::mockPendingReplies() const

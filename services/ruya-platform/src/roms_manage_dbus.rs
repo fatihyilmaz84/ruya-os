@@ -7,7 +7,7 @@
 //! `GameDataManage` here, RUY-1677), and what GameData1 announces reaches the apps through one
 //! follower ([`watch_gamedata`] reads it off the bus, [`follow_gamedata`] runs
 //! `roms_manage::Follower` and sends its signals). Two orders matter here and nowhere else:
-//! - A request (`StartImport`, `Delete`) replies with its id first; the core keeps its
+//! - A request (`StartImport`, `Delete`, `Play`, `ChooseDefaultApp`) replies with its id first; the core keeps its
 //!   `ManageResponse` back until that reply was sent (`roms_manage::replied`, through zbus's
 //!   `ResponseDispatchNotifier`), whoever drains the outbox.
 //! - A dict or a value argument is converted (bounded, then copied: `limits::MANAGE_ARGS`) only
@@ -24,11 +24,12 @@ use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::zvariant::{OwnedValue, Type, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
-use crate::dbus::{as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
+use crate::dbus::{after_reply, as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
 use crate::door::with;
 use crate::gamedata::{
     Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, Setting, SystemCount,
 };
+use crate::library1::{DefaultApp, PlayWith};
 use crate::limits::MANAGE_ARGS;
 use crate::roms::{ArgValue, Args};
 #[cfg(target_os = "linux")]
@@ -393,12 +394,14 @@ pub async fn send_manage_pending(core: &Shared, conn: &Connection) {
     send_manage_notices(conn, notices).await;
 }
 
-/// `org.ruyaos.Platform1.RomsManage` over the core and `M`, GameData1's manager side. `after` runs
+/// `org.ruyaos.Platform1.RomsManage` over the core, `M`, GameData1's manager side, and `L`, what
+/// Library1 says of the apps that play. `after` runs
 /// what follows a request's reply; `opened` wakes `roms_dbus::watch_requests`, the one timer of
 /// both ROM doors' requests.
-pub struct RomsManageIface<M> {
+pub struct RomsManageIface<M, L> {
     core: Shared,
     gd: Arc<M>,
+    library: Arc<L>,
     after: Arc<Executor<'static>>,
     opened: async_channel::Sender<()>,
 }
@@ -427,16 +430,18 @@ fn answered<T: Default>(answer: Result<T, Status>) -> (String, T) {
     }
 }
 
-impl<M: BusManage> RomsManageIface<M> {
+impl<M: BusManage, L: PlayWith + 'static> RomsManageIface<M, L> {
     pub fn new(
         core: Shared,
         gd: Arc<M>,
+        library: Arc<L>,
         after: Arc<Executor<'static>>,
         opened: async_channel::Sender<()>,
     ) -> Self {
         RomsManageIface {
             core,
             gd,
+            library,
             after,
             opened,
         }
@@ -454,22 +459,29 @@ impl<M: BusManage> RomsManageIface<M> {
             roms_manage::request(door, caller, asked, Instant::now())
         })
         .await;
+        self.reply(opened, conn)
+    }
+
+    /// The reply of a request that `opened`, or was refused; what follows it is sent after it.
+    fn reply(
+        &self,
+        opened: Result<String, Status>,
+        conn: &Connection,
+    ) -> (String, ResponseDispatchNotifier<String>) {
         let (status, id) = match opened {
             Ok(id) => (Status::Ok, id),
             Err(status) => (status, String::new()),
         };
-        let (reply, sent) = ResponseDispatchNotifier::new(id.clone());
-        if status == Status::Ok {
+        let reply = if status == Status::Ok {
             let _ = self.opened.try_send(());
-            let (core, conn) = (self.core.clone(), conn.clone());
-            self.after
-                .spawn(async move {
-                    sent.await;
-                    with(&core, |door| roms_manage::replied(door, &id));
-                    send_manage_pending(&core, &conn).await;
-                })
-                .detach();
-        }
+            let (core, conn, request) = (self.core.clone(), conn.clone(), id.clone());
+            after_reply(&self.after, id, async move {
+                with(&core, |door| roms_manage::replied(door, &request));
+                send_manage_pending(&core, &conn).await;
+            })
+        } else {
+            ResponseDispatchNotifier::new(id).0
+        };
         (status.as_str().to_owned(), reply)
     }
 
@@ -494,7 +506,7 @@ impl<M: BusManage> RomsManageIface<M> {
 macro_rules! roms_manage_interface {
     ($($linux_only:tt)*) => {
         #[interface(name = "org.ruyaos.Platform1.RomsManage")]
-        impl<M: BusManage> RomsManageIface<M> {
+        impl<M: BusManage, L: PlayWith + 'static> RomsManageIface<M, L> {
             async fn list_entries(
                 &self,
                 filter: Dict,
@@ -579,6 +591,49 @@ macro_rules! roms_manage_interface {
                 #[zbus(connection)] conn: &Connection,
             ) -> (String, ResponseDispatchNotifier<String>) {
                 self.request(Asked::Play(id), &header, conn).await
+            }
+
+            async fn has_app(
+                &self,
+                id: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, bool) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::has_app(&self.core, &*self.library, &caller, id, Instant::now())
+                }))
+            }
+
+            async fn default_app(
+                &self,
+                system: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, String, bool, bool) {
+                let (status, apps) = answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::default_app(&self.core, &*self.library, &caller, system, Instant::now())
+                }));
+                let DefaultApp { name, chosen } = apps.default.unwrap_or_default();
+                (status, name, chosen, apps.installed)
+            }
+
+            /// As [`Self::delete`], once Library1 said that it knows the system.
+            async fn choose_default_app(
+                &self,
+                system: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                let opened = for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::request_default_app(
+                        &self.core,
+                        &*self.library,
+                        &caller,
+                        system,
+                        Instant::now(),
+                    )
+                });
+                self.reply(opened, conn)
             }
 
             async fn list_locations(

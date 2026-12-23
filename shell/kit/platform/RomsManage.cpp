@@ -30,6 +30,12 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit startImportFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("Play"))
                     emit playFinished(call, status, v.value(0).toString());
+                else if (member == QLatin1String("HasApp"))
+                    emit hasAppFinished(call, status, v.value(0).toBool());
+                else if (member == QLatin1String("DefaultApp"))
+                    emit defaultAppFinished(call, status, v.value(0).toString(), v.value(1).toBool(), v.value(2).toBool());
+                else if (member == QLatin1String("ChooseDefaultApp"))
+                    emit chooseDefaultAppFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("ListLocations"))
                     emit listLocationsFinished(call, status, v.value(0).toList());
                 else if (member == QLatin1String("GetSettings"))
@@ -122,6 +128,21 @@ int RomsManage::startImport(const QVariantMap &args)
 int RomsManage::play(const QString &id)
 {
     return send("Play", {id});
+}
+
+int RomsManage::hasApp(const QString &id)
+{
+    return send("HasApp", {id});
+}
+
+int RomsManage::defaultApp(const QString &system)
+{
+    return send("DefaultApp", {system});
+}
+
+int RomsManage::chooseDefaultApp(const QString &system)
+{
+    return send("ChooseDefaultApp", {system});
 }
 
 int RomsManage::listLocations()
@@ -248,6 +269,12 @@ void RomsManage::mockRemove(const QStringList &ids)
         mock->remove(ids);
 }
 
+bool RomsManage::mockSetApps(const QString &item, const QStringList &names, const QString &chosen)
+{
+    auto *mock = mockBackend<MockRomsManageBackend>();
+    return mock && mock->setApps(item, names, chosen);
+}
+
 void RomsManage::mockArt(const QString &id, const QString &kind)
 {
     if (auto *mock = mockBackend<MockRomsManageBackend>())
@@ -257,5 +284,9 @@ void RomsManage::mockArt(const QString &id, const QString &kind)
 QVariantMap RomsManage::mockArtState() const
 {
     auto *mock = mockBackend<MockRomsManageBackend>();
-    return mock ? mock->artState() : QVariantMap();
+    if (!mock)
+        return {};
+    QVariantMap state = mock->artState();
+    state.insert(QStringLiteral("waiting"), m_art->waiting());
+    return state;
 }

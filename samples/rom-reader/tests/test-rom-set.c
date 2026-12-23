@@ -6,7 +6,9 @@
  * only fds. The path the helper gives resolves every file the descriptor names to that member's
  * bytes; the canonical path (realpath) does not. For a cue set, an m3u set (the conformance run's
  * three-member shape) and a gdi. Also: the path is the first member's (the descriptor), never the
- * primary's; a second call gives fresh links and keeps nothing of the first; what it refuses.
+ * primary's; a second call gives fresh links and keeps nothing of the first; what it refuses. Then
+ * the end of a set (ruya_rom_release_set): no fd and no folder left, a file the helper did not make
+ * stays, and no link is followed.
  * No bus and no service: `make test` runs it first.
  */
 #define _GNU_SOURCE
@@ -19,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../src/ruya-rom-set.h"
@@ -264,6 +267,184 @@ static void check_no_leftover(const char *what)
     closedir(d);
 }
 
+static int fd_is_closed(int fd)
+{
+    return fcntl(fd, F_GETFD) < 0 && errno == EBADF;
+}
+
+static int exists(const char *path)
+{
+    struct stat st;
+    return lstat(path, &st) == 0;
+}
+
+/* A set of a cue and one track, from new fds of the files in `dir`. */
+static void open_pair(const char *dir, struct ruya_rom_member pair[2])
+{
+    pair[0].name = "Game.cue";
+    pair[0].fd = file_fd(dir, "pair.cue", "FILE \"Game.bin\" BINARY\n", 0);
+    pair[1].name = "Game.bin";
+    pair[1].fd = file_fd(dir, "pair.bin", "data", 0);
+}
+
+/* ruya_rom_release_set(): `run` is XDG_RUNTIME_DIR, `dir` a folder that is nobody's ruya-roms. */
+static void check_release(const char *run, const char *dir, const char *id)
+{
+    struct ruya_rom_member pair[2];
+    char path[PATH_MAX], at[PATH_MAX * 2], inside[PATH_MAX * 2], text[64];
+    char roms[DIR_MAX + 16], folder_of[DIR_MAX + 64], target[DIR_MAX + 16], moved[DIR_MAX + 16];
+    struct dirent *e;
+    DIR *d;
+    /* Links that are not the helper's, two of them nearly: another folder's number, no number. */
+    static const char *const own_links[][2] = {
+        {"shortcut", "/etc/hostname"}, {"other-folder", "/proc/self/xx/7"}, {"no-number", "/proc/self/fd/x"}};
+    int a, b, err, kept = 0;
+
+    snprintf(roms, sizeof roms, "%s/ruya-roms", run);
+    snprintf(folder_of, sizeof folder_of, "%s/%s", roms, id);
+    close(file_fd(dir, "target", "not ours", 0));
+    snprintf(target, sizeof target, "%s/target", dir);
+
+    /* Its own set: both fds closed, the folder gone; again is fine. */
+    open_pair(dir, pair);
+    a = pair[0].fd;
+    b = pair[1].fd;
+    err = ruya_rom_materialise_set(id, pair, 2, path, sizeof path);
+    check(err == 0, "release: materialise: %s", strerror(-err));
+    err = ruya_rom_release_set(id, pair, 2);
+    check(err == 0, "release: %s", strerror(-err));
+    check(fd_is_closed(a) && fd_is_closed(b), "release: an fd is left open");
+    check(pair[0].fd == -1 && pair[1].fd == -1, "release: a closed fd is still in the set");
+    check(!exists(folder_of), "release: the folder is left");
+    check(ruya_rom_release_set(id, pair, 2) == 0, "release: a second time fails");
+    check_no_leftover("after a release");
+
+    /* What the helper did not make stays: a file, a link of its own, and a link in the place of
+     * a member; no link's target is touched. */
+    open_pair(dir, pair);
+    check(ruya_rom_materialise_set(id, pair, 2, path, sizeof path) == 0, "foreign: materialise");
+    close(file_fd(folder_of, "Game.srm", "a save", 0));
+    for (b = 0; b < (int)(sizeof own_links / sizeof own_links[0]); b++) {
+        snprintf(at, sizeof at, "%s/%s", folder_of, own_links[b][0]);
+        if (symlink(own_links[b][1], at) < 0)
+            die(at);
+    }
+    snprintf(at, sizeof at, "%s/Game.bin", folder_of);
+    if (unlink(at) < 0 || symlink(target, at) < 0)
+        die(at);
+    a = pair[0].fd;
+    err = ruya_rom_release_set(id, pair, 2);
+    check(err == -ENOTEMPTY, "foreign: release answers %d, not -ENOTEMPTY", err);
+    check(fd_is_closed(a), "foreign: an fd is left open");
+    snprintf(inside, sizeof inside, "%s/Game.cue", folder_of);
+    check(!exists(inside), "foreign: the helper's own link is left");
+    snprintf(inside, sizeof inside, "%s/Game.srm", folder_of);
+    check(read_path(inside, text, sizeof text) == 0 && strcmp(text, "a save") == 0,
+          "foreign: the file is not left as it was");
+    check(exists(at), "foreign: the link in a member's place is removed");
+    for (b = 0; b < (int)(sizeof own_links / sizeof own_links[0]); b++) {
+        snprintf(inside, sizeof inside, "%s/%s", folder_of, own_links[b][0]);
+        check(exists(inside), "foreign: the link %s is removed", own_links[b][0]);
+    }
+    check(read_path(target, text, sizeof text) == 0 && strcmp(text, "not ours") == 0,
+          "foreign: a link's target is touched");
+
+    /* The next materialise moves that folder aside and keeps what is not its own. */
+    open_pair(dir, pair);
+    check(ruya_rom_materialise_set(id, pair, 2, path, sizeof path) == 0, "aside: materialise");
+    d = opendir(roms);
+    if (!d)
+        die(roms);
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] != '.' || strlen(e->d_name) < 3)
+            continue;
+        snprintf(inside, sizeof inside, "%s/%s/Game.srm", roms, e->d_name);
+        kept += exists(inside);
+    }
+    closedir(d);
+    check(kept == 1, "aside: the file is in %d folders, not 1", kept);
+    check(ruya_rom_release_set(id, pair, 2) == 0, "aside: release of the new folder");
+
+    /* The entry's folder is a link to a folder that holds a link like the helper's: not followed. */
+    snprintf(moved, sizeof moved, "%s/elsewhere", dir);
+    if (mkdir(moved, 0700) < 0)
+        die(moved);
+    snprintf(inside, sizeof inside, "%s/Game.cue", moved);
+    if (symlink("/proc/self/fd/0", inside) < 0 || symlink(moved, folder_of) < 0)
+        die(inside);
+    open_pair(dir, pair);
+    a = pair[0].fd;
+    err = ruya_rom_release_set(id, pair, 2);
+    check(err == -ENOTDIR, "linked folder: release answers %d, not -ENOTDIR", err);
+    check(fd_is_closed(a), "linked folder: an fd is left open");
+    check(exists(folder_of) && exists(inside), "linked folder: the link or its target is changed");
+
+    /* ruya-roms itself is a link: not followed either. */
+    if (unlink(folder_of) < 0)
+        die(folder_of);
+    snprintf(moved, sizeof moved, "%s/roms-moved", dir);
+    if (rename(roms, moved) < 0 || symlink(moved, roms) < 0)
+        die(moved);
+    open_pair(dir, pair);
+    check(ruya_rom_materialise_set(id, pair, 2, path, sizeof path) == -ENOTDIR,
+          "linked ruya-roms: materialise is not refused");
+    snprintf(at, sizeof at, "%s/%s", moved, id);
+    if (mkdir(at, 0700) < 0)
+        die(at);
+    err = ruya_rom_release_set(id, pair, 2);
+    check(err == -ENOTDIR, "linked ruya-roms: release answers %d, not -ENOTDIR", err);
+    check(exists(at), "linked ruya-roms: a folder behind the link is removed");
+    if (unlink(roms) < 0)
+        die(roms);
+
+    /* Also with a bad entry id the fds are closed; with no ruya-roms there is nothing to remove. */
+    open_pair(dir, pair);
+    a = pair[0].fd;
+    check(ruya_rom_release_set("../x", pair, 2) == -EINVAL, "a bad entry id is not refused");
+    check(fd_is_closed(a), "a bad entry id leaves an fd open");
+    check(ruya_rom_release_set(id, NULL, 0) == 0, "no ruya-roms: release fails");
+}
+
+/* A link the release cannot remove (its folder is not writable): that error, not -ENOTEMPTY. Run
+ * in a child that is not root, since root writes anywhere. */
+static void check_unwritable(const char *id)
+{
+    char run[DIR_MAX], at[DIR_MAX + 64], path[PATH_MAX];
+    struct ruya_rom_member pair[2];
+    int status = 0, err, a;
+    pid_t child;
+
+    folder("unwritable", run, sizeof run);
+    if (geteuid() == 0 && (chmod(g_work, 0711) < 0 || chown(run, 65534, 65534) < 0))
+        die(run);
+    child = fork();
+    if (child < 0)
+        die("fork");
+    if (child == 0) {
+        if (geteuid() == 0 && (setgid(65534) < 0 || setuid(65534) < 0))
+            die("setuid");
+        g_failed = 0;
+        setenv("XDG_RUNTIME_DIR", run, 1);
+        open_pair(run, pair);
+        a = pair[0].fd;
+        check(ruya_rom_materialise_set(id, pair, 2, path, sizeof path) == 0,
+              "unwritable: materialise");
+        snprintf(at, sizeof at, "%s/ruya-roms/%s", run, id);
+        if (chmod(at, 0500) < 0)
+            die(at);
+        err = ruya_rom_release_set(id, pair, 2);
+        check(err == -EACCES, "unwritable: release answers %d, not -EACCES", err);
+        check(fd_is_closed(a), "unwritable: an fd is left open");
+        if (chmod(at, 0700) < 0)
+            die(at);
+        check(ruya_rom_release_set(id, pair, 2) == 0, "unwritable: release once writable");
+        _exit(g_failed ? 1 : 0);
+    }
+    if (waitpid(child, &status, 0) != child)
+        die("waitpid");
+    check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "unwritable: the checks of the child");
+}
+
 #define CUE_ID "0123456789abcdef0123456789abcdef"
 #define M3U_ID "00112233445566778899aabbccddeeff"
 #define GDI_ID "fedcba9876543210fedcba9876543210"
@@ -404,6 +585,8 @@ int main(void)
 
     close(again[0].fd);
     close(again[1].fd);
+    check_release(run, d, GDI_ID);
+    check_unwritable(GDI_ID);
     {
         char cmd[WORK_MAX + 16];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_work);

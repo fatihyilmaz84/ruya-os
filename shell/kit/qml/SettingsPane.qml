@@ -53,6 +53,9 @@ FocusScope {
     // Left hands the focus back as Back does (a Settings pane returns to its category list). A pane with nothing on its
     // left (a sheet, where Left and Right act only on a row that uses them) sets it false: Left then does nothing.
     property bool leftExits: true
+    // Handing the focus back plays the back cue. A pane that is a tab's root sets it false: nothing is left, so Back and
+    // Left are silent (the ROM Manager, 04 §5.6).
+    property bool exitSound: true
     // The headroom of the column's first item when it is a label of a grouped pane: the view never shows it.
     readonly property real leadingHeadroom: {
         if (!grouped)
@@ -514,17 +517,21 @@ FocusScope {
             jumpGroup(event.key === Qt.Key_PageDown ? 1 : -1)
             break
         case Qt.Key_Left:
-            if (leftExits) {
-                Sfx.back()
-                exitRequested()
-            }
+            if (leftExits)
+                exit()
             break
         default:
             if (!BackKey.isBackOrBackspace(event.key))
                 return                 // Guide/Menu and the rest bubble up
-            Sfx.back()
-            exitRequested()
+            exit()
         }
         event.accepted = true
+    }
+
+    // Hands the focus back (Back, or Left where `leftExits`).
+    function exit() {
+        if (exitSound)
+            Sfx.back()
+        exitRequested()
     }
 }

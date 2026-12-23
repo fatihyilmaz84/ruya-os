@@ -28,7 +28,8 @@ use crate::identity::{Caller, Identity};
 use crate::store::Choice;
 use crate::Status;
 
-/// The longest one read of the installed apps is waited for.
+/// The longest one read of Library1 is waited for (the installed apps here, which apps play an item
+/// in `roms_manage.rs`).
 pub const READ_LIMIT: Duration = Duration::from_secs(2);
 /// How many earlier builds of one app are remembered: an instance may still run one of them after
 /// an update.
@@ -90,6 +91,13 @@ impl Builds {
     pub fn counts(&self, choice: &Choice, app_id: &str, commit: Option<&str>) -> bool {
         self.is_for(choice, app_id, commit)
             .unwrap_or(!choice.allowed)
+    }
+
+    /// Is `choice` for the installed `app_id`, as far as the last good list tells?
+    pub fn is_installed(&self, app_id: &str, choice: &Choice) -> bool {
+        let app = self.installed(app_id);
+        let carried = choice.build.as_ref().map(|build| build.carried_to(app));
+        matches!(carried, Some(Carried::To(_)))
     }
 
     /// Could a read of the installed apps make the allow `choice` count for that instance? Not when
@@ -239,7 +247,7 @@ impl AppList {
 }
 
 /// `work`'s result, or `None` after [`READ_LIMIT`].
-async fn within_limit<T>(work: impl Future<Output = T>) -> Option<T> {
+pub(crate) async fn within_limit<T>(work: impl Future<Output = T>) -> Option<T> {
     futures_lite::future::or(async { Some(work.await) }, async {
         async_io::Timer::after(READ_LIMIT).await;
         None
@@ -550,6 +558,35 @@ mod tests {
         assert_eq!(t.state(1, "roms.all"), State::Allow);
         assert_eq!(t.state(0, "roms.all"), State::Ask);
         assert_eq!(t.library.reads(), 0, "both builds are known");
+    }
+
+    /// An instance that still runs a build from before an update, which the door does not know any
+    /// more after a restart or knows as another maker's: its Always leaves the installed app's choice
+    /// alone (the next list would delete both). Its Don't allow counts, as every no.
+    #[test]
+    fn an_always_of_another_build_does_not_replace_the_installed_apps_choice() {
+        for known in [false, true] {
+            let t = setup(&[1, 2]);
+            if known {
+                t.installs(&[(APP, &c(1), None)]);
+                t.installs(&[(APP, &c(1), FLATHUB)]);
+            }
+            t.installs(&[(APP, &c(2), None)]);
+            t.answer(1, "roms.all", true);
+            t.answer(1, "roms.snes", false);
+            t.answer(0, "roms.all", true);
+            t.answer(0, "roms.snes", true);
+            let installed = Some(build(&c(2), None));
+            assert_eq!(t.stored_for("roms.all"), installed, "known {known}");
+            assert_eq!(t.stored_for("roms.snes"), installed, "known {known}");
+            assert_eq!(t.state(1, "roms.all"), State::Allow, "known {known}");
+            assert_eq!(t.state(1, "roms.snes"), State::Deny, "known {known}");
+            // Nothing of the installed app's to keep.
+            t.answer(0, "roms.psx", true);
+            assert!(t.stored_for("roms.psx").is_some_and(|b| b.commit == c(1)));
+            t.answer(0, "roms.all", false);
+            assert_eq!(t.state(0, "roms.all"), State::Deny, "known {known}");
+        }
     }
 
     /// ADR-064 point 6, each case.

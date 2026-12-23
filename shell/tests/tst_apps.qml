@@ -28,6 +28,17 @@ Item {
 
         function start(scenario) {
             Library.resetMockForTests(scenario)
+            signIn()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
+            tryVerify(() => Library.available)
+            if (scenario === "empty")
+                tryVerify(() => Library.items.length === 0)
+            else
+                tryVerify(() => Library.items.length === (scenario.startsWith("apps") ? 19 : scenario === "firstparty" ? 11 : 10))
+        }
+
+        // Ada, from the picker of a new shell.
+        function signIn() {
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -38,12 +49,6 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
-            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
-            tryVerify(() => Library.available)
-            if (scenario === "empty")
-                tryVerify(() => Library.items.length === 0)
-            else
-                tryVerify(() => Library.items.length === (scenario === "apps" ? 19 : scenario === "firstparty" ? 11 : 10))
         }
 
         // LB from Home is Games, once more Apps: the page opens with the focus on its first card.
@@ -108,6 +113,41 @@ Item {
             tryCompare(tc.shell, "currentPage", "games")
         }
 
+        // ADR-065: while Library1 is still reading, a library with no app yet is not called empty.
+        function test_a_library_that_is_read_is_not_empty() {
+            Library.resetMockForTests("empty")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            openApps()
+            tryVerify(() => find("appsLoading").visible && find("appsLoading").activeFocus)
+            verify(!find("appsEmpty").visible)
+            compare(hintVerbs(), "back Back|tabPrev_tabNext Sections")
+            keyClick(Qt.Key_Return)
+            compare(tc.shell.currentPage, "apps", "nothing to open yet")
+            keyClick(Qt.Key_Up)
+            verify(find("sectionNav").activeFocus, "the way out")
+            keyClick(Qt.Key_Down)
+            verify(find("appsLoading").activeFocus)
+            Library.mockHoldFirstRead("p2", false)
+            tryVerify(() => find("appsOpenStore").activeFocus, 2000)
+            compare([find("appsLoading").visible, find("appsEmpty").visible], [false, true])
+        }
+
+        // The list call fails while "Loading…" has the focus: `itemsLoaded` is all that changes.
+        function test_a_list_that_fails_ends_the_loading() {
+            Library.resetMockForTests("empty")
+            Library.mockHoldFirstRead("p2", true)
+            signIn()
+            openApps()
+            tryVerify(() => find("appsLoading").activeFocus)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            Library.mockFailList(true)
+            Library.mockListDelayed(0)
+            tryCompare(Library, "itemsLoaded", true)
+            tryVerify(() => find("appsOpenStore").activeFocus, 2000)
+            verify(!find("appsLoading").visible)
+        }
+
         function test_lb_lands_on_the_first_card() {
             start("")
             openApps()
@@ -169,15 +209,15 @@ Item {
             const withIcon = find("appCard_flatpak:org.example.Files")
             const icon = findChild(withIcon, "artIcon")
             verify(icon.visible, "a loaded icon is drawn")
-            compare(icon.width, 128 * u)
-            compare(icon.height, 128 * u)
+            compare(icon.width, Math.round(0.6 * 264 * u), "large, on whole pixels (04 §5.13)")
+            compare(icon.height, icon.width)
             fuzzyCompare(icon.x, (withIcon.width - icon.width) / 2, 0.5)
-            compare(icon.y, 26 * u, "its top is 26 u from the art's top")
+            fuzzyCompare(icon.y, (396 * u - icon.height) / 2, 0.5, "in the middle of the art")
             verify(!findChild(withIcon, "artMonogram").visible, "the icon replaces the letter")
-            tryVerify(() => imageReady("appCard_flatpak:org.example.MediaHub", "artImage"), 30000, "the picture has loaded (Image.Ready)")
-            const withPicture = find("appCard_flatpak:org.example.MediaHub")
-            verify(!findChild(withPicture, "artIcon").visible, "a picture covers the tint, no icon")
-            verify(!findChild(withPicture, "artMonogram").visible, "no letter under a loaded picture (a peek card shows through)")
+            const wide = find("appCard_flatpak:org.example.MediaHub")
+            verify(wide.facts.art.tile, "Media Hub has a wide picture and no icon")
+            compare(wide.picture, "", "it is not cropped into the card")
+            verify(findChild(wide, "artMonogram").visible, "so the card shows the letter")
             const bare = find("appCard_flatpak:org.example.Notes")
             verify(!findChild(bare, "artIcon").visible)
             verify(findChild(bare, "artMonogram").visible, "an app with no art keeps the letter")
@@ -341,7 +381,7 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             size(1920, 1080)
-            start("apps")
+            start("apps:" + artFixtures)
             openApps()
             tryVerify(() => find("appsGrid").activeFocus && find("appsGrid").count === 11, 2000)
             settle()
@@ -357,7 +397,7 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             size(1920, 1080)
-            start("apps")
+            start("apps:" + artFixtures)
             Session.launch("org.example.Terminal", "p2")
             tryVerify(() => Session.running.some(r => r.appId === "org.example.Terminal"), 2000)
             openApps()
@@ -402,7 +442,7 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.theme = "daylight"
-            start("apps")
+            start("apps:" + artFixtures)
             openApps()
             tryVerify(() => find("appsGrid").activeFocus && find("appsGrid").count === 11, 2000)
             settle()
@@ -417,7 +457,7 @@ Item {
             const pads = ["Wireless Controller", "Pro Controller", "Xbox Controller"]
             for (let i = 0; i < pads.length; ++i)
                 Batteries.mockSet("pad" + i, 60 + i * 10, "discharging", "controller", pads[i])
-            start("apps")
+            start("apps:" + artFixtures)
             openApps()
             tryVerify(() => find("appsGrid").activeFocus && find("appsGrid").count === 11, 2000)
             settle()

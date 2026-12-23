@@ -1,6 +1,5 @@
 pragma Singleton
 import QtQuick
-import RuyaKit
 
 // Which of a Library item's art roles a surface draws (RUY-873, 04 art): one rule, so a .play app that ships
 // only a card or a cover shows that picture everywhere and not its icon. `art` is the item's art map (hero,
@@ -8,12 +7,13 @@ import RuyaKit
 // `??`), and the result is "" when no role has a picture.
 //
 //   wide(art)  hero, card, cover, tile: the surfaces wider than tall. The launch splash and the close card,
-//              the quick menu's picture, the app page's header, the Home hero and the screen saver (which
-//              also keeps only the apps for which this is not "").
-//   tile(art)  tile, card, cover, hero: the 16:9 cards. The Apps grid and the Hub's
-//              running strip.
-//   cover(art) the kit's rule for a cover card (`CoverArt`, 04 §5.13), asked as for a game (cover, tile, card, hero): the
-//              cards of Home's rows (04 §5.7) and the Games grid (04 §5.9). An app's own order comes with RUY-2083.
+//              the quick menu's picture, the app page's header and the screen saver (which also keeps only the
+//              apps for which this is not "").
+//   tile(art)  tile, card, cover, hero: the 16:9 cards of the Hub's running strip and of the game page's versions.
+//   behind(item, known)  the picture behind a page or a hero (Home's; 02 §1.8 "Target", 04 §5.16, RUY-2154).
+//              Not `wide`: that takes the cover and the tile as any other wide picture.
+//
+// A cover card (Home's rows, the Games and Apps pages) has the kit's own rule, `CoverArt` (04 §5.13).
 //
 // The install sheets read the Inspect record of a package that is not installed yet (its `icon` is the
 // designed last fallback) and do not use this.
@@ -26,7 +26,24 @@ QtObject {
         return art ? (art.tile || art.card || art.cover || art.hero || "") : ""
     }
 
-    function cover(art) {
-        return CoverArt.pictureOf(art, true)
+    // { picture, kind }: the first of these that `item` (a Library item, null for none) has. A game: hero, card,
+    // first screenshot, a ROM's snap, its title picture, its own cover; an app (`kind` "app") its hero only, as a
+    // screenshot of a window is no background. `known` (may be absent, as may each key) is what the item does not
+    // carry: { hero (a Store record's, ahead of the item's), screenshot (else the item's `playScreenshots`),
+    // snap, title }. The kind says how to draw it: "wide" (hero, card, screenshot), "pixel" (snap, title: sharp,
+    // at a whole multiple), "cover" (only a cover: blurred on a page); "" with no picture: the console's ground.
+    function behind(item, known) {
+        const art = item?.art ?? {}
+        const more = known ?? {}
+        const steps = [["wide", more.hero || art.hero]]
+        if (item?.kind !== "app") {
+            steps.push(["wide", art.card],
+                       ["wide", more.screenshot || item?.playScreenshots?.[0]],
+                       ["pixel", more.snap],
+                       ["pixel", more.title],
+                       ["cover", art.cover])
+        }
+        const found = steps.find(step => step[1])
+        return found ? { picture: found[1], kind: found[0] } : { picture: "", kind: "" }
     }
 }

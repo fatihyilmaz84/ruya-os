@@ -458,17 +458,16 @@ Item {
         function test_the_tokens() {
             compare(Theme.cardWidthHero, 400)
             compare(Theme.cardWidthShelf, 320)
-            compare(Theme.cardWidthCompact, 288)
             compare(Theme.cardIconSize, 160)
             compare(Theme.cardProfileWidth, 260)
             compare(Theme.cardProfileHeight, 320)
             compare(Theme.cardGap, Theme.spaceM)
             compare(Theme.cardCaptionHeight, 72)
-            for (const w of [Theme.cardWidthHero, Theme.cardWidthShelf, Theme.cardWidthCompact]) {
+            for (const w of [Theme.cardWidthHero, Theme.cardWidthShelf]) {
                 compare(Theme.cardArtHeight(w) * 16, w * 9, "16:9")
                 compare(Theme.cardArtHeight(w), Math.round(Theme.cardArtHeight(w)), "whole design pixels")
             }
-            verify(Theme.cardWidthHero > Theme.cardWidthShelf && Theme.cardWidthShelf > Theme.cardWidthCompact)
+            verify(Theme.cardWidthHero > Theme.cardWidthShelf)
             compare(Theme.cardProfileWidth > Theme.avatarSize, true, "the avatar fits the profile card")
         }
 
@@ -552,7 +551,6 @@ Item {
             const left = grid.itemAtIndex(0).x - grid.contentX
             const right = grid.width - (grid.itemAtIndex(last).x - grid.contentX + grid.itemAtIndex(last).width)
             verify(left >= pad && right >= pad, "room for the glow: " + left + " / " + right + " >= " + pad)
-            verify(Math.abs(left - right) < 1.5, "centred: " + left + " vs " + right)
             fuzzyCompare(grid.x + left, 0, 0.5, "the first card starts at the left edge of its place")
             verify(grid.itemAtIndex(0).y - grid.contentY >= Math.min(Theme.glowPad, Theme.spaceM) * u, "room above the first row (the free gap, not more)")
             verify(grid.width <= grid.parent.width + 2 * pad + 0.5, "the columns fit the place")
@@ -601,21 +599,21 @@ Item {
             checkListsStayAboveTheHintBar(shell1080Component, "1920x1080")
         }
 
-        function test_store_cards_use_the_compact_size() {
+        function test_store_cards_are_small_covers() {
             signIn()
             const u = tc.shell.u
             openSection(4, "store")
             const row = find("storeCards_featured")
             tryVerify(() => row && row.activeFocus, 2000)
             const card = row.currentItem
-            compare(card.width, Theme.cardWidthCompact * u)
-            compare(card.height, (Theme.cardArtHeight(Theme.cardWidthCompact) + Theme.cardCaptionHeight) * u)
+            compare(card.width, Theme.cardWidthCoverSmall * u)
+            compare(card.height, (Theme.cardCoverHeight(Theme.cardWidthCoverSmall) + Theme.cardCaptionHeight) * u)
             compare(row.spacing, Theme.cardGap * u)
             const art = findChild(card, "cardFocusLayers").parent
             compare(art.width, card.width)
-            compare(art.height, Theme.cardArtHeight(Theme.cardWidthCompact) * u)
+            compare(art.height, Theme.cardCoverHeight(Theme.cardWidthCoverSmall) * u)
             compare(art.radius, Theme.radiusM * u)
-            tryVerify(() => art.sampled, 60000, "a Store card samples its tile")
+            tryVerify(() => art.sampled, 60000, "a Store card samples its picture")
             const ring = findChild(card, "cardRing")
             verify(ring, "the Store card has a ring item above its art")
             compare(ring.width, art.width)

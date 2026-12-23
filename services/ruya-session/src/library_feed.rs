@@ -1,13 +1,12 @@
-//! The Steam items of each profile, into Library1 (ADR-045, RUY-1056): the adapter of the pure
+//! The Steam items of each profile, into Library1 (ADR-045, RUY-1056; ADR-065): the adapter of the pure
 //! planner in `profile_scan.rs`. Linux and system mode only (the reader runs in a profile's
 //! manager).
 //!
 //! Triggers arrive on one channel: `dbus::watch_active_profile` sends every change of the
-//! signed-in profile, `dbus::forward` every end of an instance, and `watch_library` here
-//! Library1's new owners and its `ProfileScanWanted`. The actions are carried out in order:
-//! `SetActiveProfile` is awaited before a scan starts. A scan runs on a thread of its own
-//! (`spawner::profile_scan_command` through `bounded::run_capped`), so a slow reader holds up
-//! nothing; its stdout goes unchanged to `PutProfileItems`, which checks it.
+//! signed-in profile, `dbus::forward` every end of an instance, `watch_library` here Library1's new
+//! owners and its `ProfileScanWanted`, and each scan its own end. A scan runs on a thread of its own
+//! (`spawner::profile_scan_command` through `bounded::run_capped`, then the put), so a slow reader or
+//! library holds up nothing; its stdout goes unchanged to `PutProfileItems`, which checks it.
 
 use std::time::Duration;
 
@@ -16,7 +15,7 @@ use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::bounded::run_capped;
 use crate::dbus::owner_rule;
-use crate::profile_scan::{Action, Planner, Trigger};
+use crate::profile_scan::{put_data, retried, Planner, Trigger, PUT_RETRIES};
 use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
 use crate::spawner::profile_scan_command;
 
@@ -27,48 +26,25 @@ const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
 /// How long a call to Library1 may take (a put of a large document is decoded off its executor).
 const CALL_LIMIT: Duration = Duration::from_secs(10);
 
-/// A finished reader: the profile and its stdout (`None` when it failed, timed out or wrote
-/// more than `MAX_DOCUMENT`; logged).
-type Scanned = (String, Option<String>);
-
-/// Runs forever: follows Library1 and carries out the planner's actions. `triggers` is the
-/// receiving end of the channel whose sender went to the watchers.
+/// Runs forever: follows Library1 and runs the readers the planner asks for. `triggers` is the
+/// receiving end of the channel whose sender went to the watchers. Run it on a thread of its own: the
+/// service's main executor stands still while a game is frozen (`systemctl`), and the scan of the
+/// profile that signs in must not wait for that.
 pub async fn feed_library(
     connection: Connection,
     triggers: Receiver<Trigger>,
     own: Sender<Trigger>,
 ) {
     futures_lite::future::zip(
-        watch_library(connection.clone(), own),
-        drive(connection, triggers),
+        watch_library(connection.clone(), own.clone()),
+        drive(connection, triggers, own),
     )
     .await;
 }
 
-enum Next {
-    Trigger(Trigger),
-    Scanned(Scanned),
-}
-
-async fn drive(connection: Connection, triggers: Receiver<Trigger>) {
+async fn drive(connection: Connection, triggers: Receiver<Trigger>, own: Sender<Trigger>) {
     let mut planner = Planner::new();
-    let (done_tx, done_rx) = async_channel::unbounded::<Scanned>();
-    loop {
-        let next = futures_lite::future::or(
-            async { triggers.recv().await.ok().map(Next::Trigger) },
-            async { done_rx.recv().await.ok().map(Next::Scanned) },
-        )
-        .await;
-        let trigger = match next {
-            Some(Next::Trigger(t)) => t,
-            Some(Next::Scanned((profile, out))) => {
-                if let Some(data) = out {
-                    put(&connection, &profile, data).await;
-                }
-                Trigger::Done(profile)
-            }
-            None => return eprintln!("ruya-session: the Steam reader's triggers are gone"),
-        };
+    while let Ok(trigger) = triggers.recv().await {
         if let Trigger::Wanted(profile) = &trigger {
             if !planner.is_active(profile) {
                 eprintln!(
@@ -76,72 +52,55 @@ async fn drive(connection: Connection, triggers: Receiver<Trigger>) {
                 );
             }
         }
-        for action in planner.on(trigger) {
-            match action {
-                Action::SetActive(profile) => set_active(&connection, &profile).await,
-                Action::Scan(profile) => start_scan(profile, done_tx.clone()),
-            }
+        if let Some(profile) = planner.on(trigger) {
+            start_scan(connection.clone(), profile, own.clone());
         }
     }
+    eprintln!("ruya-session: the Steam reader's triggers are gone");
 }
 
-/// `Library1.SetActiveProfile(profile)`; a failure is logged (a Library1 that comes up later gets
-/// it again with its new owner).
-async fn set_active(connection: &Connection, profile: &str) {
-    let call = async {
-        connection
-            .call_method(
-                Some(LIBRARY_NAME),
-                LIBRARY_PATH,
-                Some(LIBRARY_IFACE),
-                "SetActiveProfile",
-                &(profile,),
-            )
-            .await?
-            .body()
-            .deserialize::<String>()
+/// `Library1.PutProfileItems(profile, data)`: the reader's output unchanged, "" when it failed.
+async fn put(connection: &Connection, profile: &str, data: &str) {
+    let call = || async {
+        let call = async {
+            connection
+                .call_method(
+                    Some(LIBRARY_NAME),
+                    LIBRARY_PATH,
+                    Some(LIBRARY_IFACE),
+                    "PutProfileItems",
+                    &(profile, data),
+                )
+                .await?
+                .body()
+                .deserialize::<String>()
+        };
+        let answer = ask_within(CALL_LIMIT, call).await;
+        answer.inspect_err(|why| {
+            eprintln!("ruya-session: Library1 PutProfileItems for {profile}: {why}");
+        })
     };
-    match ask_within(CALL_LIMIT, call).await {
-        Ok(status) if status == "ok" => {}
-        Ok(status) => {
-            eprintln!("ruya-session: Library1 SetActiveProfile({profile:?}) answered {status:?}")
-        }
-        Err(why) => eprintln!("ruya-session: Library1 SetActiveProfile({profile:?}): {why}"),
-    }
-}
-
-/// `Library1.PutProfileItems(profile, data)`, the reader's output unchanged.
-async fn put(connection: &Connection, profile: &str, data: String) {
-    let bytes = data.len();
-    let call = async {
-        connection
-            .call_method(
-                Some(LIBRARY_NAME),
-                LIBRARY_PATH,
-                Some(LIBRARY_IFACE),
-                "PutProfileItems",
-                &(profile, data.as_str()),
-            )
-            .await?
-            .body()
-            .deserialize::<String>()
+    let sleep = |wait| async move {
+        async_io::Timer::after(wait).await;
     };
-    match ask_within(CALL_LIMIT, call).await {
+    match retried(&PUT_RETRIES, sleep, call).await {
         Ok(status) if status == "ok" => {
+            let bytes = data.len();
             eprintln!("ruya-session: the Steam items of {profile} put ({bytes} bytes)")
         }
         Ok(status) => {
             eprintln!("ruya-session: Library1 PutProfileItems for {profile} answered {status:?}")
         }
-        Err(why) => eprintln!("ruya-session: Library1 PutProfileItems for {profile}: {why}"),
+        Err(_) => eprintln!("ruya-session: the Steam items of {profile} are not put"),
     }
 }
 
-/// The reader of `profile` on a thread of its own; its result goes to `done`.
-fn start_scan(profile: String, done: Sender<Scanned>) {
+/// The reader of `profile` and the put of its result, on a thread of its own; then `Trigger::Done`.
+fn start_scan(connection: Connection, profile: String, own: Sender<Trigger>) {
     std::thread::spawn(move || {
-        let out = scan(&profile);
-        let _ = done.send_blocking((profile, out));
+        let data = put_data(scan(&profile));
+        futures_lite::future::block_on(put(&connection, &profile, &data));
+        let _ = own.send_blocking(Trigger::Done(profile));
     });
 }
 
@@ -158,7 +117,8 @@ fn scan(profile: &str) -> Option<String> {
     let ran = run_capped(&args, SCAN_LIMIT, MAX_DOCUMENT)?;
     if ran.code != Some(0) {
         eprintln!(
-            "ruya-session: the Steam reader of {profile} failed ({:?})",
+            "ruya-session: the Steam reader of {profile} failed after {} ms ({:?})",
+            started.elapsed().as_millis(),
             ran.code
         );
         return None;

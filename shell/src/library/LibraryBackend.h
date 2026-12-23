@@ -128,6 +128,7 @@ struct LibraryItem
     QString playRomName;
     qint64 playRomSize = 0;
     QStringList playRomMatches;
+    bool playRomMatchesKnown = true; // false: the service has not read the collection yet, QML has neither key below
     QMap<QString, QString> playRomMatchLabels;
 
     // A ROM entry of the console's collection (RUY-144, Library1 "extra keys of a ROM"): one item per
@@ -201,8 +202,10 @@ struct LibraryItem
                 out.insert(QStringLiteral("playRomSystemName"), playRomSystemName);
                 out.insert(QStringLiteral("playRomName"), playRomName);
                 out.insert(QStringLiteral("playRomSize"), playRomSize);
-                out.insert(QStringLiteral("playRomMatches"), playRomMatches);
-                out.insert(QStringLiteral("playRomMatchLabels"), stringMapToVariant(playRomMatchLabels));
+                if (playRomMatchesKnown) {
+                    out.insert(QStringLiteral("playRomMatches"), playRomMatches);
+                    out.insert(QStringLiteral("playRomMatchLabels"), stringMapToVariant(playRomMatchLabels));
+                }
             }
         }
         if (source == QLatin1String("rom")) { // the keys of a ROM exist only for one
@@ -317,20 +320,16 @@ public:
     using QObject::QObject;
 
     virtual bool isMock() const = 0;
-    virtual void listItems() = 0; // answers with itemsListed or itemsListFailed
-    virtual void rescan() = 0;    // answers with rescanFinished
+    // The library as profile sees it ("" is nobody: the console's items); answers with itemsListed.
+    virtual void listItems(const QString &profile) = 0;
+    // Everything is read again, profile's Steam games too; answers with rescanFinished.
+    virtual void rescan(const QString &profile) = 0;
     // RUY-959. listRunners answers with runnersListed; the choice calls with their own signals.
     // `status` is a Library1 status string ("ok", "unknown", "not_play", "invalid", "failed").
     virtual void listRunners() = 0;
     virtual void getRunnerChoice(const QString &profile, const QString &id) = 0;
     virtual void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     virtual void resolveRunner(const QString &id, const QString &choice) = 0;
-    // Library1 ActiveProfile (ADR-045): whose Steam items the list holds, "" for nobody. ruya-session
-    // sets it in the service; the D-Bus backend only mirrors it (activeProfileChanged).
-    virtual QString activeProfile() const = 0;
-    // The shell's signed-in profile changed (Library.profile). The D-Bus backend does nothing: ruya-session
-    // tells Library1. The mock plays ruya-session and follows it.
-    virtual void profileSelected(const QString &profile) { Q_UNUSED(profile) }
     // RUY-137: the profile's say over its games. Each answers with installationCallFinished (call is the
     // Library1 method name, status a Library1 status string); ItemsChanged follows a change of the list.
     virtual void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) = 0;
@@ -340,11 +339,15 @@ public:
     // system's default, which only the system layers answer: A17.2). playWith answers
     // with playWithAnswered (app and origin "" unless status is "ok"), playWithCandidates with
     // playWithCandidatesListed, setPlayWith (key "system:<id>" or "item:rom:<entry-id>", app "" clears, allProfiles:
-    // the console's all-profiles layer) with playWithSet. status: a Library1 status string ("ok", "no_app",
+    // the console's all-profiles layer) with playWithSet, which carries its `call`. status: a Library1 status string ("ok", "no_app",
     // "unknown", "invalid", "not_allowed", "failed").
     virtual void playWith(const QString &profile, const QString &item) = 0;
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
-    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
+    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                             quint64 call) = 0;
+    // RUY-2009: which entries of the collection a package that is not installed can use (Library1 MatchRom): its system and
+    // its dumps' SHA-1s, as Play1 Inspect names them. Answers with romMatched; the same for every profile.
+    virtual void matchRom(const QString &system, const QStringList &sha1s) = 0;
     // RUY-1879, the profile's Home. getHome answers with homeAnswered; each setter with homeCallFinished (call: the
     // Library1 method name, target: its row or item, status: a Library1 status string,
     // hidden: whether the call asked to hide, false for one that hides and shows nothing), and homeChanged follows
@@ -358,10 +361,10 @@ public:
     virtual void setItemHidden(const QString &profile, const QString &item, bool hidden) = 0;
 
 signals:
-    // The list as the service has it for activeProfile(): one read for the profile before is never reported (dropLists).
-    void itemsListed(const QList<LibraryItem> &items);
-    void itemsListFailed();
-    // The list changed in the service, or a service that appeared has its own: the facade lists again, and reads the
+    // The list of `profile`. status: "ok"; "reading" (ADR-065: the items known so far, a first read has not ended, and
+    // itemsChanged follows when it has); "invalid", with no items; "failed" when there was no answer, with none either.
+    void itemsListed(const QString &profile, const QString &status, const QList<LibraryItem> &items);
+    // Some profile's list changed in the service or a first read ended, or a service that appeared has its own: the facade lists again, and reads the
     // Home again, which depends on the list.
     void itemsChanged();
     void rescanFinished();
@@ -372,15 +375,15 @@ signals:
     void runnerResolved(const QString &id, const QString &choice, const QString &status, const LibraryResolution &resolution);
     // Library1 RunnerChoiceChanged.
     void runnerChoiceChanged(const QString &profile, const QString &id, const QString &choice);
-    // Library1 ActiveProfile changed (PropertiesChanged).
-    void activeProfileChanged(const QString &profile);
     void installationCallFinished(const QString &profile, const QString &call, const QString &status);
     void playWithAnswered(const QString &profile, const QString &item, const QString &status, const QString &app,
                           const QString &origin);
     void playWithCandidatesListed(const QString &profile, const QString &item, const QString &status,
                                   const QList<LibraryCandidate> &candidates);
+    // entries: ROM item ids in the launcher's pick order, empty unless status is "ok" ("failed": it cannot be told now).
+    void romMatched(const QString &system, const QStringList &sha1s, const QString &status, const QStringList &entries);
     void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
-                     const QString &status);
+                     const QString &status, quint64 call);
     // home: empty unless status is "ok".
     void homeAnswered(const QString &profile, const QString &status, const LibraryHome &home);
     void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status,
@@ -392,20 +395,12 @@ protected:
     // Replies can arrive out of order: number each ListItems request when it is sent and report a
     // reply only if no newer one was reported already (RequestSequence.h, T-181, T-191).
     quint64 beginListRequest() { return m_listSeq.begin(); }
-    bool acceptList(quint64 request) { return m_listSeq.accept(request); }
-    void deliverList(quint64 request, const QList<LibraryItem> &items)
-    {
-        if (acceptList(request))
-            emit itemsListed(items);
-    }
     // A failure is an outcome too: an older reply after it is stale.
-    void failList(quint64 request)
+    void deliverList(quint64 request, const QString &profile, const QString &status, const QList<LibraryItem> &items)
     {
-        if (acceptList(request))
-            emit itemsListFailed();
+        if (m_listSeq.accept(request))
+            emit itemsListed(profile, status, items);
     }
-    // Called before activeProfileChanged: the replies still under way are the last profile's (the facade lists again).
-    void dropLists() { acceptList(beginListRequest()); }
     // ListRunners replies, the same way.
     quint64 beginRunnersRequest() { return m_runnersSeq.begin(); }
     bool acceptRunners(quint64 request) { return m_runnersSeq.accept(request); }
@@ -421,9 +416,18 @@ protected:
         if (m_homeSeq.accept(request))
             emit homeAnswered(profile, status, home);
     }
+    // MatchRom replies, the same way: the newest question is the one that counts (one package page asks at a time).
+    quint64 beginMatchRequest() { return m_matchSeq.begin(); }
+    void deliverMatch(quint64 request, const QString &system, const QStringList &sha1s, const QString &status,
+                      const QStringList &entries)
+    {
+        if (m_matchSeq.accept(request))
+            emit romMatched(system, sha1s, status, entries);
+    }
 
 private:
     RequestSequence m_listSeq;
     RequestSequence m_runnersSeq;
     RequestSequence m_homeSeq;
+    RequestSequence m_matchSeq;
 };

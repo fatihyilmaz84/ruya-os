@@ -4,7 +4,8 @@
  * (org.ruyaos.Platform1.Roms, experimental). It asks the player for one ROM of a system (or takes
  * the one it was started with), lists its record, opens it as read-only fds, prints each member's
  * name, size and SHA-1 read from its fd and checks them against the record, then makes the folder
- * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it). Then it
+ * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it), and,
+ * done with the set, closes its fds and removes that folder with ruya_rom_release_set(). Then it
  * opens the box art of every record that has some (its `art` token is not "") with OpenRomArt, up
  * to 32 covers a call, and prints each cover's size and SHA-1.
  * Without a service, without a bus, or when the player gives nothing, it says so and exits 0.
@@ -14,11 +15,12 @@
  * a private bus with the developer mock on it (DBUS_SYSTEM_BUS_ADDRESS).
  *
  *     rom-reader --pick <system>   ask the player to pick one ROM of <system> (a systems.toml id)
- *     rom-reader --held            read what this instance holds already (the ROM a player
- *                                  started it with)
+ *     rom-reader [--held]          read what this instance holds already (the ROM a player
+ *                                  started it with), once; no argument is what the console and
+ *                                  the Flatpak manifest run
  *
  * Exit status: 0, also when there is no ROM to read; 1 when a member does not read as its record
- * says or the folder could not be made; 2 for a wrong command line.
+ * says or the folder could not be made or removed; 2 for a wrong command line.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -316,7 +318,7 @@ out:
     return n;
 }
 
-/* OpenRom(id): its fds, each duplicated before the reply goes (the message owns its own), with
+/* OpenRom(id, max_fds): its fds, each duplicated before the reply goes (the message owns its own), with
  * close-on-exec set. The number of members, or -1 after saying why. */
 static int open_rom(sd_bus *bus, const char *id, struct ruya_rom_member *out, char **names)
 {
@@ -325,7 +327,10 @@ static int open_rom(sd_bus *bus, const char *id, struct ruya_rom_member *out, ch
     const char *status = NULL, *name = NULL;
     int fd = -1, n = 0, r;
 
-    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "s", id);
+    /* The most fds this connection takes in one message: sd-bus has no limit of its own, so the
+     * largest set there is (128). With libdbus or QtDBus it is 16 until the app raises it. */
+    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "su", id,
+                           (uint32_t)RUYA_ROM_MAX_MEMBERS);
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {
@@ -344,10 +349,14 @@ static int open_rom(sd_bus *bus, const char *id, struct ruya_rom_member *out, ch
             r = -E2BIG;
             break;
         }
-        names[n] = strdup(name);
+        names[n] = strdup(name); /* before the fd: a failure here leaves none to close */
+        if (!names[n]) {
+            r = -ENOMEM;
+            break;
+        }
         out[n].name = names[n];
         out[n].fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-        if (!names[n] || out[n].fd < 0) {
+        if (out[n].fd < 0) {
             r = -errno;
             free(names[n]);
             break;
@@ -511,11 +520,16 @@ static int read_entry(sd_bus *bus, const struct entry *e)
         }
     }
 
-    /* The game would keep the fds while it plays; this sample is done with them. */
-    for (i = 0; i < n; i++) {
-        close(members[i].fd);
-        free(names[i]);
+    /* A game would keep the set while it plays; this sample is done with it. */
+    err = ruya_rom_release_set(e->id, members, (size_t)n);
+    if (err < 0) {
+        printf("cannot remove the folder: %s\n", strerror(-err));
+        bad = 1;
+    } else {
+        printf("released: the fds are closed, the folder is removed\n");
     }
+    for (i = 0; i < n; i++)
+        free(names[i]);
     return bad;
 }
 
@@ -526,9 +540,9 @@ int main(int argc, char **argv)
     int n, i, status = 0, r;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (!((argc == 3 && strcmp(argv[1], "--pick") == 0) ||
-          (argc == 2 && strcmp(argv[1], "--held") == 0))) {
-        fprintf(stderr, "usage: rom-reader --pick <system> | --held\n");
+    if (!(argc == 1 || (argc == 2 && strcmp(argv[1], "--held") == 0) ||
+          (argc == 3 && strcmp(argv[1], "--pick") == 0))) {
+        fprintf(stderr, "usage: rom-reader [--held] | --pick <system>\n");
         return 2;
     }
     r = sd_bus_open_system(&bus);

@@ -7,7 +7,8 @@ import RuyaShell
 // sheet 560 u wide in the Shell's modal layer (it takes every key but Guide), placed beside the item
 // that opened it (a card or a pill), or at the right screen edge for a row or when neither side has
 // room. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
-// hairline divider before that row, for a destructive one); at most 8.
+// hairline divider before that row, for a destructive one); at most 8. The sheet never passes the room between the top
+// safe-area edge and the hint bar: at a large UI size the rows that do not fit scroll, whole rows at a time.
 //
 //   open(anchor, kind, name, rows, note)   kind: "card" | "pill" | "row"; `name`: the title, a string, or
 //   { name, tail } for a device's name whose address tail stays whole when the line is cut (TailText, RUY-1176)
@@ -90,9 +91,43 @@ FocusScope {
     readonly property real bodyLineBox: Math.round(Theme.typeBody * Theme.lineFactor * u)
     readonly property real noteLineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real noteHeight: note.length > 0 ? noteText.lineCount * noteLineBox : 0
+    // The lowest a sheet may reach: the hint bar's band starts here.
+    readonly property real bottomLimit: height - marginY - (Theme.glyphSize + Theme.spaceM) * u
+    // What stands under the rows: the note, and the sheet's lower padding.
+    readonly property real footHeight: (note.length > 0 ? Theme.spaceS * u + noteHeight : 0) + Theme.spaceS * u
+    // As many whole rows as the room has, wherever they are scrolled to (at least one), and the height that shows them: the
+    // same at every scroll place, so the sheet never changes its size under the keys.
+    readonly property int visibleRows: {
+        for (let n = rowCount; n > 1; --n) {
+            if (rowsSpan(n) <= bottomLimit - marginY - bodyTop - footHeight + 0.5)
+                return n
+        }
+        return Math.min(1, rowCount)
+    }
+    readonly property real viewHeight: rowCount > 0 ? rowsSpan(visibleRows) : 0
+    // The height of `n` rows that follow each other, where they are tallest (a divider among them).
+    function rowsSpan(n) {
+        let span = 0
+        for (let i = 0; i + n <= rowTops.length; ++i)
+            span = Math.max(span, rowTops[i + n - 1] - rowTops[i] + rowHeight)
+        return span
+    }
+    // The row at the top of the view, and the last one in it.
+    property int firstRow: 0
+    readonly property int lastRow: firstRow + visibleRows - 1
+    // The focused row is in view, with the row before and the row after it when three fit (as SettingsPane does); scrolls as
+    // little as it can.
+    function keepInView() {
+        const ahead = visibleRows > 2 ? 1 : 0
+        const top = Math.max(Math.min(firstRow, current - ahead), current + ahead - visibleRows + 1)
+        firstRow = Math.max(0, Math.min(rowCount - visibleRows, top))
+    }
+    onVisibleRowsChanged: keepInView()
+    onRowTopsChanged: keepInView()
+
     readonly property real sheetHeight: {
         if (rowCount > 0)
-            return bodyTop + rowsHeight + (note.length > 0 ? Theme.spaceS * u + noteHeight : 0) + Theme.spaceS * u
+            return bodyTop + viewHeight + footHeight
         const line = note.length > 0 ? noteHeight : emptyText.lineCount * bodyLineBox
         return bodyTop + line + Theme.spaceL * u
     }
@@ -120,6 +155,7 @@ FocusScope {
         rows = newRows
         current = 0
         currentId = rows.length > 0 ? rows[0].id : ""
+        keepInView()
         returnTo = Window.activeFocusItem
         place()
         shown = true
@@ -178,6 +214,7 @@ FocusScope {
             return
         current = next
         currentId = rows[next].id
+        keepInView()
         Sfx.navigate()
     }
 
@@ -190,6 +227,7 @@ FocusScope {
         const at = rows.findIndex(r => r.id === currentId)
         current = at >= 0 ? at : Math.max(0, Math.min(rows.length - 1, current))
         currentId = rows[current].id
+        keepInView()
         if (shown)
             place()
     }
@@ -208,7 +246,6 @@ FocusScope {
         const w = sheetWidth
         const h = sheetHeight
         const rightEdge = menu.width - marginX
-        const bottomLimit = menu.height - marginY - (Theme.glyphSize + Theme.spaceM) * u
         let side = "edge"
         let x = rightEdge - w
         let y = 0
@@ -393,7 +430,7 @@ FocusScope {
             objectName: "optionsNote"
             visible: menu.note.length > 0
             x: (Theme.spaceS + Theme.spaceL) * menu.u
-            y: menu.rowCount > 0 ? menu.bodyTop + menu.rowsHeight + Theme.spaceS * menu.u : menu.bodyTop
+            y: menu.rowCount > 0 ? menu.bodyTop + menu.viewHeight + Theme.spaceS * menu.u : menu.bodyTop
             width: menu.sheetWidth - 2 * (Theme.spaceS + Theme.spaceL) * menu.u
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -404,101 +441,115 @@ FocusScope {
             lineHeight: menu.noteLineBox
         }
 
-        // The rows share one coordinate space with the glide, so the highlight can move between them.
         Item {
-            id: rowsLayer
-            objectName: "optionsRows"
+            id: rowsView
+            objectName: "optionsView"
             x: Theme.spaceS * menu.u
             y: menu.bodyTop
             width: menu.innerWidth
-            height: menu.rowsHeight
+            height: menu.viewHeight
+            clip: menu.visibleRows < menu.rowCount
 
-            FocusGlide {
-                id: glide
-                objectName: "optionsGlide"
-                u: menu.u
-                orientation: Qt.Vertical
-                shown: menu.shown && menu.rowCount > 0
-            }
+            // The rows share one coordinate space with the glide, so the highlight can move between them.
+            Item {
+                id: rowsLayer
+                objectName: "optionsRows"
+                y: -(menu.rowTops[menu.firstRow] ?? 0)
+                width: menu.innerWidth
+                height: menu.rowsHeight
 
-            Repeater {
-                id: rowRepeater
-                model: menu.rows
+                FocusGlide {
+                    id: glide
+                    objectName: "optionsGlide"
+                    u: menu.u
+                    orientation: Qt.Vertical
+                    shown: menu.shown && menu.rowCount > 0
+                }
 
-                delegate: Item {
-                    id: row
+                Repeater {
+                    id: rowRepeater
+                    model: menu.rows
 
-                    required property int index
-                    required property var modelData
-                    readonly property bool focused: menu.current === index && menu.shown
+                    delegate: Item {
+                        id: row
 
-                    objectName: "optionsRow_" + modelData.id
-                    y: menu.rowTops[index] ?? 0
-                    width: menu.innerWidth
-                    height: menu.rowHeight
+                        required property int index
+                        required property var modelData
+                        readonly property bool focused: menu.current === index && menu.shown
+                        // The scroll cue of every scrolling list: the first or last row in view while more lie beyond it.
+                        readonly property bool peek: !focused && ((index === menu.firstRow && index > 0)
+                                                                  || (index === menu.lastRow && index < menu.rowCount - 1))
 
-                    Accessible.role: Accessible.MenuItem
-                    Accessible.name: modelData.label
-                    Accessible.focusable: true
-                    Accessible.focused: focused
+                        objectName: "optionsRow_" + modelData.id
+                        y: menu.rowTops[index] ?? 0
+                        width: menu.innerWidth
+                        height: menu.rowHeight
+                        opacity: peek ? Theme.peekOpacity : 1
+                        Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
 
-                    onFocusedChanged: if (focused) glide.target = row
-                    Component.onCompleted: if (focused) glide.target = row
+                        Accessible.role: Accessible.MenuItem
+                        Accessible.name: modelData.label
+                        Accessible.focusable: true
+                        Accessible.focused: focused
 
-                    // The fill of the focused row: the glide's, else this one (the glide cannot show).
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: height / 2
-                        color: row.focused && !glide.active ? Theme.focusFill : "transparent"
-                    }
-                    // The ring is on the row at once; the fill glides.
-                    Rectangle {
-                        objectName: "optionsRing"
-                        anchors.fill: parent
-                        radius: height / 2
-                        color: "transparent"
-                        border.width: row.focused ? Theme.focusRingWidth * menu.u : 0
-                        border.color: Theme.focusRing
-                    }
-                    Icon {
-                        id: rowIcon
-                        x: Theme.spaceL * menu.u
-                        anchors.verticalCenter: parent.verticalCenter
-                        u: menu.u
-                        name: row.modelData.icon ?? ""
-                        filled: row.focused
-                        color: Theme.text
-                    }
-                    Text {
-                        objectName: "optionsLabel"
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: rowIcon.x + Theme.iconM * menu.u + Theme.spaceS * menu.u
-                        width: parent.width - x - Theme.spaceL * menu.u
-                        textFormat: Text.PlainText
-                        maximumLineCount: 1
-                        elide: Text.ElideRight
-                        text: row.modelData.label
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * menu.u
+                        onFocusedChanged: if (focused) glide.target = row
+                        Component.onCompleted: if (focused) glide.target = row
+
+                        // The fill of the focused row: the glide's, else this one (the glide cannot show).
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: row.focused && !glide.active ? Theme.focusFill : "transparent"
+                        }
+                        // The ring is on the row at once; the fill glides.
+                        Rectangle {
+                            objectName: "optionsRing"
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: "transparent"
+                            border.width: row.focused ? Theme.focusRingWidth * menu.u : 0
+                            border.color: Theme.focusRing
+                        }
+                        Icon {
+                            id: rowIcon
+                            x: Theme.spaceL * menu.u
+                            anchors.verticalCenter: parent.verticalCenter
+                            u: menu.u
+                            name: row.modelData.icon ?? ""
+                            filled: row.focused
+                            color: Theme.text
+                        }
+                        Text {
+                            objectName: "optionsLabel"
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: rowIcon.x + Theme.iconM * menu.u + Theme.spaceS * menu.u
+                            width: parent.width - x - Theme.spaceL * menu.u
+                            textFormat: Text.PlainText
+                            maximumLineCount: 1
+                            elide: Text.ElideRight
+                            text: row.modelData.label
+                            color: Theme.text
+                            font.pixelSize: Theme.typeBody * menu.u
+                        }
                     }
                 }
-            }
 
-            // Hairlines before the rows that ask for one, in the doubled gap above them.
-            Repeater {
-                model: menu.rows
+                // Hairlines before the rows that ask for one, in the doubled gap above them.
+                Repeater {
+                    model: menu.rows
 
-                delegate: Rectangle {
-                    required property int index
-                    required property var modelData
+                    delegate: Rectangle {
+                        required property int index
+                        required property var modelData
 
-                    objectName: "optionsDivider_" + modelData.id
-                    visible: index > 0 && modelData.divider === true
-                    x: Theme.spaceL * menu.u
-                    width: menu.innerWidth - 2 * Theme.spaceL * menu.u
-                    height: Theme.hairlineAt(menu.u)
-                    y: (menu.rowTops[index] ?? 0) - menu.rowGap - menu.dividerDelta + Theme.spaceXs * menu.u
-                    color: Theme.glassBorder
+                        objectName: "optionsDivider_" + modelData.id
+                        visible: index > menu.firstRow && index <= menu.lastRow && modelData.divider === true
+                        x: Theme.spaceL * menu.u
+                        width: menu.innerWidth - 2 * Theme.spaceL * menu.u
+                        height: Theme.hairlineAt(menu.u)
+                        y: (menu.rowTops[index] ?? 0) - menu.rowGap - menu.dividerDelta + Theme.spaceXs * menu.u
+                        color: Theme.glassBorder
+                    }
                 }
             }
         }

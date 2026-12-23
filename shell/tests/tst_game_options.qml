@@ -36,8 +36,8 @@ Item {
         function optionsPage() { return find("page_gameOptions") }
         function picker() { return find("playWithPicker") }
         function row() { return find("playWithRow") }
-        // The arguments of the `i`th playWithSet as an array (a SignalSpy keeps an Arguments object).
-        function stored(i) { return Array.from(storedSpy.signalArguments[i]) }
+        // The key, app, all and status of the `i`th playWithSet as an array (a SignalSpy keeps an Arguments object).
+        function stored(i) { return Array.from(storedSpy.signalArguments[i]).slice(0, 4) }
         function lastToast() { return Notifications.model.get(Notifications.model.count - 1) }
 
         function init() {
