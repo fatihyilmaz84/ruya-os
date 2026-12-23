@@ -264,14 +264,16 @@ The art slots are the contract between you and the shell. The shell never shows 
 | `icon` | PNG or WebP, **square**, 1024x1024 recommended, 512x512 at least, RGBA, at most 2 MB. Full bleed: the shell rounds the corners itself, so do not pre-round. | Library rows, Store, toasts. **Required.** |
 | `logo` | PNG or WebP with transparency, at least 256 px high, at most 4:1 wide, light colours, at most 2 MB. | The Home hero title. Optional (your `name` is used as text). |
 | `hero` | WebP, JPEG or PNG, **16:9** (within 1 %), 3840x2160 recommended, 1920x1080 at least, at most 8 MB. | Home hero, the 16:9 card, the launch splash, the page backdrop. |
-| `cover` | WebP, JPEG or PNG, **2:3**, 1200x1800 recommended, 600x900 at least, at most 4 MB. | The Library grid. |
-| `screenshots[]` | 16:9, at least 1280x720, at most 4 MB each, 1 to 20. | The detail page. |
+| `cover` | WebP, JPEG or PNG, **2:3**, 1200x1800 recommended, 600x900 at least, at most 4 MB. | The Library grid; behind a game on Home when it has no hero and no screenshot. |
+| `screenshots[]` | 16:9, at least 1280x720, at most 4 MB each, 1 to 20. | The detail page; the first one behind a game on Home when it has no hero. |
 | `trailer` | WebM (VP9 or AV1, Opus) or MP4 (H.264, AAC), at most 120 s, 1080p60, 80 MB; plus a 16:9 `poster`. | The detail page. |
 | `preview` | WebM or MP4 **without audio**, at most 15 s, 720p30, 8 MB. | A muted loop on the Home hero. |
 
 No animated images (GIF, APNG, animated WebP), no SVG, no EXIF (it is stripped). A colour profile is converted to sRGB and dropped; one that cannot be read, or is not RGB, is refused (`art.colour_profile`). A store-bound package carries no ads, price, rating or "buy now" in its art or text.
 
 ### Composing the hero
+
+Home draws the first of these behind a game: `hero`, the first of `screenshots[]`, `cover`. Behind an app it draws `hero` only, never a screenshot or the cover.
 
 The shell lays text and cards over the hero. Keep the subject where nothing covers it:
 

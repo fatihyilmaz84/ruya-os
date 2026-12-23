@@ -23,7 +23,7 @@ import RuyaShell
 // Not now keeps the pad quiet: over a game until that game exits, over Home until the pad disconnects
 // or the profile changes.
 //
-// Wake mode (RUY-707, ADR-017 amendment 7): a resume from sleep (`wake()`, from IdleClock.resumed) while
+// Wake mode (RUY-707, ADR-017 point 13): a resume from sleep (`wake()`, from IdleClock.resumed) while
 // seat 1 has no connected pad opens step "pick" with no asking pad: the signed-in profile's card first
 // and focused ("Continue as <name>."), the other kept profiles after it (Accept = Switch, through its
 // PIN), no Guest card and no Not now. Accept on the signed-in card, Back and Guide continue (no PIN):
