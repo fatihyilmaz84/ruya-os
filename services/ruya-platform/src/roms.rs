@@ -5311,9 +5311,15 @@ pub(crate) mod tests {
         *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Failed);
         assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Failed);
         assert_eq!((t.notices(), t.listed()), (vec![], 1), "still open");
+        let counted = || {
+            let inst = ("p1".to_owned(), crate::door::tests::scope_of(APP, "1"));
+            handler(&mut t.door()).expect("roms").refused(&inst)
+        };
+        assert_eq!(counted(), 0, "an answer that did not go through");
         assert!(rows(&t).is_empty());
         *t.gd.fail.lock().expect("fake") = None;
         assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        assert_eq!(counted(), 1, "once");
         assert_eq!(rows(&t), [(rom_key(&sha1(1)), false)]);
         for _ in 0..MAX_REFUSALS {
             refused(&t, &apps[1], &[sha1(99)]);

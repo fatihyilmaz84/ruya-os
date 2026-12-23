@@ -772,6 +772,18 @@ impl Ctx {
             .collect())
     }
 
+    /// Waits until the player is asked `request`: a stored allow is looked up first, after the reply.
+    fn shown(&self, request: &str) -> Result<(), String> {
+        let until = Instant::now() + PATIENCE;
+        while !self.waiting()?.iter().any(|w| w.0 == request) {
+            if Instant::now() > until {
+                return Err("the request is not shown to the player".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
     /// The manager door's requests the shell is shown (Manage.ListAccessRequests, the records
     /// with an `action`).
     fn manage_waiting(&self) -> Result<Vec<ManageShown>, String> {
@@ -1846,6 +1858,7 @@ pub const CASES: &[Case] = &[
             let set = ctx.set_key(&app, &format!("rom.{absent}"), true)?;
             ctx.expect(SET, &set, Status::Ok)?;
             let request = ctx.request(&mut app, "hash", &dumps(&absent, &unset))?;
+            ctx.shown(&request)?;
             ctx.answer(&request, "once", &[BIG], Status::Ok)?;
             ctx.response(&mut app, &request, Status::Ok, &[BIG])
         },
