@@ -621,7 +621,10 @@ Item {
             { name: "play-shots", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => down(1) },
             { name: "play-information", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("fact_appId") },
             { name: "play-manage", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("detailUninstall") },
-            { name: "installed", mock: "art:" + artFixtures, params: { id: "flatpak:org.example.Racer" } },
+            { name: "installed", mock: "art:" + artFixtures, params: { id: "flatpak:org.example.Racer" }, before: () => {
+                Store.install("org.example.Racer")          // its picture has a colour; Block Puzzle's is near black
+                tryVerify(() => Store.app("org.example.Racer").installed === true, 8000)
+            } },
             { name: "activity", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => downTo("detailActivity") },
             { name: "not-installed", mock: "", params: { appId: "org.example.Racer" } },
             { name: "job", mock: "", params: { appId: "org.example.Racer" }, before: () => {
