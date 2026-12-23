@@ -1458,13 +1458,13 @@ Item {
                 { name: "grid-versions", prepare: () => { seedCovers(); seedVersions() } },
                 { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") },
                 // The "Default app" row's states, the focus on it.
-                { name: "row-app", prepare: () => RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"], "DuckStation") },
-                { name: "row-choose", prepare: () => RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"]) },
-                { name: "row-none", prepare: () => RomsManage.mockSetApps("system:psx", []) },
-                { name: "row-failed", prepare: () => RomsManage.mockFail("DefaultApp", "failed") }
+                { name: "row-app", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"], "DuckStation") } },
+                { name: "row-choose", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", ["DuckStation", "Beetle PSX"]) } },
+                { name: "row-none", prepare: () => { seedSet(); RomsManage.mockSetApps("system:psx", []) } },
+                { name: "row-failed", prepare: () => { seedSet(); RomsManage.mockFail("DefaultApp", "failed") } }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
-                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions"] },
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions", "row-app", "row-none"] },
                                 { w: 1920, h: 1080, tag: "ui150-1080", scale: 1.5, only: ["grid-versions"] },
                                 { w: 1920, h: 1080, tag: "ui200-1080", scale: 2, only: ["grid-versions"] }]) {
                 for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
