@@ -1,7 +1,7 @@
 # RuyaOS — Overview, Architecture & Decisions
 
 Status: **Draft v1** (consolidated 2026-10-22 from the three research docs; see `docs/REVIEW.md`).
-Companion specs: [01-platform](01-platform.md) · [02-shell](02-shell.md) · [03-services-and-apps](03-services-and-apps.md) · [04-design-system](04-design-system.md) · [05-play-packages](05-play-packages.md) (draft)
+Companion specs: [01-platform](01-platform.md) · [02-shell](02-shell.md) · [03-services-and-apps](03-services-and-apps.md) · [04-design-system](04-design-system.md) · [05-play-packages](05-play-packages.md) (draft) · [08-saves](08-saves.md) (draft)
 
 ## 1. Vision
 
@@ -1707,3 +1707,49 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 - Only the shell and root can call `ListItems`. ruya-platform keeps its two methods, so a sandboxed app learns nothing new.
 - The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
 - `PutProfileItems` stays root only, by policy and by uid check.
+
+### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Proposed (RUY-135, 2026-12-23), for the lead and the architect; to be built by SV-1 of `08-saves.md`*
+
+**Context.** The owner wants developers to create save games and save states easily (2026-12-23). ADR-020 planned `Paths(kind, game)` over D-Bus, RUY-148 a run-time `RegisterSaves`. A sandboxed app already owns a private, writable folder per profile (`03` §4.5a).
+
+**Decision.**
+1. Slots are folders under `$XDG_DATA_HOME/saves` and `states` with a `slot.json`; its rename is the only commit point and it names the current and the previous data by SHA-256 (`08-saves.md` §2.2).
+2. The SDK is a small library over that format, with no bus call. Anyone may write the format without it.
+3. Paths, not fds. The app may write there anyway, so a service in the path protects nothing and could lose a save when it is down, restarts or is rate-limited. No fd of a profile's file could leave a service either (`may_leave`).
+4. A ROM's saves are keyed by its primary SHA-1, not the random entry id.
+5. The OS never makes or loads a state. A state carries a `compat` id and is refused when it does not fit.
+6. Which paths are saves is declared in `/app/share/ruya/saves.json` or `play.json`, not in AppStream (ADR-046's split).
+
+**Rejected.** Save bytes through `Platform1` (point 3). `RegisterSaves` at run time: a second truth beside the files. A database per app: harder to copy, repair and write from any engine.
+
+**Consequences.** `GameData1.Paths` and `RegisterSaves` are not built for saves. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`; it only harms itself.
+
+### ADR-067 — `ruya-saves` decides, an agent as the profile user acts, ruya-session runs it — *Proposed (RUY-135, 2026-12-23), for the architect; to be measured by RUY-136, built by SV-3 to SV-5 of `08-saves.md`*
+
+**Context.** ADR-028 asks for a saves manager with snapshots and undo; ADR-023 and ADR-045 keep root and system services out of profile homes.
+
+**Decision.**
+1. A system service `ruya-saves` (own user, no capability, no network, no home) holds the rules, the signed-in profile's catalogue in memory, and jobs. It stores nothing per profile.
+2. A short-lived `ruya-saves-agent` does all file work as the profile user, in ADR-045's shape but with write access. ruya-session starts it, since it alone knows whether the app runs, and holds a launch while the agent writes.
+3. Older versions live in the profile's own home, one folder per app, so they end with the profile and leave with the app's data.
+4. The Saves app is a manager app with a door of its own, `Platform1.SavesManage`. `manager-apps` names the door per id; no manager app opens another's door. This is the second entry of ADR-022's first-party exception and needs the owner's yes (`08-saves.md` §11, O-1).
+5. What can be undone inside the profile acts at once; the rest goes through the shell's card.
+
+**Rejected.** The same work in `ruya-gamedata`: ADR-056 gives it one root, the shared collection, and it must not learn about homes. In `ruya-store` as root (the old RUY-75). A daemon per profile: a process for each profile for work that happens when a game ends. Watching files: a run at the end of a game and at sign-in finds every change.
+
+**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status. `ruya-artvet` gets a second peer and a role (amends ADR-063 point 1). The fd rule moves to a shared crate.
+
+### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Proposed (RUY-135, 2026-12-23), for the lead and the architect; to be built by RUY-148*
+
+**Context.** Owner, 2026-12-23: a second emulator may use the in-game saves of the first, asked the first time like the ROM permission, changeable in Settings; states never carry over.
+
+**Decision.**
+1. The receiving app asks (`Platform1.Saves.RequestSharedSave`) for a ROM it holds a grant for and a named format. The console copies the newest fitting save of another app into the receiver's inbox; the receiver commits it to its own slot.
+2. Permission `saves.shared` per profile and receiving app: allow, deny, ask (ADR-064 applies).
+3. The console remembers the hash both had at the last hand-over. One side changed: it is the newer one. Both changed: the player is asked, also with Always.
+4. The receiver's saves get an older version before anything is delivered.
+5. "Nothing there" and "refused" are one answer.
+
+**Rejected.** One shared folder: two writers, and one emulator's bug damages the other's save. Automatic sync at each save: it needs both apps' state while one runs.
+
+**Consequences.** Only emulators that use the slot format and a listed raw format take part.

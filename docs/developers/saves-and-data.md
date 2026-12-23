@@ -188,7 +188,8 @@ Apps survive suspend (the console does not stop them): they are frozen right bef
 - **Updates** never touch it. The OS can be updated or rolled back without losing a save.
 - **Uninstall** keeps it by default: the Store's uninstall has an "Also delete my data" switch that starts off, so reinstalling finds the player's progress again. Deleting the data is an explicit choice, and removes only your app's directory (of every profile; the "Keep saves?" wording and a per-profile choice are **planned**, T-215).
 - **Deleting a profile** removes that profile's whole home, including your data in it.
-- **Backup and restore to a USB drive** (**planned**, T-215): the console will copy `data/` and `config/` of your app (never `cache/`) for a profile into a `.tar.zst` archive with a `manifest.json` (app id, app version, profile name, time, sizes, SHA-256) on the player's drive, and restore it later; it restores only into an installed app and keeps the previous data aside first.
+- **Named slots, older versions and a Saves app** (**planned**, [the saves spec](../specs/08-saves.md)): a small library for save games and save states, and copies the console keeps by itself. What this page says goes on working without it.
+- **Backup and restore to a USB drive** (**planned**, RUY-75): the console will copy `data/` and `config/` of your app (never `cache/`) for a profile into a `.tar.zst` archive with a `manifest.json` (app id, app version, profile name, time, sizes, SHA-256) on the player's drive, and restore it later; it restores only into an installed app and keeps the previous data aside first.
 - **Cloud saves:** not provided by the console. If your game has its own cloud sync, it works over the normal network permission.
 
 ## If your app does not follow this
@@ -201,7 +202,7 @@ flatpak run --command=sh org.example.Game
 find $XDG_DATA_HOME $XDG_CONFIG_HOME $XDG_CACHE_HOME -type f -mmin -5
 ```
 
-**Planned:** two AppStream custom keys to narrow the backup when your layout is unusual: `x-ruya-save-paths` (a comma-separated list of paths relative to `$XDG_DATA_HOME`: only these are backed up) and `x-ruya-cache-paths` (extra paths under `data/` to leave out). Until they exist, the whole of `data/` and `config/` is used.
+**Planned:** a file in your app, `/app/share/ruya/saves.json`, to name your saves when your layout is unusual ([the saves spec](../specs/08-saves.md), 2.6). Until it exists, the whole of `data/` and `config/` is used.
 
 ## Checklist before you publish
 
