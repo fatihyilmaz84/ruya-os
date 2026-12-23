@@ -21,7 +21,7 @@ Item {
 
         // An item played `played` (0: never) and in the library for `age` days (undefined: not known).
         function item(id, played, age) {
-            return { id: id, lastPlayed: played, added: age === undefined ? 0 : now - age * day, installations: [{ id: id }] }
+            return { id: id, title: id, lastPlayed: played, added: age === undefined ? 0 : now - age * day, installations: [{ id: id }] }
         }
         function played(count) {
             return Array.from({ length: count }, (_, n) => item("p" + n, 1000 - n))
@@ -44,6 +44,27 @@ Item {
             model.layout = [{ id: "added", hidden: false }, { id: "continue", hidden: true }, { id: "pinned", hidden: false }]
             compare(seen(model), "added:b;pinned:b")
             compare(model.rows.map(r => r.title), ["Recently added", "Pinned"])
+        }
+
+        // The stored Home may name an item by any of its installations (they were linked after it was read).
+        function test_pinned_and_hidden_are_asked_by_item() {
+            const linked = { id: "a", title: "A", lastPlayed: 9, added: 0, installations: [{ id: "a" }, { id: "a2" }] }
+            const model = make({ items: [linked, item("b", 5)], pinnedIds: ["a2"], hiddenIds: ["b", "gone"] })
+            compare([model.isPinned("a"), model.isPinned("b"), model.isPinned("gone")], [true, false, false])
+            compare([model.isHidden("a"), model.isHidden("b")], [false, true])
+            model.hiddenIds = ["a2"]
+            compare([model.isHidden("a"), model.isHidden("b")], [true, false])
+        }
+
+        // What Settings > Home lists: each row with its name, hidden or not, and the hidden items by title.
+        function test_every_row_and_the_hidden_items_have_their_names() {
+            const linked = { id: "a", title: "Zed", lastPlayed: 9, added: 0, installations: [{ id: "a" }, { id: "a2" }] }
+            const model = make({ items: [linked, item("b", 5), item("c", 0)], hiddenIds: ["a", "a2", "c", "gone"],
+                                 layout: [{ id: "added", hidden: true }, { id: "someday", hidden: false }, { id: "app:org.x.Y", hidden: false }, { id: "continue", hidden: false }] })
+            compare(model.allRows, [{ id: "added", title: "Recently added", hidden: true }, { id: "app:org.x.Y", title: "org.x.Y", hidden: false },
+                                    { id: "continue", title: "Continue playing", hidden: false }])
+            compare(model.hiddenItems.map(i => i.id), ["c", "a"], "each once")
+            compare(model.titleOf("someday"), "")
         }
 
         function test_no_row_before_the_home_is_read() {

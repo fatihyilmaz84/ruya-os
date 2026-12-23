@@ -128,10 +128,25 @@ Item {
             compare(game().suggestions, [play])
             compare(Library.item(play).suggestions, [racer])
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "link:" + play, "uninstall"])
+            compare(rowIds(), ["play", "details", "activity", "link:" + play, "pin", "hide", "uninstall"])
             compare(rowLabel("link:" + play), "Same game as the .play version?")
             keyClick(Qt.Key_Escape)
             focusOnTheCard()
+        }
+
+        // The most a card has: Pin, Hide and Uninstall… keep their places, the last Separate is left out (04 §5.7).
+        function test_the_menu_of_a_game_of_three_installations_stays_at_eight_rows() {
+            start()
+            link()
+            const n = answerSpy.count
+            Library.linkInstallations(racer, "flatpak:org.example.Puzzle")
+            tryCompare(answerSpy, "count", n + 1)
+            tryVerify(() => installIds().length === 3)
+            keyClick(Qt.Key_Menu)
+            const ids = rowIds()
+            compare(ids.length, 8)
+            compare(ids.filter((id, i) => i !== 4), ["play", "details", "gameOptions", "activity", "pin", "hide", "uninstall"])
+            verify(ids[4].startsWith("separate:"), ids[4])
         }
 
         function test_a_suggestion_links_and_the_library_shows_one_game() {
@@ -143,7 +158,7 @@ Item {
             compare(Library.item(play).id, undefined, "no game of its own any more")
             compare(game().launch, racer, "a link never changes what Play starts")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "gameOptions", "activity", "separate:" + play, "uninstall"],
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "separate:" + play, "pin", "hide", "uninstall"],
                     "Game options after Details (two installations); no Choose installation (RUY-1684)")
             compare(rowLabel("gameOptions"), "Game options")
             keyClick(Qt.Key_Escape)
@@ -354,6 +369,7 @@ Item {
         function test_the_game_page_says_which_installation_play_uses() {
             start()
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             keyClick(Qt.Key_Right)                      // Details
             keyClick(Qt.Key_Return)
@@ -425,9 +441,10 @@ Item {
             verify(tc.shell.heroRunning, "the hero")
             compare(find("homePlay").text, "Resume")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["close", "details", "gameOptions", "activity"], "no Play, and the game cannot change while it runs")
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"], "no Play, and the game cannot change while it runs")
             keyClick(Qt.Key_Escape)
             focusOnTheCard()
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             keyClick(Qt.Key_Up)
@@ -438,7 +455,7 @@ Item {
             wait(50)                                    // the Return that opened it is released
             keyClick(Qt.Key_Menu)
             compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["close", "details", "gameOptions", "activity"], "the Games card too")
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"], "the Games card too")
             keyClick(Qt.Key_Escape)
         }
 
@@ -513,7 +530,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homeRow_continue").focused, 2000)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["resume", "close", "details", "gameOptions", "activity"])
+            compare(rowIds(), ["resume", "close", "details", "gameOptions", "activity", "pin", "hide"])
             const n = launchedSpy.count
             keyClick(Qt.Key_Return)                     // Resume
             tryVerify(() => app.activeFocus, 2000, "the .play's window is back")
@@ -531,7 +548,7 @@ Item {
                 keyClick(Qt.Key_Right)
             compare(tc.shell.heroItem.id, racer)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "uninstall"], "no Same game while the other game runs")
+            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"], "no Same game while the other game runs")
             keyClick(Qt.Key_Escape)
         }
 
@@ -578,6 +595,7 @@ Item {
                     settle()
                     grabImage(tc.shell).save(shotsDir + "/137-installations-rows-" + tag + ".png")
                     keyClick(Qt.Key_Escape)
+                    keyClick(Qt.Key_Up)
                     keyClick(Qt.Key_Up)
                     keyClick(Qt.Key_Right)              // Details: the game page's line
                     keyClick(Qt.Key_Return)

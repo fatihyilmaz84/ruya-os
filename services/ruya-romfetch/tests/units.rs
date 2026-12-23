@@ -7,8 +7,10 @@
 //! `vm-romfetch-check.sh unit` measures the same on a booted image.
 
 use ruya_contract_test::unit_files::{one, repo_file, values};
+use ruya_romfetch::fetch::GLOBAL_TIMEOUT;
 use ruya_romfetch::url::ALLOWED_HOSTS;
-use ruya_romfetch_wire::{PEER_USER, SOCKET};
+use ruya_romfetch_wire::{PEER_USER, SESSION_TIME, SOCKET};
+use std::time::Duration;
 
 const HELPER_USER: &str = "ruya-romfetch";
 const EXEC: &str = "/usr/libexec/ruya-romfetch";
@@ -138,7 +140,10 @@ fn the_helper_has_its_seccomp_filter_and_its_limits() {
     assert_eq!(values(&helper, "SystemCallFilter"), ["@system-service"]);
     assert_eq!(one(&helper, "SystemCallArchitectures"), "native");
     assert_eq!(one(&helper, "MemoryMax"), "512M");
+    // The last request a session takes, its whole budget, and 30 s for its vetting.
+    let longest = SESSION_TIME + GLOBAL_TIMEOUT + Duration::from_secs(30);
     assert_eq!(one(&helper, "RuntimeMaxSec"), "3min");
+    assert_eq!(longest, Duration::from_secs(3 * 60));
     let tasks: u32 = one(&helper, "TasksMax").parse().expect("a number");
     assert!(
         (2..=8).contains(&tasks),

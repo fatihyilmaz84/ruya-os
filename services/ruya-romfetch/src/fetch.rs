@@ -16,9 +16,16 @@
 //!   status is refused;
 //! - a declared `Content-Length` over the caller's cap is refused before a body byte is read,
 //!   and the streamed body is cut off one byte past the cap (a chunked body has no length);
+//! - a 404's body is read to its end ([`MAX_NOT_FOUND`]), else the connection could not be used
+//!   again;
 //! - a body shorter than its `Content-Length`, or a chunked body that ends without its last
 //!   chunk, is refused: the dat parser cannot tell a dat cut between two games from a whole one
 //!   (RUY-1417), so the length is this client's check.
+//!
+//! **One connection** (ADR-048 A35 point 1, RUY-1442). The agent keeps the one idle connection a
+//! whole body left open, for the session's next GET ([`SESSION_TIME`]); any refusal but a 404
+//! closes it. Every rule above holds for each GET (`tests/session.rs` counts the handshakes, so a
+//! ureq upgrade cannot end the reuse unseen).
 //!
 //! **The seam.** An [`Endpoint`] is the hosts, the port and the roots: production builds it from
 //! the ExecStart hosts, [`PORT`] and the CA bundle; the tests from `127.0.0.1`, their own port
@@ -32,6 +39,7 @@ use std::time::Duration;
 use rustls::crypto::CryptoProvider;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::CertificateDer;
+use ruya_romfetch_wire::SESSION_TIME;
 use ureq::http::{StatusCode, Uri};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 use ureq::Agent;
@@ -44,6 +52,8 @@ pub const PORT: u16 = 443;
 pub const CA_BUNDLE: &str = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem";
 /// The largest CA bundle read (Fedora's is about 220 KB).
 pub const MAX_CA_BUNDLE: u64 = 4 * 1024 * 1024;
+/// The most of a 404's body that is read (GitHub's is 14 bytes).
+pub const MAX_NOT_FOUND: u64 = 1024;
 /// The User-Agent: what the helper is, nothing about the console.
 pub const USER_AGENT: &str = "RuyaOS-romfetch";
 
@@ -232,6 +242,8 @@ impl Client {
             // The status is this client's rule (a 3xx is never a body).
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
+            .max_idle_connections(1)
+            .max_idle_age(SESSION_TIME)
             .timeout_connect(Some(timeouts.connect))
             .timeout_recv_response(Some(timeouts.receive_response))
             .timeout_recv_body(Some(timeouts.receive_body))
@@ -306,6 +318,9 @@ impl Fetch for Client {
             return Err(FetchError::Redirect(status.as_u16()));
         }
         if status == StatusCode::NOT_FOUND {
+            // A longer body, or one that fails, costs the connection and nothing else.
+            let body = response.body_mut().with_config().limit(MAX_NOT_FOUND);
+            let _ = body.read_to_vec();
             return Err(FetchError::NotFound);
         }
         if status != StatusCode::OK {

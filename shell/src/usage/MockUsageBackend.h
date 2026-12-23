@@ -41,6 +41,8 @@ public:
     void setLastPlayed(const QString &profile, const QHash<QString, qint64> &times) { m_ownRecords.insert(profile, times); }
     // From now on readLastPlayed gets no answer until this is ended (then the last one asked is answered), or answers "failed".
     void holdLastPlayed(bool hold);
+    // The next readLastPlayed is answered `ms` later, with what is true when it was asked.
+    void delayNextLastPlayed(int ms) { m_lastPlayedDelayMs = ms; }
     void failLastPlayed(bool fail) { m_failLastPlayed = fail; }
     int lastPlayedReads() const { return m_lastPlayedReads; }
     void touch(const QString &profile) { emit usageChanged(profile); }
@@ -66,6 +68,7 @@ private:
     bool m_failLastPlayed = false;
     QString m_heldFor; // the profile of the read that is held
     int m_lastPlayedReads = 0;
+    int m_lastPlayedDelayMs = 0;
     int m_lastLimit = 0; // the session limit of the last one
     QString m_failClear;
     QString m_failRefresh;

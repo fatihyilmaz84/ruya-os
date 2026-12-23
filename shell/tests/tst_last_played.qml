@@ -123,6 +123,27 @@ Item {
             compare(playing()[0], Library.items[0].id)
         }
 
+        // An answer from before the history was cleared, which comes while the newer one is still on its way (T-191): it
+        // must not bring the cleared times back, not even until that one is here.
+        function test_a_late_answer_is_dropped() {
+            const times = {}
+            times[racer] = late
+            start("unplayed", times)
+            tryVerify(() => Library.item(racer).lastPlayed === late)
+            Usage.mockLastPlayedDelayed(300)
+            compare(Usage.mockPendingReplies(), 1)
+            Usage.mockHoldLastPlayed(true)
+            const reads = Usage.mockLastPlayedReads()
+            Usage.clearHistory()
+            tryVerify(() => Usage.mockLastPlayedReads() === reads + 1)
+            compare(Library.item(racer).lastPlayed, 0)
+            tryVerify(() => Usage.mockPendingReplies() === 0, 2000)
+            compare(Library.item(racer).lastPlayed, 0, "the late answer was dropped")
+            Usage.mockHoldLastPlayed(false)
+            tryVerify(() => Usage.mockPendingReplies() === 0)
+            compare(Library.item(racer).lastPlayed, 0)
+        }
+
         function test_each_profile_has_its_own_order() {
             open("unplayed")
             const ada = {}

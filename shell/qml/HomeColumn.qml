@@ -23,11 +23,15 @@ Item {
     property real clearBottom: height   // where the hint shade starts: in the rows a row ends above it
     property string optionsOpenFor      // the id whose Options menu is open on the current card, or ""
     property bool optionsOffered: false // the hint bar names Options for the current card: it shows the options mark
+    property bool titleStops: false     // a row's title has a menu, so Up from its cards stops there
+    property string titleOptionsOpenFor // the row whose title's menu is open, or ""
     property var runState: null         // Shell.itemRunState
 
     readonly property bool empty: rowIds.count === 0
     // The player is in the rows. It stays so while a page or a menu that opened from a card has the focus.
     property bool inRows: false
+    // On the current row's title, not on its card. Its card stays the current one: the hero shows it, and Down goes back to it.
+    property bool onTitle: false
     property int currentRow: 0
     property HomeRow currentRowItem: null
     readonly property string currentRowId: currentRowItem ? currentRowItem.rowId : ""
@@ -55,6 +59,7 @@ Item {
 
     signal accepted()                   // Accept on the current card
     signal optionsRequested()           // the Options menu of the current card
+    signal titleOptionsRequested()      // the Options menu of the current row, on its title
     signal topReached()                 // Up from the first row
     signal lastRowGone()                // the current row left and none is below it: the hero takes the focus
 
@@ -95,6 +100,7 @@ Item {
         lost = false
         followed = null
         inRows = false
+        onTitle = false
         setRow(0)
     }
     // Back to the first card of the first row.
@@ -118,6 +124,7 @@ Item {
         lost = false
         followed = null
         inRows = true
+        onTitle = false
         setRow(to)
         currentRowItem.show(currentRowItem.indexOf(id))
         return true
@@ -131,10 +138,12 @@ Item {
         currentRowItem = rowViews.itemAt(index) as HomeRow
     }
 
-    function moveTo(index) {
+    // To row `index`: on its title, or on its card.
+    function moveTo(index, title) {
         followed = null
         hold.cancel()
         Sfx.navigate()
+        onTitle = title
         setRow(index)
     }
 
@@ -149,6 +158,8 @@ Item {
             for (let i = currentRow; i < rowIds.count && to < 0; ++i)
                 to = now.indexOf(rowIds.get(i).itemId)
             gone = to < 0
+            if (now[to] !== rowIds.get(currentRow).itemId)
+                onTitle = false     // the title left with its row
         }
         rowIds.sync(now)
         scroll.enabled = false
@@ -187,12 +198,20 @@ Item {
     onCurrentIdChanged: hold.cancel()
 
     Accessible.role: Accessible.List
-    Accessible.name: currentRowItem && currentRowItem.currentItem ? currentRowItem.currentItem.Accessible.name : ""
+    Accessible.name: !currentRowItem ? ""
+        : onTitle ? qsTr("%1, row %2 of %3", "The title of a row on Home; %1 is the title").arg(currentRowItem.title).arg(currentRow + 1).arg(rowIds.count)
+        : currentRowItem.currentItem ? currentRowItem.currentItem.Accessible.name : ""
 
     Keys.onPressed: event => {
         // Left and Right are visual: under a mirrored layout the next card is on the left.
         const next = LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
-        if (hold.press(event)) {
+        if (onTitle && (hold.isAcceptKey(event.key) || event.key === Qt.Key_Menu)) {
+            // It has nothing but its menu: Accept opens it on the press (02 §1.7).
+            followed = null
+            if (!event.isAutoRepeat)
+                column.titleOptionsRequested()
+            event.accepted = true
+        } else if (hold.press(event)) {
             followed = null
             event.accepted = true
         } else if (event.key === Qt.Key_Menu) {
@@ -202,20 +221,25 @@ Item {
             event.accepted = true
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
             followed = null
-            if (currentRowItem && currentRowItem.step(event.key === next ? 1 : -1))
+            if (!onTitle && currentRowItem && currentRowItem.step(event.key === next ? 1 : -1))
                 Sfx.navigate()
             event.accepted = true
         } else if (event.key === Qt.Key_Down) {
-            // The same place along the next row; its own last card is for coming back up.
-            if (currentRow + 1 < rowIds.count) {
+            // From the title to the row's own card. From a card to the same place along the next row (its title is only on the
+            // way up); that row's own last card is for coming back up.
+            if (onTitle) {
+                moveTo(currentRow, false)
+            } else if (currentRow + 1 < rowIds.count) {
                 const at = currentRowItem.currentIndex
-                moveTo(currentRow + 1)
+                moveTo(currentRow + 1, false)
                 currentRowItem.show(at)
             }
             event.accepted = true
         } else if (event.key === Qt.Key_Up) {
-            if (currentRow > 0)
-                moveTo(currentRow - 1)
+            if (titleStops && !onTitle && currentRowItem)
+                moveTo(currentRow, true)
+            else if (currentRow > 0)
+                moveTo(currentRow - 1, false)
             else
                 column.topReached()
             event.accepted = true
@@ -274,7 +298,9 @@ Item {
                 cardWidth: column.cardWidth
                 width: content.width
                 y: index * column.pitch
-                focused: column.activeFocus && column.currentRow === index
+                focused: column.activeFocus && column.currentRow === index && !column.onTitle
+                titleFocused: column.activeFocus && column.currentRow === index && column.onTitle
+                titleAnchored: column.titleOptionsOpenFor === itemId
                 entered: column.inRows && column.currentRow === index
                 optionsOpenFor: column.currentRow === index ? column.optionsOpenFor : ""
                 holdShown: column.currentRow === index && hold.ringShown

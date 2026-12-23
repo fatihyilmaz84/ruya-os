@@ -97,7 +97,9 @@ impl<'a> Cursor<'a> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{connect, peer_uid, receive, send, send_with_fds, shutdown, Received};
+pub use linux::{
+    connect, peer_uid, receive, receive_within, send, send_with_fds, shutdown, Received,
+};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -173,6 +175,26 @@ mod linux {
                 .flags
                 .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC),
         })
+    }
+
+    /// [`receive`], waiting at most `within`: `None` when nothing came in that time (at once for
+    /// zero). The socket keeps `within` as its receive timeout.
+    pub fn receive_within(
+        fd: BorrowedFd<'_>,
+        max_len: usize,
+        max_fds: usize,
+        within: Duration,
+    ) -> io::Result<Option<Received>> {
+        // For the socket a timeout of zero is none at all.
+        if within.is_zero() {
+            return Ok(None);
+        }
+        set_socket_timeout(fd, Timeout::Recv, Some(within))?;
+        match receive(fd, max_len, max_fds) {
+            Ok(got) => Ok(Some(got)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Send `message` as one message, whole (a cut one is an error), without `SIGPIPE`.
@@ -300,6 +322,34 @@ mod tests {
             peer_uid(b.as_fd()).is_some(),
             "a socketpair has credentials"
         );
+    }
+
+    /// RUY-1442: a receive with a limit gives up when nothing comes, takes a message that is there,
+    /// and sees the end of the connection as a message without a byte.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_receive_within_a_time_gives_up_without_a_message() {
+        use rustix::net::{socketpair, AddressFamily, SocketFlags, SocketType};
+        use std::os::fd::AsFd;
+        use std::time::Duration;
+        let (a, b) = socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .expect("pair");
+        let got = |ms| {
+            receive_within(b.as_fd(), 8, 0, Duration::from_millis(ms))
+                .expect("receive")
+                .map(|r| r.data)
+        };
+        assert_eq!(got(0), None);
+        assert_eq!(got(1), None);
+        send(a.as_fd(), b"next").expect("send");
+        assert_eq!(got(1), Some(b"next".to_vec()));
+        drop(a);
+        assert_eq!(got(1), Some(Vec::new()), "the end");
     }
 
     /// RUY-1418: a client connects to a listening path socket, and what it sends arrives whole on

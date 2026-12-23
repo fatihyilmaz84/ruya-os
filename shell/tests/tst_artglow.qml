@@ -633,7 +633,8 @@ Item {
                 verify(card.children[i].z <= ring.z)
             // The glow of a card at the left or top edge is not cut off: the list is larger than its place.
             const pad = Theme.glowPad * u
-            const at = card.mapToItem(find("storeRows"), 0, 0)
+            // The card's place in its row, not its drawn corner: that moves out as the focus scale grows.
+            const at = card.parent.mapToItem(find("storeRows"), card.x, card.y)
             verify(at.x >= pad - 0.5, "room left of the first card: " + at.x + " >= " + pad)
             verify(at.y >= Math.min(Theme.glowPad, Theme.spaceM) * u - 0.5, "room above the first row: " + at.y)
             const shadow = findChild(card, "cardLiftShadow")

@@ -303,7 +303,7 @@ Item {
             tryVerify(() => hintVerbs() === "accept Resume|back Back|options Options|tabPrev_tabNext Sections", 2000)
         }
 
-        function test_the_menu_of_a_running_app_resumes_and_closes() {
+        function test_the_menu_of_a_running_app_without_a_window_closes_it() {
             start("")
             openApps()
             const grid = find("appsGrid")
@@ -315,8 +315,8 @@ Item {
             verify(menu().shown, "Menu opens the card's menu")
             compare(menu().title, "Open Player")
             const ids = menu().rows.map(r => r.id)
-            verify(ids.includes("close"), "Close app is offered while it runs")
-            verify(ids.includes("details"))
+            compare(ids.slice(0, 2), ["details", "close"], "Close app is offered while it runs, never as the first row")
+            compare(menu().current, 0)
             verify(!ids.includes("play"), "no Open while it runs")
             compare(menu().rows.find(r => r.id === "close").label, "Close app")
             verify(grid.currentItem.anchored, "the card keeps its lift")

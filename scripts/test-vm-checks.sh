@@ -6183,7 +6183,7 @@ if tool == "busctl":
                 open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
                 log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
             elif on and waiting:   # ident_nofetch: the helper's fetch failed, as the service says it
-                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); not asked again until the next start\n")
+                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); asked again later\n")
             elif not on:
                 log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
             print('s "ok"')
@@ -7294,7 +7294,7 @@ def restart():
             continue
         body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
         open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
-        rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes" % len(body))
+        rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
         glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
@@ -7380,10 +7380,13 @@ if tool == "journalctl":
     unit = "gamedata" if "ruya-gamedata.service" in args else "romfetch"
     written = os.path.join(gd, "fake-journal-" + unit)
     if os.path.exists(written):
-        sys.stdout.write(open(written).read())
+        for n, line in enumerate(open(written)):
+            # -o short names the process: one for a whole session (two_helpers: one per request).
+            pid = 700 + (n if "two_helpers" in bugs else 0)
+            sys.stdout.write(("Dec 23 10:00:00 ruyaos ruya-romfetch[%d]: " % pid if "short" in args else "") + line)
         sys.exit(0)
     print("ruya-romfetch: dat nes: table of 13296 rows (0 duplicates, 2 invalid dropped), 1195889 bytes")
-    print("ruya-romfetch: art nes boxart: webp of 51234 bytes")
+    print("ruya-romfetch: art nes boxart: webp of 51234 bytes, vetted in 9 ms")
     print("ruya-romfetch: art nes boxart: refused: not-found (not found)")
     print("ruya-romfetch: refused: unknown-system")
     print("ruya-romfetch: refused: not-the-peer")
@@ -7396,6 +7399,19 @@ if tool == "systemd-analyze":
 if tool == "probe":
     # vm-roms-probe.py romfetch <request>: what the real helper answers each caller.
     req = args[1]
+    if len(args) > 2:
+        # RUY-1442: a session, several requests on one connection.
+        with open(os.path.join(gd, "fake-journal-romfetch"), "a") as journal:
+            for n, req in enumerate(args[1:]):
+                if n == 3 and "session_ends" in bugs:
+                    print("ENDED before an answer")
+                    sys.exit(0)
+                kind, missing = req.split(" ")[2], "no such game" in req
+                print("HEADER error not-found" if missing else "HEADER ok webp 51234\nBODY 51234 of 51234 webp")
+                print("SECONDS 0.%d1" % (n + 1))
+                journal.write("ruya-romfetch: art nes %s: %s\n" % (kind, "refused: not-found (not found)" if missing else "webp of 51234 bytes, vetted in 9 ms"))
+        print("EOF")
+        sys.exit(0)
     if "term" in bugs:
         os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     if who == "nobody":
@@ -7447,7 +7463,7 @@ rf_reset() {
 romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
-        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 \
+        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 ROMFETCH_SESSION_TRIES=1 \
         FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 rf_setting() { cat "$rf/gd/fake-artwork"; }
@@ -7467,7 +7483,9 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
     "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
-    "PASS: a multi-disc set's first disc title names a thumbnail" "ALL CHECKS PASSED"; do
+    "PASS: a multi-disc set's first disc title names a thumbnail" "PASS: one connection answers 4 pictures" \
+    "PASS: and the missing one between them is not-found" "PASS: one helper instance answered all 5" \
+    "    seconds per picture: 0.11 0.21 0.31 0.41 0.51" "    vetting: 9 ms, 9 ms, 9 ms, 9 ms," "ALL CHECKS PASSED"; do
     expect_contains "romfetch check: $want" "$out" "$want"
 done
 expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
@@ -7510,7 +7528,8 @@ for m in fetch art; do
 done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
-    "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
+    "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail" \
+    "session_ends:FAIL: one connection answered 2 pictures, want 4" "two_helpers:FAIL: the 5 answers came from helper instances with '1 1 1 1 1' answers each"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"
     expect_contains "romfetch art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "romfetch art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

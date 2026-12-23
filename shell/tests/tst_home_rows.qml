@@ -41,6 +41,10 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             launchedSpy.clear()
+            homeCallSpy.clear()
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
             Session.mockReset()
             size(1920, 1080)
         }
@@ -194,6 +198,7 @@ Item {
             fuzzyCompare(topOf(find("homeRow_continue")) - bottomOf(hero), Theme.spaceM * u, 0.01, "the hero moves with the row")
             verify(bottomOf(find("homeRow_continue")) <= find("hintShade").y + 0.5, "a whole row and its names")
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             tryVerify(() => column().lift === 0)        // the glide has ended, not only come within half a pixel
             verify(near(places(), data.rest), "at rest again: " + places())
             compare(hero.opacity, 1)
@@ -212,6 +217,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "")
             tryVerify(() => column().activeFocus)
             compare(column().lift, 1)
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => column().lift === 0)
             tc.shell.openDetails()
@@ -250,10 +256,12 @@ Item {
             keyClick(Qt.Key_Down)
             tryVerify(() => find("homeRow_continue").focused)
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Right)
             tryVerify(() => !find("homePlay").visible, 2000, "a Steam game has no Play")
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homeDetails").activeFocus, 2000, "Details is the first button then")
         }
@@ -279,6 +287,7 @@ Item {
             tryVerify(() => bottomOf(current()) < topOf(find("hintBar")), 2000, "clear of the hint bar")
             const above = () => data.stays ? bottomOf(find("homePlay")) : Math.max(bottomOf(find("sectionNav")), bottomOf(find("statusTray")))
             tryVerify(() => topOf(current()) > above(), 2000, "clear of what is above it: " + topOf(current()) + " > " + above())
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             tryCompare(hero, "opacity", 1)
@@ -414,6 +423,288 @@ Item {
             verify(find("homeRow_continue").focused)
         }
 
+        // ---- the player changes the Home (RUY-1882): the menus of a card and of a row's title ----
+
+        function menu() { return find("optionsMenu") }
+        function menuIds() { return menu().rows.map(r => r.id) }
+        function menuNow() {
+            keyClick(Qt.Key_Menu)
+            verify(menu().shown)
+            return menuIds()
+        }
+        // Chooses row `id` of the menu; its answer is in, and the changed Home is read.
+        function choose(id) {
+            if (!menu().shown)
+                menuNow()
+            for (let i = 0; i < 8 && menu().currentId !== id; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu().currentId, id)
+            change(() => keyClick(Qt.Key_Return))
+            verify(!menu().shown)
+        }
+        // The calls to the Library since the last look: "PinItem flatpak:x", with "hide" when it was asked to hide.
+        function calls() {
+            const out = homeCallSpy.signalArguments.map(a => a[0] + " " + a[1] + (a[3] ? " hide" : ""))
+            homeCallSpy.clear()
+            return out
+        }
+        function toasts() {
+            const out = []
+            for (let i = 0; i < Notifications.model.count; ++i)
+                out.push(Notifications.model.get(i).text + "/" + Notifications.model.get(i).detail)
+            return out
+        }
+        function hiddenToast(name) { return name + " is hidden/Show it again in Settings > Home." }
+        function at() { return column().currentRowId + ":" + column().currentId }
+        function verifyOnCard(where, message) {
+            compare(at(), where, message)
+            verify(column().activeFocus && !column().onTitle)
+            tryVerify(() => find("homeRow_" + column().currentRowId).currentItem.focused)
+        }
+
+        function test_pin_and_unpin_from_a_card() {
+            start("home:" + artFixtures)
+            compare(rowsNow(), "continue,added")
+            keyClick(Qt.Key_Down)
+            const id = column().currentId
+            compare(menuNow(), ["play", "details", "activity", "pin", "hide", "uninstall"])
+            compare(menu().rows.slice(3, 5).map(r => r.label + " " + r.icon), ["Pin to Home push_pin", "Hide from Home visibility_off"])
+            choose("pin")
+            compare(calls(), ["PinItem " + id])
+            compare(rowsNow(), "continue,pinned,added")
+            compare(find("homeRow_pinned").ids, [id])
+            verifyOnCard("continue:" + id, "the player stays")
+            compare(menuNow(), ["play", "details", "activity", "unpin", "hide", "uninstall"])
+            compare(menu().rows[3].label + " " + menu().rows[3].icon, "Unpin keep_off")
+            choose("unpin")
+            compare(calls(), ["UnpinItem " + id])
+            compare(rowsNow(), "continue,added")
+            compare(toasts(), [], "a pin is seen, it needs no words")
+        }
+
+        function test_the_menu_of_a_running_pinned_game() {
+            start("home:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            run(Library.sessionAppId(column().currentId))
+            choose("pin")
+            compare(menuNow(), ["details", "close", "activity", "unpin", "hide"])
+        }
+
+        // Unpinned under the player: the next pin, and with the last one the row below.
+        function test_unpin_in_the_pinned_row() {
+            threeRows()
+            change(() => Library.pinnedIds.slice(2).forEach(id => Library.unpinItem(id)), Library.pinnedIds.length - 2)
+            const [first, second] = Library.pinnedIds
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verifyOnCard("pinned:" + first)
+            choose("unpin")
+            verifyOnCard("pinned:" + second)
+            choose("unpin")
+            compare(rowsNow(), "continue,added")
+            compare(column().currentRowId, "added")
+            verify(column().activeFocus)
+        }
+
+        // The next card, for the last one the previous; each hide is one call and one toast.
+        function test_the_focus_after_hiding_a_card() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            const names = []
+            for (const place of [0, 3, -1]) {
+                const row = find("homeRow_continue")
+                const last = row.count - 1
+                const from = place < 0 ? last : place
+                for (let i = 0; i < 8; ++i)
+                    keyClick(Qt.Key_Left)
+                for (let i = 0; i < from; ++i)
+                    keyClick(Qt.Key_Right)
+                const id = column().currentId
+                const next = from === last ? null : row.ids[from + 1]
+                const before = row.ids[from - 1]
+                homeCallSpy.clear()
+                names.push(Library.item(id).title)
+                choose("hide")
+                compare(calls(), ["SetItemHidden " + id + " hide"])
+                verify(!column().rows.some(r => r.ids.includes(id)), "in no row")
+                verifyOnCard("continue:" + (next ?? before), "place " + place)
+            }
+            const told = () => toasts().concat(Notifications.pending.map(p => p.text + "/" + p.detail))
+            tryVerify(() => told().length === 3)
+            compare(told().sort(), names.map(hiddenToast).sort(), "each names its game")
+        }
+
+        function test_the_focus_after_hiding_the_last_and_the_only_card() {
+            threeRows()
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Down)
+            const ids = find("homeRow_added").ids
+            compare(ids.length, 4)
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Right)
+            verifyOnCard("added:" + ids[3])
+            for (let i = 3; i > 0; --i) {
+                choose("hide")
+                verifyOnCard("added:" + ids[i - 1], "the previous card")
+            }
+            choose("hide")
+            compare(rowsNow(), "continue,pinned")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "no row below: Play")
+            tryVerify(() => column().lift === 0)
+        }
+
+        function test_hiding_the_only_card_goes_to_the_row_below() {
+            start("home:" + artFixtures)
+            const id = continueIds()[2]
+            change(() => Library.pinItem(id))
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verifyOnCard("pinned:" + id)
+            choose("hide")
+            compare(rowsNow(), "continue,added")
+            verifyOnCard("added:" + find("homeRow_added").ids[0])
+        }
+
+        // From the hero's menu: the focus stays on the button, the hero goes on to the next game.
+        function test_hide_from_the_hero() {
+            start("home:" + artFixtures)
+            const next = continueIds()[1]
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("homeDetails").activeFocus)
+            choose("hide")
+            compare(column().currentId, next)
+            verify(find("homeDetails").activeFocus)
+            compare(column().lift, 0)
+            tryVerify(() => toasts().length === 1)
+        }
+
+        function test_hide_a_row_from_its_title() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            const pill = find("homeRowPill_pinned")
+            verify(column().onTitle)
+            tryVerify(() => hintWords() === "Options,Sections", 2000, hintWords())
+            keyPress(Qt.Key_Return)
+            verify(menu().shown, "on the press")
+            keyRelease(Qt.Key_Return)
+            verify(menu().shown)
+            compare(menu().title, "Pinned")
+            compare(menu().rows.map(r => r.id + " " + r.label + " " + r.icon), ["hide Hide row visibility_off"])
+            compare(menu().placedSide, "edge")
+            compare(menu().anchor, pill)
+            compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the art")
+            tryCompare(pill, "color", Theme.selectedFill)
+            compare(pill.border.width, 0)
+            keyClick(Qt.Key_Escape)
+            verify(column().activeFocus && column().onTitle, "Back: on the title again")
+            choose("hide")
+            compare(calls().slice(-1), ["SetHomeRowHidden pinned hide"])
+            compare(rowsNow(), "continue,added")
+            verifyOnCard("added:" + find("homeRow_added").ids[0], "the cards of the row below")
+            tryVerify(() => toasts().length === 1)
+            compare(toasts(), [hiddenToast("Pinned")], "it names the row")
+            // The last row: the hero. And Start opens the same menu.
+            keyClick(Qt.Key_Up)
+            choose("hide")
+            tryVerify(() => find("homePlay").activeFocus)
+            compare(rowsNow(), "continue")
+        }
+
+        // Where to find it again is the point of the toast: its line is whole in both languages.
+        function test_the_words_of_the_hide_toast_fit_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_the_words_of_the_hide_toast_fit(data) {
+            DeviceSettings.language = data.tag
+            start("home:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            choose("hide")
+            tryVerify(() => find("toastDetail") !== null && find("toastDetail").visible)
+            verify(!find("toastDetail").truncated, find("toastDetail").text)
+        }
+
+        // The row whose title's menu is open goes away.
+        function test_the_row_menu_closes_with_its_row() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            menuNow()
+            change(() => Library.setHomeRowHidden("pinned", true))
+            verify(!menu().shown)
+            verifyOnCard("added:" + find("homeRow_added").ids[0])
+        }
+
+        function test_a_refused_change_says_so_and_changes_nothing_data() {
+            return [{ tag: "PinItem", row: "pin", up: 0 }, { tag: "UnpinItem", row: "unpin", up: 0, pinned: true },
+                    { tag: "SetItemHidden", row: "hide", up: 0 }, { tag: "SetHomeRowHidden", row: "hide", up: 1, name: "Continue playing" }]
+        }
+        function test_a_refused_change_says_so_and_changes_nothing(data) {
+            start("home:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            const id = column().currentId
+            if (data.pinned)
+                change(() => Library.pinItem(id))
+            for (let i = 0; i < data.up; ++i)
+                keyClick(Qt.Key_Up)
+            const before = JSON.stringify(column().rows)
+            Library.mockFailHomeCalls([data.tag])
+            homeCallSpy.clear()
+            choose(data.row)
+            compare(homeCallSpy.count, 1)
+            compare(homeCallSpy.signalArguments[0][2], "failed")
+            compare(JSON.stringify(column().rows), before)
+            compare(at(), "continue:" + id)
+            compare(column().onTitle, data.up === 1)
+            tryVerify(() => toasts().length === 1)
+            compare(toasts(), [(data.name ?? Library.item(id).title) + " was not changed/Try again."])
+            Library.mockFailHomeCalls([])
+        }
+
+        // The Games page has the same rows; a hidden game is shown again there.
+        function test_a_hidden_game_is_shown_again_from_games() {
+            start("home:" + artFixtures)
+            keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesGrid").activeFocus)
+            const id = find("gamesGrid").currentItem.itemId
+            verify(menuNow().includes("pin"))
+            choose("hide")
+            compare(find("gamesGrid").currentItem.itemId, id, "it stays in Games")
+            verify(find("gamesGrid").activeFocus)
+            verify(!column().rows.some(r => r.ids.includes(id)))
+            const rows = menuNow()
+            verify(rows.includes("show") && !["pin", "unpin", "hide"].some(r => rows.includes(r)), "only Show: " + rows)
+            compare(menu().rows.find(r => r.id === "show").label, "Show on Home")
+            compare(menu().rows.find(r => r.id === "show").icon, "visibility")
+            homeCallSpy.clear()
+            choose("show")
+            compare(calls(), ["SetItemHidden " + id])
+            verify(column().rows.some(r => r.ids.includes(id)))
+            tryVerify(() => toasts().length === 1, 2000, "the hide's alone")
+        }
+
+        // A guest's Home cannot be changed: no rows for it, and a title that would open nothing is no stop.
+        function test_a_guest_cannot_change_the_home() {
+            Library.resetMockForTests("")
+            Profiles.lock()
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p3")
+            tryVerify(() => find("homePlay").activeFocus)
+            keyClick(Qt.Key_Down)
+            const rows = menuNow()
+            verify(!["pin", "unpin", "hide", "show"].some(r => rows.includes(r)), "" + rows)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("homePlay").activeFocus)
+        }
+
         // A first play leaves Recently added (02 §1.10 "Coming back from a game"): the game's own card in another row, never
         // the neighbour, or A would start another game; in no row, the hero.
         function test_a_first_play_leaves_the_row_it_was_started_from_data() {
@@ -463,18 +754,70 @@ Item {
             }
         }
 
-        // Every row hidden is the empty Home.
-        function test_with_every_row_hidden_home_is_empty() {
+        // Nothing to show because the player hid it, all rows or all items: not "Your library is empty", and the button leads
+        // to where it is shown again.
+        function test_with_every_row_hidden_home_says_so() {
             start("")
             keyClick(Qt.Key_Down)
             for (const row of ["continue", "pinned", "added"])
                 change(() => Library.setHomeRowHidden(row, true))
-            compare(find("heroTitle").text, "Your library is empty")
+            compare(find("heroTitle").text, "Nothing to show")
+            compare(find("homePlay").text, "Open Settings")
+            tryVerify(() => find("homePlay").activeFocus)
+            verify(!find("homeDetails").visible)
+            compare(hintWords(), "Select,Sections")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => find("page_settings").current.key === "home")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
             tryVerify(() => find("homePlay").activeFocus)
             change(() => Library.setHomeRowHidden("continue", false))
             compare(find("homePlay").text, "Play")
             verify(find("homePlay").activeFocus)
             compare(tc.shell.currentPage, "")
+        }
+
+        function test_with_every_item_hidden_home_says_so_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_with_every_item_hidden_home_says_so(data) {
+            DeviceSettings.language = data.tag
+            start("home:" + artFixtures)
+            const ids = Library.items.map(i => i.id)
+            change(() => ids.forEach(id => Library.setItemHidden(id, true)), ids.length)
+            compare(find("heroTitle").text, data.tag === "tr" ? "Gösterilecek şey yok" : "Nothing to show")
+            verify(!find("heroTitle").truncated)
+            verify(!tc.shell.libraryEmpty)
+        }
+
+        // Only a part is hidden, and the one shown row has nothing: the title is true then too.
+        function test_with_one_empty_row_left_home_says_so() {
+            start("")
+            for (const row of ["continue", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            compare(Library.pinnedIds, [])
+            compare(find("heroTitle").text, "Nothing to show")
+        }
+
+        // A guest has no Settings > Home, so the button goes where the games are.
+        function startGuest() {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => find("profileList").activeFocus)
+            Profiles.switchTo("p3", "")
+            tryCompare(Profiles, "activeProfile", "p3")
+            tryVerify(() => find("homePlay").activeFocus)
+            tryVerify(() => tc.shell.homeRead)
+        }
+        function test_a_guest_with_a_hidden_home_goes_to_games() {
+            Library.resetMockForTests("")
+            Library.mockSetHomeRows("p3", ["continue", "pinned", "added"].map(id => ({ id: id, hidden: true })))
+            startGuest()
+            compare(find("heroTitle").text, "Nothing to show")
+            compare(find("homePlay").text, "Open Games")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "games")
         }
 
         // Details goes with the last row: Play has the focus and its ring, at once and under the Hub.
@@ -538,13 +881,13 @@ Item {
             blankHome()
             let empty = 0
             const count = () => ++empty
-            tc.shell.libraryEmptyChanged.connect(count)
+            tc.shell.homeEmptyChanged.connect(count)
             compare(launchedSpy.count, 0)
             compare(tc.shell.currentPage, "")
             homeArrives()
             tryVerify(() => Library.homeLoaded)
             compare(find("heroTitle").text, "Counter Strike", "not the hidden Turbo Racer")
-            tc.shell.libraryEmptyChanged.disconnect(count)
+            tc.shell.homeEmptyChanged.disconnect(count)
             compare(empty, 0, "never the empty Home on the way")
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
             compare(hintWords(), "Select,Options,Sections")
@@ -581,7 +924,7 @@ Item {
             blankHome()
             let empty = 0
             const count = () => ++empty
-            tc.shell.libraryEmptyChanged.connect(count)
+            tc.shell.homeEmptyChanged.connect(count)
             if (data.listFirst) {
                 listArrives()
                 tryCompare(Library, "itemsLoaded", true)
@@ -594,7 +937,7 @@ Item {
                 listArrives()
             }
             tryCompare(tc.shell, "homeRead", true)
-            tc.shell.libraryEmptyChanged.disconnect(count)
+            tc.shell.homeEmptyChanged.disconnect(count)
             compare(empty, 0, "never the empty Home on the way")
             compare(find("heroTitle").text, "Counter Strike")
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
@@ -919,6 +1262,7 @@ Item {
             for (let i = 0; i < 7; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             wait(1700)
             grabImage(tc.shell).save(shotsDir + "/home-rows-back-up.png")
             for (const i of Library.items.slice(1))
@@ -998,6 +1342,74 @@ Item {
             keyClick(Qt.Key_Down)
             wait(1700)
             grabImage(tc.shell).save(shotsDir + "/" + "home-rows-" + data.tag + "-card.png")
+        }
+
+        // The menus of the player's Home, the focused title and the toast (RUY-1882).
+        function test_zz_shot_menus_data() { return test_zz_shot_home_data() }
+        function test_zz_shot_menus(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const save = name => grabImage(tc.shell).save(shotsDir + "/" + "home-menus-" + name + "-" + data.tag + ".png")
+            size(data.w, data.h)
+            DeviceSettings.language = data.lang
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            menuNow()
+            wait(1700)
+            save("card")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            wait(1700)
+            save("title")
+            menuNow()
+            wait(1700)
+            save("row")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Left)                       // a Flatpak game, pinned too
+            run(Library.sessionAppId(column().currentId))
+            menuNow()
+            wait(1700)
+            save("running-pinned")
+            choose("hide")
+            wait(1700)
+            save("toast")
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => find("gamesGrid") && find("gamesGrid").activeFocus)
+            change(() => Library.setItemHidden(find("gamesGrid").currentItem.itemId, true))
+            menuNow()
+            wait(1700)
+            save("hidden-game")
+        }
+        function test_zz_shot_guest_data() { return test_zz_shot_home_data() }
+        function test_zz_shot_guest(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            size(data.w, data.h)
+            DeviceSettings.language = data.lang
+            Library.resetMockForTests("")
+            Library.mockSetHomeRows("p3", ["continue", "pinned", "added"].map(id => ({ id: id, hidden: true })))
+            startGuest()
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-guest-hidden-" + data.tag + ".png")
+        }
+
+        // The hero's menu at a large UI size: open, and at its last row.
+        function test_zz_shot_hero_menu_large_data() { return [{ tag: "150", scale: 150 }, { tag: "200", scale: 200 }] }
+        function test_zz_shot_hero_menu_large(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(data.scale)
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Menu)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + ".png")
+            for (let i = 0; i < 8; ++i)
+                keyClick(Qt.Key_Down)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + "-last.png")
         }
 
         function test_zz_shot_hero_menu() {

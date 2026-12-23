@@ -28,8 +28,9 @@ ruya-users = { path = "../ruya-users" }  # the import helper's uid by name, the 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The view root's open and fstat of the fd door (ADR-048 A10; the member's open is ruya-fs's
 # open_file_on_mount), and the non-dumpable process; already in the tree
-# (ruya-fs, ruya-profiles), the features add no crate.
-rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# (ruya-fs, ruya-profiles), the features add no crate. `time`: the clock that counts the time the
+# console slept (worker.rs, RUY-1442).
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "time"] }
 
 [dev-dependencies]
 ruya-systems = { path = "../ruya-systems", features = ["fixtures", "image-copy"] }  # the xiso the mover's tests file by signature (RUY-1899); the image table (RUY-1903)

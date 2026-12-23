@@ -81,6 +81,11 @@ Item {
                 keyClick(Qt.Key_Down)
                 tryVerify(() => find("homeRow_continue").focused, 2000)
                 return find("homeRow_continue").currentItem
+            case "title":
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Up)
+                tryVerify(() => find("homeRow_continue").titleFocused, 2000)
+                return find("homeRowPill_continue")
             case "games":
             case "apps":
                 keyClick(Qt.Key_PageDown)
@@ -110,7 +115,8 @@ Item {
         function marksIn(item, found) {
             if (!item.visible)
                 return found
-            if (item.objectName === "cardOptionsMark" || item.objectName === "rowOptionsMark")
+            if (item.objectName === "cardOptionsMark" || item.objectName === "rowOptionsMark"
+                    || item.objectName.startsWith("homeRowMark_"))
                 found.push(item)
             for (const child of item.children)
                 marksIn(child, found)
@@ -206,7 +212,7 @@ Item {
         }
 
         function surfaces() {
-            return ["home", "hero", "games", "apps", "bluetooth"].map(s => ({ tag: s, surface: s }))
+            return ["home", "title", "hero", "games", "apps", "bluetooth"].map(s => ({ tag: s, surface: s }))
         }
 
         function test_the_screen_is_dimmed_but_the_item_data() { return surfaces() }

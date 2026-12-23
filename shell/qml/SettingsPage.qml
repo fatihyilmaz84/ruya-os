@@ -18,14 +18,19 @@ Page {
     // all, so Up/Down and the nav keys never reach it. Only a change of the signed-in profile's
     // role changes the list (refreshCategories), and the selected category stays selected.
     readonly property bool showManage: (Profiles.active.role ?? "") === "admin"
+    // "Home" is not listed for a guest, who changes no Home (02 §1.10), as the menus have no such rows then.
+    readonly property bool showHome: (Profiles.active.role ?? "") !== "guest"
     // Assigned, never bound: the list changes only in refreshCategories().
-    property var categories: buildCategories(false)
+    property var categories: buildCategories(false, false)
     property bool refreshing: false
-    function buildCategories(withManage) {
+    function buildCategories(withManage, withHome) {
         const keys = ["myprofile"]
         if (withManage)
             keys.push("profiles")
-        keys.push("network", "bluetooth", "controllers", "display", "audio", "notifications", "privacy", "storage", "accessibility", "power", "system", "about")
+        keys.push("network", "bluetooth", "controllers", "display")
+        if (withHome)
+            keys.push("home")
+        keys.push("audio", "notifications", "privacy", "storage", "accessibility", "power", "system", "about")
         return keys.map(k => ({ key: k }))
     }
     // The signed-in profile became (or stopped being) an admin, or Settings just opened: rebuild
@@ -36,13 +41,14 @@ Page {
         // `focus`, not `activeFocus`: also while a page opened from the pane covers Settings (RUY-715).
         const hadPaneFocus = currentPane !== null && currentPane.focus
         refreshing = true
-        categories = buildCategories(showManage)
+        categories = buildCategories(showManage, showHome)
         categoryList.currentIndex = Math.max(0, categories.findIndex(c => c.key === key))
         refreshing = false
         if (hadPaneFocus && current.key !== key)
             leavePane()
     }
     onShowManageChanged: refreshCategories()
+    onShowHomeChanged: refreshCategories()
 
     function labelFor(key) {
         switch (key) {
@@ -52,6 +58,7 @@ Page {
         case "bluetooth": return qsTr("Bluetooth")
         case "controllers": return qsTr("Controllers")
         case "display": return qsTr("Display & motion")
+        case "home": return qsTr("Home")
         case "audio": return qsTr("Audio")
         case "notifications": return qsTr("Notifications")
         case "privacy": return qsTr("Privacy")
@@ -70,6 +77,7 @@ Page {
     readonly property SettingsPane currentPane: (current.key === "myprofile" ? myProfileSlot.item
                                                : current.key === "profiles" ? manageProfilesSlot.item
                                                : current.key === "display" ? displaySlot.item
+                                               : current.key === "home" ? homeSlot.item
                                                : current.key === "network" ? networkSlot.item
                                                : current.key === "bluetooth" ? bluetoothSlot.item
                                                : current.key === "controllers" ? controllersSlot.item
@@ -270,6 +278,18 @@ Page {
                     anchors.fill: parent
                     u: page.u
                     overlay: page.overlay
+                    onExitRequested: page.leavePane()
+                }
+            }
+        }
+        PaneSlot {
+            id: homeSlot
+            selected: page.ready && page.current.key === "home"
+            sourceComponent: Component {
+                HomePane {
+                    objectName: "paneHome"
+                    anchors.fill: parent
+                    u: page.u
                     onExitRequested: page.leavePane()
                 }
             }

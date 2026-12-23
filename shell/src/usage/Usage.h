@@ -111,6 +111,7 @@ public:
     // its mockSetData sessions count too.
     Q_INVOKABLE void mockSetLastPlayed(const QString &profile, const QVariantMap &times);
     Q_INVOKABLE void mockHoldLastPlayed(bool hold);  // no answer until it is ended
+    Q_INVOKABLE void mockLastPlayedDelayed(int ms); // asked for now, answered `ms` later with what is true now
     Q_INVOKABLE void mockFailLastPlayed(bool fail);
     Q_INVOKABLE int mockLastPlayedReads() const;     // GetLastPlayed calls since mockReset
     Q_INVOKABLE void mockRefreshDelayed(int ms);

@@ -6,17 +6,19 @@
 //! it. The folder is outside the collection (`roms/`, private state) and the service's state
 //! (`gamedata/`); art is rebuildable, so this module lists the folder freely.
 //!
-//! **Tokens** ([`Tokens`], served as the records' `art`): read from the folder's names once when the
-//! index loads ([`ArtStore::load`]) and again after each change this module makes, never per record.
-//! An entry with several files (a write cut short before the old file was removed) has the newest by
-//! mtime as its art ([`classify`]; the start's [`sweep`] removes the others). A name of any other
-//! form is never served.
+//! **In memory** (ADR-048 A35 point 8, `art_folder.rs`): the tokens ([`Tokens`], served as the
+//! records' `art`) and the files with their bytes, read from the folder once when the index loads
+//! ([`ArtStore::load`]) and changed with each file this module writes or removes, under the writer
+//! lock; when a file operation fails, the folder is read again. So a store lists nothing and stats
+//! nothing, however many covers there are. An entry with several files (a write cut short before
+//! the old file was removed) has the newest by mtime as its art (`art_folder::classify`; the
+//! start's [`ArtStore::sweep`] removes the others). A name of any other form is never served.
 //!
 //! **Writes** ([`ArtStore::store`], `ruya_fs::Dir::write_with_mode`): a temporary name
 //! (`ruya_ids::art_temp_name`), created exclusively, set to [`ART_FILE_MODE`] on its descriptor
 //! (the unit's `UMask=0077` would leave it 0600; never a setgid mode: `RestrictSUIDSGID`),
-//! written, flushed, renamed into place, the folder flushed, then the entry's older files removed. One change of the folder at a time
-//! ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
+//! written, flushed, renamed into place, the folder flushed, then the entry's older files removed.
+//! One change of the folder at a time ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
 //! (`covers.rs`, RUY-1797), which passes a precondition that [`ArtStore::store`] runs under that
 //! lock, after the room check ([`room`]: at most [`ART_QUOTA`] in the folder, the free space above
 //! `ruya_ids::ROM_RESERVE_BYTES`; refused and logged, nothing evicted), so a Delete, a FixMatch or
@@ -24,7 +26,7 @@
 //!
 //! **Removals**: Delete removes the art of the entries it removed, a FixMatch of `match` or
 //! `system` the art of its entry (`manage.rs`), DeleteArtwork every art file ([`ArtStore::delete_all`]),
-//! and the start's [`sweep`] the temporary files, the older files of an entry and, only when the
+//! and the start's [`ArtStore::sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
 //! **OpenArt** ([`covers`], then [`reply`]; up to `ruya_ids::MAX_ART_IDS` entries, ADR-048 A33):
@@ -33,16 +35,16 @@
 //! is read-only on a read-only mount. `ok` carries the entries whose art opened, each with the token
 //! its file was named by, every other status none (never a placeholder, RUY-1826).
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, RwLockReadGuard};
-use std::time::SystemTime;
 
+pub use crate::art_folder::Tokens;
+use crate::art_folder::{self, folder_at, ArtFiles, Holding, OpenFolder};
 use crate::collection::{Collection, Opener};
 use crate::fsio::{free_bytes, poisoned, FreeBytes};
-use crate::index::Index;
 use crate::open::ViewOpener;
 use crate::status::Status;
 
@@ -55,150 +57,78 @@ pub const ART_VIEW_DIR: &str = "/run/ruya-gamedata/art";
 /// bit gives the group).
 pub const ART_FILE_MODE: u32 = 0o640;
 
-/// Each entry's art token, as the records serve it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Tokens(BTreeMap<String, String>);
-
-impl Tokens {
-    /// The token of `entry`'s art; "" when it has none.
-    pub fn of(&self, entry: &str) -> &str {
-        self.0.get(entry).map_or("", String::as_str)
-    }
-
-    /// The entries that have art, in id order.
-    pub fn entries(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
-    }
-}
-
-/// What the art folder holds, read from its names ([`classify`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Found {
-    /// Each entry's art: the token of its newest file.
-    pub tokens: Tokens,
-    /// The other files of an entry that has several (each an art file name), sorted.
-    pub older: Vec<String>,
-    /// Temporary files a write left (`ruya_ids::is_art_temp_name`), sorted.
-    pub temps: Vec<String>,
-    /// Every other name, sorted: never served.
-    pub odd: Vec<OsString>,
-}
-
-/// The art in a folder of `names`. `modified` (the mtime of a name, `None` when it cannot be read)
-/// is asked only about the files of an entry that has several: the newest is its art (no mtime is
-/// the oldest; the same mtime, the greater token).
-pub fn classify(
-    names: impl IntoIterator<Item = OsString>,
-    modified: &dyn Fn(&str) -> Option<SystemTime>,
-) -> Found {
-    let mut found = Found::default();
-    let mut by_entry: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for name in names {
-        let Some(text) = name.to_str() else {
-            found.odd.push(name);
-            continue;
-        };
-        if let Some((entry, token)) = ruya_ids::parse_art_file_name(text) {
-            by_entry
-                .entry(entry.to_owned())
-                .or_default()
-                .push(token.to_owned());
-        } else if ruya_ids::is_art_temp_name(text) {
-            found.temps.push(text.to_owned());
-        } else {
-            found.odd.push(name);
-        }
-    }
-    for (entry, tokens) in by_entry {
-        let mut dated: Vec<(Option<SystemTime>, String)> = if tokens.len() == 1 {
-            tokens.into_iter().map(|t| (None, t)).collect()
-        } else {
-            tokens
-                .into_iter()
-                .map(|t| (file_name(&entry, &t).and_then(|n| modified(&n)), t))
-                .collect()
-        };
-        dated.sort();
-        let Some((_, newest)) = dated.pop() else {
-            continue;
-        };
-        found
-            .older
-            .extend(dated.iter().filter_map(|(_, t)| file_name(&entry, t)));
-        found.tokens.0.insert(entry, newest);
-    }
-    found.older.sort();
-    found.temps.sort();
-    found.odd.sort();
-    found
-}
-
-/// The file name of a parsed entry and token (both checked already).
-fn file_name(entry: &str, token: &str) -> Option<String> {
-    ruya_ids::art_file_name(entry, token)
-}
-
-/// The entry an art file or a temporary file is of.
-fn entry_of(name: &str) -> Option<&str> {
-    ruya_ids::parse_art_file_name(name)
-        .or_else(|| ruya_ids::parse_art_temp_name(name))
-        .map(|(entry, _)| entry)
-}
-
-/// Every name in the folder, and the mtime of a regular file (opened without following a link;
-/// a link, a FIFO or a folder has none).
-fn read_folder(dir: &ruya_fs::Dir) -> io::Result<Found> {
-    let names = dir.entries(Path::new(""))?.into_iter().map(|(n, _)| n);
-    Ok(classify(names, &|name| {
-        dir.open_file(Path::new(name))
-            .ok()?
-            .metadata()
-            .ok()?
-            .modified()
-            .ok()
-    }))
-}
-
-/// The art folder, or `None` when it is not there (a development machine; the image makes it).
-fn open_folder(folder: &Path) -> io::Result<Option<ruya_fs::Dir>> {
-    match ruya_fs::Dir::open(folder) {
-        Ok(dir) => Ok(Some(dir)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-/// Remove each of `names` (one name in the folder; a link is removed, never followed); the first
-/// error after trying them all.
-fn remove_names<'a>(
-    dir: &ruya_fs::Dir,
-    names: impl IntoIterator<Item = &'a Path>,
-) -> io::Result<()> {
-    let mut first = None;
-    for name in names {
-        if let Err(e) = dir.remove(name, 0) {
-            eprintln!("ruya-gamedata: art: {} not removed: {e}", name.display());
-            first.get_or_insert(e);
-        }
-    }
-    first.map_or(Ok(()), Err)
-}
-
-/// The art folder as the service holds it: its tokens in memory, its changes one at a time.
+/// The art folder as the service holds it: its tokens and its files' weight in memory
+/// (`art_folder.rs`), its changes one at a time.
 pub struct ArtStore {
-    folder: PathBuf,
+    open: OpenFolder,
     /// OpenArt's opener, through the read-only view (Linux only).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     view: ViewOpener,
     tokens: RwLock<Tokens>,
     /// One change of the folder at a time, held across its I/O; readers never take it. In the
     /// service's lock order (`collection.rs`) after `Shared::job` and before `Shared::writer`
-    /// and the collection's lock.
-    writer: Mutex<()>,
+    /// and the collection's lock. It holds the folder's files; `None` until the first read, and
+    /// after a read that failed: the next change reads the folder first.
+    writer: Mutex<Option<Holding>>,
     /// The most bytes the folder holds ([`ART_QUOTA`]).
     quota: u64,
     /// The bytes free on the folder's file system (`fsio::free_bytes`).
     free: FreeBytes,
+}
+
+/// One change of the folder ([`ArtStore::change`]): each file it writes or removes changes the
+/// memory with it.
+struct Writing<'a> {
+    folder: &'a dyn ArtFiles,
+    tokens: &'a RwLock<Tokens>,
+    held: &'a mut Holding,
+    /// A file operation failed: what the folder holds is not known, it is read again.
+    failed: bool,
+}
+
+impl Writing<'_> {
+    fn tokens(&self, change: impl FnOnce(&mut Tokens)) {
+        match self.tokens.write() {
+            Ok(mut tokens) => change(&mut tokens),
+            Err(_) => eprintln!("ruya-gamedata: art: the tokens' lock is poisoned"),
+        }
+    }
+
+    /// Write `entry`'s art file `name` of `token`, its art from now on.
+    fn write(&mut self, entry: &str, token: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if let Err(e) = self.folder.write(name, bytes) {
+            self.failed = true;
+            if let Some(temp) = ruya_ids::art_temp_name(entry, token) {
+                let _ = self.folder.remove(OsStr::new(&temp));
+            }
+            return Err(e);
+        }
+        self.held.written(name, bytes.len() as u64);
+        self.tokens(|t| t.set(entry, token));
+        Ok(())
+    }
+
+    /// Remove each of `names`; whether every one is gone (a failure is logged, the others are
+    /// still tried).
+    fn remove<N: AsRef<OsStr>>(&mut self, names: &[N]) -> bool {
+        let mut all = true;
+        for name in names.iter().map(AsRef::as_ref) {
+            if let Err(e) = self.folder.remove(name) {
+                eprintln!(
+                    "ruya-gamedata: art: {} not removed: {e}",
+                    name.to_string_lossy()
+                );
+                self.failed = true;
+                all = false;
+                continue;
+            }
+            self.held.removed(name);
+            if let Some(name) = name.to_str() {
+                self.tokens(|t| t.removed(name));
+            }
+        }
+        all
+    }
 }
 
 impl ArtStore {
@@ -206,16 +136,17 @@ impl ArtStore {
     /// [`Self::load`]. Its room is [`ART_QUOTA`] and the folder's free space.
     pub fn new(folder: &Path, view: &Path) -> ArtStore {
         let of = folder.to_path_buf();
-        ArtStore::with_room(folder, view, ART_QUOTA, Box::new(move || free_bytes(&of)))
+        let free = Box::new(move || free_bytes(&of));
+        ArtStore::with(folder_at(folder.to_path_buf()), view, ART_QUOTA, free)
     }
 
-    /// [`Self::new`] with another quota and free space (tests).
-    pub fn with_room(folder: &Path, view: &Path, quota: u64, free: FreeBytes) -> ArtStore {
+    /// [`Self::new`] with another folder, quota and free space (tests).
+    pub fn with(open: OpenFolder, view: &Path, quota: u64, free: FreeBytes) -> ArtStore {
         ArtStore {
-            folder: folder.to_path_buf(),
+            open,
             view: ViewOpener::new(view),
             tokens: RwLock::new(Tokens::default()),
-            writer: Mutex::new(()),
+            writer: Mutex::new(None),
             quota,
             free,
         }
@@ -231,17 +162,20 @@ impl ArtStore {
         self.tokens.read().map_err(poisoned)
     }
 
-    /// Read the tokens from the folder (when the index loads): one listing, swapped in under the
-    /// write lock. A folder that is not there holds none; one that does not read keeps the tokens
-    /// as they were (logged).
+    /// Read the folder (when the index loads). One that is not there holds nothing; one that does
+    /// not read keeps the tokens as they were (logged).
     pub fn load(&self) {
-        match open_folder(&self.folder).and_then(|dir| dir.map(|d| read_folder(&d)).transpose()) {
-            Ok(found) => self.set(found.map(|f| f.tokens).unwrap_or_default()),
-            Err(e) => eprintln!(
-                "ruya-gamedata: art: {} not read, the art served is unchanged: {e}",
-                self.folder.display()
-            ),
-        }
+        let _ = self.change(Memory::ReadAgain, |_| ());
+    }
+
+    fn read(&self, folder: &dyn ArtFiles) -> io::Result<Holding> {
+        let (tokens, held) = art_folder::read(folder).inspect_err(|e| {
+            eprintln!(
+                "ruya-gamedata: art: the folder is not read, the art served is unchanged: {e}"
+            );
+        })?;
+        self.set(tokens);
+        Ok(held)
     }
 
     fn set(&self, tokens: Tokens) {
@@ -251,94 +185,101 @@ impl ArtStore {
         }
     }
 
-    fn change<T>(&self, change: impl FnOnce(Option<&ruya_fs::Dir>) -> T) -> Result<T, Status> {
-        let _writer = self.writer.lock().map_err(poisoned)?;
-        let dir = open_folder(&self.folder).map_err(|e| {
-            eprintln!(
-                "ruya-gamedata: art: {} does not open: {e}",
-                self.folder.display()
-            );
-            Status::Failed
+    /// Run `change` on the open folder under the writer lock, with what the folder holds: from
+    /// memory, or read first (`memory`, or nothing in memory). When a file operation of the change
+    /// failed, the folder is read again, so the memory never guesses. `Ok(None)` when the folder
+    /// is not there (and holds nothing then); an error (logged) when it does not open or read.
+    fn change<T>(
+        &self,
+        memory: Memory,
+        change: impl FnOnce(&mut Writing<'_>) -> T,
+    ) -> io::Result<Option<T>> {
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|e| io::Error::other(poisoned(e).as_str()))?;
+        let folder = (self.open)().inspect_err(|e| {
+            eprintln!("ruya-gamedata: art: the folder does not open: {e}");
         })?;
-        let done = change(dir.as_ref());
-        self.load();
-        Ok(done)
+        let Some(folder) = folder else {
+            *writer = None;
+            self.set(Tokens::default());
+            return Ok(None);
+        };
+        let mut held = match writer.take() {
+            Some(held) if memory == Memory::Trusted => held,
+            _ => self.read(&*folder)?,
+        };
+        let mut writing = Writing {
+            folder: &*folder,
+            tokens: &self.tokens,
+            held: &mut held,
+            failed: false,
+        };
+        let done = change(&mut writing);
+        *writer = if writing.failed {
+            self.read(&*folder).ok()
+        } else {
+            Some(held)
+        };
+        Ok(Some(done))
     }
 
-    /// Remove every file of the entries `ids` (their art, older and temporary files), then read
-    /// the tokens again: Delete's and FixMatch's (`manage.rs`). `Failed` (logged) when the folder
-    /// does not open or a file is not removed.
+    /// Remove every file of the entries `ids` (their art, older and temporary files): Delete's and
+    /// FixMatch's (`manage.rs`). `Failed` (logged) when the folder does not open or a file is not
+    /// removed.
     pub fn remove(&self, ids: &[String]) -> Result<(), Status> {
         if ids.is_empty() {
             return Ok(());
         }
-        self.change(|dir| {
-            let Some(dir) = dir else { return Ok(()) };
-            let names = dir.entries(Path::new("")).map_err(|e| {
-                eprintln!("ruya-gamedata: art: the folder is not read: {e}");
-                Status::Failed
-            })?;
-            let of_ids: Vec<PathBuf> = names
-                .into_iter()
-                .filter_map(|(n, _)| n.into_string().ok())
-                .filter(|n| entry_of(n).is_some_and(|e| ids.iter().any(|id| id == e)))
-                .map(PathBuf::from)
-                .collect();
-            remove_names(dir, of_ids.iter().map(PathBuf::as_path)).map_err(|_| Status::Failed)
-        })?
+        let done = self.change(Memory::Trusted, |w| {
+            let names: Vec<String> = ids.iter().flat_map(|id| w.held.of_entry(id)).collect();
+            w.remove(&names)
+        });
+        match done {
+            Ok(None | Some(true)) => Ok(()),
+            Ok(Some(false)) | Err(_) => Err(Status::Failed),
+        }
     }
 
     /// DeleteArtwork: remove every art file and every temporary file (an odd name is left for the
-    /// start's sweep), then read the tokens again. The entries whose art was removed, and `Failed`
-    /// (logged) when the folder does not read or a file is not removed (what was removed stays
-    /// removed and is in the list).
+    /// start's sweep), from a fresh read of the folder. The entries whose art was removed, and
+    /// `Failed` (logged) when the folder does not read or a file is not removed (what was removed
+    /// stays removed and is in the list).
     pub fn delete_all(&self) -> (Vec<String>, Result<(), Status>) {
-        let done = self.change(|dir| {
-            let Some(dir) = dir else {
-                return (Vec::new(), Ok(()));
+        let done = self.change(Memory::ReadAgain, |w| {
+            let had: Vec<String> = match w.tokens.read() {
+                Ok(tokens) => tokens.entries().map(str::to_owned).collect(),
+                Err(e) => return (Vec::new(), Err(poisoned(e))),
             };
-            let found = match read_folder(dir) {
-                Ok(found) => found,
-                Err(e) => {
-                    eprintln!("ruya-gamedata: art: the folder is not read: {e}");
-                    return (Vec::new(), Err(Status::Failed));
-                }
+            let all = w.remove(&w.held.files());
+            let gone = match w.tokens.read() {
+                Ok(tokens) => had
+                    .into_iter()
+                    .filter(|e| tokens.of(e).is_empty())
+                    .collect(),
+                Err(e) => return (Vec::new(), Err(poisoned(e))),
             };
-            let mut names: Vec<String> = found
-                .tokens
-                .0
-                .iter()
-                .filter_map(|(e, t)| file_name(e, t))
-                .collect();
-            names.extend(found.older.iter().cloned());
-            names.extend(found.temps.iter().cloned());
-            let removed = remove_names(dir, names.iter().map(Path::new));
-            let entries: Vec<String> = found
-                .tokens
-                .entries()
-                .filter(|e| {
-                    // Gone now: its art was removed.
-                    file_name(e, found.tokens.of(e))
-                        .is_some_and(|n| dir.kind(Path::new(&n)).ok().flatten().is_none())
-                })
-                .map(str::to_owned)
-                .collect();
-            (entries, removed.map_err(|_| Status::Failed))
+            (gone, if all { Ok(()) } else { Err(Status::Failed) })
         });
-        done.unwrap_or_else(|status| (Vec::new(), Err(status)))
+        match done {
+            Ok(done) => done.unwrap_or((Vec::new(), Ok(()))),
+            Err(_) => (Vec::new(), Err(Status::Failed)),
+        }
     }
 
     /// Store `bytes` as the art of `entry` with `token` (module docs: a temporary name, 0640 on the
-    /// descriptor, flushed, renamed, the folder flushed), then remove the entry's other files and
-    /// read the tokens again. Everything is decided under the writer lock, from one listing of the
-    /// folder: a `token` that names the entry's file already is refused (`InvalidInput`: a new file
-    /// has a new name, so a reader's cache never serves the old art for it); then the room
-    /// ([`room`]: the folder's bytes within the quota, the free space above the reserve; else
-    /// [`StoreError::Full`], nothing removed); then the caller's `may`, run under the same lock
-    /// (else [`StoreError::Refused`]). `may` may take `Shared::writer` and the collection's lock
-    /// (`covers.rs` reads the index in it), which come after this writer in the service's lock
-    /// order (`collection.rs`); it must not take `Shared::job`. An entry id or a token not of its
-    /// form is `InvalidInput`; a folder that is not there, `NotFound`.
+    /// descriptor, flushed, renamed, the folder flushed), then remove the entry's other files (one
+    /// that stays is logged and left to the next start's sweep: the new file is the newest).
+    /// Everything is decided under the writer lock, from memory (no listing, no stat): a `token`
+    /// that names the entry's file already is refused (`InvalidInput`: a new file has a new name,
+    /// so a reader's cache never serves the old art for it); then the room ([`room`]: the folder's
+    /// bytes within the quota, the free space above the reserve; else [`StoreError::Full`], nothing
+    /// removed); then the caller's `may`, run under the same lock (else [`StoreError::Refused`]).
+    /// `may` may take `Shared::writer` and the collection's lock (`covers.rs` reads the index in
+    /// it), which come after this writer in the service's lock order (`collection.rs`); it must not
+    /// take `Shared::job`. An entry id or a token not of its form is `InvalidInput`; a folder that
+    /// is not there, `NotFound`.
     pub fn store(
         &self,
         entry: &str,
@@ -346,56 +287,76 @@ impl ArtStore {
         bytes: &[u8],
         may: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), StoreError> {
-        let (Some(name), Some(temp)) = (
-            ruya_ids::art_file_name(entry, token),
-            ruya_ids::art_temp_name(entry, token),
-        ) else {
-            return Err(StoreError::Io(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "not an entry id and an art token",
-            )));
+        let invalid = |why| StoreError::Io(io::Error::new(io::ErrorKind::InvalidInput, why));
+        let Some(name) = ruya_ids::art_file_name(entry, token) else {
+            return Err(invalid("not an entry id and an art token"));
         };
-        let stored = self.change(|dir| {
-            let dir = dir.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-            let listed = dir.entries(Path::new(""))?;
-            let mut used = 0u64;
-            let mut others = Vec::new();
-            for (n, kind) in &listed {
-                if kind == &ruya_fs::Kind::File {
-                    // A file removed since the listing weighs nothing.
-                    used = used.saturating_add(dir.stat(Path::new(n)).map_or(0, |m| m.size));
-                }
-                match n.to_str() {
-                    Some(n) if n == name => {
-                        return Err(StoreError::Io(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "the token names the entry's art already",
-                        )))
-                    }
-                    Some(n) if entry_of(n) == Some(entry) => others.push(PathBuf::from(n)),
-                    _ => {}
-                }
+        let stored = self.change(Memory::Trusted, |w| {
+            if w.held.holds(&name) {
+                return Err(invalid("the token names the entry's art already"));
             }
-            room(bytes.len() as u64, used, self.quota, (self.free)()).map_err(StoreError::Full)?;
+            room(
+                bytes.len() as u64,
+                w.held.bytes(),
+                self.quota,
+                (self.free)(),
+            )
+            .map_err(StoreError::Full)?;
             may().map_err(StoreError::Refused)?;
-            dir.write_with_mode(Path::new(&name), bytes, ART_FILE_MODE)
-                .inspect_err(|_| {
-                    let _ = dir.remove(Path::new(&temp), 0);
-                })?;
-            Ok(remove_names(dir, others.iter().map(PathBuf::as_path))?)
+            let older = w.held.of_entry(entry);
+            w.write(entry, token, &name, bytes)?;
+            w.remove(&older);
+            Ok(())
+        })?;
+        stored.unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::NotFound).into()))
+    }
+
+    /// The start's sweep (module docs): the temporary files and every older file of an entry
+    /// always; with `entries` (the ids of the index, only when it read cleanly) also the art of
+    /// every other entry and every odd name. A folder that is not there is not swept; a failure is
+    /// logged.
+    pub fn sweep(&self, entries: Option<&HashSet<String>>) -> Swept {
+        let swept = self.change(Memory::Trusted, |w| {
+            let (stale, orphans) = match w.tokens.read() {
+                Ok(tokens) => {
+                    let no_entry = |id: &&str| entries.is_some_and(|known| !known.contains(*id));
+                    let orphans: Vec<OsString> = tokens
+                        .entries()
+                        .filter(no_entry)
+                        .filter_map(|id| ruya_ids::art_file_name(id, tokens.of(id)))
+                        .map(OsString::from)
+                        .collect();
+                    (w.held.stale(&tokens), orphans)
+                }
+                Err(_) => return Swept::default(),
+            };
+            let mut unlisted = orphans;
+            if entries.is_some() {
+                unlisted.extend(w.held.odd());
+            }
+            w.remove(&stale);
+            w.remove(&unlisted);
+            Swept {
+                stale: stale.len(),
+                unlisted: unlisted.len(),
+            }
         });
-        stored.map_err(|status| {
-            StoreError::Io(io::Error::other(format!(
-                "the art folder does not open or its lock is poisoned ({})",
-                status.as_str()
-            )))
-        })?
+        swept.ok().flatten().unwrap_or_default()
     }
 }
 
-/// The most bytes the art folder holds (RUY-1797, ADR-048 A14): a lossless 1024 px WebP is about
-/// 330 KB, so 2000 covers are about 650 MB.
-pub const ART_QUOTA: u64 = 1 << 30;
+/// What [`ArtStore::change`] starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Memory {
+    /// What is in memory (read first when nothing is).
+    Trusted,
+    /// The folder, read again.
+    ReadAgain,
+}
+
+/// The most bytes the art folder holds (ADR-048 A35 point 11): a lossless 1024 px WebP is about
+/// 330 KB, so 5,000 covers are about 1.65 GB.
+pub const ART_QUOTA: u64 = 4 << 30;
 
 /// Why [`ArtStore::store`] wrote nothing.
 #[derive(Debug)]
@@ -469,7 +430,7 @@ pub fn covers(
         .filter(|id| index.get(id).is_some())
         .filter_map(|id| {
             let token = tokens.of(&id).to_owned();
-            let path = PathBuf::from(file_name(&id, &token)?);
+            let path = PathBuf::from(ruya_ids::art_file_name(&id, &token)?);
             Some(Cover { id, token, path })
         })
         .collect())
@@ -531,55 +492,14 @@ pub struct Swept {
     pub unlisted: usize,
 }
 
-/// The start's sweep of the art folder `folder` (module docs): the temporary files and every older
-/// file of an entry always; with `index` (only when it read cleanly) also every name that is not
-/// the art of an entry of the index. A folder that is not there is not swept; a failure is logged.
-pub fn sweep(folder: &Path, index: Option<&Index>) -> Swept {
-    let mut swept = Swept::default();
-    let dir = match open_folder(folder) {
-        Ok(Some(dir)) => dir,
-        Ok(None) => return swept,
-        Err(e) => {
-            eprintln!("ruya-gamedata: art: {} not swept: {e}", folder.display());
-            return swept;
-        }
-    };
-    let found = match read_folder(&dir) {
-        Ok(found) => found,
-        Err(e) => {
-            eprintln!("ruya-gamedata: art: {} not swept: {e}", folder.display());
-            return swept;
-        }
-    };
-    let stale: Vec<&Path> = found
-        .temps
-        .iter()
-        .chain(&found.older)
-        .map(Path::new)
-        .collect();
-    let _ = remove_names(&dir, stale.iter().copied());
-    swept.stale = stale.len();
-    let Some(index) = index else {
-        return swept;
-    };
-    let unlisted: Vec<PathBuf> = found
-        .tokens
-        .0
-        .iter()
-        .filter(|(entry, _)| index.get(entry).is_none())
-        .filter_map(|(e, t)| file_name(e, t))
-        .map(PathBuf::from)
-        .chain(found.odd.iter().map(PathBuf::from))
-        .collect();
-    let _ = remove_names(&dir, unlisted.iter().map(PathBuf::as_path));
-    swept.unlisted = unlisted.len();
-    swept
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::time::Duration;
+    use crate::art_folder::classify;
+    use crate::index::Index;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
 
     pub(crate) const A: &str = "0123456789abcdef0123456789abcdef";
     pub(crate) const B: &str = "fedcba9876543210fedcba9876543210";
@@ -604,62 +524,142 @@ pub(crate) mod tests {
         n
     }
 
-    /// A store of `folder` with room for everything.
-    pub(crate) fn store_in(folder: &Path) -> ArtStore {
-        ArtStore::with_room(
-            folder,
-            Path::new("/nonexistent"),
-            ART_QUOTA,
-            Box::new(|| Ok(u64::MAX)),
-        )
+    /// A store of `folder` with this quota and free space (no view).
+    pub(crate) fn store_with(folder: &Path, quota: u64, free: FreeBytes) -> ArtStore {
+        let open = folder_at(folder.to_path_buf());
+        ArtStore::with(open, Path::new("/nonexistent"), quota, free)
     }
 
-    /// The newest file of an entry is its art, by mtime (the same mtime: the greater token; none:
-    /// the oldest); the others are older, temporary and odd names are told apart and never served.
+    /// A store of `folder` with room for everything.
+    pub(crate) fn store_in(folder: &Path) -> ArtStore {
+        store_with(folder, ART_QUOTA, Box::new(|| Ok(u64::MAX)))
+    }
+
+    /// What a store did with its folder, and what fails in it.
+    #[derive(Default)]
+    struct Watch {
+        listings: AtomicUsize,
+        stats: AtomicUsize,
+        fail_write: AtomicBool,
+        fail_remove: AtomicBool,
+    }
+
+    /// A real folder, counted and made to fail.
+    struct Watched(ruya_fs::Dir, Arc<Watch>);
+
+    impl ArtFiles for Watched {
+        fn list(&self) -> io::Result<Vec<(OsString, ruya_fs::Kind)>> {
+            self.1.listings.fetch_add(1, Ordering::SeqCst);
+            ArtFiles::list(&self.0)
+        }
+        fn size(&self, name: &OsStr) -> io::Result<u64> {
+            self.1.stats.fetch_add(1, Ordering::SeqCst);
+            self.0.size(name)
+        }
+        fn modified(&self, name: &str) -> Option<SystemTime> {
+            self.1.stats.fetch_add(1, Ordering::SeqCst);
+            self.0.modified(name)
+        }
+        /// A failed write leaves its temporary file, as a cut one does.
+        fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+            if self.1.fail_write.load(Ordering::SeqCst) {
+                ArtFiles::write(&self.0, &format!("{name}.tmp"), &bytes[..1])?;
+                return Err(io::Error::other("the disk failed"));
+            }
+            ArtFiles::write(&self.0, name, bytes)
+        }
+        fn remove(&self, name: &OsStr) -> io::Result<()> {
+            if self.1.fail_remove.load(Ordering::SeqCst) {
+                return Err(io::Error::other("the disk failed"));
+            }
+            ArtFiles::remove(&self.0, name)
+        }
+    }
+
+    fn watched(folder: &Path) -> (ArtStore, Arc<Watch>) {
+        let watch = Arc::new(Watch::default());
+        let (folder, told) = (folder.to_path_buf(), Arc::clone(&watch));
+        let open: OpenFolder = Box::new(move || {
+            let dir = ruya_fs::Dir::open(&folder)?;
+            Ok(Some(Box::new(Watched(dir, Arc::clone(&told)))))
+        });
+        let free = Box::new(|| Ok(u64::MAX));
+        let store = ArtStore::with(open, Path::new("/nonexistent"), ART_QUOTA, free);
+        (store, watch)
+    }
+
+    /// What `store` has in memory equals a fresh read of `folder`.
+    fn agrees(store: &ArtStore, folder: &Path, when: &str) {
+        let (tokens, held) = art_folder::read(&ruya_fs::Dir::open(folder).unwrap()).unwrap();
+        assert_eq!(*store.tokens().unwrap(), tokens, "{when}: the tokens");
+        let memory = store.writer.lock().unwrap();
+        assert_eq!(memory.as_ref(), Some(&held), "{when}: the files and bytes");
+    }
+
+    /// RUY-1442 criterion: in a folder of 1,000 files a store lists nothing and stats nothing.
     #[test]
-    fn the_newest_file_of_an_entry_is_its_art_and_odd_names_are_never_served() {
-        let times: BTreeMap<String, u64> = [
-            (art(A, "old"), 10),
-            (art(A, "new"), 20),
-            (art(B, "x"), 5),
-            (art(B, "y"), 5),
-        ]
-        .into_iter()
-        .collect();
-        let asked = std::cell::RefCell::new(Vec::new());
-        let names = [
-            art(A, "old"),
-            art(A, "new"),
-            art(A, "gone"),
-            art(B, "x"),
-            art(B, "y"),
-            ruya_ids::art_temp_name(A, "next").unwrap(),
-            "readme.txt".to_owned(),
-            format!("{A}-UP.webp"),
-        ];
-        let found = classify(names.iter().map(OsString::from), &|n| {
-            asked.borrow_mut().push(n.to_owned());
-            times
-                .get(n)
-                .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(*s))
-        });
-        assert_eq!(found.tokens.of(A), "new");
-        assert_eq!(found.tokens.of(B), "y", "the same mtime: the greater token");
-        assert_eq!(found.tokens.of("0".repeat(32).as_str()), "");
-        let mut older = vec![art(A, "gone"), art(A, "old"), art(B, "x")];
-        older.sort();
-        assert_eq!(found.older, older);
-        assert_eq!(found.temps, [ruya_ids::art_temp_name(A, "next").unwrap()]);
-        assert_eq!(
-            found.odd,
-            [OsString::from(format!("{A}-UP.webp")), "readme.txt".into()]
-        );
-        // One file of an entry: no mtime is read.
-        let one = classify([OsString::from(art(B, "z"))], &|_| {
-            panic!("no mtime is read for one file")
-        });
-        assert_eq!(one.tokens.of(B), "z");
-        assert!(asked.borrow().iter().all(|n| entry_of(n).is_some()));
+    fn a_store_lists_and_stats_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..1000 {
+            std::fs::write(dir.path().join(art(&format!("{n:032x}"), "t")), [0; 3]).unwrap();
+        }
+        let (store, watch) = watched(dir.path());
+        store.load();
+        let read = || {
+            (
+                watch.listings.load(Ordering::SeqCst),
+                watch.stats.load(Ordering::SeqCst),
+            )
+        };
+        assert_eq!(read(), (1, 1000), "read once at the start");
+        store.store(A, "a1", b"new", || Ok(())).unwrap();
+        store.store(A, "a2", b"replaced", || Ok(())).unwrap();
+        assert_eq!(read(), (1, 1000), "a store and a replacement read nothing");
+        agrees(&store, dir.path(), "after the stores");
+    }
+
+    /// RUY-1442 criterion: after each change, a failed one too, the memory equals a fresh read of
+    /// the folder (Delete's and FixMatch's removal is one call, `remove`).
+    #[test]
+    fn the_memory_equals_a_fresh_read_after_every_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        std::fs::write(folder.join("odd"), [0; 7]).unwrap();
+        plant(folder, &ruya_ids::art_temp_name(B, "cut").unwrap(), 1);
+        let (store, watch) = watched(folder);
+        let set = |flag: &AtomicBool, on| flag.store(on, Ordering::SeqCst);
+        store.load();
+        agrees(&store, folder, "the start");
+        store.store(A, "a1", &[1; 10], || Ok(())).unwrap();
+        agrees(&store, folder, "a store");
+        store.store(A, "a2", &[1; 20], || Ok(())).unwrap();
+        agrees(&store, folder, "a replacement");
+        store.store(B, "b1", &[1; 5], || Ok(())).unwrap();
+        agrees(&store, folder, "a store over a temporary file");
+        set(&watch.fail_remove, true);
+        // The failed write's temporary file cannot be removed either.
+        set(&watch.fail_write, true);
+        assert!(store.store(A, "a3", &[1; 30], || Ok(())).is_err());
+        agrees(&store, folder, "a failed write");
+        assert_eq!(store.tokens().unwrap().of(A), "a2", "the old art stays");
+        set(&watch.fail_write, false);
+        store.store(A, "a4", &[1; 40], || Ok(())).unwrap();
+        agrees(&store, folder, "a replacement whose old file stays");
+        assert_eq!(store.tokens().unwrap().of(A), "a4");
+        assert_eq!(store.remove(&[B.to_owned()]), Err(Status::Failed));
+        agrees(&store, folder, "a failed removal");
+        assert_eq!(store.delete_all().1, Err(Status::Failed));
+        agrees(&store, folder, "a failed DeleteArtwork");
+        set(&watch.fail_remove, false);
+        store.remove(&[A.to_owned()]).unwrap();
+        agrees(&store, folder, "a removal");
+        assert_eq!(names(folder), [art(B, "b1"), "odd".to_owned()]);
+        store.sweep(Some(&HashSet::new()));
+        agrees(&store, folder, "the sweep");
+        store.store(A, "a5", &[1; 10], || Ok(())).unwrap();
+        assert_eq!(store.delete_all(), (vec![A.to_owned()], Ok(())));
+        agrees(&store, folder, "DeleteArtwork");
+        assert!(names(folder).is_empty());
     }
 
     /// Delete's and FixMatch's removal: every file of the entries named (art, older, temporary),
@@ -793,12 +793,7 @@ pub(crate) mod tests {
             (1000, u64::MAX, true),
         ];
         for (n, (quota, free, fits)) in cases.into_iter().enumerate() {
-            let store = ArtStore::with_room(
-                dir.path(),
-                Path::new("/nonexistent"),
-                quota,
-                Box::new(move || Ok(free)),
-            );
+            let store = store_with(dir.path(), quota, Box::new(move || Ok(free)));
             let asked = std::cell::Cell::new(false);
             let token = format!("t{n}");
             let done = store.store(A, &token, &[0u8; 10], || {
@@ -819,12 +814,8 @@ pub(crate) mod tests {
                 "case {n}: nothing else removed"
             );
         }
-        let unknown = ArtStore::with_room(
-            dir.path(),
-            Path::new("/nonexistent"),
-            ART_QUOTA,
-            Box::new(|| Err(io::Error::other("no statvfs"))),
-        );
+        let no_statvfs = Box::new(|| Err(io::Error::other("no statvfs")));
+        let unknown = store_with(dir.path(), ART_QUOTA, no_statvfs);
         assert!(matches!(
             unknown.store(A, "u", b"x", || Ok(())),
             Err(StoreError::Full(_))
@@ -846,7 +837,9 @@ pub(crate) mod tests {
         for (name, secs) in &planted {
             plant(dir.path(), name, *secs);
         }
-        let swept = sweep(dir.path(), None);
+        let store = store_in(dir.path());
+        store.load();
+        let swept = store.sweep(None);
         assert_eq!(
             swept,
             Swept {
@@ -859,16 +852,8 @@ pub(crate) mod tests {
             [art(A, "new"), art(B, "orphan"), "odd".to_owned()],
             "no index: every art file stays"
         );
-        let systems = crate::index::tests::systems();
-        let text = format!(
-            r#"{{"version": 1, "entries": [{{"id": "{A}", "system": "nes", "title": "T",
-               "discs": 1, "added": 1, "members": [{{"name": "T.nes", "size": 1,
-               "sha1": "{}"}}]}}]}}"#,
-            "a".repeat(40)
-        );
-        let (index, left_out) = Index::parse(&text, &systems).unwrap();
-        assert!(left_out.is_empty());
-        let swept = sweep(dir.path(), Some(&index));
+        let index = HashSet::from([A.to_owned()]);
+        let swept = store.sweep(Some(&index));
         assert_eq!(
             swept,
             Swept {
@@ -878,7 +863,7 @@ pub(crate) mod tests {
         );
         assert_eq!(names(dir.path()), [art(A, "new")]);
         assert_eq!(
-            sweep(&dir.path().join("none"), Some(&index)),
+            store_in(&dir.path().join("none")).sweep(Some(&index)),
             Swept::default()
         );
     }
@@ -933,8 +918,8 @@ pub(crate) mod tests {
         let (index, _) = Index::parse(&text, &systems).unwrap();
         let collection = Collection::new(systems.clone(), Ok(index));
         // A and C have art, B has none, D is no entry (its file is not served either).
-        let files = [art(A, "t1"), art(&c, "t3"), art(&d, "t4")].map(OsString::from);
-        let tokens = classify(files, &|_| None).tokens;
+        let files = [art(A, "t1"), art(&c, "t3"), art(&d, "t4")].map(|n| (OsString::from(n), 1));
+        let (tokens, _) = classify(files, &|_| None);
         let opened = |col: &Collection, fake: Fake, ids: &[&str]| {
             let ids = ids.iter().map(|id| (*id).to_owned()).collect();
             reply(&fake, covers(col, &tokens, ids))
@@ -1006,6 +991,7 @@ mod linux_tests {
     use super::*;
     use crate::fdrule::{may_leave, FileKind, FileStat};
     use crate::index::tests::systems;
+    use crate::index::Index;
     use rustix::fs::{self as rfs, Mode};
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
