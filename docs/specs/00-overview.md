@@ -1285,6 +1285,7 @@ Context: the ROM Manager must file many entries at once and say why one was not 
 6. **`RomsManage.ShowImport(job s) -> (status s, request s)`** asks the shell to show a finished import's result. Action `show-import`, args `{job}`. Any admitted profile but a guest may ask, for a job it started; an admin for any. The door checks this in GameData1's ListJobs before the shell hears of it: another profile's job is `not-allowed`; an unknown, unfinished or cancelled job, or one that is no import, is `not-found`.
 7. **No focus stealing:** the shell shows it only over the asking app and only while that app is in front, as for Play; else it answers `failed` and nothing waits. ManageResponse is `ok` when the player closes it. The request rules hold: one per instance, 600 s, closed with its instance or profile.
 8. **No names to the app:** the shell reads JobProblems itself. Neither the answer nor ManageResponse carries a name or count.
+9. **Problems for want of space come first** (lead, 2026-12-23; amends A21.7 point 3's order): JobProblems puts `no-space` rows before the others and keeps the job's order within each group, so that its 16 rows never hide that the console is full.
 
 Consequences: 500 files cost one call. An app can open a read-only shell sheet over itself, which the player closes with B.
 
