@@ -7,6 +7,10 @@ SettingControl {
     id: row
 
     property bool checked: false
+    // From the row's right end to the switch: more in a row with something of its own after it (HomePane's Move chip).
+    property real trackInset: Theme.spaceL * u
+    // False: the switch gives its room to the label for now (a narrow row that is being moved).
+    property bool trackShown: true
 
     signal toggled(bool checked)
 
@@ -15,14 +19,15 @@ SettingControl {
     Accessible.checked: checked
 
     hintKind: "toggle"
-    trailingWidth: track.width + Theme.spaceS * u       // a long label (an app's name) ends before the switch
+    trailingWidth: (trackShown ? track.width + Theme.spaceS * u : 0) + trackInset - Theme.spaceL * u       // a long label (an app's name) ends before the switch
 
     // The outline carries the state in both positions (RUY-512): `text` on the row is 3.6:1 or better on every
     // theme (04 §7), where the old glass track was 1.0 to 1.3:1. Off: empty; on: `primaryFill`, the knob `onPrimary`.
     Rectangle {
         id: track
         objectName: "switchTrack"
-        anchors { right: parent.right; rightMargin: Theme.spaceL * row.u; verticalCenter: parent.verticalCenter }
+        visible: row.trackShown
+        anchors { right: parent.right; rightMargin: row.trackInset; verticalCenter: parent.verticalCenter }
         width: 96 * row.u           // token-ok: switch track, 04 §5 Setting row kinds
         height: 48 * row.u          // token-ok: switch track
         radius: height / 2

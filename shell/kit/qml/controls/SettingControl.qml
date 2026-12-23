@@ -79,6 +79,13 @@ FocusScope {
     // Its Options menu is open (04 §5, anchor look): `selectedFill` while the menu holds the focus, the way a
     // category list shows its selection without focus. The owner (SettingRow) also sets the label's weight.
     property bool anchored: false
+    // The focus is on a part of the row that draws it itself (HomePane's Move chip): the row has neither the fill nor the
+    // ring of the focus, and the hint bar shows `partHints` when set.
+    property bool partFocused: false
+    property var partHints: null
+    readonly property bool ringed: activeFocus && !partFocused
+    // It is picked up to be moved (04 §5.7): opaque under its ring. The owner raises it.
+    property bool lifted: false
     // The label's colour (onPrimary on a primary action).
     property color labelColor: Theme.text
 
@@ -95,6 +102,8 @@ FocusScope {
     property var hints: {
         const back = { action: "back", text: qsTr("Back") }
         const options = { action: "options", text: qsTr("Options") }
+        if (partHints)
+            return partHints
         switch (hintKind) {
         case "info":
             return [back]
@@ -139,11 +148,12 @@ FocusScope {
         // A flat row (a fact, a message) has no fill at rest: the clear colour is focusFill's own, at alpha 0,
         // so the focus fade does not pass through black. A primary action keeps its fill when focused.
         color: control.primary ? Theme.primaryFill
+               : control.lifted ? Theme.glassOpaque
                : control.anchored ? Theme.selectedFill
-               : control.activeFocus ? Theme.focusFill
+               : control.ringed ? Theme.focusFill
                : control.flat ? Qt.alpha(Theme.focusFill, 0)
                : (Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque)
-        border.width: control.activeFocus && !control.primary ? Theme.focusRingWidth * control.u : 0     // unfocused: the lit rim below
+        border.width: control.ringed && !control.primary ? Theme.focusRingWidth * control.u : 0     // unfocused: the lit rim below
         border.color: Theme.focusRing
         Behavior on color { ColorAnimation { duration: Theme.focusMs } }
     }
@@ -152,15 +162,15 @@ FocusScope {
         anchors.fill: parent
         u: control.u
         radius: control.cornerRadius
-        visible: !control.primary && (!control.flat || control.activeFocus)
+        visible: !control.primary && (!control.flat || control.ringed)
         grain: false                // a row is not blurred
-        rim: !control.activeFocus   // the focus ring replaces the rim
+        rim: !control.ringed   // the focus ring replaces the rim
     }
 
     // The focus ring of a primary action: outside the pill, a dark gap between (as PrimaryButton).
     Rectangle {
         objectName: "rowRingOutside"
-        visible: control.primary && control.activeFocus
+        visible: control.primary && control.ringed
         anchors.fill: parent
         anchors.margins: -Theme.focusRingOffset * control.u
         radius: height / 2
@@ -172,7 +182,7 @@ FocusScope {
     // Between two facts (the pane sets ruleBelow): a hairline along the bottom edge.
     Rectangle {
         objectName: "rowRule"
-        visible: control.ruleBelow && control.flat && !control.activeFocus
+        visible: control.ruleBelow && control.flat && !control.ringed
         anchors { left: parent.left; leftMargin: Theme.spaceL * control.u; right: parent.right; rightMargin: Theme.spaceL * control.u; bottom: parent.bottom }
         height: Theme.hairlineAt(control.u)
         color: Theme.glassBorder
