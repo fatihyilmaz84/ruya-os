@@ -163,7 +163,10 @@ Item {
 
         function setWallpaper(id) {
             DeviceSettings.wallpaper = id
-            tryVerify(() => find("wallpaperLayer").covering, tc.slowMs, "the picture covers the backdrop")
+            // `covering` alone holds from the last picture on, while this one is still being decoded.
+            const layer = find("wallpaperLayer"), pictures = find("wallpaperPictures")
+            tryVerify(() => layer.covering && pictures.settled && pictures.shown === layer.target.toString(), tc.slowMs,
+                      "the picture covers the backdrop")
         }
 
         function test_default_look_has_no_wallpaper() {
