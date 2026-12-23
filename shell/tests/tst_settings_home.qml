@@ -327,7 +327,8 @@ Item {
             compare(homeCallSpy.count, 0)
         }
 
-        // Every row keeps a name that can be read, also at 200 %, where the chip is a glyph and the badge takes the switch's place.
+        // The names are whole up to 150 %. At 200 % the chip is a glyph, so a row shows at least the start of its name, and the
+        // badge takes the switch's place, so the lifted row shows all of it (a longer one, as in Turkish, is cut).
         function test_the_names_at_every_size_data() {
             return [{ tag: "100", scale: 100 }, { tag: "150", scale: 150 }, { tag: "200", scale: 200, narrow: true },
                     { tag: "200 tr", scale: 200, narrow: true, lang: "tr" }]
