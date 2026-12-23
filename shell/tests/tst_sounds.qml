@@ -322,6 +322,10 @@ Item {
             compare(cueOutputCheck.stall(), "")
         }
 
+        function test_a_changed_output_leaves_nothing_behind() {
+            compare(cueOutputCheck.outputChange(), "")
+        }
+
         function test_a_sound_cue_is_heard() {
             compare(cueOutputCheck.soundCue(), "")
         }

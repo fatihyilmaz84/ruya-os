@@ -28,7 +28,8 @@ public:
     explicit CueWorker(CueStream::Opener opener = openCueStream, int checkMs = CheckMs);
     ~CueWorker() override;
 
-    void setDevice(const QAudioDevice &device);
+    void setDevice(const QAudioDevice &device);     // opens it, unless it is the one that is open
+    void open(const QAudioDevice &device);          // in place of the open one; what waited there is dropped
     void setCue(int id, const QString &path);
     void play(int id, float gain, QDeadlineTimer startBy);
 
@@ -40,10 +41,9 @@ private:
     const CueStream::Opener m_opener;
     QHash<int, CueMixer::Samples> m_cues;
     QAudioDevice m_device;
-    CueMixer m_mixer{this};
     QTimer m_check{this};                   // runs while the stream does, but for a stalled one
-    qint64 m_pulled = 0;                    // the mixer's count at the last check
+    qint64 m_pulled = 0;                    // the stream's mixer's count at the last check
     int m_stalls = 0;                       // checks in a row at which the output had taken nothing more
     bool m_stalled = false;                 // given up: the stream is silent until it has drained
-    std::unique_ptr<CueStream> m_stream;    // reads m_mixer, so it goes first
+    std::unique_ptr<CueStream> m_stream;
 };

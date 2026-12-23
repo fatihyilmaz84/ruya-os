@@ -1,21 +1,28 @@
 #pragma once
 
+#include "CueMixer.h"
+
 #include <QObject>
 
 #include <functional>
 #include <memory>
 
 class QAudioDevice;
-class QIODevice;
 
-// The audio output as CueWorker sees it: a stream that reads the mixer into a small buffer of its own and plays
+// The audio output as CueWorker sees it: a stream that reads its mixer into a small buffer of its own and plays
 // from there. A stream is made suspended. The real one is openCueStream()'s; the tests have one that stalls.
+//
+// Each stream has its own mixer, which outlives the subclass's reader and dies with the stream: never start a
+// second QAudioSink on a QIODevice an earlier one used, because Qt (6.11.3, PulseAudio) leaves its readyRead
+// connection behind, with a pointer to the freed stream.
 class CueStream : public QObject
 {
     Q_OBJECT
 
 public:
-    using Opener = std::function<std::unique_ptr<CueStream>(const QAudioDevice &, QIODevice *)>;
+    using Opener = std::function<std::unique_ptr<CueStream>(const QAudioDevice &)>;
+
+    CueMixer &mixer() { return m_mixer; }
 
     virtual void resume() = 0;
     virtual void suspend() = 0;
@@ -26,7 +33,10 @@ public:
 
 signals:
     void drained();
+
+private:
+    CueMixer m_mixer{this};
 };
 
-// A QAudioSink on `device`, reading `mixer`; null when there is no device or it does not open.
-std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device, QIODevice *mixer);
+// A QAudioSink on `device`; null when there is no device or it does not open.
+std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device);

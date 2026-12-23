@@ -1,6 +1,5 @@
 #include "CueStream.h"
 
-#include "CueMixer.h"
 #include "SoundThemeCheck.h"
 
 #include <QAudioDevice>
@@ -13,7 +12,7 @@ constexpr int BufferMs = 40;
 class SinkStream : public CueStream
 {
 public:
-    SinkStream(const QAudioDevice &device, const QAudioFormat &format, QIODevice *mixer)
+    SinkStream(const QAudioDevice &device, const QAudioFormat &format)
         : m_sink(device, format)
     {
         connect(&m_sink, &QAudioSink::stateChanged, this, [this](QAudio::State state) {
@@ -21,7 +20,7 @@ public:
                 emit drained();
         });
         m_sink.setBufferSize(format.bytesForDuration(BufferMs * 1000));
-        m_sink.start(mixer);
+        m_sink.start(&mixer());
         if (m_sink.error() == QAudio::NoError)
             m_sink.suspend();
     }
@@ -45,7 +44,7 @@ private:
 // (`pa_context_get_state: Assertion 'c' failed`, Qt 6.11.3), and Qt has no public way to ask.
 // CueOutput opens only when it is made and when Qt reports a changed output, and Qt reports that over a live
 // connection; a server that dies in the moment between the report and the open still has that abort.
-std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device, QIODevice *mixer)
+std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device)
 {
     if (device.isNull())
         return nullptr;             // no output at all: silent until one appears
@@ -57,7 +56,7 @@ std::unique_ptr<CueStream> openCueStream(const QAudioDevice &device, QIODevice *
         qWarning("ruya-shell: UI sounds are off: %s takes no 48 kHz stereo", qPrintable(device.description()));
         return nullptr;
     }
-    auto stream = std::make_unique<SinkStream>(device, format, mixer);
+    auto stream = std::make_unique<SinkStream>(device, format);
     if (stream->error() != QAudio::NoError) {
         qWarning("ruya-shell: UI sounds are off: the output did not open (error %d)", int(stream->error()));
         return nullptr;

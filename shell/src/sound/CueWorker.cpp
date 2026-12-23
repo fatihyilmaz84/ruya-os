@@ -21,9 +21,14 @@ void CueWorker::setDevice(const QAudioDevice &device)
 {
     if (m_stream && device == m_device)
         return;
+    open(device);
+}
+
+void CueWorker::open(const QAudioDevice &device)
+{
     close();
     m_device = device;
-    m_stream = m_opener(m_device, &m_mixer);
+    m_stream = m_opener(m_device);
     if (m_stream) {
         // A stalled output that came back: check() makes it audible again and suspends it.
         connect(m_stream.get(), &CueStream::drained, this, [this] {
@@ -57,9 +62,9 @@ void CueWorker::play(int id, float gain, QDeadlineTimer startBy)
             return;                 // it would wait behind an old cue
         setStalled(false);
     }
-    m_mixer.add(samples, gain, startBy);
+    m_stream->mixer().add(samples, gain, startBy);
     m_stream->resume();
-    emit m_mixer.readyRead();       // the stream reads at once, not at its next period
+    emit m_stream->mixer().readyRead();       // the stream reads at once, not at its next period
     if (!m_check.isActive())
         m_check.start();
 }
@@ -68,9 +73,10 @@ void CueWorker::check()
 {
     if (!m_stream)
         return;
-    const bool progress = m_mixer.pulled() != m_pulled;
-    m_pulled = m_mixer.pulled();
-    if (m_stream->isDrained() && !m_mixer.isActive()) {
+    CueMixer &mixer = m_stream->mixer();
+    const bool progress = mixer.pulled() != m_pulled;
+    m_pulled = mixer.pulled();
+    if (m_stream->isDrained() && !mixer.isActive()) {
         m_stalls = 0;
         setStalled(false);
         if (!progress) {            // silent for a whole interval
@@ -81,7 +87,7 @@ void CueWorker::check()
         m_stalls = 0;
     } else if (++m_stalls >= StallChecks) {
         // It keeps running, silent, so that what it holds drains when the output comes back.
-        m_mixer.clear();
+        mixer.clear();
         setStalled(true);
         return;
     }
@@ -100,8 +106,8 @@ void CueWorker::setStalled(bool stalled)
 void CueWorker::close()
 {
     m_check.stop();
-    m_stream.reset();
-    m_mixer.clear();                // a cue cut off here does not go on at the next output
+    m_stream.reset();               // with its mixer: a cue cut off here does not go on at the next output
+    m_pulled = 0;
     m_stalls = 0;
     m_stalled = false;
 }

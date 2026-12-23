@@ -37,6 +37,7 @@
 #include <QMetaMethod>
 #include <QMutex>
 #include <QPainter>
+#include <QPointer>
 #include <QPolygonF>
 #include <QGuiApplication>
 #include <QSettings>
@@ -761,10 +762,16 @@ class FakeCueStream : public CueStream
 public:
     static constexpr qint64 HoldBytes = 1920 * CueMixer::FrameBytes;
 
-    explicit FakeCueStream(QIODevice *mixer)
-        : m_mixer(mixer)
+    // Connected as QAudioSink does it (Qt 6.11.3): in the mixer's name, never taken back. `ghostReads` counts
+    // what reaches a stream that is gone; a real one would use freed memory there.
+    explicit FakeCueStream(int *ghostReads = nullptr)
     {
-        connect(mixer, &QIODevice::readyRead, this, [this] { fill(); });
+        connect(&mixer(), &QIODevice::readyRead, &mixer(), [this, ghostReads, alive = std::weak_ptr<int>(m_alive)] {
+            if (!alive.expired())
+                fill();
+            else if (ghostReads)
+                ++*ghostReads;
+        });
     }
 
     void resume() override { suspended = false; }
@@ -791,14 +798,14 @@ public:
     QList<float> heard;
 
 private:
-    void fill() { m_held += m_mixer->read(HoldBytes - m_held.size()); }
+    void fill() { m_held += mixer().read(HoldBytes - m_held.size()); }
 
-    QIODevice *m_mixer;
+    const std::shared_ptr<int> m_alive = std::make_shared<int>(0);
     QByteArray m_held;
 };
 
 // CueWorker on an output that stalls (RUY-2198): a cue is heard late and whole, and one that waited too long is
-// never heard, not even the part the output held. Returns "" or what went wrong; tst_sounds.qml asserts it.
+// never heard, not even the part in the stream's own buffer (the few ms a real server already took may be). Returns "" or what went wrong; tst_sounds.qml asserts it.
 static QString checkCueStall()
 {
     QTemporaryDir dir;
@@ -811,8 +818,8 @@ static QString checkCueStall()
     const QList<float> whole(5760 * CueMixer::Channels, 0.5f);
 
     FakeCueStream *stream = nullptr;
-    CueWorker worker([&stream](const QAudioDevice &, QIODevice *mixer) {
-        auto made = std::make_unique<FakeCueStream>(mixer);
+    CueWorker worker([&stream](const QAudioDevice &) {
+        auto made = std::make_unique<FakeCueStream>();
         stream = made.get();
         return made;
     }, 50);
@@ -853,6 +860,45 @@ static QString checkCueStall()
     return problem.trimmed();
 }
 
+// CueWorker when the output changes while a cue waits (RUY-2198): nothing stays connected to the old stream, and
+// the next cue is heard whole and alone. Returns "" or what went wrong; tst_sounds.qml asserts it.
+static QString checkCueOutputChange()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("cue.wav"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return QStringLiteral("no temporary file");
+    file.write(cueWav(QList<qint16>(5760, 16384), 1, 48000));       // 120 ms at 0.5
+    file.close();
+
+    int ghostReads = 0;
+    FakeCueStream *stream = nullptr;
+    QList<QPointer<QObject>> mixers;
+    CueWorker worker([&](const QAudioDevice &) {
+        auto made = std::make_unique<FakeCueStream>(&ghostReads);
+        stream = made.get();
+        mixers.append(&made->mixer());
+        return made;
+    });
+    worker.setCue(1, path);
+    const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
+
+    QString problem;
+    for (int change = 0; change < 3; ++change) {
+        worker.open(QAudioDevice());
+        play();                                     // the first two are cut off, 40 ms held and 80 waiting
+    }
+    stream->serve();
+    if (stream->heard != QList<float>(5760 * CueMixer::Channels, 0.5f))
+        problem += QStringLiteral(" the cue after two changes is not whole and alone: %1 samples;").arg(stream->heard.size());
+    if (ghostReads != 0)
+        problem += QStringLiteral(" %1 reads by a stream that is gone;").arg(ghostReads);
+    if (mixers.size() != 3 || mixers[0] || mixers[1] || !mixers[2])
+        problem += QStringLiteral(" a closed output's mixer lives on;");
+    return problem.trimmed();
+}
+
 // SoundCue.play() reaches the output, at its volume, and a muted one does not (RUY-2198). The output is a
 // FakeCueStream that serves itself on the cue thread. Returns "" or what went wrong; tst_sounds.qml asserts it.
 static QString checkSoundCue()
@@ -866,9 +912,9 @@ static QString checkSoundCue()
     file.close();
 
     const auto heard = std::make_shared<std::atomic<int>>(0);       // samples at 0.25: the file at half volume
-    const std::shared_ptr<CueOutput> output = CueOutput::shared([heard](const QAudioDevice &, QIODevice *mixer) {
-        auto stream = std::make_unique<FakeCueStream>(mixer);
-        QObject::connect(mixer, &QIODevice::readyRead, stream.get(), [heard, s = stream.get()] {
+    const std::shared_ptr<CueOutput> output = CueOutput::shared([heard](const QAudioDevice &) {
+        auto stream = std::make_unique<FakeCueStream>();
+        QObject::connect(&stream->mixer(), &QIODevice::readyRead, stream.get(), [heard, s = stream.get()] {
             s->serve();
             *heard += int(s->heard.count(0.25f));
             s->heard.clear();
@@ -1076,6 +1122,7 @@ public:
     using QObject::QObject;
     Q_INVOKABLE QString run() const { return checkCueOutput(); }
     Q_INVOKABLE QString stall() const { return checkCueStall(); }
+    Q_INVOKABLE QString outputChange() const { return checkCueOutputChange(); }
     Q_INVOKABLE QString soundCue() const { return checkSoundCue(); }
 };
 
