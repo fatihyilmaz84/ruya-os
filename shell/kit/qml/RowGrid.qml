@@ -110,6 +110,18 @@ GridView {
     keyNavigationEnabled: true
     highlightMoveDuration: 0
 
+    // Down from a column that the short last row does not reach goes to its last card (RUY-2167): the view's own Down
+    // does nothing with no card straight below. Every other Down stays the view's own (and, on the last row, goes on to
+    // whoever stands below). A subclass handles its other keys and leaves this one to the base.
+    Keys.onDownPressed: event => {
+        const below = currentIndex + columns
+        const lastRowStart = count - 1 - (count - 1) % columns
+        if (currentIndex >= 0 && below >= count && currentIndex < lastRowStart)
+            currentIndex = count - 1
+        else
+            event.accepted = false
+    }
+
     onCurrentIndexChanged: scrollToCurrent()
     // A change of the list or the room: after the bindings that derive from it (`wholeRows`) have settled.
     onCountChanged: Qt.callLater(scrollToCurrent)

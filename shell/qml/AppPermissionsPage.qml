@@ -149,7 +149,9 @@ Page {
     RomKeyChoices {
         id: roms
         appId: page.appId
+        objectName: "romKeys"
         appName: page.title
+        onReordered: body.reflow()
     }
 
     // ---- Rows: one model entry per row kind and key, keys only (the text is bindings, PATTERNS.md) ----

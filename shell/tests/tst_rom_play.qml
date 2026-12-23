@@ -1692,6 +1692,58 @@ Item {
             compare(answersTo(first), [])
         }
 
+        // The old answer comes while the new request's own store is on its way: it is not taken for that one's.
+        function test_an_answer_from_before_a_lock_is_not_the_next_stores() {
+            start()
+            const app = openManager()
+            openDefault("psx")
+            Library.mockPlayWithSetDelayMs(1500)
+            keyClick(Qt.Key_Return)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            Profiles.switchTo("p2")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tc.shell.focusApp(app)
+            tryVerify(() => app.activeFocus && tc.shell.romDoorFront(tc.manager), 2000, "in front again")
+            const next = openDefault("psx")
+            Library.mockFailRunnerCalls(["setplaywith"])
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            compare(setSpy.count, 0, "both on their way")
+            verify(defaultPicker().busy)
+            tryCompare(setSpy, "count", 1, 3000, "the old ok")
+            compare(setSpy.signalArguments[0][3], "ok")
+            wait(50)
+            compare(answersTo(next), [], "not this store's")
+            verify(defaultPicker().busy)
+            tryVerify(() => findChild(defaultPicker(), "playWithError").visible, 3000, "its own answer: refused")
+            keyClick(Qt.Key_Escape)
+            answeredWith(next, app, "failed")
+        }
+
+        // The same game played again while the first play's refused store is on its way: the new picker is its own.
+        function test_a_store_of_a_manager_play_is_not_the_next_plays() {
+            start()
+            const app = openManager()
+            askPlay(tc.rom)
+            tryVerify(() => find("managePlayPicker") && find("managePlayPicker").activeFocus, 2000)
+            const picker = find("managePlayPicker")
+            Library.mockFailRunnerCalls(["setplaywith"])
+            Library.mockPlayWithSetDelayMs(1000)
+            keyClick(Qt.Key_Return)
+            verify(picker.busy)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.activeFocus && tc.shell.romDoorFront(tc.manager), 2000, "back in the app")
+            askPlay(tc.rom)
+            tryVerify(() => picker.shown && picker.activeFocus, 2000, "its picker")
+            compare(setSpy.count, 0, "the first store is still on its way")
+            verify(!picker.busy)
+            tryCompare(setSpy, "count", 1, 2000)
+            wait(50)
+            compare(picker.errorText, "", "the refusal was the first play's")
+            verify(picker.shown)
+        }
+
         // The service ends a request during its store: the store finishes, and the next request hears nothing of it,
         // not its "ok" and not its refusal, whatever system it is for.
         function test_a_store_that_outlives_its_request_answers_no_other_data() {
