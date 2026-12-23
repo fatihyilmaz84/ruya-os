@@ -33,6 +33,10 @@ public:
 
 signals:
     void drained();
+    // The output ended with an error. The stream is not used again, only deleted, and not from this signal: Qt
+    // (6.11.3, QPlatformAudioSinkStream's handleIOError) has freed its own stream under the sink, and the mixer's
+    // next readyRead would run into it through the connection the note above describes.
+    void failed();
 
 private:
     CueMixer m_mixer{this};

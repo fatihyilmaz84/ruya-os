@@ -38,9 +38,21 @@ CueOutput::~CueOutput()
     m_thread.wait();
 }
 
-void CueOutput::setCue(int id, const QString &path)
+int CueOutput::addCue(const QString &path)
 {
-    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, path] { worker->setCue(id, path); });
+    const int id = ++m_lastId;
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, path] { worker->addCue(id, path); });
+    return id;
+}
+
+void CueOutput::removeCue(int id)
+{
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id] { worker->removeCue(id); });
+}
+
+QObject *CueOutput::worker() const
+{
+    return m_worker;
 }
 
 void CueOutput::play(int id, float gain)

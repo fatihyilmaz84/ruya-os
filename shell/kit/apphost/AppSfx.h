@@ -50,7 +50,7 @@ public:
     // sets it, flatpak's --socket=pulseaudio rewrites it to the socket it binds), else
     // $XDG_RUNTIME_DIR/pulse/native; "" when neither is set.
     static QString pulseSocket();
-    // The process's player: an EffectCuePlayer when pulseSocket() exists (a non-`unix:` PULSE_SERVER is taken as
+    // The process's player: a MixedCuePlayer when pulseSocket() exists (a non-`unix:` PULSE_SERVER is taken as
     // given), else null and one log line (the app lacks --socket=pulseaudio, or the profile's pulse server is
     // down: not an error, ADR-015 A4.3). install() calls it once.
     static CuePlayer *defaultPlayer(QObject *parent);

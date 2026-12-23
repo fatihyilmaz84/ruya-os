@@ -34,9 +34,7 @@
 #include <QImage>
 #include <QLinearGradient>
 #include <QMetaMethod>
-#include <QMutex>
 #include <QPainter>
-#include <QPointer>
 #include <QPolygonF>
 #include <QGuiApplication>
 #include <QSettings>

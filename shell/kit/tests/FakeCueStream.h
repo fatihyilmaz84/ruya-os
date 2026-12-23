@@ -55,6 +55,8 @@ public:
     bool isDrained() const override { ++drainedAsked; return m_held.isEmpty(); }
     void setAudible(bool on) override { audible = on; }
 
+    void fail() { emit failed(); }          // as a QAudioSink whose server is gone
+
     void serve()
     {
         while (!suspended && !m_held.isEmpty()) {

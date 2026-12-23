@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QMutex>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
@@ -115,9 +116,9 @@ private slots:
         });
         for (int life = 0; life < 2; ++life) {
             const std::shared_ptr<CueOutput> output = CueOutput::shared();
-            output->setCue(1, path);
+            const int cue = output->addCue(path);
             for (int i = 0; i < 10; ++i) {
-                output->play(1, 1.0f);
+                output->play(cue, 1.0f);
                 QTest::qWait(20);
             }
         }
@@ -138,7 +139,7 @@ private slots:
             return made;
         }, 50);
         worker.setDevice(QAudioDevice());
-        worker.setCue(1, path);
+        worker.addCue(1, path);
         const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
 
         play();
@@ -180,7 +181,7 @@ private slots:
             mixers.append(&made->mixer());
             return made;
         });
-        worker.setCue(1, path);
+        worker.addCue(1, path);
         for (int change = 0; change < 3; ++change) {
             worker.open(QAudioDevice());
             worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs));    // the first two are cut off, 40 ms held and 80 waiting
@@ -190,6 +191,49 @@ private slots:
         QCOMPARE(ghostReads, 0);
         QCOMPARE(mixers.size(), 3);
         QVERIFY2(!mixers[0] && !mixers[1] && mixers[2], "a closed output's mixer is gone");
+    }
+
+    // An output that ended with an error is left alone: Qt has freed its stream under the sink. The next output
+    // plays again.
+    void a_failed_output_is_not_used_again()
+    {
+        const QString path = write(QList<qint16>(960, 16384), 1, 48000);        // 20 ms at 0.5
+        FakeCueStream *stream = nullptr;
+        CueWorker worker([&stream](const QAudioDevice &) {
+            auto made = std::make_unique<FakeCueStream>();
+            stream = made.get();
+            return made;
+        }, 5);
+        worker.addCue(1, path);
+        worker.open(QAudioDevice());
+        const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
+
+        play();                                     // it runs, and so does the worker's check
+        QVERIFY(!stream->suspended);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^ruya-cues: UI sounds are off until the output changes")));
+        stream->fail();
+        const int asked = stream->drainedAsked;
+        stream->suspended = true;
+        play();
+        QTest::qWait(50);                           // ten checks' time
+        QVERIFY2(stream->suspended, "a cue resumed the failed output");
+        QCOMPARE(stream->drainedAsked, asked);
+
+        worker.open(QAudioDevice());
+        play();
+        stream->serve();
+        QVERIFY2(stream->heard == QList<float>(960 * CueMixer::Channels, 0.5f), "the next output plays the next cue whole and alone");
+    }
+
+    // Ids are the output's own: never 0, never given twice.
+    void the_output_numbers_its_cues()
+    {
+        CueOutput output([](const QAudioDevice &) { return std::unique_ptr<CueStream>(); });
+        const QString path = write({1}, 1, 48000);
+        const int first = output.addCue(path);
+        output.removeCue(first);
+        const int second = output.addCue(path);
+        QVERIFY(first != 0 && second != 0 && first != second);
     }
 
 private:

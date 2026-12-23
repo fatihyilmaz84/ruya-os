@@ -47,7 +47,7 @@ signals:
 private:
     void load();
 
-    const int m_id;
+    int m_id = 0;                            // CueOutput's, 0 without a cue
     QUrl m_source;
     qreal m_volume = 1.0;
     bool m_muted = false;

@@ -90,7 +90,7 @@ CuePlayer *AppSfx::defaultPlayer(QObject *parent)
               socket.isEmpty() ? "none set" : qPrintable(socket));
         return nullptr;
     }
-    return new EffectCuePlayer(parent);
+    return new MixedCuePlayer(parent);
 }
 
 void AppSfx::apply()

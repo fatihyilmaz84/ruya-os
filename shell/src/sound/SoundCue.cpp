@@ -4,24 +4,15 @@
 
 #include <QQmlFile>
 
-namespace {
-int nextId()
-{
-    static int id = 0;
-    return ++id;
-}
-} // namespace
-
 SoundCue::SoundCue(QObject *parent)
     : QObject(parent)
-    , m_id(nextId())
 {
 }
 
 SoundCue::~SoundCue()
 {
     if (m_output)
-        m_output->setCue(m_id, QString());
+        m_output->removeCue(m_id);
 }
 
 void SoundCue::setSource(const QUrl &source)
@@ -67,14 +58,15 @@ void SoundCue::load()
 {
     if (!m_complete)
         return;
+    if (m_output)
+        m_output->removeCue(m_id);
+    m_id = 0;
     const QString path = m_muted ? QString() : QQmlFile::urlToLocalFileOrQrc(m_source);
     if (path.isEmpty()) {
-        if (m_output)
-            m_output->setCue(m_id, QString());
         m_output.reset();
         return;
     }
     if (!m_output)
         m_output = CueOutput::shared();
-    m_output->setCue(m_id, path);
+    m_id = m_output->addCue(path);
 }

@@ -1,12 +1,12 @@
 # RuyaAppHost (ADR-015 A4, RUY-1783): the kit's host for an app, the extension's third artifact beside the
 # RuyaKit and RuyaPlatform modules: a C++ library with no QML module. RuyaAppHost::install() (RuyaAppHost.h)
 # fills RuyaKit's host hooks: the ui.json ThemeSource and InputSource providers (KitUiReader, UiThemeSource,
-# UiInputSource), the Sfx sink AppSfx over a CuePlayer (RUY-1785; Qt6::Multimedia, the runtime's, A4.2) and
+# UiInputSource), the Sfx sink AppSfx over a CuePlayer (RUY-1785; the kit's cue player RuyaKitCues, RUY-2200) and
 # starts the app's pad (PadKeys over the kit's RuyaKitPads, RUY-1788). Built only with the
 # SHARED kit (the extension, ../CMakeLists.txt); the shell never links it, and RuyaKit and RuyaPlatform never
-# include it nor a QtMultimedia header (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API
+# include it; a QtMultimedia header is for ../cues only (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API
 # headers (ThemeSource.h).
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Multimedia)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml)
 
 qt_add_library(ruyaapphost SHARED
     RuyaAppHostGlobal.h
@@ -22,9 +22,10 @@ set_target_properties(ruyaapphost PROPERTIES AUTOMOC ON)
 target_compile_definitions(ruyaapphost PRIVATE RUYAAPPHOST_BUILDING)
 target_include_directories(ruyaapphost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ruyaapphost PUBLIC ruyakit Qt6::Gui Qt6::Qml)
-target_link_libraries(ruyaapphost PRIVATE Qt6::Multimedia)
 # The kit's private pad library (RUY-1784), taken into this one: PadKeys reads pad1 with it (RUY-1788).
 target_link_libraries(ruyaapphost PRIVATE RuyaKitPads)
+# The kit's private cue player (RUY-2200), taken into this one as well: MixedCuePlayer plays through it.
+target_link_libraries(ruyaapphost PRIVATE RuyaKitCues)
 # Beside the kit's library (one folder per config), where an app's build finds it (RUYAKIT_IMPORT_DIR, as
 # ruyakit and ruyaplatform) and a test executable loads it.
 set_target_properties(ruyaapphost PROPERTIES
@@ -61,8 +62,8 @@ target_compile_definitions(ruyaapphost PRIVATE
 # tst_ruyaapphost: the conformance tests of the ui.json providers (a good file, malformed, out of range,
 # missing, a rename seen live, another profile's folder never read; the InputSource), of the app's pad
 # (PadKeys: Accept by pad1Confirm, repeat, releases, no Guide), of AppSfx through a recording CuePlayer (the
-# cue's file and gain, dry, no socket; every Sfx cue has a file in the source theme) and of install() in an
-# engine.
+# cue's file and gain, dry, no socket; every Sfx cue has a file in the source theme), of the default player's
+# life (MixedCuePlayer) and of install() in an engine.
 if(RUYAKIT_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(tst_ruyaapphost tests/tst_ruyaapphost.cpp ../tests/FakePadIo.h)
