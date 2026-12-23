@@ -15,17 +15,15 @@ const FLAT: &str = "flatpak:org.example.Racer";
 const OTHER: &str = "flatpak:org.example.Other";
 const ROWS: &str = "org.example.Racer\tRacer\tflathub\norg.example.Other\tOther\tflathub\n";
 
-/// A service starting on `state` with p1 signed in: only the Flatpak list was read.
+/// A service starting on `state` where only the Flatpak list was read.
 fn start(lister: &Lister, state: &Path) -> LibraryIface {
-    let lib = LibraryIface::new(Sources {
+    LibraryIface::new(Sources {
         lister: Box::new(lister.clone()),
         play_root: "/nonexistent".into(),
         play_runners: "/nonexistent".into(),
         choices_dir: state.to_path_buf(),
         systems: None,
-    });
-    lib.activate("p1").unwrap();
-    lib
+    })
 }
 
 /// `start`, and p1's Steam games steam:10 and steam:20 read.

@@ -139,21 +139,22 @@ async fn follow_logind_of(
 ) {
 }
 
-/// Each profile's Steam items into Library1 (ADR-045, RUY-1056): system mode only, where the
-/// reader runs in the profile's manager.
+/// Each profile's Steam items into Library1 (ADR-045, RUY-1056), on a thread of its own: system mode
+/// only, where the reader runs in the profile's manager.
 #[cfg(target_os = "linux")]
-async fn feed_library_of(
+fn feed_library_of(
     connection: &zbus::Connection,
     scans: Option<(Sender<Trigger>, Receiver<Trigger>)>,
 ) {
     if let Some((tx, rx)) = scans {
-        ruya_session::library_feed::feed_library(connection.clone(), rx, tx).await;
+        let feed = ruya_session::library_feed::feed_library(connection.clone(), rx, tx);
+        std::thread::spawn(move || futures_lite::future::block_on(feed));
     }
 }
 
 /// The reader needs a profile's systemd manager: Linux only.
 #[cfg(not(target_os = "linux"))]
-async fn feed_library_of(
+fn feed_library_of(
     _connection: &zbus::Connection,
     _scans: Option<(Sender<Trigger>, Receiver<Trigger>)>,
 ) {
@@ -251,6 +252,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         // first `ListRunning` of the shell already sees them.
         let settled = adopt_running(&connection, &session, &usage, !dev).await;
         connection.request_name(BUS_NAME).await?;
+        feed_library_of(&connection, scans);
         // A profile that leaves has its apps frozen (T-165): the watcher follows Profiles1.
         futures_lite::future::zip(
             futures_lite::future::zip(
@@ -271,12 +273,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                     // Before the system goes down, every app quits (RUY-888), and before it sleeps
                     // every app is frozen (ADR-051; logind, system mode).
                     follow_logind_of(&connection, &session, turn, !dev),
-                    futures_lite::future::zip(
-                        feed_library_of(&connection, scans),
-                        // A new owner of Platform1 gets the open launch records again (ADR-048
-                        // A15 amendment k.1).
-                        watch_platform(connection.clone(), session.clone()),
-                    ),
+                    // A new owner of Platform1 gets the open launch records again (ADR-048
+                    // A15 amendment k.1).
+                    watch_platform(connection.clone(), session.clone()),
                 ),
             ),
         )

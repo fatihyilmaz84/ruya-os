@@ -328,7 +328,7 @@ elif what == "sources":
     for s in (data[0] if data else []):
         print(val(s.get("path")))
 elif what == "items":
-    for s in (data[0] if data else []):
+    for s in (data[1] if len(data) > 1 else []):
         print(val(s.get("id")))
 elif what == "keys":
     # A Store1 GetPermissions answer (sasasasas): the list named by arg
@@ -2886,7 +2886,7 @@ flatpak info --system --show-metadata "play.$appid" 2>/dev/null | grep -q '^comm
 recommit_check "$appid"
 n=0; listed=""
 while [ "$n" -lt 20 ]; do
-    listed="$(as_shell busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems | parse items)"
+    listed="$(as_shell busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" | parse items)"
     echo "$listed" | grep -qx "flatpak:play.$appid" && break
     sleep 1; n=$((n + 1))
 done

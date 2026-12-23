@@ -5,12 +5,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::interface;
 use zbus::message::Header;
 use zbus::names::BusName;
-use zbus::object_server::SignalEmitter;
+use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
@@ -22,6 +22,7 @@ use ruya_systems::Systems;
 use crate::added::{self, Added, Scope};
 use crate::catalog::{self, Item, Scan};
 use crate::choices::{self, Choices, Kept, ProfileState, Status};
+use crate::first_reads::Asked;
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
 use crate::home::{Holders, Home, HomeLayout};
@@ -61,7 +62,7 @@ pub struct LibraryIface {
     choices: Choices,
     /// When each item first showed up (`added.rs`); shared with the thread that stores it.
     added: Arc<Added>,
-    /// The uid check of the root-only calls (`view::may_put`); off only with `--session`.
+    /// The uid check of the root-only call (`view::may_put`); off only with `--session`.
     check_caller: bool,
     /// Asks the ROM reader (`main.rs`, its own thread) to read GameData1 again; `None` in tests.
     rom_reader: Option<Sender<()>>,
@@ -69,6 +70,9 @@ pub struct LibraryIface {
     installed: Arc<Installed>,
     /// Asks the icon worker (`pictures.rs`, on its own thread in `main.rs`) for a pass.
     icon_worker: Option<Sender<()>>,
+    /// Told when a `reading` ends at the latest (`main.rs`, its own thread, which then calls
+    /// `end_late_reads`); `None` in tests.
+    late_reads: Option<Sender<Instant>>,
 }
 
 /// One scan of `sources`: the Flatpak items, and whether both installations were listed.
@@ -176,15 +180,14 @@ impl Question {
 /// What a look at the installed apps changed (`LibraryIface::follow_apps`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Forgot {
-    /// The served list: send `ItemsChanged`.
+    /// A profile's list: send `ItemsChanged`.
     pub items: bool,
     /// The profiles whose Home is another one: send each `HomeChanged`.
     pub homes: Vec<String>,
 }
 
 impl LibraryIface {
-    /// Scans once, so the first `ListItems` has an answer. Nobody is active until ruya-session
-    /// says (`SetActiveProfile`); the root-only calls check the caller's uid.
+    /// Scans once, so the first `ListItems` has an answer. The root-only call checks the caller's uid.
     pub fn new(sources: Sources) -> Self {
         Self::with_clock(sources, added::system_clock)
     }
@@ -204,6 +207,7 @@ impl LibraryIface {
             check_caller: true,
             rom_reader: None,
             icon_worker: None,
+            late_reads: None,
         };
         iface.take_scan(first);
         iface
@@ -267,7 +271,7 @@ impl LibraryIface {
         let installed = choices::by_id(apps);
         let mut forgot = Forgot::default();
         for (profile, held) in &kept.profiles {
-            let mut home_changed = false;
+            let (mut home_changed, mut games_changed) = (false, false);
             let stored = self.choices.update(profile, |state| {
                 let before = state.clone();
                 if !state.forget(held, &installed) {
@@ -279,11 +283,12 @@ impl LibraryIface {
                     s.home.home(&games::holders(&seen, &s.games))
                 };
                 home_changed = served(&before) != served(state);
+                games_changed = before.games != state.games;
                 Ok(true)
             });
-            let Ok((true, state)) = stored else { continue };
+            let Ok((true, _)) = stored else { continue };
             eprintln!("ruya-library: the choices of {profile} follow the installed apps");
-            forgot.items |= self.store(|view| view.set_choices(profile, state.games));
+            forgot.items |= games_changed;
             if home_changed {
                 forgot.homes.push(profile.clone());
             }
@@ -311,6 +316,12 @@ impl LibraryIface {
         self
     }
 
+    /// Where the end of a `reading` at its limit is announced to (`late_reads`).
+    pub fn with_late_reads(mut self, late_reads: Sender<Instant>) -> Self {
+        self.late_reads = Some(late_reads);
+        self
+    }
+
     fn want_icons(&self) {
         if let Some(worker) = &self.icon_worker {
             if worker.send(()).is_err() {
@@ -328,14 +339,14 @@ impl LibraryIface {
             .unwrap_or_default()
     }
 
-    /// The icons the worker found: true when the served list changed; the caller then sends
+    /// The icons the worker found: true when the list changed; the caller then sends
     /// `ItemsChanged` with `announce`.
     pub fn set_icons(&self, icons: &Icons) -> bool {
         self.store(|view| view.set_icons(icons.clone()))
     }
 
-    /// The ROM items of a new read of the collection (`roms.rs`): true when the served list
-    /// changed; the caller then sends `ItemsChanged` with `announce`. Writes the first-seen store:
+    /// The ROM items of a new read of the collection (`roms.rs`): true when the list changed or a
+    /// `reading` ended; the caller then sends `ItemsChanged` with `announce`. Writes the first-seen store:
     /// call it off the executor.
     pub fn set_roms(&self, items: Vec<Item>) -> bool {
         // Only a successful read comes here (`main.rs` `read_roms`): it is the whole collection.
@@ -344,7 +355,18 @@ impl LibraryIface {
         self.store(|view| view.set_roms(read.items))
     }
 
-    /// A Flatpak scan, stamped, into the view; true when the served list changed. Writes the
+    /// A read of the collection failed: true when `ItemsChanged` is due, because a `reading` ended.
+    pub fn roms_failed(&self) -> bool {
+        self.store(View::roms_ended)
+    }
+
+    /// Ends every `reading` that is at its limit now (`first_reads::LIMIT`); true when there was one:
+    /// `ItemsChanged` is due.
+    pub fn end_late_reads(&self, now: Instant) -> bool {
+        self.store(|view| view.end_late_reads(now))
+    }
+
+    /// A Flatpak scan, stamped, into the view; true when the list changed. Writes the
     /// first-seen store: for a thread that may block.
     fn take_scan(&self, mut scan: Scan) -> bool {
         self.added.stamp(Scope::Flatpak, &mut scan);
@@ -352,21 +374,21 @@ impl LibraryIface {
     }
 
     /// A stamped Flatpak scan into the view, and a pass of the icon worker over it; true when the
-    /// served list changed.
+    /// list changed.
     fn show_flatpak(&self, scan: Scan) -> bool {
         let changed = self.store(|view| view.set_flatpak(scan.items, scan.complete));
         self.want_icons();
         changed
     }
 
-    /// A stamped Steam read into the view; true when the served list changed.
+    /// A stamped Steam read into the view; true when the profile's list changed or its `reading` ended.
     fn show_steam(&self, profile: &str, read: Scan) -> bool {
         self.store(|view| view.put(profile, read))
     }
 
     /// `PutProfileItems`' rule, the caller check and the decoding aside: `profile`'s Steam items,
-    /// stamped with when they first showed up, into the view; true when the served list changed.
-    /// Writes the first-seen store: for a thread that may block.
+    /// stamped with when they first showed up, into the view; true when its list changed or its
+    /// `reading` ended. Writes the first-seen store: for a thread that may block.
     pub fn put_steam(&self, profile: &str, mut read: Scan) -> bool {
         self.added.stamp(Scope::Steam(profile), &mut read);
         self.show_steam(profile, read)
@@ -384,7 +406,7 @@ impl LibraryIface {
     }
 
     /// Drops what the library keeps of the profiles `gone` (ADR-062): their choices and Home, when
-    /// their Steam games first showed up, and their Steam items. True when the served list changed.
+    /// their Steam games first showed up, and their Steam items. True when `ItemsChanged` is due.
     /// Writes the stores: for a thread that may block.
     pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> bool {
         let mut dropped = self.choices.drop_profiles(gone);
@@ -395,25 +417,23 @@ impl LibraryIface {
         self.store(|view| view.drop_profiles(gone))
     }
 
-    /// Development (`--session`): the root-only calls take any caller, since nothing on the
+    /// Development (`--session`): the root-only call takes any caller, since nothing on the
     /// session bus is root. Logged, so it is never off unnoticed.
     pub fn without_caller_check(mut self) -> Self {
-        eprintln!(
-            "ruya-library: development mode: PutProfileItems and SetActiveProfile take any caller"
-        );
+        eprintln!("ruya-library: development mode: PutProfileItems takes any caller");
         self.check_caller = false;
         self
     }
 
-    /// The Flatpak id of the `.play` item `id` (`choices::play_app` on the current list).
+    /// The Flatpak id of the `.play` item `id` (`choices::play_app` on the current Flatpak items).
     fn play_app(&self, id: &str) -> Result<String, Status> {
         match self.view.lock() {
-            Ok(view) => choices::play_app(view.items(), id),
+            Ok(view) => choices::play_app(view.flatpak(), id),
             Err(_) => Err(Status::Failed),
         }
     }
 
-    /// Whether the sender of `header` may make a root-only call: its uid as the bus knows it
+    /// Whether the sender of `header` may make the root-only call: its uid as the bus knows it
     /// (`GetConnectionUnixUser`), by `view::may_put`. A sender the bus cannot name is refused.
     async fn caller_allowed(&self, header: &Header<'_>, connection: &Connection) -> bool {
         if !self.check_caller {
@@ -480,48 +500,25 @@ impl LibraryIface {
         Ok(runners::resolve_in_place(&files, &runners, over).unwrap_or_default())
     }
 
-    /// `SetActiveProfile`'s rule (the caller check aside): the profile ("" = nobody) and its links
-    /// and preferences come into the view. Answers whether the profile moved and whether the served
-    /// list changed.
-    pub fn activate(&self, profile: &str) -> Result<(bool, bool), Status> {
-        if !profile.is_empty() && !ruya_ids::valid_profile_id(profile) {
-            return Err(Status::Invalid);
-        }
-        let choices = if profile.is_empty() {
-            GameChoices::default()
-        } else {
-            // A file that cannot be read leaves the profile with its plain games (logged there).
-            self.choices
-                .state(profile)
-                .map(|s| s.games)
-                .unwrap_or_default()
-        };
-        let mut moved = false;
-        let changed = self.store(|view| {
-            moved = view.active() != profile;
-            view.set_active(profile, choices)
-        });
-        Ok((moved, changed))
-    }
-
     /// Changes `profile`'s links and preferences with `change`, given the games it sees now, and
-    /// stores them. True when the served list changed (`ItemsChanged`). Its Home is settled first,
+    /// stores them. True when they changed (`ItemsChanged`). Its Home is settled first,
     /// while the links still say which game a missing installation was in.
     fn change_games(
         &self,
         profile: &str,
         change: impl FnOnce(&mut GameChoices, &[Game]) -> Result<bool, Status>,
     ) -> Result<bool, Status> {
-        let (changed, state) = self.choices.update(profile, |state| {
+        let mut changed = false;
+        self.choices.update(profile, |state| {
             let view = self.view.lock().map_err(|_| Status::Failed)?;
             let seen = view.games_of(profile, &state.games);
             let before = state.home.clone();
             let holders = games::holders(&seen, &state.games);
             state.home.settle(&holders, |id| view.is_gone(profile, id));
-            let changed = change(&mut state.games, &seen)?;
+            changed = change(&mut state.games, &seen)?;
             Ok(changed || state.home != before)
         })?;
-        Ok(changed && self.store(|view| view.set_choices(profile, state.games)))
+        Ok(changed)
     }
 
     /// `LinkInstallations`' rule: the game of `b` joins the game of `a`.
@@ -762,12 +759,36 @@ impl LibraryIface {
         self.store_play_with(profile, key, app, all_profiles, temporary_guest)
     }
 
-    /// What `ListItems` serves now.
-    pub fn list(&self) -> Vec<Dict> {
-        match self.view.lock() {
-            Ok(view) => view.games().iter().map(record).collect(),
-            Err(_) => Vec::new(),
-        }
+    /// `ListItems`' rule: the games `profile` ("" is nobody) sees, `reading` while they may be
+    /// incomplete because a first read has not ended; `invalid` with none for a malformed id.
+    pub fn list(&self, profile: &str, now: Instant) -> (Status, Vec<Dict>) {
+        let choices = if profile.is_empty() {
+            GameChoices::default()
+        } else if ruya_ids::valid_profile_id(profile) {
+            // A file that cannot be read leaves the profile with its plain games (logged there).
+            let state = self.choices.state(profile);
+            state.map(|s| s.games).unwrap_or_default()
+        } else {
+            return (Status::Invalid, Vec::new());
+        };
+        let Ok(mut view) = self.view.lock() else {
+            return (Status::Failed, Vec::new());
+        };
+        let asked = view.ask(profile, now);
+        let games = view.games_of(profile, &choices);
+        drop(view);
+        let status = match asked {
+            Asked::Ended => Status::Ok,
+            Asked::Reading(due) => {
+                if let (Some(due), Some(late_reads)) = (due, &self.late_reads) {
+                    if late_reads.send(due).is_err() {
+                        eprintln!("ruya-library: the end of late reads has stopped");
+                    }
+                }
+                Status::Reading
+            }
+        };
+        (status, games.iter().map(record).collect())
     }
 
     /// The answer of an installation call: its status, after `ItemsChanged` when the list changed.
@@ -814,7 +835,7 @@ impl LibraryIface {
         }
     }
 
-    /// Changes the view with `change`; true when the served list differs from the one before.
+    /// Changes the view with `change`; true when `ItemsChanged` is due.
     fn store(&self, change: impl FnOnce(&mut View) -> bool) -> bool {
         match self.view.lock() {
             Ok(mut view) => change(&mut view),
@@ -826,14 +847,6 @@ impl LibraryIface {
     /// True when the list changed; the caller then sends `ItemsChanged` with `announce`.
     pub fn refresh(&self) -> bool {
         self.take_scan(scan(&self.sources))
-    }
-
-    /// The active profile ("" = nobody).
-    fn active(&self) -> String {
-        self.view
-            .lock()
-            .map(|view| view.active().to_owned())
-            .unwrap_or_default()
     }
 
     /// Sends `HomeChanged` for each of `profiles`.
@@ -865,6 +878,15 @@ impl LibraryIface {
 pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
 pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
 
+/// The interface `connection` serves; `None` when it is gone (logged).
+pub async fn library(connection: &Connection) -> Option<InterfaceRef<LibraryIface>> {
+    let server = connection.object_server();
+    let iface = server.interface::<_, LibraryIface>(OBJECT_PATH).await;
+    iface
+        .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
+        .ok()
+}
+
 /// How often Profiles1 is asked again while it does not answer.
 const PROFILES_RETRY: Duration = Duration::from_secs(5);
 
@@ -874,15 +896,8 @@ const PROFILES_RETRY: Duration = Duration::from_secs(5);
 /// nothing: it does not come here. The store is read and written on the calling thread: call it
 /// from one of its own.
 pub async fn follow_profiles(connection: &Connection) {
-    let library = || async {
-        let server = connection.object_server();
-        let iface = server.interface::<_, LibraryIface>(OBJECT_PATH).await;
-        iface
-            .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
-            .ok()
-    };
     let held = || async {
-        match library().await {
+        match library(connection).await {
             Some(iface) => iface.get().await.profiles_held(),
             None => BTreeSet::new(),
         }
@@ -892,7 +907,7 @@ pub async fn follow_profiles(connection: &Connection) {
         if gone.is_empty() {
             return;
         }
-        if let Some(iface) = library().await {
+        if let Some(iface) = library(connection).await {
             if iface.get().await.drop_profiles(&gone) {
                 LibraryIface::announce(iface.signal_emitter()).await;
             }
@@ -1121,11 +1136,12 @@ pub fn runner_record(r: &Runner) -> Dict {
 
 #[interface(name = "org.ruyaos.Library1")]
 impl LibraryIface {
-    fn list_items(&self) -> Vec<Dict> {
-        self.list()
+    fn list_items(&self, profile: &str) -> (String, Vec<Dict>) {
+        let (status, items) = self.list(profile, Instant::now());
+        (status.as_str().to_owned(), items)
     }
 
-    async fn rescan(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+    async fn rescan(&self, profile: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
         let sources = self.sources.clone();
         let added = self.added.clone();
         // File and process I/O, the store's write too: not on the executor.
@@ -1140,9 +1156,8 @@ impl LibraryIface {
         }
         self.want_roms();
         // The Steam items are read as the profile (ADR-045): ruya-session runs the reader.
-        let active = self.active();
-        if !active.is_empty() {
-            if let Err(err) = Self::profile_scan_wanted(&emitter, &active).await {
+        if ruya_ids::valid_profile_id(profile) {
+            if let Err(err) = Self::profile_scan_wanted(&emitter, profile).await {
                 eprintln!("ruya-library: emitting ProfileScanWanted failed: {err}");
             }
         }
@@ -1181,6 +1196,13 @@ impl LibraryIface {
         if !ruya_ids::valid_profile_id(profile) {
             return Status::Invalid.as_str().to_owned();
         }
+        if data.is_empty() {
+            eprintln!("ruya-library: the Steam reader of {profile} failed, its list stays");
+            if self.store(|view| view.steam_ended(profile)) {
+                Self::announce(&emitter).await;
+            }
+            return Status::Ok.as_str().to_owned();
+        }
         // Up to 32 MiB of JSON and the store's write: not on the executor.
         let added = self.added.clone();
         let who = profile.to_owned();
@@ -1198,6 +1220,9 @@ impl LibraryIface {
                     "ruya-library: the Steam items of {profile} refused: {}",
                     why.as_str()
                 );
+                if self.store(|view| view.steam_ended(profile)) {
+                    Self::announce(&emitter).await;
+                }
                 return Status::Invalid.as_str().to_owned();
             }
         };
@@ -1207,37 +1232,6 @@ impl LibraryIface {
         }
         eprintln!("ruya-library: {count} Steam items for {profile}");
         Status::Ok.as_str().to_owned()
-    }
-
-    async fn set_active_profile(
-        &self,
-        profile: &str,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] connection: &Connection,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> String {
-        if !self.caller_allowed(&header, connection).await {
-            eprintln!("ruya-library: SetActiveProfile from a caller that is not root, refused");
-            return Status::NotAllowed.as_str().to_owned();
-        }
-        let (moved, changed) = match self.activate(profile) {
-            Ok(answer) => answer,
-            Err(status) => return status.as_str().to_owned(),
-        };
-        if moved {
-            if let Err(err) = self.active_profile_changed(&emitter).await {
-                eprintln!("ruya-library: emitting ActiveProfile's change failed: {err}");
-            }
-        }
-        if changed {
-            Self::announce(&emitter).await;
-        }
-        Status::Ok.as_str().to_owned()
-    }
-
-    #[zbus(property)]
-    fn active_profile(&self) -> String {
-        self.active()
     }
 
     #[zbus(signal)]

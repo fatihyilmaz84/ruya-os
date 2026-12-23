@@ -7,23 +7,22 @@
   Served by ruya-library (T-112) at /org/ruyaos/Library1 on the system bus, as the system user
   ruya-library (T-163). It reads the system Flatpak installation itself and never a profile's home
   (ProtectHome=yes): Steam games come per profile from ruya-session (ADR-045, below). The service
-  sends ItemsChanged by itself when apps are installed or removed and when the active profile's
-  view changes. Launching is not part of this interface (the session service does it, from the
+  sends ItemsChanged by itself when any profile's list changed (an app was installed or removed, a
+  new read of Steam games or ROMs, a link) and when a first read ended (ListItems' "reading"). It
+  holds no idea of who is signed in: a caller names the profile. Launching is not part of this interface (the session service does it, from the
   item's "launch" string).
 
   Per-profile Steam items (ADR-045, RUY-1056). Steam libraries live in each profile's home.
   ruya-session runs `ruya-library profile-scan` as the profile's user (a short-lived, hardened unit
   in the profile's manager) and hands its stdout, unchanged, to PutProfileItems. ruya-library keeps
-  one Steam list per profile and serves the view of ActiveProfile: ListItems is the Flatpak items
-  plus the Steam items of ActiveProfile ("" = nobody signed in: Flatpak items only). ruya-session
-  sets ActiveProfile with SetActiveProfile on every change of Profiles1.ActiveProfile, before any
-  scan, and again when Library1's bus name gets a new owner (ruya-library may not read
-  Profiles1.ActiveProfile; of Profiles1 it reads who exists, to drop what it keeps of a profile or
-  guest that is gone, ADR-062, and the guests for SetPlayWith's guest rule, below). A put for a profile that is not active is kept and changes nothing visible; a change
-  of the active profile that changes the merged list sends ItemsChanged.
-  PutProfileItems and SetActiveProfile are root only (org.ruyaos.Caller "root"): the service
-  answers "not_allowed" to any caller whose Unix uid is not 0, and the bus policy denies them to
-  ruya-shell. In development (the session bus) the uid check is off, said once in the log.
+  one Steam list per profile, and ListItems(profile) is the console's items (Flatpak apps and ROMs)
+  plus the Steam items of that profile ("" = nobody: the console's items only; ADR-065). ruya-session
+  runs the reader when a profile signs in, when Library1's bus name gets a new owner, when the
+  profile's Steam ends and on ProfileScanWanted. Of Profiles1 ruya-library reads who exists, to drop
+  what it keeps of a profile or guest that is gone (ADR-062), and the guests for SetPlayWith's guest
+  rule (below); never who is signed in.
+  PutProfileItems is root only (org.ruyaos.Caller "root"): the service answers "not_allowed" to any
+  caller whose Unix uid is not 0, and the bus policy denies it to ruya-shell. In development (the session bus) the uid check is off, said once in the log.
 
   Profile items document, JSON v1 (PutProfileItems `data`; what profile-scan prints):
     {"version":1,"complete":b,"not_ready":["<appid>", ...],
@@ -51,7 +50,7 @@
   when GameData1's bus name gets a new owner (a restart), on GameData1.EntriesChanged (an import
   added sets, RUY-1310; the bus policy lets it receive exactly that signal) and on Rescan; reads
   asked while one runs are one read. A read that fails keeps the last list (logged once each way). ROM items are console-wide
-  (every profile's view, nobody's too, like the Flatpak items) and are grouped under the active
+  (every profile's view, nobody's too, like the Flatpak items) and are grouped under the
   profile's links and preferences like every other installation.
     - one item per collection entry: a multi-disc or cue/bin set is ONE item, never one per file;
     - its id is "rom:<entry-id>" (GameData1's opaque entry id, stable across moves and rescans, so
@@ -93,7 +92,7 @@
   a ROM, then id). A game's link and preference are kept under its link's anchor, also while that
   installation is missing, so a link made meanwhile changes neither for good.
   Links and preferences are each profile's (stored with its runner choices, below); ListItems
-  groups by ActiveProfile's. A link or a preference naming an installation that is not there (a
+  groups by those of the profile it is asked about. A link or a preference naming an installation that is not there (a
   Steam game on a drive that is out) is kept and ignored, and counts again when it is back; one
   naming a Flatpak app that was removed is forgotten (Removed apps, below).
 
@@ -384,10 +383,11 @@
                  also the game; for the Play with calls a ROM item the collection does not hold);
                  for the Home calls also a row the layout does not hold, or an item that is not
                  pinned (UnpinItem, MovePin)
-    "not_play"   the item is not a .play app (a Steam game, a plain Flatpak app, a play.* app from
-                 another remote)
+    "not_play"   the item is not a .play app (any "steam:" or "rom:" id, a plain Flatpak app, a play.*
+                 app from another remote)
     "invalid"    a malformed profile id or a choice that is not one of the three; for
-                 PutProfileItems and SetActiveProfile a malformed profile id or a refused document;
+                 PutProfileItems a malformed profile id or a refused document; for ListItems a
+                 profile that is neither "" nor a profile id;
                  for the installation calls an installation linked to itself, an installation of
                  another game (SetPreferredInstallation) or one no link holds (UnlinkInstallation:
                  alone, or there by an identical key); for PlayWith and PlayWithCandidates an item
@@ -402,7 +402,8 @@
                  build of the app cannot be told now (Flatpak is changing it);
                  PinItem and SetItemHidden also when 1024 items are pinned (or hidden) already;
                  GetHome when the profile's file cannot be read
-    "not_allowed" PutProfileItems or SetActiveProfile from a caller whose uid is not 0; SetPlayWith
+    "reading"    ListItems only: the items known so far, a first read has not ended (below)
+    "not_allowed" PutProfileItems from a caller whose uid is not 0; SetPlayWith
                  with all_profiles from a temporary guest
     "no_app"     PlayWith: no app plays the game (no candidate, or several and none chosen).
                  Session1's own status for that is "no-app" (ADR-048 A13.3)
@@ -425,18 +426,28 @@
 <node>
   <interface name="org.ruyaos.Library1">
 
-    <!-- The whole library, in the order above. -->
+    <!-- The library as `profile` sees it, in the order above; "" is nobody: the console's items only.
+         "ok"; "reading": the items known so far, the profile's first Steam read or the first read of the
+         ROM collection has not ended since the service started (a client must not call the library empty;
+         ItemsChanged always follows, at most 45 s after the first such answer); "invalid" (not "" and not
+         a profile id), with no items. A read that failed has ended: "ok" with what is known.
+         The caller rule of SetRunnerChoice. -->
     <method name="ListItems">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
       <arg name="items" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Read the Flatpak list again, ask for the active profile's Steam items again
-         (ProfileScanWanted, when a profile is active) and read the ROM collection again
+    <!-- Read the Flatpak list again, ask for `profile`'s Steam items again
+         (ProfileScanWanted; "" or a malformed id: none) and read the ROM collection again
          (GameData1.ListEntries, after the reply). Returns after the Flatpak scan;
          ItemsChanged follows if the list differs from before. -->
-    <method name="Rescan"/>
+    <method name="Rescan">
+      <arg name="profile" type="s" direction="in"/>
+    </method>
 
-    <!-- The list changed; call ListItems again. -->
+    <!-- Some profile's list changed, or a first read ended ("reading" is over, also when no item
+         differs); call ListItems again. -->
     <signal name="ItemsChanged"/>
 
     <!-- Every installed Flatpak app with the build it is and who made it (ADR-064): what a stored
@@ -475,31 +486,17 @@
     <signal name="InstalledAppsChanged"/>
 
     <!-- Root only (ruya-session): the Steam items of `profile`, a JSON v1 document (above). The
-         profile's list is replaced by the document's items; ItemsChanged follows when `profile`
-         is ActiveProfile and the list differs. "ok", "invalid" (a malformed profile id or a
-         refused document: the profile's list is left as it was) or "not_allowed". -->
+         profile's list is replaced by the document's items; ItemsChanged follows when the list
+         differs, and when this ends the profile's first read. `data` "" says the reader failed: the
+         list stays as it was, the profile's first read has ended, "ok". "ok", "invalid" (a malformed
+         profile id; or a refused document: the profile's list is left as it was and its first read
+         has ended) or "not_allowed". -->
     <method name="PutProfileItems">
       <annotation name="org.ruyaos.Caller" value="root"/>
       <arg name="profile" type="s" direction="in"/>
       <arg name="data" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
-
-    <!-- Root only (ruya-session): the signed-in profile, "" for nobody. ActiveProfile changes
-         (PropertiesChanged) and ItemsChanged follows when the merged list differs. The ROM
-         collection is read again after the reply (ItemsChanged again when it changed). "ok",
-         "invalid" (not "" and not a profile id) or "not_allowed". -->
-    <method name="SetActiveProfile">
-      <annotation name="org.ruyaos.Caller" value="root"/>
-      <arg name="profile" type="s" direction="in"/>
-      <arg name="status" type="s" direction="out"/>
-    </method>
-
-    <!-- Whose view ListItems serves: the last SetActiveProfile, "" at start (nobody, until
-         ruya-session says). The shell hides Steam items while it is not the signed-in profile. -->
-    <property name="ActiveProfile" type="s" access="read">
-      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
-    </property>
 
     <!-- Rescan asks for `profile`'s Steam items again: ruya-session runs the profile's reader
          and puts the result. The argument is a hint: ruya-session scans only the profile it
@@ -542,7 +539,7 @@
 
     <!-- RUY-137. The installation calls are the player's (caller rule as SetRunnerChoice: the shell
          and root). Each changes the profile's own links and preferences; ItemsChanged follows
-         when ActiveProfile's list changed. -->
+         when they changed. -->
 
     <!-- Play of `game` (a game id of the profile's list) uses `installation`, one of its
          installations. "ok", "unknown" (no such game or installation), "invalid" (an installation

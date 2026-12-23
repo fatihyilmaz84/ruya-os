@@ -143,18 +143,12 @@ FocusScope {
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
 
-        function url(path) {
-            if (!path)
-                return ""
-            return path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
-        }
-
         // Until the picture is there: the thumb, stretched to the box.
         Image {
             objectName: "viewerThumb"
             anchors.fill: parent
             visible: status === Image.Ready && !pic.ready && !pic.failed
-            source: pic.url(pic.shot ? pic.shot.thumb : "")
+            source: CoverArt.urlOf(pic.shot ? pic.shot.thumb ?? "" : "")
             fillMode: Image.Stretch
             asynchronous: true
         }
@@ -175,7 +169,7 @@ FocusScope {
                 id: full
                 objectName: "viewerImage"
                 anchors.fill: parent
-                source: pic.active || pic.opacity > 0 ? pic.url(pic.shot ? pic.shot.image : "") : ""
+                source: pic.active || pic.opacity > 0 ? CoverArt.urlOf(pic.shot ? pic.shot.image ?? "" : "") : ""
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 layer.enabled: frame.masked && pic.ready

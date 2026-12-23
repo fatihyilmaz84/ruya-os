@@ -26,7 +26,7 @@ struct Bus {
 }
 
 impl Bus {
-    /// p1 signed in, with the games `items`.
+    /// p1 has the games `items`.
     async fn new(items: Vec<String>) -> Bus {
         let state = tempfile::tempdir().unwrap();
         let lister = Lister::default();
@@ -37,7 +37,6 @@ impl Bus {
             choices_dir: state.path().to_path_buf(),
             systems: None,
         });
-        lib.activate("p1").unwrap();
         let (server, client) = served(lib).await;
         let bus = Bus {
             messages: MessageStream::from(&client),
