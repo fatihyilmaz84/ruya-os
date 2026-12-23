@@ -121,9 +121,10 @@ Item {
             return Platform.mockManageRequest(Profiles.activeProfile, manager, "start-import", { location: "internal" })
         }
 
-        // The sheet shows `view` (and is on screen).
+        // The sheet shows `view` and is on screen: `visible` is false until the first frame of its fade-in, which a
+        // scan's result can overtake, and nothing in it is visible before.
         function waitView(view) {
-            tryVerify(() => door().shown && sheet() !== null && sheet().shown && sheet().view === view, 3000,
+            tryVerify(() => door().shown && sheet() !== null && sheet().shown && sheet().visible && sheet().view === view, 3000,
                       "the sheet shows " + view + ": " + (sheet() ? sheet().view : "no sheet"))
         }
 
@@ -334,6 +335,50 @@ Item {
             keyClick(Qt.Key_Return)                 // needs a system off: 12 MiB
             verify(!find("importSheetImport").dimmed)
             verify(row("needs").activeFocus, "the focus stays where the player is")
+        }
+
+        // RUY-2204: too little space for a reason "To copy" does not show (the games already there are copied too) is said
+        // in the one line, with the need; not when only the files' whole blocks make the difference.
+        function test_the_room_an_import_needs_is_said() {
+            const needs = (needed, free, end) => "Importing needs " + Storage.formatBytes(needed) + ", but only " + Storage.formatBytes(free)
+                + " is free. Games you already have are also copied for a moment, to compare them. " + end
+            const snes = { system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib, duplicates: 28, room: 900 * mib }
+            const result = { files: 30, duplicates: 28 }
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: [snes, { system: "psx", games: 1, multi_disc: 0, bytes: 50 * mib }], result: result })
+            GameData.mockSetFree(500 * mib)
+            ask()
+            waitView("preview")
+            tryVerify(() => row("snes").activeFocus)
+            compare(text("importSheetToCopy"), Storage.formatBytes(54 * mib))
+            compare(text("importSheetFree"), needs(950 * mib, 500 * mib, "Turn a system off, or free some space."))
+            verify(find("importSheetImport").dimmed)
+            // The paragraph is longest in Turkish: the buttons below it stay inside the sheet's padding.
+            DeviceSettings.language = "tr"
+            tryVerify(() => text("importSheetFree").startsWith("İçe aktarma için"))
+            const cancel = find("importSheetCancel"), panel = find("importSheetPanel")
+            tryVerify(() => cancel.mapToItem(panel, 0, cancel.height).y <= panel.height - sheet().padding + 0.5)
+            DeviceSettings.language = "en"
+            tryVerify(() => text("importSheetFree").startsWith("Importing"))
+            keyClick(Qt.Key_Return)                 // Super Nintendo off: 50 MiB
+            verify(!find("importSheetImport").dimmed)
+            compare(text("importSheetFree"), Storage.formatBytes(500 * mib) + " free on this console")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !door().shown)
+
+            GameData.mockSetScan({ systems: [snes], result: result })
+            ask()
+            waitView("preview")
+            compare(text("importSheetFree"), needs(900 * mib, 500 * mib, "Free some space first."))
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !door().shown)
+
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 90000, multi_disc: 0, bytes: 600 * mib, room: 900 * mib }], result: result })
+            ask()
+            waitView("preview")
+            compare(text("importSheetFree"), "Only " + Storage.formatBytes(500 * mib) + " is free on this console. Free some space first.")
         }
 
         // One group only and too big: no system to turn off.
@@ -976,6 +1021,10 @@ Item {
                           { system: "", games: 3, multi_disc: 2, bytes: 2.9e9 }]
             const preview = { systems: four, result: { files: 51, folders: 6, duplicates: 2, not_games: 14, incomplete: 1 },
                               incomplete: [{ title: "Hollow Lantern", missing: ["Hollow Lantern (Disc 2).chd"] }] }
+            // Little to copy, much to compare: the games already in the library.
+            const known = { systems: [{ system: "snes", games: 2, multi_disc: 0, bytes: 4e6, duplicates: 8, room: 38e6 },
+                                      { system: "psx", games: 1, multi_disc: 0, bytes: 7e8, duplicates: 29, room: 9.3e9 }],
+                            result: { files: 40, folders: 6, duplicates: 37 } }
             const many = { systems: ["snes", "n64", "psx", "megadrive", "gba", ""].map((s, i) => ({ system: s, games: 9 + i, multi_disc: 0, bytes: (i + 1) * 40e6 })),
                            result: { files: 120, folders: 9 } }
             const named = [{ file: "zip/Locked.zip", member: "", reason: "unsupported", code: "unsupported-archive" },
@@ -995,6 +1044,9 @@ Item {
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
                 { name: "i-needs", drives: ["vol-stick"], view: "preview", scan: preview, keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down] },
                 { name: "i-space", drives: ["vol-stick"], view: "preview", scan: preview, free: 1.1e9 },
+                { name: "i-space-room", drives: ["vol-stick"], view: "preview", scan: known, free: 1.1e9 },
+                { name: "i-space-room-one", drives: ["vol-stick"], view: "preview", free: 1.1e9,
+                  scan: { systems: known.systems.slice(1), result: known.result } },
                 { name: "i-many-top", drives: ["vol-stick"], view: "preview", scan: many, keys: [Qt.Key_Left] },
                 { name: "i-many", drives: ["vol-stick"], view: "preview", scan: many,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },

@@ -319,14 +319,12 @@ pub(crate) fn set_file_mode(file: &File, bits: u32) -> io::Result<()> {
     Ok(rfs::fchmod(file, mode(bits))?)
 }
 
-/// The bytes of `from` into the new, empty `to`: shared with a reflink (`FICLONE`) when the file
-/// system can (btrfs, XFS: no data is written), else copied. A file system without reflinks
-/// (`EOPNOTSUPP`, ext4, tmpfs), two file systems (`EXDEV`) or a pair it cannot share
-/// (`EINVAL`) is the byte copy; any other error is the caller's.
-pub(crate) fn copy_bytes(from: &mut File, to: &mut File) -> io::Result<()> {
-    match rfs::ioctl_ficlone(&*to, &*from) {
-        Ok(()) => Ok(()),
-        Err(Errno::OPNOTSUPP | Errno::XDEV | Errno::INVAL) => io::copy(from, to).map(drop),
+/// [`crate::share_bytes`]: `FICLONE`. A file system without reflinks (`EOPNOTSUPP`, ext4, tmpfs),
+/// two file systems (`EXDEV`) or a pair it cannot share (`EINVAL`) is `false`.
+pub(crate) fn share_bytes(from: &File, to: &File) -> io::Result<bool> {
+    match rfs::ioctl_ficlone(to, from) {
+        Ok(()) => Ok(true),
+        Err(Errno::OPNOTSUPP | Errno::XDEV | Errno::INVAL) => Ok(false),
         Err(e) => Err(e.into()),
     }
 }

@@ -144,7 +144,7 @@ pub struct DriveFacts {
 }
 
 /// Whether the mount `id` of the mount table `table` is a block device's FUSE mount (module docs).
-fn is_block_fuse(table: &str, id: u64) -> bool {
+fn is_block_fuse(table: &[u8], id: u64) -> bool {
     parse_mountinfo(table)
         .iter()
         .find(|m| m.id == id)
@@ -165,7 +165,7 @@ fn is_device_path(source: &str) -> bool {
 /// this process's mount table; it is asked for a FUSE mount only.
 pub fn drive_ok(
     facts: DriveFacts,
-    table: impl FnOnce() -> io::Result<String>,
+    table: impl FnOnce() -> io::Result<Vec<u8>>,
     var_dev: u64,
 ) -> Result<(), &'static str> {
     if !facts.mount_root {
@@ -208,8 +208,7 @@ pub fn open_drive(media: &Path, name: &str, var_dev: u64) -> io::Result<ruya_fs:
             .contains(StatxFlags::MNT_ID)
             .then_some(st.stx_mnt_id),
     };
-    let table = || std::fs::read_to_string(ruya_fs::mountinfo::SELF);
-    drive_ok(facts, table, var_dev)
+    drive_ok(facts, ruya_fs::mountinfo::read_self, var_dev)
         .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
     Ok(drive)
 }
@@ -328,7 +327,7 @@ mod tests {
         assert!(!available(&[], media()));
     }
 
-    fn no_table() -> io::Result<String> {
+    fn no_table() -> io::Result<Vec<u8>> {
         Err(io::Error::other("not read"))
     }
 
@@ -380,7 +379,9 @@ mod tests {
             "355 655 0:66 / /run/media/ruya-shell/H\\040-\\040fuseblk\\040/dev/sdb1 rw - fuse x rw\n",
             "356 655 8:19 / /run/media/ruya-shell/I rw - fuseblk /dev/mapper/a\\040b rw\n",
         );
-        let table = || Ok(TABLE.to_owned());
+        // The last one's source is not UTF-8: it is no device path, and its line hides no other.
+        let odd = b"357 655 8:20 / /run/media/ruya-shell/J rw - fuseblk /dev/mapper/a\xff rw\n";
+        let table = || Ok([odd, TABLE.as_bytes()].concat());
         let on = |id| DriveFacts {
             magic: FUSE_MAGIC,
             mount_id: id,
@@ -388,7 +389,7 @@ mod tests {
         };
         assert_eq!(drive_ok(on(Some(347)), table, 8), Ok(()));
         assert_eq!(drive_ok(on(Some(356)), table, 8), Ok(()));
-        for id in [22, 348, 349, 350, 351, 352, 353, 354, 355, 999] {
+        for id in [22, 348, 349, 350, 351, 352, 353, 354, 355, 357, 999] {
             assert!(drive_ok(on(Some(id)), table, 8).is_err(), "mount {id}");
         }
         assert!(drive_ok(on(None), table, 8).is_err(), "no mount id");

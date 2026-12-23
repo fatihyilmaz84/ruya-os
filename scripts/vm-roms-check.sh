@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs access manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room access manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -114,6 +114,14 @@
 #            (a drive pulled out without ejecting; the ntfs3 driver does not mount it): Devices1 lists it mounted,
 #            findmnt says fuseblk, ruya-shell's Scan lists its one nes game, Import of that scan ends ok with the
 #            game added (deleted again). The module is unloaded at the end and on exit
+#   room     how much /var an import needs (RUY-2204): a 1 GiB nes game, sparse on the ntfs mode's disk, is scanned (its
+#            row's `room` is its size) and imported; while the mover files it (its hidden set folder is there), the used
+#            space of the collection's file system is at most its size and 384 MiB above what it was before the import
+#            (cloning a 4 GiB file took up to 198 MiB more on the Dell). That proves that the filed game shares the
+#            staged one's blocks: a mover that writes it again uses 2 GiB. It does not measure the helper while it still
+#            writes the staged file. Meanwhile a writer that has held the staged file open since the helper made it writes
+#            into it once the filed one is whole (ADR-048 A11 point 4): the filed game keeps its old bytes. Needs
+#            3.75 GiB free; the game is deleted again
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -1249,7 +1257,7 @@ PY
 }
 # $scan_result_of, ScanResult's JSON on stdin: "STATE <status> <state> <status> <reason> files=.. folders=.. games=..
 # bytes=.. duplicates=.. not_games=.. incomplete=.. problems=..", then "SYSTEM <id, - for ""> <games> <multi_disc> <bytes>
-# <unchecked>" per row, "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set and "PROBLEM <file>|<member>|<reason>|<code>"
+# <unchecked>" and "ROOM <id> <room>" per row, "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set and "PROBLEM <file>|<member>|<reason>|<code>"
 # per named problem (RUY-1885); nothing when it is no such answer.
 scan_result_of='
 import json, sys
@@ -1262,6 +1270,7 @@ keys = ("files", "folders", "games", "bytes", "duplicates", "not_games", "incomp
 print("STATE", status, get(rec, "state") or "-", get(rec, "status") or "-", get(rec, "reason") or "-", *("%s=%s" % (k, get(rec, k)) for k in keys))
 for s in systems:
     print("SYSTEM", get(s, "system") or "-", get(s, "games"), get(s, "multi_disc"), get(s, "bytes"), get(s, "unchecked"))
+    print("ROOM", get(s, "system") or "-", get(s, "room"))
 for i in incomplete:
     print("INCOMPLETE %s|%s" % (get(i, "title"), ",".join(get(i, "missing") or [])))
 for p in problems:
@@ -1581,10 +1590,27 @@ ntfs_plug() {
         || { bad "cannot make an NTFS image at $img"; return 1; }
     [ "$1" = clean ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
     ntfs_loaded=1
-    modprobe scsi_debug dev_size_mb=64 removable=1 && wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
+    modprobe scsi_debug dev_size_mb=64 removable=1 || { ntfs_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
+    wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
     disk="$(ntfs_disk)"
     dd if="$img" of="$disk" bs=1M conv=fsync 2>/dev/null || { bad "cannot write the volume to $disk"; return 1; }
     rm -f "$img"
+}
+# ntfs_module_off: scsi_debug is unloaded; else false, and why in ntfs_held (also true, with ntfs_held set, on a host
+# fake's "withheld:").
+ntfs_module_off() {
+    ntfs_held="$(modprobe -r scsi_debug 2>&1)" && { ntfs_held=""; return 0; }
+    ntfs_held="${ntfs_held:-modprobe -r failed}"
+    [[ "$ntfs_held" == withheld:* ]]
+}
+# ntfs_holders <disk>: who has it open or still sees it mounted (its own mount namespace), at most five, on one line.
+ntfs_holders() {
+    local p who
+    who="$(for p in "$proc"/[0-9]*; do
+        if [ -n "$(find "$p/fd" -lname "$1" 2>/dev/null | head -1)" ]; then echo "$(cat "$p/comm" 2>/dev/null) (${p##*/}) has it open"
+        elif grep -qF -- " $1 " "$p/mountinfo" 2>/dev/null; then echo "$(cat "$p/comm" 2>/dev/null) (${p##*/}) has it mounted"; fi
+    done | head -5 | paste -sd, | sed 's/,/, /g')"
+    echo "${who:-no process has it open or mounted}"
 }
 # ntfs_unplug: the drive goes, with what is on it; nothing when the mode made none.
 ntfs_unplug() {
@@ -1594,38 +1620,145 @@ ntfs_unplug() {
     disk="$(ntfs_disk)"
     [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
     udevadm settle 2>/dev/null   # udev may still read the disk, which keeps the module in use
-    modprobe -r scsi_debug || { bad "scsi_debug stays loaded"; return 1; }
+    # umount returns before ntfs-3g has closed the disk, and the module is in use until then.
+    wait_for "$roms_wait" ntfs_module_off
+    [ -z "$ntfs_held" ] || { bad "scsi_debug stays loaded ($ntfs_held); ${disk:-its disk}: $(ntfs_holders "${disk:-/dev/none}")"; return 1; }
     ntfs_loaded=0
 }
 
+# ntfs_ready clean|dirty: such a volume plugged in and listed mounted, its id in ntfs_vid and its mount point in ntfs_mp;
+# else a FAIL line, and the drive is gone again.
+ntfs_ready() {
+    local kind="$1" mounted_as
+    ntfs_plug "$kind" || return 1
+    wait_for "$roms_wait" ntfs_listed
+    read -r ntfs_vid mounted_as ntfs_mp < <(ntfs_volume)
+    # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
+    if [ "${mounted_as:-}" = True ]; then pass "the $kind NTFS volume is mounted at $ntfs_mp"
+    else bad "Devices1 does not list the $kind NTFS volume mounted: '$(ntfs_volume)'"; ntfs_unplug; return 1; fi
+    # The label alone could name a player's own drive: nothing is written to any disk but the mode's.
+    if [ "$(findmnt -n -o SOURCE "$ntfs_mp" | tr -d '\r')" = "$(ntfs_disk)" ]; then pass "the $kind volume is on the check's own disk"
+    else bad "the volume labelled $ntfs_label at $ntfs_mp is not on the check's own disk; nothing is written to it"; ntfs_unplug; return 1; fi
+}
+
+# ntfs_volume_imports clean|dirty: such a volume's game is scanned and imported; false when the mode cannot go on.
+ntfs_volume_imports() {
+    local kind="$1" vid mp s out before job added
+    ntfs_ready "$kind" || return 1
+    vid="$ntfs_vid"; mp="$ntfs_mp"
+    expect "the $kind volume is a fuseblk mount" "$(findmnt -n -o FSTYPE "$mp")" '^fuseblk$'
+    { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
+    sync
+    s="$(scan_as_shell "$vid")"
+    if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
+    else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; return; fi
+    expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
+    before="$(index_entries)"
+    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+    added="$(index_entries | grep -vxF -f <(echo "$before"))"
+    expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    ntfs_unplug
+}
+
 check_ntfs() {
-    local kind vid mounted_as mp s out before job added
     echo "--- ntfs: an NTFS drive, mounted by ntfs-3g (RUY-2203)"
-    for kind in clean dirty; do
-        ntfs_plug "$kind" || return
-        wait_for "$roms_wait" ntfs_listed
-        read -r vid mounted_as mp < <(ntfs_volume)
-        # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
-        if [ "${mounted_as:-}" = True ]; then pass "the $kind NTFS volume is mounted at $mp"
-        else bad "Devices1 does not list the $kind NTFS volume mounted: '$(ntfs_volume)'"; ntfs_unplug; continue; fi
-        expect "the $kind volume is a fuseblk mount of a device" "$(findmnt -n -o FSTYPE,SOURCE "$mp")" '^fuseblk +/dev/'
-        { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
-        sync
-        s="$(scan_as_shell "$vid")"
-        if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
-        else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; continue; fi
-        expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
-        before="$(index_entries)"
-        out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
-        job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
-        expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
-            '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
-        added="$(index_entries | grep -vxF -f <(echo "$before"))"
-        expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
-        # shellcheck disable=SC2046 # the added ids, split on purpose
-        [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
-        ntfs_unplug || return
+    ntfs_volume_imports clean || { bad "the dirty volume was not tried: the clean one stopped the mode"; return; }
+    ntfs_volume_imports dirty
+}
+
+# room: the MiB used on the collection's file system, and whether the mover fills a set folder of $sys now (hidden until
+# the set is whole).
+used_mib() { df -BM --output=used "$coll" | tail -1 | tr -dc '0-9'; }
+filing() { compgen -G "$coll/$sys/.??*" >/dev/null; }
+# room_watch: the most used MiB seen while a set was filed, in $work/room-peak, until $work/room-stop is there.
+room_watch() {
+    local peak=0 used
+    while [ ! -e "$work/room-stop" ] && kill -0 $$ 2>/dev/null; do
+        if filing; then used="$(used_mib)"; [ "${used:-0}" -le "$peak" ] || peak="$used"; else sleep 0.02; fi
     done
+    echo "$peak" > "$work/room-peak"
+}
+# $room_writer <staging folder> <collection's system folder> <name> <size> <stop file> <mark> <the check's pid>: holds the
+# first staged file open from the moment it is there, writes the mark into its middle when the hidden set folder's <name>
+# has all its bytes (the clone is done) and prints "written" when the staged file has it; nothing once the stop file is
+# there or the check is gone.
+room_mark=RUYA-2204
+room_writer='
+import glob, os, sys, time
+stage, folder, name, size, stop, mark, check = sys.argv[1:]
+size, mark, check = int(size), mark.encode(), int(check)
+def over():
+    try:
+        os.kill(check, 0)
+    except ProcessLookupError:
+        return True
+    return os.path.exists(stop)
+def wait(what):
+    while not over():
+        got = what()
+        if got:
+            return got
+        time.sleep(0.002)
+    sys.exit(0)
+def held():
+    for p in glob.glob(os.path.join(stage, "*", "[0-9]*")):
+        try:
+            return open(p, "r+b", buffering=0)
+        except FileNotFoundError:
+            pass
+def filed():
+    for p in glob.glob(os.path.join(folder, ".??*", name)):
+        try:
+            return os.path.getsize(p) == size
+        except FileNotFoundError:
+            pass
+f = wait(held)
+wait(filed)
+os.pwrite(f.fileno(), mark, size // 2)
+os.fsync(f.fileno())
+if os.pread(f.fileno(), len(mark), size // 2) == mark:
+    print("written")
+'
+check_room() {
+    local mib=1024 margin=384 s out start before job added watch writer peak filed
+    echo "--- room: how much /var an import of a $mib MiB game needs (RUY-2204)"
+    if [ "$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')" -lt $((3 * mib + 2 * margin)) ]; then
+        bad "less than $((3 * mib + 2 * margin)) MiB free for the collection"; return; fi
+    ntfs_ready clean || return
+    { mkdir -p "$ntfs_mp/ruya-roms-room" && truncate -s "${mib}M" "$ntfs_mp/ruya-roms-room/Big.nes"; } || bad "cannot write the game onto $ntfs_mp"
+    sync
+    s="$(scan_as_shell "$ntfs_vid")"
+    expect "the scan's row says the room its import needs" "$(scan_wait "$s" | grep '^ROOM')" "^ROOM nes $((mib * 1048576))\$"
+    start="$(index_entries)"
+    before="$(used_mib)"
+    rm -f "$work/room-stop" "$work/room-peak"
+    room_watch & watch=$!
+    python3 -I -c "$room_writer" "$romstage" "$coll/$sys" Big.nes $((mib * 1048576)) "$work/room-stop" "$room_mark" $$ > "$work/room-writer" & writer=$!
+    out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    expect "the import of the big game finished ok" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+    : > "$work/room-stop"; wait "$watch" "$writer"
+    peak="$(cat "$work/room-peak")"; rm -f "$work/room-stop" "$work/room-peak"
+    if [ "$peak" = 0 ]; then bad "the mover was never seen filing the game: nothing is measured"
+    elif [ $((peak - before)) -le $((mib + margin)) ]; then pass "while the game was filed /var used $((peak - before)) MiB more: one copy"
+    else bad "while the game was filed /var used $((peak - before)) MiB more, want at most $((mib + margin)): a second copy"; fi
+    added="$(index_entries | grep -vxF -f <(echo "$start"))"
+    filed="$coll/$sys/$(echo "$added" | cut -d' ' -f1)/Big.nes"
+    if [ "$(cat "$work/room-writer")" != written ]; then bad "nobody wrote into the staged game while it was filed: nothing is proven"
+    elif [ "$(wc -c 2>/dev/null < "$filed")" != $((mib * 1048576)) ]; then bad "the filed game is not at $filed, whole"
+    elif [ "$(tail -c +$((mib * 524288 + 1)) "$filed" | head -c ${#room_mark} | tr -d '\0' | wc -c)" = 0 ]; then
+        pass "a writer that held the staged game open changed nothing in the filed one"
+    else bad "what a writer put into the staged game is in the filed one"; fi
+    rm -f "$work/room-writer"
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    ntfs_unplug
 }
 
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
@@ -2090,8 +2223,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -2103,6 +2236,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = zips ] && check_zips
 [ "$mode" = check ] || [ "$mode" = signature ] && check_signature
 [ "$mode" = check ] || [ "$mode" = ntfs ] && check_ntfs
+[ "$mode" = check ] || [ "$mode" = room ] && check_room
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident

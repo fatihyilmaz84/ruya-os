@@ -5,7 +5,7 @@ import RuyaShell
 // The import sheet (ADR-048 A12.6, A16; 04 §5.6 "The ROM door's shell surfaces", "Import sheet"; RUY-1740): what a
 // manager app's `start-import` request opens over that app. RomDoorHost shows it, one request at a time, only while the
 // app is in front, as the other cards of the ROM door. The sheet is UI only: the ImportSession singleton holds the scan,
-// its result, the chosen groups, their sums and the free space, and sends Import; the drives are Storage's volumes
+// its result, the chosen groups, their sums, the room the import needs and the free space, and sends Import; the drives are Storage's volumes
 // (removable and mounted). The drive is read only after the sheet showed (ADR-020 (6)): more than one drive is the
 // choose step, one is scanned at once, none is the "unplugged" message.
 //
@@ -208,10 +208,19 @@ FocusScope {
         }
         return qsTr("This file can't be imported.")
     }
+    // The import does not fit, and the size under "To copy" does not show why: the games in the library already are
+    // copied too.
+    readonly property bool knownTooBig: !ImportSession.enoughSpace && ImportSession.knownGames > 0
+                                        && Storage.formatBytes(ImportSession.neededBytes) !== Storage.formatBytes(ImportSession.toCopyBytes)
     function freeText() {
         const free = Storage.formatBytes(ImportSession.free)
         if (ImportSession.enoughSpace)
             return qsTr("%1 free on this console").arg(free)
+        if (knownTooBig)
+            return (groups.length > 1
+                    ? qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.")
+                    : qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first."))
+                    .arg(Storage.formatBytes(ImportSession.neededBytes)).arg(free)
         if (groups.length > 1)
             return qsTr("Only %1 is free on this console. Turn a system off, or free some space.").arg(free)
         return qsTr("Only %1 is free on this console. Free some space first.").arg(free)
@@ -866,6 +875,7 @@ FocusScope {
                             font.pixelSize: Theme.typeCaption * sheet.u
                         }
                         Text {
+                            visible: !sheet.knownTooBig     // that paragraph needs the room, and nothing can be imported then
                             width: parent.width
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText

@@ -753,7 +753,10 @@ impl Dir {
                 let mode = imp::file_mode(&from)? & 0o777;
                 dst.remove_name(dst_name, 0, max)?;
                 let mut to = dst.inner.create(dst_name, mode)?;
-                imp::copy_bytes(&mut from, &mut to)
+                if !share_bytes(&from, &to)? {
+                    io::copy(&mut from, &mut to)?;
+                }
+                Ok(())
             }
             Some(Kind::Other) => Ok(()),
         }
@@ -863,6 +866,14 @@ pub fn open_file(path: &Path) -> io::Result<File> {
 /// (the ROM collection's 0644 members, RUY-1310). Nothing off Linux, as [`Dir::set_mode`].
 pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
     imp::set_file_mode(file, mode)
+}
+
+/// Give the new, empty `to` all of `from`'s bytes as they are at this moment, without writing them:
+/// a reflink (btrfs, XFS). Each file keeps its own inode, and a later write to one, through a
+/// handle opened before too, never changes the other. `false`, and `to` still empty, where the
+/// file system cannot (the caller then copies); any other error is the caller's.
+pub fn share_bytes(from: &File, to: &File) -> io::Result<bool> {
+    imp::share_bytes(from, to)
 }
 
 /// [`Dir::write`] for `path` in a folder that is itself trusted (a service's own state folder):
