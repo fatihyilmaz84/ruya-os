@@ -26,37 +26,31 @@
 //! when an index write adds an unidentified entry to it (an import; FixMatch filing an entry under
 //! it; `Shared::on_wake`), and when artwork is turned on. Never while the console-wide
 //! `artwork` setting is off (A14 point 4: the service does not connect to the helper at all; a table
-//! already kept still matches offline), never for a system without a dat set, and never again in
-//! this run for a system whose fetch failed or whose table was refused (no retry loop; the next
-//! start asks again).
+//! already kept still matches offline), never for a system without a dat set. A system whose fetch
+//! failed as the server could not be reached or wants no more requests now is asked again with the
+//! thread's next try (`worker.rs`); one whose table was refused, not before the next start.
 //!
 //! **Writes.** A pass takes the changes' lock (`Shared::job`: it waits for an import, a Delete or a
 //! FixMatch to end; theirs answer `busy` meanwhile) only after the fetch, matches under the read
 //! lock and writes the matched entries in one `Shared::write`. Their ids go out in
-//! `EntriesChanged`'s `changed` (the service's thread, `run`).
+//! `EntriesChanged`'s `changed` (the service's thread, `worker.rs`).
 //!
 //! **Candidates** ([`candidates`]): rows of the entry's system's table, at most
 //! [`MAX_CANDIDATES`]; with no table, none.
 //!
-//! **Box art** (RUY-1797, `covers.rs`) is fetched on the same thread ([`Identifier::run`], one
-//! typed channel, `collection::Work`, ADR-056), one cover between two reads of the channel: the
-//! entries a pass just matched, every identified entry without art at the start, when artwork is
-//! turned on and after DeleteArtwork (`Work::ArtAll`), and an entry a FixMatch gave another match
-//! (`Work::Art`).
+//! The thread itself, which also fetches the box art, is `worker.rs`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 
 use ruya_jobs::table::{StateFile, StateRead, Unreadable};
 use ruya_romfetch_wire::table::{self, Table, MAX_TABLE_BYTES};
 use ruya_seqpacket::WireError;
 
-use crate::collection::{Candidate, IndexWrite, Shared, Work};
-use crate::covers::{Cover, Covers};
-use crate::fetch::{ArtSource, DatSource};
-use crate::fsio::{StateDir, StateStore};
+use crate::collection::{unidentified_systems, Candidate, IndexWrite, Shared};
+use crate::fetch::DatSource;
+use crate::fsio::StateStore;
 use crate::index::{Change, Entry};
 use crate::settings::SettingsStore;
 
@@ -220,26 +214,34 @@ pub fn candidates(entry: &Entry, table: Option<&Table>, query: &str) -> Vec<Cand
     found
 }
 
-/// The service's identification: one system's pass at a time, and one cover at a time between
-/// them (module docs).
-pub struct Identifier<D: DatSource + ArtSource> {
+/// The service's identification: one system's pass at a time (module docs).
+pub struct Identifier<D: DatSource> {
     shared: Arc<Shared>,
     tables: Arc<Tables>,
     settings: Arc<SettingsStore>,
     source: D,
-    /// The systems whose fetch failed or whose table was refused in this run: not asked again.
+    /// The systems whose table was refused in this run: not asked again.
     failed: HashSet<String>,
-    /// The box art fetch (`covers.rs`).
-    covers: Covers,
+    asked: Option<Asked>,
 }
 
-impl<D: DatSource + ArtSource> Identifier<D> {
+/// What the request for a table got ([`Identifier::take_asked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The table.
+    Answered,
+    /// The server could not be reached or wants no more requests now.
+    Later,
+    /// Nothing usable: not asked again until the next start.
+    Failed,
+}
+
+impl<D: DatSource> Identifier<D> {
     pub fn new(
         shared: Arc<Shared>,
         tables: Arc<Tables>,
         settings: Arc<SettingsStore>,
         source: D,
-        covers: Covers,
     ) -> Identifier<D> {
         Identifier {
             shared,
@@ -247,8 +249,40 @@ impl<D: DatSource + ArtSource> Identifier<D> {
             settings,
             source,
             failed: HashSet::new(),
-            covers,
+            asked: None,
         }
+    }
+
+    /// Every system whose pass would ask the server for its table: it has an unidentified entry and
+    /// no table, and the rules let it (module docs).
+    pub fn wanted(&self) -> Vec<String> {
+        if !self.settings.get().is_ok_and(|s| s.artwork) {
+            return Vec::new();
+        }
+        let mut systems = {
+            let Ok(c) = self.shared.read() else {
+                return Vec::new();
+            };
+            let Ok(index) = c.index() else {
+                return Vec::new();
+            };
+            let mut systems = unidentified_systems(index.all().iter());
+            systems.retain(|id| c.systems_file().get(id).is_some_and(|s| s.dat.is_some()));
+            systems
+        };
+        // A table may be read from its file here: no lock is held.
+        systems.retain(|id| !self.failed.contains(id) && self.tables.get(id).is_none());
+        systems
+    }
+
+    /// What the last pass's request for a table got; `None` when it made none.
+    pub fn take_asked(&mut self) -> Option<Asked> {
+        self.asked.take()
+    }
+
+    /// The helper, which the pictures are asked from too (`worker.rs`).
+    pub fn source(&mut self) -> &mut D {
+        &mut self.source
     }
 
     /// The table of `system`, fetched when there is none and the rules let it (module docs); `None`
@@ -273,6 +307,11 @@ impl<D: DatSource + ArtSource> Identifier<D> {
                 .tables
                 .store(id, &bytes)
                 .map_err(|e| format!("the helper's table is refused ({e})")),
+            Err(e) if e.is_for_later() => {
+                eprintln!("ruya-gamedata: identification: {id}: no table ({e}); asked again later");
+                self.asked = Some(Asked::Later);
+                return None;
+            }
             Err(e) => Err(format!("no table ({e})")),
         };
         match kept {
@@ -281,6 +320,7 @@ impl<D: DatSource + ArtSource> Identifier<D> {
                     "ruya-gamedata: identification: {id}: table of {} rows",
                     t.len()
                 );
+                self.asked = Some(Asked::Answered);
                 Some(t)
             }
             Err(why) => {
@@ -288,6 +328,7 @@ impl<D: DatSource + ArtSource> Identifier<D> {
                     "ruya-gamedata: identification: {id}: {why}; not asked again until the next start"
                 );
                 self.failed.insert(id.to_owned());
+                self.asked = Some(Asked::Failed);
                 None
             }
         }
@@ -344,81 +385,23 @@ impl<D: DatSource + ArtSource> Identifier<D> {
             }
         }
     }
-
-    /// The service's identification thread (ADR-056: one typed channel, this one thread). Every
-    /// waiting message is taken (`try_recv`), then the systems named are passed, each once, in
-    /// order; then ONE cover of the pending ones is fetched (`covers.rs`) and the channel is read
-    /// again, so a dat pass or a new import's identification never waits behind a run of covers.
-    /// It blocks on the channel only when no cover is pending. The ids a pass matched go to
-    /// `announce` (`EntriesChanged` `changed`) and join the pending covers (their art is wanted
-    /// now); a stored cover's id goes to `announce`. A cover that stops the run (artwork off, the
-    /// helper unreachable or timed out, no room) drops the pending ones until the next wake. The
-    /// state folder `state` is opened per pass. Ends when every sender is gone and no cover is
-    /// pending.
-    pub fn run(mut self, wakes: Receiver<Work>, state: &Path, announce: impl Fn(&[String])) {
-        let mut pending: BTreeSet<String> = BTreeSet::new();
-        loop {
-            let first = if pending.is_empty() {
-                match wakes.recv() {
-                    Ok(work) => Some(work),
-                    Err(_) => return,
-                }
-            } else {
-                None
-            };
-            let mut systems: BTreeSet<String> = BTreeSet::new();
-            for work in first
-                .into_iter()
-                .chain(std::iter::from_fn(|| wakes.try_recv().ok()))
-            {
-                match work {
-                    Work::Systems(s) => systems.extend(s),
-                    Work::Art(ids) => pending.extend(ids),
-                    Work::ArtAll => pending.extend(self.covers.wanted()),
-                }
-            }
-            for system in systems {
-                let changed = self.pass_in(state, &system);
-                if !changed.is_empty() {
-                    announce(&changed);
-                    pending.extend(changed);
-                }
-            }
-            if let Some(id) = pending.pop_first() {
-                match self.covers.fetch(&id, &self.source) {
-                    Cover::Stored => announce(std::slice::from_ref(&id)),
-                    Cover::Stop => pending.clear(),
-                    Cover::Skipped | Cover::Missed => {}
-                }
-            }
-        }
-    }
-
-    /// [`Self::pass`] in the state folder `state` (opened for it; logged when it does not open).
-    fn pass_in(&mut self, state: &Path, system: &str) -> Vec<String> {
-        match StateDir::open(state) {
-            Ok(mut store) => self.pass(system, &mut store),
-            Err(e) => {
-                eprintln!(
-                    "ruya-gamedata: identification: {system}: the state folder does not open: {e}"
-                );
-                Vec::new()
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::collection::Collection;
-    use crate::fetch::FetchError;
+    use crate::collection::{Collection, Work};
+    use crate::covers::Covers;
+    use crate::fetch::{ArtSource, FetchError};
     use crate::index::Index;
     use crate::settings::{Setting, SettingsFile};
     use crate::testsupport::{ok, World};
+    use crate::worker::tests::FakeTime;
+    use crate::worker::{Draw, Worker};
     use ruya_romfetch_wire::reply::Refusal;
     use ruya_romfetch_wire::table::Row;
     use ruya_systems::{System, Systems};
+    use std::sync::mpsc::Receiver;
     use std::sync::Mutex;
 
     /// nes (no-intro, the extension nes), psx (redump: cue sets are filed by their bin tracks), dc
@@ -459,18 +442,28 @@ pub(crate) mod tests {
         table::encode(&t)
     }
 
-    /// The helper: per system the table bytes it answers (or a refusal), per title the cover it
+    /// The helper: per system the table bytes it answers (else `unreachable`, or `dat_error` for
+    /// every table), per title the cover it
     /// answers (a WebP of the title's bytes, else `not-found`, or `art_error` for every cover);
-    /// every call recorded in order, `dat <system>` and `art <system> <title>`. `during_art` runs
-    /// inside each cover's fetch (a wake sent mid-run). `gate`, when set, makes each cover's fetch
-    /// tell `started` and wait for a message on it (a fetch blocked mid-download).
+    /// every call recorded in order, `dat <system>`, `art <system> <title>` and `close` (the
+    /// pictures' connection). `during` runs inside each request and
+    /// is told how many of its kind were made (a wake sent mid-run); `unreachable` says so of each
+    /// cover's.
+    /// `gate`, when set, makes each cover's fetch tell `started` and wait for a message on it (a
+    /// fetch blocked mid-download).
     #[derive(Default)]
     pub(crate) struct FakeSource {
         pub(crate) dats: HashMap<String, Vec<u8>>,
         pub(crate) covers: HashMap<String, Vec<u8>>,
         pub(crate) art_error: Option<Refusal>,
+        pub(crate) dat_error: Option<Refusal>,
+        pub(crate) unreachable: Option<Box<dyn Fn(usize) -> bool + Send + Sync>>,
+        /// The title whose request the helper dies of: its connection ends without an answer.
+        pub(crate) lost: Option<String>,
+        /// The titles and the systems the server always refuses for now (`try-later`).
+        pub(crate) bad: Vec<String>,
         pub(crate) calls: Mutex<Vec<String>>,
-        pub(crate) during_art: Option<Box<dyn Fn(usize) + Send + Sync>>,
+        pub(crate) during: Option<Box<dyn Fn(usize) + Send + Sync>>,
         pub(crate) gate: Option<Gate>,
     }
 
@@ -481,11 +474,14 @@ pub(crate) mod tests {
     }
 
     impl DatSource for &FakeSource {
-        fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("dat {}", system.id));
+        fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError> {
+            self.ask("dat ", &system.id);
+            if self.bad.contains(&system.id) {
+                return Err(FetchError::Refused(Refusal::TryLater));
+            }
+            if let Some(r) = self.dat_error {
+                return Err(FetchError::Refused(r));
+            }
             self.dats
                 .get(&system.id)
                 .cloned()
@@ -494,31 +490,57 @@ pub(crate) mod tests {
     }
 
     impl ArtSource for &FakeSource {
-        fn boxart(&self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
-            let n = {
-                let mut calls = self.calls.lock().unwrap();
-                calls.push(format!("art {} {title}", system.id));
-                calls.iter().filter(|c| c.starts_with("art ")).count()
-            };
-            if let Some(during) = &self.during_art {
-                during(n);
-            }
+        fn boxart(&mut self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
+            let n = self.ask("art ", &format!("{} {title}", system.id));
             if let Some(gate) = &self.gate {
                 gate.started.lock().unwrap().send(()).unwrap();
                 gate.go.lock().unwrap().recv().unwrap();
             }
+            if self.bad.iter().any(|bad| bad == title) {
+                return Err(FetchError::Refused(Refusal::TryLater));
+            }
+            if self.unreachable.as_ref().is_some_and(|u| u(n)) {
+                return Err(FetchError::Refused(Refusal::Unreachable));
+            }
             if let Some(r) = self.art_error {
                 return Err(FetchError::Refused(r));
+            }
+            if self.lost.as_deref() == Some(title) {
+                return Err(FetchError::Ended);
             }
             self.covers
                 .get(title)
                 .cloned()
                 .ok_or(FetchError::Refused(Refusal::NotFound))
         }
+
+        fn close(&mut self) {
+            self.calls.lock().unwrap().push("close".to_owned());
+        }
     }
 
     impl FakeSource {
+        /// Record the request `verb` `what`: how many of its kind were made.
+        fn ask(&self, verb: &str, what: &str) -> usize {
+            let n = {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(format!("{verb}{what}"));
+                calls.iter().filter(|c| c.starts_with(verb)).count()
+            };
+            if let Some(during) = &self.during {
+                during(n);
+            }
+            n
+        }
+
+        /// The requests, without the closes.
         pub(crate) fn calls(&self) -> Vec<String> {
+            let mut calls = self.all_calls();
+            calls.retain(|c| c != "close");
+            calls
+        }
+
+        pub(crate) fn all_calls(&self) -> Vec<String> {
             self.calls.lock().unwrap().clone()
         }
 
@@ -539,12 +561,17 @@ pub(crate) mod tests {
         pub(crate) shared: Arc<Shared>,
         pub(crate) tables: Arc<Tables>,
         pub(crate) settings: Arc<SettingsStore>,
-        pub(crate) missed: Arc<crate::covers::Missed>,
+        pub(crate) missed: Arc<crate::missed::Missed>,
         pub(crate) woken: Arc<Mutex<Vec<Work>>>,
         /// What the covers wrote to the journal.
         pub(crate) log: Arc<Mutex<Vec<String>>>,
         /// The token bytes drawn so far (each draw is the next count).
         draws: Arc<Mutex<u8>>,
+        /// The worker's channel and clock.
+        pub(crate) time: FakeTime,
+        /// Which request goes first when everything is queued: the first by the order, as if none
+        /// was drawn.
+        pub(crate) draw: Arc<Mutex<Draw>>,
     }
 
     impl Ident {
@@ -557,11 +584,13 @@ pub(crate) mod tests {
             Ident {
                 tables: Arc::new(Tables::in_state(w.state.path())),
                 settings: Arc::new(SettingsStore::load(SettingsFile::in_state(w.state.path()))),
-                missed: Arc::new(crate::covers::Missed::load(w.state.path())),
+                missed: Arc::new(crate::missed::Missed::load(w.state.path())),
                 shared,
                 woken,
                 log: Arc::new(Mutex::new(Vec::new())),
                 draws: Arc::new(Mutex::new(0)),
+                time: FakeTime::new(),
+                draw: Arc::new(Mutex::new(Box::new(|_| 0))),
                 w,
             }
         }
@@ -592,8 +621,31 @@ pub(crate) mod tests {
                 Arc::clone(&self.tables),
                 Arc::clone(&self.settings),
                 source,
-                self.covers(),
             )
+        }
+
+        /// Run the identification thread over `work` (and what is sent to `time`) until nothing
+        /// is left to do; what it announced.
+        pub(crate) fn run(&self, source: &FakeSource, work: Vec<Work>) -> Vec<Vec<String>> {
+            self.run_with(self.covers(), source, work)
+        }
+
+        pub(crate) fn run_with(
+            &self,
+            covers: Covers,
+            source: &FakeSource,
+            work: Vec<Work>,
+        ) -> Vec<Vec<String>> {
+            work.into_iter().for_each(|w| self.time.send(w));
+            self.time.start();
+            let announced = Mutex::new(Vec::new());
+            let draw = Arc::clone(&self.draw);
+            Worker::new(self.identifier(source), covers, self.time.clone())
+                .with_draw(Box::new(move |n| (draw.lock().unwrap())(n)))
+                .run(self.w.state.path(), |c| {
+                    announced.lock().unwrap().push(c.to_vec())
+                });
+            announced.into_inner().unwrap()
         }
 
         pub(crate) fn import(&mut self, entries: &[crate::mover::StagedEntry]) -> Vec<String> {
@@ -785,8 +837,10 @@ pub(crate) mod tests {
         assert_eq!(source.calls(), ["dat nes"]);
     }
 
-    /// A failed fetch or a refused table is remembered for the run: no retry loop. A system without
-    /// a dat set, or without an unidentified entry, is never fetched.
+    /// A refused table is remembered for the run: no retry loop. One whose server could not be
+    /// reached (nes here) is asked by each pass and stays wanted: the thread's queue decides when
+    /// that is (`worker.rs`). A system without a dat set, or without an unidentified entry, is never
+    /// fetched.
     #[test]
     fn a_failed_fetch_is_not_retried_and_nothing_is_fetched_without_need() {
         let mut t = Ident::new();
@@ -807,7 +861,9 @@ pub(crate) mod tests {
             assert!(ident.pass("chip8", &mut t.w.store).is_empty());
             assert!(ident.pass("dc", &mut t.w.store).is_empty(), "no entry");
         }
-        assert_eq!(source.calls(), ["dat nes", "dat psx"], "each asked once");
+        let nes = "dat nes";
+        assert_eq!(source.calls(), [nes, "dat psx", nes, nes]);
+        assert_eq!(ident.wanted(), ["nes"]);
         assert!(
             !t.w.state.path().join(Tables::file_name("psx")).exists(),
             "a refused table is not kept"
@@ -926,16 +982,14 @@ pub(crate) mod tests {
     fn the_thread_passes_each_woken_system_once_and_announces_its_matches() {
         let mut t = Ident::new();
         let (ids, source) = t.one_known_nes_entry();
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(Work::Systems(vec!["nes".to_owned()])).unwrap();
-        tx.send(Work::Systems(vec!["nes".to_owned(), "psx".to_owned()]))
-            .unwrap();
-        drop(tx);
-        let announced = Mutex::new(Vec::new());
-        t.identifier(&source).run(rx, t.w.state.path(), |c| {
-            announced.lock().unwrap().push(c.to_vec())
-        });
-        assert_eq!(announced.into_inner().unwrap(), [ids]);
+        let announced = t.run(
+            &source,
+            vec![
+                Work::Systems(vec!["nes".to_owned()]),
+                Work::Systems(vec!["nes".to_owned(), "psx".to_owned()]),
+            ],
+        );
+        assert_eq!(announced, [ids]);
         // The match's cover is asked next (it has none: not-found, nothing more announced).
         assert_eq!(source.calls(), ["dat nes", "art nes A (USA)"]);
     }

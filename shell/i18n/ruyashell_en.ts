@@ -3555,9 +3555,14 @@ This can&apos;t be undone.</translation>
         <translation>Hidden items</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Nothing is hidden.</source>
         <translation>Nothing is hidden.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -4615,7 +4620,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+13"/>
+        <location filename="../qml/NamedToasts.qml" line="+14"/>
         <source>%1 is busy</source>
         <translation>%1 is busy</translation>
     </message>
@@ -4673,6 +4678,12 @@ This can&apos;t be undone.</translation>
         <source>%1 was not changed</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>%1 was not changed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is hidden</source>
+        <comment>A game, an app or a row was taken off Home; %1 is its name</comment>
+        <translation>%1 is hidden</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4783,6 +4794,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Its setup did not finish. Try again.</source>
+        <comment>A game&apos;s first-time setup, run before its first start</comment>
+        <translation>Its setup did not finish. Try again.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>There is not enough free space for its files.</source>
+        <translation>There is not enough free space for its files.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No copy of the game was given to it.</source>
         <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
         <translation>No copy of the game was given to it.</translation>
@@ -5030,7 +5052,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+176"/>
+        <location filename="../qml/Notifications.qml" line="+177"/>
         <source>Just now</source>
         <translation>Just now</translation>
     </message>
@@ -7679,19 +7701,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+246"/>
+        <location line="+250"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-247"/>
-        <location line="+252"/>
-        <location line="+978"/>
+        <location line="-251"/>
+        <location line="+256"/>
+        <location line="+977"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2671"/>
+        <location line="-2674"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7717,9 +7739,9 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1097"/>
-        <source>Everything is hidden</source>
-        <comment>Home: the player has hidden every row, or every game and app that a row would show</comment>
-        <translation>Everything is hidden</translation>
+        <source>Nothing to show</source>
+        <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
+        <translation>Nothing to show</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -7732,15 +7754,20 @@ This can&apos;t be undone.</translation>
         <translation>Open Settings</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Open Games</source>
+        <translation>Open Games</translation>
+    </message>
+    <message>
         <location line="+1"/>
-        <location line="+246"/>
+        <location line="+250"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-240"/>
-        <location line="+243"/>
+        <location line="-244"/>
+        <location line="+247"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -7806,18 +7833,12 @@ This can&apos;t be undone.</translation>
         <translation>Hide row</translation>
     </message>
     <message>
-        <location line="+140"/>
-        <source>Hidden from Home</source>
-        <comment>Toast: a game, an app or a row was taken off Home</comment>
-        <translation>Hidden from Home</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+141"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+757"/>
         <location line="+20"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7849,7 +7870,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2586"/>
+        <location line="-2589"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7870,13 +7891,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1210"/>
+        <location line="+1214"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+924"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9244,7 +9265,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+43"/>
+        <location filename="../qml/ToastLayer.qml" line="+102"/>
         <source>Controller battery low</source>
         <translation>Controller battery low</translation>
     </message>
@@ -9293,7 +9314,7 @@ This can&apos;t be undone.</translation>
         <translation>%1% left</translation>
     </message>
     <message numerus="yes">
-        <location line="+335"/>
+        <location line="+377"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>
@@ -9301,7 +9322,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-336"/>
         <source>Safe to remove</source>
         <translation>Safe to remove</translation>
     </message>

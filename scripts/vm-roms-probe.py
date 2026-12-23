@@ -33,10 +33,11 @@ Roles of vm-roms-check.sh access (RUY-1449, ADR-048 A11.4 and A11.5), each as th
   stage-read <dir> <name>    as ruya-gamedata reads a staged file and removes the job folder: READ ok <bytes>
                     then REMOVED ok, or READ <errno>
 Roles of vm-romfetch-check.sh:
-  romfetch <request>   one request line (without its newline) to the ROM fetch helper (RUY-1423, ADR-048 A14) at
-                    /run/ruya-romfetch.sock, as ruya-gamedata sends it: prints HEADER <the reply's header>,
-                    then for `ok` BODY <received> of <announced> table|webp|other (the body's magic), for a
-                    refusal EOF (nothing after it); CONNECT <errno> when the socket refuses the caller
+  romfetch <request>...   request lines (without their newline), one after the other on one connection to the ROM
+                    fetch helper (RUY-1423, ADR-048 A14, A35) at /run/ruya-romfetch.sock, as ruya-gamedata sends
+                    them: prints for each HEADER <the reply's header>, for `ok` BODY <received> of <announced>
+                    table|webp|other (the body's magic), and SECONDS <its time>; last EOF (nothing follows), or
+                    ENDED when the helper closed before an answer; CONNECT <errno> when the socket refuses the caller
 Roles of the spike:
   gamedata <root>   owns org.ruyaos.SpikeGamedata: OpenRom(s id) -> (s status, a(sh) members), one
                     read-only fd per file of <root>/<id>/ (the stand-in for ruya-gamedata)
@@ -779,30 +780,46 @@ ROMFETCH_SOCKET = "/run/ruya-romfetch.sock"
 ROMFETCH_CHUNK = 64 * 1024
 
 
-def role_romfetch(request):
+def role_romfetch(requests):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     try:
         s.connect(ROMFETCH_SOCKET)
     except OSError as e:
         print(f"CONNECT {errno.errorcode.get(e.errno, e.errno)}")
         return
-    s.send(request.encode("utf-8") + b"\n")
     s.settimeout(300)
-    header = s.recv(64).decode("ascii", "replace").rstrip("\n")
-    print(f"HEADER {header}")
-    words = header.split(" ")
-    if words[0] != "ok":
-        print("EOF" if not s.recv(ROMFETCH_CHUNK) else "EXTRA after a refusal")
-        return
-    want, body = int(words[2]), bytearray()
-    while len(body) < want:
-        msg = s.recv(ROMFETCH_CHUNK)
-        if not msg:
-            break
-        body += msg
-    head = bytes(body[:12])
-    kind = "table" if head[:4] == b"RFTB" else "webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else "other"
-    print(f"BODY {len(body)} of {want} {kind}")
+    for request in requests:
+        started = time.monotonic()
+        try:
+            s.send(request.encode("utf-8") + b"\n")
+            header = s.recv(64).decode("ascii", "replace").rstrip("\n")
+        except (BrokenPipeError, ConnectionResetError):
+            header = ""
+        if not header:
+            print("ENDED before an answer")
+            return
+        print(f"HEADER {header}")
+        words = header.split(" ")
+        if words[0] == "ok":
+            want, body = int(words[2]), bytearray()
+            while len(body) < want:
+                msg = s.recv(ROMFETCH_CHUNK)
+                if not msg:
+                    break
+                body += msg
+            head = bytes(body[:12])
+            kind = "table" if head[:4] == b"RFTB" else "webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else "other"
+            print(f"BODY {len(body)} of {want} {kind}")
+        print(f"SECONDS {time.monotonic() - started:.2f}")
+    # No more requests: the helper ends a session it would keep open, and nothing follows the last answer.
+    try:
+        s.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass  # it closed first
+    try:
+        print("EOF" if not s.recv(ROMFETCH_CHUNK) else "EXTRA after the last answer")
+    except ConnectionResetError:
+        print("EOF")
 
 
 def code(e):
@@ -888,7 +905,7 @@ def main(a):
     elif a[0] == "romscan":
         role_romscan(a[1])
     elif a[0] == "romfetch":
-        role_romfetch(a[1])
+        role_romfetch(a[1:])
     elif a[0] == "gd-open":
         role_gd_open(a[1], a[2] if len(a) > 2 else "")
     elif a[0] == "gd-art":

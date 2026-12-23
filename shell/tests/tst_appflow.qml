@@ -1055,6 +1055,10 @@ Item {
 
         function test_a_launchers_code_says_why_the_game_could_not_start_data() {
             return [
+                { tag: "setup failed", code: "launch.setup_failed", detail: "Its setup did not finish. Try again." },
+                { tag: "no runner", code: "launch.no_runner", detail: "This console has no runner for this game." },
+                { tag: "damaged", code: "launch.damaged", detail: "This game's files are damaged. Reinstall it." },
+                { tag: "no space", code: "launch.no_space", detail: "There is not enough free space for its files." },
                 { tag: "cancelled", code: "launch.rom_cancelled", detail: "No copy of the game was given to it." },
                 { tag: "not allowed", code: "launch.rom_not_allowed", detail: "Only the profile that is playing can give it your copy." },
                 { tag: "unavailable", code: "launch.rom_unavailable", detail: "Your copy was deleted, or its drive is not connected." },
@@ -1326,7 +1330,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("homeRow_continue").focused, 2000)
+            tryVerify(() => find("homePlay").activeFocus, 2000)     // Home as the player left it (RUY-2100)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/appflow-6-home-running-card.png")
             verify(app)
@@ -1365,7 +1369,12 @@ Item {
         function test_zz_screenshots_launch_failed_toast() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            for (const lang of ["en", "tr"]) {
+            // The four reasons that are no ROM's, and one of the ROM's (RUY-2074).
+            const shots = [["setup_failed", "setup"], ["no_runner", "runner"], ["damaged", "damaged"],
+                           ["no_space", "space"], ["rom_cancelled", "rom"]]
+            for (let i = 0; i < shots.length * 2; ++i) {
+                const [code, name] = shots[Math.floor(i / 2)]
+                const lang = i % 2 ? "tr" : "en"
                 DeviceSettings.language = lang
                 Session.mockReset()
                 launchedSpy.clear()
@@ -1375,11 +1384,11 @@ Item {
                 Notifications.pending = []
                 start()
                 const instance = launchRacer()
-                Session.mockLaunchFailed(instance, "launch.rom_cancelled")
+                Session.mockLaunchFailed(instance, "launch." + code)
                 tryCompare(Notifications.model, "count", 1)
                 tryVerify(() => find("homePlay").activeFocus, 2000)
                 wait(900)
-                grabImage(tc.shell).save(shotsDir + "/appflow-11-launch-failed-toast-" + lang + ".png")
+                grabImage(tc.shell).save(shotsDir + "/appflow-11-launch-failed-" + name + "-" + lang + ".png")
                 tc.shell.destroy()
                 wait(100)
             }
@@ -1418,7 +1427,7 @@ Item {
             tryVerify(() => find("launchForceQuit").activeFocus, 4000)
             keyClick(Qt.Key_Escape)                          // Wait at Home (RUY-736)
             tryVerify(() => !tc.shell.closingScreen, 4000)
-            tryVerify(() => find("homeRow_continue").focused, 2000)
+            tryVerify(() => find("homePlay").activeFocus, 2000)     // Home as the player left it (RUY-2100)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/appflow-8-home-closing-pill.png")
         }

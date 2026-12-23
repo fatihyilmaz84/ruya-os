@@ -1326,6 +1326,15 @@ Item {
             compare(itemSpy.count, 0, "nothing was started")
         }
 
+        // Its window has not come: there is no Resume, and Close asks nothing, so Details is first (04 §5.7).
+        function test_close_is_not_first_for_a_rom_without_a_window() {
+            start()
+            choose(tc.rom, tc.emu)
+            Library.launch(tc.rom)
+            tryVerify(() => tc.shell.itemRunState(tc.rom) === "running", 5000)
+            compare(tc.shell.gameRows(tc.rom).map(r => r.id), ["details", "close", "gameOptions", "activity", "pin", "hide"])
+        }
+
         // Only the ROM being played runs: its card, the hero, its menu and the Hub; not another ROM the same emulator plays, not
         // the emulator. Accept brings its window back, whatever Play with names by now.
         function test_only_the_rom_being_played_runs() {

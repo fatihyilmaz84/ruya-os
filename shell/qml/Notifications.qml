@@ -22,7 +22,8 @@ import RuyaShell
 QtObject {
     id: notifications
 
-    readonly property int maxVisible: 3
+    // At UI size 200 % the cards are twice as tall: two fit.
+    readonly property int maxVisible: Theme.uiScale >= 2 ? 2 : 3
     // How long a toast stays: the profile's "Show each for" (NotificationCentre.toastSeconds, RUY-414);
     // tests assign a short one, which replaces the binding.
     property int durationMs: NotificationCentre.toastSeconds * 1000
@@ -232,7 +233,16 @@ QtObject {
         return actions && actions.length > 0 ? qsTr("%1 is in Notifications").arg(actions[0].label) : ""
     }
 
-    function enqueue(entry) {
+    // A run of white space, line separators and control characters is one space: a toast's words come partly from
+    // outside (an app's notification, a name), and none of them may look like several messages.
+    function oneLine(words) {
+        return String(words ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim()
+    }
+
+    // Every toast comes through here, an app's too (`onArrived`).
+    function enqueue(raw) {
+        const entry = Object.assign({}, raw, { text: oneLine(raw.text), detail: oneLine(raw.detail), footer: oneLine(raw.footer),
+                                               subject: oneLine(raw.subject), detailSubject: oneLine(raw.detailSubject) })
         if (quiet) {
             quietedCount += 1           // no toast, no cue: the item is in the centre and counted
             if (entry.sticky)
@@ -327,8 +337,9 @@ QtObject {
     }
 
     function promote() {
-        while (model.count < maxVisible) {
-            const at = pending.findIndex(p => eligible(p))
+        while (true) {
+            // A sticky toast does not wait for a slot (the restart notice): ToastLayer puts it first.
+            const at = pending.findIndex(p => eligible(p) && (p.sticky || model.count < maxVisible))
             if (at < 0)
                 break
             const next = pending[at]

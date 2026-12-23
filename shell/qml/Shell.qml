@@ -2378,10 +2378,10 @@ FocusScope {
             opacity: homeColumn.heroFits ? 1 : 1 - homeColumn.lift
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
-            title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Everything is hidden", "Home: the player has hidden every row, or every game and app that a row would show") : (root.heroItem.title ?? "")
+            title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Nothing to show", "Home has no card because of what the player hid: every row, or the games and apps that a row would show") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.homeEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
-            primaryText: root.libraryEmpty ? qsTr("Open Store") : root.homeEmpty ? qsTr("Open Settings") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
+            primaryText: root.libraryEmpty ? qsTr("Open Store") : root.homeEmpty ? (root.notGuest ? qsTr("Open Settings") : qsTr("Open Games")) : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
                                                                        : root.heroItem.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"))
             // Shown when Play can start the preferred installation, and whenever any installation runs or
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
@@ -2577,6 +2577,10 @@ FocusScope {
     function playHero() {
         if (libraryEmpty) {
             openSection("store")
+            return
+        }
+        if (homeEmpty && !notGuest) {   // a guest cannot change the Home (02 §1.10): the games are in Games all the same
+            openSection("games")
             return
         }
         if (homeEmpty) {                // where the player shows it again
@@ -2828,15 +2832,14 @@ FocusScope {
                                         "error", "", "", NamedToasts.tryAgain)
         }
         // A change of the profile's Home was answered. Only a hide says that it worked: what left can be brought back, and
-        // the toast says where (02 §1.10). A refused one changed nothing, and names the item or the row it was about.
+        // the toast says where (02 §1.10). A refused one changed nothing. Both name the item or the row they are about.
         function onHomeCallFinished(call, target, status, hidden) {
+            const name = homeModel.titleOf(target) || (Library.item(target).title ?? "")
             if (status === "ok") {
                 if (hidden && currentPage !== "settings")       // there the switch shows it, on the page the toast names
-                    Notifications.show(qsTr("Hidden from Home", "Toast: a game, an app or a row was taken off Home"), "success", "", "",
-                                       qsTr("Show it again in Settings > Home."))
+                    Notifications.showNamed(NamedToasts.hidden, name, "success", "", "", qsTr("Show it again in Settings > Home."))
                 return
             }
-            const name = homeModel.titleOf(target) || (Library.item(target).title ?? "")
             Notifications.showNamed(NamedToasts.notChanged, name, "error", "", "", NamedToasts.tryAgain)
         }
     }

@@ -183,6 +183,28 @@ Item {
             return items.sort((a, b) => a.title.localeCompare(b.title))
         }
 
+        // A hidden Steam game is listed when the library has read it: until then the pane does not say that nothing is hidden.
+        function test_the_pane_waits_for_the_library() {
+            start()
+            const steam = Library.items.find(i => i.source === "steam")
+            change(() => Library.setItemHidden(steam.id, true))
+            Library.mockHoldFirstRead("p2", true)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => Library.homeLoaded && !Library.itemsLoaded)
+            open()
+            const line = findChild(pane, "rowHomeNothingHidden")
+            verify(line.visible)
+            compare(line.label, "Loading…")
+            Library.mockHoldFirstRead("p2", false)
+            tryVerify(() => hiddenRow(steam.id) !== null, 2000, "the game is listed")
+            verify(!line.visible)
+            change(() => Library.setItemHidden(steam.id, false))
+            compare(line.label, "Nothing is hidden.")
+        }
+
         // Shown again: the next one has the focus, else the previous, else the last row above.
         function test_a_hidden_item_is_shown_again() {
             start()

@@ -1998,12 +1998,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+41"/>
         <source>Press %1 again to leave.</source>
-        <translation>Çıkmak için %1 düğmesine yeniden bas.</translation>
+        <translation>Çıkmak için %1 düğmesine yeniden basın.</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Press any button to see it light up. Press %1 twice or hold it to leave.</source>
-        <translation>Yandığını görmek için bir düğmeye bas. Çıkmak için %1 düğmesine iki kez bas ya da basılı tut.</translation>
+        <translation>Yandığını görmek için bir düğmeye basın. Çıkmak için %1 düğmesine iki kez basın ya da basılı tutun.</translation>
     </message>
 </context>
 <context>
@@ -2048,7 +2048,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+31"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+46"/>
@@ -2239,7 +2239,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+10"/>
         <source>You can change this later in Settings &gt; Controllers.</source>
-        <translation>Bunu sonra Ayarlar &gt; Kontrolcüler’den değiştirebilirsin.</translation>
+        <translation>Bunu sonra Ayarlar &gt; Kontrolcüler’den değiştirebilirsiniz.</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -2410,7 +2410,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+82"/>
@@ -2522,7 +2522,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>Switch Pro Controller or Joy-Con: hold the small sync button until the lights run back and forth. Wii U Pro Controller: press the sync button on the back.</source>
-        <translation>Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tut. Wii U Pro Controller: arkadaki eşleme düğmesine bas.</translation>
+        <translation>Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tutun. Wii U Pro Controller: arkadaki eşleme düğmesine basın.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2790,7 +2790,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+13"/>
         <source>Plug in a USB drive first.</source>
-        <translation>Önce bir USB bellek tak.</translation>
+        <translation>Önce bir USB bellek takın.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -3240,7 +3240,7 @@ Bu geri alınamaz.</translation>
         <location line="+187"/>
         <location line="+36"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="-251"/>
@@ -3542,9 +3542,14 @@ Bu geri alınamaz.</translation>
         <translation>Gizlenen öğeler</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Nothing is hidden.</source>
         <translation>Hiçbir şey gizli değil.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -4582,7 +4587,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+13"/>
+        <location filename="../qml/NamedToasts.qml" line="+14"/>
         <source>%1 is busy</source>
         <translation>%1 meşgul</translation>
     </message>
@@ -4640,6 +4645,12 @@ Bu geri alınamaz.</translation>
         <source>%1 was not changed</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>%1 değiştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is hidden</source>
+        <comment>A game, an app or a row was taken off Home; %1 is its name</comment>
+        <translation>%1 gizlendi</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4725,7 +4736,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Try again.</source>
-        <translation>Tekrar dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4750,6 +4761,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Its setup did not finish. Try again.</source>
+        <comment>A game&apos;s first-time setup, run before its first start</comment>
+        <translation>Kurulumu tamamlanamadı. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>There is not enough free space for its files.</source>
+        <translation>Dosyaları için yeterli boş alan yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No copy of the game was given to it.</source>
         <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
         <translation>Ona oyunun bir kopyası verilmedi.</translation>
@@ -4996,7 +5018,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+176"/>
+        <location filename="../qml/Notifications.qml" line="+177"/>
         <source>Just now</source>
         <translation>Şimdi</translation>
     </message>
@@ -5672,7 +5694,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="-26"/>
@@ -5977,7 +5999,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+47"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+35"/>
@@ -6931,7 +6953,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Any button counts. Wait 5 seconds to cancel.</source>
-        <translation>Her düğme sayılır. İptal için 5 saniye bekle.</translation>
+        <translation>Her düğme sayılır. İptal için 5 saniye bekleyin.</translation>
     </message>
     <message>
         <location line="+121"/>
@@ -7088,7 +7110,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
 </context>
 <context>
@@ -7151,7 +7173,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>This game&apos;s files are damaged. Reinstall it.</source>
-        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükle.</translation>
+        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükleyin.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -7577,7 +7599,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+10"/>
         <source>Welcome, %1.</source>
-        <translation>Hoş geldin, %1.</translation>
+        <translation>Hoş geldiniz, %1.</translation>
     </message>
 </context>
 <context>
@@ -7630,19 +7652,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+246"/>
+        <location line="+250"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-247"/>
-        <location line="+252"/>
-        <location line="+978"/>
+        <location line="-251"/>
+        <location line="+256"/>
+        <location line="+977"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2671"/>
+        <location line="-2674"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7659,7 +7681,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Restart to finish.</source>
-        <translation>Bitirmek için yeniden başlat.</translation>
+        <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
         <location line="+323"/>
@@ -7668,9 +7690,9 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1097"/>
-        <source>Everything is hidden</source>
-        <comment>Home: the player has hidden every row, or every game and app that a row would show</comment>
-        <translation>Her şey gizli</translation>
+        <source>Nothing to show</source>
+        <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
+        <translation>Gösterilecek şey yok</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -7683,15 +7705,20 @@ Bu geri alınamaz.</translation>
         <translation>Ayarları aç</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Open Games</source>
+        <translation>Oyunları aç</translation>
+    </message>
+    <message>
         <location line="+1"/>
-        <location line="+246"/>
+        <location line="+250"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-240"/>
-        <location line="+243"/>
+        <location line="-244"/>
+        <location line="+247"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -7757,18 +7784,12 @@ Bu geri alınamaz.</translation>
         <translation>Satırı gizle</translation>
     </message>
     <message>
-        <location line="+140"/>
-        <source>Hidden from Home</source>
-        <comment>Toast: a game, an app or a row was taken off Home</comment>
-        <translation>Ana ekrandan gizlendi</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+141"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+757"/>
         <location line="+20"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7800,7 +7821,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2586"/>
+        <location line="-2589"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7821,13 +7842,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1210"/>
+        <location line="+1214"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+924"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -8022,7 +8043,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+44"/>
         <source>Connect a controller to see the stick move.</source>
-        <translation>Çubuğun hareketini görmek için bir kontrolcü bağla.</translation>
+        <translation>Çubuğun hareketini görmek için bir kontrolcü bağlayın.</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -9193,7 +9214,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+43"/>
+        <location filename="../qml/ToastLayer.qml" line="+102"/>
         <source>Controller battery low</source>
         <translation>Kontrolcü pili zayıf</translation>
     </message>
@@ -9241,14 +9262,14 @@ Bu geri alınamaz.</translation>
         <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
-        <location line="+335"/>
+        <location line="+377"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-336"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>
@@ -9495,12 +9516,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Now on %2. Picking it moves %1 here.</source>
-        <translation>Şu an %2 üzerinde. Seçersen %1 buraya geçer.</translation>
+        <translation>Şu an %2 üzerinde. Seçerseniz %1 buraya geçer.</translation>
     </message>
     <message>
         <location line="-16"/>
         <source>Continue as %1.</source>
-        <translation>%1 olarak devam et.</translation>
+        <translation>%1 olarak devam edin.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -9515,7 +9536,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+512"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+244"/>

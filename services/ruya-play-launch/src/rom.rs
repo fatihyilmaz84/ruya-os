@@ -48,9 +48,9 @@ pub fn fd_path(n: i32) -> String {
 }
 
 /// The failure codes of the ROM step: one stderr sentence, exit status 125
-/// (`EXIT_LAUNCHER_FAILED`), and the code in the status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
+/// (`EXIT_LAUNCHER_FAILED`), and the code in the status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::launch_codes`, which
 /// app-run reads them back through (ADR-060, RUY-1972).
-pub use ruya_play_format::state::rom_codes as codes;
+pub use ruya_play_format::state::launch_codes as codes;
 
 /// The game's name for the sentences.
 fn game(need: &RomRequirement) -> &str {
@@ -243,16 +243,21 @@ pub fn materialise(
     rt: &str,
     entry: &str,
     members: &[(String, i32)],
-) -> Result<String, String> {
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
     if !ruya_ids::valid_entry_id(entry) {
-        return Err(format!("the entry id {entry:?} is not one"));
+        return Err(Error::other(format!("the entry id {entry:?} is not one")));
     }
     if members.is_empty() || members.len() > ruya_ids::MAX_ENTRY_MEMBERS {
-        return Err(format!("{} members", members.len()));
+        return Err(Error::other(format!("{} members", members.len())));
     }
-    check_member_names(members.iter().map(|(n, _)| n.as_str()))?;
+    check_member_names(members.iter().map(|(n, _)| n.as_str())).map_err(Error::other)?;
     let dir = join(ROMS_DIR, entry);
-    let fail = |e: std::io::Error| format!("{}: {e}", join(rt, &dir));
+    // The kind stays: a full disk is its own reason ([`Failure::caused_by`]).
+    let fail = |e: Error| -> Error {
+        let kind: ErrorKind = e.kind();
+        Error::new(kind, format!("{}: {e}", join(rt, &dir)))
+    };
     os.make_dirs(rt, ROMS_DIR).map_err(fail)?;
     os.set_mode(rt, ROMS_DIR, 0o700).map_err(fail)?;
     os.remove(rt, &dir).map_err(fail)?;
@@ -307,7 +312,7 @@ fn fetch_open(
         let rt = env_dir(env, "XDG_RUNTIME_DIR")
             .map_err(|_| failed(need, "XDG_RUNTIME_DIR is not set to a folder"))?;
         materialise(os, &rt, &entry.id, &members)
-            .map_err(|why| failed(need, &format!("its folder cannot be made: {why}")))?
+            .map_err(|e| failed(need, &format!("its folder cannot be made: {e}")).caused_by(&e))?
     };
     let fds: Vec<i32> = members.iter().map(|(_, fd)| *fd).collect();
     os.inherit(&fds)

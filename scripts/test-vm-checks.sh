@@ -4567,6 +4567,10 @@ bash "$here/vm-play-check.sh" exitpkg "$ec/native.zip" "$ec/native-out.zip" org.
 got="$(ec_read "$ec/native-out.zip" payload/hello-game)"
 [ "$(echo "$got" | head -1)" = 'org.example.hello_exitcodes {"1": "ok", "42": "ok"} True' ] && pass "exit-codes: the copy declares 1 and 42 and lists its program's own bytes" || fail "exitpkg: '$got'"
 echo "$got" | sed '1d; /^sleep /d' > "$ec/program"
+echo 1 > "$ec/setup-code"; XDG_DATA_HOME="$ec" sh "$ec/program" setup; rc=$?
+[ "$rc" = 1 ] && pass "exit-codes: the setup step ends with the code in <data>/setup-code" || fail "exit-codes: the setup step ended with $rc, want 1"
+rm -f "$ec/setup-code"; XDG_DATA_HOME="$ec" sh "$ec/program" setup; rc=$?
+[ "$rc" = 0 ] && pass "exit-codes: without one the setup step passes" || fail "exit-codes: the setup step ended with $rc, want 0"
 echo 7 > "$ec/exit-code"; XDG_DATA_HOME="$ec" sh "$ec/program"; rc=$?
 [ "$rc" = 7 ] && pass "exit-codes: the program ends with the code in <data>/exit-code" || fail "exit-codes: the program ended with $rc, want 7"
 bash "$here/vm-play-check.sh" exitwinpkg "$ec/wine.zip" "$ec/wine-out.zip" org.example.helloplaywine_exitcodeswindows
@@ -4589,10 +4593,24 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
         bump_build() { : > "$2"; echo 3; echo "$4" | sed -n 's/^exit=//p' > "$w/win"; }
         # the profile's data folder is under $w here
         rm() { :; }
-        runuser() { shift 3; if [ "$1" = sh ]; then echo "$6" > "$w/code"; else : > "$w/broken"; fi; }
-        start_app() { :; }
+        runuser() {
+            shift 3
+            case "$1:${3:-}" in
+                sh:*setup-code*) : ;;
+                sh:*) echo "$6" > "$w/code" ;;
+                mkdir:*) : > "$w/broken" ;;
+            esac
+        }
+        start_app() { linst="i$2"; }
         expect_exit() {
             local code declared="1 42" got
+            if [ "$4" = "-1 launch-failed" ]; then
+                got="-1 launch-failed"; [ "$ec_bug" = nocode ] && got="125 crashed"
+                [ "$ec_bug" != unsaid ] && echo "{\"member\":\"LaunchFailed\",\"payload\":{\"data\":[\"$linst\",\"$1\",\"launch.setup_failed\"]}}" >> "$w/signals.log"
+                echo "{\"member\":\"AppExited\",\"payload\":{\"data\":[\"$linst\",\"$1\",-1,\"launch-failed\"]}}" >> "$w/signals.log"
+                [ "$got" = "$4" ] && { ok "$5: AppExited $got"; return 0; }
+                bad "$5: AppExited '$got', want '$4'"; return 1
+            fi
             if [ "$ec_fn" = exit_codes_windows_checks ]; then code="$(cat "$w/win")"; declared=42; else code="$(cat "$w/code")"; fi
             [ -e "$w/broken" ] && { code=125; [ "$ec_bug" = one ] && code=1; }
             got="$code crashed"
@@ -4601,7 +4619,7 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
             [ "$got" = "$4" ] && ok "$5: AppExited $got" || { bad "$5: AppExited '$got', want '$4'"; return 1; }
         }
         ec_fn="$1"; ec_bug="$2"
-        eval "$(sed -n '/^exit_case() {/,/^}/p; /^exit_codes_checks() {/,/^}/p; /^exit_codes_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^exit_case() {/,/^}/p; /^exit_codes_checks() {/,/^}/p; /^exit_codes_windows_checks() {/,/^}/p; /^setup_case() {/,/^}/p; /^launch_failed_judge() {/,/^}/p' "$here/vm-play-check.sh")"
         "$1"
         echo "fail=$fail"
     ) 2>&1
@@ -4609,7 +4627,8 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
 out="$(ec_run exit_codes_checks none)"
 expect_lacks "exit-codes: a good console has no FAIL" "$out" "FAIL"
 for want in "the game ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "the game ends with 1 (declared ok): AppExited 0 quit" \
-    "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" "fail=0"; do
+    "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" \
+    "Session1 said LaunchFailed launch.setup_failed directly before AppExited launch-failed" "fail=0"; do
     expect_contains "exit-codes: $want" "$out" "$want"
 done
 out="$(ec_run exit_codes_windows_checks none)"
@@ -4621,6 +4640,8 @@ for case in "exit_codes_checks:silent:FAIL: the journal does not say that play.x
     "exit_codes_checks:deaf:FAIL: the game ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_checks:greedy:FAIL: the game ends with 4 (not declared): AppExited '0 quit', want '4 crashed'" \
     "exit_codes_checks:early:FAIL: app-run took exit code 4 for a normal end" \
+    "exit_codes_checks:nocode:FAIL: a setup step ends with 1: AppExited '125 crashed', want '-1 launch-failed'" \
+    "exit_codes_checks:unsaid:FAIL: after the failed setup step: want LaunchFailed launch.setup_failed" \
     "exit_codes_checks:one:FAIL: the launcher fails before the game: AppExited '0 quit', want '125 crashed'" \
     "exit_codes_windows_checks:deaf:FAIL: check.exe ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_windows_checks:greedy:FAIL: check.exe ends with 4 (not declared): AppExited '0 quit', want '4 crashed'"; do
@@ -6091,7 +6112,7 @@ if tool == "busctl":
                 open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
                 log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
             elif on and waiting:   # ident_nofetch: the helper's fetch failed, as the service says it
-                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); not asked again until the next start\n")
+                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); asked again later\n")
             elif not on:
                 log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
             print('s "ok"')
@@ -7202,7 +7223,7 @@ def restart():
             continue
         body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
         open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
-        rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes" % len(body))
+        rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
         glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
@@ -7288,10 +7309,13 @@ if tool == "journalctl":
     unit = "gamedata" if "ruya-gamedata.service" in args else "romfetch"
     written = os.path.join(gd, "fake-journal-" + unit)
     if os.path.exists(written):
-        sys.stdout.write(open(written).read())
+        for n, line in enumerate(open(written)):
+            # -o short names the process: one for a whole session (two_helpers: one per request).
+            pid = 700 + (n if "two_helpers" in bugs else 0)
+            sys.stdout.write(("Dec 23 10:00:00 ruyaos ruya-romfetch[%d]: " % pid if "short" in args else "") + line)
         sys.exit(0)
     print("ruya-romfetch: dat nes: table of 13296 rows (0 duplicates, 2 invalid dropped), 1195889 bytes")
-    print("ruya-romfetch: art nes boxart: webp of 51234 bytes")
+    print("ruya-romfetch: art nes boxart: webp of 51234 bytes, vetted in 9 ms")
     print("ruya-romfetch: art nes boxart: refused: not-found (not found)")
     print("ruya-romfetch: refused: unknown-system")
     print("ruya-romfetch: refused: not-the-peer")
@@ -7304,6 +7328,19 @@ if tool == "systemd-analyze":
 if tool == "probe":
     # vm-roms-probe.py romfetch <request>: what the real helper answers each caller.
     req = args[1]
+    if len(args) > 2:
+        # RUY-1442: a session, several requests on one connection.
+        with open(os.path.join(gd, "fake-journal-romfetch"), "a") as journal:
+            for n, req in enumerate(args[1:]):
+                if n == 3 and "session_ends" in bugs:
+                    print("ENDED before an answer")
+                    sys.exit(0)
+                kind, missing = req.split(" ")[2], "no such game" in req
+                print("HEADER error not-found" if missing else "HEADER ok webp 51234\nBODY 51234 of 51234 webp")
+                print("SECONDS 0.%d1" % (n + 1))
+                journal.write("ruya-romfetch: art nes %s: %s\n" % (kind, "refused: not-found (not found)" if missing else "webp of 51234 bytes, vetted in 9 ms"))
+        print("EOF")
+        sys.exit(0)
     if "term" in bugs:
         os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     if who == "nobody":
@@ -7355,7 +7392,7 @@ rf_reset() {
 romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
-        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 \
+        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 ROMFETCH_SESSION_TRIES=1 \
         FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 rf_setting() { cat "$rf/gd/fake-artwork"; }
@@ -7375,7 +7412,9 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
     "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
-    "PASS: a multi-disc set's first disc title names a thumbnail" "ALL CHECKS PASSED"; do
+    "PASS: a multi-disc set's first disc title names a thumbnail" "PASS: one connection answers 4 pictures" \
+    "PASS: and the missing one between them is not-found" "PASS: one helper instance answered all 5" \
+    "    seconds per picture: 0.11 0.21 0.31 0.41 0.51" "    vetting: 9 ms, 9 ms, 9 ms, 9 ms," "ALL CHECKS PASSED"; do
     expect_contains "romfetch check: $want" "$out" "$want"
 done
 expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
@@ -7418,7 +7457,8 @@ for m in fetch art; do
 done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
-    "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
+    "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail" \
+    "session_ends:FAIL: one connection answered 2 pictures, want 4" "two_helpers:FAIL: the 5 answers came from helper instances with '1 1 1 1 1' answers each"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"
     expect_contains "romfetch art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "romfetch art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -8442,17 +8482,17 @@ expect_contains "romstatejudge: another code FAILs" "$(rdstate "$rd/state-other.
 expect_contains "romstatejudge: no state file FAILs" "$(rdstate "$rd/none.json" launch.rom_cancelled)" "FAIL: no readable $rd/none.json"
 # Session1's signals as `busctl --json=short monitor` writes them: <member> then its arguments, for play.x.
 rdsig() { local m="$1"; shift; printf '{"type":"signal","member":"%s","payload":{"data":[%s]}}\n' "$m" "$*"; }
-rdfail() { bash "$here/vm-play-check.sh" romfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
+rdfail() { bash "$here/vm-play-check.sh" launchfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
 rdwhy() { rdsig LaunchFailed '"i1","play.x","launch.rom_cancelled"'; }
 rdgone() { rdsig AppExited "\"i1\",\"play.x\",-1,\"$1\""; }
 { rdwhy; rdgone launch-failed; } > "$rd/signals.log"
-expect_contains "romfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: rom_failed_judge"
+expect_contains "launchfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: launch_failed_judge"
 rdgone launch-failed > "$rd/signals.log"
-expect_contains "romfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
+expect_contains "launchfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
 { rdgone launch-failed; rdwhy; } > "$rd/signals.log"
-expect_contains "romfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+expect_contains "launchfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
 { rdwhy; rdgone quit; } > "$rd/signals.log"
-expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+expect_contains "launchfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
 # The sample and the check cannot drift: the sample's requires.rom is the 418-byte ROM chip8's text makes (c8_rom's recipe).
 python3 -I -c 'import hashlib, json, re, sys
 rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))

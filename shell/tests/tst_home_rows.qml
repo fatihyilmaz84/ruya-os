@@ -454,7 +454,7 @@ Item {
                 out.push(Notifications.model.get(i).text + "/" + Notifications.model.get(i).detail)
             return out
         }
-        readonly property string hiddenToast: "Hidden from Home/Show it again in Settings > Home."
+        function hiddenToast(name) { return name + " is hidden/Show it again in Settings > Home." }
         function at() { return column().currentRowId + ":" + column().currentId }
         function verifyOnCard(where, message) {
             compare(at(), where, message)
@@ -510,6 +510,7 @@ Item {
         function test_the_focus_after_hiding_a_card() {
             threeRows()
             keyClick(Qt.Key_Down)
+            const names = []
             for (const place of [0, 3, -1]) {
                 const row = find("homeRow_continue")
                 const last = row.count - 1
@@ -522,13 +523,15 @@ Item {
                 const next = from === last ? null : row.ids[from + 1]
                 const before = row.ids[from - 1]
                 homeCallSpy.clear()
+                names.push(Library.item(id).title)
                 choose("hide")
                 compare(calls(), ["SetItemHidden " + id + " hide"])
                 verify(!column().rows.some(r => r.ids.includes(id)), "in no row")
                 verifyOnCard("continue:" + (next ?? before), "place " + place)
             }
-            tryVerify(() => toasts().concat(Notifications.pending.map(p => p.text + "/" + p.detail)).length === 3)
-            compare(toasts()[0], hiddenToast)
+            const told = () => toasts().concat(Notifications.pending.map(p => p.text + "/" + p.detail))
+            tryVerify(() => told().length === 3)
+            compare(told().sort(), names.map(hiddenToast).sort(), "each names its game")
         }
 
         function test_the_focus_after_hiding_the_last_and_the_only_card() {
@@ -601,7 +604,7 @@ Item {
             compare(rowsNow(), "continue,added")
             verifyOnCard("added:" + find("homeRow_added").ids[0], "the cards of the row below")
             tryVerify(() => toasts().length === 1)
-            compare(toasts(), [hiddenToast])
+            compare(toasts(), [hiddenToast("Pinned")], "it names the row")
             // The last row: the hero. And Start opens the same menu.
             keyClick(Qt.Key_Up)
             choose("hide")
@@ -758,7 +761,7 @@ Item {
             keyClick(Qt.Key_Down)
             for (const row of ["continue", "pinned", "added"])
                 change(() => Library.setHomeRowHidden(row, true))
-            compare(find("heroTitle").text, "Everything is hidden")
+            compare(find("heroTitle").text, "Nothing to show")
             compare(find("homePlay").text, "Open Settings")
             tryVerify(() => find("homePlay").activeFocus)
             verify(!find("homeDetails").visible)
@@ -781,9 +784,40 @@ Item {
             start("home:" + artFixtures)
             const ids = Library.items.map(i => i.id)
             change(() => ids.forEach(id => Library.setItemHidden(id, true)), ids.length)
-            compare(find("heroTitle").text, data.tag === "tr" ? "Her şey gizli" : "Everything is hidden")
+            compare(find("heroTitle").text, data.tag === "tr" ? "Gösterilecek şey yok" : "Nothing to show")
             verify(!find("heroTitle").truncated)
             verify(!tc.shell.libraryEmpty)
+        }
+
+        // Only a part is hidden, and the one shown row has nothing: the title is true then too.
+        function test_with_one_empty_row_left_home_says_so() {
+            start("")
+            for (const row of ["continue", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            compare(Library.pinnedIds, [])
+            compare(find("heroTitle").text, "Nothing to show")
+        }
+
+        // A guest has no Settings > Home, so the button goes where the games are.
+        function startGuest() {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => find("profileList").activeFocus)
+            Profiles.switchTo("p3", "")
+            tryCompare(Profiles, "activeProfile", "p3")
+            tryVerify(() => find("homePlay").activeFocus)
+            tryVerify(() => tc.shell.homeRead)
+        }
+        function test_a_guest_with_a_hidden_home_goes_to_games() {
+            Library.resetMockForTests("")
+            Library.mockSetHomeRows("p3", ["continue", "pinned", "added"].map(id => ({ id: id, hidden: true })))
+            startGuest()
+            compare(find("heroTitle").text, "Nothing to show")
+            compare(find("homePlay").text, "Open Games")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "games")
         }
 
         // Details goes with the last row: Play has the focus and its ring, at once and under the Hub.
@@ -1342,6 +1376,24 @@ Item {
             choose("hide")
             wait(1700)
             save("toast")
+            keyClick(Qt.Key_PageDown)
+            tryVerify(() => find("gamesGrid") && find("gamesGrid").activeFocus)
+            change(() => Library.setItemHidden(find("gamesGrid").currentItem.itemId, true))
+            menuNow()
+            wait(1700)
+            save("hidden-game")
+        }
+        function test_zz_shot_guest_data() { return test_zz_shot_home_data() }
+        function test_zz_shot_guest(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            size(data.w, data.h)
+            DeviceSettings.language = data.lang
+            Library.resetMockForTests("")
+            Library.mockSetHomeRows("p3", ["continue", "pinned", "added"].map(id => ({ id: id, hidden: true })))
+            startGuest()
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-guest-hidden-" + data.tag + ".png")
         }
 
         // The hero's menu at a large UI size: open, and at its last row.

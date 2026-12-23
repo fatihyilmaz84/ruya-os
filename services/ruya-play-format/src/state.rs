@@ -48,11 +48,20 @@ pub fn file_in_home(app_id: &str) -> Option<String> {
 /// The Flatpak id prefix of every `.play` app (05 §6.1).
 const PLAY_PREFIX: &str = "play.";
 
-/// The codes of the launcher's ROM step (`ruya_play_launch::rom`, RUY-1939): one stderr sentence,
-/// exit status [`EXIT_LAUNCHER_FAILED`](super::EXIT_LAUNCHER_FAILED), and the code in the status
-/// file's `launch_failed`. Frozen: Session1's `LaunchFailed` carries them (ADR-060) and the shell
-/// words each one; a code not in [`ALL`] is no code.
-pub mod rom_codes {
+/// Why a launch failed before its game ran, for the player (ADR-060, amendment 2): exit status
+/// [`EXIT_LAUNCHER_FAILED`](super::EXIT_LAUNCHER_FAILED), one stderr sentence, and the code in the
+/// status file's `launch_failed`. Frozen: Session1's `LaunchFailed` carries them and the shell
+/// words each one; a code not in [`ALL`] is no code. The launcher's other failures leave none.
+pub mod launch_codes {
+    /// A first-time setup step did not finish.
+    pub const SETUP_FAILED: &str = "launch.setup_failed";
+    /// The console has no runner this game can use.
+    pub const NO_RUNNER: &str = "launch.no_runner";
+    /// The installed package cannot be read or does not hold together.
+    pub const DAMAGED: &str = "launch.damaged";
+    /// No room on the disk for the game's files (best effort: without room for the status file
+    /// there is no code).
+    pub const NO_SPACE: &str = "launch.no_space";
     /// No ROM was given: the player said no or cancelled, nothing matched, or the time ran out
     /// (the door does not say which).
     pub const CANCELLED: &str = "launch.rom_cancelled";
@@ -67,7 +76,18 @@ pub mod rom_codes {
     /// What the door gave is not one of the package's dumps.
     pub const MISMATCH: &str = "launch.rom_mismatch";
     /// All of them.
-    pub const ALL: [&str; 6] = [CANCELLED, NOT_ALLOWED, UNAVAILABLE, FAILED, BUS, MISMATCH];
+    pub const ALL: [&str; 10] = [
+        SETUP_FAILED,
+        NO_RUNNER,
+        DAMAGED,
+        NO_SPACE,
+        CANCELLED,
+        NOT_ALLOWED,
+        UNAVAILABLE,
+        FAILED,
+        BUS,
+        MISMATCH,
+    ];
 
     /// Is `code` one of [`ALL`]?
     pub fn known(code: &str) -> bool {
@@ -111,9 +131,10 @@ pub struct State {
     pub setup_done: Vec<String>,
     /// The last setup step that failed, until a launch passes every step.
     pub setup_failed: Option<SetupFailure>,
-    /// The code of the last launch that failed to get the player's ROM ([`rom_codes`]), until a
-    /// launch gets past that step. Only the code: never the ROM's path, id or title. As read, any
-    /// string the file holds: a reader that acts on it checks it with [`rom_codes::known`].
+    /// The code of the last launch that failed for a reason the player can act on
+    /// ([`launch_codes`]); no later launch's file carries it over. Only the code: never a path, id,
+    /// title or any other text of the package. As read, any string the file holds: a reader that
+    /// acts on it checks it with [`launch_codes::known`].
     pub launch_failed: Option<String>,
     /// The exit statuses the game that was started last declares a normal end (`run.exit_codes`):
     /// written only in the launcher's last save before the game, so a file of a launch that
@@ -253,7 +274,7 @@ mod tests {
                 step: "dx".into(),
                 message: "It failed.".into(),
             }),
-            launch_failed: Some(rom_codes::CANCELLED.into()),
+            launch_failed: Some(launch_codes::CANCELLED.into()),
             exit_ok: [3, MAX_EXIT_CODE].into(),
             runner: Some(RunnerInUse {
                 component: "wine".into(),
@@ -340,13 +361,17 @@ mod tests {
         }
     }
 
-    /// The codes are frozen (Session1's LaunchFailed, ADR-060): the list is exactly these six, and
+    /// The codes are frozen (Session1's LaunchFailed, ADR-060): the list is exactly these ten, and
     /// nothing else is one.
     #[test]
-    fn the_rom_codes_are_the_closed_list() {
+    fn the_launch_codes_are_the_closed_list() {
         assert_eq!(
-            rom_codes::ALL,
+            launch_codes::ALL,
             [
+                "launch.setup_failed",
+                "launch.no_runner",
+                "launch.damaged",
+                "launch.no_space",
                 "launch.rom_cancelled",
                 "launch.rom_not_allowed",
                 "launch.rom_unavailable",
@@ -355,17 +380,19 @@ mod tests {
                 "launch.rom_mismatch",
             ]
         );
-        for code in rom_codes::ALL {
-            assert!(rom_codes::known(code), "{code}");
+        for code in launch_codes::ALL {
+            assert!(launch_codes::known(code), "{code}");
         }
         for other in [
             "",
             "launch.rom",
             "launch.rom_cancelled ",
             "LAUNCH.ROM_CANCELLED",
-            "launch.setup_failed",
+            "launch.runner_missing",
+            "resolve.no_system_runner",
+            "launch.state",
         ] {
-            assert!(!rom_codes::known(other), "{other:?}");
+            assert!(!launch_codes::known(other), "{other:?}");
         }
     }
 }

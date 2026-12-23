@@ -1,4 +1,4 @@
-//! A service's side of a connection to one of its bus-less helpers (one request per connection):
+//! A service's side of a connection to one of its bus-less helpers:
 //! ruya-gamedata's to `ruya-romfetch` (RUY-1418) and `ruya-romimport` (RUY-1384), ruya-library's
 //! to `ruya-artvet` (RUY-2108). The exchange is behind [`Exchange`], so what is read from it is
 //! tested on any host with a fake; [`Client`] is the Linux socket, which takes no descriptor back:

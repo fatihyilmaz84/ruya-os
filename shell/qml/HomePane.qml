@@ -68,13 +68,15 @@ SettingsPane {
         text: qsTr("Hidden items")
     }
 
+    // Library1 lists a hidden game once it has read it, so an empty list means nothing before that.
     SettingRow {
+        readonly property bool read: Library.homeLoaded && Library.itemsLoaded
         objectName: "rowHomeNothingHidden"
         kind: "info"
         enabled: false
         u: pane.u
-        visible: Library.homeLoaded && hiddenIds.count === 0
-        label: qsTr("Nothing is hidden.")
+        visible: hiddenIds.count === 0
+        label: read ? qsTr("Nothing is hidden.") : qsTr("Loading…")
     }
 
     Repeater {
