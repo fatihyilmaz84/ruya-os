@@ -1,7 +1,6 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtMultimedia
 import RuyaShell
 
 // The shell's player of the UI sound cues (T-227, 02 §5), preloaded once. Code plays a cue through
@@ -33,13 +32,13 @@ QtObject {
     property int duckCount: 0
     property int playedCount: 0
 
-    component Cue: SoundEffect {
+    component Cue: SoundCue {
         required property string cue
         property real base: 1.0
         source: player.themeCues[cue] ?? ""
         volume: base * player.gain
-        // Test runs (RUYA_SOUNDS_DRY) play every cue as usual, muted, so nothing is heard and the
-        // counters and states the tests read are unchanged.
+        // Test runs (RUYA_SOUNDS_DRY) fire every cue as usual, muted, so nothing is heard, no output opens
+        // and the counters and states the tests read are unchanged.
         muted: SoundThemes.dry
     }
 

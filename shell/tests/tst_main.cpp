@@ -1,4 +1,6 @@
 #include "Audio.h"
+#include "CueMixer.h"
+#include "CueOutput.h"
 #include "DeviceSettings.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
@@ -11,14 +13,18 @@
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
+#include "SoundThemeCheck.h"
 #include "TestKitUiFs.h"
 #include "UserAcl.h"
 #include "WindowGuard.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QEventLoop>
 #include <QFont>
 #include <QHash>
@@ -26,6 +32,7 @@
 #include <QImage>
 #include <QLinearGradient>
 #include <QMetaMethod>
+#include <QMutex>
 #include <QPainter>
 #include <QPolygonF>
 #include <QGuiApplication>
@@ -594,6 +601,136 @@ static QString checkAudioUiSoundGain()
     return problem.trimmed();
 }
 
+// A 16-bit PCM WAV file of these samples (interleaved).
+static QByteArray cueWav(const QList<qint16> &samples, quint16 channels, quint32 rate)
+{
+    QByteArray wav;
+    QDataStream out(&wav, QIODevice::WriteOnly);
+    out.setByteOrder(QDataStream::LittleEndian);
+    const quint32 bytes = quint32(samples.size() * 2);
+    out.writeRawData("RIFF", 4);
+    out << quint32(36 + bytes);
+    out.writeRawData("WAVEfmt ", 8);
+    out << quint32(16) << quint16(1) << channels << rate << quint32(rate * channels * 2) << quint16(channels * 2) << quint16(16);
+    out.writeRawData("data", 4);
+    out << bytes;
+    for (qint16 sample : samples)
+        out << sample;
+    return wav;
+}
+
+// CueMixer and SoundTheme::readCue (RUY-2198): what the shell's cue stream is made of. Returns "" or what went
+// wrong; tst_sounds.qml asserts it (`cueMixerCheck`).
+static QString checkCueMixer()
+{
+    QString problem;
+    const auto expect = [&](const QList<float> &got, const QList<float> &want, const char *what) {
+        bool same = got.size() == want.size();
+        for (qsizetype i = 0; same && i < got.size(); ++i)
+            same = qAbs(got[i] - want[i]) < 0.0001f;
+        if (!same) {
+            problem += QStringLiteral(" %1:").arg(QLatin1String(what));
+            for (float v : got)
+                problem += QStringLiteral(" %1").arg(v);
+            problem += QLatin1Char(';');
+        }
+    };
+    const auto read = [](CueMixer &mixer, int frames) {
+        const QByteArray data = mixer.read(frames * CueMixer::FrameBytes);
+        QList<float> out(data.size() / qsizetype(sizeof(float)));
+        std::memcpy(out.data(), data.constData(), std::size_t(out.size()) * sizeof(float));
+        return out;
+    };
+    const auto samples = [](QList<float> list) { return std::make_shared<const QList<float>>(std::move(list)); };
+
+    CueMixer mixer;
+    expect(read(mixer, 4), {}, "silent without a cue");
+    mixer.add(samples({0.5f, -0.5f, 0.25f, 0.25f, 0.1f, 0.1f}), 0.5f);
+    expect(read(mixer, 1), {0.25f, -0.25f}, "the gain");
+    mixer.add(samples({0.5f, 0.5f}), 1.0f);
+    if (mixer.bytesAvailable() != 2 * CueMixer::FrameBytes)
+        problem += QStringLiteral(" the longest cue counts: %1;").arg(mixer.bytesAvailable());
+    expect(read(mixer, 8), {0.625f, 0.625f, 0.05f, 0.05f}, "two cues sum, each from its own place");
+    if (mixer.isActive() || mixer.bytesAvailable() != 0)
+        problem += QStringLiteral(" an ended cue is still there;");
+    mixer.add(samples({0.9f, -0.9f}), 1.0f);
+    mixer.add(samples({0.9f, -0.9f}), 1.0f);
+    expect(read(mixer, 1), {1.0f, -1.0f}, "the sum stays inside -1..1");
+    mixer.add(samples({1.0f, 1.0f}), 1.0f);
+    for (std::size_t i = 0; i < CueMixer::MaxVoices; ++i)
+        mixer.add(samples({0.01f, 0.01f}), 1.0f);
+    expect(read(mixer, 1), {0.16f, 0.16f}, "one cue too many ends the oldest");
+
+    // An output that was slow to start: of the cues that wait, the one that is in time and the newest late one.
+    const QDeadlineTimer late(0);
+    mixer.add(samples({0.1f, 0.1f, 0.1f, 0.1f}), 1.0f, late);
+    expect(read(mixer, 1), {0.1f, 0.1f}, "a lone late cue sounds");
+    mixer.add(samples({0.5f, 0.5f}), 1.0f, late);
+    mixer.add(samples({0.5f, 0.5f}), 1.0f, late);
+    mixer.add(samples({0.02f, 0.02f}), 1.0f);
+    mixer.add(samples({0.04f, 0.04f}), 1.0f, late);
+    expect(read(mixer, 1), {0.16f, 0.16f}, "late cues with a newer one behind them are dropped, a begun one is not");
+    if (mixer.isActive())
+        problem += QStringLiteral(" a dropped cue is still there;");
+
+    QTemporaryDir dir;
+    const auto cue = [&](const QByteArray &wav, QString *why) {
+        const QString path = dir.filePath(QStringLiteral("cue.wav"));
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly))
+            file.write(wav);
+        file.close();
+        return SoundTheme::readCue(path, why);
+    };
+    QString why;
+    expect(cue(cueWav({16384, -16384}, 1, 48000), &why), {0.5f, 0.5f, -0.5f, -0.5f}, "a mono file is on both sides");
+    expect(cue(cueWav({16384, -8192, 0, 8192}, 2, 48000), &why), {0.5f, -0.25f, 0.0f, 0.25f}, "a stereo file keeps its sides");
+    if (!why.isEmpty())
+        problem += QStringLiteral(" a good file: %1;").arg(why);
+    expect(cue(cueWav({16384}, 1, 44100), &why), {}, "another sample rate is refused");
+    if (!why.contains(QLatin1String("sample rate")))
+        problem += QStringLiteral(" the refusal says why: '%1';").arg(why);
+    return problem.trimmed();
+}
+
+// CueOutput with a real output, where the machine has one (RUY-2198): cues played over each other, two outputs'
+// lives, the second ended while a cue sounds. The samples are zeros: nothing is heard. Everything the cue
+// thread owns must also end there; Qt logs a line about "another thread" when a notifier or a timer does not.
+// Returns "" or those lines; tst_sounds.qml asserts it (`cueOutputCheck`).
+static QStringList threadComplaints;
+static QtMessageHandler handlerBeforeCues = nullptr;
+static QString checkCueOutput()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("silence.wav"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return QStringLiteral("no temporary file");
+    file.write(cueWav(QList<qint16>(2400), 1, 48000));      // 50 ms
+    file.close();
+
+    threadComplaints.clear();
+    static QBasicMutex lock;
+    handlerBeforeCues = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &text) {
+        if (text.contains(QLatin1String("another thread")) || text.contains(QLatin1String("different thread"))) {
+            const QMutexLocker guard(&lock);
+            threadComplaints.append(text);
+        } else if (handlerBeforeCues) {
+            handlerBeforeCues(type, context, text);
+        }
+    });
+    for (int life = 0; life < 2; ++life) {
+        const std::shared_ptr<CueOutput> output = CueOutput::shared();
+        output->setCue(1, path);
+        for (int i = 0; i < 10; ++i) {
+            output->play(1, 1.0f);
+            QTest::qWait(20);
+        }
+    }
+    qInstallMessageHandler(handlerBeforeCues);
+    return threadComplaints.join(QStringLiteral("; "));
+}
+
 // DeviceSettings.wallpaper and wallpaperDim survive a restart (T-208), and a stored value that is not
 // a wallpaper id (a path, a value out of range) falls back. Same hermetic store as above.
 // Returns "" or what went wrong; tst_wallpaper.qml asserts it (`wallpaperPersistence`).
@@ -770,6 +907,16 @@ private:
     QHash<QByteArray, int> m_hits;
 };
 
+// checkCueOutput() for tst_sounds.qml only (`cueOutputCheck.run()`): it takes most of a second.
+class CueOutputCheck : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+    Q_INVOKABLE QString run() const { return checkCueOutput(); }
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -859,6 +1006,9 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("userAclCheck"), userAcl);
         static const QString soundGain = checkAudioUiSoundGain();
         engine->rootContext()->setContextProperty(QStringLiteral("audioUiSoundGainCheck"), soundGain);
+        static const QString cueMixer = checkCueMixer();
+        engine->rootContext()->setContextProperty(QStringLiteral("cueMixerCheck"), cueMixer);
+        engine->rootContext()->setContextProperty(QStringLiteral("cueOutputCheck"), new CueOutputCheck(engine));
         // ui-v1's bounds, the numbers the schema states (RUY-1803; tst_kit_ui_json.qml compares them).
         engine->rootContext()->setContextProperty(
             QStringLiteral("uiJsonBounds"),

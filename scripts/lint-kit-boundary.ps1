@@ -28,6 +28,9 @@
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, GameHeaderButtons, PictureFade; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
+#   (i) QtMultimedia's SoundEffect in the shell (the QML type under shell/qml, <QSoundEffect> in shell/src or
+#       shell/compositor): until Qt 6.12 it can destroy a finished cue on the audio thread and hang the shell
+#       (RUY-2198, QTBUG-151895). The shell plays a cue with SoundCue; shell/src/sound/CueOutput.h says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -56,6 +59,10 @@ $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 # (g) A QtMultimedia header, by module folder or by class header (<QSoundEffect>, <qmediaplayer.h>, <QAudioSink>, ...).
 $MultimediaRe = [regex]::new('^QtMultimedia(/|$)|^Q(SoundEffect|Media|Audio|Video|Camera|ImageCapture|ScreenCapture|WindowCapture)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+# (i) QtMultimedia's sound effect: the QML type, and its header.
+$SoundEffectRe = [regex]'(?<!\w)SoundEffect\b'
+$SoundEffectHeaderRe = [regex]::new('(^|/)QSoundEffect(\.h)?$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
 function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
 
@@ -245,6 +252,24 @@ function Invoke-Lint([string]$repo) {
             }
         }
     }
+    # (i) the shell's cues do not go through QtMultimedia's sound effect.
+    foreach ($d in "qml", "src", "compositor") {
+        $dir = Join-Path $shell $d
+        if (-not (Test-Path $dir)) { continue }
+        foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
+            $text = [IO.File]::ReadAllText($f.FullName)
+            if ($f.Extension -in @(".qml", ".js")) {
+                $code = [regex]::Replace((ConvertTo-CodeOnly $text), '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
+                $hits = @($SoundEffectRe.Matches($code))
+            } else {
+                $code = $text
+                $hits = @($IncludeRe.Matches($code) | Where-Object { $SoundEffectHeaderRe.IsMatch($_.Groups[2].Value) })
+            }
+            foreach ($m in $hits) {
+                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): uses QtMultimedia's SoundEffect, which can hang the shell (QTBUG-151895); play a cue with SoundCue (shell/src/sound)")
+            }
+        }
+    }
     return $findings
 }
 
@@ -311,6 +336,8 @@ if ($SelfTest) {
         "an app that names the console's focused name line" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`nItem { Kit.FocusedName {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses FocusedName, an internal type')
         "a sample that names TailText" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { TailText {} }`n" }, '^samples/demo/Bad\.qml:3: uses TailText, an internal type')
         "an internal kit type in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FocusedName {} TailText {} ArtRing {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses ArtRing, an internal type')
+        "a SoundEffect in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`n// a SoundEffect in prose is fine`nItem { SoundEffect {} }`n" }, '^shell/qml/Bad\.qml:4: uses QtMultimedia''s SoundEffect')
+        "a QSoundEffect include in the shell" = @({ Write-Fx "shell/src/sound/Bad.cpp" "// QSoundEffect in prose is fine`n#include <QtMultimedia/QSoundEffect>`n" }, '^shell/src/sound/Bad\.cpp:2: uses QtMultimedia''s SoundEffect')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {

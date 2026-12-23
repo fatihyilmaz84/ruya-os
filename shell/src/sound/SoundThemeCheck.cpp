@@ -105,7 +105,14 @@ struct Audio
     int rate = 0;
     qint64 durationMs = 0;
     double peak = 0;
+    qint64 dataAt = 0;       // a WAV's first sample in the file, and its frames
+    int frames = 0;
 };
+
+qint16 sampleAt(const char *p, int i)
+{
+    return qint16(quint8(p[2 * i]) | (quint8(p[2 * i + 1]) << 8));
+}
 
 // RIFF/WAVE, PCM 16-bit. Everything is read from `data` (at most MaxCueBytes).
 bool parseWav(const QByteArray &data, Audio *out, QString *why)
@@ -162,13 +169,15 @@ bool parseWav(const QByteArray &data, Audio *out, QString *why)
             int peak = 0;
             const char *p = data.constData() + body;
             for (int i = 0; i < frames * channels; ++i) {
-                const int v = std::abs(int(qint16(quint8(p[2 * i]) | (quint8(p[2 * i + 1]) << 8))));
+                const int v = std::abs(int(sampleAt(p, i)));
                 peak = qMax(peak, v);
             }
             out->channels = channels;
             out->rate = rate;
             out->durationMs = qint64(frames) * 1000 / rate;
             out->peak = peak / 32768.0;
+            out->dataAt = body;
+            out->frames = frames;
             return true;
         }
         at = body + size + (size & 1);      // never moves back: size is >= 0 and inside the file
@@ -762,6 +771,31 @@ bool readHeadAndTail(const QString &path, QByteArray *head, QByteArray *tail)
 }
 
 } // namespace
+
+QList<float> readCue(const QString &path, QString *why)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *why = QStringLiteral("the file cannot be read");
+        return {};
+    }
+    const QByteArray wav = file.read(MaxCueBytes + 1);
+    Audio audio;
+    if (wav.size() > MaxCueBytes) {
+        *why = QStringLiteral("the file is larger than %1").arg(kib(MaxCueBytes));
+        return {};
+    }
+    if (!parseWav(wav, &audio, why))
+        return {};
+    const char *data = wav.constData() + audio.dataAt;
+    QList<float> stereo;
+    stereo.reserve(qsizetype(audio.frames) * 2);
+    for (int frame = 0; frame < audio.frames; ++frame) {
+        for (int side = 0; side < 2; ++side)
+            stereo.append(sampleAt(data, frame * audio.channels + (audio.channels == 2 ? side : 0)) / 32768.0f);
+    }
+    return stereo;
+}
 
 Result check(const QString &dir)
 {

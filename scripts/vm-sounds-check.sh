@@ -10,6 +10,8 @@
 #   - (T-321) the playback probe's output and the shell's own output opened (no "QAudioFormat not valid", no
 #     "Requested output sample rate 0"), and with a sound device (-Audio) the shell's ambient stream is
 #     `running` in PipeWire; if it is not (the screen saver pauses the bed) the script restarts the shell once.
+#   - (RUY-2198) the running shell's journal has no Qt line about a notifier or timer used from another thread
+#     (the sign of the cue that hung the shell) and no complaint of its cue stream;
 # What it cannot do: hear anything. With the VM booted with -Audio (docs/dev-setup.md "Audio in the VM",
 # scripts/vm-audio-check.sh) the owner listens to the cues and to the ambient loop; that is the
 # listening criterion of T-227 and stays with the owner.
@@ -178,6 +180,16 @@ else
     fi
     n=$(journal_bad)
     [ "$n" = 0 ] && ok "still no 'QAudioFormat not valid' after the stream started" || bad "the shell's journal now has $n lines of an output that never opened"
+fi
+
+# RUY-2198: a cue destroyed on the audio thread left a closed descriptor in the GUI thread's loop and hung the shell.
+pid=$(shell_pid)
+if [ -n "$pid" ] && [ "$pid" != 0 ]; then
+    n=$(journalctl -b "_PID=$pid" --no-pager 2>/dev/null | grep -a -c "from another thread\|Invalid socket\|UI sounds are off\|UI sound .* not played")
+    [ "$n" = 0 ] && ok "the shell's cue stream has no complaint in the journal (pid $pid)" \
+        || bad "the shell's journal has $n lines of a cue that failed or of an object used from another thread"
+else
+    bad "no running shell to look at"
 fi
 
 [ -s /usr/share/licenses/ruyaos/LICENSE-Sounds.txt ] && ok "licence notice installed" || bad "no LICENSE-Sounds.txt"
