@@ -29,152 +29,29 @@
 //! the art writer). `Shared::job` is never taken here, so a Delete or a FixMatch during a download
 //! answers at once instead of `busy`. The missed set's lock is a leaf.
 //!
-//! **Refusals** ([`Missed`]): `not-found` (the thumbnail does not exist) and `bad-image` (the
-//! vetting refuses it, every time: an over-2048 px box art) are remembered by (system, match sha1)
-//! in the state folder's `missed-art` and never asked again, after a restart too; never by entry id
-//! or title, so a FixMatch to another row is asked by itself, a Delete needs no pruning and the
-//! file names no game. DeleteArtwork clears it. `unreachable`, `timeout` and a connection that
+//! **Refusals** ([`Missed`], `missed.rs`): `not-found` (the thumbnail does not exist) and `bad-image`
+//! (the vetting refuses it, every time: an over-2048 px box art) are remembered and never asked
+//! again until DeleteArtwork forgets them. `unreachable`, `timeout` and a connection that
 //! fails stop the run until its next wake or start (one call, not one per cover, each of which
 //! would wait out `fetch::WAIT`); they and a reply that broke the wire (a body that is no WebP
 //! included) are not remembered.
 //!
 //! **The journal** names entry ids only, never a title.
 
-use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ruya_ids::ART_TOKEN_BYTES;
-use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
 use ruya_romfetch_wire::reply::Refusal;
+use ruya_romfetch_wire::request::ArtKind;
 use ruya_systems::System;
 
 use crate::art::{ArtStore, StoreError};
 use crate::collection::Shared;
 use crate::fetch::{ArtSource, FetchError};
 use crate::ident::Tables;
+use crate::missed::Missed;
 use crate::settings::SettingsStore;
-
-/// The missed covers' file in the service's state folder.
-pub const MISSED_FILE: &str = "missed-art";
-/// Its format.
-pub const MISSED_FORMAT: u64 = 1;
-/// The most (system, match) rows it holds; a miss past it is not remembered (asked again at the
-/// next start).
-pub const MAX_MISSED: usize = 16_384;
-/// Its largest file: the format line and `MAX_MISSED` lines of a system id (at most
-/// `ruya_ids::MAX_SYSTEM_ID`), a space, a sha1 and a line feed.
-const MAX_MISSED_BYTES: u64 =
-    16 + MAX_MISSED as u64 * (ruya_ids::MAX_SYSTEM_ID + 2 + ruya_ids::SHA1_HEX) as u64;
-
-/// One remembered miss: a system id and a match sha1.
-type Row = (String, String);
-
-/// The covers the helper refused for good (module docs), kept in a small state file of
-/// rebuildable data (`ruya_jobs::table::StateFile`: a damaged file is moved to `.corrupt`).
-/// Shared: the identification thread reads and adds, DeleteArtwork (the bus) clears. Its lock is
-/// a leaf, held across its own small file's write only.
-pub struct Missed {
-    inner: Mutex<(StateFile, BTreeSet<Row>)>,
-}
-
-/// The file's text: `format 1`, then one `<system> <sha1>` line per row.
-fn encode(rows: &BTreeSet<Row>) -> String {
-    let mut text = format!("format {MISSED_FORMAT}\n");
-    for (system, sha1) in rows {
-        text.push_str(system);
-        text.push(' ');
-        text.push_str(sha1);
-        text.push('\n');
-    }
-    text
-}
-
-/// The rows of the file's `bytes`: strictly its form (UTF-8, the format line, each line a valid
-/// system id and sha1, every line ended, at most `MAX_MISSED` rows); anything else is damaged.
-fn decode(bytes: &[u8]) -> Result<BTreeSet<Row>, Unreadable> {
-    let corrupt = |why: &str| Unreadable::Corrupt(why.to_owned());
-    let text = std::str::from_utf8(bytes).map_err(|_| corrupt("it is not UTF-8"))?;
-    let body = text
-        .strip_suffix('\n')
-        .ok_or_else(|| corrupt("its last line is not ended"))?;
-    let mut lines = body.split('\n');
-    let format = lines
-        .next()
-        .and_then(|l| l.strip_prefix("format "))
-        .and_then(|n| n.parse::<u64>().ok())
-        .ok_or_else(|| corrupt("it has no format line"))?;
-    check_format(format, MISSED_FORMAT)?;
-    let mut rows = BTreeSet::new();
-    for line in lines {
-        let (system, sha1) = line
-            .split_once(' ')
-            .filter(|(s, h)| ruya_ids::valid_system_id(s) && ruya_ids::valid_sha1(h))
-            .ok_or_else(|| corrupt("a line is not a system and a sha1"))?;
-        rows.insert((system.to_owned(), sha1.to_owned()));
-        if rows.len() > MAX_MISSED {
-            return Err(corrupt("it holds more rows than its cap"));
-        }
-    }
-    Ok(rows)
-}
-
-impl Missed {
-    /// The missed covers of the state folder `state`, read once (none: no file, or a damaged one
-    /// moved aside, logged by the policy).
-    pub fn load(state: &Path) -> Missed {
-        let mut file = StateFile::new(
-            state.join(MISSED_FILE),
-            MAX_MISSED_BYTES,
-            "ruya-gamedata: missed covers",
-        );
-        let rows = match file.load(decode) {
-            StateRead::Parsed(rows) => rows,
-            StateRead::Absent | StateRead::Quarantined | StateRead::LeftAlone => BTreeSet::new(),
-        };
-        Missed {
-            inner: Mutex::new((file, rows)),
-        }
-    }
-
-    /// Whether the cover of `match_id` in `system` is a remembered miss.
-    pub fn contains(&self, system: &str, match_id: &str) -> bool {
-        self.inner
-            .lock()
-            .is_ok_and(|g| g.1.contains(&(system.to_owned(), match_id.to_owned())))
-    }
-
-    /// Remember the miss of `match_id` in `system` (written at once; a write that fails keeps it
-    /// for this run, logged). Past `MAX_MISSED` rows it is not remembered.
-    pub fn insert(&self, system: &str, match_id: &str) {
-        if !ruya_ids::valid_system_id(system) || !ruya_ids::valid_sha1(match_id) {
-            return;
-        }
-        let Ok(mut g) = self.inner.lock() else { return };
-        let (file, rows) = &mut *g;
-        if rows.len() >= MAX_MISSED {
-            eprintln!(
-                "ruya-gamedata: art: the missed covers are full ({MAX_MISSED}); not remembered"
-            );
-            return;
-        }
-        if rows.insert((system.to_owned(), match_id.to_owned())) {
-            if let Err(e) = file.save(encode(rows).as_bytes()) {
-                eprintln!("ruya-gamedata: art: the missed covers are not written ({e}); kept for this run");
-            }
-        }
-    }
-
-    /// Forget every miss (DeleteArtwork: the covers are asked again) and remove the file.
-    pub fn clear(&self) {
-        let Ok(mut g) = self.inner.lock() else { return };
-        g.1.clear();
-        if let Err(e) = g.0.remove() {
-            eprintln!("ruya-gamedata: art: the missed covers' file is not removed: {e}");
-        }
-    }
-}
 
 /// What became of one cover ([`Covers::fetch`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,7 +138,11 @@ impl Covers {
             .all()
             .iter()
             .filter(|e| e.identified() && !e.needs_system() && tokens.of(&e.id).is_empty())
-            .filter(|e| !self.missed.contains(&e.system, e.match_id()))
+            .filter(|e| {
+                !self
+                    .missed
+                    .contains(&e.system, e.match_id(), ArtKind::Boxart)
+            })
             .map(|e| e.id.clone())
             .collect()
     }
@@ -276,7 +157,10 @@ impl Covers {
             if !e.identified() || e.needs_system() || has_art {
                 return None;
             }
-            if self.missed.contains(&e.system, e.match_id()) {
+            if self
+                .missed
+                .contains(&e.system, e.match_id(), ArtKind::Boxart)
+            {
                 return None;
             }
             let system = c.systems_file().get(&e.system).cloned()?;
@@ -303,7 +187,8 @@ impl Covers {
         match source.boxart(&want.system, &want.title) {
             Ok(bytes) => self.store(id, &want, &bytes),
             Err(FetchError::Refused(r @ (Refusal::NotFound | Refusal::BadImage))) => {
-                self.missed.insert(&want.system.id, &want.match_id);
+                self.missed
+                    .insert(&want.system.id, &want.match_id, ArtKind::Boxart);
                 (self.log)(&format!(
                     "ruya-gamedata: art: {id}: the helper refused: {r}; not asked again"
                 ));
@@ -323,6 +208,11 @@ impl Covers {
                 Cover::Skipped
             }
         }
+    }
+
+    /// The run ended or stopped: what it learned is on disk.
+    pub fn end_run(&self) {
+        self.missed.flush();
     }
 
     /// Store `bytes` as `id`'s art under a new token. The precondition runs inside
@@ -385,6 +275,7 @@ mod tests {
     use crate::ident::tests::{encode, row, FakeSource, Gate, Ident};
     use crate::ident::Identifier;
     use crate::manage::{self, Fix};
+    use crate::missed::MISSED_FILE;
     use crate::settings::Setting;
     use std::collections::HashMap;
     use std::sync::mpsc;
@@ -530,10 +421,11 @@ mod tests {
         source.covers.clear();
         assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Missed);
         let sha = t.entry(&ids[0]).match_id().to_owned();
-        assert!(t.missed.contains("nes", &sha));
+        assert!(t.missed.contains("nes", &sha, ArtKind::Boxart));
+        t.covers().end_run();
         // A restart: the file is read again, the cover is not asked.
         let again = Missed::load(t.w.state.path());
-        assert!(again.contains("nes", &sha));
+        assert!(again.contains("nes", &sha, ArtKind::Boxart));
         let mut covers = Covers::new(
             Arc::clone(&t.shared),
             Arc::clone(&t.tables),
@@ -547,7 +439,7 @@ mod tests {
         let text = std::fs::read_to_string(t.w.state.path().join(MISSED_FILE)).unwrap();
         assert_eq!(
             text,
-            format!("format 1\nnes {sha}\n"),
+            format!("format 2\nnes {sha} boxart\n"),
             "no title, no entry id"
         );
         // bad-image: remembered; unreachable and timeout: not.
@@ -559,15 +451,16 @@ mod tests {
         ] {
             source.art_error = Some(refusal);
             t.covers().fetch(&ids[1], &&source);
+            t.covers().end_run();
             assert_eq!(
-                Missed::load(t.w.state.path()).contains("nes", &sha1),
+                Missed::load(t.w.state.path()).contains("nes", &sha1, ArtKind::Boxart),
                 kept,
                 "{refusal}"
             );
         }
         // DeleteArtwork's clear: asked again.
         t.missed.clear();
-        assert!(!Missed::load(t.w.state.path()).contains("nes", &sha));
+        assert!(!Missed::load(t.w.state.path()).contains("nes", &sha, ArtKind::Boxart));
         assert!(!t.w.state.path().join(MISSED_FILE).exists());
     }
 
@@ -587,7 +480,9 @@ mod tests {
         let (ids, _) = identified(&mut t, 1);
         assert_eq!(t.covers().fetch(&ids[0], &Broken), Cover::Skipped);
         assert!(art_files(&t).is_empty());
-        assert!(!t.missed.contains("nes", t.entry(&ids[0]).match_id()));
+        assert!(!t
+            .missed
+            .contains("nes", t.entry(&ids[0]).match_id(), ArtKind::Boxart));
     }
 
     /// Criterion and trigger 1: the thread fetches the covers of the entries a pass just matched,
@@ -649,7 +544,8 @@ mod tests {
         let unknown = t.w.stage.entry(0, &[("u.nes", b"no row")]);
         t.import(&[unknown]);
         assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
-        t.missed.insert("nes", t.entry(&ids[1]).match_id());
+        t.missed
+            .insert("nes", t.entry(&ids[1]).match_id(), ArtKind::Boxart);
         assert_eq!(t.covers().wanted(), [ids[2].clone()]);
     }
 
@@ -711,8 +607,7 @@ mod tests {
         let (ids, source) = identified(&mut t, 3);
         assert_eq!(t.covers().fetch(&ids[0], &&source), Cover::Stored);
         let kept = art_files(&t);
-        let full = Arc::new(crate::art::ArtStore::with_room(
-            t.w.art_dir.path(),
+        let full = Arc::new(crate::art::tests::store_with(
             t.w.art_dir.path(),
             ART_QUOTA,
             Box::new(|| Ok(ruya_ids::ROM_RESERVE_BYTES)),
@@ -883,50 +778,5 @@ mod tests {
         assert_eq!(done, Cover::Skipped);
         assert!(art_files(&t).is_empty());
         assert_eq!(token(&t, &id), "");
-    }
-
-    /// The missed file: strictly its form (a damaged one moved to `.corrupt`, starting empty), at
-    /// most MAX_MISSED rows; a newer format is left alone.
-    #[test]
-    fn a_damaged_missed_file_is_moved_aside() {
-        let sha = "a".repeat(40);
-        assert_eq!(
-            decode(format!("format 1\nnes {sha}\n").as_bytes())
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(decode(b"format 1\n").unwrap().len(), 0);
-        for bad in [
-            format!("format 1\nnes {sha}"),
-            format!("format 1\nNES {sha}\n"),
-            format!("format 1\nnes {}\n", "A".repeat(40)),
-            format!("format 1\nnes  {sha}\n"),
-            "format 1\n\n".to_owned(),
-            format!("nes {sha}\n"),
-            format!("format 0\nnes {sha}\n"),
-        ] {
-            assert!(
-                matches!(decode(bad.as_bytes()), Err(Unreadable::Corrupt(_))),
-                "{bad:?}"
-            );
-        }
-        assert!(matches!(decode(b"format 2\n"), Err(Unreadable::Newer(2))));
-        let mut many = String::from("format 1\n");
-        for n in 0..=MAX_MISSED {
-            many.push_str(&format!("nes {n:040x}\n"));
-        }
-        assert!(many.len() as u64 <= MAX_MISSED_BYTES);
-        assert!(matches!(
-            decode(many.as_bytes()),
-            Err(Unreadable::Corrupt(_))
-        ));
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(MISSED_FILE), b"garbage").unwrap();
-        let m = Missed::load(dir.path());
-        assert!(!m.contains("nes", &sha));
-        assert!(dir.path().join(format!("{MISSED_FILE}.corrupt")).exists());
-        m.insert("nes", &sha);
-        assert!(Missed::load(dir.path()).contains("nes", &sha));
     }
 }

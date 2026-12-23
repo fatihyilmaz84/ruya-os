@@ -390,6 +390,9 @@ impl<D: DatSource + ArtSource> Identifier<D> {
                     Cover::Stop => pending.clear(),
                     Cover::Skipped | Cover::Missed => {}
                 }
+                if pending.is_empty() {
+                    self.covers.end_run();
+                }
             }
         }
     }
@@ -539,7 +542,7 @@ pub(crate) mod tests {
         pub(crate) shared: Arc<Shared>,
         pub(crate) tables: Arc<Tables>,
         pub(crate) settings: Arc<SettingsStore>,
-        pub(crate) missed: Arc<crate::covers::Missed>,
+        pub(crate) missed: Arc<crate::missed::Missed>,
         pub(crate) woken: Arc<Mutex<Vec<Work>>>,
         /// What the covers wrote to the journal.
         pub(crate) log: Arc<Mutex<Vec<String>>>,
@@ -557,7 +560,7 @@ pub(crate) mod tests {
             Ident {
                 tables: Arc::new(Tables::in_state(w.state.path())),
                 settings: Arc::new(SettingsStore::load(SettingsFile::in_state(w.state.path()))),
-                missed: Arc::new(crate::covers::Missed::load(w.state.path())),
+                missed: Arc::new(crate::missed::Missed::load(w.state.path())),
                 shared,
                 woken,
                 log: Arc::new(Mutex::new(Vec::new())),
