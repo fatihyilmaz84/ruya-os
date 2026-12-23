@@ -273,6 +273,8 @@ No animated images (GIF, APNG, animated WebP), no SVG, no EXIF (it is stripped).
 
 ### Composing the hero
 
+Home draws the first of these behind a game: `hero`, the first of `screenshots[]`, `cover`. Behind an app it draws `hero` only, never a screenshot or the cover.
+
 The shell lays text and cards over the hero. Keep the subject where nothing covers it:
 
 ```text
