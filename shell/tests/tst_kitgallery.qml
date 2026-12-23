@@ -108,7 +108,7 @@ Item {
         id: headerComponent
         GameHeader {
             width: 1728 * u
-            badges: [{ text: "PlayStation", name: "hdrSystem" }, { text: "Europe", name: "hdrRegion" },
+            badges: [{ text: "PlayStation", name: "hdrSystem", properName: true }, { text: "Europe", name: "hdrRegion" },
                      { text: "Identified", kind: "success", name: "hdrIdentified" },
                      { text: "Unavailable", name: "hdrUnavailable", shown: false }]
             line: "2 discs · 1.3 GB"
@@ -734,6 +734,8 @@ Item {
             verify(findChild(header, "hdrSystem").visible)
             compare(findChild(header, "hdrIdentified").kind, "success")
             compare(findChild(header, "hdrSystem").kind, "neutral", "neutral by default")
+            verify(findChild(header, "hdrSystem").properName, "a name's capitals are the badge's to keep")
+            verify(!findChild(header, "hdrRegion").properName, "a word of the UI language by default")
             const missing = findChild(header, "hdrMissing")
             verify(missing && !missing.visible)
             compare(missing.color, Theme.warningText)
@@ -1317,7 +1319,7 @@ Item {
                     stage.height = size[1]
                     const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
                     const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
                     header.line = w.line
                     header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true }, { key: "fix", text: w.fix },
                                       { key: "delete", text: w.del }]
@@ -1356,7 +1358,7 @@ Item {
                     stage.height = size[1]
                     const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
                     const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
                     header.line = w.line
                     header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true },
                                       { key: "fix", text: w.fix, dimmed: true }, { key: "delete", text: w.del, dimmed: true }]
