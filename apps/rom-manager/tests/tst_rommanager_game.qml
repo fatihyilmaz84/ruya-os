@@ -2312,6 +2312,11 @@ Item {
                 { name: "fixsys", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {}, finish: app => openFixForShot(app) },
                 { name: "fixrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("FixMatch", "rate-limited"),
                   finish: app => finishFixRefused(app) },
+                // A copy of a game the chosen system has (RUY-2086): the picker names it and stays open.
+                { name: "fixtwin", id: "e5000000000000000000000000000005", title: "mystery",
+                  prepare: () => RomsManage.mockPut([{ id: "e5000000000000000000000000000005", members: [{ name: "mystery.bin", size: 2048, hashes: { sha1: "a".repeat(40) } }] },
+                                                     { id: alpha, title: "Brass Harbor", members: [{ name: "x.nes", size: 2048, hashes: { sha1: "a".repeat(40) } }] }]),
+                  finish: app => { openFixForShot(app); press(Qt.Key_Return); tryCompare(child(app, "gameFixSheet"), "problem", "duplicate") } },
                 // `inLanguage`: the setup runs once per language, the language set BEFORE the page opens (the entry's own words and
                 // contrast are then the Turkish ones, not an English entry switched after the fact).
                 { name: "fixentry", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixEntry(app), inLanguage: true },

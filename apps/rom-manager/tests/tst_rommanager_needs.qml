@@ -1030,6 +1030,8 @@ Item {
                 { name: "row", n: 22, tab: true, sizes: small, finish: app => child(app, "needsRow").forceActiveFocus() },
                 { name: "row-rest", n: 1, tab: true },
                 { name: "row-only", n: 3, alone: true, tab: true, sizes: small, finish: app => tryVerify(() => child(app, "needsRow").activeFocus) },
+                { name: "row-only-button", n: 3, alone: true, tab: true, sizes: small, finish: app => {
+                      tryVerify(() => child(app, "needsRow").activeFocus); press(Qt.Key_Down); tryVerify(() => child(app, "stateButton").activeFocus) } },
                 { name: "list", n: 22, sizes: small },
                 { name: "one", n: 1 },
                 { name: "chosen", n: 22, sizes: small, finish: app => choose(app, 3) },
