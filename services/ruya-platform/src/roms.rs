@@ -2177,7 +2177,7 @@ fn visible<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::builds::fake::Library;
     use crate::builds::AppList;
@@ -2190,8 +2190,8 @@ mod tests {
 
     /// The door with the ROM door registered, p1 active, over a fake collection: entry 1 (snes,
     /// one member), 2 (snes, a 3-member set), 3 (nes, one member), 4 (psx, a 128-member set).
-    struct T {
-        core: Arc<Mutex<Platform>>,
+    pub(crate) struct T {
+        pub(crate) core: Arc<Mutex<Platform>>,
         gd: FakeGameData,
         library: Library,
         apps: Arc<AppList>,
@@ -2201,7 +2201,7 @@ mod tests {
 
     /// [`setup_before_records`] with each app started by the console without a ROM, as it starts every
     /// app: its launch record is there, so its requests wait for none (A24).
-    fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
+    pub(crate) fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
         let (t, callers) = setup_before_records(apps);
         t.started_without_rom(apps);
         (t, callers)
@@ -2244,7 +2244,7 @@ mod tests {
             .collect()
     }
 
-    fn sys(system: &str) -> Args {
+    pub(crate) fn sys(system: &str) -> Args {
         args(&[("system", ArgValue::Str(system.into()))])
     }
 
@@ -2272,7 +2272,7 @@ mod tests {
         }
 
         /// `RequestRomAccess` as the adapter runs it: the call, then its reply sent (`replied`).
-        fn request(&self, a: &App, scope: &str, args: &Args) -> Opened {
+        pub(crate) fn request(&self, a: &App, scope: &str, args: &Args) -> Opened {
             self.request_at(a, scope, args, self.now)
         }
 
@@ -2293,7 +2293,7 @@ mod tests {
             block_on(self.apps.enter(&self.core, &a.caller(), gate, now))
         }
 
-        fn notices(&self) -> Vec<Notice> {
+        pub(crate) fn notices(&self) -> Vec<Notice> {
             drain(&mut self.door())
         }
 

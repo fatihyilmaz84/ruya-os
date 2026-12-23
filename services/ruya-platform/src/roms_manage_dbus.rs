@@ -24,7 +24,7 @@ use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::zvariant::{OwnedValue, Type, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
-use crate::dbus::{as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
+use crate::dbus::{after_reply, as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
 use crate::door::with;
 use crate::gamedata::{
     Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, Setting, SystemCount,
@@ -472,18 +472,16 @@ impl<M: BusManage, L: PlayWith + 'static> RomsManageIface<M, L> {
             Ok(id) => (Status::Ok, id),
             Err(status) => (status, String::new()),
         };
-        let (reply, sent) = ResponseDispatchNotifier::new(id.clone());
-        if status == Status::Ok {
+        let reply = if status == Status::Ok {
             let _ = self.opened.try_send(());
-            let (core, conn) = (self.core.clone(), conn.clone());
-            self.after
-                .spawn(async move {
-                    sent.await;
-                    with(&core, |door| roms_manage::replied(door, &id));
-                    send_manage_pending(&core, &conn).await;
-                })
-                .detach();
-        }
+            let (core, conn, request) = (self.core.clone(), conn.clone(), id.clone());
+            after_reply(&self.after, id, async move {
+                with(&core, |door| roms_manage::replied(door, &request));
+                send_manage_pending(&core, &conn).await;
+            })
+        } else {
+            ResponseDispatchNotifier::new(id).0
+        };
         (status.as_str().to_owned(), reply)
     }
 
