@@ -7319,6 +7319,11 @@ for case in "room_two_copies:FAIL: while the game was filed /var used 2048 MiB m
     "room_full:FAIL: less than 3840 MiB free" "job_failed:FAIL: the import of the big game finished ok"; do
     roms_case room "$case"
 done
+# A check stopped halfway (no stop file, its process gone) leaves no writer behind.
+eval "$(sed -n "/^room_writer='/,/^'/p" "$here/vm-roms-check.sh")"
+sh -c : & gone=$!; wait "$gone"
+timeout 20 "$realpy" -I -c "$room_writer" "$rt/no-stage" "$rt/no-coll" Big.nes 1 "$rt/no-stop" m "$gone"; code=$?
+[ "$code" = 0 ] && pass "roms room: the writer ends with its check" || fail "roms room: the writer outlived its check (exit $code)"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job" "$rt"/coll/nes/{,.}88888888888888888888888888888888
 
 #@@ section roms-manage uses roms-fake

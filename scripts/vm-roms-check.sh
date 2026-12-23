@@ -1683,16 +1683,23 @@ room_watch() {
     done
     echo "$peak" > "$work/room-peak"
 }
-# $room_writer <staging folder> <collection's system folder> <name> <size>: holds the first staged file open from the moment it
-# is there, writes into its middle when the hidden set folder's <name> has all its bytes (the clone is done) and prints
-# "written" when the staged file has them; nothing once $work/room-stop is there. The middle's bytes are $room_mark.
+# $room_writer <staging folder> <collection's system folder> <name> <size> <stop file> <mark> <the check's pid>: holds the
+# first staged file open from the moment it is there, writes the mark into its middle when the hidden set folder's <name>
+# has all its bytes (the clone is done) and prints "written" when the staged file has it; nothing once the stop file is
+# there or the check is gone.
 room_mark=RUYA-2204
 room_writer='
 import glob, os, sys, time
-stage, folder, name, size, stop, mark = sys.argv[1:]
-size, mark = int(size), mark.encode()
+stage, folder, name, size, stop, mark, check = sys.argv[1:]
+size, mark, check = int(size), mark.encode(), int(check)
+def over():
+    try:
+        os.kill(check, 0)
+    except ProcessLookupError:
+        return True
+    return os.path.exists(stop)
 def wait(what):
-    while not os.path.exists(stop):
+    while not over():
         got = what()
         if got:
             return got
@@ -1731,7 +1738,7 @@ check_room() {
     before="$(used_mib)"
     rm -f "$work/room-stop" "$work/room-peak"
     room_watch & watch=$!
-    python3 -I -c "$room_writer" "$romstage" "$coll/$sys" Big.nes $((mib * 1048576)) "$work/room-stop" "$room_mark" > "$work/room-writer" & writer=$!
+    python3 -I -c "$room_writer" "$romstage" "$coll/$sys" Big.nes $((mib * 1048576)) "$work/room-stop" "$room_mark" $$ > "$work/room-writer" & writer=$!
     out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the import of the big game finished ok" "$(job_wait "$job")" \
