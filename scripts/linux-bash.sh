@@ -13,7 +13,8 @@
 #   linux-bash.sh matches <line> exit 0 when <line>, a process's command line, is such a build (test-vm-checks.sh's
 #                                linux-bash section proves the pattern on real and fake command lines)
 # The list is what the fixtures need beyond a minimal fedora:44 container, found by running them there as a non-root
-# user until the case list equalled CI's (RUY-1968: python3 and cmp), plus pgrep for `builds` and setsid for test-vm-checks.sh's runner (with pgrep's pkill); each entry is a command
+# user until the case list equalled CI's (RUY-1968: python3 and cmp), plus pgrep for `builds`, setsid for test-vm-checks.sh's runner (with pgrep's pkill)
+# and git and flock for its ci-services-linux section; each entry is a command
 # and the package that has it.
 set -u
 needs=(
@@ -21,6 +22,8 @@ needs=(
     cmp:diffutils
     pgrep:procps-ng
     setsid:util-linux-core
+    flock:util-linux-core
+    git:git-core
 )
 
 # A real build is a process whose command line STARTS with podman build (build.sh, lib-flatpak-repo.sh; also through sudo

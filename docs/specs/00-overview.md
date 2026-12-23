@@ -690,7 +690,7 @@ Consequences: RUY-408 builds the cache, the queue and the delivery at start. A n
 Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do not own that tree, and it races with fork).
 **Consequences.** Before it is built, the Dell study RUY-1049 proves that freezing only the game is safe for Steam. Built (RUY-1054): Steam's row says `never`; a Freeze that reaches a `never` instance marks it held, and its sound is parked with the profile's frozen apps. Parking is per profile and app id until RUY-1081 decides per-instance parking (point 2). A profile that leaves freezes a `never` app's own unit too (RUY-1063, as ADR-046 point 2 has it for `client`): its open `/dev/uinput` descriptor must not make devices in the next profile's time; whether a long-frozen Steam client reconnects after the Thaw is a Dell check (hw pending).
 
-### ADR-043 — One image app table — *Accepted (architect, 2026-11-22)*
+### ADR-043 — One image app table — *Accepted (architect, 2026-11-22); as built (RUY-1050)*
 **Decision.** `/usr/share/ruyaos/apps/<flatpak-id>.conf`, a keyfile with the keys `args` (the plain-word rule of `valid_app_arg`), `display = wayland | x11 | gamescope`, `freeze = always | never` and `children = steam`, replaces `app-args` and `x11-apps`. ruya-session has one parser for it, and a host test runs over the shipped files. A new per-app behaviour becomes a key in this table, never a new file.
 
 ### ADR-044 — Steam's display: nested gamescope with Steam integration, within ADR-034 — *Accepted (architect, 2026-11-22), conditional on spike RUY-1048*
@@ -699,7 +699,7 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
 **If the spike fails,** Steam stays on the satellite and RUY-812 goes back to tracing what Steam reads.
 **Spike result (RUY-1048, Dell 0.0.104, lead 2026-11-22): not accepted for now; Steam stays on the satellite.** Stock gamescope 3.16 does not start on the compositor (it needs wp_presentation, relative-pointer and pointer-constraints, and binds wl_seat v8 / wl_output v4 / wl_data_device_manager v3 where Qt offers v4 / v2 / v1). A patched build gave one toplevel and the right `GAMESCOPE_FOCUSED_APP`, but its Xwayland listens on an abstract socket with no cookie, so a sandbox with `--nosocket=x11` connected unauthenticated (ADR-034 point 5), and wlroots has no option to turn that off. Accepting would mean two permanent patches against a package we don't control, for a benefit (Steam applying a game's controller config) not yet shown. The one-toplevel gain was solved in the shell (RUY-1089). By the owner's rule (2026-11-22) the Steam goal pauses here. Revisit when upstream gamescope can run without an abstract or unauthenticated X socket, or when the compositor has the protocols for its own reasons (RUY-437, RUY-778).
 
-### ADR-045 — Per-profile readers — *Accepted (architect, 2026-11-22)*
+### ADR-045 — Per-profile readers — *Accepted (architect, 2026-11-22); built by RUY-1056, RUY-1102*
 **Context.** Library's Steam discovery (RUY-958), saves (RUY-136) and Steam game identity (ADR-041) all need a route into profile homes, which spec 03 decided on 2026-11-09 and nobody built. Library1 has no profile dimension, although Steam items are per profile.
 **Decision.** Root and system services stay out of profile homes. ruya-session runs a short-lived reader as the profile user, in the profile's manager, with the hardening of app units: `ruya-library profile-scan` for Steam items and art, the saves lister later. The reader reads through `ruya-fs` (links refused) and prints bounded JSON, art included, to stdout. ruya-session passes it to ruya-library through a root-only method `Library1.PutProfileItems(profile, data)`, under a per-method policy for root alone. ruya-library checks and decodes everything again (pictures: not in ruya-library but in `ruya-artvet`, ADR-063), because the data comes from a sandbox. Library1 serves the view of the profile it is asked about (ADR-065). Steam's VDF and safe_file code move into one shared crate (RUY-960). No profile process gets bus access. **The reader's sandbox (RUY-1102):** the properties are only ones a transient unit in a user manager accepts and their effect is measured, not assumed: the home and `/run/user/<uid>` are read-only through `ProtectHome=read-only` (`ProtectSystem=strict` leaves them to it), and sockets are closed by the system-call filter (`~@network-io`), not by `RestrictAddressFamilies=`; 03 §5 (the Library row) lists them.
 **How Library1 learns the active profile (lead, 2026-11-22, RUY-1056 review; inside this ADR; *replaced by ADR-065*: Library1 no longer learns it, `SetActiveProfile` and `ActiveProfile` are gone, `ListItems` and `Rescan` take the profile. When the reader runs stays as written here):** ruya-library may not call or receive Profiles1 (its policy allows the shell and root only; since ADR-062 the library reads who exists there, never who is active). ruya-session, which already follows ActiveProfile, tells it through a second root-only method, `Library1.SetActiveProfile(profile)`, sent before any scan on every change; Library1 mirrors it as the property `ActiveProfile`. The service checks the caller's uid itself (0 only) as well as the policy. ruya-session runs the reader when the active profile changes, when ruya-library's bus name gets a new owner, when the profile's Steam instance ends, and on `Library1.ProfileScanWanted(profile)`, which `Rescan` sends.
@@ -1262,7 +1262,7 @@ Consequences: a port that does nothing about its library gets a status it can sh
 
 **Consequences.** The `/proc` route needs CAP_SYS_PTRACE (only ruya-update and the identify helper, the named exceptions in `security-baseline.json`). A CAP_SETUID peer (ruya-store holds CAP_SETUID and CAP_SETGID) can take the uid of a non-root `ruya-profiles` and then meets `dumpable=0`; so `dumpable=0` and "no exec" are both load-bearing, and a lint keeps them. The store migration gains a `chown` step. RUY-20 (SELinux) later gives `ruya-profiles` its own domain and store file type, which makes the DAC and ptrace questions moot. `PrivatePIDs=yes` on the peers is optional hardening only. A rollback to an image older than RUY-1130 is unchanged (RUY-1258). Encrypting the store with a key held in the same process is not worth it now; revisit with measured boot.
 
-### ADR-050 — The PIN store against root code outside RuyaOS units (answers RUY-1259) — *Accepted (architect, 2026-11-28, audit lead-55)*
+### ADR-050 — The PIN store against root code outside RuyaOS units (answers RUY-1259) — *Accepted (architect, 2026-11-28, audit lead-55); to be built by RUY-20*
 
 **Context.** DAC and mount hiding cannot stop root code that RuyaOS does not configure (sshd, NetworkManager, the bootc timers) or the three named CAP_SYS_ADMIN/PTRACE exceptions.
 
@@ -1270,7 +1270,7 @@ Consequences: a port that does nothing about its library gets a status it can sh
 
 **Consequences.** RUY-1259 folds into RUY-20 and gains a VM check: an `unconfined_service_t` process gets EACCES on the store. The invariant's wording is unchanged.
 
-### ADR-051 — One owner for sleep: ruya-session freezes every app before the system sleeps, and only the player's Resume thaws it (answers RUY-1548) — *Accepted (architect, 2026-12-06, lead-72)*
+### ADR-051 — One owner for sleep: ruya-session freezes every app before the system sleeps, and only the player's Resume thaws it (answers RUY-1548) — *Accepted (architect, 2026-12-06, lead-72); built by RUY-1548*
 
 **Context.** Sleep starts from the Hub, the Power page, the idle stage, logind's keys, the lid and `systemctl`. The shell sees only some of these and closed its Hub (which thaws the game) right after asking logind to suspend. A Proton game that slept while running never drew again (RUY-1548, Dell 2026-12-06: `thawed (Thaw)` and `PM: suspend entry` 90 ms apart).
 
@@ -1285,7 +1285,7 @@ Consequences: a port that does nothing about its library gets a status it can sh
 
 **Consequences.** Every entry path is covered without the shell's help. A game wakes still frozen under the Hub, and an app that sleeps frozen sees no CLOCK_MONOTONIC jump. 01 §2.2 ("apps keep running across suspend") is corrected; 02 §1.6, §1.4 and 03 (Freeze/Thaw) are updated. Stays inside ADR-033 point 3: apps survive sleep, frozen. RUY-1545 closes with RUY-1548. The no-frame sheet of RUY-1186 is needed for RUY-1548's criterion 4.
 
-### ADR-052 — A frozen run never outlives its scope (answers RUY-1551) — *Accepted (architect, 2026-12-06, lead-72)*
+### ADR-052 — A frozen run never outlives its scope (answers RUY-1551) — *Accepted (architect, 2026-12-06, lead-72); built by RUY-1551, RUY-1833*
 
 **Context.** ruya-session freezes the whole run: the app-run unit and the app's active scopes. The `Exited` event comes only from the unit, whose main process app-run waits for the child and exits with its status. A frozen app-run cannot reap a dead child, so a frozen app killed from outside (SIGKILL, OOM) stayed listed for ever (RUY-1551, VM image 0.0.115). scope.rs sees the scope go (`look`, "scope gone", `run.done = true`) but can only hand on an end that is already held, and nothing is held while the unit lives.
 
@@ -1300,7 +1300,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** `Session1.xml` has no new member, only comment text. Spec 03 (Freeze/Thaw, AppExited) and 02 §1.6 get one line each. RUY-1551 is built after RUY-1548: both touch session.rs `freeze_at` and `profile_changed`.
 
-### ADR-053 — The manager admission checks app-extensions too (answers RUY-1686; extends ADR-048 A15 (m).5) — *Accepted (architect, 2026-12-13, audit lead-88)*
+### ADR-053 — The manager admission checks app-extensions too (answers RUY-1686; extends ADR-048 A15 (m).5) — *Accepted (architect, 2026-12-13, audit lead-88); built by RUY-1686*
 
 **Context.** An image app's `[Instance]` `app-extensions` names the extensions mounted into it, and `org.ruyaos.Platform` at `/app/ruyaos` is among them. A copy in `/var` that shadows one runs inside the admitted manager, exactly like a shadowed runtime extension (RUY-1673).
 
@@ -1308,7 +1308,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** One more key read per admission, no extra file or spawn. The store's reserved-refs refusal stays the first line; this is defence in depth. RUY-1696 (cancelled) is revived as the builder ticket.
 
-### ADR-054 — One hint resolver for the hint bar — *Accepted (architect, 2026-12-13, audit lead-88)*
+### ADR-054 — One hint resolver for the hint bar — *Accepted (architect, 2026-12-13, audit lead-88); as built (RUY-1719, RUY-1733)*
 
 **Context.** The dimmed-row rule (RUY-1709) lives in `SettingControl.shownHints` and is copied in `PlayWithPicker` and soon `AppDetailPage` (RUY-1719).
 
@@ -1316,7 +1316,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** `SettingControl.shownHints` and PlayWithPicker's `onDimmedRow ?` branch go away; the 04 section 5 "dimmed" rule names the resolver; one test covers each channel; a lint refuses `dimmed` inside a hints expression outside the resolver (as built, RUY-1733: `scripts/lint-hint-resolver.ps1`, in `test` and CI, over the shell, the kit and every app; it fails on a `.filter(` of a hint list that tests `dimmed` or drops `accept`, and on a `hints`, `readyHints` or `modalHints` binding that names `dimmed`; a line that needs one says `// hint-ok: <reason>`).
 
-### ADR-055 — A public door's VM proof is recorded beside its policy — *Accepted (architect, 2026-12-13, audit lead-88)*
+### ADR-055 — A public door's VM proof is recorded beside its policy — *Accepted (architect, 2026-12-13, audit lead-88); to be built by RUY-1726*
 
 **Context.** RUY-1390 was merged to an image whose proving checks did not run, and only a ticket comment held the gate.
 
@@ -1324,7 +1324,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** Whether an unproven door may ship stays an owner call; before Phase 6 the release gate refuses an image with an unproven door. A data change plus about 40 lines of PowerShell.
 
-### ADR-056 — ruya-gamedata stays one service, with one root, one worker and one lock order — *Accepted (architect, 2026-12-16, audit lead-95)*
+### ADR-056 — ruya-gamedata stays one service, with one root, one worker and one lock order — *Accepted (architect, 2026-12-16, audit lead-95); built in part by RUY-1797, RUY-1809; point 2 to be built by RUY-1808*
 
 **Context.** gamedata now serves the index, import, scan, manage, identification and art. `dbus.rs` holds the composition root and the orchestration, `mover.rs` is a shared hub, and eight locks have no written order. RUY-1797 and Move/AddLocation will add writers and wake paths.
 
@@ -1332,7 +1332,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** RUY-1797 builds point 3 now. Points 2 and 5 are pure moves after 1797 merges, with no behaviour change and the same tests. Move/AddLocation use `pending.rs`.
 
-### ADR-057 — The VM queue's checks follow what changed — *Accepted (architect, 2026-12-16, audit lead-95)*
+### ADR-057 — The VM queue's checks follow what changed — *Accepted (architect, 2026-12-16, audit lead-95); to be built by RUY-1811*
 
 **Context.** The checks an image must pass are chosen by hand from ticket comments (RUY-1638 has 21). The default list misses every check of the lanes since lead-88, and nothing says which code an image never proved.
 
@@ -1340,7 +1340,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Consequences.** One data file, about 80 lines of PowerShell and a lint rule. RUY-1638-style accumulation tickets stop; ADR-055's `vm_proof` uses the same names.
 
-### ADR-058 — Host fixtures wait on events and run their fakes once — *Accepted (architect, 2026-12-19, audit lead-102)*
+### ADR-058 — Host fixtures wait on events and run their fakes once — *Accepted (architect, 2026-12-19, audit lead-102); built in part by RUY-1919; RUY-1974 and RUY-1975 to follow*
 
 **Context.** The fixture lint takes 25 of the 35 minutes of `dev.ps1 test` under load and flakes (RUY-1888, RUY-1895, RUY-1917): waits shrunk to 2-3 s double as "absence" timeouts, and every faked tool call starts a new Python process.
 
@@ -1360,7 +1360,7 @@ d. **Where:** one tracked module, `scripts/vmt-fake-server.py`, loads a section'
 e. **Linux only:** `fake_serve` runs on Linux (the Fedora WSL through dev.ps1 after RUY-1968, or the ubuntu CI runner); on any other kernel it FAILs the section and names RUY-1968's setup step. No Git Bash path mapping, no fallback. Order: RUY-1968, then RUY-1974 (roms-fake), then RUY-1975 (door-fake).
 Consequences: a faked call costs a bash connection instead of a Python start; the fakes' behaviour and outputs stay as point 2 says. Sections not yet migrated keep their shims until their ticket; a lint ratchet counts the per-call Python shims that remain.
 
-### ADR-059 — Specs merge by line — *Accepted (architect, 2026-12-19, audit lead-102)*
+### ADR-059 — Specs merge by line — *Accepted (architect, 2026-12-19, audit lead-102); to be built by RUY-1920*
 
 **Context.** Spec lines of 36 KB (03 lines 210 and 244) conflict on every ROM ticket (a merge conflict on 2026-12-19), and ADR-048 is a chain of 21 amendments with "Replacement sentences", so the current rule exists only after applying A1 to A21 in order.
 
@@ -1371,7 +1371,7 @@ Consequences: a faked call costs a bash connection instead of a Python start; th
 
 **Consequences.** One docs ticket moves 03:210, 03:244 and ADR-048 A10-A21 into the new layout without changing meaning (a reviewer checks every rule is still there). The lint runs in test and CI.
 
-### ADR-060 — Why a .play could not start: app-run reports the launcher's code, Session1 says it before AppExited — *Accepted (architect, 2026-12-21), answers RUY-1972 (b)*
+### ADR-060 — Why a .play could not start: app-run reports the launcher's code, Session1 says it before AppExited — *Accepted (architect, 2026-12-21), answers RUY-1972 (b); built by RUY-1972, RUY-2022*
 
 **Context.** ruya-play-launch writes `launch_failed.code` into state.json in the sandbox home (only when its ROM step fails; it clears it once past that step).
 ruya-session runs with `ProtectHome=yes` and, as root, never reads a profile's home; that hardening stays.
@@ -1425,7 +1425,7 @@ A barrier timeout loses the code and the shell shows today's toast.
 - *Code:* `rom_codes` in `ruya-play-format` becomes `launch_codes` with ten entries. The ROM step's own save in `prepare` goes. `NamedToasts.launchFailedDetails` gains four rows; the runner and damaged texts are `RunnerText`'s, word for word. The mock already takes any code.
 - *Security:* a game can still write a listed code and exit 125. It then gets a wrong but fixed sentence and nothing else.
 
-### ADR-061 — dev.ps1 test reuses green parts by their inputs — *Accepted (architect, 2026-12-21), answers RUY-1995*
+### ADR-061 — dev.ps1 test reuses green parts by their inputs — *Accepted (architect, 2026-12-21), answers RUY-1995; built by RUY-1997, RUY-1998*
 
 **Context.** A full test spends 1903 s, of which the VM check lint is 60 %, Qt 18 % and Rust 12 %, whatever changed.
 RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only path is unsound because Rust and VM tests read docs\*.md.
@@ -1462,7 +1462,7 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 
 **Consequences.** Nothing waits for the cleanup: DeleteProfile answers as before. A late write for a profile just deleted may leave a file until the next reconcile.
 
-### ADR-063 — Untrusted Library pictures are decoded in a helper with no identity — *Accepted (architect, 2026-12-22), answers RUY-458; amends ADR-045 for pictures*
+### ADR-063 — Untrusted Library pictures are decoded in a helper with no identity — *Accepted (architect, 2026-12-22), answers RUY-458; amends ADR-045 for pictures; built by RUY-2108, RUY-458*
 
 **Context.** Library1 is to serve pictures it did not make: an installed Flatpak's icon (RUY-458) and Steam's library art, whose bytes come in the profile scan's document (RUY-958). ruya-library is a long-lived bus service that holds every profile's Play-with, runner and Home choices. A child process in its unit would share its user, its files and its memory limit.
 
@@ -1478,7 +1478,7 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 
 **Consequences.** One more socket unit, user and binary, on an existing pattern. A decoder bug gets no data and no identity. What remains is a hostile WebP handed to the shell's own decoder, the same residual ROM covers have. ruya-romfetch and the `.play` importer keep vetting in their own sandboxes: they are already short-lived and off the bus. A later source of Library pictures is a role here, not a new decoder.
 
-### ADR-064 — A stored choice belongs to an app's build and maker, not to its id — *Accepted (architect, 2026-12-22), answers RUY-1947, RUY-1329 and point 1 of RUY-2102; amends ADR-048 A13.1 and A17.3*
+### ADR-064 — A stored choice belongs to an app's build and maker, not to its id — *Accepted (architect, 2026-12-22), answers RUY-1947, RUY-1329 and point 1 of RUY-2102; amends ADR-048 A13.1 and A17.3; built by RUY-2145, RUY-2146, RUY-2147*
 
 **Context.** ruya-platform's permissions and Library1's Play with choices are keyed by app id and no removal clears them. An id does not say who made the app: an unsigned `.play` with a higher build replaces another one, and a Store id can come back from another remote. Both inherit ROM access. A signed `.play` cannot, because ruya-play refuses another key.
 

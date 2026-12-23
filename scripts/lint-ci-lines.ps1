@@ -1,7 +1,9 @@
 # CI line drift lint (RUY-591): scripts/ci-shell-linux.sh reproduces CI's Fedora `shell` job, but its dnf
 # package list and its cmake configure line are copied by hand from .github/workflows/ci.yml. This compares
 # the package set (order-free), the cmake -D flags (order-free) and the generator (-G) of the two files and
-# names every difference. -SelfTest proves the comparison refuses a drifted package and a drifted flag.
+# names every difference. It also holds scripts/ci-services-linux.sh to the `services` job (RUY-2192): every `run:`
+# line of the job is the script's ci_test or one of its ci_not_here lines, and every one of those is a line of the job.
+# -SelfTest proves the comparisons refuse a drifted package, a drifted flag and a drifted services step.
 #
 #   .\scripts\lint-ci-lines.ps1 [-SelfTest]
 param([switch]$SelfTest)
@@ -39,6 +41,34 @@ function Compare-CiLines([string]$ymlText, [string]$shText) {
     return $diff
 }
 
+# The `run:` commands of ci.yml's services job, the lines of a block (`run: |`) one by one.
+function Get-ServicesRuns([string]$text) {
+    $in = $false; $block = -1
+    foreach ($line in ($text -split "\r?\n")) {
+        if ($line -match '^  (\S.*):\s*$') { $in = ($Matches[1] -ceq 'services'); $block = -1; continue }
+        if (-not $in -or -not $line.Trim()) { continue }
+        $indent = $line.Length - $line.TrimStart().Length
+        if ($block -ge 0 -and $indent -gt $block) { $line.Trim(); continue }
+        $block = -1
+        if ($line -match '^(?<lead>\s*(?:- )?)run:\s*(?<cmd>\S.*?)\s*$') {
+            $lead = $Matches['lead'].Length; $cmd = $Matches['cmd']
+            if ($cmd -match '^[|>][+-]?$') { $block = $lead } else { $cmd }
+        }
+    }
+}
+
+# Returns the list of differences between the services job and the script's two lists (empty = equal).
+function Compare-ServicesLines([string]$ymlText, [string]$shText) {
+    $job = @(Get-ServicesRuns $ymlText)
+    $here = @()
+    if ($shText -match "(?m)^ci_test='([^']+)'") { $here += $Matches[1] }
+    if ($shText -match '(?ms)^ci_not_here=\((.*?)^\)') { $here += @([regex]::Matches($Matches[1], "(?m)^\s*'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) }
+    if ($job.Count -eq 0) { return "ci.yml: no 'run:' line in the services job" }
+    if ($here.Count -eq 0) { return "ci-services-linux.sh: no ci_test or ci_not_here line" }
+    foreach ($c in $job) { if ($here -cnotcontains $c) { "the services job's '$c' is not in ci-services-linux.sh (ci_test or ci_not_here)" } }
+    foreach ($c in $here) { if ($job -cnotcontains $c) { "ci-services-linux.sh has '$c', which the services job does not run" } }
+}
+
 if ($SelfTest) {
     $base = "run: dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ gawk`nrun: cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON && cmake --build shell/build`n"
     $reordered = "dnf -y install --setopt=install_weak_deps=False gawk gcc-c++ ninja-build cmake >/logs/dnf.log 2>&1`ncmake -S shell -B shell/build -DRUYA_COMPOSITOR=ON -G Ninja -DCMAKE_BUILD_TYPE=Release >/logs/build.log 2>&1`n"
@@ -59,13 +89,29 @@ if ($SelfTest) {
         if (-not $pass) { $ok = $false }
         Write-Host ("    self-test {0}: {1} ({2} difference(s))" -f $c.Name, $(if ($pass) { "ok" } else { "WRONG" }), $d.Count)
     }
+    $job = "jobs:`n  lint:`n    steps:`n      - run: cargo lint-only`n  services:`n    steps:`n      - run: rustup toolchain install`n      - name: x`n        run: |`n          one --a`n          two && three`n      - run: cargo test --x`n  shell:`n    steps:`n      - run: cargo shell-only`n"
+    $script = "ci_test='cargo test --x'`nci_not_here=(`n    'rustup toolchain install'  # why`n    'one --a'  # why`n    'two && three'`n)`n"
+    $cases = @(
+        @{ Name = "services job, equal"; Yml = $job; Sh = $script; Expect = 0 },
+        @{ Name = "services job, a drifted test flag"; Yml = $job.Replace("cargo test --x", "cargo test --x --y"); Sh = $script; Expect = 2 },
+        @{ Name = "services job, a new step in a block"; Yml = $job.Replace("one --a", "one --a`n          new"); Sh = $script; Expect = 1 },
+        @{ Name = "services job, a step that is gone"; Yml = $job.Replace("      - run: rustup toolchain install`n", ""); Sh = $script; Expect = 1 },
+        @{ Name = "services job, no lines"; Yml = "jobs:`n"; Sh = $script; Expect = 1 }
+    )
+    foreach ($c in $cases) {
+        $d = @(Compare-ServicesLines $c.Yml $c.Sh)
+        $pass = ($d.Count -eq $c.Expect)
+        if (-not $pass) { $ok = $false }
+        Write-Host ("    self-test {0}: {1} ({2} difference(s))" -f $c.Name, $(if ($pass) { "ok" } else { "WRONG" }), $d.Count)
+    }
     if (-not $ok) { exit 1 }
     exit 0
 }
 
 $yml = [IO.File]::ReadAllText((Join-Path $Root ".github\workflows\ci.yml"))
 $sh = [IO.File]::ReadAllText((Join-Path $Root "scripts\ci-shell-linux.sh"))
-$diff = @(Compare-CiLines $yml $sh)
+$services = [IO.File]::ReadAllText((Join-Path $Root "scripts/ci-services-linux.sh"))
+$diff = @(Compare-CiLines $yml $sh) + @(Compare-ServicesLines $yml $services)
 if ($diff.Count -gt 0) {
     foreach ($d in $diff) { Write-Host "    $d" -ForegroundColor Yellow }
     exit 1
