@@ -66,6 +66,12 @@ QtObject {
         return out
     }
 
+    // The app of `port` is a .play port made for the ROM entry `romId` (Library1 names it among the port's matches), not an
+    // emulator that happens to play it.
+    function playsRom(port, romId) {
+        return (port?.playRomMatches ?? []).includes(romId)
+    }
+
     // The card's pill: no copy yet (Copy needed), or every copy on an absent drive (Unavailable, as a ROM's card).
     function needsCopy(id) {
         return matchStates[id] === "needs"

@@ -70,6 +70,11 @@ Item {
         readonly property string kart: "rom:fedcba9876543210fedcba9876543210"     // Cosmic Kart, snes
         readonly property string emu: "org.example.Mednafen"
         readonly property string otherGameToast: "Mednafen is busy"
+        // The mock's "romports": two copies of one game and the .play port that plays either.
+        readonly property string europe: "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"
+        readonly property string usa: "rom:2b3c4d5e6f708192a3b4c5d6e7f8011a"
+        readonly property string port: "play.com.example.lanternfalldx"
+        readonly property string portItem: "flatpak:" + port
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
@@ -150,14 +155,29 @@ Item {
             return out
         }
 
+        function toastDetail(title) {
+            return Notifications.model.get(toastTexts().indexOf(title)).detail
+        }
+
+        // Lanternfall's European ROM, played by the .play port made for it, behind Home: returns its window.
+        function playPort() {
+            start()
+            Library.resetMockForTests("romports")
+            tryVerify(() => Library.item(tc.europe).id === tc.europe)
+            choose(tc.europe, tc.port)
+            const app = playToWindow(tc.europe, tc.port)
+            sendHome(app)
+            return app
+        }
+
         // The ROM started with its window in front: returns the window, focused.
-        function playToWindow(item) {
+        function playToWindow(item, appId) {
             Library.launch(item)
             tryCompare(itemSpy, "count", 1)
             compare(itemSpy.signalArguments[0][2], "ok")
             const instance = itemSpy.signalArguments[0][3]
             tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "running"))
-            const app = createTemporaryObject(appComponent, host)
+            const app = createTemporaryObject(appComponent, host, { appId: appId ?? tc.emu })
             verify(app)
             tc.shell.addApp(app, "p2")
             tryVerify(() => app.activeFocus, 2000, "the window takes the focus")
@@ -253,21 +273,29 @@ Item {
 
         // Nothing chosen with two candidates: PlayWith says no_app, the launch ends quietly with no LaunchItem.
         // The single candidate (Cosmic Kart: Mednafen) is no choice either: LaunchItem says no-app and the
-        // shell asks PlayWith again, so the game page can show the answer.
-        function test_no_app_ends_quietly_and_asks_again() {
+        // shell asks PlayWith again, so the game page can show the answer. A launch from anywhere else opens that page
+        // (RUY-1703), which asks for itself.
+        function test_no_app_opens_the_game_page_or_asks_again_on_it() {
             start()
-            const was = host.Window.activeFocusItem
             Library.launch(tc.rom)
-            expectEndedAt(was, "no_app")
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(tc.shell.currentParams.id, tc.rom)
+            verify(!tc.shell.launching)
             compare(itemSpy.count, 0, "nothing to launch")
             compare(preparedSpy.count, 0, "no pads for no app")
-            compare(answersFor(tc.rom), 1, "PlayWith asked once")
+            tryVerify(() => playWithLine() === tc.chooseLine, 2000, "the page explains it")
+            compare(toastTexts(), [])
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_appDetail") === null, 3000, "the page is gone")
 
+            const was = openGame(tc.kart)
+            tryVerify(() => answersFor(tc.kart) === 1)
             Library.launch(tc.kart)
             tryCompare(itemSpy, "count", 1)
             compare(itemSpy.signalArguments[0][2], "no-app")
             expectEndedAt(was, "no-app")
-            tryVerify(() => answersFor(tc.kart) === 2, 2000, "PlayWith asked again after LaunchItem's no-app")
+            tryVerify(() => answersFor(tc.kart) === 3, 2000, "PlayWith asked again after LaunchItem's no-app")
+            compare(tc.shell.pageStack.length, 1, "no second page")
             compare(toastTexts(), [], "no toast: the game page asks the player")
             compare(Session.running.length, 0)
         }
@@ -325,7 +353,7 @@ Item {
             compare(itemSpy.signalArguments[1][3], "", "a ROM's already-running names no instance")
             expectEndedAt(home, "another ROM")
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
-            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "It is playing another game. Close it first.")
+            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "It is playing Ashen Odyssey. Close it first.")
             verify(!app.activeFocus, "the app playing another game is not raised")
 
             Library.launch(tc.rom)              // it runs: its instance is known, Session1 is not asked (RUY-1703)
@@ -1265,9 +1293,107 @@ Item {
             sendHome(app)
             tc.shell.acceptItem("flatpak:" + tc.emu)
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
+            compare(toastDetail(tc.otherGameToast), "It is playing Ashen Odyssey. Close it first.")
             wait(50)
             verify(!app.activeFocus)
             verify(!tc.shell.launching)
+
+            // While that game closes, the emulator is closing too.
+            Session.mockStopDelay(60000)
+            const run = Session.running.find(r => r.item === tc.rom)
+            tc.shell.startClose(run.instance, tc.emu, "Ashen Odyssey", "")
+            tryVerify(() => tc.shell.closingAppIds.includes(tc.emu), 2000)
+            tc.shell.endClose()
+            tc.shell.acceptItem("flatpak:" + tc.emu)
+            tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
+        }
+
+        // A game the Library does not list any more has no name to give.
+        function test_a_busy_emulator_with_an_unknown_game_names_none() {
+            start()
+            choose(tc.rom, tc.emu)
+            sendHome(playToWindow(tc.rom))
+            Library.mockRemoveItem(tc.rom)
+            tryVerify(() => Library.item(tc.rom).id === undefined)
+            tc.shell.acceptItem("flatpak:" + tc.emu)
+            tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
+            compare(toastDetail(tc.otherGameToast), "It is playing another game. Close it first.")
+        }
+
+        // The emulator opened by itself plays nothing: a ROM's Accept says so, and claims no other game.
+        function test_an_emulator_open_by_itself_is_already_open() {
+            start()
+            choose(tc.rom, tc.emu)
+            Session.launch(tc.emu, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === tc.emu && r.state === "running"))
+            tc.shell.acceptItem(tc.rom)
+            tryVerify(() => toastTexts().includes("Mednafen is already open"), 3000, toastTexts().join("|"))
+            compare(toastDetail("Mednafen is already open"), "Close it first.")
+            verify(!tc.shell.launching)
+        }
+
+        // A .play port made for the ROM, chosen for it (RUY-2095), is that game: both cards run, resume and close it. The
+        // other region's ROM of the same port does not run.
+        function test_a_port_that_plays_its_rom_runs_on_both_cards() {
+            const app = playPort()
+            compare([tc.europe, tc.portItem, tc.usa].map(i => tc.shell.itemRunState(i)), ["running", "running", ""])
+            compare(tc.shell.gameRows(tc.portItem).slice(0, 2).map(r => r.id), ["resume", "close"])
+            openGame(tc.portItem)
+            compare(find("detailPrimary").text, "Resume")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_appDetail") === null, 3000)
+
+            // From the port's own card on Home: the window comes back, and Home comes back to that card.
+            toHomeCard(tc.portItem)
+            compare(tc.shell.heroRunning, true)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => app.activeFocus, 2000, "Accept resumes it")
+            compare(toastTexts(), [])
+            compare(tc.shell.quickMenuApp.title, "Lanternfall", "the Hub names the ROM")
+            compare(itemSpy.count, 1, "Session1 is not asked again")
+            sendHome(app)
+            tryVerify(() => find("homeColumn").activeFocus, 2000)
+            compare(find("homeColumn").currentId, tc.portItem)
+
+            // The other region's copy: the port is busy with this one.
+            choose(tc.usa, tc.port)
+            tc.shell.acceptItem(tc.usa)
+            tryVerify(() => toastTexts().includes("Lanternfall DX is busy"), 3000, toastTexts().join("|"))
+            compare(toastDetail("Lanternfall DX is busy"), "It is playing Lanternfall. Close it first.")
+
+            tc.shell.runOption("home", tc.portItem, "close")
+            tryVerify(() => Session.running.length === 0, 3000)
+            compare([tc.europe, tc.portItem].map(i => tc.shell.itemRunState(i)), ["", ""])
+        }
+
+        // The reverse: the port started from its own card names no ROM, so its ROM's Accept says it is open already.
+        function test_a_port_started_by_itself_is_already_open_for_its_rom() {
+            start()
+            Library.resetMockForTests("romports")
+            tryVerify(() => Library.item(tc.europe).id === tc.europe)
+            choose(tc.europe, tc.port)
+            Session.launch(tc.port, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === tc.port && r.state === "running"))
+            compare([tc.europe, tc.portItem].map(i => tc.shell.itemRunState(i)), ["", "running"])
+            tc.shell.acceptItem(tc.europe)
+            tryVerify(() => toastTexts().includes("Lanternfall DX is already open"), 3000, toastTexts().join("|"))
+        }
+
+        // A game that runs comes back while another ROM's Play with is still read (Library1 may hang); no other starts.
+        function test_a_running_game_resumes_while_play_with_is_read() {
+            start()
+            choose(tc.rom, tc.emu)
+            const app = playToWindow(tc.rom)
+            sendHome(app)
+            tc.shell.acceptItem(tc.kart)
+            verify(find("managePlay").busy)
+            tc.shell.acceptItem("flatpak:org.example.Racer")
+            verify(!tc.shell.launching, "no other game starts")
+            tc.shell.acceptItem(tc.rom)
+            tryVerify(() => app.activeFocus, 2000)
+            tryVerify(() => !find("managePlay").busy, 2000)
+            compare(itemSpy.count, 1)
+            verify(app.activeFocus, "the read that ended under the game does nothing")
         }
 
         // Close of its menu ends that game, under its own name; the card says Closing until it has gone.
@@ -1395,6 +1521,35 @@ Item {
             tryVerify(() => find("gamesGrid") && find("gamesGrid").count > 0)
             find("gamesGrid").forceActiveFocus()
             shoot("running-games")
+        }
+
+        // A port that plays its ROM, and the toasts of an app that is in use (RUY-1703).
+        function test_zz_port_and_busy_shots_data() { return test_zz_game_page_shots_data() }
+        function test_zz_port_and_busy_shots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            const shoot = state => {
+                wait(700)
+                grabImage(tc.shell).save(shotsDir + "/romplay-port-" + state + "-" + data.tag + ".png")
+            }
+            playPort()
+            toHomeCard(tc.portItem)
+            shoot("running")
+            choose(tc.usa, tc.port)
+            tc.shell.acceptItem(tc.usa)
+            tryVerify(() => Notifications.model.count === 1, 3000)
+            shoot("busy")
+            Notifications.dismiss(Notifications.model.get(0).toastId)
+            tc.shell.runOption("home", tc.portItem, "close")
+            tryVerify(() => Session.running.length === 0 && !find("launchSplash").shown, 3000)
+            Session.launch(tc.port, "p2")
+            tryVerify(() => Session.running.some(r => r.state === "running"))
+            tc.shell.acceptItem(tc.europe)
+            tryVerify(() => Notifications.model.count === 1, 3000)
+            shoot("already-open")
         }
 
         // ---- Screenshots (dev.ps1 shots): the game page's Play with states, EN and TR at 1080p and 720p ----

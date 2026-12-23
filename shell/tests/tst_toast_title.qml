@@ -172,6 +172,27 @@ Item {
             console.log("titles that fall back in the compact card (of " + titles().length * 8 + " compact cases): " + fellBack)
         }
 
+        // The game a busy app plays is named in the detail line: its name gives way there too, never the next step.
+        function test_the_name_in_a_detail_gives_way_to_the_next_step() {
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                for (const u of [2 / 3, 1]) {
+                    for (const name of ["Ada", name30]) {
+                        clearToasts()
+                        layer.u = u
+                        Notifications.showNamed(NamedToasts.busy, "Mednafen", "info", "", "", NamedToasts.playing.arg(name), { detailSubject: name })
+                        titleOf()
+                        const d = findChild(findChild(layer, "toastList").itemAtIndex(0), "toastDetail")
+                        const after = NamedToasts.playing.split("%1")[1]
+                        tryVerify(() => d.width > 0 && d.text.endsWith(after) && !d.truncated, 2000, lang + ": " + d.text)
+                        const kept = d.text.slice(NamedToasts.playing.indexOf("%1"), d.text.length - after.length).replace("…", "")
+                        verify(name.startsWith(kept) && kept.length >= Math.min(name.length, 4), lang + ": the name keeps its start: " + d.text)
+                        compare(Notifications.model.get(0).detail, NamedToasts.playing.arg(name), "the item holds the full name")
+                    }
+                }
+            }
+        }
+
         // The low-battery toast says the percent in its detail line, with the sign where each language writes it.
         function test_battery_detail_has_the_percent_sign_of_the_language() {
             for (const want of [["en", "12% left"], ["tr", "%12 kaldı"]]) {
@@ -229,7 +250,8 @@ Item {
             for (const lang of ["en", "tr"]) {
                 useLanguage(lang)
                 const shots = [
-                    { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.stillPlaying },
+                    { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.playing.arg(name30), detailSubject: name30 },
+                    { file: "already-open", format: NamedToasts.alreadyOpen, kind: "info", detail: NamedToasts.closeFirst },
                     { file: "could-not-start", format: NamedToasts.couldNotStart, kind: "error", detail: NamedToasts.tryAgain },
                     { file: "did-not-close", format: NamedToasts.didNotClose, kind: "warning", detail: NamedToasts.restartIfRunning },
                     { file: "not-removed", format: NamedToasts.notRemoved, kind: "error", detail: NamedToasts.tryAgain },
@@ -244,7 +266,7 @@ Item {
                         clearToasts()
                         layer.u = 1
                         Notifications.appInFront = compact
-                        Notifications.showNamed(s.format, name30, s.kind, "", "", s.detail, { urgency: "critical" })
+                        Notifications.showNamed(s.format, name30, s.kind, "", "", s.detail, { urgency: "critical", detailSubject: s.detailSubject ?? "" })
                         tryCompare(Notifications.model, "count", 1)
                         tryCompare(layer, "compact", compact)
                         wait(Theme.pageMs + 400)

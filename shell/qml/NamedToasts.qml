@@ -11,6 +11,7 @@ import QtQuick
 QtObject {
     readonly property string stillClosing: qsTr("%1 is closing")
     readonly property string busy: qsTr("%1 is busy")
+    readonly property string alreadyOpen: qsTr("%1 is already open", "An app that runs without the game that was asked for")
     readonly property string running: qsTr("%1 is running")
     readonly property string notReady: qsTr("%1 is not ready", "A running game or app whose window has not come yet")
     readonly property string couldNotStart: qsTr("%1 could not start")
@@ -37,6 +38,8 @@ QtObject {
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
     readonly property string stillPlaying: qsTr("It is playing another game. Close it first.")
+    readonly property string playing: qsTr("It is playing %1. Close it first.", "An emulator or a port that is in use; %1 is the game (Notifications' `detailSubject`)")
+    readonly property string closeFirst: qsTr("Close it first.")
     readonly property string restartIfRunning: qsTr("Restart the console if it keeps running.")
 
     // Why a .play game could not start (ADR-060): the detail line under "%1 could not start" for each code its
@@ -57,7 +60,7 @@ QtObject {
     }
 
     // Every title above, for the test that measures them.
-    readonly property var all: [stillClosing, busy, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
+    readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
                                 disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted,
                                 importingFrom]
