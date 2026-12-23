@@ -230,16 +230,17 @@ Item {
 
         function test_a_lost_pad_hub_over_an_unknown_window_does_not_take_another_apps_instance() {
             const run = playRacerOnPad()
-            launchRunning("org.example.Puzzle")
-            const newest = launchRunning("org.example.Painter")     // two apps without a window: no guess is safe
+            const others = [launchRunning("org.example.Puzzle"),        // two apps without a window: no guess
+                            launchRunning("org.example.Painter")]       // at which is the unknown window's is safe
             const unknown = createTemporaryObject(appComponent, host, { appId: "" })
             tc.shell.addApp(unknown, "p2")
             tryVerify(() => unknown.activeFocus, 2000, "the unknown window is in front")
             losePad()
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            Session.mockEndFromOutside(newest)
-            tryVerify(() => recordOf(newest) === undefined, 2000)
-            verify(find("systemPanel").open, "the newest app's end does not close it")
+            for (const instance of others.concat([run.instance]))     // whichever a guess would have taken
+                Session.mockEndFromOutside(instance)
+            tryVerify(() => Session.running.length === 0, 2000)
+            verify(find("systemPanel").open, "no other app's end closes it")
         }
 
         // Ada's Racer behind a Puzzle in front, both with windows Session1 knows; the pad lost: the Puzzle's Hub.
