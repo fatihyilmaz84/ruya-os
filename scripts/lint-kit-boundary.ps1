@@ -48,7 +48,7 @@ $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 # (h) The kit's types no app may name.
-$InternalKitRe = [regex]'(?<![\w.])(ArtRing|FadeMask)\b'
+$InternalKitRe = [regex]'(?<!\w)(ArtRing|FadeMask)\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -299,7 +299,7 @@ if ($SelfTest) {
         "an app-host include in the shell" = @({ Write-Fx "shell/src/kithost/Bad.cpp" "#include `"RuyaAppHost.h`"`n" }, '^shell/src/kithost/Bad\.cpp:1: includes the app-host header RuyaAppHost\.h')
         "a QtMultimedia include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/src/Bad\.cpp:1: includes QSoundEffect, a QtMultimedia header')
         "a QtMultimedia module include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.h" "#include <QtMultimedia/qaudiosink.h>`n" }, '^shell/kit/platform/Bad\.h:1: includes QtMultimedia/qaudiosink\.h, a QtMultimedia header')
-        "an app that names an internal kit type" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit`n// FadeMask in prose is fine`nItem { ArtRing {} }`n" }, '^apps/demo/qml/Bad\.qml:4: uses ArtRing, an internal type')
+        "an app that names an internal kit type" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`n// FadeMask in prose is fine`nItem { Kit.ArtRing {} }`n" }, '^apps/demo/qml/Bad\.qml:4: uses ArtRing, an internal type')
         "a sample that names an internal kit type" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FadeMask {} }`n" }, '^samples/demo/Bad\.qml:3: uses FadeMask, an internal type')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
