@@ -194,13 +194,16 @@ Item {
             longOpenChess()
             focusAbout()
             const sheet = openSheet()
-            verify(sheet.fadeSpread > 0, "a spread of 0 is a hard step: nothing would fade")
-            verify(sheet.fadeThreshold - sheet.fadeSpread / 2 <= 0 && sheet.fadeThreshold + sheet.fadeSpread / 2 >= 1,
-                   "the smoothstep spans the mask's whole alpha range 0..1")
             const fade = findChild(sheet, "textSheetFadeMask")
-            compare(fade.gradient.stops[0].position, 0.0)
-            compare(fade.gradient.stops[1].position, 0.85, "the last 15 %")
-            compare(fade.gradient.stops[2].color.a, 0, "transparent at the foot")
+            verify(fade.spread > 0, "a spread of 0 is a hard step: nothing would fade")
+            verify(fade.threshold - fade.spread / 2 <= 0 && fade.threshold + fade.spread / 2 >= 1,
+                   "the smoothstep spans the mask's whole alpha range 0..1")
+            const stops = fade.gradient.stops
+            compare(stops[0].position, 0.0)
+            compare(stops[0].color.a, 1, "whole at the top")
+            fuzzyCompare(stops[2].position, 0.85, 0.0001, "the last 15 %")
+            compare(stops[2].color.a, 1)
+            compare(stops[3].color.a, 0, "transparent at the foot")
         }
 
         function test_the_sheet_is_modal() {

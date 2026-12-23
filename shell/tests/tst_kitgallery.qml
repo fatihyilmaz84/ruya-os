@@ -313,6 +313,62 @@ Item {
             tryCompare(glide, "visible", false)
         }
 
+        // RUY-2177 (04 §5.5 "Room in the top bar"): in a short room the padding gives way first, then the row scrolls.
+        function test_tabbar_in_a_short_room() {
+            const bar = makeBar()
+            const label = findChild(bar, "navLabel_import")
+            const pill = findChild(bar, "navPill_import")
+            const padding = () => Math.round((pill.width - label.implicitWidth) / 2 / bar.u)
+            const wide = bar.width
+            compare(padding(), Theme.spaceL)
+            verify(!bar.overflows)
+            bar.maximumWidth = bar.widthAt(Theme.spaceL) - 1
+            compare(padding(), Theme.spaceM)
+            bar.maximumWidth = bar.widthAt(Theme.spaceM) - 1
+            compare(padding(), Theme.spaceS)
+            verify(!bar.overflows, "every tab still shows")
+            verify(bar.width < wide)
+            verify(!findChild(bar, "navViewport").clip)
+            // A step to another tab moves the heavier weight, never the padding.
+            bar.maximumWidth = bar.compactWidth
+            for (let i = 0; i < 3; ++i) {
+                bar.currentIndex = i
+                compare(padding(), Theme.spaceS)
+                verify(!bar.overflows, "tab " + i)
+            }
+        }
+
+        // The tab lies whole inside the bar, clear of its soft edges.
+        function tabIsWhole(bar, key) {
+            const mask = findChild(bar, "navFadeMask")
+            const pill = findChild(bar, "navPill_" + key)
+            const left = pill.mapToItem(bar, 0, 0).x
+            return left >= bar.width * mask.before - 0.5 && left + pill.width <= bar.width * (1 - mask.after) + 0.5
+        }
+        function test_tabbar_scrolls_to_the_kept_tab() {
+            const bar = makeBar()
+            bar.maximumWidth = bar.compactWidth * 0.6
+            const mask = findChild(bar, "navFadeMask")
+            const whole = key => tabIsWhole(bar, key)
+            verify(bar.overflows)
+            compare(bar.width, bar.maximumWidth, "no wider than its room")
+            verify(findChild(bar, "navViewport").clip)
+            tryVerify(() => whole("systems"), 2000)
+            compare(mask.before, 0, "nothing before the first tab")
+            verify(mask.after > 0, "more after it")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => whole("import"), 2000, "the focused tab is whole")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => whole("settings"), 2000)
+            verify(mask.before > 0)
+            compare(mask.after, 0, "nothing after the last")
+            // Without the focus the selected tab is the one that stays.
+            bar.selectedKey = "systems"
+            tryVerify(() => whole("settings"), 2000, "the focus is on Settings")
+            stage.forceActiveFocus()
+            tryVerify(() => whole("systems"), 2000, "the selected tab")
+        }
+
         function test_tabbar_of_one_pill_shows_its_own_fill() {
             const bar = makeBar({ keys: ["notifications"], labels: ["Notifications"], icons: ["notifications"], selectedKey: "home" })
             const glide = findChild(bar, "navGlide")
