@@ -1,0 +1,644 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-23T12:00:00Z"
+ },
+ "title": "RuyaOS ROM Import Results",
+ "launch": {
+  "view": "canvas",
+  "page": "result"
+ },
+ "pages": [
+  {
+   "id": "result",
+   "name": "1 The result of an import"
+  },
+  {
+   "id": "needs",
+   "name": "2 Files that need a system"
+  },
+  {
+   "id": "twin",
+   "name": "3 You already have this game"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: every board is this component (state, lang, size)",
+   "page": "result"
+  },
+  "Result-few.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "a few problems: opens on the first row",
+   "page": "result"
+  },
+  "Result-few-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "a few problems: opens on the first row · Türkçe",
+   "page": "result"
+  },
+  "Result-few-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "a few problems: opens on the first row · 720p",
+   "page": "result"
+  },
+  "Result-few-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "a few problems: opens on the first row · Türkçe · 720p",
+   "page": "result"
+  },
+  "Result-few-200.dc.html": {
+   "x": 6720,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "a few problems: opens on the first row · 200 %",
+   "page": "result"
+  },
+  "Result-few-tr-200.dc.html": {
+   "x": 8720,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "a few problems: opens on the first row · Türkçe · 200 %",
+   "page": "result"
+  },
+  "Result-none.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "no problems",
+   "page": "result"
+  },
+  "Result-none-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "no problems · Türkçe",
+   "page": "result"
+  },
+  "Result-many.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "very many: 16 of 1,254 shown, scrolled by one row",
+   "page": "result"
+  },
+  "Result-many-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "very many: 16 of 1,254 shown, scrolled by one row · Türkçe",
+   "page": "result"
+  },
+  "Result-many-720.dc.html": {
+   "x": 4000,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "very many: 16 of 1,254 shown, scrolled by one row · 720p",
+   "page": "result"
+  },
+  "Result-reasons.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 1920,
+   "h": 1640,
+   "title": "every reason and its sentence (a tall board, not a screen)",
+   "page": "result"
+  },
+  "Result-reasons-tr.dc.html": {
+   "x": 2000,
+   "y": 3600,
+   "w": 1920,
+   "h": 1640,
+   "title": "every reason and its sentence (a tall board, not a screen) · Türkçe",
+   "page": "result"
+  },
+  "Result-zero.dc.html": {
+   "x": 0,
+   "y": 5360,
+   "w": 1920,
+   "h": 1080,
+   "title": "nothing new: every game was there already",
+   "page": "result"
+  },
+  "Result-zero-tr.dc.html": {
+   "x": 2000,
+   "y": 5360,
+   "w": 1920,
+   "h": 1080,
+   "title": "nothing new: every game was there already · Türkçe",
+   "page": "result"
+  },
+  "Result-failed.dc.html": {
+   "x": 0,
+   "y": 6560,
+   "w": 1920,
+   "h": 1080,
+   "title": "the import did not finish",
+   "page": "result"
+  },
+  "Result-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 6560,
+   "w": 1920,
+   "h": 1080,
+   "title": "the import did not finish · Türkçe",
+   "page": "result"
+  },
+  "Result-loading.dc.html": {
+   "x": 0,
+   "y": 7760,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files are being read",
+   "page": "result"
+  },
+  "Result-loading-tr.dc.html": {
+   "x": 2000,
+   "y": 7760,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files are being read · Türkçe",
+   "page": "result"
+  },
+  "Result-error.dc.html": {
+   "x": 0,
+   "y": 8960,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files can’t be listed",
+   "page": "result"
+  },
+  "Result-error-tr.dc.html": {
+   "x": 2000,
+   "y": 8960,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files can’t be listed · Türkçe",
+   "page": "result"
+  },
+  "Result-gone.dc.html": {
+   "x": 0,
+   "y": 10160,
+   "w": 1920,
+   "h": 1080,
+   "title": "the import is no longer kept",
+   "page": "result"
+  },
+  "Result-gone-tr.dc.html": {
+   "x": 2000,
+   "y": 10160,
+   "w": 1920,
+   "h": 1080,
+   "title": "the import is no longer kept · Türkçe",
+   "page": "result"
+  },
+  "Preview-unchecked.dc.html": {
+   "x": 0,
+   "y": 11360,
+   "w": 1920,
+   "h": 1080,
+   "title": "before the import: files only the import can check",
+   "page": "result"
+  },
+  "Preview-unchecked-tr.dc.html": {
+   "x": 2000,
+   "y": 11360,
+   "w": 1920,
+   "h": 1080,
+   "title": "before the import: files only the import can check · Türkçe",
+   "page": "result"
+  },
+  "Preview-unchecked-tr-720.dc.html": {
+   "x": 4000,
+   "y": 11360,
+   "w": 1280,
+   "h": 720,
+   "title": "before the import: files only the import can check · Türkçe · 720p",
+   "page": "result"
+  },
+  "Import-tab.dc.html": {
+   "x": 0,
+   "y": 12560,
+   "w": 1920,
+   "h": 1080,
+   "title": "the way in: a finished import in ROM Manager",
+   "page": "result"
+  },
+  "Import-tab-tr.dc.html": {
+   "x": 2000,
+   "y": 12560,
+   "w": 1920,
+   "h": 1080,
+   "title": "the way in: a finished import in ROM Manager · Türkçe",
+   "page": "result"
+  },
+  "Import-tab-refused.dc.html": {
+   "x": 0,
+   "y": 13760,
+   "w": 1920,
+   "h": 1080,
+   "title": "another profile’s import, no admin",
+   "page": "result"
+  },
+  "Import-tab-refused-tr.dc.html": {
+   "x": 2000,
+   "y": 13760,
+   "w": 1920,
+   "h": 1080,
+   "title": "another profile’s import, no admin · Türkçe",
+   "page": "result"
+  },
+  "Systems-row.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "the way in: a row over the systems",
+   "page": "needs"
+  },
+  "Systems-row-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "the way in: a row over the systems · Türkçe",
+   "page": "needs"
+  },
+  "Systems-row-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "the way in: a row over the systems · 720p",
+   "page": "needs"
+  },
+  "Systems-row-only.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "no game yet, only files that need a system",
+   "page": "needs"
+  },
+  "Systems-row-only-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "no game yet, only files that need a system · Türkçe",
+   "page": "needs"
+  },
+  "Needs-list.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files, none chosen",
+   "page": "needs"
+  },
+  "Needs-list-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files, none chosen · Türkçe",
+   "page": "needs"
+  },
+  "Needs-list-720.dc.html": {
+   "x": 4000,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "the files, none chosen · 720p",
+   "page": "needs"
+  },
+  "Needs-list-tr-720.dc.html": {
+   "x": 5360,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "the files, none chosen · Türkçe · 720p",
+   "page": "needs"
+  },
+  "Needs-list-200.dc.html": {
+   "x": 6720,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files, none chosen · 200 %",
+   "page": "needs"
+  },
+  "Needs-list-tr-200.dc.html": {
+   "x": 8720,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files, none chosen · Türkçe · 200 %",
+   "page": "needs"
+  },
+  "Needs-some.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "three chosen, focus on Choose a system",
+   "page": "needs"
+  },
+  "Needs-some-tr.dc.html": {
+   "x": 2000,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "three chosen, focus on Choose a system · Türkçe",
+   "page": "needs"
+  },
+  "Needs-all.dc.html": {
+   "x": 0,
+   "y": 4800,
+   "w": 1920,
+   "h": 1080,
+   "title": "all chosen",
+   "page": "needs"
+  },
+  "Needs-all-tr.dc.html": {
+   "x": 2000,
+   "y": 4800,
+   "w": 1920,
+   "h": 1080,
+   "title": "all chosen · Türkçe",
+   "page": "needs"
+  },
+  "Needs-pick-one.dc.html": {
+   "x": 0,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, one file",
+   "page": "needs"
+  },
+  "Needs-pick-one-tr.dc.html": {
+   "x": 2000,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, one file · Türkçe",
+   "page": "needs"
+  },
+  "Needs-pick.dc.html": {
+   "x": 0,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, three files",
+   "page": "needs"
+  },
+  "Needs-pick-tr.dc.html": {
+   "x": 2000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "which system, three files · Türkçe",
+   "page": "needs"
+  },
+  "Needs-working.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the answer is on its way",
+   "page": "needs"
+  },
+  "Needs-working-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "the answer is on its way · Türkçe",
+   "page": "needs"
+  },
+  "Needs-done.dc.html": {
+   "x": 0,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "filed",
+   "page": "needs"
+  },
+  "Needs-done-tr.dc.html": {
+   "x": 2000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "filed · Türkçe",
+   "page": "needs"
+  },
+  "Needs-long.dc.html": {
+   "x": 0,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "long names, 1,203 files",
+   "page": "needs"
+  },
+  "Needs-long-tr.dc.html": {
+   "x": 2000,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "long names, 1,203 files · Türkçe",
+   "page": "needs"
+  },
+  "Needs-long-tr-720.dc.html": {
+   "x": 4000,
+   "y": 10800,
+   "w": 1280,
+   "h": 720,
+   "title": "long names, 1,203 files · Türkçe · 720p",
+   "page": "needs"
+  },
+  "Needs-standard.dc.html": {
+   "x": 0,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "a profile that is no admin",
+   "page": "needs"
+  },
+  "Needs-standard-tr.dc.html": {
+   "x": 2000,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "a profile that is no admin · Türkçe",
+   "page": "needs"
+  },
+  "Needs-busy.dc.html": {
+   "x": 0,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "refused: the library is busy",
+   "page": "needs"
+  },
+  "Needs-busy-tr.dc.html": {
+   "x": 2000,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "refused: the library is busy · Türkçe",
+   "page": "needs"
+  },
+  "Needs-delete.dc.html": {
+   "x": 0,
+   "y": 14400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete: the shell’s card, as built",
+   "page": "needs"
+  },
+  "Needs-delete-tr.dc.html": {
+   "x": 2000,
+   "y": 14400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete: the shell’s card, as built · Türkçe",
+   "page": "needs"
+  },
+  "Needs-loading.dc.html": {
+   "x": 0,
+   "y": 15600,
+   "w": 1920,
+   "h": 1080,
+   "title": "before the first answer",
+   "page": "needs"
+  },
+  "Needs-loading-tr.dc.html": {
+   "x": 2000,
+   "y": 15600,
+   "w": 1920,
+   "h": 1080,
+   "title": "before the first answer · Türkçe",
+   "page": "needs"
+  },
+  "Needs-error.dc.html": {
+   "x": 0,
+   "y": 16800,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files can’t be loaded",
+   "page": "needs"
+  },
+  "Needs-error-tr.dc.html": {
+   "x": 2000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1080,
+   "title": "the files can’t be loaded · Türkçe",
+   "page": "needs"
+  },
+  "Needs-empty.dc.html": {
+   "x": 0,
+   "y": 18000,
+   "w": 1920,
+   "h": 1080,
+   "title": "nothing needs a system",
+   "page": "needs"
+  },
+  "Needs-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 18000,
+   "w": 1920,
+   "h": 1080,
+   "title": "nothing needs a system · Türkçe",
+   "page": "needs"
+  },
+  "Twin-one.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "one file is a game you have",
+   "page": "twin"
+  },
+  "Twin-one-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "one file is a game you have · Türkçe",
+   "page": "twin"
+  },
+  "Twin-several.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "some of them are",
+   "page": "twin"
+  },
+  "Twin-several-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "some of them are · Türkçe",
+   "page": "twin"
+  },
+  "Twin-several-720.dc.html": {
+   "x": 4000,
+   "y": 1200,
+   "w": 1280,
+   "h": 720,
+   "title": "some of them are · 720p",
+   "page": "twin"
+  },
+  "Twin-several-tr-200.dc.html": {
+   "x": 5360,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "some of them are · Türkçe · 200 %",
+   "page": "twin"
+  },
+  "Twin-game-page.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "on a game’s own page: Choose another system…",
+   "page": "twin"
+  },
+  "Twin-game-page-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "on a game’s own page: Choose another system… · Türkçe",
+   "page": "twin"
+  }
+ }
+}
