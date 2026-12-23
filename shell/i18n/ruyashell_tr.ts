@@ -4533,7 +4533,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+13"/>
+        <location filename="../qml/NamedToasts.qml" line="+14"/>
         <source>%1 is busy</source>
         <translation>%1 meşgul</translation>
     </message>
@@ -4676,7 +4676,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Try again.</source>
-        <translation>Tekrar dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4701,6 +4701,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Its setup did not finish. Try again.</source>
+        <comment>A game&apos;s first-time setup, run before its first start</comment>
+        <translation>Kurulumu tamamlanamadı. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>There is not enough free space for its files.</source>
+        <translation>Dosyaları için yeterli boş alan yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No copy of the game was given to it.</source>
         <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
         <translation>Ona oyunun bir kopyası verilmedi.</translation>
@@ -7102,7 +7113,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>This game&apos;s files are damaged. Reinstall it.</source>
-        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükle.</translation>
+        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükleyin.</translation>
     </message>
     <message>
         <location line="+7"/>

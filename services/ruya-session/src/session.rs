@@ -213,7 +213,7 @@ pub enum Notice {
         profile: String,
         item: String,
         /// Why a `.play` app could not start (ADR-060): its launcher's code, one of
-        /// `ruya_play_format::state::rom_codes::ALL`, with `reason` `LaunchFailed`. The adapter
+        /// `ruya_play_format::state::launch_codes::ALL`, with `reason` `LaunchFailed`. The adapter
         /// sends `LaunchFailed` with it directly before this `AppExited`.
         launch_failed: Option<String>,
     },
@@ -3390,8 +3390,8 @@ mod tests {
     /// without one.
     #[test]
     fn a_launchers_code_ends_the_run_launch_failed_with_it() {
-        use ruya_play_format::state::rom_codes;
-        for failed in rom_codes::ALL {
+        use ruya_play_format::state::launch_codes;
+        for failed in launch_codes::ALL {
             let mut s = session();
             let unit = running(&mut s);
             assert_eq!(
@@ -3418,8 +3418,8 @@ mod tests {
     /// Stop or a Kill decided it.
     #[test]
     fn a_code_on_any_other_end_keeps_that_end() {
-        use ruya_play_format::state::rom_codes;
-        let failed = rom_codes::CANCELLED;
+        use ruya_play_format::state::launch_codes;
+        let failed = launch_codes::CANCELLED;
         let only_end = |n: Vec<Notice>| match n.as_slice() {
             [Notice::Exited {
                 exit_code,

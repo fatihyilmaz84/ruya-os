@@ -441,7 +441,14 @@ fn members_other_than_the_record_lists_are_refused() {
 #[test]
 fn the_codes_are_frozen() {
     assert_eq!(
-        codes::ALL,
+        [
+            codes::CANCELLED,
+            codes::NOT_ALLOWED,
+            codes::UNAVAILABLE,
+            codes::FAILED,
+            codes::BUS,
+            codes::MISMATCH,
+        ],
         [
             "launch.rom_cancelled",
             "launch.rom_not_allowed",

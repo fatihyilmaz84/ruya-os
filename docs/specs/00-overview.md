@@ -1398,7 +1398,7 @@ A barrier timeout loses the code and the shell shows today's toast.
 5. *Why the status file, although the game can write it:* the game can already exit 0, so it gains nothing. Reading the installed `play.json` in app-run instead would call a Flatpak failure (status 1 before the launcher ran) "ok", and could read the version of an update made during the run.
 6. **Not now: a sentence per code.** No package needs one yet, and it costs a method, untrusted text in a system toast, a design and translations. It can be added later, because every value but `"ok"` is refused today; the price is that an older console refuses a package that uses the later form as a whole, not only its sentence. Its shape then: a localized map (with `en`), one line, plain text, at most 80 characters or fewer if the toast's one line needs it. The shell asks Library1 once, on that exit only, with the player's language. The title is the console's own ("%1 closed"), the sentence only the detail. Not a record key (Library1's records have no player language, and every list would carry the texts), and not a Session1 signal (the root service carries no package text).
 
-**Amendment 2: four more reasons a .play could not start — *Accepted (architect, 2026-12-23), answers RUY-2074; not built.***
+**Amendment 2: four more reasons a .play could not start — *Accepted (architect, 2026-12-23), answers RUY-2074; as built (RUY-2074; vm pending: `vm-play-check.sh exit-codes`)*.**
 
 **Context.** Only the ROM step leaves a code. Every other failure of the launcher ends with 125 and reads "crashed", although the game never ran.
 

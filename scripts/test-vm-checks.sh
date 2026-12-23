@@ -4476,6 +4476,10 @@ bash "$here/vm-play-check.sh" exitpkg "$ec/native.zip" "$ec/native-out.zip" org.
 got="$(ec_read "$ec/native-out.zip" payload/hello-game)"
 [ "$(echo "$got" | head -1)" = 'org.example.hello_exitcodes {"1": "ok", "42": "ok"} True' ] && pass "exit-codes: the copy declares 1 and 42 and lists its program's own bytes" || fail "exitpkg: '$got'"
 echo "$got" | sed '1d; /^sleep /d' > "$ec/program"
+echo 1 > "$ec/setup-code"; XDG_DATA_HOME="$ec" sh "$ec/program" setup; rc=$?
+[ "$rc" = 1 ] && pass "exit-codes: the setup step ends with the code in <data>/setup-code" || fail "exit-codes: the setup step ended with $rc, want 1"
+rm -f "$ec/setup-code"; XDG_DATA_HOME="$ec" sh "$ec/program" setup; rc=$?
+[ "$rc" = 0 ] && pass "exit-codes: without one the setup step passes" || fail "exit-codes: the setup step ended with $rc, want 0"
 echo 7 > "$ec/exit-code"; XDG_DATA_HOME="$ec" sh "$ec/program"; rc=$?
 [ "$rc" = 7 ] && pass "exit-codes: the program ends with the code in <data>/exit-code" || fail "exit-codes: the program ended with $rc, want 7"
 bash "$here/vm-play-check.sh" exitwinpkg "$ec/wine.zip" "$ec/wine-out.zip" org.example.helloplaywine_exitcodeswindows
@@ -4498,10 +4502,24 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
         bump_build() { : > "$2"; echo 3; echo "$4" | sed -n 's/^exit=//p' > "$w/win"; }
         # the profile's data folder is under $w here
         rm() { :; }
-        runuser() { shift 3; if [ "$1" = sh ]; then echo "$6" > "$w/code"; else : > "$w/broken"; fi; }
-        start_app() { :; }
+        runuser() {
+            shift 3
+            case "$1:${3:-}" in
+                sh:*setup-code*) : ;;
+                sh:*) echo "$6" > "$w/code" ;;
+                mkdir:*) : > "$w/broken" ;;
+            esac
+        }
+        start_app() { linst="i$2"; }
         expect_exit() {
             local code declared="1 42" got
+            if [ "$4" = "-1 launch-failed" ]; then
+                got="-1 launch-failed"; [ "$ec_bug" = nocode ] && got="125 crashed"
+                [ "$ec_bug" != unsaid ] && echo "{\"member\":\"LaunchFailed\",\"payload\":{\"data\":[\"$linst\",\"$1\",\"launch.setup_failed\"]}}" >> "$w/signals.log"
+                echo "{\"member\":\"AppExited\",\"payload\":{\"data\":[\"$linst\",\"$1\",-1,\"launch-failed\"]}}" >> "$w/signals.log"
+                [ "$got" = "$4" ] && { ok "$5: AppExited $got"; return 0; }
+                bad "$5: AppExited '$got', want '$4'"; return 1
+            fi
             if [ "$ec_fn" = exit_codes_windows_checks ]; then code="$(cat "$w/win")"; declared=42; else code="$(cat "$w/code")"; fi
             [ -e "$w/broken" ] && { code=125; [ "$ec_bug" = one ] && code=1; }
             got="$code crashed"
@@ -4510,7 +4528,7 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
             [ "$got" = "$4" ] && ok "$5: AppExited $got" || { bad "$5: AppExited '$got', want '$4'"; return 1; }
         }
         ec_fn="$1"; ec_bug="$2"
-        eval "$(sed -n '/^exit_case() {/,/^}/p; /^exit_codes_checks() {/,/^}/p; /^exit_codes_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^exit_case() {/,/^}/p; /^exit_codes_checks() {/,/^}/p; /^exit_codes_windows_checks() {/,/^}/p; /^setup_case() {/,/^}/p; /^launch_failed_judge() {/,/^}/p' "$here/vm-play-check.sh")"
         "$1"
         echo "fail=$fail"
     ) 2>&1
@@ -4518,7 +4536,8 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
 out="$(ec_run exit_codes_checks none)"
 expect_lacks "exit-codes: a good console has no FAIL" "$out" "FAIL"
 for want in "the game ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "the game ends with 1 (declared ok): AppExited 0 quit" \
-    "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" "fail=0"; do
+    "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" \
+    "Session1 said LaunchFailed launch.setup_failed directly before AppExited launch-failed" "fail=0"; do
     expect_contains "exit-codes: $want" "$out" "$want"
 done
 out="$(ec_run exit_codes_windows_checks none)"
@@ -4530,6 +4549,8 @@ for case in "exit_codes_checks:silent:FAIL: the journal does not say that play.x
     "exit_codes_checks:deaf:FAIL: the game ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_checks:greedy:FAIL: the game ends with 4 (not declared): AppExited '0 quit', want '4 crashed'" \
     "exit_codes_checks:early:FAIL: app-run took exit code 4 for a normal end" \
+    "exit_codes_checks:nocode:FAIL: a setup step ends with 1: AppExited '125 crashed', want '-1 launch-failed'" \
+    "exit_codes_checks:unsaid:FAIL: after the failed setup step: want LaunchFailed launch.setup_failed" \
     "exit_codes_checks:one:FAIL: the launcher fails before the game: AppExited '0 quit', want '125 crashed'" \
     "exit_codes_windows_checks:deaf:FAIL: check.exe ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_windows_checks:greedy:FAIL: check.exe ends with 4 (not declared): AppExited '0 quit', want '4 crashed'"; do
@@ -8351,17 +8372,17 @@ expect_contains "romstatejudge: another code FAILs" "$(rdstate "$rd/state-other.
 expect_contains "romstatejudge: no state file FAILs" "$(rdstate "$rd/none.json" launch.rom_cancelled)" "FAIL: no readable $rd/none.json"
 # Session1's signals as `busctl --json=short monitor` writes them: <member> then its arguments, for play.x.
 rdsig() { local m="$1"; shift; printf '{"type":"signal","member":"%s","payload":{"data":[%s]}}\n' "$m" "$*"; }
-rdfail() { bash "$here/vm-play-check.sh" romfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
+rdfail() { bash "$here/vm-play-check.sh" launchfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
 rdwhy() { rdsig LaunchFailed '"i1","play.x","launch.rom_cancelled"'; }
 rdgone() { rdsig AppExited "\"i1\",\"play.x\",-1,\"$1\""; }
 { rdwhy; rdgone launch-failed; } > "$rd/signals.log"
-expect_contains "romfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: rom_failed_judge"
+expect_contains "launchfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: launch_failed_judge"
 rdgone launch-failed > "$rd/signals.log"
-expect_contains "romfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
+expect_contains "launchfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
 { rdgone launch-failed; rdwhy; } > "$rd/signals.log"
-expect_contains "romfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+expect_contains "launchfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
 { rdwhy; rdgone quit; } > "$rd/signals.log"
-expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+expect_contains "launchfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
 # The sample and the check cannot drift: the sample's requires.rom is the 418-byte ROM chip8's text makes (c8_rom's recipe).
 python3 -I -c 'import hashlib, json, re, sys
 rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))

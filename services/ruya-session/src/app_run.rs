@@ -18,7 +18,7 @@
 //!      `StatusText` names the instance (`parse_status` is the strict reader of it);
 //!   6. waits for the run; when a `.play` app's run ended non-zero, not by a signal, reads what its
 //!      launcher left in its status file for this run (`play_run_end`, ADR-060): the code of a
-//!      launch that failed, sent as `STATUS=launch_failed=<code>` (`parse_launch_failed` is its
+//!      launch that failed (only from a run that ended with the launcher's own status, 125), sent as `STATUS=launch_failed=<code>` (`parse_launch_failed` is its
 //!      strict reader) and then `BARRIER=1`, so the manager has taken the status before the unit
 //!      ends; or the exit codes its package declares a normal end (`run.exit_codes`): a run that
 //!      ended with one counts as ended with 0, its real code said in the journal;
@@ -34,7 +34,7 @@ use crate::x11::{self, End, X11Os, EXIT_LAUNCH_FAILED, STOP_GRACE};
 use ruya_flatpak::scope::{valid_instance_id, MAX_INSTANCE_ID};
 use ruya_flatpak::{valid_session_app_id, EnvChange, RunCommand, RUN_CONTEXT_ARGS};
 use ruya_fs::FileId;
-use ruya_play_format::state::{self as play_state, rom_codes, State, MAX_STATE_BYTES};
+use ruya_play_format::state::{self as play_state, launch_codes, State, MAX_STATE_BYTES};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -109,24 +109,25 @@ pub fn parse_status(status_text: &str) -> Option<&str> {
 }
 
 /// The status app-run sends when a `.play` launcher could not start its game (ADR-060): the code
-/// it left in its status file, one of `rom_codes::ALL`.
+/// it left in its status file, one of `launch_codes::ALL`.
 pub fn launch_failed_message(code: &str) -> String {
     format!("STATUS={LAUNCH_FAILED_PREFIX}{code}")
 }
 
 /// The launcher's code in a launch unit's `StatusText`, read strictly (the twin of
 /// `parse_status`): exactly `launch_failed=<code>` with a code of the closed list
-/// (`ruya_play_format::state::rom_codes`), nothing before or after.
+/// (`ruya_play_format::state::launch_codes`), nothing before or after.
 pub fn parse_launch_failed(status_text: &str) -> Option<&str> {
     status_text
         .strip_prefix(LAUNCH_FAILED_PREFIX)
-        .filter(|code| rom_codes::known(code))
+        .filter(|code| launch_codes::known(code))
 }
 
 /// What the `.play` launcher of one run left in its status file, as app-run read it
 /// (`X11Os::read_play_state`) after the run's end: only a file that is not the one read before the
 /// spawn, `before` (none when there was no readable one). The launcher replaces the file before it
-/// starts the game and when its ROM step fails; a run that never reached it leaves a past run's.
+/// starts the game and when it fails for a reason the player can act on; a run that never reached it
+/// leaves a past run's.
 /// No clock decides: a console without a good one sets it back or forward during a run. Else why
 /// there is none, for the one log line.
 pub fn state_of_this_run(
@@ -145,7 +146,7 @@ pub fn state_of_this_run(
 pub fn launch_failed_code(state: &State) -> Result<&str, String> {
     match state.launch_failed.as_deref() {
         None => Err("its status file names no failure".to_owned()),
-        Some(code) if rom_codes::known(code) => Ok(code),
+        Some(code) if launch_codes::known(code) => Ok(code),
         Some(code) => Err(format!("its status file names an unknown failure {code:?}")),
     }
 }
@@ -177,8 +178,9 @@ fn read_state_of(
 /// Step 6 of the module comment: how the run of `app_id`, which ended with `end`, counts; `before`
 /// says which status file there was before the spawn (`state_of_this_run`). For a `.play` app that
 /// ended non-zero by itself, its launcher's status file of this run decides: the code of a failed
-/// launch is told to the manager (`tell_launch_failed`) and the end stays; an exit code the package
-/// declares `ok` (`run.exit_codes`) counts as 0. Any other app, end or file changes nothing: `end`,
+/// launch, when the run ended with the launcher's own status (`EXIT_LAUNCHER_FAILED`), is told to
+/// the manager (`tell_launch_failed`) and the end stays; an exit code the package declares `ok`
+/// (`run.exit_codes`) counts as 0. Any other app, end or file changes nothing: `end`,
 /// with one log line for a `.play` app's.
 fn play_run_end(
     os: &mut dyn X11Os,
@@ -203,14 +205,18 @@ fn play_run_end(
         }
     };
     let declared_ok = u8::try_from(exit_code).is_ok_and(|c| state.exit_ok.contains(&c));
+    let launchers = exit_code == i32::from(play_state::EXIT_LAUNCHER_FAILED);
     match launch_failed_code(&state) {
-        Ok(code) => tell_launch_failed(os, socket, app_id, code),
-        Err(_) if declared_ok => {
+        Ok(code) if launchers => tell_launch_failed(os, socket, app_id, code),
+        _ if declared_ok => {
             os.log(&format!(
                 "{app_id} ended with exit code {exit_code}, which its package declares a normal end"
             ));
             return End::Code(0);
         }
+        Ok(code) => os.log(&no_code(format!(
+            "it ended with {exit_code}, which is not the launcher's, so {code} is not either"
+        ))),
         Err(why) => os.log(&no_code(why)),
     }
     end
@@ -838,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_launchers_code_is_read_back_strictly() {
-        for code in rom_codes::ALL {
+        for code in launch_codes::ALL {
             let message = launch_failed_message(code);
             let text = message.strip_prefix("STATUS=");
             assert_eq!(text.and_then(parse_launch_failed), Some(code));
@@ -858,7 +864,7 @@ mod tests {
         }
         // The two forms never read as each other.
         assert_eq!(
-            parse_status(&launch_failed_message(rom_codes::BUS)[7..]),
+            parse_status(&launch_failed_message(launch_codes::BUS)[7..]),
             None
         );
     }
@@ -868,7 +874,7 @@ mod tests {
     #[test]
     fn each_code_is_sent_then_the_barrier_then_the_run_ends_as_it_did() {
         for mode in MODES {
-            for code in rom_codes::ALL {
+            for code in launch_codes::ALL {
                 for before in [None, status_file(None, past())] {
                     let file = status_file(Some(code), fresh());
                     let (os, end) = play_run_after(mode, End::Code(125), before, file);
@@ -924,26 +930,29 @@ mod tests {
     /// a link: `read_play_state`'s errors), no home. The run's end is app-run's either way.
     #[test]
     fn without_a_code_of_this_run_nothing_is_sent() {
-        let code = Some(rom_codes::CANCELLED);
+        let code = Some(launch_codes::CANCELLED);
         let damaged = Some(Ok((b"{\"format\":1".to_vec(), fresh())));
         let cases: Vec<(&str, End, PlayState)> = vec![
             ("exit 0", End::Code(0), status_file(code, fresh())),
             ("a signal", End::Signal(9), status_file(code, fresh())),
-            ("a past run's", End::Code(1), status_file(code, past())),
+            ("a past run's", End::Code(125), status_file(code, past())),
             (
                 "an unknown code",
-                End::Code(1),
+                End::Code(125),
                 status_file(Some("launch.rom_other"), fresh()),
             ),
-            ("no failure", End::Code(1), status_file(None, fresh())),
-            ("a damaged file", End::Code(1), damaged),
-            ("no file", End::Code(1), None),
+            ("status 1", End::Code(1), status_file(code, fresh())),
+            ("status 124", End::Code(124), status_file(code, fresh())),
+            ("status 126", End::Code(126), status_file(code, fresh())),
+            ("no failure", End::Code(125), status_file(None, fresh())),
+            ("a damaged file", End::Code(125), damaged),
+            ("no file", End::Code(125), None),
             (
                 "too big",
-                End::Code(1),
+                End::Code(125),
                 Some(Err(io::ErrorKind::InvalidData)),
             ),
-            ("a link", End::Code(1), Some(Err(io::ErrorKind::Other))),
+            ("a link", End::Code(125), Some(Err(io::ErrorKind::Other))),
         ];
         for mode in MODES {
             for (case, run_end, file) in cases.iter().cloned() {
@@ -958,19 +967,19 @@ mod tests {
                 let explained = os.log.iter().any(|l| {
                     l.starts_with(&format!("log {PLAY} ended without a launcher's code: "))
                 });
-                let ran_ok = matches!(run_end, End::Code(1));
+                let ran_ok = matches!(run_end, End::Code(1..));
                 assert_eq!(explained, ran_ok, "{mode:?} {case}: {:?}", os.log);
             }
         }
         // Another app's failed run is not read at all (the fake fails a read of any other file).
         let mut os = Fake::new();
-        os.app_end = Some(End::Code(1));
+        os.app_end = Some(End::Code(125));
         os.play_state = status_file(code, fresh());
-        assert_eq!(app_run(&mut os, DisplayMode::Wayland), End::Code(1));
+        assert_eq!(app_run(&mut os, DisplayMode::Wayland), End::Code(125));
         assert_eq!(os.sent.len(), 1);
         // No home: nothing read, one line.
         let mut os = Fake::new();
-        os.app_end = Some(End::Code(1));
+        os.app_end = Some(End::Code(125));
         os.play_state = status_file(code, fresh());
         let e = Env {
             home: None,
@@ -978,7 +987,7 @@ mod tests {
         };
         assert_eq!(
             run(&mut os, DisplayMode::Wayland, PLAY, &[], &e),
-            End::Code(1)
+            End::Code(125)
         );
         assert_eq!(os.sent.len(), 1);
         assert!(
@@ -997,7 +1006,7 @@ mod tests {
                 let mut os = Fake::new();
                 os.app = PLAY;
                 os.app_end = Some(End::Code(125));
-                os.play_state = status_file(Some(rom_codes::BUS), fresh());
+                os.play_state = status_file(Some(launch_codes::BUS), fresh());
                 os.barrier_times_out = times_out;
                 os.barrier_fails = !times_out;
                 assert_eq!(
@@ -1156,7 +1165,7 @@ mod tests {
                 );
                 let want = if this_run { 0 } else { 42 };
                 assert_eq!(end, End::Code(want), "{mode:?} {case}");
-                let failed = status_file(Some(rom_codes::CANCELLED), after);
+                let failed = status_file(Some(launch_codes::CANCELLED), after);
                 let (os, end) = play_run_after(mode, End::Code(125), before, failed);
                 assert_eq!(end, End::Code(125), "{mode:?} {case}");
                 assert_eq!(os.sent.len(), 1 + usize::from(this_run), "{mode:?} {case}");
@@ -1164,20 +1173,20 @@ mod tests {
         }
     }
 
-    /// A launch that failed is one even if the file also declares its status: the launcher never
-    /// writes both, the game could.
+    /// A code is the launcher's only from a run that ended with its status (125, which no package
+    /// can declare): in a file the game wrote beside a declared status, the declared one counts.
     #[test]
-    fn a_failed_launch_wins_over_a_declared_code() {
+    fn a_code_beside_a_declared_status_is_not_a_failed_launch() {
         let state = State {
-            launch_failed: Some(rom_codes::BUS.to_owned()),
+            launch_failed: Some(launch_codes::BUS.to_owned()),
             exit_ok: [1].into(),
             ..State::default()
         };
         for mode in MODES {
             let file = Some(Ok((state.to_bytes(), fresh())));
             let (os, end) = play_run(mode, End::Code(1), file);
-            assert_eq!(end, End::Code(1), "{mode:?}");
-            assert_eq!(os.sent.len(), 2, "{mode:?}: READY and the code");
+            assert_eq!(end, End::Code(0), "{mode:?}");
+            assert_eq!(os.sent.len(), 1, "{mode:?}: only READY");
         }
     }
 
@@ -1208,14 +1217,14 @@ mod tests {
             Err(io::ErrorKind::NotFound)
         );
         std::fs::create_dir_all(path.parent().expect("folder")).expect("folders");
-        let bytes = status_file(Some(rom_codes::MISMATCH), fresh())
+        let bytes = status_file(Some(launch_codes::MISMATCH), fresh())
             .and_then(Result::ok)
             .expect("bytes")
             .0;
         std::fs::write(&path, &bytes).expect("file");
         let read = || read_play_state(tmp.path(), &rel);
         let state = state_of_this_run(read(), None).expect("the first run's file");
-        assert_eq!(launch_failed_code(&state), Ok(rom_codes::MISMATCH));
+        assert_eq!(launch_failed_code(&state), Ok(launch_codes::MISMATCH));
         let before = read().expect("read").1;
         assert!(
             state_of_this_run(read(), Some(before)).is_err(),
@@ -1243,7 +1252,7 @@ mod tests {
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir_all(&elsewhere).expect("folder");
         let real = elsewhere.join("state.json");
-        let bytes = status_file(Some(rom_codes::BUS), fresh())
+        let bytes = status_file(Some(launch_codes::BUS), fresh())
             .and_then(Result::ok)
             .expect("bytes")
             .0;

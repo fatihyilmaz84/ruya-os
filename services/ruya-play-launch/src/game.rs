@@ -300,6 +300,7 @@ fn failure(what: &str) -> impl Fn(io::Error) -> Failure + '_ {
             "launch.game",
             format!("The game's own folder cannot be {what} ({e})."),
         )
+        .caused_by(&e)
     }
 }
 

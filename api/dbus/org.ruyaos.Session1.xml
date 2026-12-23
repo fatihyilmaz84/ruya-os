@@ -452,10 +452,15 @@
          additionally knows "time-limit" and "bedtime" (T-211 ends a session with them). -->
     <!-- Why a .play package could not start (ADR-060, RUY-1972): its launcher (ruya-play-launch) failed before
          the game ran and left a code in the package's status file, which app-run read when the run ended
-         non-zero. Always directly before that instance's AppExited "launch-failed" (exit code -1), from the
+         with the launcher's own status, 125. Always directly before that instance's AppExited "launch-failed" (exit code -1), from the
          same end, so a client keeps it for the AppExited that follows. Sent only for an instance that
          announced nothing else in between and only with a code of this closed list (the launcher's,
-         ruya_play_format::state::rom_codes::ALL):
+         ruya_play_format::state::launch_codes::ALL):
+           "launch.setup_failed"     a first-time setup step did not finish
+           "launch.no_runner"        the console has no runner this game can use
+           "launch.damaged"          the installed package cannot be read or does not hold together
+           "launch.no_space"         no room on the disk for the game's files (best effort: with no room
+                                     for the status file either, there is no code)
            "launch.rom_cancelled"    no ROM was given: the player said no or cancelled, nothing matched, or
                                      the time ran out
            "launch.rom_not_allowed"  the game's profile is not the one playing
@@ -463,8 +468,9 @@
            "launch.rom_failed"       the console's ROM door failed, was busy, or answered against its contract
            "launch.rom_bus"          the ROM door could not be reached
            "launch.rom_mismatch"     what the door gave is not one of the package's dumps
-         A client treats an unknown code as no code (the AppExited alone). An AppExited "launch-failed"
-         without a LaunchFailed before it has no code. -->
+         No text of the package is part of it. A client treats an unknown code as no code (the AppExited
+         alone). An AppExited "launch-failed" without a LaunchFailed before it has no code. A launcher
+         failure the player can do nothing about leaves no code, and its end is "crashed". -->
     <signal name="LaunchFailed">
       <arg name="instance" type="s"/>
       <arg name="app_id" type="s"/>

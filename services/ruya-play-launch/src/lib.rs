@@ -35,7 +35,7 @@ use ruya_play_format::manifest::{parse_manifest, Manifest};
 use ruya_play_format::problem::Problems;
 use ruya_play_format::resolve::Override;
 use ruya_play_format::runner::{bundled_runners, BundledRunner};
-use ruya_play_format::state::EXIT_LAUNCHER_FAILED;
+use ruya_play_format::state::{launch_codes, EXIT_LAUNCHER_FAILED};
 use ruya_play_format::table::{parse_table, FileEntry, TableIndex};
 use state::{Sets, SetupFailure, State, BACKUPS};
 use std::collections::BTreeMap;
@@ -61,6 +61,9 @@ pub struct Failure {
     pub code: String,
     /// One English sentence.
     pub message: String,
+    /// The code of the closed list ([`launch_codes`]) the status file gets for this failure, for
+    /// the player; none when the player can do nothing about it (ADR-060 amendment 2).
+    pub player_code: Option<&'static str>,
 }
 
 impl Failure {
@@ -69,8 +72,28 @@ impl Failure {
         Failure {
             code: code.to_string(),
             message: message.into(),
+            player_code: player_code(code),
         }
     }
+
+    /// This failure, coming from `e`: a full disk is what the player hears, whatever failed.
+    fn caused_by(mut self, e: &std::io::Error) -> Self {
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            self.player_code = Some(launch_codes::NO_SPACE);
+        }
+        self
+    }
+}
+
+/// The closed list's word for a failure's `code`: itself when it is on the list, `no_runner` for
+/// a resolution or a runner that fails, none for everything else (our faults and the developer's).
+fn player_code(code: &str) -> Option<&'static str> {
+    if code.starts_with("resolve.")
+        || matches!(code, "launch.runner_missing" | "launch.runner_kind")
+    {
+        return Some(launch_codes::NO_RUNNER);
+    }
+    launch_codes::ALL.into_iter().find(|c| *c == code)
 }
 
 impl fmt::Display for Failure {
@@ -252,15 +275,51 @@ pub fn dry_run_loaded(
 
 /// Everything before the `exec`: load, find runners, get the player's ROM through `door` when the
 /// launch needs it, plan, prepare the prefix, run the setup steps, write the status file. Returns
-/// the game's command.
+/// the game's command. A failure the player can act on leaves its code in the status file: here,
+/// and nowhere else (ADR-060 amendment 2).
 pub fn prepare(
     os: &mut dyn LaunchOs,
     door: &mut dyn DoorClient,
     args: &[String],
     base_env: &BTreeMap<String, String>,
 ) -> Result<Command, Failure> {
+    steps(os, door, args, base_env).inspect_err(|f| {
+        if let Some(code) = f.player_code {
+            leave_code(os, base_env, code);
+        }
+    })
+}
+
+/// Set `code` in the status file as it is now, with no declared exit codes. A file that cannot be
+/// read is not written over, and one that cannot be written leaves no code.
+fn leave_code(os: &mut dyn LaunchOs, base_env: &BTreeMap<String, String>, code: &str) {
+    let Ok(data) = plan::env_dir(base_env, "XDG_DATA_HOME") else {
+        return;
+    };
+    match state::read(os, &data) {
+        Ok(mut state) => {
+            state.launch_failed = Some(code.to_string());
+            state.exit_ok.clear();
+            if let Err(e) = save(os, &data, &state) {
+                os.log(&e.message);
+            }
+        }
+        Err(e) => os.log(&format!("The game's status file cannot be read ({e}).")),
+    }
+}
+
+fn steps(
+    os: &mut dyn LaunchOs,
+    door: &mut dyn DoorClient,
+    args: &[String],
+    base_env: &BTreeMap<String, String>,
+) -> Result<Command, Failure> {
     let over = parse_args(args)?;
-    let loaded = load(os)?;
+    // Whatever stops the package from being read, the player's way out is to reinstall it.
+    let loaded = load(os).map_err(|f| Failure {
+        player_code: Some(launch_codes::DAMAGED),
+        ..f
+    })?;
     let system = runners::scan(os);
     let data = plan::env_dir(base_env, "XDG_DATA_HOME")?;
     let mut state = state::read(os, &data).map_err(|e| {
@@ -270,9 +329,10 @@ pub fn prepare(
             &e,
         )
     })?;
-    // The last launch's codes: only the save before the exec names this one's (ADR-060), so no
-    // file of a launch that stops before its game says that an exit was normal.
+    // The last launch's codes, so that no save of this one carries them (ADR-060): the save before
+    // the exec names this game's normal ends, `leave_code` this launch's failure.
     state.exit_ok.clear();
+    state.launch_failed = None;
     let prefix_exists = match ruya_play_format::runner::prefix_rel(&loaded.manifest.run.runner) {
         Some(rel) => os
             .kind(&data, rel)
@@ -282,24 +342,12 @@ pub fn prepare(
     };
     let rom = match loaded.manifest.requires.rom.first() {
         Some(need) if plan::rom_needed(&loaded.manifest, &state, prefix_exists) => {
-            match rom::fetch(os, door, need, base_env) {
-                Ok(path) => Some(path),
-                Err(f) => {
-                    state.launch_failed = Some(f.code.clone());
-                    if let Err(e) = save(os, &data, &state) {
-                        os.log(&e.message);
-                    }
-                    return Err(f);
-                }
-            }
+            Some(rom::fetch(os, door, need, base_env)?)
         }
         // Without requires.rom the format refuses `${rom}` (an old package's would fail in the
         // plan with launch.placeholder).
         _ => None,
     };
-    if state.launch_failed.take().is_some() {
-        save(os, &data, &state)?;
-    }
     let plan = plan::plan(&Inputs {
         manifest: &loaded.manifest,
         bundled: &loaded.bundled,
@@ -340,11 +388,12 @@ pub(crate) fn save(os: &mut dyn LaunchOs, data: &str, state: &State) -> Result<(
             "launch.state",
             format!("The game's status file cannot be written ({e})."),
         )
+        .caused_by(&e)
     })
 }
 
 fn io_failure(code: &str, what: &str, e: &std::io::Error) -> Failure {
-    Failure::new(code, format!("{what} ({e})."))
+    Failure::new(code, format!("{what} ({e}).")).caused_by(e)
 }
 
 /// Run the plan's actions in order, saving the status file after each one that changes it.
@@ -495,10 +544,14 @@ fn setup(
         .cloned()
         .collect();
     let outcome = os.run(&cmds, SETUP_TIMEOUT);
+    let mut full_disk = None;
     let why = match outcome {
         Ok((Exit::Code(0), _)) => None,
         Ok((exit, _)) => Some(exit_text(exit)),
-        Err(e) => Some(format!("could not be started ({e})")),
+        Err(e) => {
+            full_disk = Some(e.kind()).filter(|k| *k == std::io::ErrorKind::StorageFull);
+            Some(format!("could not be started ({e})"))
+        }
     };
     match why {
         None => {
@@ -509,10 +562,13 @@ fn setup(
             save(os, data, state)
         }
         Some(why) => {
-            let failure = Failure::new(
-                "launch.setup_failed",
+            let mut failure = Failure::new(
+                launch_codes::SETUP_FAILED,
                 format!("The game's first-time setup step {} {why}.", step.id),
             );
+            if let Some(kind) = full_disk {
+                failure = failure.caused_by(&kind.into());
+            }
             state.setup_failed = Some(SetupFailure {
                 step: step.id.clone(),
                 message: failure.message.clone(),
