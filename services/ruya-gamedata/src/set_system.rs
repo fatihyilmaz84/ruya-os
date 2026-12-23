@@ -505,6 +505,24 @@ mod tests {
         assert_eq!(agrees(&w).len(), 2);
     }
 
+    /// A37 point 7: a file imported again is a duplicate after it was filed under a system with a
+    /// header rule or without one. Its other readings are not its own: a clean dump beside a file
+    /// filed whole is another file.
+    #[test]
+    fn a_file_imported_again_after_it_was_filed_is_a_duplicate() {
+        let file = file_of(4 * 1024 + 512);
+        for (system, clean) in [("snes", "duplicate"), ("psx", "ok")] {
+            let mut w = World::with_systems(image_systems());
+            let id = import_one(&mut w, "Game.dsk", &file, 1);
+            assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
+            w.draws = vec![[2; ruya_ids::ENTRY_ID_BYTES]];
+            let again = w.stage.entry(0, &[("Game.dsk", &file)]);
+            let dump = w.stage.entry(0, &[("Clean.dsk", &file[512..])]);
+            let moved = w.run(&[again, dump]).unwrap();
+            assert_eq!(problems(&moved), ["duplicate", clean], "{system}");
+        }
+    }
+
     /// `n` entries that need a system, each a CHD of its own bytes; their ids.
     fn pile(w: &mut World, n: u8) -> Vec<String> {
         let staged: Vec<_> = (0..n)

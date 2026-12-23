@@ -314,6 +314,13 @@ impl Entry {
         check_entry(doc, systems)
     }
 
+    /// The sha1 of its whole file when its own is of the bytes after a header; `None` when its own is
+    /// the whole file's, or when no such reading was made (no `dumps`).
+    pub fn whole_sha1(&self) -> Option<&str> {
+        let whole = self.dumps.iter().find(|d| d.header == 0)?;
+        (self.header != 0).then_some(whole.sha1.as_str())
+    }
+
     /// Its header is the one the rule of its system names for its file. False when its import made
     /// no such reading (ADR-048 A37 point 6).
     pub fn read_by_rule(&self, systems: &Systems) -> bool {
@@ -1764,6 +1771,19 @@ pub(crate) mod tests {
         let one = dumped("snes", 1024, vec![dump(0, sha(1))], &s);
         assert!(one.dumps.is_empty());
         assert!(one.read_by_rule(&s));
+    }
+
+    /// A37 point 7: the whole file's reading is the one of header 0, among several others too; an
+    /// entry whose own it is, or that has no `dumps`, names none.
+    #[test]
+    fn the_whole_files_sha1_is_the_reading_of_header_0() {
+        let s = crate::testsupport::image_systems();
+        let three = vec![dump(16, sha(3)), dump(0, sha(1)), dump(512, sha(2))];
+        let e = dumped("snes", 1536, three, &s);
+        assert_eq!(e.whole_sha1(), Some(sha(1).as_str()));
+        assert_eq!(e.filed("psx", &s).unwrap().whole_sha1(), None);
+        let one = dumped("snes", 1536, vec![dump(512, sha(2))], &s);
+        assert_eq!(one.whole_sha1(), None);
     }
 
     /// A37 point 6: a reading the new system's rule names and the import did not make is the whole

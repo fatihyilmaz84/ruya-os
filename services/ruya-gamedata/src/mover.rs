@@ -36,7 +36,8 @@
 //!    and every one of its member sha1s in one entry of the index or one this job planned earlier
 //!    (A28 point 3: the same set, a disc of it, a file of it; never the primary alone, and a set is
 //!    none of its own disc's; not a file with a copier header, whose sha1 is of its dump and a set
-//!    member's of the whole file) is `duplicate`, and its staged files are removed at once, before anything is copied. An entry
+//!    member's of the whole file, but an entry of the index is also known by its whole file's, A37
+//!    point 7) is `duplicate`, and its staged files are removed at once, before anything is copied. An entry
 //!    refused or dropped before this is not known, so its second copy is judged on its own. When
 //!    the job is done, a duplicate of entries of this job alone, none of which was filed, gets the
 //!    first one's refusal instead: `duplicate` always means that the game is in the collection.
