@@ -102,7 +102,7 @@ $XDG_DATA_HOME/.ruya/inbox/<request>/             written by the console (§5, l
 | `title`, `progress` | optional; at most 80 and 120 Unicode characters (320 and 480 bytes). What `play.json`'s texts refuse (`05` §4, `text::check_plain`) is not allowed, line breaks included. **A writer refuses such a text; a reader takes it as absent**: a bad title never costs a save |
 | `play_seconds`, `auto`, `picture` | optional; 0 and `false` when absent |
 | `compat`, `format_id` | `[A-Za-z0-9._+-]{1,64}`; `compat` is required in a state and allowed in a save, `format_id` (§2.5) only in a save |
-| `previous` | **optional**: the last generation that passed its check. The library keeps it for a save, and for a state of at most 16 MiB |
+| `previous` | **optional**: the last generation that passed its check. The library keeps it for a save, and for a state of at most 16 MiB; a bigger state that has no `previous` is not read before it is replaced |
 | the file | UTF-8 without BOM, at most **64 KiB**, objects and arrays at most one level below the outer object (as in the example), at most 64 keys in an object, each at most 64 bytes, numbers written in digits only, from 0 to 2^53, **no key twice** (compared after escapes are decoded); a known key has its type. Anything else is a damaged slot. These rules hold for every `format`, so that a reader can tell a newer one |
 
 **Commit**, under an `flock` on the slot's folder:
@@ -113,7 +113,7 @@ $XDG_DATA_HOME/.ruya/inbox/<request>/             written by the console (§5, l
 4. Write the new `slot.json` as `slot.json.tmp`, `fsync` it, **`fsync` the folder**, rename it over `slot.json`, `fsync` the folder again.
 5. Delete the `data-<n>`, `picture-<n>.png` and temporary files that nothing names. No other file is touched.
 
-The rename is the only commit point: a crash or power cut at any step leaves the old or the new save, whole. When the last `fsync` of step 4 fails, the write fails with `-EIO` and step 5 is left out: either save may be the one that is there, and both have their files. **Read:** check `current`; when it fails, use `previous` and say so. A `current` that is whole but does not fit (§2.4) is not damaged: `previous` is not given in its place.
+The rename is the only commit point: a crash or power cut at any step leaves the old or the new save, whole. When the last `fsync` of step 4 fails, the write fails with `-EIO` and step 5 is left out: either save may be the one that is there, and both have their files. **Read:** check `current`; when it fails, use `previous` and say so. Whether `current` fits (§2.4) is looked at first, from `slot.json` alone: when it does not, the answer is `-ENOTSUP`, damaged bytes or not, and `previous` is not given in its place.
 
 **Versioning.** A new optional key does not raise `format`; a changed meaning does. A reader ignores an unknown key and refuses an unknown `format`. A writer never replaces a slot whose `format` it does not know. The console never rewrites a `slot.json`.
 
@@ -138,13 +138,14 @@ A slot holds **one file**. A game whose save is many files packs them, or stays 
 | `ruya_saves_open_rom(sha1, system, title, options, &s)` | The same for `rom-<sha1>`. A title the rules refuse is left out, not an error: the player named the file | the same |
 | `ruya_saves_write(s, &info, data, len)` | §2.2's commit. `0`; `1` when it was saved without its picture (no PNG, or too big) | `-EINVAL` (a state without `compat`, a refused text), `-EFBIG` (over a limit below), `-ENOSPC` (the old save is whole), `-EBUSY` (another writer), `-ENOTSUP` (a slot of a newer `format`), `-EIO` |
 | `ruya_saves_read(s, kind, slot, &data, &len)` | `0`; `1` when `previous` was used | `-ENOENT`, `-EBADMSG` (nothing whole), `-ENOTSUP` (`compat` or `format` does not fit) |
-| `ruya_saves_list(s, kind, &list, &count)`, `ruya_saves_list_free` | From the `slot.json` files, newest first: the info, `saved_at`, `size`, the picture's path, `fits` and `damaged` (its `slot.json` cannot be read). Reads no data | `-EIO` |
+| `ruya_saves_list(s, kind, &list, &count)`, `ruya_saves_list_free` | From the `slot.json` files, newest first: the info, `saved_at`, `size`, the picture's path, `fits` and `damaged` (its `slot.json` cannot be read). Reads no data | `-EIO`, also when one slot's folder cannot be opened: a list never just lacks a slot |
 | `ruya_saves_remove(s, kind, slot)` | The game's own delete; the console's older versions stay | `-ENOENT`, `-EBUSY` |
 | `ruya_saves_close(s)` | | |
 
 - **On any error `*data`, `*list` and `*s` are NULL.** `ruya_saves_open` sweeps leftovers of a cut write; it takes each slot's lock first and skips a slot that is being written.
-- **Any thread may use one `ruya_saves`.** Any call may say `-ENOMEM`: no memory or no file handle is left. That passes, and says nothing about the save. A read takes no lock: when a writer replaced the files under it, it starts again.
-- **Texts.** The library checks the characters of a title or progress text (controls, direction marks, invisible and private ones, markup, `://`, nothing visible). The placement rules of `text::check_plain` for combining marks, joiners and selectors need Unicode tables that a small file does not carry: the console applies them when it shows a text.
+- **Any thread may use one `ruya_saves`.** Any call may say `-ENOMEM`: no memory or no file handle is left. That passes, and says nothing about the save. `ruya_saves_close` comes after the last call has returned. A read takes no lock: when a writer replaced the files under it, it starts again.
+- **Texts.** The library checks the characters of a title or progress text (controls, direction marks, invisible and private ones, markup, `://`, nothing visible). The placement rules of `text::check_plain` for combining marks, joiners and selectors need Unicode tables that a small file does not carry. So a text that only they refuse is written and given back by the library, and is absent for the console's reader; the case files name such a title `console_title`.
+- **A game does not save over what it could not load.** It starts a new game by itself only after `-ENOENT`. After any other error of a read, or when it cannot parse the bytes, it tells the player and writes that slot only when they choose to: a write does replace a slot whose `compat` does not fit or that is damaged, and two writes replace `previous` as well. Both samples do this.
 - **Path-based, no fds** (ADR-066). It has no bus call and no dependency, and works the same off the console.
 - **Delivery:** CC0 C files (`samples/ruya-saves/ruya-saves.c`, `.h`) that a game copies, as `ruya-rom-set.c` is today; the schema is `api/saves/slot.schema.json`. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
 - **Limits:** a save 256 MiB, a state 1 GiB; picture PNG, at most 1 MiB and 1280 x 720 (640 x 360 is enough; a bigger one is left out and the save is made); 100 slots per game and kind.

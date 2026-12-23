@@ -398,12 +398,14 @@ static int json_string(struct json *j, char *out, size_t cap)
         c = *j->p == '\\' ? json_escape(j) : utf8_next(&j->p, j->end);
         if (c < 0)
             return -1;
-        if (c == 0)
-            c = 1; /* \u0000 would end a C string; no text or id of ours may have either */
         n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
         for (size_t i = n - 1; i > 0; i--, c >>= 6)
             b[i] = (char)(0x80 | (c & 0x3f));
         b[0] = (char)(n == 1 ? c : (0xf00 >> n & 0xff) | c);
+        /* \u0000 would end a C string. The byte 0xff stands for it: UTF-8 has none, so no other key is the
+         * same and no text or id of ours takes it. */
+        if (n == 1 && c == 0)
+            b[0] = (char)0xff;
         if (len + n < cap)
             memcpy(out + len, b, n);
         len += n;
@@ -797,7 +799,8 @@ static int fits(const ruya_saves *s, const struct version *g)
 
 /* --- The calls --------------------------------------------------------------------------------- */
 
-/* Calls `each` for every slot folder of the game, open; it returns 0 to go on. */
+/* Calls `each` for every slot folder of the game, open. A slot that fails does not stop the others;
+ * the first error is the answer. */
 static int for_each_slot(const ruya_saves *s, ruya_save_kind kind,
                          int (*each)(const ruya_saves *, ruya_save_kind, const char *slot, int dir, void *arg),
                          void *arg)
@@ -810,16 +813,21 @@ static int for_each_slot(const ruya_saves *s, ruya_save_kind kind,
     d = open_entries(folder);
     if (!d)
         r = fault(errno);
-    while (!r && (errno = 0, entry = readdir(d)) != NULL) {
-        int dir = name_ok(entry->d_name, 32) ? openat(folder, entry->d_name, OPEN_FOLDER) : -1;
-        if (dir < 0 && name_ok(entry->d_name, 32) && fault(errno) == -ENOMEM)
-            r = -ENOMEM;
-        if (dir < 0)
-            continue; /* not a slot: a file, a link, another name */
-        r = each(s, kind, entry->d_name, dir, arg);
-        close(dir);
+    while (d && (errno = 0, entry = readdir(d)) != NULL) {
+        int dir, e = 0;
+        if (!name_ok(entry->d_name, 32))
+            continue;
+        dir = openat(folder, entry->d_name, OPEN_FOLDER);
+        if (dir >= 0) {
+            e = each(s, kind, entry->d_name, dir, arg);
+            close(dir);
+        } else if (errno != ENOTDIR && errno != ELOOP && errno != ENOENT) { /* a file, a link, or gone: no slot */
+            e = fault(errno);
+        }
+        if (!r)
+            r = e;
     }
-    if (!r && errno)
+    if (d && !r && errno)
         r = fault(errno);
     if (d)
         closedir(d);
@@ -874,10 +882,12 @@ static int open_game(const char *game, const char *system, const char *title, co
         n = snprintf(s->base, sizeof s->base, "%s", base);
     else
         n = snprintf(s->base, sizeof s->base, "%s/.local/share", home ? home : "");
+    errno = ENOENT;
     fd = n < (int)sizeof s->base ? open(s->base, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
     if (fd < 0) {
+        int r = fault(errno) == -ENOMEM ? -ENOMEM : -ENOENT;
         ruya_saves_close(s);
-        return -ENOENT;
+        return r;
     }
     close(fd);
     for_each_slot(s, RUYA_SAVE, sweep_slot, NULL);
@@ -929,7 +939,7 @@ static int count_slot(const ruya_saves *s, ruya_save_kind kind, const char *slot
 /* The slot's folder; the first write of a slot makes it. */
 static int open_for_write(const ruya_saves *s, ruya_save_kind kind, const char *slot)
 {
-    int r, slots = 0, dir = open_folder(s, kind, slot, 0);
+    int slots = 0, dir = open_folder(s, kind, slot, 0);
     if (dir >= 0) {
         if (has_slot_json(dir))
             return dir;
@@ -937,9 +947,7 @@ static int open_for_write(const ruya_saves *s, ruya_save_kind kind, const char *
     } else if (dir != -ENOENT) {
         return dir;
     }
-    r = for_each_slot(s, kind, count_slot, &slots);
-    if (r < 0)
-        return r;
+    for_each_slot(s, kind, count_slot, &slots); /* one we cannot look at is no reason to refuse a save */
     if (slots >= RUYA_SAVES_MAX_SLOTS)
         return -EFBIG;
     dir = open_folder(s, kind, slot, 1);
@@ -987,7 +995,7 @@ static int commit(const ruya_saves *s, int dir, const ruya_save_info *info, stru
     struct slot_file f;
     struct sha256 sum;
     struct text json;
-    int r = load(dir, info->kind, &f);
+    int keep, r = load(dir, info->kind, &f);
     if (r == -ENOTSUP || r == -EIO || r == -ENOMEM)
         return r; /* a slot of a newer format, or one we cannot see, is not ours to replace */
     if (r != 0)
@@ -997,12 +1005,15 @@ static int commit(const ruya_saves *s, int dir, const ruya_save_info *info, stru
         return r;
 
     /* The old save becomes the previous one only when it is whole; else the one before it stays. */
-    r = f.has_current ? load_data(dir, info->kind, &f.current, NULL, NULL) : -EBADMSG;
-    if (r == -ENOMEM)
-        return r;
-    if (r == 0) {
-        f.has_previous = info->kind == RUYA_SAVE || f.current.size <= MAX_PREVIOUS_STATE;
-        f.previous = f.current;
+    keep = info->kind == RUYA_SAVE || f.current.size <= MAX_PREVIOUS_STATE;
+    if (f.has_current && (keep || f.has_previous)) { /* else its bytes decide nothing: do not read them */
+        r = load_data(dir, info->kind, &f.current, NULL, NULL);
+        if (r == -ENOMEM)
+            return r;
+        if (r == 0) {
+            f.has_previous = keep;
+            f.previous = f.current;
+        }
     }
     if (f.previous.n >= g->n)
         f.has_previous = 0; /* its file is gone, and the number is about to be another file's */
@@ -1036,7 +1047,7 @@ static int commit(const ruya_saves *s, int dir, const ruya_save_info *info, stru
     }
     /* 4. The rename itself on the disk; only then may the files go that the old slot.json names. */
     if (fsync(dir) != 0)
-        return fault(errno);
+        return -EIO; /* also when the disk is full: the new save may be the one that is there */
     sweep(dir, &f, 1);
     return 0;
 }
@@ -1074,14 +1085,14 @@ int ruya_saves_read(ruya_saves *s, ruya_save_kind kind, const char *slot, void *
         return dir;
     r = load(dir, kind, &f);
     for (int tries = 0; r == 0; tries++) {
-        uint64_t n = f.current.n;
+        struct version tried = f.current;
         r = fits(s, &f.current) ? load_data(dir, kind, &f.current, data, len) : -ENOTSUP;
         if (r != -EBADMSG)
             break;
         /* Damaged, or a writer replaced it since we read slot.json (a reader takes no lock, so it
          * never makes a write fail): look again, and use the previous one when nothing changed. */
         r = load(dir, kind, &f);
-        if (r == 0 && (f.current.n == n || tries == 4)) {
+        if (r == 0 && ((f.current.n == tried.n && is(f.current.sha256, tried.sha256)) || tries == 4)) {
             r = !f.has_previous ? -EBADMSG : !fits(s, &f.previous) ? -ENOTSUP
                                            : load_data(dir, kind, &f.previous, data, len);
             r = r == 0 ? 1 : r;

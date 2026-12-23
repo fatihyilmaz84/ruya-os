@@ -11,7 +11,7 @@ A tiny game that does what the [RuyaOS developer guide](../../docs/developers/RE
 | The game is listed in the Games row (`Categories=Game;` in the desktop entry) | `data/org.example.HelloGame.desktop` |
 | Controller (hot-plug, dead zone, D-pad) with keyboard fallback | `src/main.c` |
 | Full screen, drawn for 1920x1080 and scaled; text 24 px or larger; nothing outside the safe area | `src/main.c` (`draw`), `src/game.h` (`SAFE_X`, `SAFE_Y`) |
-| A save slot with a title and a progress line, whole or not at all, with a fallback to the one before it | `src/game.c` (`game_save`, `game_load`), the library [`ruya-saves`](../ruya-saves/README.md) |
+| A save slot with a title and a progress line, whole or not at all, with a fallback to the one before it; a save that cannot be loaded is kept until the player replaces it | `src/game.c` (`game_save`, `game_load`), the library [`ruya-saves`](../ruya-saves/README.md) |
 | `SIGTERM` saves and exits within 5 s (the player can Force quit from 5 s on; the service sends `SIGKILL` after up to 30 s) | `src/main.c` (`on_term`, end of `main`) |
 
 **Why C and SDL3.** The freedesktop runtime already contains SDL 3 (and SDL 2 through `sdl2-compat`), and its SDK has the compiler, so the manifest has one module and no downloads. Python with pygame-ce was considered: the runtime does not have it, so it would need a module for pygame and for SDL. SDL is also what most game engines use for controllers, so the input code carries over.

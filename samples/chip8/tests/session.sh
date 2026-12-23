@@ -85,6 +85,11 @@ data() {
     echo "$1/data-$(sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$1/slot.json")"
 }
 
+# kept <state's folder>: its files and their bytes, to see that nothing wrote there.
+kept() {
+    (cd "$1" && sha256sum -- *)
+}
+
 # forget <state's folder>: the player has no state of that ROM any more.
 forget() {
     rm -f "$1"/slot.json "$1"/data-*
@@ -167,9 +172,30 @@ settle
 has bak.log "save: resume is damaged, restored the one before it"
 lacks bak.log "display hash: $hash60"
 sed -i 's/chip8-1/chip8-0/' "$state/slot.json"
+before=$(kept "$state")
 settle
 "$player" --held --headless 0 > "$work/other.log" 2>&1 || fail "the player failed with another version's state"
-has other.log "save: none, a new game (Operation not supported)"
+has other.log "save: not loaded, a new game (Operation not supported)"
+has other.log "not saved: resume could not be loaded and is kept"
+[ "$(kept "$state")" = "$before" ] || fail "the state of another version was written over"
+# The same in the window (no screen, no sound): nobody answers its question, and it is stopped.
+settle
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$player" --held > "$work/ask.log" 2>&1 &
+player_pid=$!
+wait_for ask.log "chip8: Where you stopped could not be loaded: another version saved it."
+kill -TERM "$player_pid"
+finish ask.log
+has ask.log "not saved: resume could not be loaded and is kept"
+[ "$(kept "$state")" = "$before" ] || fail "the question was not answered, and the state was written over"
+# Whole for the library, but no machine of this ROM.
+sed -i 's/chip8-0/chip8-1/' "$state/slot.json"
+printf 'hello' > "$(data "$state")"
+sed -i "/\"current\"/s/\"size\": [0-9]*, \"sha256\": \"[0-9a-f]*\"/\"size\": 5, \"sha256\": \"$(printf hello | sha256sum | cut -d' ' -f1)\"/" "$state/slot.json"
+before=$(kept "$state")
+settle
+"$player" --held --headless 0 > "$work/parse.log" 2>&1 || fail "the player failed with a state that is no machine"
+has parse.log "save: not loaded, a new game (Bad message)"
+[ "$(kept "$state")" = "$before" ] || fail "a state the player cannot read was written over"
 forget "$state"
 settle
 "$player" --held --headless 0 > "$work/fresh.log" 2>&1 || fail "the player failed with no save"

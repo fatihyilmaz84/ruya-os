@@ -72,12 +72,16 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 
 | Field | Rule |
 |---|---|
-| `title`, `progress` | One plain line, at most 80 and 120 characters: "Harbour gate", "Chapter 3". A line break, a control or invisible character, markup (`<b`) or a web address is refused with `-EINVAL` |
+| `title`, `progress` | One plain line, at most 80 and 120 characters: "Harbour gate", "Chapter 3". A line break, a control or invisible character, markup (`<b`) or a web address is refused with `-EINVAL`. When the player typed the title and the write says `-EINVAL`, write again without it: a name must not cost the save |
 | `play_seconds` | Time played so far |
 | `autosave` | 1 when the game saved by itself |
 | `picture`, `picture_len` | A PNG of the moment, at most 1 MiB and 1280 x 720; 640 x 360 is enough. One that is no PNG or is too big is left out: the save is made and the call returns 1 |
 | `compat` | The id of the layout of your bytes, `[A-Za-z0-9._+-]{1,64}`; required in a state, see below |
 | `format_id` | A save only: `sram` when the bytes are a cartridge's raw battery memory and nothing else |
+
+**When to write.** Call `ruya_saves_write` once when the player's save is complete, not for every block your engine writes: each call waits for the disk and replaces the previous save. A write is whole for one slot, not across slots. Keep what must change together in one slot; if you split one file into several slots, your loader must accept any mix of old and new ones.
+
+**Taking over an existing save file.** When the slot does not exist (`-ENOENT`) and your old file does, read the old file once and write its bytes into the slot. Delete the old file only after `ruya_saves_write` returned 0 or 1.
 
 **Several games in one app.** The first argument of `ruya_saves_open` is NULL for an app that is one game, else your own id for the game (`[a-z0-9][a-z0-9._-]{0,63}`), with its name in `options.game_title`. **An emulator** uses `ruya_saves_open_rom` with the SHA-1 of the ROM's record (`hashes.sha1`, see [ROMs](roms.md)): not the entry id, which changes when the player imports the ROM again, and not a hash you make yourself, which counts a copier header.
 
@@ -93,14 +97,21 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 | write `-ENOSPC` | The disk is full; the old save is whole | Tell the player, offer to try again |
 | write `-EBUSY` | Another thread or program is writing this slot | Try again |
 | write `-EFBIG` | A save above 256 MiB, a state above 1 GiB, or a 101st slot of that kind | Fewer or smaller saves |
-| write or read `-ENOTSUP` | A newer version of the format, or a `compat` this build does not list | Show it, do not load it; it is not written over |
+| read `-ENOTSUP` | Another version made it: a `compat` this build does not list, or a newer version of the format | Show it, do not load it. A write **would** replace it when only the `compat` does not fit |
+| write `-ENOTSUP` | The slot is of a newer version of the format; it is not written over | Use another slot |
+| write `-EINVAL` | A text or a name the rules refuse, or a state without `compat`; nothing was written | Without the player's title, try again; else a mistake in your code |
 | read `1` | The last save was damaged; this is the one before it | Load it and say so |
 | read `-ENOENT` | No such slot | A new game |
-| read `-EBADMSG` | Nothing whole is in the slot | Say so; the next write replaces it |
+| open `-ENOENT` | No data folder: `$XDG_DATA_HOME` does not exist. On the console it always does | Tell the player that nothing can be saved |
+| read `-EBADMSG` | Nothing whole is in the slot | Say so, and ask before you write there |
 | `-ENOMEM` | No memory or no file handle is left; the save is as it was | Free some, try again |
-| `-EIO` | The disk failed. After a write the new save may be there or not, but one of the two is | Tell the player |
+| `-EIO` | The disk failed. After a write the new save may be there or the old one, whole either way | Tell the player |
 
-**Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
+**Do not save over what you could not load.** Start a new game by itself only after `-ENOENT`. After any other error from `ruya_saves_read`, or when your own game cannot parse the bytes it got, tell the player and write that slot only when they choose to: two writes replace both the save and the one before it. The same holds when `ruya_saves_open` fails with `-ENOMEM`: the saves are there, you did not see them. `game_load` and `game_save` in [`samples/hello-game/src/game.c`](../../samples/hello-game/src/game.c) do it.
+
+**Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it; call `ruya_saves_close` only after the last call in every thread has returned. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.
+
+**Testing off the console.** Set `XDG_DATA_HOME` to an empty folder that exists, and look at what is in it: `mkdir -p /tmp/my-saves && XDG_DATA_HOME=/tmp/my-saves ./my-game`.
 
 ### Save states
 
@@ -236,7 +247,7 @@ find $XDG_DATA_HOME $XDG_CONFIG_HOME $XDG_CACHE_HOME -type f -mmin -5
 
 - [ ] Saves are under `$XDG_DATA_HOME` (not cache, not `/tmp`, not a host path).
 - [ ] Saves are written with `ruya-saves`, or atomically with the previous one kept as `.bak`.
-- [ ] A save that cannot be written tells the player; a damaged one falls back to the one before it.
+- [ ] A save that cannot be written tells the player; a damaged one falls back to the one before it; one that cannot be loaded is not written over unless the player says so.
 - [ ] `SIGTERM` writes any pending save and exits (status `0`) well within 5 seconds (the player can Force quit from 5 s on; the service's `SIGKILL` comes after up to 30 s).
 - [ ] Rebuildable data is in `$XDG_CACHE_HOME`.
 - [ ] No `--filesystem=home` or `--filesystem=host` in the Flatpak manifest.

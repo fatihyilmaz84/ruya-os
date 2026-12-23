@@ -61,6 +61,7 @@ static struct {
     long fail_at;      /* fail this one with fail_errno */
     int fail_errno;
     const char *failed; /* the call that was failed */
+    char failed_name[64]; /* what an openat that was failed was to open */
     int stutter;       /* write 7 bytes at a time, and be interrupted before each */
     int disk;          /* keep the copy of what was synced */
     void (*on_data)(void); /* called once, before a data file is opened */
@@ -232,8 +233,10 @@ int __wrap_openat(int dir, const char *name, int flags, ...)
     int fd;
     if (strncmp(name, "data-", 5) == 0)
         run_once(&t.on_data);
-    if (fails(flags & O_CREAT ? "create" : "openat"))
+    if (fails(flags & O_CREAT ? "create" : "openat")) {
+        snprintf(t.failed_name, sizeof t.failed_name, "%.63s", name);
         return -1;
+    }
     fd = __real_openat(dir, name, flags, 0600);
     if (fd >= 0 && (flags & O_CREAT)) {
         note("create", dir, name);
@@ -704,9 +707,10 @@ static void test_faults(const struct change *c)
             saved = old_or_new(c, "data");
             if (error[e] == ENOSPC && c->change != change_remove && t.failed &&
                 strstr("mkdirat create write fsync", t.failed))
-                CHECK(r == -ENOSPC && (!saved || renamed)); /* a full disk: said so, the old save is there */
+                CHECK(r == (renamed ? -EIO : -ENOSPC)); /* a full disk: said so, the old save is there */
             CHECK(r != 0 || saved); /* 0 is only said of a save that is there */
-            CHECK(r == 0 || !saved || renamed); /* an error leaves the old one, but when the last sync fails */
+            if (r != 0 && c->change != change_remove) /* only -EIO, of the last sync, may leave the new one */
+                CHECK(renamed ? r == -EIO : !saved);
         }
     }
 }
@@ -884,6 +888,11 @@ static void write_twice(void)
     CHECK(write_text(racing, "slot1", "two") == 0 && write_text(racing, "slot1", "three") == 0);
 }
 
+static void write_same_number(void)
+{
+    CHECK(unlink(in("%s/data-1", save1)) == 0 && change_write(racing) == 0);
+}
+
 static void test_two_threads(void)
 {
     what = "two threads on one slot";
@@ -896,6 +905,14 @@ static void test_two_threads(void)
     CHECK(same(read_text(racing, RUYA_SAVE, "slot1"), "0 three"));
     t.on = 0;
     CHECK(!t.on_data);
+    /* The number of the save that is replaced may come back, when its data file was lost. */
+    CHECK(ruya_saves_remove(racing, RUYA_SAVE, "slot1") == 0);
+    before_one(racing);
+    t.on_data = write_same_number;
+    t.on = 1;
+    CHECK(same(read_text(racing, RUYA_SAVE, "slot1"), "0 new"));
+    t.on = 0;
+    CHECK(!t.on_data && same(names(save1), "data-1 slot.json "));
     /* A write whose folder is deleted before it has the lock must not land in the deleted folder. */
     t.on_lock = remove_it;
     t.on = 1;
@@ -903,6 +920,57 @@ static void test_two_threads(void)
     t.on = 0;
     CHECK(change_write(racing) == 0 && same(read_text(racing, RUYA_SAVE, "slot1"), "0 new"));
     ruya_saves_close(racing);
+}
+
+/* A slot folder that cannot be opened is an error of the list, which never just lacks a slot; the other
+ * slots can still be written. */
+static void test_unreadable_slot(void)
+{
+    int done = 0, errors = 0, seen = 0;
+    what = "a slot that cannot be opened";
+    for (long k = 1; !done; k++) {
+        ruya_saves *s;
+        ruya_save_item *list;
+        size_t count;
+        int r;
+        new_data();
+        s = open_data();
+        before_two(s);
+        CHECK(write_text(s, "slot2", "two") == 0);
+        memset(&t, 0, sizeof t);
+        t.fail_at = k;
+        t.fail_errno = EACCES;
+        t.on = 1;
+        r = ruya_saves_list(s, RUYA_SAVE, &list, &count);
+        t.on = 0;
+        done = t.calls < k;
+        CHECK(r == 0 ? count == 2 : r == -EIO && !list);
+        errors += r != 0;
+        ruya_saves_list_free(list, count);
+        ruya_saves_close(s);
+    }
+    CHECK(errors >= 5); /* three folders on the way and the two slots, at least */
+    done = 0;
+    for (long k = 1; !done; k++) { /* the first write of a slot looks at the others, to count them */
+        ruya_saves *s;
+        int r;
+        new_data();
+        s = open_data();
+        before_one(s);
+        memset(&t, 0, sizeof t);
+        t.fail_at = k;
+        t.fail_errno = EACCES;
+        t.on = 1;
+        r = write_text(s, "slot2", "new");
+        t.on = 0;
+        done = t.calls < k;
+        if (strcmp(t.failed_name, "slot1") == 0) {
+            CHECK(r == 0);
+            seen = 1;
+        }
+        ruya_saves_close(s);
+    }
+    CHECK(seen);
 }
 
 /* A program that is out of file handles for a moment gets an error: neither the older save as if the
@@ -928,6 +996,14 @@ static void test_no_handles(void)
         done = t.calls < k;
         if (t.failed && strstr("openat", t.failed))
             CHECK(same(got, strerror(ENOMEM)));
+        t.on = 0;
+        if (k == 1) { /* the data folder: "none" would be a new game */
+            ruya_saves *none = s;
+            t.calls = 0;
+            t.on = 1;
+            CHECK(ruya_saves_open(NULL, NULL, &none) == -ENOMEM && !none);
+        }
+        t.on = 1;
         t.calls = 0;
         t.failed = NULL;
         r = ruya_saves_list(s, RUYA_SAVE, &list, &count);
@@ -994,6 +1070,14 @@ static void test_states(void)
     CHECK(same(names(slot), "data-3 data-4 slot.json "));
     CHECK(ruya_saves_write(s, &i, big, sizeof big) == 0 && ruya_saves_write(s, &i, "b", 1) == 0);
     CHECK(same(names(slot), "data-6 slot.json "));
+    /* And with none kept before it, its bytes are not read to no use. */
+    CHECK(ruya_saves_write(s, &i, big, sizeof big) == 0 && ruya_saves_write(s, &i, big, sizeof big) == 0);
+    CHECK(same(names(slot), "data-8 slot.json "));
+    memset(&t, 0, sizeof t);
+    t.on = 1;
+    CHECK(ruya_saves_write(s, &i, "c", 1) == 0);
+    t.on = 0;
+    CHECK(t.calls < 200); /* its 16 MiB are a thousand reads */
     ruya_saves_close(plain);
     ruya_saves_close(s);
 }
@@ -1194,6 +1278,7 @@ int main(void)
     test_newer_format();
     test_lock();
     test_two_threads();
+    test_unreadable_slot();
     test_no_handles();
     test_states();
     test_refused();

@@ -6,17 +6,76 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "../src/game.h"
 
+/* While `on`, the program can open no more files: a load fails, though the save is good. */
+static void no_handles(int on)
+{
+    struct rlimit limit;
+    assert(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+    limit.rlim_cur = on ? 0 : limit.rlim_max;
+    assert(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+}
+
+/* What the game does when it starts, collects a coin and is stopped, with a save it cannot load: it
+ * writes nothing by itself, and `best` in the slot is what it was. */
+static void play_on(GameSaves *s, int err)
+{
+    GameState g = {.score = 1, .best = 1};
+    assert(s->failed == err);
+    for (int i = 0; i < 3; i++)
+        assert(game_save(s, &g, 1) == -ECANCELED);
+}
+
+static void test_not_loaded(void)
+{
+    GameState best = {.score = 900, .best = 900}, g = {0};
+    GameSaves s, later;
+    ruya_save_info info = {.kind = RUYA_SAVE, .slot = GAME_SLOT};
+    void *data;
+    size_t len;
+    assert(game_open(&s) == 0 && game_save(&s, &best, 1) == 0);
+
+    /* No file handle for a moment, at the load and at the open. */
+    no_handles(1);
+    assert(game_load(&s, &g) == -ENOMEM);
+    assert(game_open(&later) == -ENOMEM && !later.saves);
+    no_handles(0);
+    play_on(&s, -ENOMEM);
+    play_on(&later, -ENOMEM);
+    assert(game_load(&s, &g) == 0 && g.best == 900 && s.failed == 0);
+    /* The player may choose to replace it, and then the game goes on saving. */
+    best.best = 901;
+    assert(game_save(&later, &best, 0) == 0 && later.failed == 0 && game_save(&later, &best, 1) == 0);
+    game_close(&later);
+
+    /* Bytes of another version of the game. */
+    assert(ruya_saves_write(s.saves, &info, "hello-game 2\n", 13) == 0);
+    assert(game_load(&s, &g) == -EBADMSG);
+    play_on(&s, -EBADMSG);
+    assert(ruya_saves_read(s.saves, RUYA_SAVE, GAME_SLOT, &data, &len) == 0 && len == 13);
+    free(data);
+
+    /* A save for other builds only. */
+    info.compat = "hello-9";
+    assert(ruya_saves_write(s.saves, &info, "x", 1) == 0);
+    assert(game_load(&s, &g) == -ENOTSUP);
+    play_on(&s, -ENOTSUP);
+    assert(ruya_saves_remove(s.saves, RUYA_SAVE, GAME_SLOT) == 0);
+    game_close(&s);
+}
+
 int main(void)
 {
     char dir[] = "/tmp/hello-game-test-XXXXXX", path[300];
-    ruya_saves *saves;
+    GameSaves s;
     assert(mkdtemp(dir));
     assert(setenv("XDG_DATA_HOME", dir, 1) == 0);
-    assert(ruya_saves_open(NULL, NULL, &saves) == 0);
+    test_not_loaded();
+    assert(game_open(&s) == 0);
 
     /* A round trip keeps every field. */
     GameState a = {.score = 3, .best = 9, .plays = 2, .played_s = 41, .px = 100.5f, .py = 200.5f, .cx = 300.5f, .cy = 400.5f};
@@ -35,16 +94,16 @@ int main(void)
     /* No save at all: a new game. */
     GameState g;
     memset(&g, 0, sizeof g);
-    assert(game_load(saves, &g) == -ENOENT);
+    assert(game_load(&s, &g) == -ENOENT && s.failed == 0);
 
     /* Two saves; the slot says what the player sees. */
-    assert(game_save(saves, &a, 1) == 0);
+    assert(game_save(&s, &a, 1) == 0);
     a.score = 4;
-    assert(game_save(saves, &a, 0) == 0);
-    assert(game_load(saves, &g) == 0 && g.score == 4);
+    assert(game_save(&s, &a, 0) == 0);
+    assert(game_load(&s, &g) == 0 && g.score == 4);
     ruya_save_item *list;
     size_t count;
-    assert(ruya_saves_list(saves, RUYA_SAVE, &list, &count) == 0 && count == 1);
+    assert(ruya_saves_list(s.saves, RUYA_SAVE, &list, &count) == 0 && count == 1);
     assert(strcmp(list[0].info.title, "Coins 4") == 0 && strcmp(list[0].info.progress, "Best 9") == 0);
     assert(list[0].info.play_seconds == 41 && !list[0].info.autosave);
     ruya_saves_list_free(list, count);
@@ -53,11 +112,11 @@ int main(void)
     snprintf(path, sizeof path, "%s/saves/main/slot1/data-2", dir);
     FILE *f = fopen(path, "wb");
     assert(f && fputs("hello-game 1\nscore=9", f) >= 0 && fclose(f) == 0);
-    assert(game_load(saves, &g) == 1 && g.score == 3);
+    assert(game_load(&s, &g) == 1 && g.score == 3);
 
     /* Leave nothing behind: a delete removes the slot's folder, then the empty ones go. */
-    assert(ruya_saves_remove(saves, RUYA_SAVE, GAME_SLOT) == 0);
-    ruya_saves_close(saves);
+    assert(ruya_saves_remove(s.saves, RUYA_SAVE, GAME_SLOT) == 0);
+    game_close(&s);
     snprintf(path, sizeof path, "%s/saves/main", dir);
     assert(rmdir(path) == 0);
     snprintf(path, sizeof path, "%s/saves", dir);

@@ -144,19 +144,14 @@ static void lifecycle_save_done(sd_bus *bus)
 /* The states of this ROM. The name is the record's SHA-1, never the entry id (random) and never a hash
  * made here (the record's leaves a copier header out). A ROM from a path has no record: its folder is
  * the app's own id for it, the CRC-32 of its bytes. */
-static ruya_saves *open_states(const struct door_rom *rom, const Chip8 *m)
+static int open_states(const struct door_rom *rom, const Chip8 *m, ruya_saves **saves)
 {
     static const char *const accepts[] = {COMPAT, NULL};
     const ruya_saves_options options = {.accepts = accepts};
     char game[16];
-    ruya_saves *saves;
-    int err;
     snprintf(game, sizeof game, "crc-%08x", (unsigned)m->rom_crc);
-    err = rom->sha1[0] ? ruya_saves_open_rom(rom->sha1, SYSTEM_ID, rom->title, &options, &saves)
-                       : ruya_saves_open(game, &options, &saves);
-    if (err < 0)
-        fprintf(stderr, "chip8: cannot use the saves: %s\n", strerror(-err));
-    return saves;
+    return rom->sha1[0] ? ruya_saves_open_rom(rom->sha1, SYSTEM_ID, rom->title, &options, saves)
+                        : ruya_saves_open(game, &options, saves);
 }
 
 /* Restores the state of this ROM into `m`: 0, 1 (the last one was damaged: the one before it) or a
@@ -166,7 +161,7 @@ static int load_state(ruya_saves *saves, Chip8 *m)
     Chip8 saved;
     void *data = NULL;
     size_t len = 0;
-    int r = saves ? ruya_saves_read(saves, RUYA_STATE, STATE_SLOT, &data, &len) : -ENOENT;
+    int r = ruya_saves_read(saves, RUYA_STATE, STATE_SLOT, &data, &len);
     if (r >= 0 && (chip8_restore(&saved, data, len) != 0 || saved.rom_crc != m->rom_crc || saved.rom_len != m->rom_len))
         r = -EBADMSG; /* whole, but not a machine of this ROM */
     if (r >= 0) {
@@ -177,13 +172,17 @@ static int load_state(ruya_saves *saves, Chip8 *m)
     return r;
 }
 
-static void save_state(ruya_saves *saves, const Chip8 *m, const char *why)
+static void save_state(ruya_saves *saves, const struct door_rom *rom, const Chip8 *m, const char *why)
 {
     uint8_t buf[CHIP8_SAVE_SIZE];
     size_t n = chip8_serialise(m, buf, sizeof buf);
     ruya_save_info info = {.kind = RUYA_STATE, .slot = STATE_SLOT, .title = "Where you stopped", .autosave = 1,
                            .compat = COMPAT};
-    int err = saves ? ruya_saves_write(saves, &info, buf, n) : -ENOENT;
+    ruya_saves *again = NULL;
+    int err = saves ? 0 : open_states(rom, m, &again); /* it could not be opened at the start */
+    if (err == 0)
+        err = ruya_saves_write(saves ? saves : again, &info, buf, n);
+    ruya_saves_close(again);
     if (err >= 0)
         printf("saved %s (%s)\n", STATE_SLOT, why);
     else
@@ -219,13 +218,15 @@ static void text(SDL_Renderer *r, float x, float y, const char *fmt, ...)
     SDL_SetRenderScale(r, 1.0f, 1.0f);
 }
 
-/* One line of text on a plain screen. */
-static void draw_message(struct app *a, const char *line)
+/* One line of text on a plain screen, or two (`below` is NULL: one). */
+static void draw_message(struct app *a, const char *line, const char *below)
 {
     SDL_SetRenderDrawColor(a->renderer, 14, 18, 36, 255);
     SDL_RenderClear(a->renderer);
     SDL_SetRenderDrawColor(a->renderer, 240, 244, 255, 255);
     text(a->renderer, 96.0f, 480.0f, "%s", line);
+    if (below)
+        text(a->renderer, 96.0f, 528.0f, "%s", below);
     SDL_RenderPresent(a->renderer);
 }
 
@@ -253,7 +254,7 @@ static int wait_events(struct app *a, const char *line)
                 g_terminate = 1;
             handle_pad_event(a, &e);
         }
-        draw_message(a, line);
+        draw_message(a, line, NULL);
     }
     return !g_terminate && !g_stopping;
 }
@@ -301,13 +302,53 @@ static void show_message(struct app *a, const char *message)
         }
         if (done)
             break;
-        draw_message(a, message);
+        draw_message(a, message, NULL);
         if (a->bus) {
             while (sd_bus_process(a->bus, NULL) > 0)
                 ;
         }
         SDL_Delay(50);
     }
+}
+
+/* The state there is could not be loaded (`err`), and may still be good: another version made it, or no
+ * memory was left. So a new game does not save over it unless the player says so. 1: they do. */
+static int ask_replace(struct app *a, int err)
+{
+    char line[DOOR_MESSAGE];
+    snprintf(line, sizeof line, "Where you stopped could not be loaded: %s.",
+             err == -ENOTSUP   ? "another version saved it"
+             : err == -EBADMSG ? "it is damaged"
+                               : "the console had a problem");
+    printf("chip8: %s\n", line);
+    fflush(stdout);
+    if (a->headless)
+        return 0; /* nobody to ask */
+    SDL_PumpEvents(); /* a button of before the question is no answer */
+    SDL_FlushEvent(SDL_EVENT_KEY_DOWN);
+    SDL_FlushEvent(SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+    while (!g_terminate && !g_stopping) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            handle_pad_event(a, &e);
+            if (e.type == SDL_EVENT_QUIT)
+                g_terminate = 1;
+            if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) ||
+                (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_RETURN))
+                return 1;
+            if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) ||
+                (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE))
+                return 0;
+        }
+        draw_message(a, line, a->pad ? "A: start again and replace it   B: keep it, play without saving"
+                                     : "Enter: start again and replace it   Esc: keep it, play without saving");
+        if (a->bus) {
+            while (sd_bus_process(a->bus, NULL) > 0)
+                ;
+        }
+        SDL_Delay(50);
+    }
+    return 0;
 }
 
 /* The ROM, from the door. 0 with the ROM, 1 with `message`. */
@@ -545,7 +586,7 @@ int main(int argc, char **argv)
     long frames = 0;
     const char *rom_path = NULL;
     struct sigaction sa;
-    int i, from, answered = 0;
+    int i, from, may_save, answered = 0;
 
     memset(&app, 0, sizeof app);
     app.headless = 0;
@@ -627,22 +668,30 @@ int main(int argc, char **argv)
         goto out;
     }
 
-    saves = open_states(rom, m);
-    from = load_state(saves, m);
+    from = open_states(rom, m, &saves);
+    if (from == 0)
+        from = load_state(saves, m);
     if (from == 0)
         printf("save: restored %s\n", STATE_SLOT);
     else if (from == 1)
         printf("save: %s is damaged, restored the one before it\n", STATE_SLOT);
-    else
+    else if (from == -ENOENT)
         printf("save: none, a new game (%s)\n", strerror(-from));
+    else
+        printf("save: not loaded, a new game (%s)\n", strerror(-from));
+    may_save = from >= 0 || from == -ENOENT || ask_replace(&app, from);
 
     if (app.headless) {
         run_headless(&app, m, frames);
     } else if (run_window(&app, m) != 0) {
         goto out; /* the ROM stopped itself: nothing worth saving */
     }
-    printf("%s, saving\n", g_stopping ? "Stopping" : g_terminate ? "SIGTERM" : "done");
-    save_state(saves, m, g_stopping ? "stopping" : g_terminate ? "sigterm" : "quit");
+    if (may_save) {
+        printf("%s, saving\n", g_stopping ? "Stopping" : g_terminate ? "SIGTERM" : "done");
+        save_state(saves, rom, m, g_stopping ? "stopping" : g_terminate ? "sigterm" : "quit");
+    } else {
+        printf("not saved: %s could not be loaded and is kept\n", STATE_SLOT);
+    }
     if (app.bus && g_stopping) {
         lifecycle_save_done(app.bus);
         answered = 1;

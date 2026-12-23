@@ -20,7 +20,7 @@ A file is one object: `about`, and `cases`, a list. A case is one slot folder an
 | `folder` | `link`: the slot folder itself is a symbolic link to a folder with these files |
 | `read` | What reading the slot gives, below |
 | `data` | The bytes it gives, as text; only with `current` and `previous` |
-| `list` | What a list of the slots says of it, or `null` when the slot is not listed. Only the keys that are there are compared. `game_title` and `system` are for a reader that shows them (the console); the library does not give them to a game |
+| `list` | What a list of the slots says of it, or `null` when the slot is not listed. Only the keys that are there are compared. `game_title` and `system` are for a reader that shows them (the console); the library does not give them to a game. `console_title` is the title for a reader with all the rules of `text::check_plain`, where it differs from `title`: see below |
 | `left` | The names that are left in the folder after the leftovers of a cut write are cleared |
 
 | `read` | The library's answer | Meaning |
@@ -32,4 +32,6 @@ A file is one object: `about`, and `cases`, a list. A case is one slot folder an
 | `unsupported` | `-ENOTSUP` | Another version made it: its `compat` or its `format` does not fit |
 | `refused` | `-EIO` | The slot's folder is not a folder of its own (a link) |
 
-A text that breaks the rules of a `title` or `progress` never makes a slot damaged: it reads as if it were absent (`null` in `list`).
+A text that breaks the rules of a `title` or `progress` never makes a slot damaged: it reads as if it were absent (`null` in `list`). **The two readers differ in one place:** the library checks the characters of a text, the console also where marks, joiners and selectors stand (`text::check_plain`). A text that only those placement rules refuse is given to the game and is absent in the console; such a case has `console_title`.
+
+Whether a save **fits** is looked at before its bytes: a last save that does not fit is `unsupported`, also when its bytes are damaged, and the one before it is not given in its place.

@@ -92,7 +92,8 @@ static float deadzone(float v)
     return fabsf(v) < 0.2f ? 0.0f : v;
 }
 
-static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int saved_flash)
+/* `lost`: the save there is could not be loaded. `flash`: just saved (above 0), or not (below). */
+static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int lost, int flash)
 {
     SDL_SetRenderDrawColor(renderer, 14, 18, 36, 255);
     SDL_RenderClear(renderer);
@@ -106,22 +107,28 @@ static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int s
     text(renderer, SAFE_X, SAFE_Y, "Coins %d   Best %d", g->score, g->best);
     text(renderer, SAFE_X, SAFE_Y + 36, have_pad ? "Stick or D-pad: move   A: save now"
                                                  : "Arrows: move   Enter: save now");
-    if (saved_flash > 0)
-        text(renderer, WORLD_W - SAFE_X - 24 * 5, SAFE_Y, "Saved");
+    if (lost)
+        text(renderer, SAFE_X, SAFE_Y + 72, "Your save could not be loaded. It is kept until you replace it: %s",
+             have_pad ? "A" : "Enter");
+    if (flash != 0)
+        text(renderer, WORLD_W - SAFE_X - 24 * 9, SAFE_Y, flash > 0 ? "Saved" : "Not saved");
 }
 
-/* Saves, and says so. The write waits for the disk; a game with more to draw than two squares does it
- * on a worker thread. */
-static void save_now(ruya_saves *saves, const GameState *g, const char *why)
+/* Saves, and says so. Whether it is saved. The write waits for the disk; a game with more to draw than
+ * two squares does it on a worker thread. */
+static int save_now(GameSaves *saves, const GameState *g, const char *why)
 {
     int by_player = strcmp(why, "button") == 0 || strcmp(why, "key") == 0;
-    int err = saves ? game_save(saves, g, !by_player) : -ENOENT;
+    int err = game_save(saves, g, !by_player);
     if (err >= 0)
         printf("hello-game: saved (%s) score=%d best=%d plays=%d played=%us\n", why, g->score,
                g->best, g->plays, g->played_s);
+    else if (err == -ECANCELED)
+        printf("hello-game: not saved (%s): the save that could not be loaded is kept\n", why);
     else
         fprintf(stderr, "hello-game: cannot save (%s): %s\n", why, strerror(-err));
     fflush(stdout);
+    return err >= 0;
 }
 
 int main(int argc, char **argv)
@@ -158,7 +165,7 @@ int main(int argc, char **argv)
 
     if (shot) {
         GameState demo = {.score = 7, .best = 12, .px = 760, .py = 520, .cx = 1180, .cy = 400};
-        draw(renderer, &demo, 0, 0);
+        draw(renderer, &demo, 0, 0, 0);
         SDL_Surface *picture = SDL_RenderReadPixels(renderer, NULL);
         int ok = picture && SDL_SavePNG(picture, shot);
         printf("hello-game: screenshot %s: %s\n", shot, ok ? "written" : SDL_GetError());
@@ -168,26 +175,28 @@ int main(int argc, char **argv)
     }
     open_audio();
 
-    ruya_saves *saves;
+    GameSaves saves;
     GameState g;
     memset(&g, 0, sizeof g);
     game_new(&g, next_random());
-    int from = ruya_saves_open(NULL, NULL, &saves); /* one game, no options */
+    int from = game_open(&saves);
     if (from == 0)
-        from = game_load(saves, &g);
+        from = game_load(&saves, &g);
     if (from >= 0)
         printf("hello-game: loaded %s (score=%d best=%d plays=%d)\n",
                from == 0 ? "the save" : "the save before a damaged one", g.score, g.best, g.plays);
+    else if (saves.failed)
+        printf("hello-game: the save could not be loaded (%s): it is kept, a new game\n", strerror(-from));
     else
         printf("hello-game: no save, new game (%s)\n", strerror(-from));
     g.plays++;
-    save_now(saves, &g, "start"); /* the save slot exists from the first second */
+    save_now(&saves, &g, "start"); /* the save slot exists from the first second */
 
     SDL_Gamepad *pad = NULL;
     int running = 1;
     Uint64 last = SDL_GetTicks();
     Uint64 second = 0; /* milliseconds of play not yet added to played_s */
-    int saved_flash = 0;
+    int flash = 0; /* frames left of "Saved", or below 0 of "Not saved" */
 
     while (running && !g_terminate) {
         SDL_Event e;
@@ -211,8 +220,7 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) { /* A / Cross */
-                    save_now(saves, &g, "button");
-                    saved_flash = 90;
+                    flash = save_now(&saves, &g, "button") ? 90 : -90;
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
@@ -221,8 +229,7 @@ int main(int argc, char **argv)
                 if (e.key.key == SDLK_ESCAPE && windowed)
                     running = 0;
                 if (e.key.key == SDLK_RETURN && !e.key.repeat) {
-                    save_now(saves, &g, "key");
-                    saved_flash = 90;
+                    flash = save_now(&saves, &g, "key") ? 90 : -90;
                 }
                 break;
             default:
@@ -263,12 +270,11 @@ int main(int argc, char **argv)
 
         if (game_step(&g, dx, dy, dt, next_random())) {
             play_blip();
-            save_now(saves, &g, "coin");
+            save_now(&saves, &g, "coin");
         }
 
-        draw(renderer, &g, pad != NULL, saved_flash);
-        if (saved_flash > 0)
-            saved_flash--;
+        draw(renderer, &g, pad != NULL, saves.failed != 0, flash);
+        flash -= (flash > 0) - (flash < 0);
         SDL_RenderPresent(renderer);
         SDL_Delay(2); /* never spin, even where vsync does nothing (no display) */
     }
@@ -276,8 +282,8 @@ int main(int argc, char **argv)
     /* Quit event or SIGTERM: this is the moment to save. Be done within 5 s: the player can Force
        quit from then on (the service itself sends SIGKILL after up to 30 s). */
     printf("hello-game: %s, saving\n", g_terminate ? "SIGTERM" : "quit");
-    save_now(saves, &g, g_terminate ? "sigterm" : "quit");
-    ruya_saves_close(saves);
+    save_now(&saves, &g, g_terminate ? "sigterm" : "quit");
+    game_close(&saves);
     if (pad)
         SDL_CloseGamepad(pad);
     if (g_audio)

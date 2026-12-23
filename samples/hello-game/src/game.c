@@ -71,7 +71,14 @@ int game_parse(const char *text, GameState *g)
     return 0;
 }
 
-int game_load(ruya_saves *saves, GameState *g)
+int game_open(GameSaves *s)
+{
+    int err = ruya_saves_open(NULL, NULL, &s->saves); /* one game, no options */
+    s->failed = err == -ENOENT ? 0 : err;             /* no data folder: there is no save in it */
+    return err;
+}
+
+static int load(ruya_saves *saves, GameState *g)
 {
     char text[GAME_TEXT];
     void *data;
@@ -84,15 +91,38 @@ int game_load(ruya_saves *saves, GameState *g)
     return game_parse(text, g) == 0 ? err : -EBADMSG;
 }
 
-int game_save(ruya_saves *saves, const GameState *g, int autosave)
+int game_load(GameSaves *s, GameState *g)
+{
+    int err = load(s->saves, g);
+    s->failed = err < 0 && err != -ENOENT ? err : 0;
+    return err;
+}
+
+int game_save(GameSaves *s, const GameState *g, int autosave)
 {
     char text[GAME_TEXT], title[40], progress[40];
     size_t len = game_serialise(g, text, sizeof text);
     ruya_save_info info = {.kind = RUYA_SAVE, .slot = GAME_SLOT, .title = title, .progress = progress,
                            .play_seconds = g->played_s, .autosave = autosave};
+    int err = 0;
     if (len == 0)
         return -EINVAL;
+    if (s->failed && autosave)
+        return -ECANCELED;
+    if (!s->saves) /* it could not be opened at the start */
+        err = ruya_saves_open(NULL, NULL, &s->saves);
+    if (err < 0)
+        return err;
     snprintf(title, sizeof title, "Coins %d", g->score);
     snprintf(progress, sizeof progress, "Best %d", g->best);
-    return ruya_saves_write(saves, &info, text, len);
+    err = ruya_saves_write(s->saves, &info, text, len);
+    if (err >= 0)
+        s->failed = 0;
+    return err;
+}
+
+void game_close(GameSaves *s)
+{
+    ruya_saves_close(s->saves);
+    s->saves = NULL;
 }

@@ -39,12 +39,26 @@ size_t game_serialise(const GameState *g, char *out, size_t cap);
 /* Parses that text. Returns 0, or -1 if it is not this version's (`g` is unchanged). */
 int game_parse(const char *text, GameState *g);
 
-/* Loads the slot: 0, 1 (the last save was damaged: this is the one before it) or a negative errno of
- * ruya_saves_read (-ENOENT: there is none), when `g` is unchanged. */
-int game_load(ruya_saves *saves, GameState *g);
+/* The game's saves, and what became of the load. */
+typedef struct {
+    ruya_saves *saves;
+    int failed; /* 0, or why the save that is there could not be loaded: a negative errno */
+} GameSaves;
 
-/* Saves the slot. `autosave`: the game does it by itself, not the player. A negative errno of
- * ruya_saves_write means it is not saved, and the save before it is still there. */
-int game_save(ruya_saves *saves, const GameState *g, int autosave);
+/* Opens the saves. 0, or a negative errno of ruya_saves_open. */
+int game_open(GameSaves *s);
+
+/* Loads the slot: 0, 1 (the last save was damaged: this is the one before it) or a negative errno,
+ * when `g` is unchanged. Only -ENOENT means that there is no save. After any other one the save may
+ * still be good (a newer version made it, no memory was left), so `failed` is set and the game does
+ * not save over it by itself. */
+int game_load(GameSaves *s, GameState *g);
+
+/* Saves the slot. `autosave`: the game does it by itself, not the player; -ECANCELED then while
+ * `failed` is set. When the player does it, they chose to replace that save, and `failed` is cleared.
+ * Any negative errno means it is not saved. */
+int game_save(GameSaves *s, const GameState *g, int autosave);
+
+void game_close(GameSaves *s);
 
 #endif

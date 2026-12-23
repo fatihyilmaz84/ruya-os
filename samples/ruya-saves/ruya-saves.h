@@ -73,7 +73,7 @@ typedef struct {
 
 /* Opens the saves of one game. `game` is NULL when your app is one game, else your own id for it,
  * [a-z0-9][a-z0-9._-]{0,63}. `options` may be NULL. Clears what a write that was cut left behind.
- * -EINVAL, -ENOENT (no data folder), -ENOMEM. */
+ * -EINVAL, -ENOENT (no data folder: not the same as "no save"), -ENOMEM. */
 int ruya_saves_open(const char *game, const ruya_saves_options *options, ruya_saves **out);
 
 /* The same for a ROM: `sha1` is its record's hashes.sha1 (40 lowercase hex digits; never its entry
@@ -82,15 +82,19 @@ int ruya_saves_open_rom(const char *sha1, const char *system, const char *title,
                         const ruya_saves_options *options, ruya_saves **out);
 
 /* Writes a slot. 0: it is on the disk. 1: it is, without its picture, which is no PNG or too big.
- * Negative: the slot holds what it held; tell the player.
+ * Negative: tell the player. The slot holds what it held; only after -EIO it may hold the new save
+ * instead, whole as well.
  * -EINVAL (a state without `compat`, a name or text the rules refuse), -EFBIG (over a limit
  * above), -ENOSPC (the disk is full), -EBUSY (another writer has the slot), -ENOTSUP (the slot was
- * made by a newer version of the format), -EIO, -ENOMEM. */
+ * made by a newer version of the format), -EIO, -ENOMEM.
+ * It does write over a slot whose `compat` you cannot load, and over a damaged one: see the next. */
 int ruya_saves_write(ruya_saves *s, const ruya_save_info *info, const void *data, size_t len);
 
 /* Reads a slot into a new buffer; free() it. 0, or 1 when the last save was damaged and this is
  * the one before it. -EINVAL, -ENOENT (no such slot), -EBADMSG (nothing whole in it), -ENOTSUP
- * (made by another version: `compat` or the format does not fit), -EIO, -ENOMEM. */
+ * (made by another version: `compat` or the format does not fit), -EIO, -ENOMEM.
+ * Start a new game by itself only after -ENOENT. After any other error, or when you cannot parse the
+ * bytes, ask the player before you write this slot: two writes replace all that is in it. */
 int ruya_saves_read(ruya_saves *s, ruya_save_kind kind, const char *slot, void **data, size_t *len);
 
 /* The game's slots, the newest first, without reading their data. No slot: 0 and a NULL list.
@@ -103,6 +107,7 @@ void ruya_saves_list_free(ruya_save_item *list, size_t count);
  * Cancel focused. -EINVAL, -ENOENT, -EBUSY, -EIO. */
 int ruya_saves_remove(ruya_saves *s, ruya_save_kind kind, const char *slot);
 
+/* Only after the last call on `s` has returned, in every thread. */
 void ruya_saves_close(ruya_saves *s);
 
 #ifdef __cplusplus

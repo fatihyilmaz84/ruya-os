@@ -81,8 +81,9 @@ def run(case, data_home):
             if head != folder:
                 problem(name, f"the picture is in {head}")
         for key, value in want.items():
-            # The library's list has no name of the game: the game knows it. The console's reader has it.
-            if key not in ("game_title", "system") and item[key] != value:
+            # The library's list has no name of the game: the game knows it. The console's reader has it, and
+            # the console's rules for a text.
+            if key not in ("game_title", "system", "console_title") and item[key] != value:
                 problem(name, f"list says {key} is {item[key]!r}, not {value!r}")
     if "left" in case and sorted(os.listdir(folder)) != sorted(case["left"]):
         problem(name, f"the sweep leaves {sorted(os.listdir(folder))}, not {sorted(case['left'])}")
