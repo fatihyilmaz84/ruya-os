@@ -370,6 +370,8 @@ libretro = "CHIP-8"
         /// How long the helper would wait, per wait.
         waits: Vec<Duration>,
         sent: Vec<Vec<u8>>,
+        /// How many times the peer still is `uid`; then it is another.
+        peers: Cell<usize>,
     }
 
     impl<'a> Fake<'a> {
@@ -388,6 +390,7 @@ libretro = "CHIP-8"
                 now: None,
                 waits: Vec::new(),
                 sent: Vec::new(),
+                peers: Cell::new(usize::MAX),
             }
         }
 
@@ -420,7 +423,13 @@ libretro = "CHIP-8"
 
     impl Connection for Fake<'_> {
         fn peer_uid(&self) -> Option<u32> {
-            self.uid
+            let left = self.peers.get();
+            self.peers.set(left.saturating_sub(1));
+            if left == 0 {
+                Some(0)
+            } else {
+                self.uid
+            }
         }
         fn receive(&mut self, _max: usize) -> io::Result<Message> {
             unreachable!("the helper never waits without an end")
@@ -907,6 +916,22 @@ libretro = "CHIP-8"
         serve_at(&mut c, Some(&systems()), &missing, &Now::new());
         let refused = (Header::Refused(Refusal::NotFound), None);
         assert_eq!(c.replies(), [refused.clone(), refused]);
+    }
+
+    /// RUY-1442 criterion: the peer is checked for every request of a session. One that is not the
+    /// peer any more is refused, its request not read, the connection closed.
+    #[test]
+    fn the_peer_is_checked_for_every_request() {
+        let mut c = Fake::session(Some(PEER), &[(NO_WAIT, ART), (NO_WAIT, ART)]);
+        c.peers = Cell::new(1);
+        let fetch = Canned::new(Ok(png()));
+        serve_at(&mut c, Some(&systems()), &fetch, &Now::new());
+        let replies = c.replies();
+        assert_eq!(replies.len(), 2);
+        assert!(matches!(replies[0].0, Header::Webp(_)));
+        assert_eq!(replies[1], (Header::Refused(Refusal::NotThePeer), None));
+        assert_eq!(c.requests.len(), 1, "the second request is not read");
+        assert_eq!((c.waits.len(), fetch.asked.borrow().len()), (1, 1));
     }
 
     /// RUY-1442 criterion: the helper closes after 64 requests, after 30 s and after 10 s idle.

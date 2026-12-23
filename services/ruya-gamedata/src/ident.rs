@@ -28,8 +28,7 @@
 //! `artwork` setting is off (A14 point 4: the service does not connect to the helper at all; a table
 //! already kept still matches offline), never for a system without a dat set. A system whose fetch
 //! failed as the server could not be reached or wants no more requests now is asked again with the
-//! thread's next try (`worker.rs`, [`Identifier::take_later`]); one whose table was refused, not
-//! before the next start.
+//! thread's next try (`worker.rs`); one whose table was refused, not before the next start.
 //!
 //! **Writes.** A pass takes the changes' lock (`Shared::job`: it waits for an import, a Delete or a
 //! FixMatch to end; theirs answer `busy` meanwhile) only after the fetch, matches under the read
@@ -41,7 +40,7 @@
 //!
 //! The thread itself, which also fetches the box art, is `worker.rs`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -49,7 +48,7 @@ use ruya_jobs::table::{StateFile, StateRead, Unreadable};
 use ruya_romfetch_wire::table::{self, Table, MAX_TABLE_BYTES};
 use ruya_seqpacket::WireError;
 
-use crate::collection::{Candidate, IndexWrite, Shared};
+use crate::collection::{unidentified_systems, Candidate, IndexWrite, Shared};
 use crate::fetch::DatSource;
 use crate::fsio::StateStore;
 use crate::index::{Change, Entry};
@@ -223,8 +222,6 @@ pub struct Identifier<D: DatSource> {
     source: D,
     /// The systems whose table was refused in this run: not asked again.
     failed: HashSet<String>,
-    /// The systems whose fetch failed for now: not asked before [`Self::take_later`].
-    later: BTreeSet<String>,
     asked: Option<Asked>,
 }
 
@@ -252,14 +249,30 @@ impl<D: DatSource> Identifier<D> {
             settings,
             source,
             failed: HashSet::new(),
-            later: BTreeSet::new(),
             asked: None,
         }
     }
 
-    /// The systems whose fetch failed for now, which may be asked again from here on.
-    pub fn take_later(&mut self) -> BTreeSet<String> {
-        std::mem::take(&mut self.later)
+    /// Every system whose pass would ask the server for its table: it has an unidentified entry and
+    /// no table, and the rules let it (module docs).
+    pub fn wanted(&self) -> Vec<String> {
+        if !self.settings.get().is_ok_and(|s| s.artwork) {
+            return Vec::new();
+        }
+        let mut systems = {
+            let Ok(c) = self.shared.read() else {
+                return Vec::new();
+            };
+            let Ok(index) = c.index() else {
+                return Vec::new();
+            };
+            let mut systems = unidentified_systems(index.all().iter());
+            systems.retain(|id| c.systems_file().get(id).is_some_and(|s| s.dat.is_some()));
+            systems
+        };
+        // A table may be read from its file here: no lock is held.
+        systems.retain(|id| !self.failed.contains(id) && self.tables.get(id).is_none());
+        systems
     }
 
     /// What the last pass's request for a table got; `None` when it made none.
@@ -286,7 +299,7 @@ impl<D: DatSource> Identifier<D> {
             );
             return None;
         }
-        if system.dat.is_none() || self.failed.contains(id) || self.later.contains(id) {
+        if system.dat.is_none() || self.failed.contains(id) {
             return None;
         }
         let kept = match self.source.dat(system) {
@@ -296,7 +309,6 @@ impl<D: DatSource> Identifier<D> {
                 .map_err(|e| format!("the helper's table is refused ({e})")),
             Err(e) if e.is_for_later() => {
                 eprintln!("ruya-gamedata: identification: {id}: no table ({e}); asked again later");
-                self.later.insert(id.to_owned());
                 self.asked = Some(Asked::Later);
                 return None;
             }
@@ -385,7 +397,7 @@ pub(crate) mod tests {
     use crate::settings::{Setting, SettingsFile};
     use crate::testsupport::{ok, World};
     use crate::worker::tests::FakeTime;
-    use crate::worker::Worker;
+    use crate::worker::{Draw, Worker};
     use ruya_romfetch_wire::reply::Refusal;
     use ruya_romfetch_wire::table::Row;
     use ruya_systems::{System, Systems};
@@ -448,6 +460,8 @@ pub(crate) mod tests {
         pub(crate) unreachable: Option<Box<dyn Fn(usize) -> bool + Send + Sync>>,
         /// The title whose request the helper dies of: its connection ends without an answer.
         pub(crate) lost: Option<String>,
+        /// The titles and the systems the server always refuses for now (`try-later`).
+        pub(crate) bad: Vec<String>,
         pub(crate) calls: Mutex<Vec<String>>,
         pub(crate) during: Option<Box<dyn Fn(usize) + Send + Sync>>,
         pub(crate) gate: Option<Gate>,
@@ -462,6 +476,9 @@ pub(crate) mod tests {
     impl DatSource for &FakeSource {
         fn dat(&mut self, system: &System) -> Result<Vec<u8>, FetchError> {
             self.ask("dat ", &system.id);
+            if self.bad.contains(&system.id) {
+                return Err(FetchError::Refused(Refusal::TryLater));
+            }
             if let Some(r) = self.dat_error {
                 return Err(FetchError::Refused(r));
             }
@@ -478,6 +495,9 @@ pub(crate) mod tests {
             if let Some(gate) = &self.gate {
                 gate.started.lock().unwrap().send(()).unwrap();
                 gate.go.lock().unwrap().recv().unwrap();
+            }
+            if self.bad.iter().any(|bad| bad == title) {
+                return Err(FetchError::Refused(Refusal::TryLater));
             }
             if self.unreachable.as_ref().is_some_and(|u| u(n)) {
                 return Err(FetchError::Refused(Refusal::Unreachable));
@@ -549,6 +569,9 @@ pub(crate) mod tests {
         draws: Arc<Mutex<u8>>,
         /// The worker's channel and clock.
         pub(crate) time: FakeTime,
+        /// Which request goes first when everything is queued: the first by the order, as if none
+        /// was drawn.
+        pub(crate) draw: Arc<Mutex<Draw>>,
     }
 
     impl Ident {
@@ -567,6 +590,7 @@ pub(crate) mod tests {
                 log: Arc::new(Mutex::new(Vec::new())),
                 draws: Arc::new(Mutex::new(0)),
                 time: FakeTime::new(),
+                draw: Arc::new(Mutex::new(Box::new(|_| 0))),
                 w,
             }
         }
@@ -613,8 +637,11 @@ pub(crate) mod tests {
             work: Vec<Work>,
         ) -> Vec<Vec<String>> {
             work.into_iter().for_each(|w| self.time.send(w));
+            self.time.start();
             let announced = Mutex::new(Vec::new());
+            let draw = Arc::clone(&self.draw);
             Worker::new(self.identifier(source), covers, self.time.clone())
+                .with_draw(Box::new(move |n| (draw.lock().unwrap())(n)))
                 .run(self.w.state.path(), |c| {
                     announced.lock().unwrap().push(c.to_vec())
                 });
@@ -810,8 +837,10 @@ pub(crate) mod tests {
         assert_eq!(source.calls(), ["dat nes"]);
     }
 
-    /// A failed fetch or a refused table is remembered for the run: no retry loop. A system without
-    /// a dat set, or without an unidentified entry, is never fetched.
+    /// A refused table is remembered for the run: no retry loop. One whose server could not be
+    /// reached (nes here) is asked by each pass and stays wanted: the thread's queue decides when
+    /// that is (`worker.rs`). A system without a dat set, or without an unidentified entry, is never
+    /// fetched.
     #[test]
     fn a_failed_fetch_is_not_retried_and_nothing_is_fetched_without_need() {
         let mut t = Ident::new();
@@ -832,7 +861,9 @@ pub(crate) mod tests {
             assert!(ident.pass("chip8", &mut t.w.store).is_empty());
             assert!(ident.pass("dc", &mut t.w.store).is_empty(), "no entry");
         }
-        assert_eq!(source.calls(), ["dat nes", "dat psx"], "each asked once");
+        let nes = "dat nes";
+        assert_eq!(source.calls(), [nes, "dat psx", nes, nes]);
+        assert_eq!(ident.wanted(), ["nes"]);
         assert!(
             !t.w.state.path().join(Tables::file_name("psx")).exists(),
             "a refused table is not kept"

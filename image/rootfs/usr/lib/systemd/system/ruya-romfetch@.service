@@ -1,5 +1,5 @@
 [Unit]
-Description=RuyaOS ROM fetch helper (one dat or thumbnail request of ruya-gamedata)
+Description=RuyaOS ROM fetch helper (one dat, or a session of thumbnails, for ruya-gamedata)
 # ADR-048 A14 points 1-3 and A14.6 (RUY-1423). It answers only the ruya-gamedata user
 # (SO_PEERCRED; its uid looked up by name, root refused too), reads a request line (a system id,
 # or a system id, an art kind and a matched title), fetches one URL over HTTPS from the host

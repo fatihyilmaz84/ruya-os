@@ -69,15 +69,17 @@
   entry has a new name and a reader's cache of the old one is never served for it. Each file is
   written under a hidden temporary name, set to 0640 on its descriptor (the setgid folder gives it
   the group ruya-shell: the shell reads it, nobody else), flushed and renamed into place. The
-  service reads the tokens from the folder's names once when it loads the index and again after
-  each change of the art it makes, never per record; when one entry has several files (a write
+  service reads the tokens from the folder's names once when it loads the index, then changes them
+  with each file it writes or removes, and reads the folder again when a file operation failed or
+  for DeleteArtwork, never per record; when one entry has several files (a write
   cut short before its old file was removed) the newest is its art. A name that is not of that form
   is never served. Art is rebuildable: the service's start removes every temporary file and every
   older file of an entry, and, only when the index read cleanly, every file that is not the art of
   an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match` or
   `system` removes the entry's art (it showed another game), a `title` fix keeps it. Art already
-  stored is served while the Settings record's `artwork` is off, until DeleteArtwork. Nothing is
-  fetched yet (the fetch is RUY-1797).
+  stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
+  box art of every identified entry without art is fetched by the title of its match (ADR-048 A14
+  point 3, A35), and the entries whose art arrived go out in EntriesChanged's `changed`, in groups.
 
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
   lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it

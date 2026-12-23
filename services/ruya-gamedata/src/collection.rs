@@ -220,7 +220,7 @@ impl Shared {
 
 /// The systems of the unidentified entries among `entries` (those that need a system aside: they
 /// have no table), each once, sorted.
-fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<String> {
+pub(crate) fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<String> {
     let systems: std::collections::BTreeSet<&str> = entries
         .filter(|e| !e.identified() && !e.needs_system())
         .map(|e| e.system.as_str())

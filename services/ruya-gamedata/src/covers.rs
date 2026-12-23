@@ -571,7 +571,7 @@ pub(crate) mod tests {
     #[test]
     fn a_dat_pass_comes_between_two_covers() {
         let mut t = Ident::new();
-        let (_, mut source) = identified(&mut t, 3);
+        let (ids, mut source) = identified(&mut t, 3);
         let psx = t.w.stage.entry(0, &[("p.bin", b"psx a")]);
         t.import(&[psx]);
         t.take_work();
@@ -584,7 +584,7 @@ pub(crate) mod tests {
                 time.send(Work::Systems(vec!["psx".into()]));
             }
         }));
-        t.run(&source, vec![Work::ArtAll]);
+        t.run(&source, vec![Work::Art(ids)]);
         let calls = source.calls();
         assert!(calls[0].starts_with("art nes Game "), "{calls:?}");
         assert_eq!(
