@@ -126,7 +126,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+80"/>
+        <location filename="../qml/RomGamePage.qml" line="+86"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -235,12 +235,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+254"/>
+        <location line="+280"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-272"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -270,7 +270,7 @@
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+226"/>
+        <location line="+250"/>
         <source>Identified</source>
         <translation>Tanındı</translation>
     </message>
@@ -301,7 +301,7 @@
         <translation>Sil…</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+41"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -328,7 +328,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+37"/>
+        <location filename="../qml/RomImportPage.qml" line="+38"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
@@ -349,7 +349,7 @@
         <translation>Bu içe aktarmayı yalnızca başlatan profil ya da bir yönetici iptal edebilir.</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+108"/>
         <source>Import from USB</source>
         <translation>USB’den içe aktar</translation>
     </message>
@@ -787,7 +787,17 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+37"/>
+        <location filename="../qml/RomSystemPage.qml" line="+56"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -806,8 +816,48 @@
         <source>Details: %1</source>
         <translation>Ayrıntılar: %1</translation>
     </message>
+    <message>
+        <location line="+79"/>
+        <source>Default app</source>
+        <translation>Varsayılan uygulama</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>None installed</source>
+        <translation>Kurulu uygulama yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Default app can&apos;t be read right now.</source>
+        <translation>Varsayılan uygulama şu an okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No app here plays %1 games</source>
+        <translation>Burada %1 oyunlarını oynatan uygulama yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not chosen yet</source>
+        <translation>Henüz seçilmedi</translation>
+    </message>
     <message numerus="yes">
-        <location line="+64"/>
+        <location line="+67"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>
