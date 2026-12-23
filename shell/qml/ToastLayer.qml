@@ -17,6 +17,25 @@ Item {
     property real shownHeight: 0
     readonly property real cardWidth: 600 * u      // the full card; over an app it is 480 u
 
+    // When not everything fits, a sticky card goes behind the cards with a time: those leave and it stays, so it
+    // would hold them back for ever. It shows again as soon as there is room.
+    function stickyLast(limit, chip) {
+        let height = 0
+        for (let i = 0; i < list.count; ++i)
+            height += (list.itemAtIndex(i)?.height ?? 0) + (i > 0 ? list.spacing : 0)
+        if (height + (!compact && Notifications.pendingCount > 0 ? chip : 0) <= limit)
+            return
+        for (let i = 0, end = list.count; i < end;) {
+            if (Notifications.model.get(i).sticky) {
+                Notifications.model.move(i, list.count - 1, 1)
+                --end
+            } else {
+                ++i
+            }
+        }
+        list.forceLayout()
+    }
+
     // Which cards show: as many as fit above the bottom safe margin, with the chip under them and their footers,
     // and always the first. A card's time starts when it is first shown. Called later (Qt.callLater), once the
     // list has placed what changed.
@@ -24,6 +43,7 @@ Item {
         list.forceLayout()
         const limit = height - marginY - list.y
         const chip = overflow.height + Theme.spaceS * u
+        stickyLast(limit, chip)
         let top = 0
         let bottom = 0
         let shown = 0

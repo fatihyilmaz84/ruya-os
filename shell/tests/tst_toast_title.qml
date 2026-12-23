@@ -383,6 +383,33 @@ Item {
             compare(layer.waitingCount, data.count - data.shown)
         }
 
+        // The restart notice stays for good, so it yields when not everything fits (200 % with a 10 % safe area),
+        // and keeps its place when everything does.
+        function test_a_sticky_card_holds_nothing_back_data() {
+            return [{ tag: "everything fits", scale: 100, yields: false }, { tag: "it does not", scale: 200, yields: true }]
+        }
+        function test_a_sticky_card_holds_nothing_back(data) {
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            layer.u = data.scale / 100
+            layer.marginY = 108
+            Notifications.durationMs = 1500
+            Notifications.showSticky("update-restart", "Restarting in 2 minutes", "warning", "", "To finish the update",
+                                     "Press any button to wait", "accept", { urgency: "critical" })
+            tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            showTall(1)
+            const card = title => [0, 1].map(i => cardAt(i))
+                                        .find(c => c !== null && findChild(c, "toastText").text === title)
+            tryVerify(() => card("Toast 0") !== undefined && card("Toast 0").visible)
+            compare(Notifications.model.get(0).sticky, !data.yields, "the order")
+            tryCompare(layer, "waitingCount", data.yields ? 1 : 0)
+            compare(card("Restarting in 2 minutes").visible, !data.yields)
+            tryCompare(Notifications.model, "count", 1, 8000)
+            tryVerify(() => card("Restarting in 2 minutes") !== undefined && card("Restarting in 2 minutes").visible,
+                      2000, "the notice is back")
+            Notifications.remove("update-restart")
+        }
+
         // A waiting card's time starts when it is shown.
         function test_a_waiting_card_takes_its_whole_time() {
             Display.setUiScale(200)
