@@ -585,6 +585,25 @@ impl Table {
         self.signed.iter().any(|(s, _)| *s == system)
     }
 
+    /// The media of system `system`'s blocks as the file writes them, each once, in its order.
+    #[cfg(test)]
+    pub(crate) fn media(&self, system: usize) -> Vec<&'static str> {
+        let mut media: Vec<&'static str> = self
+            .signed
+            .iter()
+            .filter(|(s, _)| *s == system)
+            .flat_map(|(_, blocks)| blocks)
+            .map(|block| match block {
+                Block::File(_) => "file",
+                Block::Cd(_) => "cd",
+                Block::Xdvdfs(_) => "xdvdfs",
+                Block::Iso9660 { .. } => "iso9660",
+            })
+            .collect();
+        media.dedup();
+        media
+    }
+
     /// The merged windows the table reads, in file order.
     #[cfg(test)]
     pub(crate) fn windows(&self) -> &[Window] {

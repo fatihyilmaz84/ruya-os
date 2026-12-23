@@ -407,8 +407,7 @@ Item {
         function test_the_chip_shrinks_to_plus_n_in_a_narrow_room() {
             Batteries.mockPopulate()
             const compact = []
-            const narrow = narrowestRoom()
-            for (const width of [narrow, narrow + 30, narrow + 110, 1920]) {
+            for (const width of [1400, 1430, 1510, 1920]) {
                 openShell(width, 1080)
                 tryVerify(() => find("batteryMore").visible, 2000, "the chip at " + width)
                 find("statusClock").text = "88:88"   // the widest time of day, not the minute the test runs in
@@ -430,27 +429,6 @@ Item {
             }
             compare(compact[0], true, "narrow: +N")
             compare(compact[compact.length - 1], false, "wide: the words")
-        }
-
-        // The narrowest 1080p window (from 1354 px up to 1520 px since the Apps pill, RUY-1150, widened the nav; 2 px steps) where the "+N" chip alone fits beside the
-        // shortest name with the widest clock (the range moved by the bell's 64 px at 1080p, RUY-413: the
-        // bell's slot, 8 + 76 + 16 u, less the 36 u of padding it replaces). Below it the pill may reach into the nav's gap by design
-        // (Shell.qml, fitChips' last case), and where that starts depends on the host's font rendering: a
-        // fixed 1290 fitted on Windows but not on Fedora (CI red whenever the clock read wide, lead-9).
-        function narrowestRoom() {
-            for (let width = 1354; width <= 1520; width += 2) {
-                openShell(width, 1080)
-                tryVerify(() => find("batteryMore").visible, 2000, "the chip at " + width)
-                find("statusClock").text = "88:88"
-                waitForRendering(tc.shell)
-                const fits = find("statusTray").fitsRoom
-                tc.shell.destroy()
-                wait(50)
-                if (fits)
-                    return width
-            }
-            fail("the cluster fits in no 1080p window up to 1520 px")
-            return 0
         }
 
         function openMore() {

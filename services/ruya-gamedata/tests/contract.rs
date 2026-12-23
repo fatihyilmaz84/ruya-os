@@ -861,7 +861,7 @@ fn art_of(record: &Dict) -> String {
 
 /// RUY-1796: an art file planted in the art folder makes the entry's ListEntries and ManageList
 /// records carry its token; an entry without art carries "", and so does one whose file name is
-/// not of the art form. Stored art is still served with `artwork` off (ADR-048 B10).
+/// not of the art form. Stored art is still served with `artwork` off (ADR-048 A14.4).
 #[test]
 fn a_planted_art_file_is_the_records_art_token() {
     let state = tempfile::tempdir().unwrap();
@@ -909,7 +909,7 @@ fn a_planted_art_file_is_the_records_art_token() {
     );
 }
 
-/// RUY-1796 (ADR-048 B10): DeleteArtwork removes every art file and nothing else: the index, the
+/// RUY-1796 (ADR-048 A14.4): DeleteArtwork removes every art file and nothing else: the index, the
 /// entry's `match` and the identification table stay byte for byte. The entries of the index whose
 /// art went are answered for EntriesChanged's `changed` (an orphan's art is no entry to announce),
 /// and their records' `art` is "".
