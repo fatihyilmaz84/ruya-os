@@ -649,7 +649,7 @@ Item {
             compare(page.pinStep, "idle")
             verifyKept("the PIN was checked")
             notNow()
-            tryVerify(() => page.stopRows()[0][0].activeFocus, 2000, "the first button, as without the prompt, not " + focusItem())
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "the first button, as without the prompt, not " + focusItem())
             compare(tc.shell.focusRepairs, 0)
         }
 
@@ -664,7 +664,7 @@ Item {
             tryVerify(() => page.activeFocus && page.detailsReady, 2000)
             verify(page.needsAdminPin)
             page.detailsReady = false                               // the mock answers at once
-            page.primaryAction()
+            page.press("install")
             verify(page.actionPending)
             askWith(host.pro)
             Store.loadApp("org.example.Stream")

@@ -277,7 +277,7 @@ Page {
         title: (Play.isPlayApp(modelData) ? AppName.of(modelData) : "") || (app.name ?? "")
         detail: app.updateAvailable ? qsTr("Update available") : app.installed ? qsTr("Installed") : (app.developer ?? "")
         detailColor: app.updateAvailable ? Theme.warningText : Theme.textDim
-        art: ({ tile: app.tile ?? "", hero: app.hero ?? "", icon: app.icon ?? "" })
+        art: ArtRoles.ofRecord(app)
         game: (app.categories ?? []).includes("Game")
         focused: ListView.view ? ListView.isCurrentItem && ListView.view.activeFocus
                                : GridView.isCurrentItem && GridView.view.activeFocus

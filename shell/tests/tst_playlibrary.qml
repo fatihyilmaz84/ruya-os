@@ -119,7 +119,7 @@ Item {
 
         function test_hero_art_and_cards_take_the_play_roles() {
             start()
-            verify(heroArtPicture().endsWith("playhero.png"), "the hero role: " + heroArtPicture())
+            tryVerify(() => heroArtPicture().endsWith("playhero.png"), 2000, "the hero role")      // once its fade is past the middle
             verify(find("homeCard_continue_" + hopper).picture.endsWith("playcover.png"), "the cover role: " + find("homeCard_continue_" + hopper).picture)
             // An icon-only .play app has no card art: the card keeps its monogram, as any item without art.
             compare(find("homeCard_continue_" + quiet).picture, "")
@@ -161,6 +161,8 @@ Item {
             compare(trust.trust.line, "Signed by Example Games · key 0123…cdef", "the name and the short key Library1 gives")
             compare(find("detailScreenshotsSection").visible, true)
             compare(find("screenshotsHeading").text, "Screenshots and trailer")
+            compare(page().playTrailer.poster, Library.item(hopper).art.poster, "the trailer card shows the package's own poster")
+            verify(page().playTrailer.poster !== "")
             compare(find("detailScreenshotsSection").count, 3, "the item's three pictures (the trailer card is extra)")
             compare(page().storeDown, false, "a .play app is not a Store app: no 'Store details are unavailable'")
             compare(find("detailStoreDown").visible, false)
@@ -172,9 +174,9 @@ Item {
             openPage(hopper)
             const play = find("detailPrimary")
             const trustRow = find("detailTrustRow")
-            verify(trustRow.mapToItem(null, 0, 0).y > play.mapToItem(null, 0, 0).y, "the trust row is drawn below the buttons")
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("detailTrustRow").activeFocus, 2000, "Down from Play goes down to the trust row")
+            verify(trustRow.mapToItem(null, 0, 0).y < play.mapToItem(null, 0, 0).y, "the trust row is drawn over the buttons")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("detailTrustRow").activeFocus, 2000, "Up from Play goes to the trust row")
             keyClick(Qt.Key_Return)
             const sheet = find("detailSigner")
             tryCompare(sheet, "shown", true)
@@ -199,8 +201,8 @@ Item {
             verify(trust.visible)
             compare(trust.trust.state, "developer")
             compare(trust.trust.line, "Signed by key 3f9a…f312")
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("detailTrustRow").activeFocus, 2000, "Down from Play goes down to the trust row")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("detailTrustRow").activeFocus, 2000, "Up from Play goes to the trust row")
             keyClick(Qt.Key_Return)
             const sheet = find("detailSigner")
             tryCompare(sheet, "shown", true)
@@ -217,8 +219,7 @@ Item {
             start()
             openPage(hopper)
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("screenshotStrip").activeFocus, 2000, "Down again lands on the trailer card")
+            tryVerify(() => find("screenshotStrip").activeFocus, 2000, "Down from Play lands on the trailer card")
             keyClick(Qt.Key_Return)
             const viewer = find("detailScreenshotsSection").viewer
             verify(viewer, "the viewer is built on Accept")
@@ -236,7 +237,7 @@ Item {
             compare(find("detailStoreDown").visible, false)
             const trustSlot = find("detailTrustRow").parent
             compare(trustSlot.height, 0, "the trust row's slot takes no room")
-            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
             verify(!find("detailTrustRow").activeFocus, "the trust row is not a stop")
         }
 
@@ -247,7 +248,7 @@ Item {
             compare(find("detailScreenshotsSection").visible, false)
             compare(page().trustShown, false)
             compare(page().playTrailer, null)
-            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
             verify(!find("detailTrustRow").activeFocus)
         }
 
@@ -273,7 +274,7 @@ Item {
                 openPage(hopper)
                 wait(900)
                 grabImage(tc.shell).save(shotsDir + "/" + "152-play-page-full-art-" + lang + "-1080p.png")
-                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Up)
                 tryVerify(() => find("detailTrustRow").activeFocus, 2000)
                 keyClick(Qt.Key_Return)
                 tryCompare(find("detailSigner"), "shown", true)
@@ -282,6 +283,7 @@ Item {
                 keyClick(Qt.Key_Escape)
                 tryCompare(find("detailSigner"), "shown", false)
                 tryVerify(() => find("detailTrustRow").activeFocus, 2000)
+                keyClick(Qt.Key_Down)
                 keyClick(Qt.Key_Down)
                 wait(900)
                 grabImage(tc.shell).save(shotsDir + "/" + "153-play-page-trailer-" + lang + "-1080p.png")

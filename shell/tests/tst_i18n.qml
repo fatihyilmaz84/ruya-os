@@ -222,7 +222,7 @@ Item {
             compare(nav.currentKey, "settings", "back on the Settings pill")
         }
 
-        // T-291: the app page's age badge for an app with no rating (Racer Beta in the mock).
+        // T-291: the app page's age rating for an app with no rating (Racer Beta in the mock).
         function test_unrated_app_age_is_translated() {
             startShell()
             keyClick(Qt.Key_Return)                    // Player One
@@ -233,11 +233,11 @@ Item {
             tryCompare(Profiles, "activeProfile", "p1")
             tc.shell.openPage("appDetail", { appId: "org.example.Beta" })
             tryCompare(tc.shell, "currentPage", "appDetail")
-            tryCompare(find("detailAge"), "text", "Not rated")
+            tryCompare(find("fact_age"), "value", "Not rated")
             DeviceSettings.language = "tr"
-            tryCompare(find("detailAge"), "text", "Derecelendirilmemiş")
+            tryCompare(find("fact_age"), "value", "Derecelendirilmemiş")
             DeviceSettings.language = "en"
-            tryCompare(find("detailAge"), "text", "Not rated")
+            tryCompare(find("fact_age"), "value", "Not rated")
         }
 
         function test_zz_screenshots() {

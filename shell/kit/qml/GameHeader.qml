@@ -17,6 +17,9 @@ import RuyaKit
 //               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
 //               `glideMs`; nothing moves
 //
+//   logo      a picture of the title (a .play app's), drawn in the title's place once it has loaded; the title stays its
+//             accessible name, and a logo that cannot load leaves the title. Drawn as it is: a dark logo, or a very tall
+//             one (it is made to fit the title's height), is hard to see
 //   itemId, title, art, game   the item, as `CoverCard` takes it: `CoverArt.pictureOf` picks the cover, else the icon, else
 //             the id's tint and the title's first letter. A picture is an absolute path or a full URL. `game`
 //             true lets a game's wide picture stand in for a missing cover
@@ -46,6 +49,8 @@ import RuyaKit
 //   textTop       the top of the highest line: a y of the screen, as all of the header's
 //   textWidth     how wide a line may be
 //
+//   glideParts    what fades out one by one at the top of a scrolled GlideColumn
+//
 //   actionAccepted(key)   Accept on a button that is not dimmed
 //   actionBlocked(key)    Accept on a dimmed button, primary or secondary
 //   actionFocused(item)   a button took the active focus (the page scrolls to the header, picks its hints)
@@ -63,6 +68,7 @@ Item {
 
     property string itemId
     property string title
+    property string logo
     property var art: null
     property bool game: false
     property var badges: []
@@ -77,6 +83,8 @@ Item {
     readonly property alias titleLabel: titleText
     readonly property alias factsLabel: factsText
     readonly property alias summaryLabel: summaryText
+    readonly property alias logoImage: logoPicture
+    readonly property var glideParts: [coverArt, lines, buttons]
 
     signal actionAccepted(string key)
     signal actionBlocked(string key)
@@ -84,19 +92,23 @@ Item {
 
     // ---- the cover (04 §5.16 "Cover", "Larger UI") ----
 
-    // Under it there is room for the first block's heading and 75 of its content; where the screen is too low for that, the
-    // cover keeps its size as long as the buttons stay clear of the shade.
-    readonly property real coverBottom: Math.round(Math.max(shadeTop - 196 * u, Math.min(topEdge + 396 * u, shadeTop - 28 * u))) // token-ok: component-local, 04 §5.16
-    readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
-    readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, coverBottom - topEdge)
+    // Up to UI size 150 % there is room under it for the first block's heading and 75 of its content; above that it keeps 300 as
+    // long as the buttons stay clear of the shade. Whether it shows is decided by this size. Without it
+    // the buttons stand lower where that heading (88 with the gap over it) does not fit above the shade anyway.
+    readonly property real coverFoot: Math.max(shadeTop - 196 * u, Math.min(topEdge + 300 * u, shadeTop - 28 * u)) // token-ok: component-local, 04 §5.16
+    readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, Math.round(coverFoot) - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
-    readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 704 * u // token-ok: component-local, 04 §5.16 (the narrowest text column)
+    readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 840 * u // token-ok: component-local, 04 §5.16 (the whole text column: the longest row of buttons needs it)
+    readonly property real coverBottom: Math.round(coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
+    readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
 
     readonly property real textX: coverShown ? coverWidth + Theme.spaceXl * u : 0
     readonly property real textWidth: Math.min(840 * u, width - textX) // token-ok: component-local, 04 §5.16 (the text column)
 
     readonly property real textTop: lines.y
-    readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleText.contentWidth,
+    readonly property bool logoShown: logo !== "" && logoPicture.status === Image.Ready
+    readonly property real titleWidth: logoShown ? logoPicture.paintedWidth : titleText.contentWidth
+    readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleWidth,
         factsText.visible ? factsText.contentWidth : 0, summaryText.visible ? summaryText.contentWidth : 0,
         extrasSlot.implicitHeight > 0 ? extrasSlot.implicitWidth : 0, actions.length > 0 ? buttons.width : 0,
         ...latest.map(i => (statusLines.itemAt(i) as Text)?.contentWidth ?? 0))
@@ -105,12 +117,13 @@ Item {
 
     // 1 the summary, 2 the title takes one line of its small step, 3 the facts line, 4 the older status line, 5 the badges that
     // are not red. A page whose lost facts matter says them in a block too.
+    // Heights, not implicit heights: the first read of a Text's implicit size lays it out and announces it, inside this binding.
     readonly property int roomStep: {
         const lineRoom = (actions.length > 0 ? buttons.y - Theme.spaceM * u : coverBottom) - topEdge
         const needed = step => (badges.some(b => badgeShows(b, step)) ? badgeRow.height : 0)
             + (step >= 2 ? smallTitleLine : titleLines * titleLine)
             + (step < 3 && factsText.text !== "" ? factsText.height : 0)
-            + (step < 1 && summary !== "" ? summaryText.implicitHeight : 0)
+            + (step < 1 && summary !== "" ? summaryText.height : 0)
             + extrasBox.height + statusHeight(latestLines(step))
         for (let step = 0; step < 5; ++step) {
             if (needed(step) <= lineRoom + 0.5)
@@ -133,7 +146,7 @@ Item {
     function statusHeight(indexes) {
         let sum = 0
         for (const i of indexes)
-            sum += (statusLines.count > i ? statusLines.itemAt(i)?.implicitHeight ?? 0 : 0) + (sum > 0 ? Theme.spaceXs * u : 0)
+            sum += (statusLines.count > i ? statusLines.itemAt(i)?.height ?? 0 : 0) + (sum > 0 ? Theme.spaceXs * u : 0)
         return sum > 0 ? sum + Theme.spaceS * u : 0
     }
 
@@ -145,7 +158,7 @@ Item {
 
     // Whether `overlay` lies over the title or a badge, by where their words stand.
     readonly property bool titleCovered: {
-        if (overlay.width <= 0 || overlay.height <= 0 || overlay.x >= textX + Math.max(titleText.contentWidth, badgeRow.visible ? badgeRow.width : 0)
+        if (overlay.width <= 0 || overlay.height <= 0 || overlay.x >= textX + Math.max(titleWidth, badgeRow.visible ? badgeRow.width : 0)
             || overlay.x + overlay.width <= textX)
             return false
         const top = badgeRow.visible ? lines.y : lines.y + titleBox.y
@@ -165,6 +178,7 @@ Item {
     GlassShadow {
         anchors.fill: coverArt
         visible: coverArt.visible
+        opacity: coverArt.opacity
         u: header.u
         radius: coverArt.radius
         kind: "lift"
@@ -251,9 +265,23 @@ Item {
             width: parent.width
             height: titleText.oneLine ? titleText.lineHeight : header.titleLines * titleText.lineHeight
 
+            Image {
+                id: logoPicture
+                objectName: "gameHeaderLogo"
+                visible: header.logoShown
+                anchors.fill: parent
+                horizontalAlignment: Image.AlignLeft
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                source: CoverArt.urlOf(header.logo)
+                sourceSize.height: Math.ceil(110 * header.u * Screen.devicePixelRatio) // token-ok: component-local, 04 §5.16 "Title" (line box)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: header.title
+            }
             Text {
                 id: titleText
                 objectName: "gameHeaderTitle"
+                visible: !header.logoShown
                 readonly property bool large: header.heroTitle && header.roomStep < 2
                 readonly property bool oneLine: large || header.roomStep >= 2
                 anchors.verticalCenter: parent.verticalCenter

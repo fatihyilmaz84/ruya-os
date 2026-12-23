@@ -14,8 +14,8 @@ import RuyaKit
 // software renderer, where `MultiEffect` draws nothing) the fill is `glassOpaque`, never
 // translucent glass over sharp art; the tint, sheen and rim stay, the grain and the shadow go.
 //
-// The L0 item is found on the modal layer (a parent with a `glassSource`, the Shell's `modalLayer`),
-// or set as `source` by a host that has one. The sheet and L0 share a coordinate origin (both fill
+// The L0 item is found on the modal layer (a parent with a `glassSource`, the Shell's `modalLayer`), again at every opening
+// (none while L0 shows raw artwork, on which the tint is too thin for text), or set as `source` by a host that has one. The sheet and L0 share a coordinate origin (both fill
 // the shell), which is what `mapToItem` uses.
 Item {
     id: sheet
@@ -25,6 +25,7 @@ Item {
     // The owner's open state: a rising edge captures the backdrop.
     property bool shown: false
     property Item source: null
+    property bool sourceFound: false        // `source` is the modal layer's, not the host's
 
     // The scene graph is on a GPU (the software renderer of the offscreen tests draws no MultiEffect;
     // a test overrides this to check the blurred branch).
@@ -67,11 +68,16 @@ Item {
         return null
     }
 
+    function findSource() {
+        if (source && !sourceFound)
+            return
+        source = lookupSource()
+        sourceFound = source !== null
+    }
+
     function bake() {
         if (!sheet.shown || sheet.width <= 0 || sheet.height <= 0)
             return
-        if (!sheet.source)
-            sheet.source = sheet.lookupSource()
         if (!sheet.source || !sheet.blurred || !sheet.sourceDrawn)
             return
         const at = sheet.mapToItem(sheet.source, 0, 0)
@@ -82,6 +88,7 @@ Item {
 
     onShownChanged: {
         if (shown) {
+            findSource()
             engaged = true
             Qt.callLater(bake)                              // after the owner has sized the sheet for this opening
         } else {
@@ -92,7 +99,7 @@ Item {
     onSourceDrawnChanged: if (shown && sourceDrawn) Qt.callLater(bake)
     onWidthChanged: if (shown) Qt.callLater(bake)
     onHeightChanged: if (shown) Qt.callLater(bake)
-    Component.onCompleted: if (!source) source = lookupSource()
+    Component.onCompleted: findSource()
 
     GlassShadow {
         id: glassShadow

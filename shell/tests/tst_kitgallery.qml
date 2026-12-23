@@ -1189,6 +1189,85 @@ Item {
             compare(glide.offset, 0, "never above the column's top")
         }
 
+        // A whole-screen view with blocks that have a heading and rows (GlideBlock), as a game page has.
+        Component {
+            id: fadeHost
+            Item {
+                width: 600
+                height: 500
+                property alias glide: fading
+                property alias info: infoBlock
+                GlideColumn {
+                    id: fading
+                    safeTop: 54
+                    Rectangle { objectName: "fadeHeader"; width: parent.width; height: 300; color: "transparent" }
+                    GlideBlock {
+                        id: infoBlock
+                        objectName: "fadeInfo"
+                        heading: "Information"
+                        headingName: "fadeHeading"
+                        rows: [rowA, rowB, rowC]
+                        Rectangle { id: rowA; objectName: "fadeRowA"; width: parent.width; height: 200; color: "transparent" }
+                        Rectangle { id: rowB; objectName: "fadeRowB"; width: parent.width; height: 200; color: "transparent" }
+                        Rectangle { id: rowC; objectName: "fadeRowC"; width: parent.width; height: 200; color: "transparent" }
+                    }
+                    Rectangle { objectName: "fadeLast"; width: parent.width; height: 400; color: "transparent" }
+                }
+            }
+        }
+
+        // A block: the heading, then the rows, `spaceS` apart, as wide as the column; the column's spacing around it.
+        function test_glideblock_puts_its_heading_over_its_rows() {
+            const area = createTemporaryObject(fadeHost, stage)
+            const heading = findChild(area, "fadeHeading")
+            compare(heading.text, "Information")
+            compare(heading.font.pixelSize, Theme.typeHeadline)
+            compare(heading.Accessible.role, Accessible.Heading)
+            compare(area.info.width, 600)
+            tryCompare(area.info, "y", 300 + Theme.spaceXxl)
+            compare(findChild(area, "fadeRowA").mapToItem(area.info, 0, 0).y, heading.height + Theme.spaceS)
+            compare(findChild(area, "fadeRowB").mapToItem(findChild(area, "fadeRowA"), 0, 0).y, 200 + Theme.spaceS)
+        }
+
+        function fadeShows(area, names) {
+            for (const name of ["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+                tryCompare(findChild(area, name), "opacity", names.includes(name) ? 1 : 0, 2000, name)
+        }
+
+        // Nothing is half cut at the screen's top (04 §5.16): what starts above the safe area fades out, piece by piece, a block
+        // over the resting line as a whole; what holds the focus never does; at the column's top all of it shows.
+        function test_glidecolumn_fades_what_starts_above_the_safe_area() {
+            const area = createTemporaryObject(fadeHost, stage)
+            const glide = area.glide
+            const part = name => findChild(area, name)
+            const shows = names => fadeShows(area, names)
+            tryCompare(area.info, "y", 300 + Theme.spaceXxl)
+            compare(glide.restAt, 54 + Theme.spaceXxl, "headings rest spaceXxl under the safe area's top")
+            shows(["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+
+            glide.scrollTo = area.info
+            compare(glide.offset, area.info.y - glide.restAt)
+            shows(["fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+
+            // The last row has the focus: the heading and the rows cut by the edge go, that row and what is under it stay.
+            glide.focusStop = part("fadeRowC")
+            const top = name => part(name).mapToItem(glide.column, 0, 0).y - glide.offset
+            verify(top("fadeHeading") < 54 && top("fadeRowA") < 54 && top("fadeRowC") >= 54)
+            shows(["fadeRowC", "fadeLast"].concat(top("fadeRowB") >= 54 ? ["fadeRowB"] : []))
+
+            // A row taller than the room, cut at the top, is what the player reads.
+            part("fadeRowC").height = 700
+            glide.topOffset = 1000
+            glide.scrollTo = null
+            verify(top("fadeRowC") < 54)
+            shows(["fadeRowC", "fadeLast"])
+            glide.focusStop = null
+            shows(["fadeLast"])
+
+            glide.topOffset = 0
+            shows(["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it

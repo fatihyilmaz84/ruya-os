@@ -274,7 +274,7 @@
         <location line="-1"/>
         <source>Unavailable</source>
         <comment>A game&apos;s badge: some of its files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
     <message>
         <location line="+5"/>

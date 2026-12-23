@@ -3,9 +3,9 @@ import QtQuick
 import RuyaShell
 
 // A .play port that plays the player's own copy of a game (play.json requires.rom, ADR-039; RUY-1986, 04 §5.10): which of
-// the match states the port is in, decided here once for every surface. The card's pill, the card's Accept, Home's
-// hero, the Options menu and the game page (PortCopyState adds what only the page knows) all read this one rule, so the
-// Library cannot show "Copy needed" on a card and a Play button on its page.
+// the match states the port is in, decided here once for every surface, and why Play cannot start (`playBlockedReason`).
+// The card's pill, the card's Accept, Home's hero, the Options menu and the game page (PortCopyState adds what only the
+// page knows) all read this one rule, so the Library cannot show "Copy needed" on a card and a Play button on its page.
 //
 // The data is Library1's (RUY-1985): a port item's `playRomSystem` (present only for a port that requires a ROM) and `playRomMatches` (the ids of the ROM items its
 // requires.rom names, in the launcher's pick order; installation ids, as ListItems serves them: an entry the player linked
@@ -14,6 +14,8 @@ import RuyaShell
 // came or went); an item that does not declare requires.rom (every other game, a Library without the keys) is "" and
 // is drawn as the ordinary game it is: a failure to read never dims Play (ADR-048 A22).
 QtObject {
+    readonly property string language: DeviceSettings.language
+
     // The Library item of `id`, read through `Library.items` (a binding on it follows the library; `Library.item` does not).
     function itemOf(id) {
         return Library.items.find(i => i.id === id) ?? ({})
@@ -78,6 +80,19 @@ QtObject {
     }
     function copyAbsent(id) {
         return matchStates[id] === "absent"
+    }
+
+    // What the player does about a port whose copies are all on an absent drive: the game page's status line, and the toast
+    // wherever its dimmed Play is accepted. `forToast`: the game's name is capped there (04 §6), so what to do is never cut.
+    function absentText(item, forToast) {
+        const name = item?.playRomName ?? ""
+        return language === undefined ? "" : qsTr("Connect the drive with your copy of %1.").arg(forToast ? Notifications.named(name) : name)
+    }
+    // Why Play of `item` cannot start now, for a surface that knows only the Library's record: its files, or the copy it
+    // plays, are on an absent drive; "" when nothing the Library knows stops it. Home's hero dims Play with it and
+    // says it, and so does every Accept on the item (Shell.acceptItem, `forToast`). Which app plays a ROM is PlayWithState's (it asks Library1).
+    function playBlockedReason(item, forToast) {
+        return matchState(item) === "absent" ? absentText(item, forToast) : InstallationText.romPlayReason(item)
     }
 
     // Play (or Open) is offered for the item on Home and in its Options menu, and Accept on its card takes it: Session1 can

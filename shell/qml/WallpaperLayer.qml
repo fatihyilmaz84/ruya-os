@@ -25,6 +25,9 @@ Item {
 
     property string wallpaper: DeviceSettings.wallpaper
     property bool blurred: false                        // a page (not Home) is on top
+    // False while a page's artwork covers it (04 §5.16): nothing is drawn and there is no blurred copy.
+    property bool shown: true
+    visible: shown
     property real dim: DeviceSettings.wallpaperDim
 
     readonly property var entry: find(wallpaper)
@@ -102,7 +105,7 @@ Item {
         id: blurLoader
         objectName: "wallpaperBlurLoader"
         anchors.fill: parent
-        active: layer.has && Theme.blurMax > 0
+        active: layer.has && layer.shown && Theme.blurMax > 0
         sourceComponent: Item {
             ShaderEffectSource {
                 id: reduced

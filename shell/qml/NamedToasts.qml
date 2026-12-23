@@ -32,6 +32,7 @@ QtObject {
     readonly property string notConnected: qsTr("%1 not connected", "A sound output that is not there; %1 is the device")
     readonly property string soundMovedTo: qsTr("Sound moved to %1", "The sound output changed; %1 is the device")
     readonly property string soundTheme: qsTr("Sound theme: %1", "A sound theme was chosen; %1 is its name")
+    readonly property string rolledBack: qsTr("Last update undone", "Toast: the rollback finished; both builds have the same version")
     readonly property string rolledBackTo: qsTr("Rolled back to %1", "Toast: the rollback finished; %1 is the version")
     readonly property string profileCreated: qsTr("%1 was created", "A profile was added; %1 is its name")
     readonly property string profileDeleted: qsTr("%1 was deleted", "A profile was removed; %1 is its name")
@@ -68,6 +69,6 @@ QtObject {
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, hidden, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
-                                disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted,
+                                disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBack, rolledBackTo, profileCreated, profileDeleted,
                                 importingFrom]
 }

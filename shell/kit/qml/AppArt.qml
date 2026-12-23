@@ -118,6 +118,13 @@ Rectangle {
         image.source = CoverArt.urlOf(picture)
         image.shows = picture
     }
+    // Reads the picture again when it could not be loaded: a file can arrive after its path is known (the Home hero asks).
+    function retry() {
+        if (!pictureFailed)
+            return
+        image.source = ""
+        showPicture()
+    }
 
     // Asked once the picture itself has loaded (RUY-1480): a remote picture's bytes are then in the host's cache,
     // so the palette's fetch reads them there instead of downloading them a second time.

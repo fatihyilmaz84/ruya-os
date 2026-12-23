@@ -7,15 +7,15 @@ import RuyaShell
 // elided, and, when an update is ready and has notes, "What's new in <version>" with the notes, 4 lines.
 // Anything cut adds "More" with a chevron: Accept opens the text sheet (`readRequested`). One focus stop
 // (the flat block: no fill at rest, focused = `focusFill` + ring). No description: the section is left out.
-Column {
+GlideBlock {
     id: about
 
-    property real u: 1
+    heading: qsTr("About")
+
     property string description: ""
     property string notes: ""            // shown only with `showNotes` (an update is ready)
     property string version: ""
     property bool showNotes: false
-    property string heading: qsTr("About")
 
     readonly property bool hasText: description !== ""
     readonly property bool notesShown: showNotes && notes !== ""
@@ -26,19 +26,7 @@ Column {
 
     signal readRequested()
 
-    width: parent ? parent.width : 0
-    spacing: Theme.spaceS * u
     visible: hasText
-
-    Text {
-        width: about.width
-        textFormat: Text.PlainText
-        text: about.heading
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * about.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-    }
 
     SettingControl {
         id: block

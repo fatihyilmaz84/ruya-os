@@ -95,13 +95,21 @@ Item {
             return [
                 { tag: "official", info: official(), state: "official", kind: "success", badge: "Official", icon: "check_circle",
                   line: "Signed by Pixel Forest and the RuyaOS store", sheet: true,
-                  trBadge: "Resmi", trLine: "Pixel Forest ve RuyaOS mağazası imzalı" },
+                  trBadge: "Resmi", trLine: "İmzalayan: Pixel Forest ve RuyaOS mağazası" },
                 { tag: "developer", info: developer(), state: "developer", kind: "warning", badge: "Developer", icon: "info",
                   line: "Signed by Pixel Forest · key 0123…cdef", sheet: true,
-                  trBadge: "Geliştirici", trLine: "Pixel Forest imzalı · anahtar 0123…cdef" },
+                  trBadge: "Geliştirici", trLine: "İmzalayan: Pixel Forest · anahtar 0123…cdef" },
                 { tag: "developer-no-name", info: record({ tier: "developer", signerKeyId: host.key32 }), state: "developer", kind: "warning",
                   badge: "Developer", icon: "info", line: "Signed by key 0123…cdef", sheet: true,
-                  trBadge: "Geliştirici", trLine: "anahtar 0123…cdef imzalı" },
+                  trBadge: "Geliştirici", trLine: "İmzalayan anahtar: 0123…cdef" },
+                { tag: "developer-name-only", info: record({ tier: "developer", signerName: "Pixel Forest" }), state: "developer", kind: "warning",
+                  badge: "Developer", icon: "info", line: "Signed by Pixel Forest", sheet: true,
+                  trBadge: "Geliştirici", trLine: "İmzalayan: Pixel Forest" },
+                // Nothing to name: no line, so no row (never "Signed by key" and nothing after it).
+                { tag: "developer-nobody", info: record({ tier: "developer" }), state: "developer", kind: "warning",
+                  badge: "Developer", icon: "info", line: "", sheet: false, trBadge: "Geliştirici", trLine: "" },
+                { tag: "official-nobody", info: record({ tier: "official" }), state: "official", kind: "success",
+                  badge: "Official", icon: "check_circle", line: "", sheet: false, trBadge: "Resmi", trLine: "" },
                 { tag: "unverified", info: record({}), state: "unverified", kind: "error", badge: "Unverified", icon: "warning",
                   line: "Not signed. Anyone could have changed it.", sheet: true,
                   trBadge: "Doğrulanmamış", trLine: "İmzasız. Herhangi biri değiştirmiş olabilir." },
@@ -242,7 +250,9 @@ Item {
             const row = createTemporaryObject(rowComponent, host, {
                 info: record({ tier: "developer", signerName: "A very long developer name that goes on and on and on and on and on and on", signerKeyId: host.key32 }) })
             verify(row.width <= 960 * host.u + 0.5, "width " + row.width)
-            verify(findChild(row, "trustLine").truncated)
+            const line = findChild(row, "trustLine")
+            verify(line.text.endsWith("… · key 0123…cdef"), "the name is cut and the key stays whole: " + line.text)
+            verify(line.width <= line.maxWidth + 0.5)
         }
 
         // ---- the signer sheet ----

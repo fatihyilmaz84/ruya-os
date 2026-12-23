@@ -477,7 +477,7 @@ Page {
                     id: trustRow
                     objectName: "installTrustRow"
                     width: Math.min(implicitWidth, parent.width)
-                    visible: page.info !== null
+                    visible: page.info !== null && (page.trust.line ?? "") !== ""
                     u: page.u
                     info: page.info
                     onActivated: signerSheet.open(page.info, trustRow)

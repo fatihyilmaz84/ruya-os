@@ -104,6 +104,15 @@ Item {
             compare(ArtRoles.tile({ tile: undefined, card: null, cover: "v" }), "v")
         }
 
+        function test_a_trailers_still_is_its_poster_then_hero_cover_card() {
+            compare(ArtRoles.poster({ poster: "p", hero: "h", cover: "v", card: "c" }), "p")
+            compare(ArtRoles.poster({ poster: "", hero: "h", cover: "v", card: "c" }), "h")
+            compare(ArtRoles.poster({ cover: "v", card: "c" }), "v")
+            compare(ArtRoles.poster({ card: "c" }), "c")
+            compare(ArtRoles.poster({ icon: "i" }), "")
+            compare(ArtRoles.poster(null), "")
+        }
+
         function test_no_art_map_gives_empty() {
             compare(ArtRoles.wide(null), "")
             compare(ArtRoles.wide(undefined), "")
@@ -156,9 +165,9 @@ Item {
             const hero = find("heroArt")
             const shown = () => find(hero.showB ? "heroArtB" : "heroArtA").picture
             hero.show({ id: "test:app", title: "App", kind: "app", art: { card: cardArt } })
-            compare(shown(), "")
+            tryVerify(() => shown() === "", 2000)
             hero.show({ id: "test:game", title: "Game", kind: "game", art: { tile: coverArt }, playScreenshots: [cardArt] })
-            compare(shown(), cardArt)
+            tryVerify(() => shown() === cardArt, 2000)
         }
 
         // The 2:3 cards of the Games grid and of Home's rows ask for the cover.

@@ -211,7 +211,7 @@ Item {
         case "unknown": return unknownText
         case "has": return qsTr("Uses your copy of %1.").arg(romName)
         case "several": return qsTr("You have %n versions it accepts. It asks which one the first time it starts.", "", matchIds.length)
-        case "absent": return qsTr("Connect the drive with your copy of %1.").arg(romName)
+        case "absent": return PortCopy.absentText(item)
         case "denied": return qsTr("You didn't allow it to use your copy. Change this in Settings, Privacy, %1.").arg(title)
         }
         return ""

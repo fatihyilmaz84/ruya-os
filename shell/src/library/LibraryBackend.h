@@ -103,8 +103,8 @@ struct LibraryItem
     qlonglong lastPlayed = 0;              // unix seconds, 0 if unknown
     qlonglong added = 0;                   // unix seconds the library first saw it, 0 if unknown (RUY-1880)
 
-    // A .play app (RUY-852). The art map then also holds "logo", "card", "cover", "preview" and
-    // "trailer" when the package has them.
+    // A .play app (RUY-852). The art map then also holds "logo", "card", "cover", "preview",
+    // "trailer" and "poster" (the trailer's still) when the package has them.
     bool play = false;
     QStringList genres;
     int playersMin = 0;                    // 0, 0: unknown

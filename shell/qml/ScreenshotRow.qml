@@ -11,10 +11,12 @@ import RuyaShell
 // A .play package may also hand over a `trailer` ({ video, poster, name, seconds }, RUY-802, 04 5.4): its
 // poster is the row's first card, with the play circle and "Trailer · m:ss"; Accept opens the viewer in
 // trailer mode, and Back brings the focus back to that card.
-Column {
+GlideBlock {
     id: root
 
-    property real u: 1
+    heading: hasTrailer ? qsTr("Screenshots and trailer") : qsTr("Screenshots")
+    headingName: "screenshotsHeading"
+
     property var shots: []
     property var trailer: null
     property bool loading: false
@@ -37,20 +39,6 @@ Column {
         { action: "accept", text: hasTrailer && strip.currentIndex === 0 ? qsTr("Play") : qsTr("View") },
         { action: "back", text: qsTr("Back") }
     ]
-
-    width: parent ? parent.width : 1728 * u
-    spacing: Theme.spaceS * u
-
-    Text {
-        objectName: "screenshotsHeading"
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * root.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: root.hasTrailer ? qsTr("Screenshots and trailer") : qsTr("Screenshots")
-    }
 
     Item {
         id: strip

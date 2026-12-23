@@ -56,6 +56,8 @@ Item {
             tryVerify(() => find("gamesGrid").activeFocus, 2000, "the grid has focus")
         }
 
+        // The Store's mock has an app that plays PlayStation games.
+        readonly property string noneLine: "No app on this console plays PlayStation games yet. Get one in the Store."
         function lastToast() { return Notifications.model.get(Notifications.model.count - 1) }
 
         function init() {
@@ -173,10 +175,9 @@ Item {
             tryVerify(() => play && play.activeFocus, 2000, "Play takes the focus")
             compare(play.text, "Play")
             tryVerify(() => play.dimmed, 2000, "dimmed once Play with answered: no app plays PlayStation games here")
-            compare(find("detailPlayWith").text, "No app on this console plays PlayStation games yet.")
-            compare(find("detailSource").text, "ROM Manager")
-            verify(find("detailSource").visible)
-            compare(find("detailDeveloper").text, "PlayStation · 2 discs")
+            compare(find("detailPlayWith").text, tc.noneLine)
+            compare(find("fact_source").value, "ROM Manager")
+            compare(find("detailHeader").factsLabel.text, "PlayStation · 2 discs")
             verify(!find("detailUnavailable").visible)
             verify(!find("detailNoLaunch").visible, "not the Steam message")
             compare(find("fact_system").value, "PlayStation")
@@ -185,8 +186,8 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(lastToast().text, "No app on this console plays PlayStation games yet.")
-            compare(lastToast().kind, "info")
+            compare(lastToast().text, Library.item(tc.setId).title + " could not start")
+            compare([lastToast().kind, lastToast().detail], ["warning", tc.noneLine])
             compare(launchSpy.count, 0)
             compare(sessionSpy.count, 0)
             verify(play.activeFocus, "the focus stays on Play")
@@ -202,7 +203,8 @@ Item {
             verify(!find("fact_discs"), "one disc: no Discs fact")
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 2)
-            compare(lastToast().text, "Connect this game's drive.")
+            compare(lastToast().text, Library.item(tc.kartId).title + " could not start")
+            compare(lastToast().detail, "Connect this game's drive.")
             compare(Session.running.length, 0)
         }
 

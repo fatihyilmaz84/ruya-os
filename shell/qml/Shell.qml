@@ -28,6 +28,12 @@ FocusScope {
     property var slots: []
     property int slotCount: 0
 
+    // The page on top, and its artwork (04 §5.16; null for a page without): it covers the console's own background once the page
+    // has settled, and until a block has the focus it is raw art, on which no glass may carry text (04 §3.6).
+    readonly property Page topPage: slots.length > 0 ? slots[slots.length - 1].page as Page : null
+    readonly property PageArtwork pageArt: topPage?.artwork ?? null
+    readonly property bool pageArtCovers: pageArt !== null && pageArt.covering && slots[slots.length - 1].settled
+    readonly property bool pageArtRaw: pageArt !== null && pageArt.has && !pageArt.blockFocused
     // Something over the pages has the focus: a menu, a dialog, the Hub, an app. Not the page or the section bar beside it.
     readonly property bool focusOverPages: activeItem !== null && !hasAncestor(activeItem, pageHost) && !hasAncestor(activeItem, sectionNav)
 
@@ -68,6 +74,8 @@ FocusScope {
         page.marginX = Qt.binding(() => root.marginX)
         page.marginY = Qt.binding(() => root.marginY)
         page.topBarFoot = Qt.binding(() => sectionNav.y + sectionNav.height)
+        page.ground = slot.ground
+        page.moving = Qt.binding(() => !slot.settled)
         page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
         page.backRequested.connect(root.closePage)
@@ -1023,7 +1031,7 @@ FocusScope {
                 root.sayBusy(appId)
                 return
             }
-            root.launchApp(appId, item.title ?? id, ArtRoles.wide(item.art), rom)
+            root.launchApp(appId, item.title ?? id, root.splashPicture(item), rom)
         }
         // PlayWith's answer for the ROM being launched (the facade passes the signed-in profile's only): its
         // app gets the pads, then LaunchItem; no app chosen, or no answer, ends the launch as Session1 would.
@@ -1082,19 +1090,26 @@ FocusScope {
     // What Accept does for a Library item, the one answer for every place that names only the item (RUY-1703, 02 §1.5): a
     // card, Home's Play, the Options menu's Play and Resume, the package page. A game that runs comes back (one that closes
     // says so); one Play cannot start from here (a Steam game, a port that waits for its copy) opens its game page; a ROM
-    // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; everything else
-    // starts. Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is
-    // open; a game that runs comes back all the same (the read waits for Library1, which may hang).
+    // has its Play with read first (ManagePlay.start), and one no app plays opens its game page too; one whose files, or
+    // whose copy, are on an absent drive says so and starts nothing (PortCopy.playBlockedReason); everything else starts.
+    // Whatever starts goes through `playGame`. Nothing starts while a ROM's Play with is read or its picker is open; a game
+    // that runs comes back all the same (the read waits for Library1, which may hang). True when the item starts or comes
+    // back: its card pulses.
     function acceptItem(id) {
-        const runs = itemRunState(id) !== ""
+        const state = itemRunState(id)
+        const runs = state !== ""
         if (!runs && managePlay.busy)
-            return
+            return false
+        const reason = runs ? "" : PortCopy.playBlockedReason(Library.item(id), true)
         if (!runs && !PortCopy.canPlay(id))
             openPage("appDetail", { id: id })
+        else if (reason !== "")     // a warning, so that the reason wraps and is never cut
+            Notifications.showNamed(NamedToasts.couldNotStart, Library.item(id).title, "warning", "", "", reason)
         else if (!runs && InstallationText.romOf(Library.item(id)) !== "")
             managePlay.start(id)
         else
             playGame(id, null, null)
+        return state === "running" || (!runs && reason === "" && PortCopy.canPlay(id))
     }
 
     // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice), a manager app's
@@ -1109,7 +1124,8 @@ FocusScope {
         playDecisions += 1
         const reason = playWith ? playWith.blockedReason(Library.item(itemId)) : ""
         if (reason !== "") {
-            Notifications.show(reason, "info")
+            // A warning: its detail wraps, so the reason is never cut.
+            Notifications.showNamed(NamedToasts.couldNotStart, Library.item(itemId).title ?? "", "warning", "", "", reason)
             return false
         }
         if (playWith && playWith.state === "choose") {
@@ -1119,6 +1135,13 @@ FocusScope {
         const before = launchState
         Library.launch(itemId)
         return launchState !== null && launchState !== before
+    }
+
+    // The picture a game starts and closes with (04 §5.1): the one behind its page when that is open, else the one behind Home.
+    function splashPicture(item) {
+        const page = topPage as AppDetailPage
+        const open = page && page.item.id !== undefined && page.item.id === item.id ? page.artwork.picture : ""
+        return open || ArtRoles.behind(item).picture
     }
 
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
@@ -1473,7 +1496,7 @@ FocusScope {
         }
         const run = Session.running.find(r => r.instance === instance)
         const app = quickMenuApp
-        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? app.picture : "")
+        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? splashPicture(Library.item(app.itemId)) : "")
         sendAppsHome()                  // Home behind the closing screen, the focus held by the screen
     }
 
@@ -1917,7 +1940,8 @@ FocusScope {
             objectName: "backdrop"
             anchors.fill: parent
             tint: Profiles.active.avatar ?? Theme.defaultTint
-            shown: !wallpaperLayer.covering && !IdleClock.covered   // a wallpaper covers it (T-208); the saver covers all (T-202)
+            // A wallpaper covers it (T-208), a page's artwork (04 §5.16), the saver covers all (T-202).
+            shown: !wallpaperLayer.covering && !root.pageArtCovers && !IdleClock.covered
             // An app in front (T-293) or the Home hero covers it: no frames for a drift nobody sees. And,
             // like the liquid pill's specular, it rests 30 s after the last input (LiquidGate): a still
             // page does not redraw 60 times a second for it (T-421).
@@ -1931,6 +1955,7 @@ FocusScope {
             objectName: "wallpaperLayer"
             anchors.fill: parent
             blurred: root.pageOpen
+            shown: !root.pageArtCovers
             onFailed: (id, reason) => {
                 console.warn("ruya-shell: wallpaper", id, "unusable:", reason, "- using the default look")
                 Notifications.show(qsTr("Wallpaper could not be loaded"), "warning")
@@ -1938,7 +1963,10 @@ FocusScope {
             }
         }
 
-        // Hero art: two layers that cross-fade over tintMs when the focused item changes.
+        // Hero art: two layers that cross-fade over tintMs when the focused item's picture changes (04 §3.4). The same picture
+        // starts no fade, and a layer that can be seen never gets another one: what is asked for during a fade waits for its
+        // end, and of several only the last is shown (the rule of the kit's PictureFade, here for AppArt's colour fields and
+        // fitted covers too).
         Item {
             id: heroArt
             objectName: "heroArt"
@@ -1980,7 +2008,21 @@ FocusScope {
             ArtLayer { id: artA; objectName: "heroArtA"; u: root.u; opacity: heroArt.showB ? 0 : 1 }
             ArtLayer { id: artB; objectName: "heroArtB"; u: root.u; opacity: heroArt.showB ? 1 : 0 }
 
+            // Neither layer is where it is going yet; `queued` is what was asked for meanwhile ({ id, name, picture }, or null).
+            readonly property bool fading: artA.opacity !== (showB ? 0 : 1) || artB.opacity !== (showB ? 1 : 0)
+            property var queued: null
+            // Later in this turn: the last step of a fade may not start the next one from within.
+            onFadingChanged: if (!fading) Qt.callLater(showQueued)
+            function showQueued() {
+                const next = queued
+                if (next && !fading) {
+                    queued = null
+                    fadeTo(next)
+                }
+            }
+
             function clear() {
+                queued = null
                 for (const layer of [artA, artB]) {
                     layer.blank = true
                     layer.appId = ""
@@ -1990,19 +2032,35 @@ FocusScope {
             }
 
             function show(item) {
-                const to = showB ? artA : artB
                 const known = item && item.id
+                const next = { id: known ? item.id : "", name: known ? (item.title ?? "") : "",
+                               picture: known ? ArtRoles.behind(item).picture : "" }
+                if (fading)
+                    queued = next
+                else
+                    fadeTo(next)
+            }
+            function fadeTo(next) {
+                const front = showB ? artB : artA
+                // The same picture, or the same item with none (its colour field is the id's). One that could not be read is
+                // asked for again: artwork can arrive after the library named it.
+                if (!front.blank && front.picture === next.picture && (next.picture !== "" || front.appId === next.id)) {
+                    front.retry()
+                    return
+                }
+                const to = showB ? artA : artB
                 to.blank = false
-                to.appId = known ? item.id : ""
-                to.appName = known ? (item.title ?? "") : ""
-                to.picture = known ? ArtRoles.behind(item).picture : ""
+                to.appId = next.id
+                to.appName = next.name
+                to.picture = next.picture
                 showB = !showB
             }
 
-            // Left scrim for the text, bottom fade for the rows (04 §3.1).
+            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1).
+            readonly property real scrimWidth: 0.75
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                width: parent.width * 0.75
+                width: parent.width * heroArt.scrimWidth
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: Theme.heroScrim }
@@ -2018,13 +2076,20 @@ FocusScope {
                 }
             }
         }
+
+        // The artwork of the pages (Page.artwork), one layer per page slot.
+        Item {
+            id: pageGrounds
+            objectName: "pageGrounds"
+            anchors.fill: parent
+        }
     }
 
     // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
     // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
-    // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect }
+    // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
     // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
-    // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the band of the visible crop).
+    // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the visible crop; `scrimmed`: Home's left scrim lies over it).
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
@@ -2032,23 +2097,25 @@ FocusScope {
                 return { kind: "backdrop", source: "", aspect: 0 }
             // A fitted picture (RUY-1823) is a colour ground with the picture inside the safe area: not measured, as a placeholder.
             if (front.picture.length > 0 && !front.fitted)
-                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height),
+                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height), scrimmed: true,
                          ready: front.pictureReady }
             if (front.fitted || !wallpaperLayer.has)
                 return { kind: "unknown", source: "", aspect: 0 }
         }
         if (wallpaperLayer.has)
-            return { kind: "wallpaper", source: wallpaperLayer.target, aspect: wallpaperLayer.width / Math.max(1, wallpaperLayer.height) }
+            return { kind: "wallpaper", source: wallpaperLayer.target, aspect: wallpaperLayer.width / Math.max(1, wallpaperLayer.height),
+                     scrimmed: !root.pageOpen }
         return { kind: "backdrop", source: "", aspect: 0 }
     }
 
-    // The light behind the top bar (RUY-1136, 04 §5.5): what lies behind it, measured under each item's x range.
+    // The light behind the top bar (RUY-1136, 04 §5.5): what lies behind it, measured under each item's glyphs.
     TopBarLight {
         id: barLight
         objectName: "barLight"
         frame: root
         behind: root.trayBackground()
         wallpaperDim: wallpaperLayer.effectiveDim
+        scrimWidth: heroArt.scrimWidth
     }
     // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own
     // glyph halo over busy art. The tray lies flat on the art; the nav's words and its bell take theirs in SectionNav.
@@ -2080,9 +2147,10 @@ FocusScope {
     Item {
         id: statusTray
         objectName: "statusTray"
-        // Fades out when an app takes the screen and is not drawn once settled (T-376).
-        opacity: root.appOpen ? 0 : 1
-        visible: root.signedIn && (!root.appOpen || opacity > 0)
+        // Fades out when an app takes the screen or a page that is the whole screen, and is not drawn once settled (T-376).
+        readonly property bool away: root.appOpen || (root.topPage?.ownScreen ?? false)
+        opacity: away ? 0 : 1
+        visible: root.signedIn && (!away || opacity > 0)
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
         width: statusRow.width
@@ -2423,7 +2491,9 @@ FocusScope {
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
             primaryShown: root.homeEmpty || root.heroRunning || root.heroClosing
                           || PortCopy.canPlay(root.heroItem.id ?? "")
-            primaryDimmed: root.heroClosing
+            primaryDimmed: root.heroClosing || root.heroBlockedReason !== ""
+            note: root.heroBlockedReason
+            noteLines: homeColumn.inRows ? 1 : 2      // under the top bar there is room for one (04 §5.7)
             secondaryText: root.homeBlank ? "" : qsTr("Details")
             holdEnabled: !root.homeBlank
 
@@ -2432,7 +2502,8 @@ FocusScope {
                     heroBlock.anchoredItem = null
             }
             onPrimaryAccepted: root.playHero()
-            onPrimaryBlocked: root.sayStillClosing(root.heroItem.title ?? root.heroItem.id)    // the only reason it is dimmed
+            // Dimmed while the game closes, or while its drive is absent (acceptItem says which).
+            onPrimaryBlocked: root.heroClosing ? root.sayStillClosing(root.heroItem.title ?? root.heroItem.id) : root.acceptItem(root.heroItem.id)
             onSecondaryAccepted: root.openDetails()
             onUpRequested: { Sfx.navigate(); sectionNav.forceActiveFocus() }
             onDownRequested: if (!root.homeBlank) { Sfx.navigate(); homeColumn.enter() }
@@ -2523,6 +2594,8 @@ FocusScope {
         return surface === "games" || surface === "apps"
     }
     readonly property bool heroClosing: !homeBlank && itemRunState(heroItem.id ?? "") === "closing"
+    // Play of the hero's item cannot start: its files, or the copy it plays, are on an absent drive.
+    readonly property string heroBlockedReason: homeBlank || heroRunning || heroClosing ? "" : PortCopy.playBlockedReason(heroItem)
     readonly property bool heroRunning: !homeBlank && itemRunState(heroItem.id ?? "") === "running"
     // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
     // hero is blank and keeps the focus for its first button, and no key acts on it.
@@ -2613,29 +2686,29 @@ FocusScope {
     function playHero() {
         if (libraryEmpty) {
             openSection("store")
-            return
+            return false
         }
         if (homeEmpty && !notGuest) {   // a guest cannot change the Home (02 §1.10): the games are in Games all the same
             openSection("games")
-            return
+            return false
         }
         if (homeEmpty) {                // where the player shows it again
             Sfx.page()
             openPage("settings", { category: "home" })
-            return
+            return false
         }
         if (homeBlank)
-            return
+            return false
         Sfx.select()
-        acceptItem(heroItem.id)           // the splash is the feedback (launchApp)
+        return acceptItem(heroItem.id)    // the splash is the feedback (launchApp)
     }
 
     // Accept on a card of Home (the hero follows the card): what the hero's Play does; a card that starts or comes back
     // pulses.
     function playCard() {
-        if (!homeBlank && (heroRunning || PortCopy.canPlay(heroItem.id)))
-            homeColumn.currentCard()?.pulse()
-        playHero()
+        const card = homeColumn.currentCard()
+        if (playHero())
+            card?.pulse()
     }
 
     function openDetails() {
@@ -2821,7 +2894,7 @@ FocusScope {
             acceptItem(id)
             break
         case "close":
-            closeCardApp(run ? run.appId : appId, item.title, ArtRoles.wide(item.art))
+            closeCardApp(run ? run.appId : appId, item.title, splashPicture(item))
             break
         case "details":
             openPage("appDetail", { id: id })
@@ -2983,7 +3056,10 @@ FocusScope {
         delete runs[appId]
         rollbackRuns = runs
         if (status === "ok") {
-            Notifications.showNamed(NamedToasts.rolledBackTo, run.version, "success", "", "", Notifications.named(run.name))
+            if (run.version === "")
+                Notifications.show(NamedToasts.rolledBack, "success", "", "", Notifications.named(run.name))
+            else
+                Notifications.showNamed(NamedToasts.rolledBackTo, run.version, "success", "", "", Notifications.named(run.name))
         } else {
             Sfx.error()
             Notifications.show(PlayCopy.notRolledBackToast(), "error", "", "", PlayCopy.rollbackStatusText(status))
@@ -3241,6 +3317,13 @@ FocusScope {
             property Item savedFocus: null
             // Shown and at rest: the fade-in and the slide have ended.
             readonly property bool settled: shown && opacity === 1 && slide.x === 0
+            // Behind the page, in L0: fades with it and does not slide (Page.ground).
+            readonly property Item ground: Item {
+                parent: pageGrounds
+                anchors.fill: parent
+                opacity: slot.opacity
+                visible: opacity > 0
+            }
 
             anchors.fill: parent
             opacity: shown ? 1 : 0
@@ -3323,7 +3406,7 @@ FocusScope {
         anchors.fill: parent
         // Raised above the Hub (z 20) while the notification sheet or "Who's playing?" shows over it.
         z: whosPlaying.visible && systemPanel.open ? 21 : 15
-        glassSource: l0          // the layer the glass sheets of the picker modals blur
+        glassSource: root.pageArtRaw ? null : l0          // the layer the glass sheets of the picker modals blur
         covered: root.overlayUp()
     }
 

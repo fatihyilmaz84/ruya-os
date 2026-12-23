@@ -164,6 +164,7 @@ FocusScope {
         objectName: "navInk"
         light: nav.light
         under: words.pillRow
+        glyphHeight: Theme.iconM * nav.u
         onGlass: true
     }
     TopBarInk {
@@ -171,6 +172,7 @@ FocusScope {
         objectName: "bellInk"
         light: nav.light
         under: nav.bellPill
+        glyphHeight: Theme.iconM * nav.u
         onGlass: true
     }
 

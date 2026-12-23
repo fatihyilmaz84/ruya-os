@@ -65,6 +65,7 @@ Column {
                 spacing: Theme.spaceS * list.u
 
                 Badge {
+                    id: flag
                     objectName: "riskFlag_" + perm.modelData.key
                     visible: perm.risky
                     anchors.verticalCenter: parent.verticalCenter
@@ -75,7 +76,7 @@ Column {
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: perm.width - (perm.risky ? 120 * list.u + perm.spacing : 0)      // token-ok: the Store grid's flag column, 04 §5
+                    width: perm.width - (perm.risky ? flag.width + perm.spacing : 0)
                     spacing: Theme.spaceXxs * list.u
 
                     Text {

@@ -374,15 +374,15 @@ Item {
             keyClick(Qt.Key_Right)                      // Details
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "appDetail")
-            const line = () => find("detailDeveloper")
+            const line = () => find("detailInstallations")
             tryVerify(() => line() !== null)
-            verify(line().text.indexOf("installations") < 0, "one installation: no line: " + line().text)
+            verify(!line().visible, "one installation: no line: " + line().text)
             Library.linkInstallations(racer, play)
-            tryVerify(() => line().text.endsWith("2 installations, Play uses Flatpak"), 2000, line().text)
+            tryVerify(() => line().visible && line().text === "2 installations, Play uses Flatpak", 2000, line().text)
             Library.setPreferredInstallation(racer, play)
-            tryVerify(() => line().text.endsWith("2 installations, Play uses .play"), 2000, line().text)
+            tryVerify(() => line().text === "2 installations, Play uses .play", 2000, line().text)
             DeviceSettings.language = "tr"
-            tryVerify(() => line().text.endsWith("2 kurulum, Oyna: .play"), 2000, line().text)
+            tryVerify(() => line().text === "2 kurulum, Oyna: .play", 2000, line().text)
         }
 
         function test_a_refused_change_toasts_and_leaves_the_focus() {

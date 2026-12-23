@@ -248,7 +248,7 @@ Item {
         // this ROM, so the launch would end at once (the splash is the one thing under test).
         function showSplash(title) {
             const item = Library.item(tc.romId)
-            tc.shell.launchState = { appId: "", item: tc.romId, title: title ?? item.title, picture: ArtRoles.wide(item.art), profile: "p2",
+            tc.shell.launchState = { appId: "", item: tc.romId, title: title ?? item.title, picture: tc.shell.splashPicture(item), profile: "p2",
                                      ok: false, instance: "", slow: false, restore: null, started: false }
         }
 
@@ -345,18 +345,20 @@ Item {
             compare(tc.shell.trayBackground().kind, "unknown", "its ground covers the wallpaper: the wallpaper is not what lies behind the bar")
         }
 
-        function test_the_game_page_header_centres_the_cover() {
+        // The cover is the game page's cover, cut to its 2:3 box and never fitted into it, and what the artwork behind it is made of.
+        function test_the_game_page_shows_the_cover_and_makes_its_artwork_of_it() {
             host.width = 1920
             host.height = 1080
             start()
             tc.shell.openPage("appDetail", { id: tc.romId })
             tryCompare(tc.shell, "currentPage", "appDetail")
-            const art = find("detailHero")
-            verify(art, "the header's art")
-            tryVerify(() => art.fitted, 5000)
-            const f = fitImageOf(art)
-            tryVerify(() => f.visible, tc.decodeMs)
-            fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred in its box, whose own place is clear of the text")
+            const art = find("detailHeader").cover
+            compare(art.picture, tc.cover)
+            tryVerify(() => art.pictureReady, tc.decodeMs)
+            verify(!art.fitted)
+            const behind = find("detailArtwork")
+            compare([behind.picture, behind.cover], ["", tc.cover])
+            tryVerify(() => behind.has, tc.decodeMs)
         }
 
         function test_the_launch_splash_fits_the_cover_inside_the_safe_area_after_its_zoom() {
