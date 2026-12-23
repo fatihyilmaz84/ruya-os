@@ -79,7 +79,9 @@
 #          game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never Register or a ROM).
 #          Build 2, the update with the sample's own requires.rom (system chip8, the test ROM's SHA-1 and size, asserted
 #          equal to what c8_rom makes), installs without an admin gate and has exactly `[System Bus Policy]
-#          org.ruyaos.Platform1=talk`. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
+#          org.ruyaos.Platform1=talk`. Before the starts what the package page asks before an install (RUY-2009): Play1
+#          Inspect of build 1 names no ROM, of build 2 that system, size and SHA-1, and Library1 MatchRom of that need is
+#          the seeded entry, of another SHA-1 no entry. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
 #          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
 #          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
@@ -338,6 +340,16 @@ elif what == "artpaths":
         print(p)
     for p in (val(rec.get("screenshots")) or []):
         print(p)
+elif what == "romneed":
+    # What an Inspect record says of the ROM a port needs (RUY-2009): "<system> <size> <sha1>...", "none" without the keys
+    rec = data[1] if len(data) > 1 else {}
+    keys = ("play_rom_system", "play_rom_size", "play_rom_sha1s", "play_rom_name", "play_rom_system_name")
+    if not any(k in rec for k in keys):
+        print("none")
+    elif not val(rec.get("play_rom_name")) or not val(rec.get("play_rom_system_name")):
+        print("a need without the name of its game or its system")
+    else:
+        print(val(rec.get("play_rom_system")), val(rec.get("play_rom_size")), *(val(rec.get("play_rom_sha1s")) or []))
 elif what == "codes":
     rec = data[1] if len(data) > 1 else {}
     for p in (val(rec.get("problems")) or []):
@@ -2143,7 +2155,7 @@ cleanup() {
     [ -n "${appid:-}" ] && remove_app "play.$appid"
     [ -n "${before_dev:-}" ] && dev_mode "$before_dev" >/dev/null 2>&1
     drop_media_dirs
-    rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip"
+    rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip" "$state/incoming/vm-play-check-need.play.zip"
     # An exit inside the EXIT trap sets the script's status.
     [ -z "$finish_label" ] || verdict "$finish_label"
     [ "$fail" = 0 ] || exit 1
@@ -2228,6 +2240,27 @@ rom_door_choice() {
     [ "$out" = 's "ok"' ] && ok "SetPlayWith $key play.$appid: ok" || { bad "SetPlayWith $key play.$appid: $out"; return 1; }
 }
 
+# rom_door_need <build> <want>: Inspect of that build's package, as the shell opens it before an install, says <want> of the
+# ROM it needs (`parse romneed`).
+rom_door_need() {
+    local got file="$state/incoming/vm-play-check-need.play.zip"
+    install -m 0600 "$work/romdoor-$1.play.zip" "$file"
+    got="$(call Inspect s "$file" | parse romneed)"
+    rm -f "$file"
+    [ "$got" = "$2" ] && ok "Inspect of build $1 before an install: the ROM it needs is '$2'" || bad "Inspect of build $1: the ROM it needs is '$got', want '$2'"
+}
+
+# rom_door_match <sha1> <want>: Library1's MatchRom of a chip8 package with that dump answers <want> (busctl's line) within
+# 60 s: the library reads the collection again after a seed.
+rom_door_match() {
+    local got have=$((SECONDS + 60))
+    until got="$(platform play_with_as_shell MatchRom sas chip8 1 "$1")"; [ "$got" = "$2" ]; do
+        [ "$SECONDS" -gt "$have" ] && { bad "MatchRom chip8 $1: $got, want $2"; return 1; }
+        sleep 1
+    done
+    ok "MatchRom chip8 $1: $got"
+}
+
 # rom-door (RUY-1937, RUY-1973): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2,
 # the update that brings the sample's own requires.rom, has exactly the door's line, and its three starts (hash answered
 # once, rom:<id> from the player's choice, the player saying no) end as the header of this file says.
@@ -2255,6 +2288,12 @@ rom_door_checks() {
     [ "$out" = ok ] && ok "the update with requires.rom installs (developer mode, low risk: no admin gate)" || { bad "the update with requires.rom: $out"; return; }
     bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
     [ "$bus" = "$ROM_DOOR_LINE" ] && ok "play.$appid has exactly $ROM_DOOR_LINE" || bad "play.$appid's system-bus lines: '$bus', want '$ROM_DOOR_LINE'"
+
+    echo "--- the package page before an install: what the package needs and the player's copy of it (RUY-2009)"
+    rom_door_need 1 none
+    rom_door_need 2 "chip8 $(stat -c %s "$rom") $sha"
+    rom_door_match "$sha" "sas \"ok\" 1 \"rom:$id\""
+    rom_door_match 0000000000000000000000000000000000000000 'sas "ok" 0'
 
     echo "--- start 1, a hash request the shell answers once: the port reads the ROM through the fd"
     rm -f "$log"

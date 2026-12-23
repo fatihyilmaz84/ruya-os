@@ -121,6 +121,10 @@ public:
     Q_INVOKABLE void playWithCandidates(const QString &item);
     Q_INVOKABLE void setPlayWith(const QString &key, const QString &app, bool allProfiles);
 
+    // RUY-2009: which ROM items a .play package that is not installed can use: `system` and `sha1s` are its playRomSystem and
+    // playRomSha1s (Play's inspect record). Answers with romMatched; ask again on itemsChanged, which follows every list.
+    Q_INVOKABLE void matchRom(const QString &system, const QStringList &sha1s);
+
     // RUY-1879: the signed-in profile's changes to its Home. Each answers with homeCallFinished (call: the Library1 method
     // name, target: the row or the item), and homeChanged follows once the changed Home was read again; nothing is
     // changed here before that. item: a game's id (or an installation's). A new pin is the last one; index is the place in
@@ -167,6 +171,14 @@ public:
     // Library1 serves them after an import brought a copy or a removal took it; itemsChanged follows. A no-op with the
     // D-Bus backend. `labels` (an id to the package's label of that dump) are added to those the matches have already.
     Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels = {});
+    // Tests only, mock only (RUY-2009): the collection gets the ROM entry `id` ("rom:<entry-id>") of `system` whose file has
+    // `sha1`, as after an import (`available` false: on an absent drive); and whether the service has read the collection
+    // since it started (false: a port has no playRomMatches and matchRom answers "failed"). itemsChanged follows both.
+    Q_INVOKABLE void mockAddRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
+                                bool available = true);
+    Q_INVOKABLE void mockSetCollectionRead(bool read);
+    // Tests only, mock only: a matchRom sent now, with the collection as it is now, whose answer takes ms.
+    Q_INVOKABLE void mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms);
     // Tests only, mock only: the runners the mock lists from now on (maps as in runners), then a
     // ListRunners whose reply arrives after ms. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockSetRunners(const QVariantList &runners, int ms = 0);
@@ -228,6 +240,9 @@ signals:
     // The Play with answers of the signed-in profile (status: a Library1 status string).
     void playWithAnswered(const QString &item, const QString &status, const QString &app, const QString &origin);
     void playWithCandidatesListed(const QString &item, const QString &status, const QVariantList &candidates);
+    // Library1 MatchRom's answer: entries (the launcher's pick order; [] = no copy) only when status is "ok"; "failed": it
+    // cannot be told now (the collection is not read yet, or the service is away).
+    void romMatched(const QString &system, const QStringList &sha1s, const QString &status, const QStringList &entries);
     void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();

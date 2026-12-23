@@ -12,6 +12,7 @@ use crate::pictures::{App, Icons};
 use crate::romlink;
 use ruya_flatpak::Installation;
 use ruya_ids::ItemId;
+use ruya_play_format::manifest::RomRequirement;
 
 /// May the caller with this Unix uid make the root-only calls (`PutProfileItems`,
 /// `SetActiveProfile`)? Only root, which is ruya-session (its unit has no `User=`). The bus policy
@@ -113,6 +114,12 @@ impl View {
         self.roms.iter().find(|i| i.id == id)
     }
 
+    /// The entries of the collection that `need` can use, in the launcher's pick order
+    /// (`romlink::matches`); `None` until the collection was read once in this run.
+    pub fn rom_matches(&self, need: &RomRequirement) -> Option<Vec<String>> {
+        self.roms_read.then(|| romlink::matches(need, &self.roms))
+    }
+
     /// The installations `profile` sees: its Steam items, the Flatpak items and the ROM items.
     fn merged_for(&self, profile: &str) -> Vec<Item> {
         let steam = self
@@ -131,8 +138,11 @@ impl View {
 
     /// Links the ports that need a ROM with the collection's entries again (`romlink.rs`): after
     /// a new scan or a new read of the collection, the only changes that can change the link.
+    /// Before the first read no port says that it has no copy.
     fn relink(&mut self) {
-        romlink::link(&mut self.flatpak, &mut self.roms);
+        if self.roms_read {
+            romlink::link(&mut self.flatpak, &mut self.roms);
+        }
     }
 
     /// Merges and groups again; true when the served list changed.
@@ -228,12 +238,13 @@ impl View {
     }
 
     /// The ROM items of a new, successful read of the collection. True when the served list
-    /// changed.
+    /// changed, and at the first read, also of an empty collection: `rom_matches` has an answer from
+    /// then on, and who asked before waits for `ItemsChanged`.
     pub fn set_roms(&mut self, items: Vec<Item>) -> bool {
-        self.roms_read = true;
+        let first = !std::mem::replace(&mut self.roms_read, true);
         self.roms = items;
         self.relink();
-        self.remerge()
+        self.remerge() || first
     }
 }
 

@@ -552,6 +552,11 @@ impl Systems {
         self.systems.iter().find(|s| s.id == id)
     }
 
+    /// The display name of `id`; `id` itself when it is none of the systems.
+    pub fn name_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.get(id).map_or(id, |s| &s.name)
+    }
+
     /// The copier-header rule of `system` (ADR-048 A23): what a reader that streams a file has to
     /// know before the file's length is; [`Systems::header_len`] then says whether it has one.
     pub fn header(&self, system: &str) -> Option<Header> {
@@ -774,6 +779,8 @@ libretro = "Nintendo - Super Nintendo Entertainment System"
         );
         assert!(s.contains("snes"));
         assert!(!s.contains("n64"));
+        assert_eq!(s.name_of("snes"), s.get("snes").unwrap().name);
+        assert_eq!(s.name_of("n64"), "n64");
         assert_eq!(s.get("nes").unwrap().name, "Nintendo Entertainment System");
         assert_eq!(s.get("n64"), None);
     }
