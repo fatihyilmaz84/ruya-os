@@ -13,15 +13,15 @@
 //!
 //! **One change**: one plan names every move (`from` and `dir`), each set's folder is renamed whole
 //! (`CollectionFs::move_set`; one that cannot be is `failed`, it stays where it was, and the others
-//! go on), the folders are flushed once, then the index is written once. A flush or an index write
+//! go on), the folders are flushed once, the box art of the moved entries, which showed another
+//! game, is removed (A36 point 10, `ArtStore::write_index_without`), then the index is written once. A flush or an index write
 //! that fails takes every move back, and nothing is filed. A crash at any step is put right by the
 //! start's sweep (`pending::sweep`), which renames each folder to where the index says; so is an
 //! index write of which it cannot be told whether it happened.
 //!
 //! **After it** ([`Entry::filed`](crate::index::Entry::filed)): a filed entry has no match, so the index write wakes the
-//! identification of the system; its box art, which showed another game, is removed, and then the
-//! cover fetch is woken for all of them (`covers.rs`: a cover fetched for the new match before the
-//! removal would go with the old one). One wake each, however many entries.
+//! identification of the system, and then the cover fetch is woken for all of them, also when the
+//! index was not written, as their art is gone. One wake each, however many entries.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -97,24 +97,6 @@ pub fn set_system<C: CollectionFs>(
     ids: &[String],
     system: &str,
 ) -> Result<Filed, Status> {
-    let done = file(shared, fs, store, ids, system)?;
-    if !done.filed.is_empty() {
-        if art.remove(&done.filed).is_err() {
-            eprintln!("ruya-gamedata: SetSystem: some old art is not removed");
-        }
-        shared.wake_art(done.filed.clone());
-    }
-    Ok(done)
-}
-
-/// [`set_system`] but the art.
-fn file<C: CollectionFs>(
-    shared: &Shared,
-    fs: &mut C,
-    store: &mut dyn StateStore,
-    ids: &[String],
-    system: &str,
-) -> Result<Filed, Status> {
     let mut seen = HashSet::new();
     if ids.is_empty()
         || ids.len() > MAX_PAGE
@@ -185,7 +167,7 @@ fn file<C: CollectionFs>(
             .collect(),
         ..Change::default()
     };
-    match shared.write(change, store) {
+    match art.write_index_without(shared, change, store) {
         IndexWrite::Written => {
             plan.end_moves(store, &moved, &[]);
             Ok(done)
@@ -330,8 +312,8 @@ mod tests {
     use crate::manage;
     use crate::pending::sweep;
     use crate::testsupport::{
-        agrees, art_of, crashed, id, image_systems, ok, planted, planted_in, problems, sha1_of,
-        with_art, World,
+        agrees, art_files, art_of, crashed, id, image_systems, ok, planted, planted_in, problems,
+        sha1_of, with_art, World,
     };
 
     fn file_in(w: &mut World, ids: &[&String], system: &str) -> Result<Filed, Status> {
@@ -797,25 +779,56 @@ mod tests {
         }
     }
 
-    /// A36 point 5: a flush or an index write that fails takes every move back: `failed`, each
-    /// folder where it was, the plan ended.
+    /// A36 points 5 and 10: a flush or an index write that fails takes every move back: `failed`,
+    /// each folder where it was, the plan ended. The art goes just before the index write, so only
+    /// after that one is it gone, and the cover fetch woken to get it again.
     #[test]
     fn a_call_that_cannot_complete_is_taken_back() {
-        let fails: [fn(&mut World); 2] =
-            [|w| w.fs.fail_next_flush(1), |w| w.store.index_fails = true];
-        for fail in fails {
+        type Fail = fn(&mut World);
+        let fails: [(Fail, bool); 2] = [
+            (|w| w.fs.fail_next_flush(1), false),
+            (|w| w.store.index_fails = true, true),
+        ];
+        for (fail, art_gone) in fails {
             let (mut w, set, one) = planted();
             with_art(&w, &[&set, &one]);
+            let woken = w.woken();
             let before = agrees(&w);
             fail(&mut w);
             assert_eq!(file_in(&mut w, &[&set, &one], "psx"), Err(Status::Failed));
             assert_eq!(agrees(&w), before);
             assert!(w.path(&format!("needs-system/{set}/Disc.cue")).exists());
-            assert_eq!(
-                art_of(&w, &set),
-                "t1",
-                "the art of what was not filed stays"
-            );
+            let (art, work) = if art_gone {
+                ("", vec![Work::Art(vec![set.clone(), one])])
+            } else {
+                ("t1", vec![])
+            };
+            assert_eq!(art_of(&w, &set), art);
+            assert_eq!(*woken.lock().unwrap(), work);
+        }
+    }
+
+    /// A36 point 10: a call cut short after the removal of the art, or after the index write, never
+    /// leaves an old cover: the entries moved have none after the next start, another keeps its own.
+    #[test]
+    fn a_call_cut_short_never_leaves_the_old_cover() {
+        type Kill = fn(&mut World);
+        let steps: [(&str, Kill, bool); 3] = [
+            ("the removal", |w| w.store.index_dies = true, false),
+            ("the index write", |w| w.store.index_dies_after = true, true),
+            ("the swap", |w| w.store.die_at_next_pending_write(2), true),
+        ];
+        for (after, kill, done) in steps {
+            let (mut w, set, one) = planted();
+            let other = import_one(&mut w, "Other.nes", b"other", 9);
+            with_art(&w, &[&set, &one, &other]);
+            kill(&mut w);
+            crashed(|| drop(file_in(&mut w, &[&set, &one], "psx")));
+            w.restart();
+            assert_eq!(system_of(&w, &one), if done { "psx" } else { "nes" });
+            let kept = crate::art::tests::art(&other, "t1");
+            assert_eq!(art_files(&w), [kept], "{after}");
+            agrees(&w);
         }
     }
 
@@ -824,10 +837,15 @@ mod tests {
     #[test]
     fn an_index_write_of_unknown_end_is_left_to_the_next_start() {
         let (mut w, set, one) = planted();
+        with_art(&w, &[&set, &one]);
+        let woken = w.woken();
         w.store.index_flush_fails = true;
         w.store.index_unreadable = true;
         assert_eq!(file_in(&mut w, &[&set, &one], "psx"), Err(Status::Failed));
         assert_eq!(w.pending().len(), 2);
+        // Nothing is fetched by the old index, which the next start may not have any more.
+        assert_eq!(*woken.lock().unwrap(), []);
+        assert_eq!(art_files(&w), [""; 0]);
         w.store.index_flush_fails = false;
         w.store.index_unreadable = false;
         assert_eq!(w.restart().moved, 2);

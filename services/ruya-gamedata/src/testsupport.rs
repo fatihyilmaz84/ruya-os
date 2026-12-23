@@ -7,7 +7,7 @@ use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use crate::collection::{Collection, Shared};
+use crate::collection::{Collection, Shared, Work};
 use crate::fsio::{
     CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
 };
@@ -263,6 +263,8 @@ pub(crate) struct Store {
     /// How often index.json was to be written.
     pub(crate) index_writes: usize,
     pub(crate) index_dies: bool,
+    /// The process dies when the index is written.
+    pub(crate) index_dies_after: bool,
     /// The index is written, then its flush reports an error.
     pub(crate) index_flush_fails: bool,
     /// Reading the index back fails too.
@@ -290,6 +292,9 @@ impl StateStore for Store {
             return Err(io::Error::other("read-only"));
         }
         self.inner.write_index(text)?;
+        if self.index_dies_after {
+            panic!("the process dies after the index is written");
+        }
         if self.index_flush_fails {
             return Err(io::Error::other("fsync of the folder failed"));
         }
@@ -361,6 +366,7 @@ impl World {
             index_fails: false,
             index_writes: 0,
             index_dies: false,
+            index_dies_after: false,
             index_flush_fails: false,
             index_unreadable: false,
             pending_writes: Vec::new(),
@@ -409,6 +415,15 @@ impl World {
             wanted: &self.wanted,
         };
         import(&self.collection, &mut job, entries)
+    }
+
+    /// What the collection's wake is told from now on.
+    pub(crate) fn woken(&self) -> std::sync::Arc<std::sync::Mutex<Vec<Work>>> {
+        let woken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = std::sync::Arc::clone(&woken);
+        self.collection
+            .on_wake(Box::new(move |work| told.lock().unwrap().push(work)));
+        woken
     }
 
     pub(crate) fn path(&self, rel: &str) -> PathBuf {
@@ -464,6 +479,9 @@ impl World {
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
+        self.store.index_dies_after = false;
+        self.art = std::sync::Arc::new(crate::art::tests::store_in(self.art_dir.path()));
+        self.art.load();
         swept
     }
 }
@@ -565,6 +583,16 @@ pub(crate) fn with_art(w: &World, ids: &[&String]) {
         crate::art::tests::plant(w.art_dir.path(), &crate::art::tests::art(id, "t1"), 1);
     }
     w.art.load();
+}
+
+/// The names in the art folder, sorted.
+pub(crate) fn art_files(w: &World) -> Vec<String> {
+    let names = std::fs::read_dir(w.art_dir.path()).unwrap();
+    let mut names: Vec<String> = names
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 pub(crate) fn art_of(w: &World, id: &str) -> String {

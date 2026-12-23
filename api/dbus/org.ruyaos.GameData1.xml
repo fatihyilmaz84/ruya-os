@@ -77,7 +77,9 @@
   is never served. Art is rebuildable: the service's start removes every temporary file and every
   older file of an entry, and, only when the index read cleanly, every file that is not the art of
   an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match`
-  and SetSystem remove the entry's art (it showed another game), a `title` fix keeps it. Art already
+  and SetSystem remove the entry's art (it showed another game) before they write the index, so it
+  is gone also when they answer "failed" for an index that was not written, and is then fetched
+  again; a `title` fix keeps it. Art already
   stored is served while the Settings record's `artwork` is off, until DeleteArtwork. With it on, the
   box art of every identified entry without art is fetched by the title of its match (ADR-048 A14
   point 3, A35), and the entries whose art arrived go out in EntriesChanged's `changed`, in groups.

@@ -25,8 +25,8 @@
 //! **Locks** (the order is `collection.rs`'s, ADR-056): no lock is held across the helper
 //! connection; the index is read under the collection's read lock before the fetch and again in
 //! the store's precondition, which runs under the art writer's lock (art writer, then the
-//! collection's lock: the order Delete, FixMatch and SetSystem keep, as they write the index before they take
-//! the art writer). `Shared::job` is never taken here, so a Delete or a FixMatch during a download
+//! collection's lock: the order FixMatch and SetSystem keep, as they write the index while they hold
+//! the art writer; Delete takes the two in turn). `Shared::job` is never taken here, so a Delete or a FixMatch during a download
 //! answers at once instead of `busy`. The missed set's lock is a leaf.
 //!
 //! **Refusals** ([`Missed`], `missed.rs`): `not-found` (the thumbnail does not exist) and `bad-image`

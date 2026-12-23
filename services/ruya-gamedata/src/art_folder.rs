@@ -25,6 +25,8 @@ pub trait ArtFiles {
     fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
     /// Remove the name (a link is removed, never followed); nothing there is not an error.
     fn remove(&self, name: &OsStr) -> io::Result<()>;
+    /// Flush the folder itself, so that the removals so far outlast a crash.
+    fn flush(&self) -> io::Result<()>;
 }
 
 impl ArtFiles for ruya_fs::Dir {
@@ -47,6 +49,10 @@ impl ArtFiles for ruya_fs::Dir {
 
     fn remove(&self, name: &OsStr) -> io::Result<()> {
         ruya_fs::Dir::remove(self, Path::new(name), 0)
+    }
+
+    fn flush(&self) -> io::Result<()> {
+        self.sync()
     }
 }
 
