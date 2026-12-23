@@ -464,7 +464,7 @@ printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' 
 # RUY-1310: ruya-library, a follower as its own user, hears GameData1's EntriesChanged (the shipped GameData1.conf);
 # RUY-1677: so does ruya-platform, with JobChanged and ImportAvailableChanged (the manager door's follower).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
-# RUY-1384: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged (the shipped Devices1.conf).
+# RUY-1384, RUY-2196: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged and Connected (the shipped Devices1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
 cat > "$sec/baseline.json" <<'JSONEOF'
 {"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
@@ -480,7 +480,8 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
-   {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
+   {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"},
+   {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Network", "member": "Connected", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
  "unconfined": [{"process": "ruya-odd", "reason": "t"}, {"process": "ruya-notifications", "reason": "t"}],
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
@@ -615,9 +616,9 @@ out="$(runsec)"
 for n in org.ruyaos.Input1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
-# RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
-expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
-    "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
+# RUY-1384, RUY-2196: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged and Connected.
+expect_contains "the shipped Devices1 policy: root, ruya-shell and the two signals ruya-gamedata follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Network.Connected, ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
 # RUY-2146 (ADR-064): of Library1 ruya-platform hears InstalledAppsChanged only.
 expect_contains "the shipped Library1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
     "PASS: busrecv: org.ruyaos.Library1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Library1.InstalledAppsChanged"
@@ -7306,6 +7307,9 @@ def restart():
         os.remove(os.path.join(gd, "fake-stopped"))
     if os.path.exists(os.path.join(gd, "index.json")):
         shutil.copyfile(os.path.join(gd, "index.json"), os.path.join(gd, "fake-loaded"))
+    fetch("w")
+def fetch(gamedata_journal):
+    # What the service asks for at its start, and again when the network is back (offline, RUY-2196).
     table, rlines, glines = os.path.join(gd, "dat-nes.table"), [], []
     try:
         entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
@@ -7321,6 +7325,11 @@ def restart():
             continue
         if not artwork() and "off_fetch" not in bugs:
             continue
+        if marked("fake-offline"):
+            glines.append("ruya-gamedata: art: %s: the helper refused: %s" % (e["id"], "not-found; not asked again" if "offline_miss" in bugs else "unreachable; asked again later"))
+            if "offline_miss" in bugs:
+                open(os.path.join(gd, "missed-art"), "w").write("format 2\nnes %s boxart\n" % SMB)
+            continue
         body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
         open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
         rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
@@ -7329,7 +7338,7 @@ def restart():
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
     # The helper's journal only grows (the check counts its art lines before and after a restart); ruya-gamedata's is
     # what --since would show.
-    for name, lines, mode in (("fake-journal-romfetch", rlines, "a"), ("fake-journal-gamedata", glines, "w")):
+    for name, lines, mode in (("fake-journal-romfetch", rlines, "a"), ("fake-journal-gamedata", glines, gamedata_journal)):
         open(os.path.join(gd, name), mode).write("".join(l + "\n" for l in lines))
 if tool == "busctl":
     if args[-3:] == ["ListItems", "s", ""]:
@@ -7366,7 +7375,33 @@ if tool == "busctl":
         token = art_of(eid)[0][len(eid) + 1:-5] if art_of(eid) else ""
         print('saa{sv} "ok" 1 1 "art" s "%s"' % token)
     sys.exit(0)
+if tool == "nmcli":
+    # offline (RUY-2196): networking off and on; back on, ruya-gamedata hears Connected and asks again.
+    if args == ["networking"]:
+        print("disabled" if marked("fake-offline") else "enabled")
+    elif args == ["networking", "off"] and "stays_on" not in bugs:
+        mark("fake-offline")
+    elif args == ["networking", "on"] and marked("fake-offline"):
+        os.remove(os.path.join(gd, "fake-offline"))
+        if "gd_dies" in bugs:
+            mark("fake-died")
+        if "no_signal" not in bugs:
+            fetch("a")
+    sys.exit(0)
+if tool == "systemd-run":
+    # The detached run, here and now; what it is started with is kept.
+    at = args.index("--")
+    open(os.path.join(gd, "fake-run"), "w").write("\n".join(args[:at]))
+    import subprocess
+    if "run_dies" not in bugs:
+        subprocess.run(args[at + 1:])
+    sys.exit(0)
 if tool == "systemctl":
+    if args[:2] == ["is-active", "-q"]:
+        sys.exit(0 if "runs_already" in bugs else 3)
+    if args == ["show", "ruya-gamedata.service", "-p", "MainPID"]:
+        print("MainPID=%d" % (4243 if marked("fake-died") else 4242))
+        sys.exit(0)
     if args[0] == "restart":
         restart()
     elif args == ["stop", "ruya-gamedata.service"]:
@@ -7464,7 +7499,7 @@ if tool == "probe":
         print("HEADER error not-found" if "no_disc" in bugs else "HEADER ok webp 40960")
     sys.exit(0)
 PYEOF
-for t in systemctl stat id journalctl systemd-analyze busctl; do
+for t in systemctl systemd-run nmcli stat id journalctl systemd-analyze busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rf/fake.py" "$t" > "$rf/bin/$t"; chmod +x "$rf/bin/$t"
 done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rf/bin/setpriv"; chmod +x "$rf/bin/setpriv"
@@ -7493,6 +7528,7 @@ romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
         ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 ROMFETCH_SESSION_TRIES=1 \
+        ROMFETCH_OFFLINE_LOG="$rf/offline.log" ROMFETCH_OFFLINE_TRIES=2 \
         FAKE_PIDFILE="$rf/pid" PATH="$rf/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 rf_setting() { cat "$rf/gd/fake-artwork"; }
@@ -7578,6 +7614,31 @@ expect_lacks "romfetch unit: fetches nothing" "$out" "dat nes answers"
 expect_contains "romfetch unit: passes" "$out" "ALL CHECKS PASSED"
 out="$(romfetch other)"
 expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
+# RUY-2196 (ADR-048 A38): offline, detached: networking off, the cover refused, on again, the cover there at once.
+expect_lacks "romfetch check: never turns networking off" "$(romfetch check)" "networking is off"
+out="$(romfetch offline)"; rc=$?
+for want in "PASS: networking is off" "PASS: offline: the cover is refused and asked again later" "PASS: offline: no cover is stored" \
+    "PASS: offline: the missed file does not name the picture" "s after networking was turned on, without the 15-minute wait" \
+    "PASS: and without a restart of ruya-gamedata.service" "PASS: the missed file is as before the outage" "ALL CHECKS PASSED"; do
+    expect_contains "romfetch offline: $want" "$out" "$want"
+done
+[ "$rc" = 0 ] && pass "romfetch offline: exit 0" || fail "romfetch offline: exit $rc"
+expect_contains "romfetch offline: its unit turns networking on however it ends" "$(cat "$rf/gd/fake-run")" "ExecStopPost=/usr/bin/nmcli networking on"
+[ "$(cat "$rf/gd/index.json")" = "$rf_index" ] && [ -z "$(ls -A "$rf/art")" ] && [ ! -d "$rf/art-backup" ] && [ "$(rf_setting)" = true ] \
+    && pass "romfetch offline: puts back what it planted" || fail "romfetch offline: leaves the index '$(cat "$rf/gd/index.json")', art '$(ls -A "$rf/art")'"
+for case in "stays_on:FAIL: networking is 'enabled' after nmcli networking off" "no_signal:FAIL: no cover " \
+    "offline_miss:FAIL: offline: the missed file names the picture" "gd_dies:FAIL: ruya-gamedata.service's process was '4242', is '4243'" \
+    "run_dies:FAIL: no run of offline left its lines"; do
+    out="$(FAKE_BUG="${case%%:*}" romfetch offline)"; rc=$?
+    expect_contains "romfetch offline: ${case%%:*} FAILs" "$out" "${case#*:}"
+    [ "$rc" = 1 ] && [ ! -e "$rf/gd/fake-offline" ] && pass "romfetch offline: ${case%%:*}: exit 1, networking on" || fail "romfetch offline: ${case%%:*}: exit $rc"
+done
+out="$(FAKE_BUG=runs_already romfetch offline)"
+expect_contains "romfetch offline: a second run is refused" "$out" "FAIL: ruya-romfetch-offline.service runs already"
+printf 'PASS: networking is off\n' > "$rf/offline.log"
+out="$(romfetch offline-result)"; rc=$?
+expect_contains "romfetch offline-result: a run cut short FAILs" "$out" "FAIL: the detached run did not reach its end"
+[ "$rc" = 1 ] && pass "romfetch offline-result: a run cut short: exit 1" || fail "romfetch offline-result: a run cut short: exit $rc"
 
 #@@ section artvet
 # RUY-2108: vm-artvet-check.sh (ADR-063) against fakes: the socket's mode, the helper's user and groups, the unit as

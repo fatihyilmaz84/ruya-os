@@ -13,13 +13,14 @@
 //! first one of its group, then at most every 5 s, and when the run ends or stops
 //! (`schedule::News`; a request or a pass that is under way ends first).
 //!
-//! **Trying again** (`schedule::Retry`). When the server cannot be reached or wants no more
-//! requests now, for a picture or a table, the run stops after that one request, and everything
-//! wanted is tried again after 15 minutes, doubled up to 4 hours, the time the console sleeps
-//! included ([`NAP`]). What is wanted then is worked out from the index, the folder and the misses,
-//! never from a saved queue; what stopped a run comes last, so it holds up nothing else. No try is
-//! due with artwork off (`Work::ArtOff`) or after a run that stopped for room: that one waits for
-//! the next wake.
+//! **Trying again** (ADR-048 A38, `schedule.rs`). A request the server does not answer now, for a
+//! picture or a table, is set aside, and one drawn at random tells whether the run goes on or
+//! stops; a failure of the helper's socket stops it at once. When a run that set anything aside is
+//! over, everything wanted is tried again after 15 minutes, doubled up to 4 hours while the tries
+//! get no answer, the time the console sleeps included ([`NAP`]), or at once when the console is
+//! connected again (`Work::Connected`). What is wanted then is worked out from the index, the
+//! folder and the misses, never from a saved queue. No try is due with artwork off
+//! (`Work::ArtOff`) or after a run that stopped for room: that one waits for the next wake.
 //!
 //! **Politeness** (ADR-048 A35 points 2 and 4): the pictures share the helper's one connection, two
 //! requests start at least [`REQUEST_PACE`] apart, and the connection is closed before a pass and
@@ -32,7 +33,7 @@ use std::time::Duration;
 
 use crate::collection::Work;
 use crate::covers::{Cover, Covers};
-use crate::fetch::{ArtSource, DatSource};
+use crate::fetch::{ArtSource, DatSource, Later};
 use crate::fsio::StateDir;
 use crate::ident::{Asked, Identifier};
 use crate::schedule::{Ask, News, Queue, Retry, Time};
@@ -105,8 +106,8 @@ enum Got {
     Answer,
     /// Nothing usable, or no request was needed any more.
     Nothing { asked: bool },
-    /// The server could not be reached or wants no more requests now.
-    Later,
+    /// No answer now.
+    Later(Later),
     /// Nothing may be asked until the next wake: artwork is off, or there is no room.
     Ended,
 }
@@ -159,7 +160,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
                 let started = self.inbox.now();
                 let got = self.pass(state, &system, &announce);
                 // It asked after all when an entry came in since `receive`.
-                self.settle(&Ask::Table(system), started, got);
+                self.settle(&Ask::Table(system), started, got, &announce);
             }
             self.tell_due(&announce);
             let now = self.inbox.now();
@@ -200,7 +201,15 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
                     self.everything();
                 }
                 // The run stops with the next request, which is not made.
-                Next::Work(Work::ArtOff) => self.retry.clear(),
+                Next::Work(Work::ArtOff) => self.no_try(),
+                Next::Work(Work::Connected) => {
+                    let now = self.inbox.now();
+                    // What this run set aside failed before the console was connected.
+                    if self.queue.has_set_aside() {
+                        self.retry.failed(now);
+                    }
+                    self.retry.connected(now);
+                }
                 Next::Nothing => return Some(systems),
                 Next::Closed => return None,
             }
@@ -212,7 +221,13 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
     fn everything(&mut self) {
         let tables = self.identifier.wanted().into_iter().map(Ask::Table);
         let pictures = self.covers.wanted().into_iter().map(Ask::Picture);
-        self.queue.put_all(tables.chain(pictures), &mut self.draw);
+        self.queue.put_all(tables.chain(pictures));
+    }
+
+    /// Nothing is tried again by itself, what this run set aside included.
+    fn no_try(&mut self) {
+        self.queue.end_run();
+        self.retry.clear();
     }
 
     /// A wake's or a pass's own requests join the queue.
@@ -225,9 +240,9 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         self.wanted_now(pictures.into_iter().map(Ask::Picture));
     }
 
-    /// Make one request; the run ends when none is left and stops when the server says so.
+    /// Make one request; the run is over when none is left.
     fn request(&mut self, state: &Path, announce: &impl Fn(&[String])) {
-        let Some(ask) = self.queue.pop() else {
+        let Some(ask) = self.queue.pop(&mut self.draw) else {
             return;
         };
         let started = self.inbox.now();
@@ -235,32 +250,34 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
             Ask::Table(system) => self.pass(state, system, announce),
             Ask::Picture(wanted) => self.picture(&wanted.id),
         };
-        self.settle(&ask, started, got);
-        if self.queue.is_empty() {
-            self.end_run(announce);
-        }
+        self.settle(&ask, started, got, announce);
     }
 
     /// What `ask`, begun at `started`, got decides what is asked next, and when.
-    fn settle(&mut self, ask: &Ask, started: Time, got: Got) {
+    fn settle(&mut self, ask: &Ask, started: Time, got: Got, announce: &impl Fn(&[String])) {
         let now = self.inbox.now();
         if !matches!(got, Got::Nothing { asked: false }) {
             self.asked = Some(started);
         }
         match got {
             Got::Answer => {
-                self.queue.settle(ask);
+                self.queue.settle(ask, true);
                 self.retry.answered(now);
             }
-            Got::Nothing { .. } => self.queue.settle(ask),
-            Got::Later => {
-                self.queue.stop(ask);
-                self.retry.failed(now);
+            Got::Nothing { asked } => self.queue.settle(ask, asked),
+            Got::Later(who) => {
+                self.queue.set_aside(ask);
+                if who == Later::Helper {
+                    self.queue.clear();
+                }
             }
             Got::Ended => {
                 self.queue.clear();
-                self.retry.clear();
+                self.no_try();
             }
+        }
+        if self.queue.is_empty() {
+            self.end_run(announce);
         }
     }
 
@@ -273,7 +290,7 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
             Cover::Missed => Got::Answer,
             Cover::Skipped => Got::Nothing { asked: true },
             Cover::NotWanted => Got::Nothing { asked: false },
-            Cover::Later => Got::Later,
+            Cover::Later(who) => Got::Later(who),
             Cover::Off | Cover::Full => Got::Ended,
         }
     }
@@ -298,15 +315,19 @@ impl<D: DatSource + ArtSource, I: Inbox> Worker<D, I> {
         }
         match self.identifier.take_asked() {
             Some(Asked::Answered) => Got::Answer,
-            Some(Asked::Later) => Got::Later,
+            Some(Asked::Later(who)) => Got::Later(who),
             Some(Asked::Failed) => Got::Nothing { asked: true },
             None => Got::Nothing { asked: false },
         }
     }
 
-    /// Nothing is wanted now: the connection is closed, what the run learned is on disk and what
-    /// arrived is told.
+    /// Nothing is wanted now: a try is due when the run set anything aside, the connection is
+    /// closed, what the run learned is on disk and what arrived is told.
     fn end_run(&mut self, announce: &impl Fn(&[String])) {
+        if self.queue.has_set_aside() {
+            self.retry.failed(self.inbox.now());
+        }
+        self.queue.end_run();
         self.identifier.source().close();
         self.covers.end_run();
         self.tell(announce);
@@ -502,7 +523,7 @@ pub(crate) mod tests {
         let (_, mut source) = identified(&mut t, 3);
         source.art_error = Some(Refusal::Unreachable);
         t.run(&source, vec![Work::ArtAll]);
-        assert_eq!(verbs(&source)[..2], ["art", "close"]);
+        assert_eq!(verbs(&source)[..3], ["art", "art", "close"]);
     }
 
     /// A picture that may be asked now is asked in the same round, though the clock moved on since
@@ -551,15 +572,16 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// RUY-1442 criterion: unreachable, then tried again after 15 min, 30 min, up to 4 h, with one
-    /// request each; no picture wanted, no try.
+    /// RUY-1442 and RUY-2196 criterion: unreachable, then tried again after 15 min, 30 min, up to
+    /// 4 h, with two requests each; no picture wanted, no try.
     #[test]
     fn an_unreachable_server_is_tried_again_ever_later() {
         let mut t = Ident::new();
         let (_, mut source) = identified(&mut t, 3);
         source.art_error = Some(Refusal::Unreachable);
         let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
-        assert_eq!(at, [0, 15, 45, 105, 225, 465, 705, 945]);
+        let tries = [0, 15, 45, 105, 225, 465, 705, 945];
+        assert_eq!(at, tries.map(|at| [at; 2]).concat());
         // It answers again: all three at the next try, then nothing more is asked.
         source.art_error = None;
         let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
@@ -571,14 +593,17 @@ pub(crate) mod tests {
     #[test]
     fn a_success_resets_the_waits() {
         let mut t = Ident::new();
-        let (ids, mut source) = identified(&mut t, 6);
+        let (ids, mut source) = identified(&mut t, 9);
         // The tries at 0, 15, 45 and 105 min fail (the next would be at 225), as all after the
-        // fifth request do. The fixed entry's is none of those four.
-        source.unreachable = Some(Box::new(|n| n != 5));
+        // ninth request do. The fixed entry's is none of those eight.
+        source.unreachable = Some(Box::new(|n| n != 9));
         t.time
-            .send_after(MINUTE * 110, Work::Art(vec![ids[4].clone()]));
+            .send_after(MINUTE * 110, Work::Art(vec![ids[8].clone()]));
         let at = asked_in(&t, &mut source, 200, vec![Work::ArtAll]);
-        assert_eq!(at, [0, 15, 45, 105, 110, 125, 140, 170]);
+        let tries = |at: &[u64]| at.iter().flat_map(|at| [*at; 2]).collect::<Vec<_>>();
+        assert_eq!(at[..8], tries(&[0, 15, 45, 105]));
+        assert_eq!(at[8], 110);
+        assert_eq!(at[9..], tries(&[125, 140, 170]));
     }
 
     /// RUY-1442 criterion: a table that failed as the server could not be reached is asked again
@@ -620,7 +645,7 @@ pub(crate) mod tests {
         source.art_error = Some(Refusal::Timeout);
         t.time.send_after(MINUTE, Work::ArtOff);
         let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
-        assert_eq!(at, [0], "turned off before the first try");
+        assert_eq!(at, [0, 0], "turned off before the first try");
         // The next request succeeds, and its picture has no room.
         source.art_error = None;
         source.calls.lock().unwrap().clear();
@@ -630,7 +655,8 @@ pub(crate) mod tests {
         t.w.art.load();
         t.time.send_after(MINUTE, Work::Art(vec![ids[1].clone()]));
         let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
-        assert_eq!(at, [0, 1], "no room: the next wake is waited for");
+        let why = "no room: the next wake is waited for, though the first was set aside";
+        assert_eq!(at, [0, 0, 1], "{why}");
     }
 
     /// RUY-1442 criterion: the arrivals of a run are told in groups, every id once, the last ones
@@ -699,8 +725,8 @@ pub(crate) mod tests {
         format!("art nes Game {n} (USA)")
     }
 
-    /// RUY-1442 review: a picture the server always refuses for now stops each run it is asked in,
-    /// and holds up no other: it comes last from the next try on. Seven days.
+    /// RUY-2196: a picture the server always refuses for now costs the others no wait. It is tried
+    /// again alone, ever later. Seven days.
     #[test]
     fn a_picture_that_always_fails_holds_up_no_other() {
         let mut t = Ident::new();
@@ -711,12 +737,12 @@ pub(crate) mod tests {
         let calls = source.art_calls();
         assert_eq!(calls[..6], [0, 1, 2, 3, 4, 5].map(game));
         assert!(calls[6..].iter().all(|c| *c == game(1)));
-        // After the stop at 15 min: at 30 min, 1 h, 2 h and every 4 h.
-        assert_eq!(calls[6..].len(), 3 + 7 * 6);
+        // 15 min after the run, then 30 min, 1 h and 2 h later, and every 4 h.
+        assert_eq!(calls[6..].len(), 4 + 41);
     }
 
-    /// RUY-1442 review: several of them neither. Each try gets past one more, they then take turns,
-    /// and one the server gives after all arrives.
+    /// RUY-1442 review: several of them hold up no other for ever, though the draw always takes the
+    /// next of them: each try gets past two more, and they then take turns.
     #[test]
     fn several_that_always_fail_hold_up_no_other() {
         let mut t = Ident::new();
@@ -727,32 +753,37 @@ pub(crate) mod tests {
         let calls = source.art_calls();
         assert_eq!(calls[..7], [0, 1, 2, 3, 4, 5, 6].map(game));
         assert_eq!(calls[7..13], [0, 1, 2, 3, 4, 0].map(game), "in turns");
+        assert_eq!(calls[13..15], [1, 2].map(game));
         assert_eq!(t.covers().wanted().len(), 5);
     }
 
-    /// RUY-1442 review: nor when the service forgets which they were: it runs for ten minutes at a
-    /// time here, too short for a second try, and five that always fail are the first by title.
+    /// RUY-2196 criterion: of 60 games the first five by title always fail, and the service, which
+    /// forgets them, runs for 5 or 20 minutes at a time: every good picture is stored within the
+    /// first few starts, whatever is drawn.
     #[test]
-    fn a_restart_does_not_bring_them_to_the_front_for_ever() {
-        let mut t = Ident::new();
-        let (_, mut source) = identified(&mut t, 8);
-        source.bad = (0..5).map(|n| format!("Game {n} (USA)")).collect();
-        let mut seed = 1usize;
-        t.draw = Arc::new(Mutex::new(Box::new(move |n| {
-            seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
-            (seed >> 16) % n
-        })));
-        let mut starts = 0;
-        while t.covers().wanted().len() > 5 {
-            starts += 1;
-            assert!(starts <= 100, "{:?}", t.covers().wanted());
-            t.time.run_for(MINUTE * 10);
-            t.run(&source, vec![Work::ArtAll]);
+    fn five_that_always_fail_cost_short_runs_nothing() {
+        for (minutes, seed) in [(5, 1), (5, 2), (5, 3), (20, 4), (20, 5), (20, 6)] {
+            let mut t = Ident::new();
+            let (_, mut source) = identified(&mut t, 60);
+            let bad = [0, 1, 10, 11, 12].map(|n| format!("Game {n} (USA)"));
+            source.bad = bad.to_vec();
+            let mut seed: usize = seed;
+            t.draw = Arc::new(Mutex::new(Box::new(move |n| {
+                seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
+                (seed >> 16) % n
+            })));
+            let mut starts = 0;
+            while t.covers().wanted().len() > 5 {
+                starts += 1;
+                let left = t.covers().wanted().len();
+                assert!(starts <= 4, "{minutes} min: {left} are left");
+                t.time.run_for(MINUTE * minutes);
+                t.run(&source, vec![Work::ArtAll]);
+            }
         }
     }
 
-    /// RUY-1442 review: a table that fails for now ends the round, no other table and no picture is
-    /// asked; and one that always does holds up neither.
+    /// RUY-2196: a table that always fails for now holds up no other table and no picture.
     #[test]
     fn a_table_that_always_fails_holds_up_nothing() {
         let mut t = Ident::new();
@@ -768,14 +799,14 @@ pub(crate) mod tests {
         source
             .dats
             .insert(systems[1].clone(), b"RFTB garbage".to_vec());
-        t.time.run_for(MINUTE * 10);
-        let work = || vec![Work::Systems(systems.clone()), Work::ArtAll];
-        t.run(&source, work());
-        let bad = format!("dat {}", systems[0]);
-        assert_eq!(source.calls().join(","), bad, "the round ended");
-        source.calls.lock().unwrap().clear();
         t.time.run_for(MINUTE * 25);
-        t.run(&source, work());
+        // It is not asked again in the same run either, whatever a wake names.
+        let (time, named) = (t.time.clone(), systems.clone());
+        source.during = Some(Box::new(move |_| {
+            time.send(Work::Systems(named.clone()));
+        }));
+        t.run(&source, vec![Work::Systems(systems.clone()), Work::ArtAll]);
+        let bad = format!("dat {}", systems[0]);
         let other = format!("dat {}", systems[1]);
         assert_eq!(source.calls(), [bad.clone(), other, game(0), bad]);
     }
@@ -819,6 +850,143 @@ pub(crate) mod tests {
         source.unreachable = Some(Box::new(|n| n == 1));
         t.time.sleep_after(MINUTE * 5, HOUR * 8);
         let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
-        assert_eq!(at, [0, 485, 485], "not 10 minutes later");
+        assert_eq!(at, [0, 0, 485], "not 10 minutes later");
+    }
+
+    /// RUY-2196 criterion: a server that fails every second request gets at most 8 failures a run.
+    #[test]
+    fn a_server_that_fails_every_second_request_is_not_pressed() {
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 30);
+        source.unreachable = Some(Box::new(|n| n % 2 == 1));
+        let at = asked_in(&t, &mut source, 20, vec![Work::ArtAll]);
+        assert_eq!(at.iter().filter(|at| **at == 0).count(), 15, "8 fail");
+        assert_eq!(at.iter().filter(|at| **at == 15).count(), 16, "8 more");
+        assert_eq!(at.len(), 31);
+    }
+
+    /// RUY-2196 criterion: a failure of the helper's socket makes no second request, for a table
+    /// neither.
+    #[test]
+    fn a_failure_of_the_helpers_socket_stops_the_run_at_once() {
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 5);
+        source.no_helper = true;
+        let at = asked_in(&t, &mut source, 20, vec![Work::ArtAll]);
+        assert_eq!(at, [0, 15]);
+
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 1);
+        let staged = t.w.stage.entry(0, &[("p.bin", b"psx a")]);
+        t.import(&[staged]);
+        source.no_helper = true;
+        t.run(&source, vec![Work::ArtAll]);
+        assert_eq!(source.calls(), ["dat psx"]);
+    }
+
+    /// RUY-2196 criterion: going offline in a run and coming back stores the rest without a restart
+    /// and without the wait, and leaves the missed file as it was.
+    #[test]
+    fn an_outage_in_a_run_costs_no_wait_and_no_miss() {
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 12);
+        // A miss from before.
+        source.covers.remove("Game 0 (USA)");
+        t.run(&source, vec![Work::ArtAll]);
+        assert!(t.covers().wanted().is_empty());
+        t.w.art.delete_all().1.unwrap();
+        let file = t.w.state.path().join(crate::missed::MISSED_FILE);
+        let missed = std::fs::read(&file).unwrap();
+
+        let (time, gone) = (t.time.clone(), t.time.now() + Duration::from_millis(900));
+        source.unreachable = Some(Box::new(move |_| {
+            (gone..gone + MINUTE * 3).contains(&time.now())
+        }));
+        t.time.send_after(MINUTE * 4, Work::Connected);
+        let at = asked_in(&t, &mut source, 10, vec![Work::ArtAll]);
+        assert_eq!(at, [[0; 7].as_slice(), &[4; 6]].concat());
+        assert!(t.covers().wanted().is_empty());
+        assert_eq!(std::fs::read(&file).unwrap(), missed);
+    }
+
+    /// RUY-2196 criterion: `Connected` during a request that then fails makes the try due at once,
+    /// whether that request was the last one or the run would go on.
+    #[test]
+    fn connected_during_a_request_that_fails_makes_the_try_due() {
+        for games in [1, 3] {
+            let mut t = Ident::new();
+            let (_, mut source) = identified(&mut t, games);
+            source.unreachable = Some(Box::new(|n| n == 1));
+            let time = t.time.clone();
+            source.during = Some(Box::new(move |n| {
+                if n == 1 {
+                    time.pass(Duration::from_secs(20));
+                    time.send(Work::Connected);
+                }
+            }));
+            t.run(&source, vec![Work::ArtAll]);
+            assert!(t.covers().wanted().is_empty(), "{games}: within the minute");
+            assert_eq!(source.art_calls().len(), games + 1);
+        }
+    }
+
+    /// RUY-2196 criterion: ten signals in a minute start one try; with artwork off, none, nor when
+    /// nothing failed.
+    #[test]
+    fn many_signals_start_one_try() {
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 1);
+        source.art_error = Some(Refusal::Unreachable);
+        let signals = |t: &Ident| {
+            for n in 0..10 {
+                let at = MINUTE * 5 + Duration::from_secs(n * 6);
+                t.time.send_after(at, Work::Connected);
+            }
+        };
+        signals(&t);
+        let at = asked_in(&t, &mut source, 19, vec![Work::ArtAll]);
+        assert_eq!(at, [0, 5]);
+
+        signals(&t);
+        t.time.send_after(MINUTE, Work::ArtOff);
+        t.settings
+            .set(crate::settings::Setting::Artwork(false))
+            .unwrap();
+        let at = asked_in(&t, &mut source, 1000, vec![]);
+        assert!(at.is_empty());
+
+        t.settings
+            .set(crate::settings::Setting::Artwork(true))
+            .unwrap();
+        source.art_error = None;
+        signals(&t);
+        let at = asked_in(&t, &mut source, 1000, vec![Work::ArtAll]);
+        assert_eq!(at, [0]);
+    }
+
+    /// Artwork turned off in a run ends its try too, whatever it had set aside.
+    #[test]
+    fn artwork_off_in_a_run_ends_its_try() {
+        let mut t = Ident::new();
+        let (_, mut source) = identified(&mut t, 3);
+        source.unreachable = Some(Box::new(|n| n == 1));
+        let (time, settings) = (t.time.clone(), Arc::clone(&t.settings));
+        let asked = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&asked);
+        source.during = Some(Box::new(move |n| {
+            *count.lock().unwrap() = n;
+            if n == 2 {
+                settings
+                    .set(crate::settings::Setting::Artwork(false))
+                    .unwrap();
+                time.send(Work::ArtOff);
+            }
+        }));
+        t.time.run_for(DAY);
+        let start = t.time.now();
+        t.run(&source, vec![Work::ArtAll]);
+        assert_eq!(*asked.lock().unwrap(), 2);
+        let ran = t.time.now().saturating_sub(start);
+        assert!(ran < MINUTE, "nothing was waited for: {ran:?}");
     }
 }

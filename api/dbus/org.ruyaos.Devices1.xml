@@ -344,6 +344,14 @@
     <!-- Networks appeared, disappeared or changed (signal, known, active); call ListWifi again. -->
     <signal name="NetworksChanged"/>
 
+    <!--
+      The console is connected (ADR-048 A38 point 5, RUY-2196): sent whenever State becomes "connected",
+      and once when the service starts and its first reading says so. It carries nothing, so its follower
+      learns only that: ruya-gamedata, which may receive this signal and no property of this interface,
+      makes the box art's waiting try on it. Not sent when Primary, a signal strength or the list changes.
+    -->
+    <signal name="Connected"/>
+
   </interface>
   <interface name="org.ruyaos.Devices1.Bluetooth">
 

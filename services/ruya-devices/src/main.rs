@@ -11,17 +11,17 @@ use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower, RawDevice, KIND_GAMING_INPUT};
 use ruya_devices::bluetooth::{AgentHandler, AgentSlot, Bluetooth, FakeBluez};
+use ruya_devices::dbus::{
+    announce_network, AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm,
+    DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks,
+    NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet,
+    SharedPerformance, SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime,
+    SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface, BUS_NAME, OBJECT_PATH,
+};
 #[cfg(target_os = "linux")]
 use ruya_devices::dbus::{
     watch, watch_batteries, watch_bluetooth, watch_input, watch_installed, watch_network,
     watch_smart, watch_storage, watch_thermal, watch_time,
-};
-use ruya_devices::dbus::{
-    AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm, DynPipeWire,
-    DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks, NetworkIface, Shared,
-    SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet, SharedPerformance,
-    SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime, SharedUsage, StorageIface,
-    SystemIface, ThermalIface, TimeIface, BUS_NAME, OBJECT_PATH,
 };
 use ruya_devices::display::{self, Display, DynDrm, FakeDrm, Mode, Output, SysfsDrm};
 #[cfg(target_os = "linux")]
@@ -495,9 +495,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let net = Arc::new(Network::new(network_manager(session)?));
     // Same rule as for PipeWire: NetworkManager not up yet is retried by its signals.
-    if let Err(err) = net.refresh() {
+    let first_network = net.refresh().unwrap_or_else(|err| {
         log::warn(&format!("NetworkManager not readable yet: {err}"));
-    }
+        Default::default()
+    });
 
     // UPower missing is an empty list (the client says so), and UPower not up yet is retried by
     // its signals, like the others.
@@ -617,6 +618,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             )?
             .build()
             .await?;
+        if let Err(err) = announce_network(&connection, &first_network).await {
+            log::warn(&format!("emitting network signals failed: {err}"));
+        }
         // The fakes have nothing to follow (they change only through calls): just stay up.
         if session {
             let _keep = (

@@ -218,11 +218,13 @@ pub struct Changes {
     pub networks: bool,
     /// `WifiEnabled`.
     pub wifi: bool,
+    /// `State` became `connected`, the first reading included (the signal `Connected`).
+    pub connected: bool,
 }
 
 impl Changes {
     pub fn any(&self) -> bool {
-        self.state || self.networks || self.wifi
+        self.state || self.networks || self.wifi || self.connected
     }
 }
 
@@ -292,7 +294,8 @@ impl<N: NetworkManager> Network<N> {
         self.view.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Reads NetworkManager. The first call only takes over the state (no change to announce).
+    /// Reads NetworkManager. The first call only takes over the state: nothing to announce but that
+    /// the console is connected.
     pub fn refresh(&self) -> Result<Changes, String> {
         let raw = self.nm.snapshot()?;
         let state = State::from_nm(raw.nm_state, raw.connectivity);
@@ -310,13 +313,21 @@ impl<N: NetworkManager> Network<N> {
             state: view.state != Some(state) || view.primary != primary,
             networks: view.wifi != wifi,
             wifi: view.wifi_enabled != raw.wifi_enabled,
+            connected: state == State::Connected && view.state != Some(State::Connected),
         };
         view.wifi_enabled = raw.wifi_enabled;
         view.loaded = true;
         view.state = Some(state);
         view.primary = primary;
         view.wifi = wifi;
-        Ok(if first { Changes::default() } else { changes })
+        Ok(if first {
+            Changes {
+                connected: changes.connected,
+                ..Changes::default()
+            }
+        } else {
+            changes
+        })
     }
 
     pub fn state(&self) -> State {
@@ -520,6 +531,7 @@ impl NetworkManager for FakeNetworkManager {
             .iter()
             .find(|a| a.ssid == ssid)
             .map(|a| a.signal);
+        inner.raw.nm_state = 70;
         inner.raw.primary = Some(Primary {
             kind: Link::Wifi,
             name: ssid.to_owned(),
@@ -705,9 +717,13 @@ mod tests {
     }
 
     #[test]
-    fn first_refresh_announces_nothing_later_ones_do() {
+    fn first_refresh_announces_only_the_connection_later_ones_all() {
         let n = Network::new(FakeNetworkManager::new("pw"));
-        assert_eq!(n.refresh(), Ok(Changes::default()));
+        let connected = Changes {
+            connected: true,
+            ..Changes::default()
+        };
+        assert_eq!(n.refresh(), Ok(connected));
         assert_eq!(n.state(), State::Connected);
         assert_eq!(n.refresh(), Ok(Changes::default()), "nothing changed");
 
@@ -716,8 +732,7 @@ mod tests {
             n.refresh(),
             Ok(Changes {
                 state: true,
-                networks: false,
-                wifi: false
+                ..Changes::default()
             })
         );
         assert_eq!(n.state(), State::Limited);
@@ -726,11 +741,40 @@ mod tests {
         assert_eq!(
             n.refresh(),
             Ok(Changes {
-                state: false,
                 networks: true,
-                wifi: false
+                ..Changes::default()
             })
         );
+    }
+
+    /// RUY-2196 criterion (ADR-048 A38 point 5): `Connected` goes out each time `State` becomes
+    /// `connected`, the first reading included, and for nothing else.
+    #[test]
+    fn connected_is_told_on_each_change_to_it_only() {
+        let n = Network::new(FakeNetworkManager::new("pw"));
+        let connected = |edit: fn(&mut Raw)| {
+            n.nm.set_raw(edit);
+            n.refresh().expect("fake never fails").connected
+        };
+        assert!(connected(|_| {}), "the first reading");
+        assert!(!connected(|_| {}), "nothing changed");
+        assert!(!connected(|r| r.access_points[0].signal = 20));
+        assert!(!connected(|r| {
+            if let Some(p) = &mut r.primary {
+                p.signal = Some(30);
+            }
+        }));
+        assert!(!connected(|r| r.connectivity = 3), "limited");
+        assert!(connected(|r| r.connectivity = 4));
+        assert!(!connected(|r| r.nm_state = 20), "gone");
+        assert!(!connected(|r| r.nm_state = 40), "connecting");
+        assert!(connected(|r| r.nm_state = 70));
+
+        let offline = Network::new(FakeNetworkManager::new("pw"));
+        offline.nm.set_raw(|r| r.nm_state = 20);
+        assert_eq!(offline.refresh(), Ok(Changes::default()));
+        assert_eq!(offline.connect("Livingroom", ""), Status::Ok);
+        assert!(offline.refresh().expect("fake never fails").connected);
     }
 
     #[test]

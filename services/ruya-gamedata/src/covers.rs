@@ -31,11 +31,12 @@
 //!
 //! **Refusals** ([`Missed`], `missed.rs`): `not-found` (the thumbnail does not exist) and `bad-image`
 //! (the vetting refuses it, every time: an over-2048 px box art) are remembered and never asked
-//! again until DeleteArtwork forgets them. `unreachable`, `timeout`, `try-later` (HTTP 403, 429, 5xx)
-//! and a connection that cannot be made or times out stop the run until its next try or wake (one
-//! call, not one per cover, each of which would wait out `fetch::WAIT`) and are not remembered. A
-//! reply that is of no use (it broke the wire, a body that is no WebP included, or a new connection
-//! ended without one) skips that cover until the service's next start, and the run goes on.
+//! again until DeleteArtwork forgets them. After `unreachable`, `timeout`, `try-later` (HTTP 403, 429,
+//! 5xx) the picture is set aside until the next try, and one more request tells whether the run goes
+//! on (`schedule.rs`); a connection that cannot be made or times out stops the run at once (another
+//! call would wait out `fetch::WAIT` too). Neither is written to disk. A reply that is of no use (it
+//! broke the wire, a body that is no WebP included, or a new connection ended without one) skips
+//! that cover until the service's next start, and the run goes on.
 //!
 //! **The journal** names entry ids only, never a title.
 
@@ -50,7 +51,7 @@ use ruya_systems::System;
 
 use crate::art::{ArtStore, StoreError};
 use crate::collection::Shared;
-use crate::fetch::{ArtSource, FetchError};
+use crate::fetch::{ArtSource, FetchError, Later};
 use crate::ident::Tables;
 use crate::index::Entry;
 use crate::missed::Missed;
@@ -70,9 +71,8 @@ pub enum Cover {
     Skipped,
     /// The helper refused it for good: remembered.
     Missed,
-    /// The server cannot be reached or wants no more requests now: the run stops until its next
-    /// try.
-    Later,
+    /// The server or the helper cannot answer it now: it is set aside until the next try.
+    Later(Later),
     /// Not asked, artwork is off: the run stops until its next wake.
     Off,
     /// The folder has no room: the run stops until its next wake.
@@ -223,13 +223,11 @@ impl Covers {
                 ));
                 Cover::Missed
             }
-            Err(e) if e.is_for_later() => {
-                (self.log)(&format!(
-                    "ruya-gamedata: art: {id}: {e}; the art fetch stops and tries again later"
-                ));
-                Cover::Later
-            }
             Err(e) => {
+                if let Some(later) = e.later() {
+                    (self.log)(&format!("ruya-gamedata: art: {id}: {e}; asked again later"));
+                    return Cover::Later(later);
+                }
                 (self.log)(&format!(
                     "ruya-gamedata: art: {id}: {e}; skipped until the next start"
                 ));
@@ -597,17 +595,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// `unreachable` (and a timeout, a socket that fails) stops the run: N covers are one call.
+    /// `unreachable` (and a timeout) stops the run with the second call, however many covers wait.
     #[test]
-    fn unreachable_stops_the_run_after_one_call() {
+    fn unreachable_stops_the_run_after_two_calls() {
         let mut t = Ident::new();
         let (_, mut source) = identified(&mut t, 4);
         source.art_error = Some(Refusal::Unreachable);
         t.run(&source, vec![Work::ArtAll]);
-        assert_eq!(source.art_calls().len(), 1);
+        assert_eq!(source.art_calls().len(), 2);
         // The next wake runs again.
         t.run(&source, vec![Work::ArtAll]);
-        assert_eq!(source.art_calls().len(), 2);
+        assert_eq!(source.art_calls().len(), 4);
     }
 
     /// Criterion: below the reserve (or over the quota) the cover is refused and logged, nothing
@@ -779,16 +777,16 @@ pub(crate) mod tests {
         assert_eq!(token(&t, &id), "");
     }
 
-    /// RUY-1442 criterion: 403, 429 and 503 (`try-later`), as an unreachable server, are one call:
-    /// the run stops and nothing is remembered. A cover whose new connection ended without an
-    /// answer is skipped until the next start, and the next one is asked.
+    /// RUY-1442 criterion: 403, 429 and 503 (`try-later`), as an unreachable server, stop the run
+    /// (RUY-2196: with the second request) and nothing is remembered. A cover whose new connection
+    /// ended without an answer is skipped until the next start, and the next one is asked.
     #[test]
     fn try_later_stops_the_run_and_a_lost_answer_only_skips() {
         let mut t = Ident::new();
         let (ids, mut source) = identified(&mut t, 3);
         source.art_error = Some(Refusal::TryLater);
         t.run(&source, vec![Work::ArtAll]);
-        assert_eq!(source.art_calls().len(), 1);
+        assert_eq!(source.art_calls().len(), 2);
         assert_eq!(t.covers().wanted().len(), 3, "nothing remembered");
         source.art_error = None;
         source.lost = Some("Game 0 (USA)".into());

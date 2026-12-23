@@ -1226,6 +1226,40 @@ fn gamedata_may_call_list_volumes_only() {
     );
 }
 
+/// ruya-gamedata may receive exactly two signals of Devices1 (ADR-048 A38 point 5, RUY-2196): the
+/// volumes' and the argument-less `Connected`; no PropertiesChanged, which would show it the SSID and
+/// the address. The bus policy's allows are these two (`lint-bus-policies.ps1`).
+#[test]
+fn gamedata_receives_two_signals_of_devices_only() {
+    use ruya_gamedata::devices::{
+        CONNECTED, DEVICES_NAME, DEVICES_PATH, NETWORK_INTERFACE, STORAGE_INTERFACE,
+        VOLUMES_CHANGED,
+    };
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let followers = baseline["signal_followers"]["followers"]
+        .as_array()
+        .expect("the followers' list");
+    let mut received: Vec<[&str; 4]> = followers
+        .iter()
+        .filter(|f| f["follower"] == "ruya-gamedata")
+        .map(|f| ["name", "path", "interface", "member"].map(|k| f[k].as_str().unwrap()))
+        .collect();
+    received.sort();
+    assert_eq!(
+        received,
+        [
+            [DEVICES_NAME, DEVICES_PATH, NETWORK_INTERFACE, CONNECTED],
+            [
+                DEVICES_NAME,
+                DEVICES_PATH,
+                STORAGE_INTERFACE,
+                VOLUMES_CHANGED
+            ],
+        ]
+    );
+}
+
 /// RUY-1745 (ADR-048 A16 point 1): Scan, ScanResult and CancelScan are the shell's (org.ruyaos.Caller
 /// "shell", so the test above keeps them out of every method_callers list), and no service may
 /// receive ScanFinished: no service_signals entry and no follower names it.
