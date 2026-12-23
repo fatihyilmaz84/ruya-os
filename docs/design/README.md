@@ -36,6 +36,7 @@ shared `ds/` folder.
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 | `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
 | `rom-import-results/` | RuyaOS ROM Import Results | repo only | 2026-12-23 | 91 | `04-design-system.md` 5.6 (the result of an import, files that need a system, a copy of a game you have; RUY-2058, RUY-1872, RUY-2086); its own `README.md` and `render.js` |
+| `saves/` | RuyaOS Saves | repo only | 2026-12-23 | 193 | `04-design-system.md` 5.17, `08-saves.md` 6 (the Saves app, its sheets and confirms, the shell's two cards and `SlotPicker`, RUY-2206); accepted by the lead for the owner, not built; its own `README.md`, `make-boards.js` and `render.js`; all pictures are drawn stand-ins |
 | `settings-actions-and-popups/` | RuyaOS Settings Actions & Popups | https://claude.ai/artifact/1KFgt5wdiFsgHZGwpBTTPt | `1797953395-34f8` (2026-12-22) | 68 | `04-design-system.md` 5.15 (an action's status at the right end, RUY-2104; flows in a popup and Add profile, RUY-2105); approved by the owner 2026-12-22; links the same `ds/ruya` |
 | `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797895751-2ca2` (2026-12-22) | 72 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
 | `covers-everywhere/` | RuyaOS Covers Everywhere | https://claude.ai/artifact/VhK5jxr2Npt1Bmf6XxX8dy | `1797927858-257f` (2026-12-22) | 36 | `04-design-system.md` 5.13 (2:3 covers on Apps, the Store, search and the ROM Manager; an app without a cover, RUY-2081); its README says what the pictures are |
@@ -49,7 +50,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `rom-import-results/`, `hub/`, `performance-overlay/`, `downloads-and-notifications/`, `covers-everywhere/` and `power-card/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `rom-import-results/`, `saves/`, `hub/`, `performance-overlay/`, `downloads-and-notifications/`, `covers-everywhere/` and `power-card/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
