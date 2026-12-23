@@ -9,11 +9,28 @@ Item {
 
     Badge { id: badge; text: "Official" }
 
+    Component {
+        id: narrowComponent
+        Badge { text: "Official"; width: 60 }
+    }
+
     TestCase {
         name: "Badge"
         when: windowShown
 
         function init() { badge.kind = "neutral"; DeviceSettings.language = "en" }
+
+        // Without a glyph, less room cuts the words with "...", and a screen reader still gets them whole.
+        function test_less_room_elides() {
+            const narrow = createTemporaryObject(narrowComponent, badge.parent)
+            const words = findChild(narrow, "badgeLabel")
+            compare(narrow.width, 60)
+            verify(words.visible && words.truncated)
+            verify(words.width > 0 && words.mapToItem(narrow, words.width, 0).x <= 60 - Theme.spaceS)
+            compare(narrow.Accessible.name, "Official")
+            narrow.width = badge.width
+            verify(!words.truncated)
+        }
 
         function test_kinds() {
             const kinds = { success: Theme.toastSuccess, info: Theme.toastInfo, warning: Theme.toastWarning }

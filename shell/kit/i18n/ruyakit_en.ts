@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+71"/>
+        <location filename="../qml/CardBase.qml" line="+77"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -304,9 +304,24 @@
     </message>
 </context>
 <context>
+    <name>MovingBadge</name>
+    <message>
+        <location filename="../qml/MovingBadge.qml" line="+19"/>
+        <source>Moving</source>
+        <comment>A badge: this game or row is picked up and is being moved to another place</comment>
+        <translation>Moving</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Moving · %1/%2</source>
+        <comment>A badge: this game or row is being moved; it is now at place %1 of %2</comment>
+        <translation>Moving · %1/%2</translation>
+    </message>
+</context>
+<context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+101"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+114"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -316,7 +331,7 @@
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -375,7 +390,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+61"/>
+        <location filename="../qml/TextEntry.qml" line="+64"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Delete</translation>
@@ -402,14 +417,14 @@
         <translation>Press Back to cancel</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+93"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
     <message>
-        <location line="-89"/>
+        <location line="-98"/>
         <location line="+3"/>
-        <location line="+87"/>
+        <location line="+96"/>
         <source>Done</source>
         <translation>Done</translation>
     </message>
