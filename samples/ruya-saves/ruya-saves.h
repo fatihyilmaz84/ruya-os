@@ -9,7 +9,7 @@
  * power goes: the old save stays until the new one is on the disk.
  *
  * Every function that can fail returns a negative errno value (-ENOSPC, ...) and then leaves every
- * pointer it was to fill NULL. A ruya_saves never changes after ruya_saves_open, so any thread may
+ * pointer it was to fill NULL. -ENOMEM also means that no file handle is left. A ruya_saves never changes after ruya_saves_open, so any thread may
  * use it; a write waits for the disk (tens of milliseconds), so make it from a worker thread.
  */
 #ifndef RUYA_SAVES_H

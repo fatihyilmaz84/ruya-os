@@ -75,10 +75,11 @@ struct ruya_saves {
     char **accepts; /* NULL after the last */
 };
 
-/* The closed set of errors the header promises. */
+/* The closed set of errors the header promises. No file handle left is no memory left: it passes, and
+ * says nothing about the file. */
 static int fault(int e)
 {
-    return e == ENOSPC || e == EDQUOT ? -ENOSPC : e == ENOMEM ? -ENOMEM : -EIO;
+    return e == ENOSPC || e == EDQUOT ? -ENOSPC : e == ENOMEM || e == EMFILE || e == ENFILE ? -ENOMEM : -EIO;
 }
 
 /* --- SHA-256 (FIPS 180-4) -------------------------------------------------------------------- */
@@ -688,7 +689,7 @@ static int load(int dir, ruya_save_kind kind, struct slot_file *f)
 }
 
 /* Checks the bytes of one version against its size and SHA-256, and gives them in a new buffer when
- * `data` is not NULL. 0, -EBADMSG (not whole) or -ENOMEM. */
+ * `data` is not NULL. 0, -EBADMSG (not whole, or it cannot be read) or -ENOMEM. */
 static int load_data(int dir, ruya_save_kind kind, const struct version *g, void **data, size_t *len)
 {
     char name[FILE_NAME], hex[65];
@@ -697,9 +698,11 @@ static int load_data(int dir, ruya_save_kind kind, const struct version *g, void
     uint64_t size = 0, got = 0;
     int fd;
     file_name(name, 0, g->n);
-    if (g->size > (kind == RUYA_STATE ? RUYA_STATE_MAX_BYTES : RUYA_SAVE_MAX_BYTES) ||
-        (fd = open_file(dir, name, &size)) < 0)
+    if (g->size > (kind == RUYA_STATE ? RUYA_STATE_MAX_BYTES : RUYA_SAVE_MAX_BYTES))
         return -EBADMSG;
+    fd = open_file(dir, name, &size);
+    if (fd < 0)
+        return fd == -ENOMEM ? -ENOMEM : -EBADMSG;
     if (size == g->size && data && !(all = malloc(size ? (size_t)size : 1))) {
         close(fd);
         return -ENOMEM;
@@ -809,6 +812,8 @@ static int for_each_slot(const ruya_saves *s, ruya_save_kind kind,
         r = fault(errno);
     while (!r && (errno = 0, entry = readdir(d)) != NULL) {
         int dir = name_ok(entry->d_name, 32) ? openat(folder, entry->d_name, OPEN_FOLDER) : -1;
+        if (dir < 0 && name_ok(entry->d_name, 32) && fault(errno) == -ENOMEM)
+            r = -ENOMEM;
         if (dir < 0)
             continue; /* not a slot: a file, a link, another name */
         r = each(s, kind, entry->d_name, dir, arg);
@@ -992,7 +997,10 @@ static int commit(const ruya_saves *s, int dir, const ruya_save_info *info, stru
         return r;
 
     /* The old save becomes the previous one only when it is whole; else the one before it stays. */
-    if (f.has_current && load_data(dir, info->kind, &f.current, NULL, NULL) == 0) {
+    r = f.has_current ? load_data(dir, info->kind, &f.current, NULL, NULL) : -EBADMSG;
+    if (r == -ENOMEM)
+        return r;
+    if (r == 0) {
         f.has_previous = info->kind == RUYA_SAVE || f.current.size <= MAX_PREVIOUS_STATE;
         f.previous = f.current;
     }

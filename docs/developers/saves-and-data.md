@@ -97,6 +97,7 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 | read `1` | The last save was damaged; this is the one before it | Load it and say so |
 | read `-ENOENT` | No such slot | A new game |
 | read `-EBADMSG` | Nothing whole is in the slot | Say so; the next write replaces it |
+| `-ENOMEM` | No memory or no file handle is left; the save is as it was | Free some, try again |
 | `-EIO` | The disk failed. After a write the new save may be there or not, but one of the two is | Tell the player |
 
 **Threads.** A write waits for the disk, often tens of milliseconds, so make it from a worker thread. A `ruya_saves` never changes after it is opened: any thread may use it. On `SIGTERM` or `Stopping`, finish the write before you exit or answer `SaveDone`. A game that is frozen in the middle of a write is safe: nothing is visible before the last step.

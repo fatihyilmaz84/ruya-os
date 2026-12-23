@@ -694,8 +694,8 @@ static void test_faults(const struct change *c)
             t.on = 1;
             r = c->change(s);
             t.on = 0;
-            done = !t.failed;
-            CHECK(!done || r == 0);
+            done = t.calls < k; /* a call that cannot fail (closedir) is no end */
+            CHECK(t.failed || r == 0);
             CHECK(open_fds() == fds);
             CHECK(r == 0 || r == -EIO || r == -EBUSY || r == -ENOSPC || (r == -ENOENT && c->change == change_remove));
             renamed = strstr(t.log, "rename to") || c->change == change_remove;
@@ -903,6 +903,55 @@ static void test_two_threads(void)
     t.on = 0;
     CHECK(change_write(racing) == 0 && same(read_text(racing, RUYA_SAVE, "slot1"), "0 new"));
     ruya_saves_close(racing);
+}
+
+/* A program that is out of file handles for a moment gets an error: neither the older save as if the
+ * last one were damaged, nor a list that lacks a slot, nor a write that drops the last save. */
+static void test_no_handles(void)
+{
+    int done = 0;
+    what = "no file handle left";
+    for (long k = 1; !done; k++) {
+        ruya_saves *s;
+        ruya_save_item *list;
+        const char *got;
+        size_t count;
+        int r;
+        new_data();
+        s = open_data();
+        before_two(s);
+        memset(&t, 0, sizeof t);
+        t.fail_at = k;
+        t.fail_errno = EMFILE;
+        t.on = 1;
+        got = read_text(s, RUYA_SAVE, "slot1");
+        done = t.calls < k;
+        if (t.failed && strstr("openat", t.failed))
+            CHECK(same(got, strerror(ENOMEM)));
+        t.calls = 0;
+        t.failed = NULL;
+        r = ruya_saves_list(s, RUYA_SAVE, &list, &count);
+        done &= t.calls < k;
+        if (t.failed && strstr("openat", t.failed))
+            CHECK(r == -ENOMEM && !list);
+        ruya_saves_list_free(list, count);
+        t.calls = 0;
+        t.failed = NULL;
+        r = change_write(s);
+        t.on = 0;
+        done &= t.calls < k;
+        t.fail_at = 0;
+        if (!t.failed || !strstr("openat", t.failed)) { /* the kernel says EMFILE of no other call */
+            ruya_saves_close(s);
+            continue;
+        }
+        CHECK(r == 0 || same(read_text(s, RUYA_SAVE, "slot1"), "0 two"));
+        if (r == 0) {
+            put(in("%s/data/saves/main/slot1/data-3", work), "wen");
+            CHECK(same(read_text(s, RUYA_SAVE, "slot1"), "1 two"));
+        }
+        ruya_saves_close(s);
+    }
 }
 
 static void test_states(void)
@@ -1145,6 +1194,7 @@ int main(void)
     test_newer_format();
     test_lock();
     test_two_threads();
+    test_no_handles();
     test_states();
     test_refused();
     test_pictures();

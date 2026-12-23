@@ -143,7 +143,7 @@ A slot holds **one file**. A game whose save is many files packs them, or stays 
 | `ruya_saves_close(s)` | | |
 
 - **On any error `*data`, `*list` and `*s` are NULL.** `ruya_saves_open` sweeps leftovers of a cut write; it takes each slot's lock first and skips a slot that is being written.
-- **Any thread may use one `ruya_saves`.** Any call that can run out of memory says `-ENOMEM`. A read takes no lock: when a writer replaced the files under it, it starts again.
+- **Any thread may use one `ruya_saves`.** Any call may say `-ENOMEM`: no memory or no file handle is left. That passes, and says nothing about the save. A read takes no lock: when a writer replaced the files under it, it starts again.
 - **Texts.** The library checks the characters of a title or progress text (controls, direction marks, invisible and private ones, markup, `://`, nothing visible). The placement rules of `text::check_plain` for combining marks, joiners and selectors need Unicode tables that a small file does not carry: the console applies them when it shows a text.
 - **Path-based, no fds** (ADR-066). It has no bus call and no dependency, and works the same off the console.
 - **Delivery:** CC0 C files (`samples/ruya-saves/ruya-saves.c`, `.h`) that a game copies, as `ruya-rom-set.c` is today; the schema is `api/saves/slot.schema.json`. The console's Rust reader is a second implementation, so both run the same case files, `api/saves/cases/` (whole, cut at every step, damaged, hostile).
