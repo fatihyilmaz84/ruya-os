@@ -324,7 +324,7 @@ Owner, 2026-11-13: "there is a stores page which is also sort of a details scree
 - **Scrolling.** The artwork stands still. When a block below the header has the focus it turns soft and dim, so text reads on it; back at the top it returns.
 - **Way in (*planned*, RUY-2155; until then the page slides and fades as any other).** The cover of the pressed card moves to its place on the page while the artwork appears; Back is the reverse. A cut under reduced motion.
 - **States.** Not installed: summary, sizes, Install (controller support is in Information; until the owner's yes also in the facts line, `04` §5.16). Lines about installations ("2 installations, Play uses .play") and about an update stand above the buttons, the latest two at most. A job: the progress bar and the dimmed button with its phase. Running: Resume and Close game. A ROM on an absent drive: Unavailable, Play dimmed, the reason above it. Steam: Play (RUY-1055); until that is built, today's message in the buttons' place. The gear stands after the buttons, only for an item with game options (RUY-1708).
-- **Room for later:** a word about saves is one more part of the facts line; achievements are a block after Your activity. Neither is drawn now.
+- **Room for later:** saves get a row in Manage that opens the Saves app (planned, [`08-saves.md`](08-saves.md) §4.4); achievements are a block after Your activity. Neither is drawn now.
 - **Pages that follow:** the Store's app page (it is this page), the ROM Manager's game page (through the kit's `GameHeader`), the package page (artwork and cover; its trust row stays above the buttons).
 
 Every number, key rule and the EN/TR copy are in RUY-523, RUY-524 and RUY-532..534; the looks are in 04 §5 ("Game page" and the rows after it).
