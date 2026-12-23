@@ -15,8 +15,8 @@ class QWindow;
 //
 // `shots` runs on real windows, and when the desktop takes activation away, activeFocus goes false and every
 // later focus assertion fails for a reason that has nothing to do with the product. Re-activate, or say
-// plainly that it did not work. It also makes a QML binding loop warning fail the test that is running (RUY-2070),
-// sets the test motion scale (T-463) and, under `shots`, keeps a
+// plainly that it did not work. It also makes a QML binding loop warning fail the test that is running
+// (BindingLoops.h, RUY-2070), sets the test motion scale (T-463) and, under `shots`, keeps a
 // stalled GPU window drawing (RUY-474).
 class WindowGuard : public QObject
 {
@@ -41,8 +41,7 @@ public:
     Q_INVOKABLE void endSimulation();
 
     // Returns "" when the test window is active, else the failure message.
-    // Every call also sets the test motion scale (T-463, see applyTestMotion()) and, for the running test function,
-    // turns a "Binding loop detected" warning into a failure (RUY-2070).
+    // Every call also sets the test motion scale (T-463, see applyTestMotion()).
     Q_INVOKABLE QString ensureActive();
 
 private:

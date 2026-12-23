@@ -1,16 +1,19 @@
 #include "WindowGuard.h"
 
+#include "BindingLoops.h"
+
 #include <QCoreApplication>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQuickWindow>
-#include <QRegularExpression>
 #include <QtTest/QTest>
 
 WindowGuard::WindowGuard(QObject *parent)
     : QObject(parent)
 {
+    if (auto *engine = qobject_cast<QQmlEngine *>(parent))
+        failOnBindingLoops(engine);
     // Name the cause at the moment it happens, so an activeFocus failure that follows is
     // not mistaken for a product bug, and take the activation back right away.
     // A window that is not back within a second and a half fails the test that is running
@@ -74,8 +77,6 @@ void WindowGuard::endSimulation()
 QString WindowGuard::ensureActive()
 {
     applyTestMotion();
-    // Counts for the test function that begins with this call (Qt Test forgets it at its end).
-    QTest::failOnWarning(QRegularExpression(QStringLiteral("Binding loop detected")));
     QQuickWindow *win = nullptr;
     const auto windows = QGuiApplication::topLevelWindows();
     for (QWindow *w : windows) {

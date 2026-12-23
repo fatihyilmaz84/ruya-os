@@ -3,6 +3,8 @@
 // linked into this executable, and RUYA_SERVICES=mock selects the mock backends. Every tst_*.qml of this
 // folder runs in a fresh engine, so each starts with fresh singletons and an unregistered connection.
 
+#include "BindingLoops.h"
+
 #include <QQmlEngine>
 #include <QtQuickTest>
 
@@ -18,6 +20,7 @@ public slots:
     {
         // As an app in the runtime extension: QML_IMPORT_PATH=/app/ruyaos/qml (ADR-015 A2.2).
         engine->addImportPath(QStringLiteral(RUYAKIT_IMPORT_DIR));
+        failOnBindingLoops(engine);
     }
 };
 

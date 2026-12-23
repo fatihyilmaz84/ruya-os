@@ -671,6 +671,33 @@ Item {
             compare(faults.join(", "), "")
         }
 
+        // A new UI size lays the cards out later, in the next frame, and moves the list's origin when cards have come in front
+        // of it since (its first card then lies at a negative x): the current card stands where the scroll says all the same.
+        function test_the_scroll_keeps_its_place_at_a_new_size() {
+            const ids = Array.from({ length: 24 }, (_, i) => "i" + i)
+            const faults = []
+            for (const at of [12, 23]) {
+                make([{ id: "one", title: "One", ids: ids }])
+                const list = findChild(tc.column, "homeCards_one")
+                row("one").show(at)
+                tryVerify(() => list.shown === row("one").offset, 1000)
+                wait(50)
+                tc.column.rows = [{ id: "one", title: "One", ids: ["n0", "n1", "n2"].concat(ids) }]
+                tryVerify(() => list.originX < 0, 1000, "cards came in front")
+                for (const u of [1.25, 1, 0.75, 1]) {
+                    tc.column.u = u
+                    tc.column.marginX = 96 * u
+                    const off = () => list.currentItem.x - list.contentX - (row("one").marginX + list.currentIndex * row("one").cardStep - list.shown)
+                    for (let i = 0; i < 12; ++i)
+                        wait(16)
+                    if (Math.abs(off()) > 0.5)
+                        faults.push(at + " at " + u + ": " + off().toFixed(1))
+                }
+                tc.column.destroy()
+            }
+            compare(faults.join(", "), "")
+        }
+
         // What arrives in front of the first card while the player is on the hero is what the hero shows.
         function test_a_row_at_its_first_card_stays_there_while_the_player_is_not_in_it() {
             make()
