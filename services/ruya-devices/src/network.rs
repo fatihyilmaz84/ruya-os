@@ -5,8 +5,9 @@
 use std::sync::{Mutex, MutexGuard};
 
 /// Overall connectivity of the contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum State {
+    #[default]
     Disconnected,
     Connecting,
     Connected,
@@ -228,10 +229,10 @@ impl Changes {
     }
 }
 
+/// What is served; disconnected and empty until NetworkManager was read.
 #[derive(Default)]
 struct View {
-    loaded: bool,
-    state: Option<State>,
+    state: State,
     primary: Option<Primary>,
     wifi: Vec<Wifi>,
     wifi_enabled: bool,
@@ -294,8 +295,9 @@ impl<N: NetworkManager> Network<N> {
         self.view.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Reads NetworkManager. The first call only takes over the state: nothing to announce but that
-    /// the console is connected.
+    /// Reads NetworkManager: what differs from what was served until now, after the first reading
+    /// too. When the reading at the service's start failed, a client has read the empty view by the
+    /// time one succeeds.
     pub fn refresh(&self) -> Result<Changes, String> {
         let raw = self.nm.snapshot()?;
         let state = State::from_nm(raw.nm_state, raw.connectivity);
@@ -308,30 +310,21 @@ impl<N: NetworkManager> Network<N> {
         let wifi = wifi_list(&raw.access_points, &raw.saved);
 
         let mut view = self.view();
-        let first = !view.loaded;
         let changes = Changes {
-            state: view.state != Some(state) || view.primary != primary,
+            state: view.state != state || view.primary != primary,
             networks: view.wifi != wifi,
             wifi: view.wifi_enabled != raw.wifi_enabled,
-            connected: state == State::Connected && view.state != Some(State::Connected),
+            connected: state == State::Connected && view.state != State::Connected,
         };
         view.wifi_enabled = raw.wifi_enabled;
-        view.loaded = true;
-        view.state = Some(state);
+        view.state = state;
         view.primary = primary;
         view.wifi = wifi;
-        Ok(if first {
-            Changes {
-                connected: changes.connected,
-                ..Changes::default()
-            }
-        } else {
-            changes
-        })
+        Ok(changes)
     }
 
     pub fn state(&self) -> State {
-        self.view().state.unwrap_or(State::Disconnected)
+        self.view().state
     }
 
     pub fn primary(&self) -> Option<Primary> {
@@ -408,6 +401,7 @@ struct FakeInner {
     /// The last password `connect` was given (so tests can check it arrived, and that it is
     /// only given when it should be).
     last_password: Option<Option<String>>,
+    fail_read: bool,
     fail_scan: bool,
     fail_wifi: bool,
 }
@@ -446,6 +440,7 @@ impl FakeNetworkManager {
                 },
                 password: password.to_owned(),
                 last_password: None,
+                fail_read: false,
                 fail_scan: false,
                 fail_wifi: false,
             }),
@@ -459,6 +454,11 @@ impl FakeNetworkManager {
     /// Edits what the next `snapshot` returns.
     pub fn set_raw(&self, edit: impl FnOnce(&mut Raw)) {
         edit(&mut self.inner().raw);
+    }
+
+    /// Makes `snapshot` fail (NetworkManager is not up).
+    pub fn set_read_fails(&self, fail: bool) {
+        self.inner().fail_read = fail;
     }
 
     pub fn set_scan_fails(&self, fail: bool) {
@@ -477,7 +477,11 @@ impl FakeNetworkManager {
 
 impl NetworkManager for FakeNetworkManager {
     fn snapshot(&self) -> Result<Raw, String> {
-        let mut raw = self.inner().raw.clone();
+        let inner = self.inner();
+        if inner.fail_read {
+            return Err("not up".to_owned());
+        }
+        let mut raw = inner.raw.clone();
         if !raw.wifi_enabled {
             raw.access_points.clear();
         }
@@ -717,13 +721,15 @@ mod tests {
     }
 
     #[test]
-    fn first_refresh_announces_only_the_connection_later_ones_all() {
+    fn each_refresh_announces_what_differs_from_the_served_view() {
         let n = Network::new(FakeNetworkManager::new("pw"));
-        let connected = Changes {
+        let all = Changes {
+            state: true,
+            networks: true,
+            wifi: true,
             connected: true,
-            ..Changes::default()
         };
-        assert_eq!(n.refresh(), Ok(connected));
+        assert_eq!(n.refresh(), Ok(all), "the empty view was served");
         assert_eq!(n.state(), State::Connected);
         assert_eq!(n.refresh(), Ok(Changes::default()), "nothing changed");
 
@@ -745,6 +751,20 @@ mod tests {
                 ..Changes::default()
             })
         );
+    }
+
+    /// RUY-2196: NetworkManager is not readable at the service's start, and the shell has read the
+    /// empty view by the time it is: the first good reading is announced whole.
+    #[test]
+    fn a_failed_boot_read_does_not_silence_the_first_good_read() {
+        let n = Network::new(FakeNetworkManager::new("pw"));
+        n.nm.set_read_fails(true);
+        assert!(n.refresh().is_err());
+        assert_eq!(n.state(), State::Disconnected);
+        n.nm.set_read_fails(false);
+        let first_good = n.refresh().expect("readable now");
+        assert!(first_good.state && first_good.networks && first_good.wifi);
+        assert!(first_good.connected);
     }
 
     /// RUY-2196 criterion (ADR-048 A38 point 5): `Connected` goes out each time `State` becomes
@@ -772,7 +792,8 @@ mod tests {
 
         let offline = Network::new(FakeNetworkManager::new("pw"));
         offline.nm.set_raw(|r| r.nm_state = 20);
-        assert_eq!(offline.refresh(), Ok(Changes::default()));
+        let first = offline.refresh().expect("fake never fails");
+        assert!(!first.connected && !first.state, "{first:?}");
         assert_eq!(offline.connect("Livingroom", ""), Status::Ok);
         assert!(offline.refresh().expect("fake never fails").connected);
     }
