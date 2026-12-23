@@ -938,13 +938,20 @@ pub(crate) mod tests {
     #[test]
     fn a_snap_that_failed_for_now_brings_no_title() {
         let mut t = Ident::new();
-        let (_, mut source) = with_snaps(&mut t, 2);
+        let (ids, mut source) = with_snaps(&mut t, 2);
         source.bad = vec!["snap Game 0 (USA)".into()];
         source.lost = Some("snap Game 1 (USA)".into());
         t.run(&source, vec![Work::ArtAll]);
         let calls = source.art_calls();
         assert_eq!(calls.len(), 4, "{calls:?}");
         assert!(!calls.iter().any(|c| c.contains("title")), "{calls:?}");
+        // Nor at a later try of the same service.
+        let mut covers = t.covers();
+        let mut fetch = |id: &str| covers.fetch(id, ArtRole::Snap, &mut &source);
+        assert!(matches!(fetch(&ids[0]), Cover::Later(_)));
+        assert_eq!(fetch(&ids[1]), Cover::Skipped);
+        let wanted = covers.wanted();
+        assert_eq!(wanted, [Wanted::new(&t.entry(&ids[0]), ArtRole::Snap)]);
     }
 
     /// RUY-1952 criterion (A40 point 3): a snap past its quota is refused and no other is asked, the

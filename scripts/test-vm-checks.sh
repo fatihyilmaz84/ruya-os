@@ -7347,6 +7347,8 @@ def fetch(gamedata_journal):
         for role in ([] if "no_snap" in bugs else ["snap"]) + (["title"] if "both_behind" in bugs else []):
             open(os.path.join(art, "%s-%s-c0ffee03.webp" % (e["id"], role)), "wb").write(body)
             glines.append("ruya-gamedata: art: %s: %s: stored, %d bytes" % (e["id"], role, len(body)))
+            # "snap_boxart": the box art asked again as the snap.
+            rlines.append("ruya-romfetch: art nes %s: webp of %d bytes, vetted in 9 ms" % ("boxart" if "snap_boxart" in bugs else role, len(body)))
         rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes, vetted in 9 ms" % len(body))
         glines.append("ruya-gamedata: art: %s: cover: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
@@ -7565,7 +7567,7 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: SetSetting turns artwork on" "PASS: the kept nes table has the row 'Super Mario Bros. (World)'" \
     "PASS: and its snap as c0ffee" "PASS: and no title picture beside the snap" \
     "PASS: the identified entry's cover is stored as c0ffee" "PASS: the cover is 640 ruya-gamedata:ruya-shell" "PASS: the cover is a WebP" \
-    "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
+    "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: and the snap's" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
     "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
     "PASS: a multi-disc set's first disc title names a thumbnail" "PASS: one connection answers 4 pictures" \
@@ -7613,7 +7615,7 @@ for m in fetch art; do
 done
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
-    "no_snap:FAIL: no snap of the identified entry arrived" "both_behind:FAIL: a title picture beside the snap" \
+    "snap_boxart:FAIL: and the snap's" "no_snap:FAIL: no snap of the identified entry arrived" "both_behind:FAIL: a title picture beside the snap" \
     "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail" \
     "session_ends:FAIL: one connection answered 2 pictures, want 4" "two_helpers:FAIL: the 5 answers came from helper instances with '1 1 1 1 1' answers each"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"

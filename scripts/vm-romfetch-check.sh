@@ -355,6 +355,7 @@ check_art() {
     if [ "$out" = PASS ]; then pass "Library1 lists rom:$art_id with the cover $art_dir/$f and the snap"; else bad "Library1 ListItems: ${out#FAIL: }"; fi
     out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal has the cover's line" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
+    expect "and the snap's" "$out" '^ruya-romfetch: art nes snap: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
     out="$(journalctl -u "$gd_unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "ruya-gamedata's journal has the stored line" "$out" "^ruya-gamedata: art: $art_id: cover: stored, [0-9]+ bytes\$"
     if echo "$out" | grep -qF "Super Mario"; then bad "ruya-gamedata's journal names a title: '$(echo "$out" | grep -F "Super Mario" | head -1)'"
