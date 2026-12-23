@@ -42,7 +42,8 @@ Item {
         readonly property string snap: artFixtures + "/snap.png"            // 256 x 224
         readonly property string missing: artFixtures + "/no-such-picture.png"
 
-        // What happened to the copy of the artwork under watch(): the names of what it was made of, and what was wrong when.
+        // What happened to the copy of the artwork under watch(): the names of what it was made of, and what was wrong when. (The
+        // test of the first fade notes there what covered.)
         property var copies: []
         property var faults: []
 
@@ -92,7 +93,7 @@ Item {
                 return
             const p = pictures(a)
             tc.copies = tc.copies.concat([a.copyOf])
-            if (a.moving || (p.has && (!p.settled || (sharp(a).opacity !== 1 && !a.soft))) || (!p.has && a.presence !== 0))
+            if (a.moving || a.depth !== (a.blockFocused ? 1 : 0) || (p.has && (!p.settled || (sharp(a).opacity !== 1 && !a.soft))) || (!p.has && a.presence !== 0))
                 tc.faults = tc.faults.concat(["a copy while something moved: " + a.copyOf])
         }
         function notePictures(a) {
@@ -235,6 +236,24 @@ Item {
             verify(!part(a, "pageArtVeil").visible)
         }
 
+        // The page goes to another item within one turn: the last one's artwork must not stand in for a picture that fails.
+        function test_another_item_whose_picture_fails_does_not_keep_the_last_artwork() {
+            const a = make({ picture: wide, cover: portrait })
+            settle(a)
+            ignoreWarning(/no-such-picture/)
+            ignoreWarning(/cannot load the artwork/)
+            failedSpy.target = pictures(a)
+            failedSpy.clear()
+            a.picture = ""
+            a.cover = artFixtures + "/coverwhite.png"
+            a.picture = missing
+            tryCompare(failedSpy, "count", 1, tc.decodeMs)
+            tryVerify(() => a.copyOf.indexOf("coverwhite") >= 0, tc.decodeMs, "the new item's cover has its turn")
+            settle(a)
+            compare(pictures(a).has, false)
+            compare(pictures(a).decoded, 0, "the last artwork is gone")
+        }
+
         // ---- the blurred copy -------------------------------------------------------------------------
 
         function test_a_block_in_focus_shows_the_copy_under_the_veil() {
@@ -324,6 +343,19 @@ Item {
             wait(0)
             compare(tc.copies.length, 1)
             compare(tc.faults.length, 0, tc.faults.join("; "))
+        }
+
+        // The veil comes in at the moment the copy could be made: the copy waits for its end.
+        function test_no_copy_is_made_while_the_veil_moves() {
+            const a = make({ picture: wide, moving: true })
+            watch(a)
+            tryVerify(() => pictures(a).settled && a.presence === 1, tc.decodeMs)
+            Theme.motionFactor = 1.0        // the subject is what happens during the fade
+            a.blockFocused = true
+            a.moving = false
+            verify(a.depth < 1, "the veil is on its way")
+            tryVerify(() => a.soft && sharp(a).opacity === 0, tc.decodeMs, "the copy comes after it")
+            copiesWere([wide])
         }
 
         function test_another_size_gets_another_copy() {
@@ -428,6 +460,7 @@ Item {
             a.blockFocused = true
             tryCompare(a, "depth", 1)
             verify(!ground.visible, "under the plain ground nothing is drawn")
+            compare(a.covering, true, "the plain ground is opaque")
             a.blockFocused = false
             tryCompare(a, "depth", 0)
             a.cover = artFixtures + "/coverwhite.png"
@@ -498,11 +531,18 @@ Item {
                 { tag: "1080p", w: 1920, h: 1080, u: 1, text: 1248, cover: 702 },
                 { tag: "720p", w: 1280, h: 720, u: 2 / 3, text: 832, cover: 468 },
                 { tag: "2160p", w: 3840, h: 2160, u: 2, text: 1500, cover: 1404 },
-                { tag: "UI at 150 %", w: 1920, h: 1080, u: 1.5, text: 1700, cover: 620 }
+                { tag: "UI at 150 %", w: 1920, h: 1080, u: 1.5, text: 1700, cover: 620 },
+                { tag: "text at the bed's own top", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 376 },
+                { tag: "text lower than that", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 500 },
+                { tag: "text at y 254", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 254, rise: 122 },
+                { tag: "text at y 200, 2160p", w: 3840, h: 2160, u: 2, text: 2496, cover: 1404, top: 400, rise: 352 }
             ]
         }
         function test_the_shades_places(data) {
             const a = make({ picture: wide, width: data.w, height: data.h, u: data.u, textRight: data.text, coverBottom: data.cover })
+            if (data.top !== undefined)
+                a.textTop = data.top
+            const rise = data.rise ?? 0         // in this item's px
             const scrim = part(a, "pageArtScrim"), foot = part(a, "pageArtFoot"), bed = part(a, "pageArtBed")
             const s = scrim.gradient.stops
             fuzzyCompare(scrim.width, 0.85 * data.w, 0.01)
@@ -521,8 +561,8 @@ Item {
             compare(bed.x, 0)
             fuzzyCompare(bed.solidX * bed.width, data.text, 0.01)
             fuzzyCompare(bed.width, data.text + 0.27 * data.w, 0.01)
-            fuzzyCompare(bed.y, data.cover - 502 * data.u, 0.01)
-            fuzzyCompare(bed.y + bed.solidY * bed.height, data.cover - 142 * data.u, 0.01)
+            fuzzyCompare(bed.y, data.cover - 502 * data.u - rise, 0.01)
+            fuzzyCompare(bed.y + bed.solidY * bed.height, data.cover - 142 * data.u - rise, 0.01)
             fuzzyCompare(bed.y + bed.height, data.h, 0.01)
         }
 
@@ -574,11 +614,36 @@ Item {
             compare(f.front.sourceSize, f.decodeSize)
         }
 
+        // The first picture has nothing behind it: another one asked for meanwhile does not cut its fade short.
+        function test_a_picture_waits_for_the_first_ones_fade() {
+            Theme.motionFactor = 1.0        // a fade long enough to ask in
+            const f = createTemporaryObject(fadeComponent, host)
+            f.show(source(other), false)
+            tryVerify(() => f.has && f.front.opacity > 0 && f.front.opacity < 1, tc.decodeMs, "the first fades in")
+            f.coveringChanged.connect(() => tc.copies = tc.copies.concat([f.shown]))     // the front as it covers
+            f.show(source(wide), false)
+            compare(f.decoded, 1, "the second is not loaded yet")
+            tryVerify(() => f.shown === source(wide) && f.settled, tc.decodeMs)
+            copiesWere([other])                 // the first covered before the second came
+        }
+
         // ---- on a GPU (dev.ps1 shots) -----------------------------------------------------------------
 
         function near(got, want, slack, where) {
             verify(Math.abs(got.r - want.r) <= slack && Math.abs(got.g - want.g) <= slack && Math.abs(got.b - want.b) <= slack,
                    where + ": " + got + ", wanted " + want)
+        }
+
+        // `rise`: how far the text's top is over the bed's own.
+        function compareShade(image, art, rise, where) {
+            const k = image.width / 1920        // the grab is in device pixels
+            for (const x of [40, 408, 700, 1000, 1200, 1500, 1800]) {
+                for (const y of [60, 260, 341, 418, 500, 620, 702, 760, 1000]) {
+                    const px = Math.floor(x * k), py = Math.floor(y * k)
+                    const want = ThemeMath.pageArtShaded(Theme, art, (px + 0.5) / image.width, 702 - (py + 0.5) / k, 1100 / 1920, rise)
+                    near(image.pixel(px, py), want, 2.5 / 255, where + " at " + x + "," + y)
+                }
+            }
         }
 
         // The pixels are those of ThemeMath.pageArtShaded, which the contrast gate measures: gradients and shader alike.
@@ -595,15 +660,13 @@ Item {
                 waitForRendering(a)
                 const image = grabImage(a)
                 image.save(shotsDir + "/page-artwork-bed-" + key + ".png")
-                const k = image.width / 1920        // the grab is in device pixels
                 const art = black ? tc.black : tc.white
-                for (const x of [40, 408, 700, 1000, 1200, 1500, 1800]) {
-                    for (const y of [60, 260, 341, 418, 500, 620, 702, 760, 1000]) {
-                        const px = Math.floor(x * k), py = Math.floor(y * k)
-                        const want = ThemeMath.pageArtShaded(Theme, art, (px + 0.5) / image.width, 702 - (py + 0.5) / k, 1100 / 1920)
-                        near(image.pixel(px, py), want, 2.5 / 255, key + " at " + x + "," + y)
-                    }
-                }
+                compareShade(image, art, 0, key)
+                a.textTop = 200
+                waitForRendering(a)
+                const higher = grabImage(a)
+                higher.save(shotsDir + "/page-artwork-bed-high-" + key + ".png")
+                compareShade(higher, art, 176, key + " with text from y 200")
                 a.blockFocused = true
                 tryVerify(() => sharp(a).opacity === 0 && a.depth === 1, 3000)
                 waitForRendering(a)
@@ -656,6 +719,7 @@ Item {
                 property alias artwork: art
                 property string cover
                 property bool deep: false
+                property string above           // the header's lines over the title (badges, status lines)
                 readonly property real u: height / 1080
                 width: 1920
                 height: 1080
@@ -674,6 +738,7 @@ Item {
                     blockFocused: board.deep
                     textRight: words.x + words.width
                     coverBottom: 702 * board.u
+                    textTop: words.y
                 }
                 AppArt {
                     visible: !board.deep
@@ -691,7 +756,8 @@ Item {
                     id: words
                     visible: !board.deep
                     x: 408 * board.u
-                    y: 396 * board.u
+                    y: (board.above === "" ? 396 : 200) * board.u
+                    Text { visible: text !== ""; text: board.above; color: Theme.text; font.pixelSize: Theme.typeBody * board.u; lineHeight: 1.4 }
                     Text { text: "The Long Road\nHome to Harbor"; color: Theme.text; font.pixelSize: Theme.typeDisplay * board.u; font.weight: Theme.weightBold }
                     Text { text: "Fernway · Played yesterday · 14 h"; color: Theme.text; font.pixelSize: Theme.typeBody * board.u }
                 }
@@ -718,6 +784,8 @@ Item {
                 { name: "wide-daylight", picture: wide, cover: portrait, theme: "daylight" },
                 { name: "bright-aurora", picture: artFixtures + "/coverwhite.png", cover: portrait, theme: "aurora" },
                 { name: "dark-daylight", picture: artFixtures + "/coverblack.png", cover: portrait, theme: "daylight" },
+                { name: "high-aurora", picture: artFixtures + "/coverwhite.png", cover: portrait, theme: "aurora",
+                  above: "Update ready\nUses your copy of Harbor.\n2 installations, Play uses .play" },
                 { name: "busy", picture: artFixtures + "/coverbusy.png", cover: portrait },
                 { name: "wide-720", picture: wide, cover: portrait, h: 720 },
                 { name: "cover", picture: "", cover: portrait },
@@ -730,7 +798,7 @@ Item {
                 DeviceSettings.effectsQuality = s.tier ?? "high"
                 tryCompare(Theme, "mix", 1, 3000)
                 const h = s.h ?? 1080
-                const b = createTemporaryObject(boardComponent, host, { width: h * 16 / 9, height: h, cover: s.cover })
+                const b = createTemporaryObject(boardComponent, host, { width: h * 16 / 9, height: h, cover: s.cover, above: s.above ?? "" })
                 b.artwork.picture = s.picture
                 if (s.name !== "none")
                     settle(b.artwork)

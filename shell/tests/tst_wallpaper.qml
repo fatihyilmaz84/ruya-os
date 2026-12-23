@@ -738,6 +738,30 @@ Item {
             compare(find("wallpaperLayer").decoded, 0, "nothing stays decoded")
         }
 
+        // A shown wallpaper is read again at another decode size (another screen or size). If the file no longer loads then, it is
+        // as at the start: the default look and a word about it, not an empty screen that claims to be covered (RUY-2151).
+        function test_a_shown_wallpaper_that_fails_when_it_is_read_again() {
+            const id = Wallpapers.mockPlantCorrupt()     // its file, made a good picture first
+            const file = decodeURIComponent(Wallpapers.user[0].source.toString()).replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "")
+            grabImage(find("backdrop")).save(file)
+            verify(loadable(Wallpapers.user[0].source))
+            DeviceSettings.wallpaper = id
+            tryCompare(find("wallpaperPictures"), "settled", true, tc.slowMs)
+            compare(find("backdrop").shown, false)
+
+            Wallpapers.mockPlantCorrupt()                // the same file, broken
+            compare(find("wallpaperLayer").has, true, "what is decoded still shows")
+            compare(DeviceSettings.wallpaper, id)
+            ignoreWarning(/Error decoding|Unsupported image format/)
+            find("wallpaperPictures").dpr *= 2
+            tryCompare(DeviceSettings, "wallpaper", "", tc.slowMs)
+            tryVerify(() => toastTexts().includes("Wallpaper could not be loaded"))
+            compare(find("wallpaperLayer").has, false)
+            compare(find("wallpaperLayer").covering, false)
+            compare(find("backdrop").shown, true, "the default look")
+            tryCompare(find("wallpaperLayer"), "decoded", 0)
+        }
+
         function test_unsafe_ids_are_rejected() {
             DeviceSettings.wallpaper = "dusk"
             ignoreWarning("ruya-shell: rejecting invalid wallpaper '../../etc/passwd'")

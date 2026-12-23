@@ -13,6 +13,7 @@ import RuyaKit
 //       cover: page.art.cover ?? ""            // used when there is no picture
 //       textRight: title.x + title.contentWidth
 //       coverBottom: cover.y + cover.height
+//       textTop: badges.y                      // the header's highest line
 //       blockFocused: page.focusBelowHeader
 //       moving: page.sliding
 //   }
@@ -30,11 +31,15 @@ Item {
 
     property real u: 1
     property string picture
-    property bool pixelArt: false        // the picture is a ROM's own screen: sharp, at a whole multiple
+    // The picture is a ROM's own screen: sharp, at a whole multiple. Only for such small files: it is decoded at the file's own
+    // size, 4 bytes a pixel, whatever the screen (a 256 x 224 one is 0.2 MB, an 8K photo would be 130 MB).
+    property bool pixelArt: false
     property string cover
-    // The right end of the text and the bottom of the cover, in this item's coordinates; the shade follows them.
+    // The right end of the text, the bottom of the cover and the top of the header's highest line, in this item's coordinates;
+    // the shade follows them.
     property real textRight: 1248 * u    // token-ok: component-local, 04 §5.16 (the text column's right end)
     property real coverBottom: 702 * u   // token-ok: component-local, 04 §5.16 (the cover's place at 1080p)
+    property real textTop: coverBottom - ThemeMath.pageArt.bedText * u
     property bool blockFocused: false
     // The page moves (its way in or out, a slide): no copy is made meanwhile.
     property bool moving: false
@@ -42,7 +47,8 @@ Item {
     // Artwork shows or fades in; false: the page has the console background.
     readonly property bool has: pictures.has || coverShown
     // Nothing behind this item can be seen, so the owner need not draw it.
-    readonly property bool covering: presence === 1 && (pictures.covering || copyOf !== "" || ground.visible)
+    readonly property bool covering: presence === 1 && (pictures.covering || copyOf !== "" || ground.visible
+                                                        || (!blurs && depth === 1))    // the opaque veil
 
     property real dpr: Screen.devicePixelRatio      // overridable, for tests
 
@@ -66,7 +72,14 @@ Item {
             coverTurn = true
         pictures.show(CoverArt.urlOf(picture), pixelArt)
     }
-    onPictureChanged: Qt.callLater(showPicture)       // once for `picture` and `pixelArt` together
+    // Clearing acts at once, so "clear, then set" in one turn is another item and not a better picture. A picture waits for
+    // the end of the turn: once for `picture` and `pixelArt` together.
+    onPictureChanged: {
+        if (picture.length === 0)
+            showPicture()
+        else
+            Qt.callLater(showPicture)
+    }
     onPixelArtChanged: Qt.callLater(showPicture)
     Component.onCompleted: showPicture()
 
@@ -79,9 +92,9 @@ Item {
     readonly property string sizeKey: "@" + width + "x" + height
     readonly property string pictureKey: pictures.has ? "picture:" + pictures.shown + sizeKey : ""
     readonly property string coverKey: coverWanted ? "cover:" + cover + sizeKey : ""
-    // The copy that can be made now: only of artwork that has settled, while nothing moves.
+    // The copy that can be made now: only of artwork that has settled, while nothing moves, the veil included.
     readonly property string copyDue: {
-        if (!blurs || moving)
+        if (!blurs || moving || depth !== (blockFocused ? 1 : 0))
             return ""
         if (pictures.has)
             return pictures.settled && sharp.opacity === 1 ? pictureKey : ""
@@ -264,8 +277,10 @@ Item {
             readonly property real solidX: artwork.textRight / Math.max(1, width)
             readonly property real solidY: Math.min(1, (shade.sums.bedClear - shade.sums.bedSolid) * artwork.u / Math.max(1, height))
             readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software && bedShader.status !== ShaderEffect.Error
+            // Text that starts higher than the bed is drawn for takes the whole vertical ramp up with it.
+            readonly property real rise: Math.max(0, artwork.coverBottom - shade.sums.bedText * artwork.u - artwork.textTop)
             visible: artwork.textRight > 0
-            y: artwork.coverBottom - shade.sums.bedClear * artwork.u
+            y: artwork.coverBottom - shade.sums.bedClear * artwork.u - rise
             width: artwork.textRight + shade.sums.bedReach * parent.width
             height: Math.max(0, parent.height - y)
 

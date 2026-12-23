@@ -9,7 +9,8 @@ import RuyaKit
 //   and fades in over the one that is shown; once it covers, that one is released. So one picture is in memory at rest and
 //   two while they change (`decoded`).
 // - A picture asked for while a fade runs waits for its end. Of several, the last one counts.
-// - A picture that cannot be loaded emits `failed` and leaves the one that is shown.
+// - A picture that cannot be loaded emits `failed` and leaves the one that is shown. The shown one is read again when the
+//   item's size changes; if that fails it goes, with `failed` too, so nobody is left with an empty picture that `covers`.
 // - Pixel art (04 §5.16) is drawn at the smallest whole multiple of the file's pixels that covers the item, counted in
 //   device pixels, not smoothed. What is left over is cropped evenly on both sides.
 Item {
