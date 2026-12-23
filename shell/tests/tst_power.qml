@@ -372,8 +372,7 @@ Item {
         // A held Super is a held Guide: the same code path (T-124).
         function test_super_long_press(data) {
             keyPress(data.key)
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the overlay opens on press")
-            compare(find("systemPanel").powerMode, false)
+            verify(!find("systemPanel").open, "the press opens nothing")
             tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
             keyRelease(data.key)
             wait(100)
@@ -391,10 +390,9 @@ Item {
 
         function test_guide_long_press() {
             keyPress(Qt.Key_HomePage)
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the overlay opens on press")
-            compare(find("systemPanel").powerMode, false)
+            verify(!find("systemPanel").open, "the press opens nothing")
             tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
-            verify(find("systemActions").activeFocus, "the overlay stays open and focused")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the overlay opens with the focus")
             keyRelease(Qt.Key_HomePage)
             wait(100)
             verify(find("systemPanel").open, "releasing after the hold does not close it")

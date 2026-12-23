@@ -41,6 +41,14 @@ void KeyRouter::setSwallowInput(bool swallow)
     emit swallowInputChanged();
 }
 
+void KeyRouter::setCaptureKeys(bool capture)
+{
+    if (m_captureKeys == capture)
+        return;
+    m_captureKeys = capture;
+    emit captureKeysChanged();
+}
+
 bool KeyRouter::isGuideKey(int key)
 {
     return key == Qt::Key_HomePage || key == Qt::Key_Super_L || key == Qt::Key_Super_R || key == Qt::Key_Meta;
@@ -90,7 +98,7 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event)
         if (eaten != m_eatenKeys.constEnd()) {
             if (m_clock.elapsed() - eaten.value() < kEatenKeyMs) {
                 m_eatenKeys[press->key()] = m_clock.elapsed();
-                return true; // the held key that woke the console keeps repeating: still not for the page
+                return true; // the held key keeps repeating: still not for the page
             }
             m_eatenKeys.remove(press->key());
         }
@@ -132,16 +140,22 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event)
             break;
         }
     }
-    if (!appHasFocus())
-        return false;
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
-    auto *key = static_cast<QKeyEvent *>(event);
-    if (!isGuideKey(key->key()))
+    if (!m_captureKeys && !appHasFocus())
         return false;
-    if (type == QEvent::KeyPress)
-        emit guidePressed(key->isAutoRepeat());
-    else
-        emit guideReleased(key->isAutoRepeat());
+    auto *key = static_cast<QKeyEvent *>(event);
+    if (isGuideKey(key->key())) {
+        if (type == QEvent::KeyPress)
+            emit guidePressed(key->key(), key->isAutoRepeat());
+        else
+            emit guideReleased(key->key(), key->isAutoRepeat());
+        return true;
+    }
+    if (!m_captureKeys || type != QEvent::KeyPress)
+        return false;
+    // A repeat belongs to a key that was down before: it is eaten, but its release is not.
+    if (!key->isAutoRepeat())
+        m_eatenKeys.insert(key->key(), m_clock.elapsed());
     return true;
 }

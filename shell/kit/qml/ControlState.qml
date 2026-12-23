@@ -28,6 +28,15 @@ QtObject {
             action()
     }
 
+    // The hold on Accept that runs now (AcceptHold sets it on its press): there is one Accept, so at most one.
+    property var acceptHold: null
+    // Ends it with neither a tap nor a long press: the host took the keys (the shell while Guide is held, 02 §1.4b), and the
+    // release will not come.
+    function cancelHold() {
+        if (acceptHold)
+            acceptHold.cancel()
+    }
+
     // A Return or Enter press on a button. An `acceptOnRelease` button leaves the key to its owner (AcceptHold: a tap
     // on release, a long press for the Options menu, auto-repeat swallowed), dimmed or not; the owner's tap calls
     // `activate()`. Any other button activates on the press, once per press: a key held down repeats nothing.

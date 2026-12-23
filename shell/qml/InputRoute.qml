@@ -8,7 +8,7 @@ import RuyaShell
 //            never with a profile, so no game can keep a pad
 //   shell    Home, a page, the Hub over Home, or a window whose running instance the shell does not
 //            know (Input1 needs the instance and the app id for "app"), with no game held (below)
-//   overlay  the Hub, a system dialog or the screen saver over the app in front, or that app frozen:
+//   overlay  the Hub, a held Guide, a system dialog or the screen saver over the app in front, or that app frozen:
 //            always with its instance and app id, so its pads stay, held in neutral (RUY-541: a
 //            Freeze by the Hub keeps them; a one-pad game keeps the player's pad). Also with no app
 //            in front while Shell.qml names a held game (RUY-611): one frozen behind Home or the Hub,
