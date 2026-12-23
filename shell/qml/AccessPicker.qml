@@ -366,8 +366,8 @@ FocusScope {
     // from 120 u ----
     readonly property real padding: Theme.spaceXl * u
     readonly property real sheetWidth: Math.min(1296 * u, width - 2 * Theme.spaceXl * u) // token-ok: the picker sheet's width, 04 §5.6
-    readonly property real bandTop: height * Theme.safeArea
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real bandTop: Theme.bandTop(height)
+    readonly property real bandBottom: Theme.bandBottom(height, u)
     readonly property real messageTop: Math.max(bandTop, 120 * u) // token-ok: a picker message's top, 04 §5.6
     readonly property real sheetTop: message ? messageTop : bandTop
     readonly property real sheetHeight: message ? Math.min(bandBottom - messageTop, content.implicitHeight + 2 * padding)
