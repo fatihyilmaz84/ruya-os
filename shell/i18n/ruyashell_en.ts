@@ -774,12 +774,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+407"/>
+        <location line="+406"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-406"/>
+        <location line="-405"/>
         <source>Steam app ID</source>
         <translation>Steam app ID</translation>
     </message>
@@ -874,13 +874,7 @@ This can&apos;t be undone.</translation>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+53"/>
-        <source>Needs your copy</source>
-        <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
-        <translation>Needs your copy</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+57"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
@@ -941,7 +935,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-985"/>
+        <location line="-984"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -952,13 +946,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+592"/>
+        <location line="+591"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-468"/>
-        <location line="+468"/>
+        <location line="-467"/>
+        <location line="+467"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -979,7 +973,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-629"/>
+        <location line="-628"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -1041,7 +1035,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+56"/>
         <source>Running</source>
         <translation>Running</translation>
     </message>
@@ -1067,7 +1061,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="-594"/>
+        <location line="-593"/>
         <source>Download %1 · %2 on disk</source>
         <translation>Download %1 · %2 on disk</translation>
     </message>
@@ -1082,7 +1076,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 on disk</translation>
     </message>
     <message>
-        <location line="+595"/>
+        <location line="+594"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
@@ -3978,7 +3972,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+70"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
@@ -4013,23 +4007,23 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+317"/>
+        <location line="+332"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-220"/>
+        <location line="-227"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+196"/>
+        <location line="+204"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-196"/>
+        <location line="-204"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4040,12 +4034,12 @@ This can&apos;t be undone.</translation>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+95"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -4055,7 +4049,7 @@ This can&apos;t be undone.</translation>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+112"/>
         <location line="+20"/>
         <source>This game can</source>
         <translation>This game can</translation>
@@ -6093,12 +6087,23 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+146"/>
+        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <source>Needs your copy</source>
+        <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
+        <translation>Needs your copy</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>It plays your own copy of %1 (%2).</source>
+        <translation>It plays your own copy of %1 (%2).</translation>
+    </message>
+    <message>
+        <location line="-2"/>
         <source>It plays your own copy of %1 (%2). Import it from a USB drive.</source>
         <translation>It plays your own copy of %1 (%2). Import it from a USB drive.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+9"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
@@ -6118,7 +6123,7 @@ This can&apos;t be undone.</translation>
         <translation>Importing from %1</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Uses your copy of %1.</source>
         <translation>Uses your copy of %1.</translation>
     </message>
@@ -9364,25 +9369,25 @@ This can&apos;t be undone.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+176"/>
+        <location filename="../qml/WhosPlaying.qml" line="+171"/>
         <location line="+348"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
     <message>
-        <location line="-384"/>
+        <location line="-379"/>
         <location line="+1"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+969"/>
+        <location line="+964"/>
         <source>Not now</source>
         <translation>Not now</translation>
     </message>
     <message>
-        <location line="-968"/>
+        <location line="-963"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -9392,7 +9397,7 @@ This can&apos;t be undone.</translation>
         <translation>Continue</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+28"/>
         <source>another controller</source>
         <translation>another controller</translation>
     </message>

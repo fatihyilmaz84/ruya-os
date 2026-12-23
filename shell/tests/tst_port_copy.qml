@@ -14,6 +14,7 @@ Item {
     width: 1280
     height: 720
 
+    Component { id: copyStateComponent; PortCopyState {} }
     Component {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
@@ -127,6 +128,39 @@ Item {
             verify(!find("detailPortNote").visible, "nothing under the line")
             verify(!find("detailCopySection").visible, "no Your copy section on needs (04 §5.10, decision 4)")
             verify(!visibleBadge("detailUnavailable"))
+        }
+
+        // Until the library has read the collection a port does not say that it has no copy (RUY-2009): no badge, and Play as
+        // any game's; the read turns the page to its state.
+        function test_before_the_collection_is_read_nothing_is_called_missing() {
+            start()
+            Library.mockSetCollectionRead(false)
+            tryVerify(() => Library.item(tc.pong).playRomMatches === undefined)
+            verify(!PortCopy.needsCopy(tc.pong))
+            verify(PortCopy.canPlay(tc.pong))
+            openPage(tc.pong)
+            compare(page().portCopy.copyState, "unknown")
+            verify(!visibleBadge("detailNeedsCopy"))
+            compare(primary().text, "Play")
+            verify(!primary().dimmed)
+            compare(line().text, "It plays your own copy of Pong (CHIP-8).")
+            verify(!find("detailCopySection").visible)
+            verify(!page().portCopy.sectionShown)
+            Library.mockSetCollectionRead(true)
+            tryCompare(page().portCopy, "copyState", "needs")
+            tryVerify(() => primary() !== null && primary().text === "Import from USB" && primary().activeFocus, 2000)
+            verify(visibleBadge("detailNeedsCopy"))
+        }
+
+        // A name is the package's own text: a "%1" in it is part of the name (TextTemplate).
+        function test_a_name_with_a_place_marker_stays_a_name() {
+            for (const before of [false, true]) {
+                const copy = createTemporaryObject(copyStateComponent, host, { beforeInstall: before,
+                    item: { play: true, playRomSystem: "chip8", playRomSystemName: "CHIP-8", playRomName: "100%1 %2", playRomMatches: [] } })
+                compare(copy.statusText, "It plays your own copy of 100%1 %2 (CHIP-8). Import it from a USB drive.")
+                copy.item = { play: true, playRomSystem: "chip8", playRomSystemName: "CHIP-8", playRomName: "100%1 %2" }
+                compare(copy.statusText, "It plays your own copy of 100%1 %2 (CHIP-8).")
+            }
         }
 
         function test_the_size_is_in_the_line_when_the_package_names_one() {

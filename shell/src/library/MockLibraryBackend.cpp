@@ -274,6 +274,8 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_preferred.clear();
     m_versions.clear();
     m_unavailable.clear();
+    m_romSha1.clear();
+    m_collectionRead = true;
     m_emulates.clear();
     m_playWith.clear();
     m_playWithAll.clear();
@@ -682,6 +684,58 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
         i.playRomMatchLabels.removeIf([&](const auto &label) { return !matches.contains(label.key()); });
     }
     emit itemsChanged();
+}
+
+void MockLibraryBackend::addRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
+                                bool available)
+{
+    LibraryItem entry = rom("", "", "", "", 1, 1);
+    entry.id = id;
+    entry.title = title;
+    entry.romSystem = system;
+    entry.romSystemName = system;
+    m_items.append(entry);
+    std::sort(m_items.begin(), m_items.end(), before);
+    m_romSha1.insert(id, sha1);
+    if (!available)
+        m_unavailable.insert(id);
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::setCollectionRead(bool read)
+{
+    m_collectionRead = read;
+    for (LibraryItem &i : m_items)
+        i.playRomMatchesKnown = read;
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
+{
+    matchRomDelayed(system, sha1s, 0);
+}
+
+void MockLibraryBackend::matchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    const quint64 request = beginMatchRequest();
+    QStringList entries;
+    for (const QString &sha1 : sha1s) {
+        QStringList ofDump;
+        for (const LibraryItem &i : m_items) {
+            if (i.romSystem == system && m_romSha1.value(i.id) == sha1)
+                ofDump.append(i.id);
+        }
+        ofDump.sort();
+        entries += ofDump;
+    }
+    const QString status = m_collectionRead ? QStringLiteral("ok") : QStringLiteral("failed");
+    if (!m_collectionRead)
+        entries.clear();
+    ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, system, sha1s, status, entries] {
+        --m_pending;
+        deliverMatch(request, system, sha1s, status, entries);
+    });
 }
 
 void MockLibraryBackend::listItems()

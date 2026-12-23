@@ -220,6 +220,8 @@
     play_rom_size t   the size of the package's preferred dump (the first of requires.rom's
                       dumps), its primary file's bytes, for display only; absent when the
                       package names none
+                      The two keys below are absent until ruya-library has read the collection once
+                      since it started: whether the player has a copy cannot be told then
     play_rom_matches as  the ids ("rom:<entry-id>") of the collection's entries the port can use,
                       in the launcher's pick order (below); empty: the player has no copy yet
     play_rom_match_labels a{ss}  id of a play_rom_matches entry to the label the package gives
@@ -573,6 +575,23 @@
       <arg name="profile" type="s" direction="in"/>
       <arg name="installation" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Which entries of the collection a .play package that is not installed can use (the package page,
+         RUY-2009): Play1 Inspect names the need (`system` its play_rom_system, `sha1s` its
+         play_rom_sha1s, in their order), and the match is the one rule of "Ports and their ROMs"
+         above. "ok" with the ids ("rom:<entry-id>") of those entries in the launcher's pick order,
+         none when the player has no copy; "invalid" when a package could not declare it (a
+         malformed system id, no SHA-1 or more than 16, a malformed one or one twice); "failed"
+         while the collection was not read since the service started: it cannot be told yet, and
+         ItemsChanged follows the first read, also of an empty collection. No id unless "ok". Ask
+         again after ItemsChanged. Answered from memory; it names no file and no path, and is the
+         same for every profile. The caller rule of SetRunnerChoice. -->
+    <method name="MatchRom">
+      <arg name="system" type="s" direction="in"/>
+      <arg name="sha1s" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="entries" type="as" direction="out"/>
     </method>
 
     <!-- RUY-1413, Play with (above). The caller rule of SetRunnerChoice: the shell and root (the

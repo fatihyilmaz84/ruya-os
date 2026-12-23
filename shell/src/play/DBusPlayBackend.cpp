@@ -1,5 +1,7 @@
 #include "DBusPlayBackend.h"
 
+#include "PlayInfoRecord.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -118,6 +120,11 @@ PlayInfo toInfo(const QString &path, const QVariantMap &d)
     i.screenshots = stringList(d.value(QStringLiteral("screenshots")));
     i.revoked = d.value(QStringLiteral("revoked")).toBool();
     i.installedBuild = d.value(QStringLiteral("installed_build")).toUInt();
+    i.playRomSystem = d.value(QStringLiteral("play_rom_system")).toString();
+    i.playRomSystemName = d.value(QStringLiteral("play_rom_system_name")).toString();
+    i.playRomName = d.value(QStringLiteral("play_rom_name")).toString();
+    i.playRomSize = d.value(QStringLiteral("play_rom_size")).toLongLong();
+    i.playRomSha1s = stringList(d.value(QStringLiteral("play_rom_sha1s")));
     const QVariant probs = d.value(QStringLiteral("problems"));
     if (probs.canConvert<QDBusArgument>()) {
         for (const QStringList &t : parseTriples(probs.value<QDBusArgument>()))
@@ -157,6 +164,11 @@ QList<T> parseRecords(const QDBusArgument &arg, F convert)
     return out;
 }
 } // namespace
+
+PlayInfo playInfoFromRecord(const QString &path, const QVariantMap &d)
+{
+    return toInfo(path, d);
+}
 
 DBusPlayBackend::DBusPlayBackend(QObject *parent)
     : PlayBackend(parent)

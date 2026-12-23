@@ -816,8 +816,7 @@ Page {
             u: page.u
 
             badges: [
-                { name: "detailNeedsCopy", shown: page.isPort && page.portCopy.match === "needs",
-                  text: qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet") },
+                { name: "detailNeedsCopy", shown: page.portCopy.badgeText !== "", text: page.portCopy.badgeText },
                 { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
                   text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
                   kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },

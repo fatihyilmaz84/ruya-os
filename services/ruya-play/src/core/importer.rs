@@ -197,6 +197,9 @@ pub struct InspectReport {
     /// (05 §8). `None` when the id is not installed or the installed app's own `play.json` cannot
     /// be read.
     pub update: Option<PermissionDiff>,
+    /// The display name of the system whose game the package needs a copy of (`requires.rom`), the
+    /// id when the console does not know it; `None` when it needs none.
+    pub rom_system: Option<String>,
 }
 
 struct State {
@@ -1394,6 +1397,7 @@ impl Importer {
                 });
                 let update = self.update_of(inspection.as_ref(), installed_build);
                 InspectReport {
+                    rom_system: inspection.as_ref().and_then(|i| self.rom_system(i)),
                     verdict: status_of(&problems),
                     problems,
                     inspection,
@@ -1407,6 +1411,7 @@ impl Importer {
                 self.keep_preview(name);
                 let update = self.update_of(Some(&p.checked.inspection), p.checked.installed_build);
                 InspectReport {
+                    rom_system: self.rom_system(&p.checked.inspection),
                     update,
                     verdict: if p.art_refuses {
                         status_of(&p.art_problems)
@@ -1421,6 +1426,13 @@ impl Importer {
             }
         };
         (MethodStatus::Ok, Some(report))
+    }
+
+    /// See [`InspectReport::rom_system`].
+    fn rom_system(&self, inspection: &Inspection) -> Option<String> {
+        let id = &inspection.package.manifest.requires.rom.first()?.system;
+        let systems = self.systems.as_ref();
+        Some(systems.map_or(id.as_str(), |s| s.name_of(id)).to_owned())
     }
 
     /// What the inspected package changes in the requests of the installed app of its id: the
