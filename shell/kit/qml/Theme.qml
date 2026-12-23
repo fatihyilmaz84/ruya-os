@@ -100,6 +100,9 @@ QtObject {
     readonly property color scrimOverlay: tok("scrimOverlay")      // behind the Guide overlay
     // Behind an open Options menu (04 §5, RUY-2041): the same light dim on every theme and tier, not themeable.
     readonly property color menuDim: Qt.rgba(0, 0, 0, 0.3)
+    // The veil over a page's blurred artwork while a block below the header has the focus (04 §5.16, RUY-2151): the ground at
+    // 80 %, not themeable. At 75 % Aurora's text on `focusFill` falls under 4.5:1.
+    readonly property color pageArtVeil: ThemeMath.pageArtVeil(background)
     readonly property color panel: tok("panel")                    // card of the Guide overlay
     readonly property color dangerFill: tok("dangerFill")          // confirm button of restart / power off
     readonly property color primaryFill: tok("primaryFill")        // the one main verb per screen (Play, Open Store)
