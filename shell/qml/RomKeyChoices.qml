@@ -17,13 +17,14 @@ import RuyaShell
 // families once, mayChange fails closed without them), GameData.systemCounts() for the systems' names and counts
 // (`roms.all`, `roms.<system>`: the card's own read, AccessCard) and GameData.listEntries({ sha1s }) for the titles
 // (`rom.<sha1>`: an entry matches by its primary sha1). A read that is late or failed leaves the plain words ("A game",
-// the system's id): it never blocks a row. An answer of Platform for another profile never paints (`Platform` keeps one
+// the system's id): it never blocks a row. `roms.all` and the systems stand first, by id; the games stand by sha1 until the
+// titles are in, then by title in the locale's order (ties by sha1, a game with no title last), and the rows move (RUY-1787). An answer of Platform for another profile never paints (`Platform` keeps one
 // list for the last profile asked), and these handlers die with the page.
 //
 // One change at a time (as the page's switches): a press while one is unanswered is dropped and the rows show the truth
-// when it has settled. A change is answered, then the list is read again; `limit-reached` (the app already holds 256
-// `rom.<sha1>` choices or 512 in all, Platform1.xml) or any other refusal puts its caption under THAT row (`captionOf`)
-// until the next change; it dies with the page. Reset to the app's defaults is the Store's and never touches these.
+// when it has settled. A change is answered, then the list is read again, whatever the answer; `limit-reached` (the app
+// already holds 256 `rom.<sha1>` choices or 512 in all, Platform1.xml) or any other refusal also takes the row back at
+// once and puts its caption under THAT row (`captionOf`) until the next change; it dies with the page. Reset to the app's defaults is the Store's and never touches these.
 Item {
     id: choices
     visible: false
@@ -33,8 +34,7 @@ Item {
     property string appName
 
     readonly property string profile: Profiles.activeProfile
-    // Every key held in this visit, sorted (`roms.all`, the systems by id, the games by sha1): a Repeater does not
-    // reorder items, so the order is the keys' own and never waits for a read.
+    // Every key held in this visit, in the order of the rows (`compareKeys`).
     property var keys: []
     // The rows of `keys`: { kind: "choice" | "caption", key }, in pairs.
     readonly property ListModel rows: ListModel {}
@@ -45,6 +45,8 @@ Item {
     // GameData.systemCounts() rows ({ id, name, entries, bytes }) and the titles by primary sha1; null while unread or failed.
     property var systems: null
     property var titles: null
+    // The rows changed their places: the page lays them out again.
+    signal reordered()
     // The key whose change is unanswered ("" none), whether its answer is in and the list is being read again, and what
     // the last refusal was.
     property string pending: ""
@@ -76,7 +78,13 @@ Item {
         return key === "roms.all" ? 0 : key.startsWith("roms.") ? 1 : 2
     }
     function compareKeys(a, b) {
-        return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0)
+        return rank(a) - rank(b) || (rank(a) === 2 ? compareTitles(a, b) : 0) || (a < b ? -1 : a > b ? 1 : 0)
+    }
+    // Two games by their titles; one with none (unread, gone) stands after those that have one.
+    function compareTitles(a, b) {
+        const x = titles?.[a.slice(4)] ?? null
+        const y = titles?.[b.slice(4)] ?? null
+        return x === null || y === null ? (x === null) - (y === null) : x.localeCompare(y)
     }
 
     // ---- what the rows say ----
@@ -92,10 +100,10 @@ Item {
             return qsTr("All your games")
         if (key.startsWith("roms."))
             return qsTr("%1 games").arg((systemOf(key.slice(5)) ?? { name: key.slice(5) }).name)
-        // Unread or failed: plain words; read, and no entry has that hash: the game is gone.
-        if (titles === null)
-            return qsTr("A game")
-        return titles[key.slice(4)] ?? qsTr("A game that is no longer here")
+        // Unread, failed or not asked for (a key that came later): plain words. Asked for and no entry has that hash:
+        // the game is gone.
+        const title = titles?.[key.slice(4)]
+        return title === undefined ? qsTr("A game") : title ?? qsTr("A game that is no longer here")
     }
     function detailOf(key) {
         if (PermissionText.isRomEntryKey(key))
@@ -139,24 +147,38 @@ Item {
             syncRows()
         }
     }
-    // Inserts the pair of a key that has none, at its place (a key never leaves).
+    // Puts the pair of each key at its place: moves it there (its delegates, and the focus on them, stay), or inserts
+    // it when the key has none yet (a key never leaves).
     function syncRows() {
         for (let i = 0; i < keys.length; ++i) {
             if (rows.count > 2 * i && rows.get(2 * i).key === keys[i])
                 continue
-            rows.insert(2 * i, { kind: "choice", key: keys[i] })
-            rows.insert(2 * i + 1, { kind: "caption", key: keys[i] })
+            let at = 2 * i + 2
+            while (at < rows.count && rows.get(at).key !== keys[i])
+                at += 2
+            if (at < rows.count) {
+                rows.move(at, 2 * i, 2)
+            } else {
+                rows.insert(2 * i, { kind: "choice", key: keys[i] })
+                rows.insert(2 * i + 1, { kind: "caption", key: keys[i] })
+            }
         }
+    }
+    onTitlesChanged: {
+        keys = keys.slice().sort(compareKeys)
+        syncRows()
+        reordered()
     }
     // The reads the words need, asked once, when the first answer says which keys there are.
     property real systemsCall: 0
     property real titlesCall: 0
+    property var asked: []             // the sha1s of that call
     function read() {
         if (keys.some(k => k.startsWith("roms.")))
             systemsCall = GameData.systemCounts()
-        const sha1s = keys.filter(k => PermissionText.isRomEntryKey(k)).map(k => k.slice(4))
-        if (sha1s.length > 0)
-            titlesCall = GameData.listEntries({ sha1s: sha1s }, 0, sha1s.length)
+        asked = keys.filter(k => PermissionText.isRomEntryKey(k)).map(k => k.slice(4))
+        if (asked.length > 0)
+            titlesCall = GameData.listEntries({ sha1s: asked }, 0, asked.length)
     }
     function settle() {
         pending = ""
@@ -177,15 +199,14 @@ Item {
     function finished(profileId, app, key, status) {
         if (pending === "" || refreshing || profileId !== profile || app !== appId || key !== pending)
             return
-        if (status === "ok") {
-            refreshing = true
-            Platform.refreshPermissions(profile)
-            return
+        if (status !== "ok") {
+            Sfx.error()
+            failedKey = key
+            failedStatus = status
+            resync++
         }
-        Sfx.error()
-        failedKey = key
-        failedStatus = status
-        settle()
+        refreshing = true
+        Platform.refreshPermissions(profile)
     }
 
     Connections {
@@ -227,6 +248,8 @@ Item {
                 return
             }
             const byHash = {}
+            for (const sha1 of choices.asked)
+                byHash[sha1] = null
             for (const e of entries)
                 byHash[e.sha1] = e.title
             choices.titles = byHash
