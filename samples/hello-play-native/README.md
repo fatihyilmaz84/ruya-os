@@ -40,7 +40,7 @@ ruya-pack sign hello-play-native.play.zip --key mykey.key
 ruya-pack inspect hello-play-native.play.zip
 ```
 
-The game links SDL3 dynamically and relies on the Play platform providing it at run time. That is not checked yet: the install-and-run check on a console is **planned** (RUY-100 for the install, RUY-101 for the launcher). The Hello Game sources pass their own `make test`; `build.sh` itself was **not run** on the machine this was written on (no C compiler, no SDL3 there), so run it once before relying on it.
+The game links SDL3 dynamically and relies on the Play platform providing it at run time. The console check installs this sample and starts it in a virtual machine (RUY-100, RUY-902), with SDL on its dummy drivers: the picture and the sound were not checked. The Hello Game sources pass their own `make test`; `build.sh` itself was **not run** on the machine this was written on (no C compiler, no SDL3 there), so run it once before relying on it.
 
 ## Licence
 

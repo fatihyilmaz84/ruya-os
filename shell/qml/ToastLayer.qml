@@ -80,6 +80,38 @@ Item {
     readonly property bool compact: Notifications.appInFront
     property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software   // overridable, so tests reach the GPU path offscreen
 
+    // One line of words with a name from outside in it (`subject`, "" for none): the name gives way, never the words around
+    // it (04 section 5, Toast: the title budget). The line is measured with the name left out, and the name's end is cut to
+    // what is left, with no space before the ellipsis. When that leaves fewer than `minName` characters, the name does not
+    // shrink to an ellipsis: the line stays whole and the Text cuts its own end, as for a line with no name.
+    component NamedText: Text {
+        id: line
+        property string words
+        property string subject
+        readonly property int minName: 4
+        readonly property int nameAt: subject === "" ? -1 : words.indexOf(subject)
+        readonly property string shownName: nameMetrics.elidedText.replace(/\s+…$/, "…")
+        readonly property bool nameKept: nameAt >= 0 && (shownName === subject || (shownName.indexOf("…") >= 0 && shownName.length - 1 >= minName))
+
+        text: nameKept ? words.slice(0, nameAt) + shownName + words.slice(nameAt + subject.length) : words
+        textFormat: Text.PlainText      // a toast may carry a name a device gave itself: never markup (T-260)
+        elide: Text.ElideRight
+
+        TextMetrics {
+            id: frameMetrics
+            font: line.font
+            text: line.nameAt < 0 ? "" : line.words.slice(0, line.nameAt) + line.words.slice(line.nameAt + line.subject.length)
+        }
+        TextMetrics {
+            id: nameMetrics
+            font: line.font
+            elide: Text.ElideRight
+            // One pixel less: the Text rounds the width of the whole line up, and the two parts are measured apart.
+            elideWidth: Math.max(0, line.width - Math.ceil(frameMetrics.advanceWidth) - 1)
+            text: line.nameAt < 0 ? "" : line.subject
+        }
+    }
+
     ListView {
         id: list
         objectName: "toastList"
@@ -121,17 +153,10 @@ Item {
             required property string footerIcon
             required property bool sticky
             required property string subject
+            required property string detailSubject
 
             readonly property color accent: Theme.toastColor(kind)
             readonly property bool compact: layer.compact
-            // Where the name starts in the title; -1 when the toast names nothing.
-            readonly property int nameAt: subject === "" ? -1 : text.indexOf(subject)
-            // The name as the line leaves it: its end cut, no space left before the ellipsis. When the line leaves
-            // it fewer than `minName` characters (the words around it fill the column), the name does not shrink
-            // to an ellipsis: the title stays whole and the Text cuts its own end, as for a toast with no subject.
-            readonly property int minName: 4
-            readonly property string shownName: nameMetrics.elidedText.replace(/\s+…$/, "…")
-            readonly property bool nameKept: nameAt >= 0 && (shownName === subject || (shownName.indexOf("…") >= 0 && shownName.length - 1 >= minName))
             readonly property bool hasDetail: !compact && detail !== ""
             // A sticky toast keeps its footer over an app too: a title-only restart notice would not say how to wait.
             readonly property bool hasFooter: footer !== "" && (!compact || sticky)
@@ -215,46 +240,27 @@ Item {
                     objectName: "toastTitle"      // the title line; its Text is "toastText" (the toast's own words)
                     width: parent.width
                     height: titleText.implicitHeight
-                    // The name inside the title (`subject`) gives way, never the words around it: the title is
-                    // measured with the name left out and the name is cut to what is left of the line
-                    // (04 section 5, Toast: the title budget). A toast with no subject is cut at its end.
-                    TextMetrics {
-                        id: frameMetrics
-                        font: titleText.font
-                        text: toast.nameAt < 0 ? "" : toast.text.slice(0, toast.nameAt) + toast.text.slice(toast.nameAt + toast.subject.length)
-                    }
-                    TextMetrics {
-                        id: nameMetrics
-                        font: titleText.font
-                        elide: Text.ElideRight
-                        elideWidth: Math.max(0, titleText.width - frameMetrics.advanceWidth)
-                        text: toast.nameAt < 0 ? "" : toast.subject
-                    }
-                    Text {
+                    NamedText {
                         id: titleText
                         objectName: "toastText"
                         width: parent.width
-                        // A toast may carry a name a device gave itself: never markup (T-260).
-                        text: toast.nameKept ? toast.text.slice(0, toast.nameAt) + toast.shownName + toast.text.slice(toast.nameAt + toast.subject.length)
-                                              : toast.text
-                        textFormat: Text.PlainText
+                        words: toast.text
+                        subject: toast.subject
                         color: Theme.text
                         font.pixelSize: Theme.typeBody * layer.u
                         font.weight: Theme.weightDemiBold
-                        elide: Text.ElideRight
                         wrapMode: toast.fullSticky ? Text.Wrap : Text.NoWrap
                         maximumLineCount: toast.fullSticky ? 2 : 1
                     }
                 }
-                Text {
+                NamedText {
                     objectName: "toastDetail"
                     visible: toast.hasDetail
                     width: parent.width
-                    text: toast.detail
-                    textFormat: Text.PlainText
+                    words: toast.detail
+                    subject: toast.detailSubject
                     color: Theme.textDim
                     font.pixelSize: Theme.typeCaption * layer.u
-                    elide: Text.ElideRight
                     maximumLineCount: 1
                 }
             }

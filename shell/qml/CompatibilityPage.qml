@@ -149,8 +149,8 @@ Page {
                 return
             }
             Library.resolveRunner(page.itemId, choice)       // the preview of the stored choice, asked again
-            if (launch)
-                Library.launch(page.itemId)
+            if (launch && page.playGame)
+                page.playGame(page.itemId, null, null)
         }
         // Stored by anyone for the signed-in profile (another screen, ruya-session).
         function onRunnerChoiceChanged(id, choice) {

@@ -73,6 +73,12 @@ sha1_of() {
     printf '%s' "$1" | sha1sum | cut -d' ' -f1
 }
 
+# 0. A wrong command line: the usage, exit 2.
+code=0
+"$reader" --pick > "$work/usage.log" 2>&1 || code=$?
+[ "$code" -eq 2 ] || fail "a wrong command line exited $code, not 2"
+has usage.log "usage: rom-reader [--held] | --pick <system>"
+
 # 1. No service on the bus: the reader says so and exits 0.
 "$reader" --pick psx > "$work/alone.log" 2>&1 || fail "the reader failed with no service"
 has alone.log "no Platform service: no ROM to read"
@@ -103,6 +109,9 @@ has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
 has pick.log "OpenRomArt: ok, 1 of 1 covers"
 has pick.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 has pick.log "done"
+# Done with the set, it took the folder away again.
+has pick.log "released: the fds are closed, the folder is removed"
+[ ! -e "$XDG_RUNTIME_DIR/ruya-roms/$cue" ] || fail "the set's folder is left after the reader"
 
 # 3. The same instance holds the set this time: --held reads it without asking.
 "$reader" --held > "$work/held.log" 2>&1 || fail "the reader failed reading what it holds"
@@ -116,7 +125,9 @@ token=$(grep -o 'token [0-9a-z]*' "$work/held.log") || fail "no box art token in
 grep -qF "$token" "$work/pick.log" || fail "the token changed without a new cover"
 cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock could not deliver a cover"
 [ "$cover" = ok ] || fail "DeliverCover answered '$cover', not 'ok'"
-"$reader" --held > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
+# No argument is --held: what the console and the Flatpak manifest run.
+"$reader" > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
+has cover.log "ListRoms(held): ok, 1 entries"
 has cover.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 

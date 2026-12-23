@@ -40,7 +40,7 @@ cp game.exe ~/.var/app/org.ruyaos.HelloRunner/data/    # the sandbox reads its o
 flatpak run org.ruyaos.HelloRunner ~/.var/app/org.ruyaos.HelloRunner/data/game.exe
 ```
 
-**Not run yet:** the build and these runs wait for the VM check. Off a console, `python3 run-windows.py --runners DIR --self-test` reads the runners from any folder `DIR` (this is how the tests work, with made-up runner folders; `make test`).
+**Not run yet:** the build and these runs as a Flatpak (the VM check ran the script alone against the console's runners). Off a console, `python3 run-windows.py --runners DIR --self-test` reads the runners from any folder `DIR` (this is how the tests work, with made-up runner folders; `make test`).
 
 `MAX_MAJOR` in `run-windows.py` is the newest GE-Proton major you tested: raise it after you test a newer one.
 
