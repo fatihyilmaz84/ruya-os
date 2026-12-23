@@ -48,6 +48,7 @@ Item {
             Library.resetMockForTests("")
             Profiles.lock()
             DeviceSettings.language = "en"
+            Display.setUiScale(0)
         }
 
         function start(profile) {
@@ -251,8 +252,18 @@ Item {
             open()
             keyClick(Qt.Key_Up)
             verify(row("continue").activeFocus)
+            verifyOnRow("continue")
             keyClick(Qt.Key_Right)
-            verify(row("continue").activeFocus, "nothing right of the switch before RUY-2077")
+            verify(chip("continue").activeFocus)
+            keyClick(Qt.Key_Right)
+            verify(chip("continue").activeFocus, "nothing to the right of it")
+            keyClick(Qt.Key_Left)
+            verifyOnRow("continue")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Down)
+            verifyOnRow("pinned")
+            keyClick(Qt.Key_Up)
+            verifyOnRow("continue")
             for (const next of ["pinned", "added"]) {
                 keyClick(Qt.Key_Down)
                 verify(row(next).activeFocus, next)
@@ -269,6 +280,319 @@ Item {
             verify(hiddenRow(items[2].id).activeFocus, "where it was")
             keyClick(Qt.Key_Escape)
             verify(find("categoryList").activeFocus)
+        }
+
+        // Back and the Hub from the chip: to the list, and back on the chip.
+        function test_leaving_the_chip() {
+            start()
+            open()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => chip("continue").activeFocus)
+            keyClick(Qt.Key_Escape)
+            verify(find("categoryList").activeFocus)
+            keyClick(Qt.Key_Right)
+            verifyOnRow("continue")
+        }
+
+        // ---- moving a row (RUY-2077; the rules of a move on Home: tst_home_rows) ----
+
+        function chip(id) { return findChild(pane, "rowHomeMove_" + id) }
+        // On the row itself, not on its chip.
+        function verifyOnRow(id) {
+            verify(row(id).activeFocus && !chip(id).activeFocus, "on " + id)
+        }
+        function order() { return pane.focusableRows().filter(r => r.checked !== undefined).map(r => r.itemId) }
+        function stored() { return Library.homeRows.map(r => r.id) }
+        function topOf(item) { return item.mapToItem(tc.shell, 0, item.height / 2).y - item.height / 2 }
+
+        function test_the_chip() {
+            Library.mockSetHomeRows("p2", fourRows)
+            start()
+            open()
+            const c = chip("added")
+            compare(c.height, 76)
+            compare(row("added").width - c.x - c.width, 8, "spaceXs inside the row's end")
+            const track = findChild(row("added"), "switchTrack")
+            compare(c.x - track.x - track.width, 16)
+            compare(chip(puzzleRow).y, (112 - 76) / 2)
+            compare(findChild(row("added"), "rowFill").border.width, 4)
+            keyClick(Qt.Key_Right)
+            compare(c.border.width, 4)
+            compare(findChild(row("added"), "rowFill").border.width, 0, "one ring")
+            compare(hints(), "Move,Back")
+            compare(c.Accessible.name, "Recently added, Move")
+            compare(homeCallSpy.count, 0)
+        }
+
+        // Every name is whole, at rest and lifted: at 200 % it has a line of its own over the switch and the chip, and only a
+        // name that is wider than the row is cut.
+        function test_the_names_at_every_size_data() {
+            const out = []
+            for (const lang of ["en", "tr"]) {
+                for (const scale of [100, 150, 200])
+                    out.push({ tag: scale + " " + lang, scale: scale, lang: lang, narrow: scale === 200 })
+            }
+            return out
+        }
+        function test_the_names_at_every_size(data) {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
+            Display.setUiScale(data.scale)
+            DeviceSettings.language = data.lang
+            start()
+            open()
+            const u = tc.shell.u
+            const inRow = (id, item) => { const p = item.mapToItem(row(id), 0, 0); return Qt.rect(p.x / u, p.y / u, item.width / u, item.height / u) }
+            const verifyName = (id, right) => {
+                const label = findChild(row(id), "label")
+                const l = inRow(id, label)
+                const r = inRow(id, right)
+                verify(!label.truncated || data.narrow && l.x + l.width >= row(id).width / u - 37, id + " is whole: " + l)
+                if (data.narrow) {
+                    const d = inRow(id, findChild(row(id), "detail"))
+                    verify((row(id).hasDetail ? d.y + d.height : l.y + l.height) <= r.y, id + ": over it: " + l + d + r)
+                } else {
+                    verify(l.x + l.width <= r.x, id + ": before it: " + l + r)
+                }
+            }
+            for (const id of ["continue", "pinned", "added", puzzleRow]) {
+                const track = findChild(row(id), "switchTrack")
+                verifyName(id, track)
+                verifyName(id, chip(id))
+                const c = inRow(id, chip(id))
+                fuzzyCompare(c.x + c.width, row(id).width / u - 8, 0.01)
+                fuzzyCompare(c.height, 76, 0.01)
+                fuzzyCompare(inRow(id, track).y + 24, c.y + 38, 0.01, "on one line")
+                fuzzyCompare(row(id).height / u, (id === puzzleRow ? 112 : 84) + (data.narrow ? 56 : 0), 0.01)
+            }
+            compare(findChild(pane, "rowHomeMoveIcon_pinned").visible, data.narrow)
+            for (const id of ["continue", "pinned"]) {
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                verify(row(id).lifted)
+                const badge = findChild(pane, "rowHomeMoving_" + id)
+                verify(badge.visible && (badge.wordsShown || badge.shortShown && data.tag === "150 tr" && id === "continue"), id + ": the words, or the numbers where the name needs the room: " + badge.wordsWidth + " in " + badge.maxWidth)
+                verifyName(id, badge)
+                const b = inRow(id, badge)
+                verify(b.x + b.width <= row(id).width / u - 7)
+                const track = findChild(row(id), "switchTrack")
+                compare(track.visible, !data.narrow, "the badge is in the place of both")
+                if (track.visible)
+                    verify(inRow(id, track).x + 96 <= b.x)
+                keyClick(Qt.Key_Escape)
+                keyClick(Qt.Key_Down)
+            }
+        }
+
+        // The view follows the lifted row where a row is as high as the pane.
+        function test_a_lifted_row_stays_in_view_data() { return [{ tag: "200", scale: 200 }, { tag: "150", scale: 150 }] }
+        function test_a_lifted_row_stays_in_view(data) {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
+            Display.setUiScale(data.scale)
+            start()
+            open()
+            const held = row("continue")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            const inView = () => held.y >= pane.scrollY - 0.5 && held.y + held.height <= pane.scrollY + pane.viewport.height + 0.5
+            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Up, Qt.Key_Up]) {
+                const was = held.y
+                keyClick(key)
+                tryVerify(() => held.y !== was)
+                verify(inView(), "at " + order().indexOf("continue") + ": " + held.y + " in " + pane.scrollY + " + " + pane.viewport.height)
+            }
+            verify(pane.viewport.height < 4 * held.height, "the pane is too short for all")
+        }
+
+        // On its way too, a cancel included: the view does not run ahead of it, and the row it passes glides by.
+        function test_a_lifted_row_glides_inside_a_short_pane() {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
+            Display.setUiScale(200)
+            start()
+            open()
+            const held = row("continue")
+            const room = 16 * tc.shell.u                // its raise and its scale
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(held, "raise", 8 * tc.shell.u)
+            Theme.motionFactor = 1.0                    // the glide is the subject
+            const seen = ({})
+            for (const id of ["pinned", "added", puzzleRow])
+                row(id).placeChanged.connect(() => seen[id].push(row(id).place))
+            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Escape]) {
+                const was = held.y
+                const drawn = ({})
+                const at = order().indexOf("continue")
+                const passed = order()[key === Qt.Key_Down ? at + 1 : at - 1]
+                for (const id of ["pinned", "added", puzzleRow]) {
+                    seen[id] = []
+                    drawn[id] = row(id).place
+                }
+                keyClick(key)
+                tryVerify(() => held.y !== was)
+                for (let i = 0; i < 25; ++i) {
+                    const top = held.mapToItem(pane.viewport, 0, 0).y
+                    verify(top >= -room && top + held.height <= pane.viewport.height + room, "after key " + key + ": " + top + " of " + pane.viewport.height)
+                    wait(16)
+                }
+                const end = row(passed).place
+                verify(seen[passed].some(p => (p - drawn[passed]) * (p - end) < 0), "after key " + key + " it glided: " + drawn[passed] + " " + seen[passed])
+            }
+        }
+
+        // Dropped, and the changed Home is not read yet: the chip is dim and picks nothing up, without a sound.
+        function test_no_second_move_before_the_first_is_in() {
+            start()
+            open()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            homeCallSpy.clear()
+            Library.mockHoldHome(true)
+            keyClick(Qt.Key_Return)
+            tryCompare(homeCallSpy, "count", 1)
+            verify(chip("continue").activeFocus && !chip("continue").usable)
+            compare(hints(), "Back")
+            const selects = SoundPlayer.selectCount
+            keyClick(Qt.Key_Return)
+            verify(!row("continue").lifted)
+            compare(SoundPlayer.selectCount, selects)
+            Library.mockHomeDelayed("p2", 1)            // it is read now
+            tryVerify(() => chip("continue").usable)
+            compare(hints(), "Move,Back")
+            keyClick(Qt.Key_Return)
+            verify(row("continue").lifted)
+            compare(SoundPlayer.selectCount, selects + 1)
+        }
+
+        // One step passes a hidden row too: it is listed here.
+        function test_the_chip_moves_the_row() {
+            Library.mockSetHomeRows("p2", fourRows)
+            start()
+            const items = hideThree()
+            open()
+            homeCallSpy.clear()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            const held = row("continue")
+            keyClick(Qt.Key_Return)
+            verify(chip("continue").activeFocus)
+            compare(hints(), "Move,Drop,Cancel")
+            compare(tc.shell.hintList[0].actions, ["up", "down"])
+            const badge = findChild(pane, "rowHomeMoving_continue")
+            verify(badge.visible)
+            compare(badge.text, "Moving · 2/4", "the hidden row is listed here, so it counts")
+            const track = findChild(held, "switchTrack")
+            const at = track.x
+            tryCompare(held, "scale", 1.02)
+            tryCompare(held, "raise", 8)
+            compare(findChild(held, "rowFill").border.width, 4, "the ring is the row's")
+            tryVerify(() => Qt.colorEqual(findChild(held, "rowFill").color, Theme.glassOpaque))
+            compare(held.opacity, 1)
+            tryCompare(row("added"), "opacity", Theme.peekOpacity)
+            tryCompare(hiddenRow(items[0].id), "opacity", Theme.peekOpacity)
+            compare(chip("continue").Accessible.name, "Continue playing, moving, 2 of 4. Up and down to move, A to drop, B to cancel")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            compare(order(), ["added", puzzleRow, "pinned", "continue"])
+            compare(badge.text, "Moving · 4/4")
+            compare(track.x, at, "the badge pushes nothing")
+            keyClick(Qt.Key_Down)
+            compare(order(), ["added", puzzleRow, "pinned", "continue"], "the last place: not into the hidden items")
+            keyClick(Qt.Key_Up)
+            compare(order(), ["added", puzzleRow, "continue", "pinned"], "above the hidden row")
+            verify(row("continue") === held && chip("continue").activeFocus)
+            compare(homeCallSpy.count, 0)
+            accept()
+            compare(lastCall(), "MoveHomeRow continue show")
+            compare(homeCallSpy.count, 1)
+            compare(stored(), ["added", puzzleRow, "continue", "pinned"])
+            compare(order(), stored())
+            verify(chip("continue").activeFocus)
+            compare(hints(), "Move,Back")
+            tryCompare(held, "scale", 1)
+            tryCompare(row("added"), "opacity", 1)
+            tryVerify(() => topOf(held) > topOf(row(puzzleRow)) && topOf(held) < topOf(row("pinned")))
+            verify(held.checked, "its switch was not touched")
+        }
+
+        function test_a_cancelled_move_data() {
+            return [{ tag: "Back" }, { tag: "the Hub" }, { tag: "refused" }, { tag: "sign-out" }]
+        }
+        function test_a_cancelled_move(data) {
+            start()
+            open()
+            const before = order()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            compare(order(), ["pinned", "continue", "added"])
+            if (data.tag === "sign-out") {
+                Profiles.lock()
+                tryCompare(Profiles, "activeProfile", "")
+                compare(homeCallSpy.count, 0)
+                return
+            }
+            if (data.tag === "Back") {
+                keySender.hold(host.Window.window, Qt.Key_Escape, 4)
+            } else if (data.tag === "the Hub") {
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemActions").activeFocus)
+                compare(order(), before)
+                keyClick(Qt.Key_Escape)
+            } else {
+                Library.mockFailHomeCalls(["MoveHomeRow"])
+                accept()
+                tryVerify(() => toasts().length === 1)
+                compare(toasts(), ["Continue playing was not changed/Try again."])
+            }
+            tryVerify(() => chip("continue").activeFocus)
+            compare(order(), before)
+            compare(stored(), before)
+            compare(homeCallSpy.count, data.tag === "refused" ? 1 : 0)
+            tryCompare(row("pinned"), "opacity", 1)
+            compare(hints(), "Move,Back")
+        }
+
+        // It takes every other key: no switch, no section, no way out of the pane.
+        function test_a_lifted_row_takes_every_other_key() {
+            start()
+            open()
+            const before = order()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            for (const key of [Qt.Key_Left, Qt.Key_Right, Qt.Key_Menu, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Tab]) {
+                keyClick(key)
+                verify(chip("continue").activeFocus && row("continue").lifted, "after key " + key)
+            }
+            compare(order(), before)
+            compare(tc.shell.currentPage, "settings")
+        }
+
+        // The rows glide, and what the lifted one draws outside itself is not cut at the pane's edge.
+        function test_a_lifted_row_glides_uncut() {
+            start()
+            open()
+            const held = row("continue")
+            const first = topOf(held)
+            const clip = held.parent.parent.parent.parent
+            verify(clip.clip)
+            compare(clip.mapToItem(pane, 0, 0).x, 0)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => topOf(held) === first - 8)
+            verify(clip.mapToItem(pane, 0, 0).x <= -held.width * 0.01, "the sides")
+            verify(clip.mapToItem(pane, 0, 0).y <= -9, "the top")
+            Theme.motionFactor = 1.0                    // the glide is the subject
+            const seen = []
+            held.placeChanged.connect(() => seen.push(held.place))
+            keyClick(Qt.Key_Down)
+            tryVerify(() => topOf(held) === first + 100 - 8)
+            verify(seen.some(p => p > 0 && p < 100), "it glided: " + seen)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => clip.mapToItem(pane, 0, 0).x === 0, 2000, "cut at the edge again")
         }
 
         // The app of a row is removed while the pane is open.
@@ -335,7 +659,9 @@ Item {
 
         function test_zz_shots_data() {
             return [{ tag: "1080", w: 1920, h: 1080, lang: "en" }, { tag: "tr", w: 1920, h: 1080, lang: "tr" },
-                    { tag: "720", w: 1280, h: 720, lang: "en" }]
+                    { tag: "720", w: 1280, h: 720, lang: "en" }, { tag: "150", w: 1920, h: 1080, lang: "en", scale: 150 },
+                    { tag: "200", w: 1920, h: 1080, lang: "en", scale: 200 },
+                    { tag: "200-tr", w: 1920, h: 1080, lang: "tr", scale: 200 }]
         }
         function test_zz_shots(data) {
             if (!shotsDir)
@@ -347,10 +673,20 @@ Item {
             host.width = data.w
             host.height = data.h
             DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale ?? 0)
             Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
             start()
             open()
             save("rest")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            save("chip")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Up)
+            save("lifted")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Up)
             for (let i = 0; i < 3; ++i)
                 keyClick(Qt.Key_Down)
             accept()
