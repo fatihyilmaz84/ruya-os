@@ -177,7 +177,7 @@ A version holds the saves, and the states too while the whole is at most 256 MiB
 | All versions and deleted saves of a profile | at most **10 GiB or 5 % of the disk**, the smaller |
 | Free disk below 2 GiB | no automatic version; automatic ones are cleared first |
 | Cleared in this order | deleted saves past 30 days; automatic versions, oldest first, from the games with the most |
-| Never cleared by the console | a game's newest version from a normal end; a kept one |
+| Never cleared by the console | a game's newest version from a normal end; a kept one. These may pass the limit; the app then says how much they use |
 
 ### 3.4 Restore and delete
 
@@ -215,8 +215,8 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 | `ListGames(offset, limit)` | `id`, `app`, `app_name`, `title`, `block`, `saves`, `states`, `bytes`, `changed`, `versions`, `kept_bytes`, `running`, `installed`, `too_large` |
 | `ListSlots(game, offset, limit)`, `ListVersions(game)`, `ListDeleted(offset, limit)` | Records from §2.2 and §3; ids are opaque |
 | `OpenPictures(ids)` (SV-18) | As `OpenArt`: 1 to 32, `a(ssh)`, tokens |
-| `Delete(ids)`, `Undelete(ids)`, `Restore(version)`, `Keep(game)`, `SetKept(version, b)`, `DeleteVersion(version)` | Act at once. The first four can be undone |
-| `Request(action, args) -> (status, request)`, `ManageResponse(request, status)` | The shell shows its card and acts: `close-game`, `empty-deleted`, later `copy-to-drive`, `copy-from-drive`, `copy-to-profile` |
+| `Delete(ids)`, `Undelete(ids)`, `Restore(version)`, `Keep(game)`, `SetKept(version, b)` | Act at once; each can be undone |
+| `Request(action, args) -> (status, request)`, `ManageResponse(request, status)` | The shell shows its card and acts: `close-game`, `empty-deleted`, `delete-version`, later `copy-to-drive`, `copy-from-drive`, `copy-to-profile` |
 | `GamesChanged(ids)`, `JobChanged(job)` | To registered, admitted instances |
 
 **Rule for the split:** what can be undone and stays in the profile acts at once; what ends a game, cannot be undone, or leaves the profile goes through the shell's card. Statuses beside the common ones: `running`, `busy`, `not-found`, `no-space`, `too-large`, `damaged`, `other-maker`.
@@ -261,7 +261,7 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 | unchanged | unchanged | nothing to do (`cancelled`) |
 | unchanged | newer | copied without a card |
 | changed | unchanged | nothing to do |
-| changed | changed | **always a card**: "Two saves for Lanternfall", one row per app with its date; the one not chosen is kept as an older version |
+| changed | changed | **always a card**: "Two saves for Lanternfall", one row per app with its date. The receiver's own save is kept as an older version when the other is chosen; the other app's save never changes |
 | exists, never exchanged | exists | the same card |
 
 Not covered: states, memory cards with many games unless `ps1-card`, emulators at level 0, a port that got its ROM as `${rom}`.
@@ -277,7 +277,7 @@ Not covered: states, memory cards with many games unless `ps1-card`, emulators a
 | **Games** | `WholeRowsList` of two-line `SettingRow`s, newest first. Label: the game. Detail: "Snes Player · 2 saves · 3 save states", or "Game data · 48 MB". Value: "21 Dec"; "Running" while it runs; "Not installed". Last line, not focusable: "Older versions use 1.2 GB." Focus on the first row |
 | **A game with slots** | `GlideColumn`: **Saves** (`SlotPicker`), **Save states** (the same; caption's second line the emulator), **Older versions** (rows). Accept on a slot opens a sheet: title, progress, play time, date, size; **Delete** |
 | **A game as a block** | A row **Game data** (size, last change), **Keep a copy now**, then **Older versions**. Note: "This game does not tell Ruya about single saves." |
-| **Older versions** | Row: "21 Dec, 21:40", detail "After playing · 2.1 MB" (or "Before a restore", "After a crash"), value "Kept" when kept. Accept: a sheet with **Restore** (focused), **Keep** / **Don't keep**, **Delete** |
+| **Older versions** | Row: "21 Dec, 21:40", detail "After playing · 2.1 MB" (or "Before a restore", "After a crash"), value "Kept" when kept. Accept: a sheet with **Restore** (focused), **Keep** / **Don't keep**, **Delete…** (the shell's card: it cannot be undone) |
 | **Restore confirm** | `DialogCard`: "Go back to 21 Dec, 21:40?" / "Your saves of now are kept as an older version." A block adds "Its settings go back too." **Cancel** (focused), **Restore** |
 | **Deleted** | Rows as on Games, detail "Deleted 20 Dec · 29 days left"; Accept: **Put back**; at the end **Empty** (the shell's card, `dangerFill`) |
 | **Running** | Instead of a confirm: "Close Lanternfall first" / "It may save once more when it closes." **Close game**, **Cancel** |
