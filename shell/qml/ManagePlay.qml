@@ -28,7 +28,8 @@ import RuyaShell
 //
 // The shell's own play has no app to answer (`app` is ""): the decision itself says why a drive is absent, a game no app
 // plays opens its game page (`detailsRequested`), and it is dropped without a word when the player is not where Play was
-// pressed any more (`placeNow` when asked, `canGoOn` when answered). A change of profile ends either one, its picker too: it was the profile's that left.
+// pressed any more (`placeNow` when asked, `canGoOn` when answered). A change of profile
+// ends either one, its picker too: it was the profile's that left.
 //
 //   u                  the scale
 //   play               the Shell's Play decision: function (itemId, playWith, openPicker) -> bool
