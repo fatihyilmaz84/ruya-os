@@ -9,6 +9,9 @@ import RuyaPlatform
 //
 //   ground      a plain `background` rectangle: an app draws its own L0 (04 §5.6; the shell's Backdrop is not in
 //               RuyaKit and the console hides its own L0 while an app is in front)
+//   artwork     over the ground, for a page that is the whole screen (`RomPage.ownScreen`, the game page): what it draws behind
+//               itself. Such a page has its own title, so page title and library size are hidden, and it says when the tab bar
+//               gives way (`barShown`)
 //   tab bar     the kit's TabBar at the safe area's top left: Systems, Import, Settings
 //   library size  at the top right, level with the bar: "1,284 games · 18.4 GB", hidden while there is no game
 //   page title  the kit's PageTitle, the current page's name
@@ -64,7 +67,11 @@ FocusScope {
     // stack shows it.
     function createPage(component, properties) {
         const item = component.createObject(pageHost, Object.assign({
-            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + Theme.hintBand(u),
+            overlay: dialogLayer, ground: artworkLayer, jobs: romJobs,
+            bleedSide: Qt.binding(() => root.marginX), bleedTop: Qt.binding(() => pageHost.y),
+            bleedBottom: Qt.binding(() => root.marginY + Theme.hintBand(root.u)),
+            safeTop: Qt.binding(() => root.marginY), barFocused: Qt.binding(() => tabBar.activeFocus),
+            barRect: Qt.binding(() => Qt.rect(tabBar.x, tabBar.y, tabBar.width, tabBar.height)),
             headRoom: Qt.binding(() => pageHost.y - tabBar.y - tabBar.height)
         }, properties))
         if (!item) {
@@ -189,6 +196,12 @@ FocusScope {
         color: Theme.background
     }
 
+    // Over the ground, under everything else: where a page that is the whole screen puts its artwork (RomPage.ground).
+    Item {
+        id: artworkLayer
+        anchors.fill: parent
+    }
+
     RomJobs { id: romJobs }
 
     RomLibrary {
@@ -215,6 +228,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         text: root.page ? root.page.title : ""
+        visible: !root.page || !root.page.ownScreen
         opacity: root.page ? root.page.headShown : 1
     }
 
@@ -240,7 +254,7 @@ FocusScope {
         anchors.rightMargin: root.marginX
         y: root.marginY
         height: tabBar.height
-        visible: romLibrary.games > 0
+        visible: romLibrary.games > 0 && (!root.page || !root.page.ownScreen)
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         color: Theme.text
@@ -288,6 +302,8 @@ FocusScope {
         keys: root.tabKeys
         labels: root.tabLabels
         focus: true
+        opacity: activeFocus || !root.page || root.page.barShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.glideMs } }
         // Over a flat ground the glass blurs nothing: it reads as glassStrong over `background` (04 §5.6).
         blurSource: ground
         blurX: x

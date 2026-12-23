@@ -130,6 +130,8 @@ Item {
         function requiredOf(name) {
             if (name === "SettingRow")
                 return { kind: "page" }
+            if (name === "GameHeader")
+                return { topEdge: 78, shadeTop: 898 }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)

@@ -569,6 +569,19 @@ Item {
             tryCompare(find("manageConfirmStays"), "text", "Kitaplığınızdaki oyunlar kalır.")
         }
 
+        // A copy that is deleted by the same request does not stay, whatever list names it.
+        function test_a_copy_that_is_deleted_too_does_not_stay() {
+            const [one] = pileIds(1)
+            start()
+            openApp(manager)
+            GameData.mockAddCopy(one, e1)
+            ask([one])
+            waitCard()
+            const file = card().ordered[0]
+            verify(card().allStay([{ id: e1, memberSha1s: file.memberSha1s }]))
+            verify(!card().allStay([file]), "the file itself is no copy that stays")
+        }
+
         // Nothing is promised when one file has no copy, when a disc is missing from the copy, when the other copy is a file
         // too, when a game goes with it, or when the list of the copies fails.
         function test_nothing_stays_unless_every_file_has_its_copy_data() {

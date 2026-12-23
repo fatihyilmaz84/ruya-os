@@ -77,6 +77,18 @@ FocusScope {
     property real lift: panelTight && panel.stop?.activeFocus ? panelTop + panel.contentHeight - height : 0
     Behavior on lift { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
 
+    // The page is the whole screen (the game page, 04 §5.16): it has its own title and artwork, and the frame draws neither the
+    // page title nor the library size. `barShown` false: the tab bar gives way too while the focus is not on it. Set by the frame
+    // for such a page: how far the screen reaches above the content area (`bleedTop`), the safe area's top, where the
+    // tab bar stands on the screen and whether it has the focus, and `ground`, the layer behind everything where the artwork goes.
+    property bool ownScreen: false
+    property bool barShown: true
+    property real bleedTop: 0
+    property real safeTop: 0
+    property rect barRect
+    property bool barFocused: false
+    property Item ground: null
+
     // The full name of the game whose card has the focus, "" while none has: the frame shows it over the hint bar
     // (FocusedName, 04 §5.13).
     property string focusedName: ""

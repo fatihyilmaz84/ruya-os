@@ -122,7 +122,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+88"/>
+        <location filename="../qml/RomGamePage.qml" line="+93"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -161,7 +161,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+9"/>
+        <location line="+10"/>
         <source>%n disc(s) · %1</source>
         <comment>A game&apos;s line under its badges: how many discs, then what they take on disk</comment>
         <translation>
@@ -217,28 +217,28 @@
         <translation>Region</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Fingerprint</source>
         <translation>Fingerprint</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Added</source>
         <translation>Added</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>This game is gone from the library.</source>
         <translation>This game is gone from the library.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+281"/>
+        <location line="+339"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-273"/>
+        <location line="-331"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -268,23 +268,18 @@
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+251"/>
-        <source>Identified</source>
-        <translation>Identified</translation>
-    </message>
-    <message>
-        <location line="+0"/>
+        <location line="+311"/>
         <source>Not identified</source>
         <translation>Not identified</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Unavailable</source>
         <comment>A game&apos;s badge: some of its files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
@@ -299,12 +294,12 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+54"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
@@ -515,7 +510,7 @@
 <context>
     <name>RomManagerApp</name>
     <message>
-        <location filename="../qml/RomManagerApp.qml" line="+34"/>
+        <location filename="../qml/RomManagerApp.qml" line="+37"/>
         <source>ROM Manager</source>
         <translation>ROM Manager</translation>
     </message>
@@ -545,7 +540,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+190"/>
+        <location line="+201"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -568,7 +563,7 @@
         <translation>Needs a system</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <location line="+4"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -636,7 +631,7 @@
         </translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+18"/>
         <source>All files</source>
         <translation>All files</translation>
     </message>
@@ -687,7 +682,7 @@
         <translation>This file is a copy of a game you have.</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+139"/>
         <source>%1 / %2</source>
         <comment>How many files are chosen, of how many</comment>
         <translation>%1 / %2</translation>
@@ -736,7 +731,7 @@
         <translation>Pick the one these files all belong to.</translation>
     </message>
     <message numerus="yes">
-        <location line="+34"/>
+        <location line="+35"/>
         <source>Add %Ln file(s) to %1?</source>
         <comment>%1 is a system</comment>
         <translation>
@@ -760,7 +755,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+79"/>
+        <location filename="../qml/RomPage.qml" line="+102"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -841,7 +836,7 @@
         <translation>Something went wrong. Try again.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+34"/>
         <source>Plug in a USB drive first.</source>
         <translation>Plug in a USB drive first.</translation>
     </message>
@@ -1013,7 +1008,7 @@
         <translation>All systems</translation>
     </message>
     <message>
-        <location line="+149"/>
+        <location line="+150"/>
         <source>Which system is it?</source>
         <translation>Which system is it?</translation>
     </message>
@@ -1113,7 +1108,7 @@
         <translation>Open</translation>
     </message>
     <message numerus="yes">
-        <location line="+80"/>
+        <location line="+81"/>
         <source>%Ln file(s) need a system</source>
         <comment>The row over the systems</comment>
         <translation>

@@ -122,7 +122,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+88"/>
+        <location filename="../qml/RomGamePage.qml" line="+93"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -160,7 +160,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+9"/>
+        <location line="+10"/>
         <source>%n disc(s) · %1</source>
         <comment>A game&apos;s line under its badges: how many discs, then what they take on disk</comment>
         <translation>
@@ -215,28 +215,28 @@
         <translation>Bölge</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Fingerprint</source>
         <translation>Parmak izi</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Added</source>
         <translation>Eklendi</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>This game is gone from the library.</source>
         <translation>Bu oyun artık kitaplıkta yok.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+281"/>
+        <location line="+339"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-273"/>
+        <location line="-331"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -266,23 +266,18 @@
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+251"/>
-        <source>Identified</source>
-        <translation>Tanındı</translation>
-    </message>
-    <message>
-        <location line="+0"/>
+        <location line="+311"/>
         <source>Not identified</source>
         <translation>Tanınmadı</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Unavailable</source>
         <comment>A game&apos;s badge: some of its files are not connected</comment>
         <translation>Kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
@@ -297,12 +292,12 @@
         <translation>Sil…</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+54"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Bu setteki dosyalar</translation>
@@ -506,7 +501,7 @@
 <context>
     <name>RomManagerApp</name>
     <message>
-        <location filename="../qml/RomManagerApp.qml" line="+34"/>
+        <location filename="../qml/RomManagerApp.qml" line="+37"/>
         <source>ROM Manager</source>
         <translation>ROM Yöneticisi</translation>
     </message>
@@ -536,7 +531,7 @@
         <translation>Sekmeler</translation>
     </message>
     <message>
-        <location line="+190"/>
+        <location line="+201"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -558,7 +553,7 @@
         <translation>Sistem gerekiyor</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <location line="+4"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -624,7 +619,7 @@
         </translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+18"/>
         <source>All files</source>
         <translation>Tüm dosyalar</translation>
     </message>
@@ -672,7 +667,7 @@
         <translation>Bu dosya, sizde olan bir oyunun kopyası.</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+139"/>
         <source>%1 / %2</source>
         <comment>How many files are chosen, of how many</comment>
         <translation>%1 / %2</translation>
@@ -721,7 +716,7 @@
         <translation>Bu dosyaların hepsinin ait olduğu sistemi seçin.</translation>
     </message>
     <message numerus="yes">
-        <location line="+34"/>
+        <location line="+35"/>
         <source>Add %Ln file(s) to %1?</source>
         <comment>%1 is a system</comment>
         <translation>
@@ -744,7 +739,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+79"/>
+        <location filename="../qml/RomPage.qml" line="+102"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
@@ -825,7 +820,7 @@
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+34"/>
         <source>Plug in a USB drive first.</source>
         <translation>Önce bir USB sürücü takın.</translation>
     </message>
@@ -997,7 +992,7 @@
         <translation>Tüm sistemler</translation>
     </message>
     <message>
-        <location line="+149"/>
+        <location line="+150"/>
         <source>Which system is it?</source>
         <translation>Hangi sistem?</translation>
     </message>
@@ -1096,7 +1091,7 @@
         <translation>Aç</translation>
     </message>
     <message numerus="yes">
-        <location line="+80"/>
+        <location line="+81"/>
         <source>%Ln file(s) need a system</source>
         <comment>The row over the systems</comment>
         <translation>

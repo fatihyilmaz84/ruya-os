@@ -44,6 +44,7 @@ FocusScope {
             id: label
             objectName: "buttonLabel"
             anchors.centerIn: parent
+            textFormat: Text.PlainText
             text: button.text
             color: Theme.onPrimary
             font.pixelSize: Theme.typeHeadline * button.u

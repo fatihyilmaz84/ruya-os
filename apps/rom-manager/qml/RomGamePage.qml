@@ -3,17 +3,17 @@ import QtQuick
 import RuyaKit
 import RuyaPlatform
 
-// One game, pushed over a system (04 §5.6 "Game page", RUY-1410, RM-2a): the shell's game page for a ROM, in the kit's
-// GameHeader and a column of blocks `spaceXxl` apart that scrolls to put a focused block's heading at the top (GlideColumn).
+// One game, pushed over a system (04 §5.6 "Game page", §5.16, RUY-1410, RUY-2152): the shell's game page for a ROM, on the
+// whole screen (`ownScreen`): its cover, softened, behind it (PageArtwork), the kit's GameHeader, and a column of blocks
+// `spaceXxl` apart that scrolls to put a focused block's heading 64 u under the safe area's top (GlideColumn).
 // The frame creates it with `entryId` and `title`; the record is RomEntry's (one ListEntries call, none per member).
 //
-//   header      badges (the system, the region when known, Identified or Not identified, Unavailable for an incomplete set),
-//               the line ("2.0 MB", a set "2 discs · 1.3 GB"), the buttons Play, Fix match…, Delete…, then the status lines
-//               and the art (the entry's box art, RomsManage.artUrl, whole on a ground of its colour; else the tint of the entry's
-//               id and the title's first letter)
+//   header      the cover (the entry's box art, RomsManage.artUrl; else the tint of the entry's id and the title's first
+//               letter), the title, the facts line ("PlayStation · 2 discs · 1.3 GB"), the buttons Play, Fix match…, Delete…
+//               and the status lines over them; badges only for a state: Unavailable (an incomplete set), Not identified
 //   Play        asks the shell to start the game (RomsManage.play, RUY-1416: no card; the shell starts it with its Play with
 //               app, or opens its picker first when none is chosen). The outcome is ManageResponse for that request only
-//               (RomRequest): "ok" says nothing (the shell has taken over), a refusal is a caption under the buttons; a second
+//               (RomRequest): "ok" says nothing (the shell has taken over), a refusal is a caption over the buttons; a second
 //               Accept while the request is open does nothing. Dimmed (focusable) until the game is read, for a set with a
 //               member missing, which says which as a warning ("Can't play: <name> is missing.", the name capped at 30), and
 //               when no installed app plays this game (HasApp "ok" false, ADR-048 A31: a port of this one game counts;
@@ -26,7 +26,7 @@ import RuyaPlatform
 //               button plays the error cue and calls nothing
 //   Delete…     asks the shell to confirm (RomsManage.deleteEntries: the shell draws the card, not this page). The outcome is
 //               ManageResponse for that request only (RomRequest): "ok" takes the page away (the grid lands on the neighbour),
-//               "cancelled" is no error and says nothing, a refusal is a caption under the buttons. A second Accept while the
+//               "cancelled" is no error and says nothing, a refusal is a caption over the buttons. A second Accept while the
 //               request is open does nothing
 //   Details     flat fact rows, two columns: File (a set: Discs and Files), Matched as ("No match"), Size, Region, Fingerprint
 //               (the primary member's SHA-1, grouped by four), Added. The rows are focus stops, as the shell's game page has them
@@ -35,7 +35,7 @@ import RuyaPlatform
 //   Files       a set's member files (never a path), two columns, at most 6 and "And n more"; with more than 6 the block is one
 //               focus stop and Accept opens the Text sheet with every name, one per line, Back closes it back to the stop
 //
-// A refused call (Play, Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons (the
+// A refused call (Play, Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption over the buttons (the
 // sheet's own refused calls are a caption in the sheet, the same words),
 // never a toast; it clears with the next try and when EntriesChanged comes. A read refused after the game was shown (its
 // first answer) keeps the record and is a caption too ("This page may be out of date"), and the game is read again by
@@ -45,7 +45,8 @@ import RuyaPlatform
 //
 // Focus: opens on Play; Left and Right move along a row of stops (the three buttons, the facts two by two), Down and Up
 // between rows (the Files block last, when it is a stop; Up to the buttons returns to the one the focus left); Up from the
-// buttons is the frame's (the tab pill). The column scrolls to put the heading of the section with the focus at the top.
+// buttons is the frame's (the tab pill). The column scrolls to put the heading of the section with the focus at the top. The
+// tab bar gives way (`barShown`) while the page needs its place: it is scrolled, or its cover or text stands that high.
 // A held A on a button acts once.
 RomPage {
     id: page
@@ -57,7 +58,7 @@ RomPage {
     readonly property RomEntry entry: reader
     readonly property RomRequest deleting: removal
     readonly property RomRequest playing: starting
-    // The status word of a refused Delete, "": the caption under the buttons.
+    // The status word of a refused Delete, "": the caption over the buttons.
     readonly property string refusal: removal.problem
 
     // An Accept was turned down (the error cue played).
@@ -72,12 +73,16 @@ RomPage {
     // Only an "ok" says no app plays this game (ADR-048 A31); the reader is the page's tests' too.
     readonly property RomAnswer playable: hasApp
     readonly property bool noApp: hasApp.answer.status === "ok" && !hasApp.answer.hasApp
-    // What the last "ok" answer said: no app.
-    property bool saidNoApp: false
+    // The HasApp read on its way is the one a "no-app" asked for.
+    property bool checkingNoApp: false
     readonly property bool identified: record.identified === true
-    // The Files block takes the focus when it holds more than it shows.
+    // The Files block takes the focus when it holds more than it shows, and when its rows do not fit under the last fact (a
+    // large UI size): the column stops where the focus is, and they would never be seen to their end.
     readonly property int shownMembers: 6
-    readonly property bool filesStop: members.length > shownMembers
+    readonly property bool filesCut: members.length > shownMembers
+    readonly property bool filesStop: isSet && (filesCut || !filesFit)
+    // The last fact's row, the gap and the Files section, in the room between the resting line and the hint shade.
+    readonly property bool filesFit: (Theme.rowHeight + Theme.spaceXxl) * u + filesSection.height <= viewport.viewHeight - viewport.restAt
     readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
     readonly property bool notAdmin: settings.notAdmin
 
@@ -119,13 +124,14 @@ RomPage {
         return qsTr("Can't play: %1 is missing and %n more.", "The first missing file, then how many others are missing", missing.length - 1).arg(first)
     }
 
-    // The line under the badges: the size, and a set of discs says how many.
-    function lineText() {
+    // The facts under the title: the system, what the game takes on disk, and before that how many discs a set has.
+    function headerFacts() {
         if (!reader.loaded)
-            return ""
-        const size = Format.bytes(totalBytes)
+            return []
+        const size = facts.find(f => f.key === "size")?.value ?? ""     // the row's own words: they follow the language
         const discs = record.discs ?? 1
-        return discs > 1 ? qsTr("%n disc(s) · %1", "A game's line under its badges: how many discs, then what they take on disk", discs).arg(size) : size
+        return [systemName(record.system ?? ""),
+                discs > 1 ? qsTr("%n disc(s) · %1", "A game's line under its badges: how many discs, then what they take on disk", discs).arg(size) : size]
     }
 
     // "SHA-1 4F1A 09C2 … C2E9": the primary member's hash in groups of four, the middle left out.
@@ -158,13 +164,13 @@ RomPage {
         rows.push({ key: "match", label: qsTr("Matched as"), value: identified ? (record.title ?? "") : qsTr("No match"), warn: !identified })
         rows.push({ key: "size", label: qsTr("Size"), value: Format.bytes(totalBytes) })
         rows.push({ key: "region", label: qsTr("Region"), value: record.region ?? "—" })
-        rows.push({ key: "fingerprint", label: qsTr("Fingerprint"), value: fingerprint() })
         rows.push({ key: "added", label: qsTr("Added"), value: addedText() })
+        rows.push({ key: "fingerprint", label: qsTr("Fingerprint"), value: fingerprint() })     // last: it may take a whole row
         return rows
     }
     readonly property string factKeys: reader.loaded ? facts.map(f => f.key).join("|") : ""
 
-    // The caption under the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
+    // The caption over the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
     // A refused read of a game already shown has one sentence of its own (`refusalText`; the record stays).
     readonly property var refusalWords: ({
         "not-found": qsTr("This game is gone from the library."),
@@ -187,6 +193,11 @@ RomPage {
         : !reader.stale ? ""
         : reader.status === "not-allowed" ? refusalCaption(reader.status, {})
         : qsTr("This page may be out of date. Open the game again to update it.")
+
+    // The whole screen is the page's. The bar is in the way of a scrolled column, and of a cover or a line that starts at its
+    // height (from 125 %).
+    ownScreen: ready
+    barShown: viewport.offset === 0 && Math.min(header.textTop, header.coverTop) >= barRect.y + barRect.height
 
     // The system the record said last: a match fixed to another system changes which apps play the game.
     property string readSystem: ""
@@ -246,6 +257,17 @@ RomPage {
         filesSheet?.open()
     }
 
+    // A fact: half the page's width, or all of it when its value needs that (the fingerprint; the other values may be names of any
+    // length, which are elided).
+    component FactRow: SettingRow {
+        required property string modelData
+        required property int index
+        property real area: 0        // the page's width
+        readonly property real half: (area - Theme.spaceM * u) / 2
+        readonly property bool wide: modelData === "fingerprint" && !holdsValue(half)
+        width: wide ? area : half
+    }
+
     // ---- focus: a row of the three buttons, the facts two by two under them, the Files block last when it is a stop ----
 
     // The button the focus left for a row below, where Up returns.
@@ -257,11 +279,27 @@ RomPage {
     // glide to the top and back behind it (04 "Text sheet").
     property string scrollStop: "buttons"
     property int lastFact: 0
-    // The last fact is in the last row of the two-column grid.
-    readonly property bool factInLastRow: lastFact >= factRepeater.count - (factRepeater.count % 2 === 0 ? 2 : 1)
+    // Where each fact stands: two in a row, but one whose value is only whole in a full-width row has a row of its own.
+    readonly property var factPlaces: {
+        const places = []
+        let row = 0, column = 0
+        for (let i = 0; i < factRepeater.count; ++i) {
+            const wide = (factRepeater.itemAt(i) as FactRow)?.wide ?? false
+            if (column === 2 || (wide && column > 0)) {
+                ++row
+                column = 0
+            }
+            places.push({ row: row, column: column })
+            column += wide ? 2 : 1
+        }
+        return places
+    }
+    readonly property int factRows: factPlaces.length > 0 ? factPlaces[factPlaces.length - 1].row + 1 : 0
+    readonly property bool factInLastRow: factPlaces[lastFact]?.row === factRows - 1
     // What the column puts at the top of the view for the focus: the Files block's heading while it is one, the Details
     // heading for a fact, and for the last row of facts the Files heading when the block is only listed (its rows lie below
-    // the facts and would never be seen: the column then stops at its end, with the fact still in view); the buttons: the top.
+    // the facts and would never be seen: the column then stops at its end); the buttons: the top. The stop itself always stays
+    // in view (GlideColumn.focusStop).
     readonly property Item scrollTarget: scrollStop === "files" ? filesSection
         : scrollStop === "buttons" ? null
         : factInLastRow && filesSection.visible && !filesStop ? filesSection : details
@@ -287,8 +325,8 @@ RomPage {
         const buttons = header.actionItems()
         if (buttons.length > 0)
             rows.push(buttons)
-        for (let i = 0; i < factRepeater.count; i += 2)
-            rows.push([factRepeater.itemAt(i), factRepeater.itemAt(i + 1)].filter(f => f))
+        for (let row = 0; row < factRows; ++row)
+            rows.push(factPlaces.map((p, i) => p.row === row ? factRepeater.itemAt(i) : null).filter(f => f))
         if (filesStop)
             rows.push([filesBlock])
         return rows.filter(r => r.length > 0)
@@ -325,7 +363,7 @@ RomPage {
         firstStop = header.actionItems()[0] ?? null
     }
 
-    // The Files block is no stop any more (a member went) while the focus was on it: the focus goes back to its button.
+    // The Files block is no stop any more (a member went, or a smaller UI size) while the focus was on it: the focus goes back to its button.
     onFilesStopChanged: {
         if (!filesStop && filesBlock.activeFocus)
             (factRepeater.itemAt(factRepeater.count - 1) ?? header.actionItems()[lastButton])?.forceActiveFocus()
@@ -372,14 +410,13 @@ RomPage {
         id: hasApp
         ask: () => RomsManage.hasApp(page.entryId)
         shown: page.onScreen
-        // An app that plays the game came: the refusal that said there was none is stale. Only an "ok" says either; a
-        // read that fails says nothing and takes no sentence away.
+        // An app plays the game: the refusal that said there was none is stale. Only an "ok" says so, and not the read that
+        // the refusal itself asked for: the two then disagree, and the player still has to see why Play started nothing.
         onAnswerChanged: {
-            if (answer.status !== "ok")
-                return
-            if (answer.hasApp && page.saidNoApp && starting.problem === "no-app")
+            const own = page.checkingNoApp
+            page.checkingNoApp = false
+            if (!own && answer.status === "ok" && answer.hasApp && starting.problem === "no-app")
                 starting.problem = ""
-            page.saidNoApp = !answer.hasApp
         }
     }
 
@@ -387,8 +424,10 @@ RomPage {
     RomRequest {
         id: starting
         onProblemChanged: {
-            if (problem === "no-app")
+            if (problem === "no-app") {
+                page.checkingNoApp = true
                 hasApp.reload()
+            }
         }
     }
 
@@ -411,14 +450,33 @@ RomPage {
         syncFacts()
     }
 
+    // The game's cover behind the whole screen, softened; more so while a block under the header has the focus.
+    PageArtwork {
+        id: artwork
+        objectName: "gameArtwork"
+        parent: page.ground ?? page
+        anchors.fill: parent
+        visible: page.visible && page.ready
+        u: page.u
+        cover: header.coverPicture
+        textRight: page.bleedSide + header.textRight
+        textTop: header.textTop
+        coverBottom: header.coverBottom
+        blockFocused: page.scrollStop !== "buttons"
+    }
+
     GlideColumn {
         id: viewport
         objectName: "gameViewport"
         columnName: "gameColumn"
         u: page.u
         bleedSide: page.bleedSide
+        bleedTop: page.bleedTop
         bleedBottom: page.bleedBottom
+        shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
+        restAt: page.safeTop + Theme.spaceXxl * page.u
         scrollTo: page.scrollTarget
+        focusStop: page.scrollStop === "files" ? filesBlock : page.scrollStop === "fact" ? factRepeater.itemAt(page.lastFact) : null
 
         Keys.onPressed: event => {
             const dx = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : 0
@@ -431,34 +489,35 @@ RomPage {
             id: header
             objectName: "gameHeader"
             width: parent.width
+            opacity: viewport.passed(header) ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.glideMs } }
             u: page.u
+            topEdge: page.safeTop + Theme.spaceM * page.u
+            shadeTop: viewport.viewHeight
+            overlay: page.barFocused ? Qt.rect(page.barRect.x - page.bleedSide, page.barRect.y + viewport.offset, page.barRect.width, page.barRect.height)
+                                     : Qt.rect(0, 0, 0, 0)
 
+            itemId: page.entryId
+            title: page.title
+            game: true
+            art: ({ cover: RomsManage.artUrl(page.entryId, page.record.art ?? "") })
             badges: [
-                { name: "gameSystem", shown: reader.loaded && page.record.system !== "", text: page.systemName(page.record.system ?? ""), properName: true },
-                { name: "gameRegion", shown: reader.loaded && (page.record.region ?? "") !== "", text: page.record.region ?? "", properName: true },
-                { name: "gameIdentified", shown: reader.loaded, kind: page.identified ? "success" : "warning",
-                  text: page.identified ? qsTr("Identified") : qsTr("Not identified") },
-                { name: "gameUnavailable", shown: page.unavailable, text: qsTr("Unavailable", "A game's badge: some of its files are not connected") }
+                { name: "gameUnavailable", shown: page.unavailable, text: qsTr("Unavailable", "A game's badge: some of its files are not connected") },
+                { name: "gameUnidentified", shown: reader.loaded && !page.identified, kind: "warning", text: qsTr("Not identified") }
             ]
-            line: page.lineText()
+            facts: page.headerFacts()
             actions: [
                 { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: !reader.loaded || page.unavailable || page.noApp },
                 { key: "fix", name: "gameFix", text: qsTr("Fix match…"), dimmed: !reader.loaded || page.notAdmin },
                 { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin }
             ]
+            // The latest two show: why Play is dimmed and what was refused last come after what is always so.
             status: [
-                { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
-                { name: "gameNoApp", shown: reader.loaded && page.noApp, text: page.playWords["no-app"] },
                 { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
+                { name: "gameNoApp", shown: reader.loaded && page.noApp, text: page.playWords["no-app"] },
+                { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
             ]
-            art {
-                objectName: "gameArt"
-                appId: page.entryId
-                appName: page.title
-                picture: RomsManage.artUrl(page.entryId, page.record.art ?? "")
-                monogramTop: 120        // token-ok: component-local, 04 §5.6 "Game page" (the letter's top)
-            }
 
             onActionAccepted: key => page.act(key)
             onActionBlocked: page.refuse()
@@ -475,6 +534,8 @@ RomPage {
             id: details
             objectName: "gameDetails"
             width: parent.width
+            opacity: viewport.passed(details) ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.glideMs } }
             spacing: Theme.spaceS * page.u
             visible: reader.loaded
 
@@ -488,22 +549,23 @@ RomPage {
                 text: qsTr("Details")
             }
 
-            Grid {
+            Item {
+                id: factArea
                 width: parent.width
-                columns: 2
-                columnSpacing: Theme.spaceM * page.u
+                height: page.factRows * Theme.rowHeight * page.u
 
                 Repeater {
                     id: factRepeater
                     model: page.factModel
 
-                    delegate: SettingRow {
+                    delegate: FactRow {
                         id: fact
-                        required property string modelData
-                        required property int index
+                        area: details.width
+                        readonly property var place: page.factPlaces[index] ?? ({ row: 0, column: 0 })
                         readonly property var shown: page.facts.find(f => f.key === modelData) ?? ({})
                         objectName: "gameFact_" + modelData
-                        width: (details.width - Theme.spaceM * page.u) / 2
+                        x: place.column * (half + Theme.spaceM * page.u)
+                        y: place.row * height
                         u: page.u
                         kind: "info"
                         ruleBelow: true
@@ -615,7 +677,7 @@ RomPage {
 
                     Text {
                         objectName: "gameFilesMore"
-                        visible: page.filesStop
+                        visible: page.filesCut
                         height: visible ? 40 * page.u : 0       // token-ok: component-local, 04 §5.6 "Game page" (a line of typeBody)
                         verticalAlignment: Text.AlignVCenter
                         textFormat: Text.PlainText
