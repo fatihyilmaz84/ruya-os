@@ -496,7 +496,7 @@ Item {
             tryVerify(() => dialog.shown)
             verify(child(app, "keepImporting").activeFocus, "Keep importing has the focus")
             compare(child(app, "cancelTitle").text, "Cancel this import?")
-            compare(child(app, "cancelDetail").text, "Copying from SANDISK stops.")
+            compare(child(app, "cancelDetail").text, "While SANDISK is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.")
             compare(child(app, "keepImportingLabel").text, "Keep importing")
             compare(child(app, "cancelImportLabel").text, "Cancel import")
             compare(hintTexts(app).join("|"), "Select|Back", "the card's hints, no tabs")
@@ -602,7 +602,7 @@ Item {
         }
 
         // A profile that did not start the import (and is no admin) is refused: a caption under that job's row, the card
-        // closed, the job untouched; asking again clears the caption first.
+        // closed, the job untouched. From then on no job of another profile offers Cancel (RUY-1593); its own does.
         function test_a_refused_cancel_is_a_caption_under_the_job() {
             put({ mine: false })
             put({ id: "j2", started: now - 900, mine: false })
@@ -628,16 +628,25 @@ Item {
             compare(entries(app).map(e => e.objectName).join(","), "jobRow,jobCaption,jobRow", "the caption stands between its job and the next")
             verify(caption.y >= row.y + row.height - 1, "under the row")
 
-            // Down skips the caption; asking again clears it, and the refusal brings it back.
+            // The refusal told this profile it is no admin: A over another profile's job has no verb, and does nothing.
+            compare(hintTexts(app).join("|"), "Tabs")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "cancelDialog").shown)
             keyClick(Qt.Key_Down)
             verify(jobRows(app)[1].activeFocus, "the caption takes no focus")
-            keyClick(Qt.Key_Up)
+            compare(hintTexts(app).join("|"), "Tabs", "nor on the other job of another profile")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "cancelDialog").shown)
+            compare(cancelSpy.count, 1, "nothing more was asked")
+
+            // Its own job still offers it.
+            put({ id: "j2", started: now - 900, mine: true })
+            tryCompare(jobRows(app)[1].model, "mine", true)
+            tryVerify(() => hintTexts(app).join("|") === "Cancel import|Tabs")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Return)
-            tryCompare(cancelSpy, "count", 2)
-            tryVerify(() => findChild(app, "jobCaption") && findChild(app, "jobCaption").visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !child(app, "cancelDialog").shown)
 
             // The job ending removes its caption.
             put({ mine: false, state: "finished", status: "ok", percent: 100, finished: now - 5 })
@@ -800,12 +809,19 @@ Item {
             const row = jobRows(app)[0]
             tryVerify(() => row.activeFocus)
             const page = app.page
+            const backs = soundLog.backs()
             for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Left]) {
                 keyClick(key)
                 compare(app.page, page)
                 verify(row.activeFocus, "the focus stays after key " + key)
+                compare(soundLog.backs(), backs, "silent: nothing is left (key " + key + ")")
             }
             verify(!child(app, "cancelDialog").shown)
+            // Where Back does something it sounds.
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "cancelDialog").shown)
+            keyClick(Qt.Key_Escape)
+            compare(soundLog.backs(), backs + 1)
         }
 
         // ---- other kinds of job, the list that is not known, the card without a label ----------------
@@ -903,9 +919,9 @@ Item {
             compare(findChild(row, "jobTitle").text, "USB drive", "the row names it anyway")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
-            compare(child(app, "cancelDetail").text, "Copying from the drive stops.")
+            compare(child(app, "cancelDetail").text, "While the drive is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.")
             hooks.setLanguage("tr")
-            tryCompare(child(app, "cancelDetail"), "text", "Sürücüden kopyalama durur.")
+            tryCompare(child(app, "cancelDetail"), "text", "Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez. Kopyalama başladıysa içe aktarma yine de tamamlanır.")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !child(app, "cancelDialog").shown)
         }
@@ -957,7 +973,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
             compare(child(app, "cancelTitle").text, "Bu içe aktarma iptal edilsin mi?")
-            compare(child(app, "cancelDetail").text, "SANDISK sürücüsünden kopyalama durur.")
+            compare(child(app, "cancelDetail").text, "SANDISK sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez. Kopyalama başladıysa içe aktarma yine de tamamlanır.")
             compare(child(app, "keepImportingLabel").text, "Devam et")
             compare(child(app, "cancelImportLabel").text, "İçe aktarmayı iptal et")
             keyClick(Qt.Key_Escape)
