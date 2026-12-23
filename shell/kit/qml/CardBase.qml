@@ -169,14 +169,12 @@ Item {
     // The focus ring (04 §4): its own item above the picture, what lies on it, the badge and the card
     // layers (a border on the art would be covered by the picture). It follows the art's scale, so
     // the Accept pulse shrinks it with the art.
-    Rectangle {
-        id: ring
+    ArtRing {
         objectName: "cardRing"
         anchors.fill: art
         scale: art.scale
         radius: art.radius
-        color: "transparent"
-        border.width: card.focused && !card.anchored ? Theme.focusRingWidth * card.u : 0
-        border.color: Theme.focusRing
+        u: card.u
+        shown: card.focused && !card.anchored
     }
 }
