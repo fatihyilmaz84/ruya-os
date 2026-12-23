@@ -57,6 +57,18 @@ Run this before you ask anyone to look at your game. It reuses the checklists of
 - [ ] Launched and stopped through `Session1` on a dev machine, for a profile, with reason `quit`.
 - [ ] Killed during a save; damaged newest save; uninstall with data kept.
 
+**Ports and recomps** (a `.play` package, [`.play` packages](play-packages.md))
+
+Run the Behaviour and Tested items too. A `.play` package has no Flatpak manifest or AppStream file of its own to check: instead of the Package, Metadata and Permissions items, `ruya-pack validate` passes ([from an empty folder](play-packages.md#from-an-empty-folder-to-a-signed-package)) and you ask only for the permissions you need ([permissions](play-packages.md#permissions-and-what-each-costs-the-player)). For saves, the item below replaces the one above.
+
+- [ ] No game data in the package. A port that needs the player's ROM says so in `requires.rom` ([Ports that need the player's ROM](play-packages.md#ports-that-need-the-players-rom)), with the hashes the console records ([Which hash to list](play-packages.md#which-hash-to-list)).
+- [ ] With `${rom}`: the program opens the path as it is given, never canonicalised ([the same chapter](play-packages.md#ports-that-need-the-players-rom)).
+- [ ] The build opens its window with what the console gives it ([How your game is started](fullscreen-and-lifecycle.md#how-your-game-is-started)): `SDL_VIDEODRIVER` and `XDG_SESSION_TYPE` are `wayland`, or `x11` in X11 mode, and `run.env` cannot set them ([field reference](play-packages.md#field-reference)). The console sets no variable for full screen (it [does that itself](fullscreen-and-lifecycle.md#full-screen-is-not-optional)) and none that names the player's pad.
+- [ ] `controller` in `play.json` says what is true ([Controller input](controller-input.md#checklist)).
+- [ ] The game ends within 5 s of `SIGTERM` with status 0 ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)). It needs no exit button of its own ([checklist](fullscreen-and-lifecycle.md#checklist)). If a normal end of yours has another exit code, declare it in `run.exit_codes` ([How your game ends](play-packages.md#how-your-game-ends)).
+- [ ] Every save is listed in `data.saves` ([field reference](play-packages.md#field-reference)); a game that writes next to its program declares `run.writable` ([that chapter](windows-games.md#a-game-that-writes-next-to-its-program)).
+- [ ] Tested as far as [Testing on a console](play-packages.md#testing-on-a-console) says is possible today.
+
 ## Sources
 
-Checked on 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.3 (`AddRemote` as built), 4.6; `docs/specs/00-overview.md` (scope, "Later / stretch", ADR-005, the roadmap row for Phase 7); `services/ruya-store/src/` (a remote's `source` mapping; `AddRemote` never uses `--no-gpg-verify`); `docs/STATUS.md` (no remote UI in the shell, spec 03 4.3 "its D-Bus client does not call `ListRemotes` or `AddRemote` yet"). The self-review items are the checklists of the other chapters; nothing here has been exercised against a real review because none exists.
+Checked on 2026-11-06 against: `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.3 (`AddRemote` as built), 4.6; `docs/specs/00-overview.md` (scope, "Later / stretch", ADR-005, the roadmap row for Phase 7); `services/ruya-store/src/` (a remote's `source` mapping; `AddRemote` never uses `--no-gpg-verify`); `docs/STATUS.md` (no remote UI in the shell, spec 03 4.3 "its D-Bus client does not call `ListRemotes` or `AddRemote` yet"). The self-review items are the checklists of the other chapters; nothing here has been exercised against a real review because none exists. The port items were added on 2026-12-23 (RUY-2026) against the chapters they link, `services/ruya-session/src/spawner.rs` (`console_env`) and `x11.rs`.
