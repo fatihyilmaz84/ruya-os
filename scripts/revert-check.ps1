@@ -273,8 +273,9 @@ try {
         $failed += @([regex]::Matches($out, '(?m)^\s*FAIL!\s*:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
     }
     if ($rust) {
-        # `cargo test -q` prints "<name> --- FAILED"; without -q it is "test <name> ... FAILED".
-        $failed += @([regex]::Matches($out, '(?m)^\s*(?:test )?(\S+) (?:---|\.\.\.) FAILED') | ForEach-Object { $_.Groups[1].Value })
+        # `cargo test -q` prints "<name> --- FAILED"; without -q it is "test <name> ... FAILED". A name may hold
+        # spaces (a doc test, a should_panic test).
+        $failed += @([regex]::Matches($out, '(?m)^\s*(?:test )?(\S.*?) (?:---|\.\.\.) FAILED') | ForEach-Object { $_.Groups[1].Value })
         $ran = [regex]::Matches($out, '(?m)^test result: \S+\. (\d+) passed; (\d+) failed') | ForEach-Object { [int]$_.Groups[1].Value + [int]$_.Groups[2].Value }
         if (-not $aborted -and -not $failed -and (($ran | Measure-Object -Sum).Sum -eq 0) -and $out -notmatch 'error(\[E\d+\])?:') {
             Write-Host "no test matched -Test $($Test -join ', ') in ${crate}: nothing was tested"; $badName = $true

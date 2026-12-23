@@ -867,6 +867,9 @@ function Test-RevertCheckPiping {
     foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
         if (-not (Test-RevertCase "aborted child, rust mode caught=$($case.Caught)" (Join-Path $rustRepo "scripts\revert-check.ps1") $rustTarget $case.New $false $case.Caught @{ Runner = $rustThrow; Test = "fixture_test" } 'child aborted: fixture cargo died')) { $ok = $false }
     }
+    # A failing doc test's name holds spaces ("<file> - <item> (line n)"): it is still a failing test.
+    $docTest = { if ((Get-Content -Raw -LiteralPath $rustTarget) -match 'value=bad') { "    src\lib.rs - Fixture (line 5) --- FAILED"; "test result: FAILED. 0 passed; 1 failed" } else { "test result: ok. 1 passed; 0 failed" } }.GetNewClosure()
+    if (-not (Test-RevertCase "doc test, rust mode" (Join-Path $rustRepo "scripts\revert-check.ps1") $rustTarget "value=bad" $false $true @{ Runner = $docTest; Test = "fixture_test" } 'Fixture \(line 5\)')) { $ok = $false }
     # RUY-765: a relative -File resolves against the current location; one that is not there is refused and
     # never created in this checkout; a file in another checkout (a worktree) is refused, unchanged.
     Push-Location $fx

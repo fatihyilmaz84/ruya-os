@@ -1,5 +1,5 @@
 //! The calls of GameData1, without the bus: the systems, a page of entries, and the members of an
-//! entry to open. The opening is behind `Opener` (`open::ViewOpener` on Linux, a fake in tests), so
+//! entry to open. The opening is behind `ruya_fd_door::open::Opener` (`ViewOpener`, a fake in tests), so
 //! the order of the checks and the all-or-nothing answer are tested on any host. The service
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
 //! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
@@ -24,6 +24,8 @@ use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
+
+use ruya_fd_door::open::Opener;
 
 use crate::fsio::{poisoned, StateStore};
 use crate::index::{
@@ -237,23 +239,6 @@ pub(crate) fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>)
         .map(|e| e.system.as_str())
         .collect();
     systems.into_iter().map(str::to_owned).collect()
-}
-
-/// Opens files of one read-only view: the members of one entry, every one or none, or several
-/// entries' box art, each on its own.
-pub trait Opener {
-    /// What one opened member is (an `OwnedFd` on Linux).
-    type Fd;
-    /// The files at these paths below the view's root, one answer each in order: its fd, or why it
-    /// cannot be opened or may not leave (`fdrule::may_leave`). An error when the view itself does
-    /// not open.
-    fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<Self::Fd, String>>, String>;
-
-    /// Every file at these paths, in order; an error (which one and why) when any of them does not
-    /// open or may not leave, and then no fd is kept.
-    fn open_all(&self, paths: &[PathBuf]) -> Result<Vec<Self::Fd>, String> {
-        self.open_each(paths)?.into_iter().collect()
-    }
 }
 
 /// The volume id of the internal collection (/var/lib/ruyaos/roms). A Devices1 volume id is a

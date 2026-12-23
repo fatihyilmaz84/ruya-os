@@ -282,7 +282,7 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 
 **Rule for the split:** what can be undone and stays in the profile acts at once; what ends a game, cannot be undone, or leaves the profile goes through the shell's card. Statuses beside the common ones: `running`, `busy`, `not-found`, `no-space`, `too-large`, `damaged`, `other-maker`.
 
-**Pictures and the fd rule (SV-18a, SV-18).** An fd of a profile's own file may never leave (`fdrule::may_leave`), so a slot's PNG is never handed out: `ruya-saves` hands out only its own vetted WebP, through the same rule, which moves with its opener from `ruya-gamedata` into a shared crate. `ruya-artvet` keeps one socket, 0660 with a group for its two clients; the helper maps the peer's uid to the roles it may ask for. The cache is in memory-backed `/run`, at most 64 MiB, and goes at a profile switch.
+**Pictures and the fd rule (SV-18a, SV-18).** An fd of a profile's own file may never leave (`fdrule::may_leave`), so a slot's PNG is never handed out: `ruya-saves` hands out only its own vetted WebP, through the same rule and opener, the shared crate `ruya-fd-door` (SV-18a, built by RUY-2213; `ruya-gamedata` uses it). `ruya-artvet` keeps one socket, 0660 with a group for its two clients; the helper maps the peer's uid to the roles it may ask for. The cache is in memory-backed `/run`, at most 64 MiB, and goes at a profile switch.
 
 ### 4.3 Situations
 
