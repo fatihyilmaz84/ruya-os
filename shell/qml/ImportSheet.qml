@@ -11,9 +11,9 @@ import RuyaShell
 //
 // Steps (`view`): "choose" (the drives), "scan" (Looking at the drive…), "preview" (a ToggleRow per group, the Not
 // imported lines, To copy, the free space, Import / Cancel), and the messages "empty", "duplicates" (everything is
-// already in the library), "unreadable", "gone" (the drive was unplugged, or none is plugged in) and "failed" (a call
-// failed: busy or anything else). "problems" (RUY-1898) is the one view the player opens: the files the import would
-// refuse and why (ImportSession.problems), from "Show problems" in the preview and in the empty and duplicates
+// already in the library), "unreadable" (also a drive that is plugged in and refused), "gone" (the drive was
+// unplugged, or none is plugged in) and "failed" (a call failed: busy or anything else). "problems" (RUY-1898) is the one
+// view the player opens: the files the import would refuse and why (ImportSession.problems), from "Show problems" in the preview and in the empty and duplicates
 // messages; Back returns to the view it came from, on that entry.
 //
 // The answer (Platform.answerImport) is sent once, when the sheet leaves: Import answered "ok" -> "ok" with the job's

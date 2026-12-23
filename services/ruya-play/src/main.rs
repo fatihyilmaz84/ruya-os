@@ -19,7 +19,7 @@ use ruya_play::core::deps::{NoHooks, RuyaPlayArt, SystemClock};
 use ruya_play::core::helper::{self, HelperDeps};
 use ruya_play::core::reconcile;
 use ruya_play::dbus::{forward, PlayIface, Signal, BUS_NAME, OBJECT_PATH};
-use ruya_play::service::{gates, sources, Environment, SystemEnvironment};
+use ruya_play::service::{sources, Environment, SystemEnvironment};
 use ruya_play::{
     Commit, CommitError, CommitRequest, Config, Deps, Helper, Importer, Phase, RecommitRequest,
     Recommitted,
@@ -330,7 +330,7 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
 fn watch_mounts(env: Arc<dyn Environment>, events: async_channel::Sender<Signal>) {
     std::thread::spawn(move || {
         let points = |env: &dyn Environment| -> Vec<PathBuf> {
-            sources::media_mounts(&gates::parse_mountinfo(&env.mountinfo()))
+            sources::media_mounts(&ruya_fs::mountinfo::parse_mountinfo(&env.mountinfo()))
                 .into_iter()
                 .map(|m| m.point)
                 .collect()

@@ -23,13 +23,15 @@ class Storage;
 //   ready          the scan ended "ok" with games to import
 //   empty          it ended "ok" with no game and no duplicate
 //   allDuplicates  it ended "ok" with no new game, every one already in the library
-//   unreadable     it ended "failed", reason "drive-unreadable"
-//   gone           the drive was unplugged: Scan, ScanResult or Import answered "not-found" (the
-//                  service dropped the scan: cancelled, replaced or its volume left), the scan
-//                  ended "cancelled", or Storage stopped listing the volume
+//   unreadable     it ended "failed", reason "drive-unreadable"; or Scan answered "not-found" for a
+//                  drive Storage still lists as mounted: the service refuses it (RUY-2203)
+//   gone           the drive was unplugged: Storage stopped listing the volume, or does not list it
+//                  when Scan, ScanResult or Import answers "not-found" or the scan ended "cancelled"
 //   failed         anything else: `reason` holds the service's word (a call's status: "busy",
-//                  "failed", "not-allowed", "invalid-argument"; or the scan's reason), or
-//                  "restarted" (GameData1 stopped or restarted and took its scan with it)
+//                  "failed", "not-allowed", "invalid-argument", or "not-found" of ScanResult or
+//                  Import while the drive is still listed, a scan the service no longer holds; or
+//                  the scan's reason or "cancelled"), or "restarted" (GameData1 stopped or
+//                  restarted and took its scan with it)
 //
 // The rules of A16 points 1, 7 and 8: a scan is not a job. ScanFinished and ScanResult of any
 // scan but the current one are ignored. ScanFinished can arrive before the Scan reply, so after
@@ -108,7 +110,7 @@ signals:
     void changed();
     void jobChanged();
     // Import's answer: its status and the job id ("" unless "ok"). The state follows it: "ok" idle
-    // (the job runs on its own: `job`), "not-found" gone, anything else failed.
+    // (the job runs on its own: `job`), "not-found" gone when the drive left, anything else failed.
     void finished(const QString &status, const QString &job);
 
 private:
@@ -125,6 +127,9 @@ private:
     bool volumePresent() const;
     // Leaves the scan behind: `state` with `reason`; the service holds no scan of ours any more.
     void end(const QString &state, const QString &reason = QString());
+    // The same for an answer that says the service holds no such drive or scan: "gone" when the
+    // drive left, `listedState` with `reason` while Storage still lists it.
+    void endNotHeld(const QString &listedState, const QString &reason);
     void askResult();
 
     QPointer<GameData> m_gameData;
