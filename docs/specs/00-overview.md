@@ -1,7 +1,7 @@
 # RuyaOS — Overview, Architecture & Decisions
 
 Status: **Draft v1** (consolidated 2026-10-22 from the three research docs; see `docs/REVIEW.md`).
-Companion specs: [01-platform](01-platform.md) · [02-shell](02-shell.md) · [03-services-and-apps](03-services-and-apps.md) · [04-design-system](04-design-system.md) · [05-play-packages](05-play-packages.md) (draft)
+Companion specs: [01-platform](01-platform.md) · [02-shell](02-shell.md) · [03-services-and-apps](03-services-and-apps.md) · [04-design-system](04-design-system.md) · [05-play-packages](05-play-packages.md) (draft) · [08-saves](08-saves.md) (draft)
 
 ## 1. Vision
 
@@ -480,7 +480,7 @@ A per-game switch forces Xbox 360 for a game that handles the other families bad
 - **Storage locations by volume id**, not mount path; a missing drive leaves its games listed as "unavailable"; moving a game to another drive is a job with verify-then-delete. Saves stay on the console (owner, ADR-020); drives hold games, ROMs, captures and backups.
 - **The proposal's edge-case table and test list** become the acceptance matrix of the epic spec (T-302's `08-games-and-saves.md`).
 
-**Rejected.** The OS as owner of canonical game files with access leases and copy-on-write working copies (Steam, Heroic and Flatpak own their installs; Flatpak permissions already scope access). OS-side emulator adapters that launch and configure RPCS3, PCSX2, Dolphin (emulators are Store apps, ADR-014 ships none; they tell the hub what they need, T-311). Per-game "save profiles" beside console profiles (a console profile is the save owner; slots are the game's own). Registry-backed save backup, save conversion and cross-emulator migration (not now). Cloud sync and cross-device conflict resolution (out of the MVP, 00 §2; owner-level when it comes). Managing firmware or licence files (RAP, BIOS): the OS only says where they go and explains a missing one. Twenty services: it is `ruya-library` + the hub of ADR-020 + the saves manager of T-309.
+**Rejected.** The OS as owner of canonical game files with access leases and copy-on-write working copies (Steam, Heroic and Flatpak own their installs; Flatpak permissions already scope access). OS-side emulator adapters that launch and configure RPCS3, PCSX2, Dolphin (emulators are Store apps, ADR-014 ships none; they tell the hub what they need, T-311). Per-game "save profiles" beside console profiles (a console profile is the save owner; slots are the game's own). Registry-backed save backup, save conversion and cross-emulator migration (not now; *a copy of a raw in-game save from one emulator to another is proposed by ADR-068*). Cloud sync and cross-device conflict resolution (out of the MVP, 00 §2; owner-level when it comes). Managing firmware or licence files (RAP, BIOS): the OS only says where they go and explains a missing one. Twenty services: it is `ruya-library` + the hub of ADR-020 + the saves manager of T-309.
 
 **Consequences.** T-302 (epic spec) writes `08-games-and-saves.md` from this ADR and the proposal's good parts; T-215, T-309, T-310 take the snapshot rules; new T-400 (lead spike: the per-profile agent, Ludusavi, prefixes), T-401 (Library: installations of one game), T-402 (Windows saves in prefixes), T-403 (games on other drives).
 
@@ -1707,3 +1707,61 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 - Only the shell and root can call `ListItems`. ruya-platform keeps its two methods, so a sandboxed app learns nothing new.
 - The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
 - `PutProfileItems` stays root only, by policy and by uid check.
+
+### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by SV-1 of `08-saves.md`*
+
+Amends ADR-020 (1): `Paths` is not built for saves and states.
+
+**Context.** The owner wants developers to create save games and save states easily (2026-12-23). ADR-020 planned `Paths(kind, game)` over D-Bus, RUY-148 a run-time `RegisterSaves`. A sandboxed app already owns a private, writable folder per profile (`03` §4.5a).
+
+**Decision.**
+1. Slots are folders under `$XDG_DATA_HOME/saves` and `states` with a `slot.json` of at most 64 KiB. The rename of `slot.json`, after its data and the folder are on disk, is the only commit point. It names the current data by SHA-256, and the previous data when the writer kept it. The folder says the kind and the game; the file does not repeat them.
+2. The SDK is a small library over that format, with no bus call. Anyone may write the format without it.
+3. Paths, not fds. The app may write there anyway, so a service in the path protects nothing and could lose a save when it is down, restarts or is rate-limited. No fd of a profile's file could leave a service either (`may_leave`).
+4. A ROM's saves are keyed by the SHA-1 of its record (`hashes.sha1`), not the random entry id. The limits are in `08-saves.md` §2.2: a headered dump and a multi-disc set keep one name, a CHD and a patched ROM start their own saves.
+5. The OS never makes or loads a state. A state carries a `compat` id and is refused when it does not fit.
+6. Which paths are saves is declared in `/app/share/ruya/saves.json` or `play.json`, not in AppStream (ADR-046's split).
+7. Versioning. A new optional key does not raise `format`; a changed meaning does. A reader ignores an unknown key and refuses an unknown `format`. The console never rewrites a `slot.json`.
+8. Every reader treats the folder as hostile: no link followed, regular files only, size and hash checked, names built from `n` and never read from the file.
+
+**Rejected.** Save bytes through `Platform1` (point 3). `RegisterSaves` at run time: a second truth beside the files. A database per app: harder to copy, repair and write from any engine.
+
+**Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
+
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
+
+Amends ADR-045 (a helper that writes) and ADR-063 point 1.
+
+**Context.** ADR-028 asks for a saves manager with snapshots and undo; ADR-023 and ADR-045 keep root and system services out of profile homes.
+
+**Decision.**
+1. A system service `ruya-saves` (own user, no capability, no network, no home) admits requests, holds the signed-in profile's catalogue in memory, and queues jobs. It stores nothing per profile. It exits when the active profile changes and no job runs.
+2. `ruya-saves-agent` does all file work as the profile user, one verb per run, retention included. ruya-session gives it write access to one app only: `~/.var/app/<id>` and that app's store folder. A listing run is read-only. The agent validates the request as untrusted (closed verbs, ids, never a path), and also its own store, because unsandboxed code of the profile can change it. It has no bus and no network. ruya-session alone knows whether the app runs, and holds a launch of that app while the agent writes.
+3. Older versions live in the profile's own home, one folder per app, so they end with the profile and leave with the app's data. A version is a plain folder of reflinked files with a manifest. A deleted save is a version made before the delete. There is no second store.
+4. The Saves app is a manager app with a door of its own, `Platform1.SavesManage`. `manager-apps` names the door per id; no manager app opens another's door. This is the second entry of ADR-022's first-party exception (the lead's default, told to the owner 2026-12-23; `08-saves.md` §11, O-1).
+5. What can be undone inside the profile acts at once; the rest goes through the shell's card.
+6. `ruya-artvet` gets a second peer: one socket, 0660 with a group for its two clients; the helper maps the peer's uid to its roles.
+7. An interrupted change is finished or undone before the app starts again. When it can be neither, the launch fails with a status of its own; a game never starts on half its saves.
+
+**Why a new service.** `ruya-gamedata` owns the shared collection and holds no private data (ADR-056); `ruya-session` is root and parses nothing; `ruya-platform` is reachable by every sandbox; ADR-028 already counts a saves manager.
+
+**Rejected.** The work in `ruya-store` as root (the old RUY-75). A daemon per profile: a process for each profile for work that happens when a game ends. Watching files: a run at the end of a game and at sign-in finds every change.
+
+**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate. The spike measures what a home property of a user manager really does (RUY-1102), reflink between the two mounts and the exchange inside one.
+
+### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by RUY-148*
+
+Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's in-game save may go from one emulator to another. Save conversion stays rejected: only the same raw format is copied, byte for byte.
+
+**Context.** Owner, 2026-12-23: a second emulator may use the in-game saves of the first, asked the first time like the ROM permission, changeable in Settings; states never carry over.
+
+**Decision.**
+1. The receiving app asks (`Platform1.Saves.RequestSharedSave`) for a ROM it holds a grant for and a named raw format. The console copies the save of another app into the receiver's inbox; the receiver commits it to its own slot. A giver counts only when it holds a grant for that ROM itself; one that came with a launch counts for that ROM's folder only, while its newest change is from such a run. Of several, the one whose change the console saw last is taken.
+2. Permission `saves.shared` per profile, receiving app and giving app: allow, deny, ask. ADR-064 applies to both. A new giver is always asked about.
+3. The console remembers the hash both had at the last hand-over. Which side changed is decided by hashes, never by `saved_at`, which the app writes. A time in the future is shown as unknown. Both changed: the player is asked, also with Always.
+4. The receiver's saves get an older version before anything is delivered, from its committed slots only, because it runs.
+5. "Nothing there" and "refused" are one answer. That a card was shown can still be told by the time it took, as at the ROM door.
+
+**Rejected.** One shared folder: two writers, and one emulator's bug damages the other's save. Automatic sync at each save: it needs both apps' state while one runs.
+
+**Consequences.** Only emulators that use the slot format and a listed raw format take part; the first is `sram`.

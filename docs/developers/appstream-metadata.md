@@ -106,7 +106,7 @@ Replace the licence, the developer, the URLs and the `org.ruyaos` id with yours.
 | `<project_license>` | The page's Licence row, shown as you wrote it (an SPDX expression, nothing is checked or translated) | built (`ruya-store`, RUY-523) |
 | `<categories>` | The page's Categories row: the first three of your `<category>` names that the console has a word for (list under the table); the others are not shown | built (`ruya-store`, RUY-523) |
 | `<url>`, `<branding>` | Flathub and other stores; the console does not show them yet | not used yet |
-| `x-ruya-save-paths`, `x-ruya-cache-paths` | Narrow what the backup copies ([Saves and data](saves-and-data.md)) | **planned** (T-215) |
+| `x-ruya-save-paths`, `x-ruya-cache-paths` | Do not use them: nothing reads them, and a file in the app is planned instead ([Saves and data](saves-and-data.md)) | dropped (RUY-135) |
 
 Only apps of type `desktop-application`, `desktop`, `console-application` (or no type) are listed; runtimes and add-ons are skipped.
 
