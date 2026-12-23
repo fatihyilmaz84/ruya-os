@@ -1140,6 +1140,8 @@ Item {
             start()
             choose(tc.kart, tc.emu)
             const back = goTo(data.from, tc.kart)
+            if (data.from === "hero")
+                verify(find("homePlay").dimmed, "dimmed, as on its game page (RUY-2075)")
             keyClick(Qt.Key_Return)
             const title = Library.item(tc.kart).title + " could not start"
             tryVerify(() => toastTexts().includes(title), 2000, toastTexts().join("|"))
@@ -1487,7 +1489,8 @@ Item {
             choose(tc.rom, tc.emu)
             const app = playToWindow(tc.rom)
             sendHome(app)
-            tc.shell.acceptItem(tc.kart)
+            addSecond()                 // not the kart: its drive is absent, so its Play with is never read (RUY-2075)
+            tc.shell.acceptItem(tc.second)
             verify(find("managePlay").busy)
             tc.shell.acceptItem("flatpak:org.example.Racer")
             verify(!tc.shell.launching, "no other game starts")

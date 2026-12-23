@@ -119,7 +119,7 @@ Item {
 
         function test_hero_art_and_cards_take_the_play_roles() {
             start()
-            verify(heroArtPicture().endsWith("playhero.png"), "the hero role: " + heroArtPicture())
+            tryVerify(() => heroArtPicture().endsWith("playhero.png"), 2000, "the hero role")      // once its fade is past the middle
             verify(find("homeCard_continue_" + hopper).picture.endsWith("playcover.png"), "the cover role: " + find("homeCard_continue_" + hopper).picture)
             // An icon-only .play app has no card art: the card keeps its monogram, as any item without art.
             compare(find("homeCard_continue_" + quiet).picture, "")

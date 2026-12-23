@@ -1,6 +1,8 @@
 // The dynamic-module test (ADR-015 A2): RuyaKit loaded as an app in the runtime extension loads it, from
 // the shared build's import folder, with neither the kit nor its plugin linked into this executable.
 
+#include "BindingLoops.h"
+
 #include <QFile>
 #include <QObject>
 #include <QQmlContext>
@@ -74,6 +76,7 @@ public slots:
     {
         // As an app in the runtime extension: QML_IMPORT_PATH=/app/ruyaos/qml (ADR-015 A2.2).
         engine->addImportPath(QStringLiteral(RUYAKIT_IMPORT_DIR));
+        failOnBindingLoops(engine);
         engine->rootContext()->setContextProperty(QStringLiteral("kitProbe"), new KitProbe(engine));
     }
 };

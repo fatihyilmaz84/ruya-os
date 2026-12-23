@@ -63,7 +63,7 @@ Page {
             Sfx.error()                 // no drive, or an import is running: the status lines say which
         else if (key === "play" && game.isPort && game.portCopy.copyState === "absent")
             Notifications.showNamed(NamedToasts.couldNotStart, game.title, "warning", "", "",
-                                    game.portCopy.absentText(Notifications.named(game.portCopy.romName)))
+                                    PortCopy.absentText(game.item, true))
         else if (key === "play" && game.romBlockedReason !== "" && game.hasItem && playGame)
             playGame(game.item.id, game.romPlay, sheets.openPicker)
     }

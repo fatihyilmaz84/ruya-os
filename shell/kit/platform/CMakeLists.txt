@@ -65,6 +65,7 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     # (RUYA_SERVICES=mock). Each tst_*.qml of tests/ runs in a fresh engine (fresh singletons).
     qt_add_executable(tst_ruyaplatform tests/tst_ruyaplatform.cpp)
     target_link_libraries(tst_ruyaplatform PRIVATE Qt6::Quick Qt6::QuickTest)
+    target_include_directories(tst_ruyaplatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../testsupport)     # BindingLoops.h
     target_compile_definitions(tst_ruyaplatform PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")

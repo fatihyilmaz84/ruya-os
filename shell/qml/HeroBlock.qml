@@ -14,6 +14,8 @@ FocusScope {
     property string secondaryText      // empty: no secondary button
     property bool primaryShown: true   // false: no Play (an item with no launch path, T-147); Details takes the focus
     property bool primaryDimmed: false // the primary's action is unavailable for now (PrimaryButton.dimmed)
+    property string note               // why the primary is dimmed, a line under the title; empty: no line
+    property int noteLines: 2          // how many lines it may take
     readonly property bool logoShown: logo !== "" && logoImage.status === Image.Ready
     readonly property alias logoImage: logoImage
     readonly property alias playButton: play
@@ -33,9 +35,9 @@ FocusScope {
     signal downRequested()
 
     // One height whatever it shows (04 §5.7): the title's line and the buttons keep their places when the title is
-    // missing or a logo takes its place.
+    // missing or a logo takes its place. Only a `note` makes it higher, by its lines and `spaceXs`.
     readonly property real titleHeight: 110 * u // token-ok: component-local, 04 §5.7
-    readonly property real buttonsTop: titleHeight + Theme.spaceM * u
+    readonly property real buttonsTop: titleHeight + (noteText.visible ? Theme.spaceXs * u + noteText.height : 0) + Theme.spaceM * u
 
     implicitWidth: 960 * u
     implicitHeight: buttonsTop + Theme.rowHeight * u
@@ -73,10 +75,24 @@ FocusScope {
         maximumLineCount: 1
         elide: Text.ElideRight
     }
+    Text {
+        id: noteText
+        objectName: "heroNote"
+        visible: hero.note.length > 0
+        y: hero.titleHeight + Theme.spaceXs * hero.u
+        width: parent.width
+        textFormat: Text.PlainText
+        text: hero.note
+        color: Theme.text
+        font.pixelSize: Theme.typeBody * hero.u
+        wrapMode: Text.Wrap
+        maximumLineCount: hero.noteLines
+        elide: Text.ElideRight
+    }
     Item {
         id: drawn
         readonly property real buttonsWidth: buttons.width + (Theme.focusRingOffset + Theme.focusRingWidth) * hero.u     // with a focus ring
-        width: Math.max(buttonsWidth, hero.logoShown ? logoImage.paintedWidth : titleText.contentWidth)
+        width: Math.max(buttonsWidth, noteText.visible ? noteText.contentWidth : 0, hero.logoShown ? logoImage.paintedWidth : titleText.contentWidth)
         height: parent.height
     }
     Row {

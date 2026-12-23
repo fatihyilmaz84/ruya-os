@@ -3007,7 +3007,7 @@ Bu geri alınamaz.</translation>
         <location line="+65"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
 </context>
 <context>
@@ -6301,15 +6301,23 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>PortCopy</name>
+    <message>
+        <location filename="../qml/PortCopy.qml" line="+89"/>
+        <source>Connect the drive with your copy of %1.</source>
+        <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
+    </message>
+</context>
+<context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+196"/>
+        <location filename="../qml/PortCopyState.qml" line="+192"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>
     </message>
     <message>
-        <location line="-7"/>
+        <location line="-3"/>
         <source>It plays your own copy of %1 (%2).</source>
         <translation>Kendi %1 kopyanızla oynanır (%2).</translation>
     </message>
@@ -6319,7 +6327,7 @@ Bu geri alınamaz.</translation>
         <translation>Kendi %1 kopyanızla oynanır (%2). Bir USB sürücüden içe aktarın.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+9"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
@@ -6351,12 +6359,7 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message>
-        <location line="-25"/>
-        <source>Connect the drive with your copy of %1.</source>
-        <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
-    </message>
-    <message>
-        <location line="+27"/>
+        <location line="+2"/>
         <source>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</source>
         <translation>Kopyanızı kullanmasına izin vermediniz. Bunu Ayarlar, Gizlilik, %1 bölümünden değiştirebilirsiniz.</translation>
     </message>
@@ -7787,7 +7790,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+498"/>
+        <location line="+505"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7807,7 +7810,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+489"/>
+        <location line="+524"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7818,19 +7821,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+255"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-251"/>
-        <location line="+256"/>
+        <location line="-256"/>
+        <location line="+261"/>
         <location line="+1001"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2746"/>
+        <location line="-2793"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7850,12 +7853,12 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+331"/>
+        <location line="+338"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1137"/>
+        <location line="+1172"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7877,14 +7880,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+250"/>
+        <location line="+255"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-244"/>
-        <location line="+247"/>
+        <location line="-247"/>
+        <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -7997,7 +8000,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2659"/>
+        <location line="-2706"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8012,13 +8015,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+394"/>
+        <location line="+401"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1257"/>
+        <location line="+1297"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

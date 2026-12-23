@@ -223,6 +223,7 @@ target_link_libraries(RuyaKitPads PUBLIC Qt6::Core)
 if(RUYAKIT_TEST_SUPPORT)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_library(RuyaKitTestSupport STATIC
+        testsupport/BindingLoops.h
         testsupport/WindowGuard.h testsupport/WindowGuard.cpp
         testsupport/KeySender.h testsupport/KeySender.cpp
         testsupport/ThemeHooks.h testsupport/ThemeHooks.cpp)
@@ -247,6 +248,7 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyakit tests/tst_ruyakit.cpp)
     target_link_libraries(tst_ruyakit PRIVATE Qt6::Quick Qt6::QuickTest)
+    target_include_directories(tst_ruyakit PRIVATE testsupport)     # BindingLoops.h, header only
     target_compile_definitions(tst_ruyakit PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_ruyakit.qml"
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")

@@ -317,7 +317,7 @@ Item {
             tryCompare(child(page, "gameMissing"), "text", "Can't play: Lanternfall (Disc 2) with a v… is missing and 2 more.")
             hooks.setLanguage("tr")
             compare(textOf(page, "gameMissing"), "Oynatılamıyor: Lanternfall (Disc 2) with a v… eksik ve 2 tane daha.")
-            compare(textOf(page, "gameUnavailable"), "Kullanılamıyor")
+            compare(textOf(page, "gameUnavailable"), "Erişilemiyor")
             RomsManage.mockPut([{ id: gamma, missing: ["Lanternfall (Disc 2).cue"] }])
             tryCompare(child(page, "gameMissing"), "text", "Oynatılamıyor: Lanternfall (Disc 2).cue eksik.")
         }
