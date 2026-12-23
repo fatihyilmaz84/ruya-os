@@ -82,6 +82,17 @@ Item {
             keyClick(key)
         }
 
+        // Waits until everything handed to Qt.callLater so far has run: this one is behind it.
+        property bool calledLater: false
+        function onCalledLater() {
+            calledLater = true
+        }
+        function passCallLater() {
+            calledLater = false
+            Qt.callLater(onCalledLater)
+            tryVerify(() => calledLater)
+        }
+
         function hintTexts(app) {
             return app.hints.map(h => h.text)
         }
@@ -634,6 +645,27 @@ Item {
             tryVerify(() => files.activeFocus)
             hooks.setUiScale(1)
             tryVerify(() => child(app, "gameFact_fingerprint").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+        }
+
+        // The set shrinks to two files while its sheet is open, so the block under it is no stop any more: the sheet keeps the
+        // focus and its Back closes it alone; the block cannot take the focus back, so the page's first button has it.
+        function test_the_page_changing_under_the_sheet_leaves_it_the_focus() {
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b", "c", "d", "e", "f", "g"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const files = child(app, "gameFilesBlock")
+            tryVerify(() => files.enabled)
+            files.forceActiveFocus()
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFilesSheet")
+            tryVerify(() => sheet.activeFocus)
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b"]) }])
+            tryVerify(() => !files.enabled)
+            passCallLater()
+            verify(sheet.activeFocus, "the open sheet keeps the focus")
+            press(Qt.Key_Escape)
+            verify(!sheet.shown)
+            compare(app.stack.length, 2, "Back closed the sheet, not the page")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the block is gone: the focus goes to the page's first button")
         }
 
         // At 200 % quick presses end on the files, and the focus stays there, also when the language changes.
