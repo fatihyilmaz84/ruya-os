@@ -3984,23 +3984,23 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-226"/>
+        <location line="-227"/>
         <source>Install cancelled</source>
         <translation>Kurulum iptal edildi</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+202"/>
+        <location line="+204"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-202"/>
+        <location line="-204"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -4011,12 +4011,12 @@ Bu geri alınamaz.</translation>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>

@@ -144,6 +144,7 @@ Item {
             verify(!primary().dimmed)
             compare(line().text, "It plays your own copy of Pong (CHIP-8).")
             verify(!find("detailCopySection").visible)
+            verify(!page().portCopy.sectionShown)
             Library.mockSetCollectionRead(true)
             tryCompare(page().portCopy, "copyState", "needs")
             tryVerify(() => primary() !== null && primary().text === "Import from USB" && primary().activeFocus, 2000)

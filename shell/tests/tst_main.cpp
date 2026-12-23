@@ -380,7 +380,7 @@ static QString checkPlayInfoRecord()
 // every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
 // play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
 // installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
-// tst_library_roms.qml asserts it (`libraryItemCheck`).
+// tst_port_copy.qml asserts it (`libraryItemCheck`).
 static QString checkLibraryItemRecord()
 {
     QString problem;

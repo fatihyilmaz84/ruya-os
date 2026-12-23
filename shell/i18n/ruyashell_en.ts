@@ -4007,23 +4007,23 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-226"/>
+        <location line="-227"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+202"/>
+        <location line="+204"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-202"/>
+        <location line="-204"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4034,12 +4034,12 @@ This can&apos;t be undone.</translation>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
