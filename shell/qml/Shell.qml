@@ -813,7 +813,12 @@ FocusScope {
     }
     Connections {
         target: systemPanel
-        function onOpenChanged() { if (systemPanel.open) root.endWindowGap() }
+        function onOpenChanged() {
+            if (systemPanel.open)
+                root.endWindowGap()
+            else
+                root.lostPadHubInstance = ""
+        }
     }
     Connections {
         target: Session
@@ -823,6 +828,7 @@ FocusScope {
             if (root.stopPadHold !== "" && !Session.running.some(r => r.instance === root.stopPadHold))
                 root.stopPadHold = ""       // the record is gone without an AppExited: nothing is left to hold
             root.endReturnWithItsGame()
+            root.closeLostPadHubOfEndedGame()
         }
     }
     // The front window's instance lookup is pending (InputRoute holds the route meanwhile).
@@ -1636,13 +1642,29 @@ FocusScope {
     // Home or a page nothing opens. Only the start of the hold counts (Input.players: `held`).
     // While "Who's playing?" is open (it pauses the game already and holds the focus) the Hub waits: it
     // opens when the prompt closes, if seat 1 is still held then (RUY-122 round 2).
+    // A game that ended keeps its window for a moment (Session1 and the compositor tell it in no order), so no
+    // Hub opens over one, and a Hub the lost pad opened closes when its game leaves Session.running, unless the
+    // player has gone into a panel or the power choices (it works over Home too, and B closes it).
     property bool player1Held: false
     property bool lostPadHubPending: false
+    property string lostPadHubInstance: ""    // the game the lost-pad Hub opened over, while that Hub is open
     function openLostPadHub() {
         if (thermalPolicy.noticeShown)
             return                              // its game is being closed, and the notice keeps the keys
+        const front = focusedApp ? recordOf(focusedApp) : undefined
+        if (front && front.instance !== "" && !Session.running.some(r => r.instance === front.instance))
+            return                              // the game has ended: only its window is left
         console.info("ruya-shell: player 1's controller is gone: the Hub opens over the game")
+        lostPadHubInstance = quickMenuApp ? quickMenuApp.instance : ""
         systemPanel.open = true
+    }
+    function closeLostPadHubOfEndedGame() {
+        const instance = lostPadHubInstance
+        if (instance === "" || Session.running.some(r => r.instance === instance))
+            return
+        lostPadHubInstance = ""
+        if (systemPanel.panelId === "" && !systemPanel.powerMode)
+            systemPanel.open = false
     }
     Connections {
         target: Input

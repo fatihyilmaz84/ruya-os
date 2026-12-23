@@ -66,6 +66,19 @@ Item {
     Component { id: surfaceComponent; QtObject { signal redraw() } }
     Component { id: windowComponent; QtObject { signal afterSynchronizing(); signal frameSwapped() } }
 
+    // A game window whose process Session1 knows, so the shell knows its instance.
+    Component {
+        id: pidAppComponent
+        Item {
+            objectName: "standInApp"
+            property string appId: "org.example.Racer"
+            property int pid: 0
+            Keys.onPressed: event => event.accepted = true
+        }
+    }
+
+    readonly property string xbox: "usb-045e-0b12-8e01c2d4a9f3"      // the mock's Xbox pad
+
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: freezeSpy; target: Session; signalName: "freezeFinished" }
     SignalSpy { id: frozenSpy; target: Session; signalName: "frozenChanged" }
@@ -109,7 +122,93 @@ Item {
             frozenSpy.clear()
         }
 
+        // Ada signed in by the Xbox pad (player 1) with the Racer in front: { app, instance }.
+        function playRacerOnPad() {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
+            tryVerify(() => Input.devices.some(d => d.id === host.xbox), 2000, "the Xbox pad is listed")
+            Input.mockPadButton(host.xbox, "dpad_left")     // the pad in use: it takes seat 1
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => Input.players.length === 1 && Input.players[0].device_id === host.xbox, 2000,
+                      "player 1 is on the Xbox pad")
+            tryVerify(() => Library.items.length === 10)
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            const instance = launchedSpy.signalArguments[0][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            const app = createTemporaryObject(pidAppComponent, host, { pid: Session.mockPidOf(instance) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            tryVerify(() => tc.shell.apps.length === 1 && tc.shell.apps[0].instance === instance, 2000,
+                      "the shell knows the window's instance")
+            return { app: app, instance: instance }
+        }
+
+        function losePad() {
+            Input.mockRemoveDevice(host.xbox)
+            tryVerify(() => Input.players.length === 1 && Input.players[0].held === true, 2000, "seat 1 is held")
+        }
+
+        function endGame(run) {
+            Session.mockEndFromOutside(run.instance)
+            tryVerify(() => recordOf(run.instance) === undefined, 2000, "ListRunning without it")
+        }
+
+        function test_a_pad_lost_after_the_game_ended_opens_no_hub() {
+            const run = playRacerOnPad()
+            endGame(run)                    // its window is still up
+            losePad()
+            verify(!find("systemPanel").open, "no Hub over a game that has ended")
+            run.app.destroy()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home, Play has the focus")
+            verify(!find("systemPanel").open)
+        }
+
+        function test_the_lost_pad_hub_stays_while_its_game_runs_and_closes_when_it_ends() {
+            const run = playRacerOnPad()
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
+            tryVerify(() => recordOf(run.instance).frozen === true, 2000, "a list change with the game still in it")
+            verify(find("systemPanel").open, "the Hub stays")
+            endGame(run)                    // its window is still up
+            tryVerify(() => !find("systemPanel").open, 2000, "the Hub closes with its game")
+            run.app.destroy()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home, Play has the focus")
+        }
+
+        function test_a_hub_the_player_opened_stays_when_the_game_ends() {
+            const run = playRacerOnPad()
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the lost-pad Hub")
+            keyClick(Qt.Key_Escape)                          // B: closed, so the next Hub is the player's
+            tryVerify(() => run.app.activeFocus, 2000)
+            openHub()
+            endGame(run)
+            verify(find("systemPanel").open, "the player's Hub stays")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
+        }
+
+        function test_a_lost_pad_hub_the_player_went_on_in_stays_when_the_game_ends() {
+            const run = playRacerOnPad()
+            losePad()
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the lost-pad Hub")
+            goTo("panel:power")
+            keyClick(Qt.Key_Return)
+            tryCompare(find("systemPanel"), "powerMode", true)
+            endGame(run)
+            verify(find("systemPanel").open, "the power choices stay")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
+        }
+
         function cleanup() {
+            Input.mockResetDevices()
             Performance.frameSource = null
             Performance.frameWindow = null
             DeviceSettings.pauseGamesInHub = true
