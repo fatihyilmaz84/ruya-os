@@ -4668,6 +4668,77 @@ out="$(rj '{"type":"aa{sv}","data":[[{"family":'"$ge"',"kind":{"type":"s","data"
 grep -q 'systemctl restart ruya-library' "$here/vm-library-check.sh" && grep -q 'set_choice "$prof" "$id" system' "$here/vm-library-check.sh" && grep -q 'play_install "$1" || return' "$here/vm-library-check.sh" && pass "vm-library-check.sh runners stores a choice for the installed sample and restarts the service" || fail "vm-library-check.sh runners: no choice across a restart"
 grep -q 'StateDirectory=ruyaos/library' "$here/../image/rootfs/usr/lib/systemd/system/ruya-library.service" && grep -q 'file=/var/lib/ruyaos/library/' "$here/vm-library-check.sh" && pass "the choice file the check looks at is the unit's StateDirectory" || fail "ruya-library.service StateDirectory and vm-library-check.sh runners disagree"
 
+#@@ section library-store-wait
+# vm-library-check.sh add_remote: AddRemote answers at once and Store1 reads the catalogue again in the background, while an
+# earlier mode's apps of the same ids are still in it (0.0.129: "in the catalogue after 0 s", then unknown-app). A fake store
+# that knows the stale TestGame at once and the emulator only from the third ask; Install answers as Store1 does.
+echo "== vm-library-check.sh: AddRemote waits for the apps that are installed next (0.0.129) =="
+lsw="$tmp/storewait"; mkdir -p "$lsw"
+{
+    cat <<'FAKEEOF'
+ok() { echo "PASS: $*"; }
+bad() { echo "FAIL: $*"; }
+sleep() { :; }
+as_shell() { "$@"; }
+asks() { cat "$work/asks" 2>/dev/null || echo 0; }
+known() { case "$1" in *TestGame) return 0 ;; esac; [ "$(asks)" -ge 3 ] && ! { [ "${FAKE_BUG:-}" = never ] && [ "$1" = "$ns.TestEmu2" ]; }; }
+busctl() {
+    case "$6" in
+    AddRemote) echo 's "ok"' ;;
+    Search) echo "aa{sv} 1 1 \"id\" s \"$ns.TestGame\"" ;;
+    GetApp) echo $(($(asks) + 1)) > "$work/asks"; if known "$8"; then echo 'sa{sv} "ok" 1 "id" s "x"'; else echo 'sa{sv} "unknown-app" 0'; fi ;;
+    Install) if known "$8"; then echo 'ss "ok" "job-1"'; else echo 'ss "unknown-app" ""'; fi ;;
+    esac
+}
+FAKEEOF
+    sed -n '/^add_remote() {$/,/^}$/p; /^install_app() {$/,/^}$/p' "$here/vm-library-check.sh"
+    echo "ns=$fixture_ns game=$fixture_ns.TestGame store=org.ruyaos.Store1 spath=/s remote=r"
+    echo "add_remote $fixture_ns.TestEmu $fixture_ns.TestEmu2 || exit 1"
+    echo "install_app $fixture_ns.TestEmu; install_app $fixture_ns.TestEmu2"
+} > "$lsw/run.sh"
+storewait() { rm -f "$lsw/asks"; work="$lsw" bash "$lsw/run.sh" 2>&1; }
+out="$(storewait)"
+expect_contains "store wait: the first app is installed once the catalogue has it" "$out" "PASS: Install $fixture_ns.TestEmu queued"
+expect_contains "store wait: and the second" "$out" "PASS: Install $fixture_ns.TestEmu2 queued"
+expect_lacks "store wait: a stale catalogue does not end the wait" "$out" "FAIL"
+out="$(FAKE_BUG=never storewait)"
+expect_contains "store wait: an app that never arrives FAILs by name" "$out" "FAIL: $fixture_ns.TestEmu2 is not in the store catalogue 90 s after AddRemote"
+expect_lacks "store wait: and nothing is installed after that" "$out" "Install"
+[ "$(grep -cE '^ +add_remote( "\$[a-z0-9]+")+ \|\|' "$here/vm-library-check.sh")" = "$(grep -cE '^ +add_remote\b' "$here/vm-library-check.sh")" ] \
+    && pass "store wait: every caller names the apps it installs" || fail "vm-library-check.sh: an add_remote without the apps to wait for"
+
+#@@ section usage-judge
+# vm-usage-check.sh fg_judge: the counted seconds against every report on the bus. The live shell reports beside the check
+# (every 20 s, nothing in front), so what the service was told is read, not assumed (0.0.129: 34 s of about 42).
+echo "== vm-usage-check.sh: foreground seconds against the reports on the bus =="
+uj="$tmp/usagejudge"; mkdir -p "$uj"
+usage_log() { # <file> <seconds the check's next report takes after a report of the shell>: own reports at 0..42, the shell's at 10 and 30, Stop at 42
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+path, gap = sys.argv[1], int(sys.argv[2])
+def call(t, member, data):
+    return json.dumps({"type": "method_call", "member": member, "timestamp-realtime": int((1000 + t) * 1e6), "payload": {"data": data}})
+events = [(t, ["p2", "unit", "active"]) for t in range(43) if not any(s < t < s + gap for s in (10, 30))]
+events += [(s + 0.5, ["p2", "", "active"]) for s in (10, 30)]
+lines = [call(t, "ReportPresence", d) for t, d in sorted(events)] + [call(42.5, "Stop", ["other"]), call(42.5, "Stop", ["unit"])]
+open(path, "w", newline="\n").write("\n".join(lines) + "\n")
+PY
+}
+usage_log "$uj/quick.log" 1; usage_log "$uj/slow.log" 5; usage_log "$uj/blocked.log" 9
+{ head -n 20 "$uj/quick.log"; tail -n 1 "$uj/quick.log" | sed 's/1042500000/1019500000/'; } > "$uj/short.log"
+grep -v '"Stop"' "$uj/quick.log" > "$uj/nostop.log"
+fj() { PATH="$shims:$PATH" bash "$here/vm-usage-check.sh" fgjudge "$uj/$1.log" unit 1043 "$2"; }
+expect_contains "usage: what was told is counted" "$(fj quick 41)" "PASS: 41 s counted; the bus told 42 s in front until the Stop, 1 s something else (2 such report(s))"
+expect_contains "usage: seconds the shell's reports took are explained by them" "$(fj slow 34)" "PASS: 34 s counted; the bus told 34 s in front"
+expect_contains "usage: seconds no report explains FAIL (a player would lose them)" "$(fj quick 34)" "FAIL: 34 s counted; the bus told 42 s in front"
+expect_contains "usage: more than was told FAILs" "$(fj slow 40)" "FAIL: 40 s counted"
+expect_contains "usage: a run the shell mostly held proves nothing" "$(fj blocked 26)" "FAIL: this run proves nothing, under 30 s told"
+expect_contains "usage: a short log proves nothing" "$(fj short 19)" "FAIL: this run proves nothing"
+expect_contains "usage: a log without the Stop FAILs" "$(fj nostop 41)" "no Stop on the bus"
+expect_contains "usage: no counted seconds FAIL" "$(fj quick "")" "FAIL: counted ''"
+grep -q 'judged="$(fg_judge "$work/presence.log" "$inst" "$ended" "$n")"' "$here/vm-usage-check.sh" && grep -q 'monitor "$svc" > "$work/presence.log"' "$here/vm-usage-check.sh" \
+    && pass "usage: the check judges its own run by the bus" || fail "vm-usage-check.sh: check does not judge by the monitor's log"
+
 #@@ section play-vm-files
 echo "== .play VM files (RUY-860) =="
 # lib-samples.sh's clean-up removes the build outputs of the named samples only, and
@@ -5569,8 +5640,8 @@ for want in "the door's CapBnd is 0" "the door's CapEff is 0" "the door's open-f
     expect_contains "platform identity: $want" "$out" "$want"
 done
 expect_lacks "platform identity: no FAIL when all is well" "$out" "FAIL"
-[ -r "$pt/work/helpers/vm-platform-probe.py" ] && [ -r "$pt/work/helpers/vm_dbus.py" ] && pass "platform identity: the helpers are copied to the work folder" \
-    || fail "platform identity: the helpers are not in $pt/work/helpers"
+[ -r "$pt/work.helpers/vm-platform-probe.py" ] && [ -r "$pt/work.helpers/vm_dbus.py" ] && pass "platform identity: the helpers are copied to the work folder" \
+    || fail "platform identity: the helpers are not in $pt/work.helpers"
 out="$(DOOR_BND=0000000000080000 plat identity)"
 expect_contains "platform identity: a door with CAP_SYS_PTRACE FAILs" "$out" "FAIL: the door's CapBnd is '0000000000080000'"
 out="$(HELPER_BND=00000000002c0004 plat identity)"
@@ -7630,6 +7701,8 @@ def load():
         return {}
 def save(s):
     json.dump(s, open(state_file, "w"))
+if tool == "flatpak" and args[:1] == ["install"]:
+    open(state_file + ".installed", "w").write(" ".join(args))
 if tool in ("flatpak", "ldd", "systemd-run"):
     sys.exit(0)
 if tool == "systemctl":
@@ -7669,6 +7742,8 @@ elif method == "SetPermission":
         print('s "ok"' if "system_ok" in bugs else 's "invalid-argument"')
     elif key == "roms.manage" and shell and os.environ.get("FAKE_ROLE") != "admin":
         print('s "ok"' if "manage_ok" in bugs else 's "not-allowed"')
+    elif rest[4] == "true" and not os.path.exists(state_file + ".installed"):
+        print('s "failed"')  # RUY-2146: an allow is for the installed build
     else:
         st[key] = rest[4]
         save(st)
@@ -7716,7 +7791,7 @@ SHIMEOF
 chmod +x "$pp/bin/busctl"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_USER=1 exec "$@"\n' > "$pp/bin/runuser"; chmod +x "$pp/bin/runuser"
 perms() { # FAKE_BUG and FAKE_ROLE in the environment
-    rm -rf "$pp/work" "$pp/home/.var" "$pp/state.json"
+    rm -rf "$pp/work" "$pp/home/.var" "$pp/state.json" "$pp/state.json.installed"
     FAKE_STATE="$pp/state.json" FAKE_HOME="$pp/home" PLAT_WORK="$pp/work" RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$pp/bin:$shims:$PATH" \
         bash "$here/vm-platform-check.sh" perms 2>&1
 }
@@ -8112,7 +8187,8 @@ cat > "$ro/bin/busctl" <<'SHIMEOF'
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 [ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
 case "$6" in
-SetPermission) if has key_refused; then echo 's "invalid-argument"'; else echo "$9 ${10}" >> "$FAKE_DIR/allowed"; echo 's "ok"'; fi ;;
+SetPermission) if has key_refused; then echo 's "invalid-argument"'; elif ! grep -qx "$9" "$FAKE_DIR/installed" 2>/dev/null; then echo 's "failed"'
+    else echo "$9 ${10}" >> "$FAKE_DIR/allowed"; echo 's "ok"'; fi ;;
 ClearPermission) if has clear_refused; then echo 's "not-allowed"'; else echo "${10}" >> "$FAKE_DIR/cleared"; echo 's "ok"'; fi ;;
 Launch) inst="ruya-app-ruya-p1-$8.service"; : > "$FAKE_DIR/running/$inst"; bash "$FAKE_DIR/app.sh" launch "${8: -1}"; echo "ss \"ok\" \"$inst\"" ;;
 ListRunning) for f in "$FAKE_DIR/running"/*; do [ -e "$f" ] && echo "aa{sv} 1 1 \"instance\" s \"${f##*/}\""; done; exit 0 ;;
@@ -8126,7 +8202,7 @@ cat > "$ro/bin/touch" <<SHIMEOF
 case "\$1" in *.TestPlatformA/data/*) app=A ;; *.TestPlatformB/data/*) app=B ;; *) exit 0 ;; esac
 exec bash "\$FAKE_DIR/app.sh" "\${1##*/}" "\$app"
 SHIMEOF
-printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$ro/bin/flatpak"
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\n[ "$1" != install ] || printf "%%s\\n" "$@" >> "$FAKE_DIR/installed"\nexit 0\n' > "$ro/bin/flatpak"
 cat > "$ro/bin/systemctl" <<'SHIMEOF'
 #!/bin/sh
 case "$*" in *MainPID*ruya-gamedata*) echo 4343 ;; *MainPID*) if [ -e "$FAKE_DIR/restarted" ]; then echo 5555; else echo 4242; fi ;; esac
@@ -8141,7 +8217,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; se
     "$ro_set" "$ro_one" "$ro_big" "$ro/arts" > "$ro/roms-check.sh"
 chmod +x "$ro/bin"/*
 platroms() { # FAKE_BUG in the environment
-    rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/allowed" "$ro/running" "$ro/restarted" "$ro/proc/4242/fd/99" "$ro/proc/4343/fd/99"
+    rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/allowed" "$ro/installed" "$ro/running" "$ro/restarted" "$ro/proc/4242/fd/99" "$ro/proc/4343/fd/99"
     mkdir -p "$ro/running"
     FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" FAKE_SET="$ro_set" PLAT_WORK="$ro/work" \
         PLAT_PROC="$ro/proc" PLAT_ROMS_CHECK="$ro/roms-check.sh" PLAT_ROMS_COLL="$ro/coll" \
@@ -8680,7 +8756,8 @@ has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # Every line is on the bus before the check looks for it: its polls and the monitor's settling time need no real time.
-sleep() { :; }
+# Each sleep is noted, so a hold of ruya-session can be told apart: ended on the request, or ran out its polls.
+sleep() { echo >> "$work/sleeps"; }
 bus_now=1000000000
 bus_msg() { # <type> <member> <data...>, at $bus_now (microseconds)
     local ts="\"timestamp-realtime\":$bus_now,"
@@ -8726,17 +8803,39 @@ busctl() {
         bus_msg signal AccessRequested '"other","p1","org.example.Other","pick",{}'
         has page_none || bus_msg signal AccessRequested "\"req6\",\"p1\",\"play.$appid\",\"hash\",{}"
     else
-        # record_first: the record was there, the launcher found the ROM held and asked nothing.
-        if ! has record_first && ! { has second_record_first && [ -n "${id2:-}" ]; }; then
-            bus_msg method_call RequestRomAccess '"hash",{}'
-            has card && [ "$n" = 3 ] && bus_msg signal AccessRequested "\"req$n\",\"p1\",\"play.$appid\",\"hash\",{}"
-            if has cancels; then bus_msg method_call CancelRomAccess "\"req$n\""; fi
-            has wait_stuck && [ "$n" = 2 ] || bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"${item#rom:}\"]"
-        fi
-        has wait_stuck && [ "$n" = 2 ] || port_plays "$given"
-        bus_exit
+        # A start from a tile: the launcher runs later. While ruya-session is held it asks (launcher_asks); if nobody holds it,
+        # the record is there first (launcher_ends at the check's next look at the bus).
+        printf '%s\n' "$n" "$item" "$given" > "$work/pending"
     fi
     echo 'ss "ok" "i"'
+}
+pending() { sed -n "$1p" "$work/pending"; }
+launcher_asks() {
+    # record_first: the record was there all the same, the launcher found the ROM held and asked nothing.
+    has record_first && return
+    has second_record_first && [ -n "${id2:-}" ] && return
+    bus_msg method_call RequestRomAccess '"hash",{}'
+    pending 1 > "$work/asked"
+}
+launcher_ends() {
+    local n item given; n="$(pending 1)" item="$(pending 2)" given="$(pending 3)"
+    rm -f "$work/pending"
+    if [ "$(cat "$work/asked" 2>/dev/null)" = "$n" ]; then
+        rm -f "$work/asked"
+        has card && [ "$n" = 3 ] && bus_msg signal AccessRequested "\"req$n\",\"p1\",\"play.$appid\",\"hash\",{}"
+        if has cancels; then bus_msg method_call CancelRomAccess "\"req$n\""; fi
+        has wait_stuck && [ "$n" = 2 ] || bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"${item#rom:}\"]"
+    fi
+    has wait_stuck && [ "$n" = 2 ] || port_plays "$given"
+    bus_exit
+}
+systemctl() {
+    echo "$*" >> "$work/systemctl"
+    case "$*" in
+        *SIGSTOP*ruya-session*) : > "$work/sleeps"; [ ! -f "$work/pending" ] || launcher_asks ;;
+        *SIGCONT*ruya-session*) echo "held $(wc -l < "$work/sleeps") polls" >> "$work/systemctl"; [ ! -f "$work/pending" ] || launcher_ends ;;
+    esac
+    return 0
 }
 as_shell() { "$@"; }
 dev_mode() { :; }
@@ -8748,16 +8847,19 @@ FAKEEOF
 printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [ -x "$2/payload/run" ] && cp "$2/play.json" "$4"\n' > "$ti/bin/ruya-pack"; chmod +x "$ti/bin/ruya-pack"
 {
     cat "$ti/fakes.sh"
-    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_starts rom_tile_checks rom_tile_two; do
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal hold_record release_record start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_starts rom_tile_checks rom_tile_two; do
         sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
     done
-    sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
+    sed -n '/^requests_seen() /p; /^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
     echo 'set -u'
-    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice="" rd_always=""'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice="" rd_always="" rd_held=""'
     echo 'appid=org.example.hello'
+    # A tile start nobody held: its launcher runs when the check next looks at the bus.
+    echo 'eval "bus_read() $(declare -f signals | sed 1d)"'
+    echo 'signals() { [ ! -f "$work/pending" ] || launcher_ends >/dev/null; bus_read "$@"; }'
     echo 'rom_tile_checks; echo "fail=$fail"'
 } | sed "s|/var/home|$ti/home|g" > "$ti/run.sh"
-for f in rom_tile_checks rom_tile_two rom_tile_starts rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+for f in rom_tile_checks rom_tile_two rom_tile_starts rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage requests_seen hold_record release_record; do
     grep -q "^$f() " "$ti/run.sh" || fail "rom-tile fixture: $f is not taken from vm-play-check.sh"
 done
 romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the fake one), $2: the ldd that names its libraries
@@ -8782,6 +8884,10 @@ done
 expect_lacks "rom-tile: no FAIL when all is well" "$out" "FAIL"
 want="$(for i in $ti_id $ti_id2; do printf 'LaunchItem rom:%s\n' $i $i $i $i $i; echo "Launch play.org.example.hello_romtile"; done)"
 [ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself, for each of the two copies" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
+[ "$(grep -c SIGSTOP "$ti/work/systemctl")" = 10 ] && [ "$(grep -c SIGCONT "$ti/work/systemctl")" = 10 ] \
+    && pass "rom-tile: ruya-session is held for each of the ten tile starts and let go again" || fail "rom-tile: $(tr '\n' ';' < "$ti/work/systemctl")"
+[ "$(grep -c '^held 0 polls$' "$ti/work/systemctl")" = 10 ] && pass "rom-tile: each hold ends on the launcher's request, not on the last poll" \
+    || fail "rom-tile: the holds ran out: $(grep '^held' "$ti/work/systemctl" | tr '\n' ';')"
 expect_contains "rom-tile: the monitor hears Platform1 too" "$(cat "$ti/work/monitored")" "org.ruyaos.Session1 org.ruyaos.Platform1"
 out="$(FAKE_BUG=cancels,wait_stuck romtile)"
 expect_contains "rom-tile: a request the launcher cancelled itself has ended" "$out" "five starts from the tile: 5 request(s), each ended, no card"
@@ -11578,6 +11684,7 @@ while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift;
 shift
 case "\$3" in *vm-platform-probe.py)
     case ",\${FAKE_BUG:-}," in *,term,*) kill -TERM "\$(cat "\$FAKE_PIDFILE")"; exit 0 ;; esac
+    [ -f "\$3" ] || { echo "python3: can't open file '\$3': [Errno 2] No such file or directory"; exit 2; }
     shift 3; exec "$realpy" "$rmx/fake.py" probe "\$u" "\$@" ;;
 esac
 exec "\$@"
@@ -11777,12 +11884,23 @@ def unit(app):
 def app():
     return next((i for i in st["inst"].values() if i["app"] == MANAGER), None)
 def mark_app():
-    """KX/app-running while the app runs: the probe's pad reads it when it goes (the shell opens the Hub over a game then)."""
-    f = KX + "/app-running"
+    """KX/app-running while the shell has the app's window: the probe's pad reads it when it goes (the shell opens the Hub over
+    a game then). The shell takes the window away some time after Session1 dropped the instance: here at the first read of its
+    journal after that (shell_journal), never by itself."""
     if app() is not None:
-        open(f, "w").close()
-    elif os.path.exists(f):
-        os.remove(f)
+        open(KX + "/app-running", "w").close()
+def shell_journal():
+    if st.get("window") and app() is None and "no_app_gone" not in bugs:
+        if os.path.exists(KX + "/app-running"):
+            os.remove(KX + "/app-running")
+        st["window"], st["gone"] = False, True
+    if st.get("window") or st.get("gone"):
+        print("ruya-compositor: app org.ruyaos.RomManager ROM Manager uid 1001 pid 4400 profile p1")
+    if st.get("gone"):
+        print("ruya-compositor: app gone app:org.ruyaos.RomManager title ROM Manager pid 4400 others 0")
+    if os.path.exists(KX + "/hub-opened"):
+        print("ruya-shell: player 1's controller is gone: the Hub opens over the game")
+    save()
 def ui_doc():
     try:
         return json.load(open(os.path.join(UI, USER, "ui.json"), encoding="utf-8"))
@@ -11851,9 +11969,8 @@ if tool == "journalctl" and "ruya-inputd.service" in args:
             print(line)
     sys.exit(0)
 if tool == "journalctl" and any(a.startswith("_PID=") for a in args):
-    # the shell's own journal: the line the Hub opening over a game logs, once the pad went with the app in front
-    if os.path.exists(KX + "/hub-opened"):
-        print("ruya-shell: player 1's controller is gone: the Hub opens over the game")
+    # the shell's own journal: its window lines and the Hub's, once the pad went with the app's window there
+    shell_journal()
     sys.exit(0)
 common_tool()
 if tool == "tick":
@@ -11946,6 +12063,7 @@ if method == "Launch":
     if "no_exe" not in bugs:
         open("%s/%s/exe" % (proc, apid), "w").write("/app/bin/rom-manager")
     st["app"] = {}
+    st["window"], st["gone"] = True, False
     mark_app()
     save()
     print('ss "ok" "%s"' % i["unit"])
@@ -12102,7 +12220,7 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
         PATH="$kx/bin:$shims:$PATH" timeout -k 10 "${KIT_RUN_LIMIT:-300}" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
-kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens gain0 delete_fails"
+kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens no_app_gone gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 # The runs that must pass wait as long as the check itself does (a loaded host); a bug variant ends on these deadlines.
@@ -12206,6 +12324,7 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
     "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
     "standin_owner:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50: 'crw-rw----+ root input" \
+    "no_app_gone:FAIL: no 'ruya-compositor: app gone' in the shell's journal" \
     "hub_opens:FAIL: the shell opened a Hub (it stays open over Home and fails the checks after this one: reset it with vm-goto.ps1 home): ruya-shell: player 1's controller is gone" \
     "gain0:FAIL: ui.json's uiSoundGain is 0: the UI sounds channel is at 0" \
     "delete_fails:FAIL: DeleteProfile p2: suu \"not-allowed\" 0 0"; do

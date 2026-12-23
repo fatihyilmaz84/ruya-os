@@ -226,12 +226,14 @@ qt_add_qml_module(ruyashell
         qml/MediaPage.qml
         qml/StorePage.qml
         qml/AppDetailPage.qml
+        qml/AppDetailHeader.qml
         qml/ArtGrid.qml
         qml/LibraryCardState.qml
         qml/HeroBlock.qml
         qml/HomeColumn.qml
         qml/HomeRow.qml
         qml/HomeRowModel.qml
+        qml/HomeReorder.qml
         qml/HomePane.qml
         qml/IdModel.qml
         qml/OptionsMenu.qml

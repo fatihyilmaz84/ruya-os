@@ -66,6 +66,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             hooks.setLanguage("en")
+            hooks.setUiScale(1)
             Lifecycle.mockReset()
             RomsManage.mockReset()
             for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, hasAppSpy, fixSpy, setSystemSpy, candidatesSpy])
@@ -80,6 +81,17 @@ Item {
 
         function press(key) {
             keyClick(key)
+        }
+
+        // Waits until everything handed to Qt.callLater so far has run: this one is behind it.
+        property bool calledLater: false
+        function onCalledLater() {
+            calledLater = true
+        }
+        function passCallLater() {
+            calledLater = false
+            Qt.callLater(onCalledLater)
+            tryVerify(() => calledLater)
         }
 
         function hintTexts(app) {
@@ -127,25 +139,22 @@ Item {
 
         // ---- the facts -------------------------------------------------------------------------------
 
-        // A single ROM: the header (system, region, Identified, the size), the three buttons and the details in order.
+        // A single ROM: the header (title, system and size, no badge), the three buttons and the details in order.
         function test_a_single_rom_shows_its_facts() {
             RomsManage.mockPut([{ id: alpha, hashes: { sha1: "4f1a09c2" + "0123456789abcdef0123456789ab" + "c2e9" } }])
             const app = gameApp(alpha, "Alpha Quest")
             const page = app.page
             compare(page.title, "Alpha Quest")
-            compare(textOf(page, "gameSystem"), "Nintendo Entertainment System")
-            compare(textOf(page, "gameRegion"), "Europe")
-            verify(child(page, "gameSystem").properName && child(page, "gameRegion").properName, "names keep their own capitals")
-            compare(textOf(page, "gameIdentified"), "Identified")
-            compare(child(page, "gameIdentified").kind, "success")
-            verify(!shownIn(page, "gameUnavailable"), "a complete game has no Unavailable badge")
-            compare(child(page, "gameHeader").lineLabel.text, "41 kB")
+            compare(child(page, "gameHeader").titleLabel.text, "Alpha Quest")
+            verify(!child(app, "pageTitle").visible && !child(app, "librarySize").visible, "the page has the screen: its own title, no library size")
+            verify(!shownIn(page, "gameUnavailable") && !shownIn(page, "gameUnidentified"), "a badge only says what is wrong")
+            compare(child(page, "gameHeader").factsLabel.text, "Nintendo Entertainment System · 41 kB")
             compare(child(page, "gamePlay").text, "Play")
             compare(child(page, "gameFix").text, "Fix match…")
             compare(child(page, "gameDelete").text, "Delete…")
-            const facts = ["file", "match", "size", "region", "fingerprint", "added"]
-            const labels = ["File", "Matched as", "Size", "Region", "Fingerprint", "Added"]
-            const values = ["Alpha Quest (Europe).nes", "Alpha Quest", "41 kB", "Europe", "SHA-1 4F1A 09C2 … C2E9", "1 Dec 2025"]
+            const facts = ["file", "match", "size", "region", "added", "fingerprint"]
+            const labels = ["File", "Matched as", "Size", "Region", "Added", "Fingerprint"]
+            const values = ["Alpha Quest (Europe).nes", "Alpha Quest", "41 kB", "Europe", "1 Dec 2025", "SHA-1 4F1A 09C2 … C2E9"]
             facts.forEach((key, i) => {
                 compare(child(page, "gameFact_" + key).label, labels[i])
                 compare(child(page, "gameFact_" + key).value, values[i])
@@ -157,14 +166,14 @@ Item {
         function test_a_set_shows_its_discs_and_files() {
             const app = gameApp(gamma, "Gamma Saga")
             const page = app.page
-            compare(child(page, "gameHeader").lineLabel.text, "2 discs · 1.4 GB")
+            compare(child(page, "gameHeader").factsLabel.text, "PlayStation · 2 discs · 1.4 GB")
             compare(child(page, "gameFact_discs").value, "2")
             compare(child(page, "gameFact_files").value, "5")
             verify(findChild(page, "gameFact_file") === null, "a set has no File row")
             compare(child(page, "gameFact_region").value, "Japan")
             verify(shownIn(page, "gameFiles"), "a set has its Files block")
             hooks.setLanguage("tr")
-            compare(child(page, "gameHeader").lineLabel.text, "2 disk · 1,4 GB")
+            compare(child(page, "gameHeader").factsLabel.text, "PlayStation · 2 disk · 1,4 GB")
             compare(child(page, "gameFact_discs").label, "Diskler")
             compare(child(page, "gameFact_files").label, "Dosyalar")
             compare(child(page, "gameFact_match").label, "Eşleşen")
@@ -174,26 +183,25 @@ Item {
             compare(child(page, "gameFact_added").label, "Eklendi")
             compare(child(page, "gameFact_added").value, "1 Ara 2025")
             compare(child(page, "gameFact_fingerprint").value, "SHA-1 CCCC CCCC … CCCC")
-            compare(textOf(page, "gameIdentified"), "Tanındı")
             compare(child(page, "gameFix").text, "Eşleştir…")
             compare(child(page, "gameDelete").text, "Sil…")
             compare(child(page, "gamePlay").text, "Oyna")
             verify(findChild(page, "gamePlayReason") === null, "no line sends the player to Games (RUY-1416)")
         }
 
-        // A game with no match: the warning badge, "No match" in warningText, no region ("—"), no region badge.
+        // A game with no match: the warning badge, "No match" in warningText, no region ("—").
         function test_an_unidentified_game_says_no_match() {
             const app = gameApp(dump, "unknown-dump")
             const page = app.page
-            compare(textOf(page, "gameIdentified"), "Not identified")
-            compare(child(page, "gameIdentified").kind, "warning")
-            verify(!shownIn(page, "gameRegion"), "no region, no region badge")
+            verify(shownIn(page, "gameUnidentified"))
+            compare(textOf(page, "gameUnidentified"), "Not identified")
+            compare(child(page, "gameUnidentified").kind, "warning")
             compare(child(page, "gameFact_match").value, "No match")
             compare(child(page, "gameFact_match").valueColor, Theme.warningText)
             compare(child(page, "gameFact_region").value, "—")
             compare(child(page, "gameFact_size").valueColor, Theme.text)
             hooks.setLanguage("tr")
-            compare(textOf(page, "gameIdentified"), "Tanınmadı")
+            compare(textOf(page, "gameUnidentified"), "Tanınmadı")
             compare(child(page, "gameFact_match").value, "Eşleşme yok")
             compare(child(page, "gameFact_region").value, "—")
         }
@@ -315,27 +323,30 @@ Item {
 
         // ---- the art ---------------------------------------------------------------------------------
 
-        // The entry's box art, whole on a ground of its own colour (a standing picture on a wide art); without one the letter.
+        // The entry's box art fills the cover, and is behind the page too; without one the letter, and the plain ground.
         // The page reads its game again in place: a cover that could not be had then comes, a deleted one goes; the focus stays.
         function test_the_art_is_the_games_box_art() {
             RomsManage.mockPut([{ id: gamma, art: "game1" }])
             RomsManage.mockArt(gamma, "left-out")
             const app = gameApp(gamma, "Gamma Saga")
             const page = app.page
-            const art = child(page, "gameArt")
+            const art = child(page, "gameHeaderCover")
             tryCompare(art, "imageStatus", Image.Error, 5000)
             verify(shownIn(page, "artMonogram"), "the letter while there is no cover")
             RomsManage.mockArt(gamma, "")
             RomsManage.mockPut([{ id: gamma, region: "Europe" }])
             tryVerify(() => art.pictureShown, 5000, "the cover, on the same page")
-            verify(art.fitted, "whole")
+            verify(!art.fitted, "it fills the cover")
             verify(!shownIn(page, "artMonogram"))
-            tryVerify(() => art.sampled, 5000, "its colour is the ground's")
+            const behind = child(app, "gameArtwork")
+            tryVerify(() => behind.has, 5000, "and is behind the page")
+            compare(behind.cover, art.picture)
             verify(child(page, "gamePlay").activeFocus)
             compare(RomsManage.mockArtState().calls.length, 2)
             RomsManage.deleteArtwork()
             tryCompare(art, "picture", "")
             verify(shownIn(page, "artMonogram"), "the letter again")
+            verify(!behind.has, "and the plain ground")
             verify(child(page, "gamePlay").activeFocus)
         }
 
@@ -353,7 +364,7 @@ Item {
             tryCompare(findChild(card, "artImage"), "status", Image.Ready)
             press(Qt.Key_Return)
             tryVerify(() => app.stack.length === 3)
-            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown, 5000)
             compare(RomsManage.mockArtState().calls.length, 1, "the cover was read once")
             press(Qt.Key_Escape)
             tryVerify(() => app.stack.length === 2)
@@ -376,7 +387,7 @@ Item {
             RomsManage.mockArt(gamma, "")
             press(Qt.Key_Return)
             tryVerify(() => app.stack.length === 3)
-            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown, 5000)
             press(Qt.Key_Escape)
             tryVerify(() => card.focused, 2000, "Back lands on the card")
             tryCompare(findChild(card, "artImage"), "status", Image.Ready, 5000, "with the cover")
@@ -449,27 +460,28 @@ Item {
             press(Qt.Key_Left)
             verify(child(page, "gameFact_discs").activeFocus)
             compare(hintTexts(app).join("|"), "Back|Tabs", "A does nothing on a fact")
-            tryVerify(() => viewport.offset > 0 && Math.abs(viewport.offset - child(page, "gameDetails").y) < 1, 2000, "Details is at the top")
             const depth = viewport.offset
+            verify(depth > 0, "the column moves up")
+            compare(viewport.restAt, 118, "a heading rests 64 u under the safe area's top")
+            compare(depth, Math.min(child(page, "gameDetails").y - 118, viewport.column.height - viewport.viewHeight), "Details is there, or the column at its end")
             press(Qt.Key_Return)
             press(Qt.Key_Down)
             verify(child(page, "gameFact_match").activeFocus)
             press(Qt.Key_Down)
             verify(child(page, "gameFact_region").activeFocus)
             press(Qt.Key_Down)
-            verify(child(page, "gameFact_added").activeFocus, "the last row has one fact")
+            verify(child(page, "gameFact_fingerprint").activeFocus, "the last row has one fact")
             press(Qt.Key_Down)
-            verify(child(page, "gameFact_added").activeFocus, "Down at the last stop does nothing")
+            verify(child(page, "gameFact_fingerprint").activeFocus, "Down at the last stop does nothing")
             press(Qt.Key_Right)
-            verify(child(page, "gameFact_added").activeFocus)
+            verify(child(page, "gameFact_fingerprint").activeFocus)
             // The last row of facts scrolls on to the end of the column: the set's flat Files rows below it are seen, the fact too.
-            tryVerify(() => viewport.offset > depth, 2000, "the column went on to its end")
-            compare(viewport.offset, viewport.column.height - viewport.viewHeight, "and stopped there")
+            compare(viewport.offset, viewport.column.height - viewport.viewHeight, "the column went on to its end")
             tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
             const files = child(page, "gameFilesBlock")
             verify(files.mapToItem(viewport, 0, files.height).y <= viewport.viewHeight + 0.5, "the Files rows are in view")
-            const added = child(page, "gameFact_added")
-            verify(added.mapToItem(viewport, 0, 0).y >= 0, "and so is the fact the focus is on")
+            const last = child(page, "gameFact_fingerprint")
+            verify(last.mapToItem(viewport, 0, 0).y >= 0, "and so is the fact the focus is on")
             compare(app.stack.length, 2)
             for (let i = 0; i < 4; ++i)
                 press(Qt.Key_Up)
@@ -511,6 +523,261 @@ Item {
             compare(cards.currentKey("entryId"), gamma, "the card the game was opened from")
         }
 
+        // ---- the whole screen (04 §5.16, RUY-2152) ------------------------------------------------------
+
+        // The header stands where the design has it on the screen, at every UI size: the cover's left edge on the safe area's, its
+        // bottom by the hint shade, the first block 64 u under it. The tab bar shows while nothing of the page stands at its height.
+        function test_the_header_stands_on_the_screen_data() {
+            const rows = []
+            for (const size of [[1280, 720], [1920, 1080], [3840, 2160]])
+                for (const ui of [1, 1.25, 1.5, 2])
+                    rows.push({ tag: size[1] + "p " + ui * 100 + " %", w: size[0], h: size[1], ui: ui })
+            return rows
+        }
+        function test_the_header_stands_on_the_screen(data) {
+            hooks.setUiScale(data.ui)
+            RomsManage.mockPut([{ id: gamma, available: false, missing: ["Gamma Saga (Disc 2).bin"] }])
+            const app = gameApp(gamma, "Gamma Saga", data.w, data.h)
+            const header = child(app.page, "gameHeader")
+            const u = app.u
+            const vh = 1080 / data.ui
+            const shade = vh * 0.95 - 128
+            const bottom = Math.max(shade - 196, Math.min(vh * 0.05 + 24 + 396, shade - 28))
+            const at = item => item.mapToItem(app, 0, 0)
+            fuzzyCompare(child(app, "hintShade").y / u, shade, 0.01)
+            fuzzyCompare(at(header).x, app.marginX, 0.01)
+            fuzzyCompare(at(header).y, 0, 0.01, "its coordinates are the screen's")
+            fuzzyCompare(header.coverBottom / u, bottom, 1)
+            compare(child(app, "gameHeaderCover").visible, data.ui < 2)
+            tryVerify(() => Math.abs(at(child(app, "gameDetails")).y - header.coverBottom - Theme.spaceXxl * u) < 0.5, 2000, "the first block")
+            verify(header.textTop >= app.marginY + Theme.spaceM * u - 0.5)
+            const art = child(app, "gameArtwork")
+            compare(Qt.rect(at(art).x, at(art).y, art.width, art.height), Qt.rect(0, 0, data.w, data.h))
+            fuzzyCompare(art.textRight, app.marginX + header.textRight, 0.01)
+            // Missing file, Unavailable: said at every size, by the status line at least.
+            verify(shownIn(app.page, "gameMissing"))
+            const bar = child(app, "tabBar")
+            tryCompare(bar, "opacity", data.ui === 1 ? 1 : 0)
+            press(Qt.Key_Up)
+            verify(bar.activeFocus)
+            tryCompare(bar, "opacity", 1, 2000, "Up brings it back")
+            press(Qt.Key_Down)
+            verify(child(app, "gamePlay").activeFocus)
+            tryCompare(bar, "opacity", data.ui === 1 ? 1 : 0)
+        }
+
+        // Down to the facts: the column takes the bar's place, the artwork goes soft, and Back's page has bar and title again.
+        function test_the_bar_gives_way_to_a_scrolled_column() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const bar = child(app, "tabBar")
+            compare(bar.opacity, 1)
+            verify(!child(app, "gameArtwork").blockFocused)
+            press(Qt.Key_Down)
+            tryCompare(bar, "opacity", 0)
+            verify(child(app, "gameArtwork").blockFocused)
+            const header = child(app, "gameHeader")
+            tryCompare(header, "opacity", 0, 2000, "nothing of the header is left under the resting line")
+            press(Qt.Key_Up)
+            tryCompare(bar, "opacity", 1)
+            press(Qt.Key_Down)
+            press(Qt.Key_Escape)
+            tryCompare(app.stack, "length", 1)
+            tryCompare(bar, "opacity", 1)
+            verify(child(app, "pageTitle").visible && child(app, "librarySize").visible)
+            tryVerify(() => findChild(app, "gameArtwork") === null, 2000, "the artwork goes with its page")
+        }
+
+        // A short page moves up only to its own end: the header is still in view and stays readable.
+        function test_a_header_still_in_view_stays() {
+            const app = gameApp(alpha, "Alpha Quest")
+            press(Qt.Key_Down)
+            verify(child(app, "gameViewport").offset > 0)
+            verify(!child(app, "gameViewport").passed(child(app, "gameHeader")))
+            compare(child(app, "gameHeader").opacity, 1)
+        }
+
+        // At every UI size, each stop of the page is whole in the view when it has the focus: under the safe area's top and over
+        // the hint shade; and the way down shows every file of the set (at 175 and 200 % they do not fit under the last fact).
+        function test_the_focused_stop_is_always_in_view_data() {
+            const rows = []
+            for (const ui of [1, 1.1, 1.25, 1.5, 1.75, 2])
+                for (const files of [2, 5, 6, 9])
+                    rows.push({ tag: ui * 100 + " %, " + files + " files", ui: ui, files: files })
+            return rows
+        }
+        function test_the_focused_stop_is_always_in_view(data) {
+            hooks.setUiScale(data.ui)
+            const names = ["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue", "g.bin", "h.cue", "i.bin"].slice(0, data.files)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(names) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const viewport = child(app, "gameViewport")
+            const shade = child(app, "hintShade").y + 0.5
+            const inView = item => item.mapToItem(app, 0, 0).y >= app.marginY && item.mapToItem(app, 0, item.height).y <= shade
+            const seen = []
+            const filesSeen = {}
+            for (let step = 0; step < 9; ++step) {
+                press(Qt.Key_Down)
+                if (seen.includes(app.Window.activeFocusItem.objectName))
+                    break
+                seen.push(app.Window.activeFocusItem.objectName)
+                tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
+                verify(inView(app.Window.activeFocusItem), seen[step])
+                for (let i = 0; i < Math.min(6, data.files); ++i)
+                    filesSeen[i] = filesSeen[i] || inView(child(app, "gameMember_" + i))
+            }
+            verify(seen.includes("gameFact_fingerprint"), seen.join(", "))
+            for (let i = 0; i < Math.min(6, data.files); ++i)
+                verify(filesSeen[i], "file " + i + " of " + data.files + ": " + seen.join(", "))
+        }
+
+        // A set that fits is only listed; at 200 % the block takes the focus and A shows the names, whole.
+        function test_the_files_are_a_stop_where_they_do_not_fit() {
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const files = child(app, "gameFilesBlock")
+            verify(!files.enabled)
+            hooks.setUiScale(2)
+            tryVerify(() => files.enabled)
+            verify(!child(app, "gameFilesMore").visible, "nothing is left out")
+            files.forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => child(app, "gameFilesSheet").shown)
+            press(Qt.Key_Escape)
+            tryVerify(() => files.activeFocus)
+            hooks.setUiScale(1)
+            tryVerify(() => child(app, "gameFact_fingerprint").activeFocus, 2000, "no stop any more: the focus goes to the last fact")
+        }
+
+        // The set shrinks to two files while its sheet is open, so the block under it is no stop any more: the sheet keeps the
+        // focus and its Back closes it alone; the block cannot take the focus back, so the page's first button has it.
+        function test_the_page_changing_under_the_sheet_leaves_it_the_focus() {
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b", "c", "d", "e", "f", "g"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const files = child(app, "gameFilesBlock")
+            tryVerify(() => files.enabled)
+            files.forceActiveFocus()
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFilesSheet")
+            tryVerify(() => sheet.activeFocus)
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b"]) }])
+            tryVerify(() => !files.enabled)
+            passCallLater()
+            verify(sheet.activeFocus, "the open sheet keeps the focus")
+            press(Qt.Key_Escape)
+            verify(!sheet.shown)
+            compare(app.stack.length, 2, "Back closed the sheet, not the page")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the block is gone: the focus goes to the page's first button")
+        }
+
+        // At 200 % quick presses end on the files, and the focus stays there, also when the language changes.
+        function test_the_files_keep_the_focus() {
+            hooks.setUiScale(2)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", members: filesOf(["a.m3u", "b.cue", "c.bin", "d.cue", "e.bin", "f.cue"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            const files = child(app, "gameFilesBlock")
+            verify(files.activeFocus)
+            const viewport = child(app, "gameViewport")
+            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
+            verify(files.activeFocus, "and once the page is laid out")
+            hooks.setLanguage("tr")
+            tryVerify(() => !isPolishScheduled(viewport.column))
+            verify(files.activeFocus, "and in the other language")
+        }
+
+        // The fingerprint is whole at every UI size: beside another fact, or in a row of its own.
+        function test_the_fingerprint_is_never_cut_data() {
+            return [{ tag: "100 %", ui: 1, wide: false }, { tag: "200 %", ui: 2, wide: true }]
+        }
+        function test_the_fingerprint_is_never_cut(data) {
+            hooks.setUiScale(data.ui)
+            const app = gameApp(alpha, "Alpha Quest")
+            const fact = child(app, "gameFact_fingerprint")
+            const region = child(app, "gameFact_region")
+            const added = child(app, "gameFact_added")
+            verify(!findChild(fact, "value").truncated)
+            fuzzyCompare(fact.width, data.wide ? child(app, "gameDetails").width : region.width, 0.5)
+            const places = ["file", "match", "size", "region", "added", "fingerprint"].map(k => child(app, "gameFact_" + k))
+            for (const a of places)
+                for (const b of places)
+                    verify(a === b || a.y !== b.y || a.x + a.width <= b.x || b.x + b.width <= a.x, a.objectName + " over " + b.objectName)
+            region.forceActiveFocus()
+            press(Qt.Key_Down)
+            verify(data.wide ? added.activeFocus : fact.activeFocus)
+            press(Qt.Key_Down)
+            verify(fact.activeFocus, "Down ends on the last row")
+            press(Qt.Key_Up)
+            verify(data.wide ? added.activeFocus : region.activeFocus)
+        }
+
+        // The focused tab bar over the title or a badge: those fade out, by where they really stand; Down brings them back.
+        function test_the_focused_bar_never_lies_on_words_data() {
+            const rows = []
+            for (const ui of [1, 1.1, 1.25, 1.5, 1.75, 2])
+                for (const badge of [false, true])
+                    rows.push({ tag: ui * 100 + " %" + (badge ? ", a badge" : ""), ui: ui, badge: badge })
+            return rows
+        }
+        function test_the_focused_bar_never_lies_on_words(data) {
+            hooks.setUiScale(data.ui)
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", available: !data.badge, missing: data.badge ? ["Gamma Saga (Disc 2).bin"] : [] }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const header = child(app, "gameHeader")
+            const title = child(app, "gameHeaderTitleBox")
+            const bar = child(app, "tabBar")
+            for (const part of ["gameHeaderLines", "gameHeaderStatus", "gameHeaderBadges", "gameHeaderButtonRow"])
+                tryVerify(() => !isPolishScheduled(child(app, part)), 2000, part + " has placed its items")
+            const at = [header.textTop, header.coverTop, header.coverBottom]
+            compare(title.opacity, 1)
+            const badges = child(app, "gameHeaderBadges")
+            const barBottom = bar.mapToItem(app, 0, bar.height).y
+            const barRight = bar.mapToItem(app, bar.width, 0).x
+            const under = item => item.visible && item.mapToItem(app, 0, 0).y < barBottom && item.mapToItem(app, 0, 0).x < barRight
+            const covered = under(title) || under(badges)
+            press(Qt.Key_Up)
+            verify(bar.activeFocus)
+            tryCompare(title, "opacity", covered ? 0 : 1)
+            compare(header.titleCovered, covered)
+            if (data.ui === 1 || data.ui === 2)
+                compare(covered, data.ui === 2)
+            compare([header.textTop, header.coverTop, header.coverBottom], at)
+            verify(!under(header.actionItems()[0]))
+            press(Qt.Key_Down)
+            verify(child(app, "gamePlay").activeFocus)
+            tryCompare(title, "opacity", 1)
+        }
+
+        // The size in the header is the one of its row, in the language of the moment (a single file has no other word there).
+        function test_the_header_follows_the_language() {
+            const app = gameApp(dump, "Pale Ghost")
+            const line = child(app, "gameHeader").factsLabel
+            verify(line.text.endsWith("24.6 kB"), line.text)
+            hooks.setLanguage("tr")
+            verify(line.text.endsWith("24,6 kB"), line.text)
+        }
+
+        // The cover and the artwork behind the page are one picture: the door is asked for it at most once.
+        function test_the_cover_is_fetched_once_for_header_and_artwork() {
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", art: "onefetch" }])
+            RomsManage.mockArt(gamma, "600x900")
+            const before = RomsManage.mockArtState().calls.length
+            const app = gameApp(gamma, "Gamma Saga")
+            tryVerify(() => child(app.page, "gameHeaderCover").pictureShown && child(app, "gameArtwork").presence === 1, 5000)
+            compare(RomsManage.mockArtState().calls.length - before, 1)
+        }
+
+        // The latest two lines show: a profile that is no admin still reads why Play is dimmed and what was refused last.
+        function test_the_reasons_come_before_what_is_always_so() {
+            RomsManage.mockPut([{ id: gamma, available: false, missing: ["Gamma Saga (Disc 2).bin"] }])
+            const app = gameApp(gamma, "Gamma Saga")
+            app.page.settings.notAdmin = true
+            verify(shownIn(app.page, "gameAdminOnly") && shownIn(app.page, "gameMissing"))
+            app.page.deleting.problem = "busy"
+            verify(shownIn(app.page, "gameMissing") && shownIn(app.page, "gameRefusal"))
+            verify(!shownIn(app.page, "gameAdminOnly"))
+        }
+
         // ---- the entry changes ----------------------------------------------------------------------
 
         // EntriesChanged that names this entry: the page reads it again (one call) and shows the new facts; the focus stays on
@@ -548,7 +815,7 @@ Item {
             const app = gameApp(alpha, "Alpha Quest")
             RomsManage.mockPut([{ id: alpha, title: "Alpha Quest Deluxe" }])
             tryCompare(app.page, "title", "Alpha Quest Deluxe")
-            compare(child(app, "pageTitle").text, "Alpha Quest Deluxe")
+            compare(child(app.page, "gameHeader").titleLabel.text, "Alpha Quest Deluxe")
         }
 
         // The entry goes while the page is open: the frame takes the page away.
@@ -590,7 +857,7 @@ Item {
             compare(entriesSpy.count - before, 1, "Try again read the game once")
             tryCompare(app.page, "condition", "ready")
             tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the page is on Play")
-            compare(textOf(app.page, "gameSystem"), "PlayStation")
+            verify(child(app.page, "gameHeader").factsLabel.text.startsWith("PlayStation"))
         }
 
         // Try again stays busy until the game's own answer is in, not only the library's (RUY-1645): the button is dimmed and the
@@ -1690,6 +1957,24 @@ Item {
             tryVerify(() => !shownIn(app.page, "gameRefusal"), 2000, "an app came: the refusal is gone")
         }
 
+        // Play was alive, the shell said "no-app", and the read right after it failed; then an app is installed. The next showing's
+        // "ok" clears the sentence, though no "ok" ever said there was none.
+        function test_an_app_that_came_after_the_refusals_own_read_failed_clears_it() {
+            const app = playableApp([], ["A Port"])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            RomsManage.mockFail("HasApp", "failed")
+            verify(RomsManage.mockAnswer("no-app"))
+            tryCompare(hasAppSpy, "count", 2)
+            playIs(app, false, "a failed read dims nothing")
+            verify(shownIn(app.page, "gameRefusal"))
+            RomsManage.mockFail("HasApp", "")
+            app.visible = false
+            app.visible = true
+            tryCompare(hasAppSpy, "count", 3)
+            tryVerify(() => !shownIn(app.page, "gameRefusal"), 2000, "Play is alive and nothing says otherwise")
+        }
+
         // Each profile is told by the console what it may play: the page asks as whoever runs it, and keeps nothing of the
         // profile before.
         function test_two_profiles_each_read_their_own_answer() {
@@ -1902,6 +2187,14 @@ Item {
             focusOnFixRow(sheet)
         }
 
+        // Down to the page's end, once it is laid out and shown; the glide has landed.
+        function finishDownToTheEnd(app) {
+            tryCompare(child(app, "gameDetails"), "opacity", 1)
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
+        }
+
         // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
         function finishFixNoSystems(app) {
             const sheet = openFixSheet(app)
@@ -1963,7 +2256,15 @@ Item {
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
                 { name: "cover", id: gamma, title: "Lanternfall",
                   prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]); RomsManage.mockArt(gamma, "600x900") },
-                  finish: app => { tryVerify(() => child(app.page, "gameArt").pictureShown && child(app.page, "gameArt").sampled, 5000) } },
+                  finish: app => { tryVerify(() => child(app, "gameArtwork").presence === 1, 5000) } },
+                { name: "long", id: gamma, title: "x",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "The Long Road Home: Tales of the Ninth Lantern" }]), finish: app => {} },
+                // The tab bar has the focus: over the cover from 125 %.
+                { name: "tabs", id: gamma, title: "Lanternfall",
+                  prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]); RomsManage.mockArt(gamma, "600x900") },
+                  finish: app => { tryVerify(() => child(app.page, "gameHeader").cover.picture !== "")
+                                   press(Qt.Key_Up); tryCompare(child(app, "tabBar"), "opacity", 1)
+                                   tryCompare(child(app, "gameHeaderTitleBox"), "opacity", child(app, "gameHeader").titleCovered ? 0 : 1) } },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
                 { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},
@@ -1975,7 +2276,11 @@ Item {
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]),
-                  finish: app => { child(app, "gameFact_added").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                  finish: app => { child(app, "gameFact_fingerprint").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                // The way down to its end: at 200 % the last file is only seen there.
+                { name: "set-files", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 6)) }]),
+                  finish: app => finishDownToTheEnd(app) },
                 { name: "gone", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
                   finish: app => {} },
@@ -2022,13 +2327,18 @@ Item {
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
-                for (const setup of shotSetups()) {
+            // Every setup at 100 %, the header's own states at the larger UI sizes too.
+            const header = ["game", "cover", "gone", "std", "unid", "set-end", "set-files", "tabs"]
+            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
+                                { w: 1920, h: 1080, tag: "1080-125", ui: 1.25 }, { w: 1920, h: 1080, tag: "1080-150", ui: 1.5 },
+                                { w: 1920, h: 1080, tag: "1080-200", ui: 2 }]) {
+                for (const setup of shotSetups().filter(s => size.ui === undefined || header.includes(s.name))) {
                     // A setup that is `inLanguage` is built once per language, the language set first; the others once,
                     // photographed in both.
                     for (const langs of setup.inLanguage ? [["en"], ["tr"]] : [["en", "tr"]]) {
                         init()
                         hooks.setLanguage(langs[0])
+                        hooks.setUiScale(size.ui ?? 1)
                         setup.prepare()
                         const app = gameApp(setup.id, setup.title, size.w, size.h)
                         setup.finish(app)

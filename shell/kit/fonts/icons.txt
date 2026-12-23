@@ -62,6 +62,11 @@ filter_list e152
 sort e164
 apps e5c3
 home e9b2
+open_with e89f
+swap_vert e8d5
+download f090
+help e8fd
+note_add e89c
 # Our own glyphs (T-199, RUY-491; scripts/add-pad-glyphs.py): the name, a private-use code point Material
 # does not use, and the word ruya. They are not downloaded: one per silhouette in shell/art/pads/
 # (pad_<file stem>, in the order of the stems), drawn from its SVG into both cuts.

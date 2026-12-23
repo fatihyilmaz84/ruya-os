@@ -76,6 +76,18 @@ SettingControl {
                    : (value !== "" ? valueText.width + Theme.spaceS * u : 0)
                      + ((hasEndMark ? markWidth : 0) + endInset - Theme.spaceL) * u
 
+    // How wide the value may be in a row this wide. It never takes more than half the row (04 §5), so the label always stays
+    // readable; a longer one is elided. The label comes first (RUY-609): the value gets only what the label leaves (its whole
+    // width, the gap and the mark), but at least a quarter of the row, and then the label elides instead.
+    function valueRoom(rowWidth) {
+        const labelLeaves = rowWidth - labelLeft - labelWanted - Theme.spaceS * u - (endInset + (hasEndMark ? markWidth : 0)) * u
+        return Math.min(rowWidth * 0.5, Math.max(rowWidth * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
+    }
+    // The value would be whole in a row this wide: for a page that gives a row more room only then (internal).
+    function holdsValue(rowWidth) {
+        return valueText.implicitWidth <= valueRoom(rowWidth)
+    }
+
     Text {
         id: valueText
         objectName: "value"
@@ -86,12 +98,7 @@ SettingControl {
             rightMargin: (row.hasEndMark ? Theme.spaceXxs : row.endInset) * row.u
             verticalCenter: parent.verticalCenter
         }
-        // A value never takes more than half the row (04 §5), so the label always stays readable; a longer one is elided.
-        // The label comes first (RUY-609): the value gets only what the label leaves (its whole width, the gap and the
-        // mark), but at least a quarter of the row, and then the label elides instead.
-        readonly property real labelLeaves: row.width - row.labelLeft - row.labelWanted -Theme.spaceS * row.u
-                                            - (row.endInset + (row.hasEndMark ? row.markWidth : 0)) * row.u
-        width: Math.min(implicitWidth, row.width * 0.5, Math.max(row.width * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
+        width: Math.min(implicitWidth, row.valueRoom(row.width))
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight
         textFormat: Text.PlainText      // a value may be a name from a drive (a wallpaper): never markup

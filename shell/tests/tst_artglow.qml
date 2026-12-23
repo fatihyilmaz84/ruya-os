@@ -636,7 +636,13 @@ Item {
             // The card's place in its row, not its drawn corner: that moves out as the focus scale grows.
             const at = card.parent.mapToItem(find("storeRows"), card.x, card.y)
             verify(at.x >= pad - 0.5, "room left of the first card: " + at.x + " >= " + pad)
-            verify(at.y >= Math.min(Theme.glowPad, Theme.spaceM) * u - 0.5, "room above the first row: " + at.y)
+            // Above, the room is over the first row's title, not over the card (which the title already pushes down).
+            let first = row
+            while (first && !("slotY" in first))
+                first = first.parent
+            verify(first, "the row the cards are in")
+            fuzzyCompare(first.mapToItem(find("storeRows"), 0, 0).y, Math.min(Theme.glowPad, Theme.spaceM) * u, 0.5,
+                         "the room above the first row")
             const shadow = findChild(card, "cardLiftShadow")
             compare(shadow.halo, true)
             tryCompare(shadow, "glowMix", 1, 3000)

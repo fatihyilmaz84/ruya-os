@@ -224,11 +224,33 @@ QtObject {
     function badgeFill(c) { return Qt.rgba(c.r, c.g, c.b, badgeFillAlpha) }
 
     readonly property real safeArea: ThemeSource.safeArea   // fraction of width/height
+    // The band a modal part lives in (04 §5.15), in pixels: from the top safe edge down to `spaceM` over a HintBar on
+    // the bottom safe margin (`hintBand` over the bottom safe edge). `height` is the window's, `u` the window's unit
+    // (the one the hint bar has), not a fitted one. Experimental for apps: hintBand, bandTop, bandBottom.
+    function hintBand(u) { return (glyphSize + spaceM) * u }
+    function bandTop(height) { return height * safeArea }
+    function bandBottom(height, u) { return height - height * safeArea - hintBand(u) }
+    // Internal (the kit and the shell's PIN pad): a part centred on the screen that may not fit the band draws in
+    // `u * bandFit(..)` (`part`: its height at `u`; never up, exactly 1 when it fits, never under 0; 1 while `height`
+    // or `part` is 0) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
+    // inside, or while `height` is 0).
+    function bandFit(height, u, part) {
+        if (!(height > 0) || !(part > 0))
+            return 1
+        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height)) / part))
+    }
+    function bandShift(height, u, part) {
+        if (!(height > 0))
+            return 0
+        const centred = (height - part) / 2
+        return Math.max(bandTop(height), Math.min(centred, bandBottom(height, u) - part)) - centred
+    }
     // UI size (T-198, 04 §2): a factor on the 1080p unit (height / 1080). The owner's choice
     // (100, 125, 150, 200 %) or, on Auto, what the screen's physical size asks for: 1 on a TV read
     // from the sofa, less on a smaller, nearer monitor. Shell.u multiplies it in.
     readonly property real uiScale: ThemeSource.uiScale
     readonly property real focusScale: 1.08
+    readonly property real liftScale: 1.12        // a card that is picked up to be moved (04 §5.7)
 
     readonly property bool reducedMotion: ThemeSource.reducedMotion
     // One global motion scale (04 §3.8): every duration token below is its base value times this.
@@ -331,6 +353,7 @@ QtObject {
     // Shadows: offset and blur in design px (multiply by u), alpha of black. The pill's offset and
     // blur follow its height: offset 0.18 h, blur min(0.6 h, 40).
     readonly property var shadowLift: ({ offsetY: 14, blur: 34, alpha: 0.60 * tok("shadowStrength") })    // focused card
+    readonly property var shadowMove: ({ offsetY: 28, blur: 64, alpha: 0.70 * tok("shadowStrength") })    // what is picked up to be moved (04 §5.7)
     readonly property var shadowPanel: ({ offsetY: 10, blur: 30, alpha: 0.35 * tok("shadowStrength") })   // glass panels, modals, toasts
     readonly property var shadowPill: ({ offsetFactor: 0.18, blurFactor: 0.6, blurMax: 40, alpha: 0.27 * tok("shadowStrength") })   // top bar, pills
 

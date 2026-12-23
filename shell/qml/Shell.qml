@@ -813,7 +813,12 @@ FocusScope {
     }
     Connections {
         target: systemPanel
-        function onOpenChanged() { if (systemPanel.open) root.endWindowGap() }
+        function onOpenChanged() {
+            if (systemPanel.open)
+                root.endWindowGap()
+            else
+                root.lostPadHubInstance = ""
+        }
     }
     Connections {
         target: Session
@@ -823,6 +828,7 @@ FocusScope {
             if (root.stopPadHold !== "" && !Session.running.some(r => r.instance === root.stopPadHold))
                 root.stopPadHold = ""       // the record is gone without an AppExited: nothing is left to hold
             root.endReturnWithItsGame()
+            root.closeLostPadHubOfEndedGame()
         }
     }
     // The front window's instance lookup is pending (InputRoute holds the route meanwhile).
@@ -1636,13 +1642,41 @@ FocusScope {
     // Home or a page nothing opens. Only the start of the hold counts (Input.players: `held`).
     // While "Who's playing?" is open (it pauses the game already and holds the focus) the Hub waits: it
     // opens when the prompt closes, if seat 1 is still held then (RUY-122 round 2).
+    // A game that ended keeps its window for a moment (Session1 and the compositor tell it in no order), so no
+    // Hub opens over one, and a Hub the lost pad opened closes when its game leaves Session.running, unless the
+    // player has gone into a panel or the power choices (it works over Home too, and B closes it), or another
+    // running app is or would come in front while player 1's seat is held (the Hub is then that app's).
     property bool player1Held: false
     property bool lostPadHubPending: false
+    property string lostPadHubInstance: ""    // the game the lost-pad Hub opened over, while that Hub is open
     function openLostPadHub() {
         if (thermalPolicy.noticeShown)
             return                              // its game is being closed, and the notice keeps the keys
+        const front = focusedApp ? recordOf(focusedApp) : undefined
+        if (front && front.instance !== "" && !Session.running.some(r => r.instance === front.instance))
+            return                              // the game has ended: only its window is left
         console.info("ruya-shell: player 1's controller is gone: the Hub opens over the game")
+        const run = instanceOfWindow(front)     // a stopping game's too, and never a guess at the newest one
+        lostPadHubInstance = run ? run.instance : ""
         systemPanel.open = true
+    }
+    function closeLostPadHubOfEndedGame() {
+        const instance = lostPadHubInstance
+        if (instance === "" || Session.running.some(r => r.instance === instance))
+            return
+        lostPadHubInstance = ""
+        // Closing would leave a player with no pad in front of another running app: the Hub stays, as that app's. It
+        // is in front already (frozen under the Hub) when the ended game's window went first.
+        let next
+        if (player1Held && !appsBehindHome) {
+            const front = focusedApp ? recordOf(focusedApp) : undefined
+            next = front && instanceOfWindow(front)
+                   ? front : shownApps.slice().reverse().find(r => !appFrozen(r) && instanceOfWindow(r) !== undefined)
+        }
+        if (next)
+            lostPadHubInstance = instanceOfWindow(next).instance
+        else if (systemPanel.panelId === "" && !systemPanel.powerMode)
+            systemPanel.open = false
     }
     Connections {
         target: Input
@@ -2351,6 +2385,8 @@ FocusScope {
             u: root.u
             marginX: root.marginX
             rows: homeModel.rows
+            storedRows: Library.homeRows.map(r => r.id)
+            storedPins: Library.pinnedIds
             heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
             clearBottom: hintShade.y
@@ -2622,8 +2658,8 @@ FocusScope {
     // Somebody is signed in and is not a guest (02 §1.7): Your activity, and the changes to the player's own Home (the Pin and
     // Hide rows, a row's title as a stop).
     readonly property bool notGuest: Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest"
-    // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
-    function gameRows(id) {
+    // The rows of a game or app card on `surface`, in order; a false condition leaves its row out (never dimmed).
+    function gameRows(id, surface) {
         const item = Library.items.find(i => i.id === id)
         if (!item)
             return []
@@ -2660,13 +2696,16 @@ FocusScope {
             }
         }
         // The player's Home (02 §1.10): one row that pins or unpins and one that hides or shows. A hidden item has only Show:
-        // a pin would change nothing that can be seen.
+        // a pin would change nothing that can be seen. Move: on a card of the Pinned row that has another place to go to.
         const homeRows = []
+        const inPinnedRow = surface === "home" && id === homeColumn.currentId && homeColumn.cardMoves
         if (notGuest && homeModel.isHidden(id)) {
             homeRows.push({ id: "show", label: qsTr("Show on Home"), icon: "visibility" })
         } else if (notGuest) {
             homeRows.push(homeModel.isPinned(id) ? { id: "unpin", label: qsTr("Unpin"), icon: "keep_off" }
                                                  : { id: "pin", label: qsTr("Pin to Home"), icon: "push_pin" })
+            if (inPinnedRow)
+                homeRows.push({ id: "move", label: qsTr("Move"), icon: "open_with" })
             homeRows.push({ id: "hide", label: qsTr("Hide from Home"), icon: "visibility_off" })
         }
         const suggestions = []
@@ -2696,11 +2735,17 @@ FocusScope {
 
     // The menu of a row's title on Home (04 §5.7), in the form of `Page.surfaceOptions`; the id is the row's.
     readonly property var homeRowOptions: ({
-        rows: id => [{ id: "hide", label: qsTr("Hide row"), icon: "visibility_off" }],
+        rows: id => (homeColumn.rowMoves ? [{ id: "move", label: qsTr("Move row"), icon: "swap_vert" }] : [])
+            .concat([{ id: "hide", label: qsTr("Hide row"), icon: "visibility_off" }]),
         title: id => homeModel.rows.find(r => r.id === id)?.title ?? "",
         note: id => "",
         exists: id => homeModel.rows.some(r => r.id === id && r.ids.length > 0),
-        run: (id, action) => Library.setHomeRowHidden(id, true)
+        run: (id, action) => {
+            if (action === "move")
+                homeColumn.liftRow()
+            else
+                Library.setHomeRowHidden(id, true)
+        }
     })
 
     // Who owns the rows of the menu that was opened last (`Page.surfaceOptions` or a row's title), else null: the Library's
@@ -2711,7 +2756,7 @@ FocusScope {
     function optionRows(surface, id) {
         if (ownedOptions)
             return ownedOptions.rows(id)
-        return gameRows(id)
+        return gameRows(id, surface)
     }
 
     function optionNote(surface, id) {
@@ -2796,6 +2841,9 @@ FocusScope {
             break
         case "unpin":
             Library.unpinItem(id)
+            break
+        case "move":
+            homeColumn.liftCard()
             break
         case "hide":
             Library.setItemHidden(id, true)
@@ -3612,6 +3660,8 @@ FocusScope {
         const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
         if (homeBlank && !homeEmpty && heroBlock.activeFocus)
             return [sections]
+        if (homeColumn.reorder)
+            return homeColumn.reorder.hints
         if (homeColumn.activeFocus && homeColumn.onTitle)       // a row's title has only its menu
             return [{ action: "accept", text: qsTr("Options") }, sections]
         const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: A on a game or app card: it starts, or its game page opens") }

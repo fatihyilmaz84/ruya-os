@@ -92,7 +92,7 @@ FocusScope {
     readonly property real noteLineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property real noteHeight: note.length > 0 ? noteText.lineCount * noteLineBox : 0
     // The lowest a sheet may reach: the hint bar's band starts here.
-    readonly property real bottomLimit: height - marginY - (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real bottomLimit: height - marginY - Theme.hintBand(u)
     // What stands under the rows: the note, and the sheet's lower padding.
     readonly property real footHeight: (note.length > 0 ? Theme.spaceS * u + noteHeight : 0) + Theme.spaceS * u
     // As many whole rows as the room has, wherever they are scrolled to (at least one), and the height that shows them: the

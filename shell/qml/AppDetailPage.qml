@@ -277,7 +277,7 @@ Page {
         return ""
     }
 
-    // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
+    // Accept on a dimmed button (AppDetailHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
     // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page. A dimmed
     // Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
     function say(key) {
@@ -776,7 +776,7 @@ Page {
     // Below, the viewport reaches the screen's bottom edge (under the hint bar's band), so scrolled content
     // runs into the Shell's hint shade and fades instead of ending in a hard line (owner, lead-27). The
     // scroll still uses the room above the hints: `viewHeight`.
-    readonly property real underHints: marginY + (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real underHints: marginY + Theme.hintBand(u)
     readonly property real viewHeight: viewport.viewHeight
 
     component Heading: Text {
@@ -807,8 +807,8 @@ Page {
             event.accepted = true
         }
 
-        // ---- Header (RuyaKit's GameHeader: badges, line, buttons, status lines, art) ----
-        GameHeader {
+        // ---- Header (badges, line, buttons, status lines, art) ----
+        AppDetailHeader {
             id: header
             width: parent.width
             u: page.u

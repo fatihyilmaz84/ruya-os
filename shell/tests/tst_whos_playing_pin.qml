@@ -84,9 +84,11 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
+            Display.setUiScale(0)           // a test that enlarged the UI puts it back
             Input.mockFailJoin("")
             Input.mockSeatHoldMs(60000)
             Input.mockResetDevices()
+            tryCompare(Theme, "uiScale", 1)
         }
 
         function startShell(w, h) {
@@ -628,6 +630,26 @@ Item {
             verify(!pinChild("pinScrim").visible, "on the prompt's scrim, not a second one")
             verify(find("whosPlayingScrim").visible)
             verify(!find("whosPlayingConfirmPanel").visible && !find("whosPlayingPick").visible, "only the PIN pad")
+        }
+
+        // The highest pad there is (the pad line, the lockout's sentence) on its real host, at the largest UI size.
+        function test_pin_step_fits_above_the_hint_bar() {
+            signIn()
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            askWith(host.dualSense)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pinShown(), 2000)
+            pin().lockSecs = 30
+            const u = tc.shell.u
+            const bandBottom = tc.shell.height * (1 - Theme.safeArea) - (Theme.glyphSize + Theme.spaceM) * u
+            const keys = pinChild("pinKeys"), line = pinChild("pinPadLine")
+            tryVerify(() => line.visible && keys.mapToItem(tc.shell, 0, keys.height).y <= bandBottom + 1, 1000,
+                      "the keys end above the hint bar")
+            verify(line.mapToItem(tc.shell, 0, 0).y >= tc.shell.height * Theme.safeArea - 1, "the pad line is inside the safe area")
         }
     }
 }

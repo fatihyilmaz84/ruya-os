@@ -28,7 +28,7 @@ FocusScope {
     readonly property real lineHeight: 40 * u
     readonly property real step: 3 * lineHeight
     // The band the sheet lives in: from y 54 down to the hint bar's band.
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real bandBottom: Theme.bandBottom(height, u)
     readonly property real maxSheetHeight: Math.max(0, Math.min(908 * u, bandBottom - 54 * u))
     readonly property real pad: Theme.spaceXl * u
     readonly property real viewportHeight: Math.max(0, panel.height - 2 * pad - titleText.height - Theme.spaceM * u)
