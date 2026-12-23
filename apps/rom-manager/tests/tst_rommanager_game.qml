@@ -618,6 +618,16 @@ Item {
             verify(line.text.endsWith("24,6 kB"), line.text)
         }
 
+        // The cover and the artwork behind the page are one picture: the door is asked for it at most once.
+        function test_the_cover_is_fetched_once_for_header_and_artwork() {
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga", art: "onefetch" }])
+            RomsManage.mockArt(gamma, "600x900")
+            const before = RomsManage.mockArtState().calls.length
+            const app = gameApp(gamma, "Gamma Saga")
+            tryVerify(() => child(app.page, "gameArt").pictureShown && child(app, "gameArtwork").presence === 1, 5000)
+            compare(RomsManage.mockArtState().calls.length - before, 1)
+        }
+
         // The latest two lines show: a profile that is no admin still reads why Play is dimmed and what was refused last.
         function test_the_reasons_come_before_what_is_always_so() {
             RomsManage.mockPut([{ id: gamma, available: false, missing: ["Gamma Saga (Disc 2).bin"] }])
