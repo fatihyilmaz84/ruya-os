@@ -1737,6 +1737,9 @@ Item {
                 { name: "busy", id: gamma, title: "Lanternfall",
                   prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall" }]); RomsManage.mockFail("Delete", "busy") },
                   finish: app => { child(app, "gameDelete").forceActiveFocus(); press(Qt.Key_Return); tryCompare(app.page, "refusal", "busy") } },
+                { name: "stale", id: gamma, title: "Lanternfall", prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall" }]),
+                  finish: app => { app.page.entry.retryAfterMs = 600000; RomsManage.mockFail("ListEntries", "busy"); app.page.entry.reload()
+                                   tryCompare(app.page.entry, "status", "busy") } },
                 { name: "files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => { child(app, "gameFilesBlock").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },

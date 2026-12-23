@@ -171,12 +171,8 @@ Rectangle {
     readonly property bool fillClear: !fitted && (bare || (masked && image.visible))
     // Both stops clear. (Setting `gradient` to null instead leaves a white rectangle on a GPU window.)
     gradient: Gradient {
-        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : art.dimmed(Theme.artTop(art.groundHue)) }
-        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : art.dimmed(Theme.artBottom(art.groundHue)) }
-    }
-
-    function dimmed(color) {
-        return Qt.rgba(color.r, color.g, color.b, color.a * artOpacity)
+        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Qt.alpha(Theme.artTop(art.groundHue), art.artOpacity) }
+        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Qt.alpha(Theme.artBottom(art.groundHue), art.artOpacity) }
     }
 
     // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
