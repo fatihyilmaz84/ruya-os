@@ -1609,7 +1609,7 @@ fn answer_end<R>(
 /// The lookup of a `hash` request the player refused is back: the no is stored for the copies there are,
 /// also when the request ended meanwhile, and then the request ends, `cancelled` for the app. It was counted when
 /// the player said it. A failed lookup leaves an open request open, not counted, for another try. With the request gone
-/// nobody can try again, so every ROM it named gets a no: the player sees rows for dumps they may not have, but
+/// nobody can try again, so every ROM it named that has no choice of its own gets a no: the player sees rows for dumps they may not have, but
 /// what they refused stays refused.
 fn refused<R>(
     door: &mut Platform,
@@ -1633,7 +1633,12 @@ fn refused<R>(
                     return Status::Failed;
                 }
             }
-            sha1s.iter().cloned().collect()
+            let own = match door.own_choices(who) {
+                Ok(own) => own,
+                Err(status) => return status,
+            };
+            let unset = |s: &&String| !own.contains_key(&rom_key(s));
+            sha1s.iter().filter(unset).cloned().collect()
         }
     };
     let status = if door.is_guest(&who.profile) {
@@ -5215,6 +5220,42 @@ pub(crate) mod tests {
                 assert_eq!(counted, u32::from(end != "ended"), "{what}");
             }
         }
+    }
+
+    /// The lookup failed after the request had gone: nobody knows which copy the no was about, so it is
+    /// written over no choice the player made.
+    #[test]
+    fn a_refusal_that_is_never_looked_up_keeps_the_choices_there_are() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        // Allowed, but not in the collection: the card comes.
+        t.set("p1", APP, &rom_key(&sha1(99)), true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(99)]));
+        t.look_up(opened.lookup.expect("the allow looks up"));
+        assert!(requested(&t.notices()));
+        let shell = Manager::Shell;
+        let begun = answer_begin(&mut t.door(), &opened.request, Choice::Deny, &[], shell);
+        assert!(matches!(begun, Step::Verify(_)));
+        let caller = apps[0].caller();
+        let status = cancel_access(&mut t.door(), &caller, &opened.request, t.now);
+        assert_eq!(status, Status::Ok);
+        t.notices();
+        let found: Result<Vec<Entry<FakeValue>>, _> = Err(GameDataStatus::Failed);
+        let status = answer_end(
+            &mut t.door(),
+            &opened.request,
+            Choice::Deny,
+            &[],
+            found,
+            shell,
+        );
+        assert_eq!(status, Status::Ok);
+        let mut want = vec![(rom_key(&sha1(1)), false), (rom_key(&sha1(99)), true)];
+        want.sort();
+        assert_eq!(rows(&t), want);
+        // The way out: the real copy's row to Always.
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
+        let dumps = [sha1(1), sha1(99)];
+        assert_eq!(ends(&t, &apps[1], &dumps), ("ok", true));
     }
 
     /// The same no set again in Settings keeps what it covers; another value, or none, drops it.

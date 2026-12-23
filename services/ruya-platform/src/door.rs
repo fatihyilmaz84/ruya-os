@@ -458,7 +458,7 @@ impl Platform {
     }
 
     /// The choices the player made for the build the instance `id` runs, key by key.
-    fn own_choices(&self, id: &Identity) -> Result<BTreeMap<String, Choice>, Status> {
+    pub(crate) fn own_choices(&self, id: &Identity) -> Result<BTreeMap<String, Choice>, Status> {
         let mut choices = self.app_choices(&id.profile, &id.app_id)?;
         choices.retain(|_, choice| self.builds.counts(choice, &id.app_id, id.commit()));
         Ok(choices)

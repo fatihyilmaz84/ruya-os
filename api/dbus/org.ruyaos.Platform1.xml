@@ -1192,12 +1192,13 @@
          granted and the request stays open; a late answer to a request that already ended,
          by AccessClosed or a profile switch, is "invalid-argument" too and changes nothing,
          counts nothing; but a "deny" for a "hash" given in time holds, and counts, when the request
-         ends while GameData1 is asked), ""not-allowed" (the caller may not
+         ends while GameData1 is asked), "not-allowed" (the caller may not
          manage), "limit-reached" (the store's caps, as SetPermission: an "always" was granted
          only this time, a "deny" was not stored), "too-many-held" (an "always" or "once" for an
          instance that holds as many ROMs as it may: nothing is granted or stored, the request
          ends and the app hears "failed"), "failed" (GameData1 did not answer: the request stays
-         open; when it ended meanwhile, a "deny" for a "hash" is stored for every sha1 it named). -->
+         open; when it ended meanwhile, a "deny" for a "hash" is stored for every sha1 it named that
+         has no choice of its own). -->
     <method name="AnswerAccess">
       <arg name="request" type="s" direction="in"/>
       <arg name="choice" type="s" direction="in"/>
