@@ -341,6 +341,7 @@ Item {
                     { file: "this-time-only", title: qsTranslate("RomDoorHost", "Saved for this time only"), kind: "warning",
                       detail: qsTranslate("RomDoorHost", "%1 can't keep more choices. Remove one in Settings, Privacy.").arg(name30) }
                 ]
+                Notifications.appInFront = false
                 for (const s of wrapping) {
                     for (const scale of [100, 200]) {
                         clearToasts()
