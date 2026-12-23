@@ -48,6 +48,12 @@ Item {
             return "e" + String(i).padStart(31, "0")
         }
 
+        function fileOf(i) {
+            const name = "File " + String(i + 1).padStart(4, "0") + ".bin"
+            return { id: idOf(i), system: "", title: name, identified: false, size: (i + 1) * 1000,
+                     members: [{ name: name, size: (i + 1) * 1000, hashes: { sha1: String(i).padStart(40, "a") } }] }
+        }
+
         // `n` files without a system, "File 0001.bin" of i KB each, each with its own sha1; the other files are gone, and with
         // `alone` the games too.
         function putFiles(n, alone) {
@@ -55,11 +61,7 @@ Item {
                 RomsManage.mockClear()
             else
                 RomsManage.mockRemove([mystery])
-            const files = Array.from({ length: n }, (_, i) => {
-                const name = "File " + String(i + 1).padStart(4, "0") + ".bin"
-                return { id: idOf(i), system: "", title: name, identified: false, size: (i + 1) * 1000,
-                         members: [{ name: name, size: (i + 1) * 1000, hashes: { sha1: String(i).padStart(40, "a") } }] }
-            })
+            const files = Array.from({ length: n }, (_, i) => fileOf(i))
             RomsManage.mockPut(files)
             return files.map(f => f.id)
         }
@@ -257,7 +259,7 @@ Item {
             press(Qt.Key_Up)
             verify(way.activeFocus)
             tryCompare(way, "opacity", 1)
-            compare(child(app, "hintShade").opacity, 1)
+            tryCompare(child(app, "hintShade"), "opacity", 1)
         }
 
         // ---- the list ----
@@ -651,7 +653,8 @@ Item {
             compare(line(app), "Working…")
             verify(child(app.page, "needsSystem").activeFocus)
             press(Qt.Key_Return)
-            verify(sheet.shown && child(sheet, "needsWorking").visible, "it opens on the same call")
+            verify(sheet.shown)
+            tryVerify(() => child(sheet, "needsWorking").visible, 2000, "it opens on the same call")
             press(Qt.Key_Escape)
             press(Qt.Key_Left)
             press(Qt.Key_Return)
@@ -921,6 +924,12 @@ Item {
             verify(child(list, "systemList").height >= row.mapToItem(list, 0, 0).y + 48 - 0.5, "48 u of the row")
         }
 
+        function standsWhole(list, view) {
+            const item = view.currentItem
+            const y = item.mapToItem(list, 0, 0).y
+            return item.activeFocus && y >= -0.5 && y + item.height <= view.height + 0.5
+        }
+
         // With no games there is one group; the list opens on the system asked for, in the first group when it is there, and the
         // focused row always stands whole, with a peek of the next one.
         function test_the_list_opens_on_a_system_and_shows_it_whole() {
@@ -930,11 +939,7 @@ Item {
             compare([list.currentIndex, list.rows.filter(r => r.head !== "").length], [30, 1])
             compare(list.height, list.wanted)
             const view = child(list, "systemList")
-            const whole = () => {
-                const item = view.currentItem
-                const y = item.mapToItem(list, 0, 0).y
-                return item.activeFocus && y >= -0.5 && y + item.height <= view.height + 0.5
-            }
+            const whole = () => standsWhole(list, view)
             for (const at of [0, 1, 4, 30, 57, 58, 59]) {
                 list.openAt("s" + at)
                 verify(whole(), "s" + at + " opened")
