@@ -17,7 +17,8 @@ import RuyaKit
 // Done and Escape means Cancel.
 // The layout is data (layoutFor): rows of keys with a width in key units.
 // At a large UI size the whole keyboard is drawn in a smaller unit, `du`, so it lies between the top safe edge and
-// the hint bar and within the screen width less 96 u (04 §5.15, RUY-2126). The item must fill the screen.
+// the hint bar and within the screen width less 96 u (04 §5.15, RUY-2126). The item must fill the window, not a box inside the safe
+// margins, and `u` is the hint bar's.
 FocusScope {
     id: entry
 
@@ -68,7 +69,7 @@ FocusScope {
     Accessible.description: backDeletes ? qsTr("Press Back to delete, Back on an empty field to cancel")
                                         : qsTr("Press Back to cancel")
 
-    // Geometry, in design px (times du).
+    // Internal: geometry, in design px (times du), and the fit (`naturalHeight`, `fit`, `du`).
     readonly property real keyUnit: 98
     readonly property real keyGap: 10
     readonly property real keyHeight: 84
@@ -79,7 +80,7 @@ FocusScope {
     readonly property real naturalHeight: (title !== "" ? titleProbe.implicitHeight + Theme.spaceM * u : 0)
         + (Theme.rowHeight + Theme.spaceM + keyRows * keyHeight + (keyRows - 1) * keyGap) * u
     readonly property real fit: Math.min(Theme.bandFit(height, u, naturalHeight),
-                                         u > 0 && width > 0 ? (width - 96 * u) / (keysWidth * u) : 1) // token-ok: 04 §5.15
+                                         u > 0 && width > 0 ? Math.max(0, (width - 96 * u) / (keysWidth * u)) : 1) // token-ok: 04 §5.15
     readonly property real du: u * fit
 
     signal accepted(string text)

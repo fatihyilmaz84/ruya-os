@@ -118,7 +118,7 @@ Item {
             if (data.size === 100) {
                 compare(pad.fit, 1)
                 compare(column.anchors.verticalCenterOffset, 0)
-                compare(keys.width, 3 * 140 * screen.u)
+                fuzzyCompare(keys.width, 3 * 140 * screen.u, 0.01)
             } else if (data.size === 200) {
                 verify(pad.fit < 1, "it does not fit unscaled")
             }
@@ -127,6 +127,55 @@ Item {
             pad.lockSecs = 0
             compare(findChild(pad, "pinMessage").text, "")
             compare(keys.mapToItem(screen, 0, 0).y, y)
+        }
+
+        // GridView counts its columns by dividing: at these fitted sizes 3 * w / w fell just under 3 (rows of two keys).
+        function test_three_keys_to_a_row_at_any_fit_data() {
+            const rows = []
+            for (const [h, size] of [[768, 125], [800, 150]])
+                for (const line of [false, true])
+                    rows.push({ tag: h + "p, " + size + " %" + (line ? ", pad line" : ""), h: h, size: size, line: line })
+            return rows
+        }
+        function test_three_keys_to_a_row_at_any_fit(data) {
+            const screen = screenOf(pinScreen, data.h, data.size)
+            const pad = screen.part
+            if (data.line)
+                pad.verifyPlayer({ id: "p1", name: "Ada" }, host.dualSense)
+            else
+                pad.collect("Enter your PIN", false)
+            const keys = findChild(pad, "pinKeys")
+            tryVerify(() => keys.activeFocus)
+            keys.forceLayout()
+            compare(keys.itemAtIndex(2).y, keys.itemAtIndex(0).y)
+            verify(keys.itemAtIndex(3).y > keys.itemAtIndex(0).y)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(keys.currentIndex, 2)
+            compare(keys.currentItem.y, keys.itemAtIndex(0).y)
+            keyClick(Qt.Key_Left)
+            compare(keys.currentIndex, 1)
+            keyClick(Qt.Key_Down)
+            compare(keys.currentIndex, 4, "the key under it")
+        }
+
+        function test_the_band_is_never_negative() {
+            compare(Theme.bandFit(0, 1, 800), 1)
+            compare(Theme.bandFit(1080, 1, 0), 1)
+            compare(Theme.bandFit(50, 1, 800), 0)       // lower than the hint bar and the margins
+            compare(Theme.bandShift(0, 1, 800), 0)
+        }
+
+        function test_an_empty_name_leaves_no_placeholder() {
+            const screen = screenOf(pinScreen, 1080, 100)
+            const pad = screen.part
+            const title = findChild(pad, "pinTitle")
+            pad.open({ id: "p1", name: "" })
+            tryCompare(title, "text", "Enter PIN for ")
+            compare(title.Accessible.name, "Enter PIN for ")
+            pad.close()
+            pad.collect("Choose a PIN for %1", false)
+            tryCompare(title, "text", "Choose a PIN for ")
         }
 
         // A safe area larger than the centred pad leaves: it moves up into the band.

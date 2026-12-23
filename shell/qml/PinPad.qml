@@ -363,7 +363,7 @@ FocusScope {
         // girin"): `frameMetrics` measures the sentence around an empty name and `nameMetrics` fits the name
         // into what is left. A Turkish sentence puts no suffix on "%1". The accessible name is the whole title.
         readonly property real titleCap: 3 * Theme.cardProfileWidth * pad.du
-        function titled(name) { return pad.titleName === "" ? pad.titleSentence : pad.titleSentence.arg(name) }
+        function titled(name) { return pad.titleSentence.replace("%1", () => name) }   // an empty name too: never a bare "%1"
 
         TextMetrics {
             id: frameMetrics
@@ -474,7 +474,9 @@ FocusScope {
             readonly property real key: pad.keySize * pad.du
 
             anchors.horizontalCenter: parent.horizontalCenter
-            width: cellWidth * 3
+            // A thousandth of a pixel over three cells: GridView counts its columns as floor(width / cellWidth), and at
+            // a fitted `du` (3 * w) / w can round to just under 3, which made rows of two keys.
+            width: cellWidth * 3 + 0.001   // token-ok: not a size, a rounding guard
             height: cellHeight * 4
             cellWidth: key + pad.keySpacing * pad.du
             cellHeight: key + pad.keySpacing * pad.du

@@ -224,16 +224,24 @@ QtObject {
     function badgeFill(c) { return Qt.rgba(c.r, c.g, c.b, badgeFillAlpha) }
 
     readonly property real safeArea: ThemeSource.safeArea   // fraction of width/height
-    // The band a modal part lives in (04 §5.15), on a screen `height` high: from the top safe edge down to `spaceM`
-    // over the hint bar (`hintBand` over the bottom safe edge). `u` is the screen's unit, not a fitted one.
+    // The band a modal part lives in (04 §5.15), in pixels: from the top safe edge down to `spaceM` over a HintBar on
+    // the bottom safe margin (`hintBand` over the bottom safe edge). `height` is the window's, `u` the window's unit
+    // (the one the hint bar has), not a fitted one. Experimental for apps: hintBand, bandTop, bandBottom.
     function hintBand(u) { return (glyphSize + spaceM) * u }
     function bandTop(height) { return height * safeArea }
     function bandBottom(height, u) { return height - height * safeArea - hintBand(u) }
-    // A part centred on the screen that may not fit the band: it draws in `u * bandFit(..)` (`part`: its height at
-    // `u`; never up, exactly 1 when it fits) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the
-    // centred part already lies inside).
-    function bandFit(height, u, part) { return part > 0 ? Math.min(1, (bandBottom(height, u) - bandTop(height)) / part) : 1 }
+    // Internal (the kit and the shell's PIN pad): a part centred on the screen that may not fit the band draws in
+    // `u * bandFit(..)` (`part`: its height at `u`; never up, exactly 1 when it fits, never under 0; 1 while `height`
+    // or `part` is 0) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
+    // inside, or while `height` is 0).
+    function bandFit(height, u, part) {
+        if (!(height > 0) || !(part > 0))
+            return 1
+        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height)) / part))
+    }
     function bandShift(height, u, part) {
+        if (!(height > 0))
+            return 0
         const centred = (height - part) / 2
         return Math.max(bandTop(height), Math.min(centred, bandBottom(height, u) - part)) - centred
     }
