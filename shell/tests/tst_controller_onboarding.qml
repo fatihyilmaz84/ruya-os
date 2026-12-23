@@ -862,7 +862,7 @@ Item {
             compare(find("gamesRowPosition").value, "Şu anki")
             compare(find("gamesRowNintendo").label, "Nintendo etiketleri")
             compare(find("gamesRowNintendo").detail, "Oyunlar her düğmeyi üzerindeki harfle görür.")
-            compare(find("onboardingGamesNote").text, "Bunu sonra Ayarlar > Kontrolcüler’den değiştirebilirsin.")
+            compare(find("onboardingGamesNote").text, "Bunu sonra Ayarlar > Kontrolcüler’den değiştirebilirsiniz.")
             onb.close()
         }
 
@@ -874,7 +874,7 @@ Item {
             compare(find("onbChip_nintendo").Accessible.name, "Nintendo controller")
             compare(find("onboardingSteps").text, "Switch Pro Controller or Joy-Con: hold the small sync button until the lights run back and forth. Wii U Pro Controller: press the sync button on the back.")
             DeviceSettings.language = "tr"
-            compare(find("onboardingSteps").text, "Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tut. Wii U Pro Controller: arkadaki eşleme düğmesine bas.")
+            compare(find("onboardingSteps").text, "Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tutun. Wii U Pro Controller: arkadaki eşleme düğmesine basın.")
             onb.close()
         }
 

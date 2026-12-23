@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile rompkg romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -14,6 +14,8 @@
 #          `flatpak uninstall` leaves the build recorded, and the next install of that build is refused
 #          build.not_newer). Exit 0 when the job finishes ok or the app is not installed; vm-library-check.sh
 #          calls it, so copy this script next to that one. Every cleanup here goes through it too
+#          First every queued or running job of the app is cancelled and waited for (RUY-1820, 300 s): an interrupted
+#          install would arrive after the Remove; a job that does not end is a FAIL that says the app may stay
 #   helper the helper's sandbox only: systemd-analyze security of ruya-play.service and of a probe
 #          unit started with the helper's own properties (ruya-play --helper-argv), no network and
 #          no write outside its state folder from inside it, reading a USB source and an incoming/
@@ -117,10 +119,14 @@
 #          for all profiles, and is pinned. Build 1's choice counts until build 2 and is gone from both files then, the pin
 #          is not; the removal takes the choices and the pin; build 3's choice goes along with build 4.
 #          Needs what rom-door needs, and is SKIPPED (exit 2) without it. Leaves one small trust record, as check does
+#   romport `romport install|remove <part>` (RUY-1820, vm-roms-check.sh default-app): rom-door's build 2 left installed as
+#          a port, under the sample's id with _<part>. install (developer mode, from incoming/; the mode is put back) replaces
+#          a copy an earlier run left and prints the Flatpak app id last; exit 2, SKIPPED, without chip8, the sample package
+#          or ruya-pack (env PLAY_CHIP8, PLAY_ROMPKG, PLAY_PACK). remove is removeapp of that id
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
-#   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
-#          `romstatejudge <state.json> <code>` and `romfailjudge <monitor.log> <app id> <instance> <code>` print PASS
+#   romlogjudge, romstatejudge, launchfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
+#          `romstatejudge <state.json> <code>` and `launchfailjudge <monitor.log> <app id> <instance> <code>` print PASS
 #          or FAIL: <why> for what rom-door asserts of a port's log, the launcher's status file and Session1's signals;
 #          `romwaitjudge <monitor.log> <app id> tile|page` the same for what rom-tile asserts of Platform1's messages
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
@@ -174,8 +180,9 @@
 #   exit-codes RUY-2022 (ADR-060 amendment 1): the native sample as a copy that declares run.exit_codes {"1": "ok",
 #          "42": "ok"} and whose program ends with the code the check wrote to <data>/exit-code (exitpkg). One start each:
 #          42 and 1 (declared) end AppExited 0 "quit" and app-run's journal line names the real code; 4 (not declared) is
-#          4 "crashed"; then the launcher itself fails (its status file is a folder): 125 "crashed", though the package
-#          declares 1. A Flatpak failure before the launcher ran is a host test only (app_run.rs)
+#          4 "crashed"; then its setup step ends with 1: LaunchFailed launch.setup_failed and AppExited "launch-failed"
+#          (ADR-060 amendment 2, RUY-2074); then the launcher itself fails (its status file is a folder), which has no
+#          code: 125 "crashed", though the package declares 1. A Flatpak failure before the launcher ran is a host test only (app_run.rs)
 #   exit-codes-windows RUY-2022: whether the exit code of a Windows program arrives unchanged through GE-Proton. The Windows
 #          sample (it declares {"42": "ok"}) with check.exe as its program, which ends with the exit= of check.ini (exitwinpkg):
 #          exit=42 ends AppExited 0 "quit" with the real code 42 in the journal; the next build has exit=4: 4 "crashed".
@@ -320,6 +327,14 @@ elif what == "job":
         if val(j.get("id")) == arg:
             print(val(j.get("state")), val(j.get("status")))
             break
+elif what == "active":
+    # the jobs queued or running of the app arg; an install names no app until its manifest is read, so those of a
+    # check'"'"'s own package (the file or the drive) count too
+    for j in (data[0] if data else []):
+        app, path = val(j.get("app")), val(j.get("path")) or ""
+        ours = "/incoming/vm-" in path or path.startswith(("/run/media/ruya-shell/PLAYCHECK/", "/run/media/ruya-shell/PLAYLOOSE/"))
+        if val(j.get("state")) != "finished" and (app == arg or not app and val(j.get("kind")) == "install" and ours):
+            print(val(j.get("id")))
 elif what == "sources":
     for s in (data[0] if data else []):
         print(val(s.get("path")))
@@ -590,13 +605,15 @@ PY
 
 # exit_pkg <in.zip> <out.zip> <id>: what exit-codes installs (RUY-2022): the native sample under <id>, declaring 1 and 42 as
 # normal ends, its program a script that ends with the code in <data>/exit-code after 5 s (a game that ran, not a start
-# that failed).
+# that failed). The same script is its setup step, `setup`, which ends with the code in <data>/setup-code, else 0.
 exit_pkg() {
     patch_manifest "$1" "$2.id" "$(python3 -c '
 import json, sys
-print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "42": "ok"}}}))
+print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "42": "ok"},
+    "setup": [{"id": "vmcheck", "command": ["${payload}/hello-game", "setup"]}]}}))
 ' "$3")" || return 1
     bump_build "$2.id" "$2" hello-game '#!/bin/sh
+[ "$1" = setup ] && exit "$(cat "$XDG_DATA_HOME/setup-code" 2>/dev/null || echo 0)"
 sleep 5
 exit "$(cat "$XDG_DATA_HOME/exit-code")"
 ' >/dev/null
@@ -642,6 +659,13 @@ rd_bin="${PLAY_CHIP8:-$(dirname "$0")/chip8}"
 rd_hex="${PLAY_CHIP8_HEX:-$(dirname "$0")/test.ch8.hex}"
 # samples/hello-recomp's package/ (play.json and art), zipped by scripts/vm-queue-lib.ps1 (Get-SampleVmFiles).
 rd_pkg="${PLAY_ROMPKG:-$(dirname "$0")/hello-recomp-package.zip}"
+
+# rom_sample_there: the built sample rom-door's package is made of is next to this script; else one SKIPPED line and 2.
+rom_sample_there() {
+    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; return 2; }
+    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; return 2; }
+    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; return 2; }
+}
 
 # rom_pkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]: the source folder of a .play that is
 # samples/hello-recomp (RUY-1973, the one ROM-door sample: scripts/vm-queue-lib.ps1 zips its package/ for the guest):
@@ -723,9 +747,9 @@ rom_log_judge() {
     grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
 }
 
-# rom_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
+# launch_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
 # the instance's LaunchFailed <code> is directly followed by its AppExited with the reason launch-failed.
-rom_failed_judge() {
+launch_failed_judge() {
     python3 -I - "$1" "$2" "$3" "$4" <<'PY'
 import json, sys
 log, app, inst, code = sys.argv[1:5]
@@ -1116,8 +1140,8 @@ if [ "$mode" = romlogjudge ]; then
     out="$(rom_log_judge "${2:?log}" "${3:?rom file}")" && echo "PASS: rom_log_judge" || echo "FAIL: $out"
     exit 0
 fi
-if [ "$mode" = romfailjudge ]; then
-    out="$(rom_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: rom_failed_judge" || echo "FAIL: $out"
+if [ "$mode" = launchfailjudge ]; then
+    out="$(launch_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: launch_failed_judge" || echo "FAIL: $out"
     exit 0
 fi
 if [ "$mode" = romstatejudge ]; then
@@ -1205,9 +1229,7 @@ fi
 # rom-door, rom-tile and rom-build need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
 # vm-platform-check.sh chip8 says it).
 if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ]; then
-    [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
-    [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
-    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; exit 2; }
+    rom_sample_there || exit 2
 fi
 [ "$(id -u)" = 0 ] || { echo "FAIL: run as root"; exit 1; }
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -1372,11 +1394,28 @@ override_text() { flatpak override --system --show "$1" 2>&1 | tr '\n' ' '; }
 # Remove <app id> as an admin and wait for the job (RUY-816).
 remove_wait() { job_wait "$(call Remove 'sa{sv}' "$1" 1 admin_approved b true)"; }
 
+# settle_jobs <flatpak app id>: no job of the app is queued or running afterwards. Remove answers unknown-app while the
+# app's install job is still on the way (a check interrupted, or past install_wait), and the app arrives later: each job
+# is cancelled and waited for, 300 s by the clock.
+settle_jobs() {
+    local jobs job end=$((SECONDS + 300))
+    while :; do
+        jobs="$(call ListJobs | parse active "$1")" || { bad "Play1.ListJobs did not answer: $1 may stay installed"; return 1; }
+        [ -n "$jobs" ] || return 0
+        [ "$SECONDS" -lt "$end" ] || break
+        for job in $jobs; do call Cancel s "$job" >/dev/null 2>&1; done
+        sleep 1
+    done
+    bad "the job $(echo $jobs) of $1 did not end: the app may stay installed"
+    return 1
+}
+
 # remove_app <flatpak app id> (RUY-1001): the one way a check removes a .play app, the `removeapp` mode:
 # through Play1.Remove and the job's end, so ruya-play forgets the build too. An app that is not
-# installed is nothing to remove.
+# installed is nothing to remove, once no job of it is left (settle_jobs).
 remove_app() {
     local st job
+    settle_jobs "$1" || return 1
     read -r st job _ <<< "$(remove_wait "$1")"
     case "$st $job" in
         "ok ok" | "unknown-app -") return 0 ;;
@@ -1865,6 +1904,16 @@ exit_case() {
 }
 
 # exit_codes: the native sample, one start per code, then a failure of the launcher's own.
+# setup_case <app> <n>: the n-th start, whose setup step fails: the launcher's code, then AppExited launch-failed.
+setup_case() {
+    local app="$1" n="$2" inst out
+    start_app "$app" "$n" || return 1
+    inst="$linst"
+    expect_exit "$app" "$n" 60 "-1 launch-failed" "a setup step ends with 1" || return 1
+    out="$(launch_failed_judge "$work/signals.log" "$app" "$inst" launch.setup_failed 2>&1)" \
+        && ok "Session1 said LaunchFailed launch.setup_failed directly before AppExited launch-failed" \
+        || { bad "after the failed setup step: $out"; return 1; }
+}
 exit_codes_checks() {
     local app="play.$appid" user="ruya-$lprof" data
     data="/var/home/$user/.var/app/$app/data"
@@ -1875,10 +1924,14 @@ exit_codes_checks() {
     end_with 42; exit_case "$app" 1 60 42 ok "the game ends with 42 (declared ok)" || return
     end_with 1; exit_case "$app" 2 60 1 ok "the game ends with 1 (declared ok)" || return
     end_with 4; exit_case "$app" 3 60 4 crashed "the game ends with 4 (not declared)" || return
+    echo "--- a setup step that fails (ADR-060 amendment 2)"
+    runuser -u "$user" -- sh -c 'echo 1 > "$1/setup-code"' sh "$data" || bad "cannot write $data/setup-code"
+    setup_case "$app" 4 || return
+    runuser -u "$user" -- rm -f "$data/setup-code"
     echo "--- the launcher cannot start the game"
     rm -f "$data/.ruya-play/state.json"
     runuser -u "$user" -- mkdir "$data/.ruya-play/state.json" || { bad "cannot make $data/.ruya-play/state.json a folder"; return; }
-    exit_case "$app" 4 60 125 crashed "the launcher fails before the game" || return
+    exit_case "$app" 5 60 125 crashed "the launcher fails before the game" || return
     avc_checks
 }
 
@@ -2184,6 +2237,35 @@ rom_door_install() {
     install_wait "$state/incoming/vm-play-check.play.zip"
 }
 
+# rom_port <install|remove> <part>: the romport mode (header).
+rom_port() {
+    local out
+    [ "$1" != install ] || rom_sample_there || return 2
+    appid="$(pkg_id "$(id_of "$rd_pkg")" "$2")" || return 1
+    case "$1" in
+    remove) remove_app "play.$appid"; return ;;
+    install) ;;
+    *) echo "FAIL: romport install|remove <part>"; return 1 ;;
+    esac
+    pack="${PLAY_PACK:-/root/ruya-pack}"
+    chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
+    [ -x "$pack" ] || { echo "SKIPPED: no ruya-pack at $pack"; return 2; }
+    remove_app "play.$appid" || return 1
+    before_dev="$(call GetDeveloperMode | parse status)"
+    [ -n "$before_dev" ] || { echo "FAIL: Play1 did not answer GetDeveloperMode"; return 1; }
+    trap 'dev_mode "$before_dev" >/dev/null 2>&1; rm -rf "$work"/romdoor-* "$state/incoming/vm-play-check.play.zip"' EXIT
+    trap 'exit 143' TERM; trap 'exit 130' INT
+    dev_mode true >/dev/null
+    mkdir -p "$work" "$state/incoming"
+    out="$(rom_door_install 1 "")"
+    [ "$out" = ok ] || { echo "FAIL: the port's install: $out"; return 1; }
+    echo "play.$appid"
+}
+if [ "$mode" = romport ]; then
+    rom_port "${2:?install|remove}" "${3:?part}"
+    exit $?
+fi
+
 # rom_end <n> <what>: the n-th start of play.$appid ends (AppExited, 60 s) and its instance is gone, so that the next case's
 # answer_once (which answers the first request of any app) cannot meet this one's card.
 rom_end() { expect_exit "play.$appid" "$1" 60 '*' "$2"; }
@@ -2325,7 +2407,7 @@ rom_door_checks() {
     platform answer_once "$id" "rom-door declined" "$log" deny || { fail=1; return; }
     rom_end 4 "chip8 whose ROM was declined ends" || return
     grep -q '^ROM ' "$log" 2>/dev/null && bad "chip8 got a ROM although the player said no: $(grep '^ROM ' "$log" | tr '\n' ' ')" || ok "the port got no ROM"
-    out="$(rom_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
+    out="$(launch_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
         && ok "Session1 said LaunchFailed launch.rom_cancelled directly before AppExited launch-failed" || bad "after the no: $out"
     out="$(rom_state_judge "$failed_json" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
 }

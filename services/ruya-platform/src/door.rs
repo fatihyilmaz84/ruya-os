@@ -284,21 +284,14 @@ impl Platform {
         }
     }
 
-    /// When the instance `id`'s time for its launch record ends (ADR-048 A24.2): [`LAUNCH_RECORD_WAIT`]
-    /// after the instance's first call, never after a request. `None` once it has passed.
-    pub fn launch_wait_ends(&self, id: &Identity, now: Instant) -> Option<Instant> {
+    /// Until when a request of the instance `id` waits for its launch record (ADR-048 A24.2):
+    /// [`LAUNCH_RECORD_WAIT`] after the instance's first call, never after a request. `None` when it
+    /// does not wait: the record is there, none can come any more, or the time has passed.
+    pub fn launch_record_due(&self, id: &Identity, now: Instant) -> Option<Instant> {
         let first = self
             .identified_at
             .get(&(id.profile.clone(), id.scope.clone()))?;
-        Some(*first + LAUNCH_RECORD_WAIT).filter(|due| now < *due)
-    }
-
-    /// Until when a request of the instance `id` waits for its launch record
-    /// ([`Platform::launch_wait_ends`]). `None` when it does not wait: the record is there, none can
-    /// come any more, or the time has passed.
-    pub fn launch_record_due(&self, id: &Identity, now: Instant) -> Option<Instant> {
-        self.launch_wait_ends(id, now)
-            .filter(|_| self.grants.awaits_record(id))
+        Some(*first + LAUNCH_RECORD_WAIT).filter(|due| now < *due && self.grants.awaits_record(id))
     }
 
     /// What the door knows of the installed apps' builds (`builds.rs`).

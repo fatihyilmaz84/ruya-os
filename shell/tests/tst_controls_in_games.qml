@@ -896,7 +896,7 @@ Item {
             verify(sentence !== null && sentence.visible, "the sentence is in the hint bar")
             compare(sentence.children.filter(c => c.kind !== undefined).length, 0, "no glyph")
             DeviceSettings.language = "tr"
-            tryCompare(tc.shell.hintList[0], "text", "Her düğme sayılır. İptal için 5 saniye bekle.")
+            tryCompare(tc.shell.hintList[0], "text", "Her düğme sayılır. İptal için 5 saniye bekleyin.")
             DeviceSettings.language = "en"
             Input.mockKeyFrom("AT Translated Set 2 keyboard", Qt.Key_Down)
             tryCompare(Input, "activeFamily", "keyboard")

@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import RuyaShell
 
 // The titles of the toasts that name a game, an app, a device or a person (RUY-1704, RUY-1712): the formats
 // `Notifications.showNamed` is given, %1 being the name. One place, so a call site never writes its own words
@@ -43,8 +44,12 @@ QtObject {
     readonly property string restartIfRunning: qsTr("Restart the console if it keeps running.")
 
     // Why a .play game could not start (ADR-060): the detail line under "%1 could not start" for each code its
-    // launcher can leave (Session1 LaunchFailed, ruya_play_format::state::rom_codes). One sentence each.
+    // launcher can leave (Session1 LaunchFailed, ruya_play_format::state::launch_codes). RunnerText has the words of two.
     readonly property var launchFailedDetails: ({
+        "launch.setup_failed": qsTr("Its setup did not finish. Try again.", "A game's first-time setup, run before its first start"),
+        "launch.no_runner": RunnerText.refusal("resolve.no_system_runner"),
+        "launch.damaged": RunnerText.refusal("launch.damaged"),
+        "launch.no_space": qsTr("There is not enough free space for its files."),
         "launch.rom_cancelled": qsTr("No copy of the game was given to it.", "A game that needs the player's own copy (a ROM) got none: refused, cancelled or timed out"),
         "launch.rom_not_allowed": qsTr("Only the profile that is playing can give it your copy."),
         "launch.rom_unavailable": qsTr("Your copy was deleted, or its drive is not connected."),

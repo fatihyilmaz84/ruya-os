@@ -11,7 +11,66 @@ Item {
     property real marginX: 0
     property real marginY: 0
 
-    readonly property int visibleCount: list.count
+    readonly property int visibleCount: list.count - waitingCount
+    // The cards that do not fit above the bottom safe margin wait behind the ones shown (`fit`).
+    property int waitingCount: 0
+    property real shownHeight: 0
+    readonly property real cardWidth: 600 * u      // the full card; over an app it is 480 u
+
+    // When not everything fits, a sticky card goes first, so it always shows: the console's one sticky toast says it
+    // is about to restart, which must never be hidden. A card it displaces keeps its time (the centre has it).
+    function stickyFirst(limit, chip) {
+        let height = 0
+        for (let i = 0; i < list.count; ++i)
+            height += (list.itemAtIndex(i)?.height ?? limit) + (i > 0 ? list.spacing : 0)
+        if (list.count <= Notifications.maxVisible && height + (!compact && Notifications.pendingCount > 0 ? chip : 0) <= limit)
+            return
+        for (let i = 0, front = 0; i < list.count; ++i) {
+            if (Notifications.model.get(i).sticky)
+                Notifications.model.move(i, front++, 1)
+        }
+        list.forceLayout()
+        list.positionViewAtBeginning()
+    }
+
+    // Which cards show: as many as fit above the bottom safe margin, with the chip under them and their footers,
+    // and always the first. A card's time starts when it is first shown. Called later (Qt.callLater), once the
+    // list has placed what changed.
+    function fit() {
+        list.forceLayout()
+        const limit = height - marginY - list.y
+        const chip = overflow.height + Theme.spaceS * u
+        stickyFirst(limit, chip)
+        let top = 0
+        let bottom = 0
+        let shown = 0
+        for (let i = 0; i < list.count; ++i) {
+            const card = list.itemAtIndex(i)
+            if (!card)
+                break
+            const more = !compact && (i < list.count - 1 || Notifications.pendingCount > 0)
+            if (i > 0 && (i >= Notifications.maxVisible || top + card.height + (more ? chip : 0) > limit))
+                break
+            card.fits = true
+            card.started = true
+            bottom = top + card.height
+            top = bottom + list.spacing
+            ++shown
+        }
+        for (let j = shown; j < list.count; ++j) {
+            const waiting = list.itemAtIndex(j)
+            if (waiting)
+                waiting.fits = false
+        }
+        shownHeight = bottom
+        waitingCount = list.count - shown
+    }
+    onHeightChanged: Qt.callLater(fit)
+    onMarginYChanged: Qt.callLater(fit)
+    Connections {
+        target: Notifications
+        function onPendingCountChanged() { Qt.callLater(layer.fit) }
+    }
 
     // A game controller was plugged in, paired or lost (T-260). The Shell tells it about every key
     // so that "disconnected" is shown only for a pad that was in use.
@@ -119,8 +178,9 @@ Item {
             right: parent.right; rightMargin: layer.marginX
             top: parent.top; topMargin: layer.marginY + (layer.compact ? 0 : Theme.spaceXxxl * layer.u)
         }
-        width: (layer.compact ? 480 : 600) * layer.u
-        height: Notifications.maxVisible * 180 * layer.u
+        width: layer.compact ? 480 * layer.u : layer.cardWidth
+        onCountChanged: Qt.callLater(layer.fit)
+        height: Notifications.maxVisible * 200 * layer.u
         spacing: Theme.spaceS * layer.u
         interactive: false
         keyNavigationEnabled: false
@@ -136,9 +196,15 @@ Item {
         remove: Transition {
             NumberAnimation { property: "opacity"; to: 0; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
         }
-        displaced: Transition {
+        // A card that is moved, or pushed aside, while it still comes in: the list stops its `add` where it is, so
+        // these finish it too (the durations are 0 under reduced motion).
+        component Settle: Transition {
             NumberAnimation { property: "y"; duration: Theme.focusMs; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; to: 1; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
+            NumberAnimation { property: "x"; to: 0; duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap }
         }
+        move: Settle {}
+        displaced: Settle {}
 
         delegate: Item {
             id: toast
@@ -164,9 +230,40 @@ Item {
             // lines and its footer spans the card's full inner width.
             readonly property bool fullSticky: compact && sticky
             readonly property real pad: Theme.spaceM * layer.u
-            readonly property real badgeSize: (compact ? 48 : 64) * layer.u
-            // The card: 112 u with a detail, 96 u without, 80 u compact; a footer adds its own line.
+            readonly property real badgeFull: 64 * layer.u
+            readonly property real badgeSize: compact ? 48 * layer.u : badgeFull
+            // An error or a warning says the next step in its detail, so it wraps (to three lines) rather than be
+            // cut; a detail with a name in it stays one line, as every info and success detail does.
+            readonly property bool canWrap: detail !== "" && (kind === "error" || kind === "warning") && detailSubject === ""
+            readonly property bool detailWraps: hasDetail && canWrap
+            readonly property int detailLines: detailWraps ? detailText.lineCount : 1
+            // The card: 112 u with a detail, 96 u without, 80 u compact; a wrapped detail adds its further lines,
+            // a footer its own.
             readonly property real baseHeight: (compact ? 80 : hasDetail ? 112 : 96) * layer.u
+                + (detailLines > 1 ? detailText.contentHeight * (detailLines - 1) / detailLines : 0)
+            // A card whose full form wraps takes twice as long to read. Decided once, when the card arrives: a change
+            // between the compact and the full form neither restarts its time nor changes it.
+            property int lifeMs: 0
+            Component.onCompleted: {
+                lifeMs = (fullForm.lineCount > 1 ? 2 : 1) * Notifications.durationMs
+                Qt.callLater(layer.fit)
+            }
+            onHeightChanged: Qt.callLater(layer.fit)
+            // The detail as the full card lays it out, never drawn.
+            Text {
+                id: fullForm
+                visible: false
+                width: layer.cardWidth - toast.badgeFull - 3 * toast.pad
+                text: toast.canWrap ? toast.detail : ""
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.typeCaption * layer.u
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+            }
+            // Set by `fit`: shown, and its time has started.
+            property bool fits: false
+            property bool started: false
+            visible: fits
             // The hook for a source's art as the badge (T-246, planned): nothing is built on it yet.
             property string badgeSource: ""
 
@@ -254,6 +351,7 @@ Item {
                     }
                 }
                 NamedText {
+                    id: detailText
                     objectName: "toastDetail"
                     visible: toast.hasDetail
                     width: parent.width
@@ -261,7 +359,8 @@ Item {
                     subject: toast.detailSubject
                     color: Theme.textDim
                     font.pixelSize: Theme.typeCaption * layer.u
-                    maximumLineCount: 1
+                    wrapMode: toast.detailWraps ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: toast.detailWraps ? 3 : 1
                 }
             }
 
@@ -327,19 +426,20 @@ Item {
                     objectName: "toastTimer"
                     anchors { left: parent.left; bottom: parent.bottom }
                     height: 3 * layer.u
-                    width: parent.width
+                    property real share: 1          // of the card's width: it holds when the card narrows
+                    width: parent.width * share
                     color: Theme.toastTimerColor(toast.kind)
-                    NumberAnimation on width {
-                        from: timerClip.width; to: 0
-                        duration: Notifications.durationMs
-                        running: timerClip.visible
+                    NumberAnimation on share {
+                        from: 1; to: 0
+                        duration: toast.lifeMs
+                        running: toast.started && !toast.sticky && Theme.motionScale > 0
                     }
                 }
             }
 
             Timer {
-                interval: Notifications.durationMs
-                running: !toast.sticky
+                interval: toast.lifeMs
+                running: !toast.sticky && toast.started
                 onTriggered: Notifications.dismiss(toast.toastId)
             }
         }
@@ -349,9 +449,10 @@ Item {
     Rectangle {
         id: overflow
         objectName: "toastOverflow"
-        visible: Notifications.pendingCount > 0 && !Notifications.appInFront
+        readonly property int count: Notifications.pendingCount + layer.waitingCount
+        visible: count > 0 && !Notifications.appInFront
         anchors.right: list.right
-        y: list.y + list.contentHeight + Theme.spaceS * layer.u
+        y: list.y + layer.shownHeight + Theme.spaceS * layer.u
         height: 56 * layer.u
         width: chipRow.implicitWidth + 2 * Theme.spaceM * layer.u
         radius: height / 2
@@ -365,7 +466,7 @@ Item {
             Icon { name: "notifications"; size: 32; u: layer.u; color: Theme.textDim }
             Text {
                 objectName: "toastOverflowText"
-                text: qsTr("%n more in Notifications", "", Notifications.pendingCount)
+                text: qsTr("%n more in Notifications", "", overflow.count)
                 color: Theme.text
                 font.pixelSize: Theme.typeCaption * layer.u
             }

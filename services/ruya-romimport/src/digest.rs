@@ -148,6 +148,37 @@ mod tests {
         }
     }
 
+    /// The rows of RUY-1977, on synthetic files with each format's magic: a headered file hashes as
+    /// its body; a headerless one, one with the magic off the size grid and one of the header's
+    /// bytes or fewer hash whole.
+    #[test]
+    fn the_headers_of_nes_fds_7800_and_lynx_are_left_out_on_their_size_grids() {
+        for (system, magic, header, body) in [
+            ("nes", &b"NES\x1a"[..], 16, 24 * 1024),
+            ("fds", b"FDS\x1a", 16, 2 * 65500),
+            ("atari7800", b"\x01ATARI7800", 128, 32 * 1024),
+            ("lynx", b"LYNX", 64, 128 * 1024),
+        ] {
+            let body: Vec<u8> = (0..body).map(|i: u32| (i % 251) as u8).collect();
+            let mut file = magic.to_vec();
+            file.resize(header, 0);
+            file.extend_from_slice(&body);
+            let d = digests(system, &file, 1000);
+            assert_eq!(d.body, Some(of(&body)), "{system}: headered");
+            let off_grid = &file[..file.len() - 1];
+            for (bytes, what) in [
+                (&body[..], "headerless"),
+                (off_grid, "the magic off the grid"),
+                (&file[..header], "the header alone"),
+                (&file[..header - 1], "shorter than the header"),
+            ] {
+                let d = digests(system, bytes, 1000);
+                assert_eq!(d.body, None, "{system}: {what}");
+                assert_eq!(d.dump(), of(bytes), "{system}: {what}");
+            }
+        }
+    }
+
     /// No header: the body alone, a length off the grid, the header's bytes alone, another system,
     /// no system.
     #[test]
@@ -158,7 +189,7 @@ mod tests {
             ("snes", 1000),
             ("snes", 512),
             ("snes", 0),
-            ("nes", 1536),
+            ("gb", 1536),
             ("", 1536),
         ] {
             let d = digests(system, &bytes[..len], 300);
