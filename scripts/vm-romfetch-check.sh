@@ -250,8 +250,13 @@ check_art() {
     artwork_keep || { bad "cannot read the artwork setting"; return; }
     # What it changes, kept once (a backup an earlier run left is put back, never overwritten).
     if [ ! -d "$art_backup" ]; then
-        { mkdir -p "$art_backup" && chmod 0700 "$art_backup"; } || { bad "cannot make $art_backup"; return; }
-        for f in index.json dat-nes.table missed-art; do [ -f "$gd_state/$f" ] && cp -p "$gd_state/$f" "$art_backup/"; done
+        # Whole or not there: a run ended in the middle must not put half a backup back.
+        rm -rf "${art_backup:?}.new"
+        { mkdir -p "$art_backup.new" && chmod 0700 "$art_backup.new"; } || { bad "cannot make $art_backup.new"; return; }
+        for f in index.json dat-nes.table missed-art; do
+            [ ! -f "$gd_state/$f" ] || cp -p "$gd_state/$f" "$art_backup.new/" || { bad "cannot keep $f"; return; }
+        done
+        mv -T "$art_backup.new" "$art_backup" || { bad "cannot make $art_backup"; return; }
     fi
     expect "SetSetting turns artwork on" "$(gd_call SetSetting sv artwork b true)" '^s "ok"$'
     { mkdir -p "$gd_coll/nes/$art_id" && chmod 0700 "$gd_coll/nes" "$gd_coll/nes/$art_id" \
