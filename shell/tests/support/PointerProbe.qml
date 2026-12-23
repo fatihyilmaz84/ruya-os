@@ -7,6 +7,7 @@ MouseArea {
     property int clicks: 0
     property int moves: 0
     property int fingers: 0
+    property int down: 0                // fingers on it now
 
     width: 1280
     height: 720
@@ -17,7 +18,12 @@ MouseArea {
     MultiPointTouchArea {
         anchors.fill: parent
         mouseEnabled: false
-        onPressed: points => probe.fingers += points.length
+        onPressed: points => {
+            probe.fingers += points.length
+            probe.down += points.length
+        }
+        onReleased: points => probe.down -= points.length
+        onCanceled: points => probe.down -= points.length
     }
 
     // One click, two mouse moves and two fingers together on `target`, right of the Hub's panel: what arrived here,

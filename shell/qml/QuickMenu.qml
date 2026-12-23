@@ -684,7 +684,7 @@ Item {
 
     anchors.fill: parent
     opacity: open ? 1 : 0
-    visible: opacity > 0
+    visible: open || opacity > 0       // from the open itself: the catcher takes input before the fade's first frame
     Behavior on opacity { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
     onOpenChanged: {
         powerMode = false
@@ -1100,16 +1100,20 @@ Item {
                                             readonly property string label: menu.labelOf(modelData)
                                             readonly property real half: (leaveRow.width - leaveRow.spacing) / 2
                                             readonly property real padding: Theme.spaceS * menu.u
-                                            // What a label asks for beyond its half.
-                                            function excessOf(metrics) {
-                                                return Math.max(0, Math.ceil(metrics.advanceWidth) + 2 * padding - half)
+                                            function need(metrics) {
+                                                return Math.ceil(metrics.advanceWidth) + 2 * padding
+                                            }
+                                            // What the pill of label `taker` takes from the pill of label `giver`: no more than it lacks, nor
+                                            // than the other half can spare. Two labels that are both too long keep their halves.
+                                            function taken(taker, giver) {
+                                                return Math.max(0, Math.min(need(taker) - half, half - need(giver)))
                                             }
                                             TextMetrics { id: ownLabel; font: leaveText.font; text: leavePill.label }
                                             TextMetrics { id: otherLabel; font: leaveText.font; text: menu.labelOf(menu.leaveIds[1 - leavePill.index]) }
                                             objectName: "quickMenuItem_" + modelData
                                             Accessible.role: Accessible.Button
                                             Accessible.name: label
-                                            width: half + excessOf(ownLabel) - excessOf(otherLabel)
+                                            width: half + taken(ownLabel, otherLabel) - taken(otherLabel, ownLabel)
                                             height: leaveRow.height
                                             radius: height / 2
                                             color: focused ? Theme.focusFill : Theme.glass

@@ -562,6 +562,42 @@ Item {
             compare(probe.poke(tc, tc.shell), "1 moves 2", "and do again after the hold")
         }
 
+        // The catcher comes or goes in the middle of a press: what saw the press sees its end, and nothing else does.
+        function test_no_press_or_finger_sticks_when_the_catcher_comes_or_goes() {
+            start()
+            const probe = createTemporaryObject(probeComponent, playRacer().app)
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            const touch = touchEvent(tc.shell)
+            const press = () => {
+                mousePress(tc.shell, 900, 300)
+                touch.press(0, tc.shell, 1000, 300).commit()
+            }
+            const release = () => {
+                mouseRelease(tc.shell, 920, 320)
+                touch.release(0, tc.shell, 1000, 300).commit()
+            }
+
+            press()                             // down before Guide
+            verify(probe.pressed)
+            compare(probe.down, 1)
+            guideDown()
+            release()
+            verify(!probe.pressed, "the button comes up under the catcher")
+            compare(probe.down, 0, "and so does the finger")
+
+            probe.clicks = 0
+            press()                             // down on the catcher, which goes before the release
+            verify(!probe.pressed)
+            compare(probe.down, 0)
+            hold().cancel()
+            release()
+            verify(!probe.pressed)
+            compare(probe.down, 0)
+            compare(probe.clicks, 0)
+            compare(probe.poke(tc, tc.shell), "1 moves 2", "and the next press is a whole one")
+            compare(probe.down, 0)
+        }
+
         function test_zz_screenshots_data() {
             const out = []
             for (const under of ["home", "page", "game", "hub"])

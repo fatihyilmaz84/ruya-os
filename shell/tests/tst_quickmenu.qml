@@ -644,8 +644,6 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
-        // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
-        // over an app; the row key stays `closeGame`.
         function test_the_open_hub_keeps_the_mouse_and_touch_from_the_game() {
             start()
             const probe = createTemporaryObject(probeComponent, playRacer())
@@ -659,6 +657,19 @@ Item {
             compare(probe.poke(tc, tc.shell), "1 moves 2", "and do again once it is closed")
         }
 
+        // The menu takes the pointer from the open itself, not from the first frame of its fade.
+        function test_input_right_after_the_open_reaches_nothing() {
+            start()
+            const probe = createTemporaryObject(probeComponent, playRacer())
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            find("systemPanel").open = true
+            compare(find("systemPanel").opacity, 0, "nothing of it is drawn yet")
+            compare(probe.poke(tc, tc.shell), "0 still 0")
+            keyClick(Qt.Key_Escape)
+        }
+
+        // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
+        // over an app; the row key stays `closeGame`.
         function test_the_leave_pill_says_game_over_a_game() {
             start()
             playRacer()
@@ -698,6 +709,23 @@ Item {
             verify(!find("hubLeaveLabel_home").truncated)
             verify(pill.width > home.width)
             fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, find("hubLeaveRow").width, 1)
+            keyClick(Qt.Key_Escape)
+        }
+
+        // Neither label fits its half: neither pill takes from the other, and both elide.
+        function test_two_leave_labels_too_long_keep_their_halves() {
+            DeviceSettings.language = "tr"
+            start()
+            playRacer()
+            openHub()
+            tryVerify(() => find("hubLeaveLabel_closeGame") !== null)
+            const row = find("hubLeaveRow")
+            row.width = 260 * tc.shell.u
+            const half = (row.width - row.spacing) / 2
+            fuzzyCompare(find("quickMenuItem_home").width, half, 0.5)
+            fuzzyCompare(find("quickMenuItem_closeGame").width, half, 0.5)
+            verify(find("hubLeaveLabel_home").truncated)
+            verify(find("hubLeaveLabel_closeGame").truncated)
             keyClick(Qt.Key_Escape)
         }
 
@@ -741,6 +769,26 @@ Item {
             tryCompare(find("systemPanel"), "powerMode", true)
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/hub-5-power-panel.png")
+        }
+
+        // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana sayfa".
+        function test_zz_screenshots_hub_200_tr() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(200)
+            DeviceSettings.language = "tr"
+            start()
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(pictureAppComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            openHub()
+            tryCompare(find("systemPanel"), "settled", true)
+            wait(800)
+            grabImage(tc.shell).save(shotsDir + "/hub-8-200-tr-app.png")
         }
 
         // A game behind Home, no pictures in the library: the strip's tile is the tint and the initial.
