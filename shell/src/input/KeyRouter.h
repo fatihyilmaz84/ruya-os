@@ -14,7 +14,8 @@
 // them; every other key is left alone and reaches the app by normal focus delivery. The volume
 // keys are application shortcuts (Shell.qml) and are matched before any key event.
 // With no app focused (home, pages, overlays) nothing changes: the Guide key arrives as an
-// ordinary key event and the QML handlers deal with it.
+// ordinary key event and the QML handlers deal with it. While `captureKeys` is on, neither the app
+// nor the shell's own items get a key (below).
 class KeyRouter : public QObject
 {
     Q_OBJECT
@@ -26,6 +27,11 @@ class KeyRouter : public QObject
     // wheel event is reported through activity() and then eaten: nothing below sees the press that
     // wakes the console, nor its release.
     Q_PROPERTY(bool swallowInput READ swallowInput WRITE setSwallowInput NOTIFY swallowInputChanged)
+    // While true (Guide is held, 02 §1.4b) the Guide keys are reported as signals whatever has the
+    // focus, and every other key press is eaten with its repeats and its release, also when that
+    // release comes after the capture. The release of a key that was down before the capture passes:
+    // who saw the press must see the end of it.
+    Q_PROPERTY(bool captureKeys READ captureKeys WRITE setCaptureKeys NOTIFY captureKeysChanged)
 
 public:
     explicit KeyRouter(QObject *parent = nullptr);
@@ -36,6 +42,8 @@ public:
     void setAppItem(QQuickItem *item);
     bool swallowInput() const { return m_swallowInput; }
     void setSwallowInput(bool swallow);
+    bool captureKeys() const { return m_captureKeys; }
+    void setCaptureKeys(bool capture);
 
     // The one place that says which keys are the Guide button. The controller's Guide arrives
     // as HomePage (ruya-inputd); on a keyboard it is Super, left or right (Qt reports the
@@ -54,9 +62,11 @@ signals:
     void windowChanged();
     void appItemChanged();
     void swallowInputChanged();
-    // A Guide key taken from the focused app (press, or release; `autoRepeat` for held keys).
-    void guidePressed(bool autoRepeat);
-    void guideReleased(bool autoRepeat);
+    void captureKeysChanged();
+    // A Guide key taken from the focused app, or during the capture (press, or release; `autoRepeat`
+    // for held keys).
+    void guidePressed(int key, bool autoRepeat);
+    void guideReleased(int key, bool autoRepeat);
     // Any key, mouse or touch input reached the window (for the idle rule of the update service;
     // the receiver limits how often it acts on it).
     void activity();
@@ -67,6 +77,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickItem> m_appItem;
     bool m_swallowInput = false;
+    bool m_captureKeys = false;
     // Keys and mouse buttons whose press was eaten: their release is eaten too.
     QHash<int, qint64> m_eatenKeys; // key -> when it was last eaten (ms on m_clock)
     QElapsedTimer m_clock;

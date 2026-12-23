@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "support"
 import "LiveRows.js" as LiveRows
 
 // The Quick Hub (T-448, T-471, 02 §1.6): what Guide opens. One screen, no scroll, at most five focus stops:
@@ -23,6 +24,8 @@ Item {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
+
+    Component { id: probeComponent; PointerProbe {} }
 
     // A window of an app that takes every key, like a game.
     Component {
@@ -90,6 +93,10 @@ Item {
 
         function cleanup() {
             DeviceSettings.reducedMotion = false
+            DeviceSettings.language = "en"
+            host.width = 1280
+            host.height = 720
+            Display.setUiScale(0)
             Batteries.mockReset()   // a battery test's devices must not toast low into the next test's centre
         }
 
@@ -637,6 +644,30 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
+        function test_the_open_hub_keeps_the_mouse_and_touch_from_the_game() {
+            start()
+            const probe = createTemporaryObject(probeComponent, playRacer())
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            compare(probe.poke(tc, tc.shell), "1 moves 2")
+            openHub()
+            tryCompare(find("systemPanel"), "settled", true)
+            compare(probe.poke(tc, tc.shell), "0 still 0")
+            keyClick(Qt.Key_Escape)
+            tryCompare(find("systemPanel"), "visible", false)
+            compare(probe.poke(tc, tc.shell), "1 moves 2", "and do again once it is closed")
+        }
+
+        // The menu takes the pointer from the open itself, not from the first frame of its fade.
+        function test_input_right_after_the_open_reaches_nothing() {
+            start()
+            const probe = createTemporaryObject(probeComponent, playRacer())
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            find("systemPanel").open = true
+            compare(find("systemPanel").opacity, 0, "nothing of it is drawn yet")
+            compare(probe.poke(tc, tc.shell), "0 still 0")
+            keyClick(Qt.Key_Escape)
+        }
+
         // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
         // over an app; the row key stays `closeGame`.
         function test_the_leave_pill_says_game_over_a_game() {
@@ -648,6 +679,53 @@ Item {
             compare(find("quickMenuItem_closeGame").label, "Close game")
             compare(find("quickMenuItem_closeGame").Accessible.name, "Close game")
             compare(hintVerbs(), "accept Close game|back Resume")
+            keyClick(Qt.Key_Escape)
+        }
+
+        // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana sayfa" and is read whole.
+        // At every size: a label's width does not scale exactly with the unit.
+        function test_a_long_leave_label_is_read_whole_data() {
+            return [{ tag: "720 100", h: 720, scale: 100 }, { tag: "720 125", h: 720, scale: 125 },
+                    { tag: "1080 100", h: 1080, scale: 100 }, { tag: "1080 125", h: 1080, scale: 125 }]
+        }
+        function test_a_long_leave_label_is_read_whole(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            Display.setUiScale(data.scale)
+            DeviceSettings.language = "tr"
+            start()
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            openHub()
+            tryVerify(() => find("hubLeaveLabel_closeGame") !== null)
+            const close = find("hubLeaveLabel_closeGame")
+            compare(close.text, "Uygulamayı kapat")
+            const home = find("quickMenuItem_home")
+            const pill = find("quickMenuItem_closeGame")
+            verify(!close.truncated)
+            verify(!find("hubLeaveLabel_home").truncated)
+            verify(pill.width > home.width)
+            fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, find("hubLeaveRow").width, 1)
+            keyClick(Qt.Key_Escape)
+        }
+
+        // Neither label fits its half: neither pill takes from the other, and both elide.
+        function test_two_leave_labels_too_long_keep_their_halves() {
+            DeviceSettings.language = "tr"
+            start()
+            playRacer()
+            openHub()
+            tryVerify(() => find("hubLeaveLabel_closeGame") !== null)
+            const row = find("hubLeaveRow")
+            row.width = 260 * tc.shell.u
+            const half = (row.width - row.spacing) / 2
+            fuzzyCompare(find("quickMenuItem_home").width, half, 0.5)
+            fuzzyCompare(find("quickMenuItem_closeGame").width, half, 0.5)
+            verify(find("hubLeaveLabel_home").truncated)
+            verify(find("hubLeaveLabel_closeGame").truncated)
             keyClick(Qt.Key_Escape)
         }
 
@@ -691,6 +769,26 @@ Item {
             tryCompare(find("systemPanel"), "powerMode", true)
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/hub-5-power-panel.png")
+        }
+
+        // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana sayfa".
+        function test_zz_screenshots_hub_200_tr() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(200)
+            DeviceSettings.language = "tr"
+            start()
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(pictureAppComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            openHub()
+            tryCompare(find("systemPanel"), "settled", true)
+            wait(800)
+            grabImage(tc.shell).save(shotsDir + "/hub-8-200-tr-app.png")
         }
 
         // A game behind Home, no pictures in the library: the strip's tile is the tint and the initial.

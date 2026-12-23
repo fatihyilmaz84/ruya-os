@@ -839,7 +839,8 @@ Item {
             const racer = playRacer()
             overheat()
             Input.mockPadButton(host.pro, "south")
-            tc.shell.guideDown(false)
+            tc.shell.guideDown(Qt.Key_HomePage, false)
+            verify(!find("guideHold").active, "no hold starts")
             tc.shell.openLostPadHub()
             find("hubPause").sleptInFront(racer.instance)           // a wake with the game frozen in front
             wait(100)
@@ -854,7 +855,7 @@ Item {
         }
         function test_the_heat_notice_over_a_layer_of_the_hub(data) {
             signIn()
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             data.open(find("systemPanel"))
             tryVerify(() => inside(focusItem(), data.layer) && focusItem().visible, 2000, "it shows and has the focus, not " + focusItem())
@@ -874,7 +875,7 @@ Item {
             signIn()
             for (const text of ["One", "Two", "Three"])
                 Notifications.show(text, "info")
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             find("systemPanel").notificationsRequested()
             tryVerify(() => inside(focusItem(), "notificationSheet") && focusItem().visible, 2000, "the sheet has the focus")

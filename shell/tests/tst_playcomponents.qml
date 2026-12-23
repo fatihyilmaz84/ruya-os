@@ -712,7 +712,7 @@ Item {
             const v = openTrailer(r)
             const player = v.trailerPlayer.player
             tryCompare(player, "playbackState", 1)
-            shell.guideDown(false)                             // the controller's Guide button (the viewer takes the key itself)
+            shell.openHubByGuide()                             // the controller's Guide button (the viewer takes the key itself)
             tryVerify(() => findChild(shell, "systemActions").activeFocus, 2000, "the Hub opens")
             compare(layer.covered, true)
             tryCompare(player, "playbackState", 2)

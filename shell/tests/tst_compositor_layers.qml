@@ -129,8 +129,7 @@ Item {
 
         function test_guide_hold() {
             keyPress(Qt.Key_HomePage)
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the overlay opens on press")
-            compare(find("systemPanel").powerMode, false)
+            verify(!find("systemPanel").open, "the press opens nothing")
             tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
             keyRelease(Qt.Key_HomePage)
             wait(100)
