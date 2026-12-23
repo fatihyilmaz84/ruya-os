@@ -83,6 +83,7 @@ FocusScope {
         item.leaveRequested.connect(root.leaveToTab)
         item.popRequested.connect(() => root.popTo(item))
         item.focusStopChanged.connect(() => root.settleFocus(item))
+        item.modalChanged.connect(() => root.settleFocus(item))
         return item
     }
 
@@ -156,10 +157,12 @@ FocusScope {
     }
 
     // A page's focus stop moved (its state changed): when the focus was in it and lost its item (it rests on the
-    // page itself, or on nothing of the app), take it back to where the page takes it.
+    // page itself, or on nothing of the app), take it back to where the page takes it. Never from under an open dialog:
+    // that is on `dialogLayer`, outside the page, and has every key. Its closing asks again, for the item it would give
+    // the focus back to may be gone.
     function settleFocus(item) {
         Qt.callLater(() => {
-            if (item !== root.page)
+            if (item !== root.page || item.modal)
                 return
             const focused = root.Window.activeFocusItem
             if (focused === item || (!tabBar.activeFocus && !item.activeFocus))
