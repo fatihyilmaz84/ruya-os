@@ -42,9 +42,11 @@ Item {
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.wallpaper = ""
             DeviceSettings.effectsQuality = "balanced"
+            TimeZone.mockSetNow(Date.UTC(2026, 0, 1, 20, 48))   // a new minute changes the clock's width, and it is measured again
         }
 
         function cleanup() {
+            TimeZone.mockSetNow(-1)
             DeviceSettings.reducedMotion = false
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.wallpaper = ""
