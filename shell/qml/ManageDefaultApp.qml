@@ -107,7 +107,11 @@ FocusScope {
 
     PlayWithState {
         id: playWith
-        onSettled: card.outcome = "ok"
+        // Also while the Hub holds the picker (Guide during the store): the choice is made, nothing comes back.
+        onSettled: {
+            card.outcome = "ok"
+            card.leave()
+        }
         onRefused: card.outcome = "failed"
         onBusyChanged: Qt.callLater(card.finish)
         // Library1 does not answer: there is nothing to show (any more).

@@ -1260,6 +1260,84 @@ Item {
             answeredWith(request, app, "cancelled")
         }
 
+        // Guide while the choice is on its way: it is stored and answered under the Hub, and no picker comes back.
+        function test_guide_during_the_store_is_answered_under_the_hub() {
+            start()
+            const app = openManager()
+            const request = openDefault("psx")
+            Library.mockPlayWithSetDelayMs(400)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && !defaultPicker().shown, 2000, "the Hub is up")
+            compare(answersTo(request), [], "still on its way")
+            tryVerify(() => answersTo(request).length > 0, 2000, "answered under the Hub")
+            compare(answersTo(request), ["ok"])
+            verify(find("systemPanel").open)
+            tryVerify(() => Platform.manageRequests.length === 0)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => app.activeFocus, 2000, "the app has the focus again")
+            verify(!defaultPicker().shown)
+        }
+
+        // A17.5, as the delete and import cards: a request of an app that is not in front waits. It neither takes the
+        // focus nor changes what is on screen, and the picker shows once the app is in front again.
+        function test_a_default_app_picker_waits_for_its_app_data() {
+            return [{ tag: "behind Home", game: false }, { tag: "behind a game", game: true }]
+        }
+        function test_a_default_app_picker_waits_for_its_app(data) {
+            start()
+            const app = openManager()
+            let front = null
+            if (data.game) {
+                front = createTemporaryObject(appComponent, host)
+                tc.shell.addApp(front, "p2")
+                tryVerify(() => front.activeFocus, 2000, "the game is in front")
+            } else {
+                front = sendHome(app)
+            }
+            const focused = tc.shell.focusedApp
+            const page = tc.shell.currentPage
+            const request = askDefault("psx")
+            // The card has read everything it needs: only the front rule holds it.
+            tryVerify(() => find("manageDefaultApp") && find("manageDefaultApp").ready, 2000, "ready to show")
+            wait(100)
+            verify(!defaultPicker().shown && !find("romDoor").shown, "held")
+            verify(front.activeFocus, "what is in front keeps the focus")
+            compare([tc.shell.focusedApp, tc.shell.currentPage], [focused, page])
+            compare(answersTo(request), [])
+
+            tc.shell.focusApp(app)
+            tryVerify(() => defaultPicker().shown && defaultPicker().activeFocus, 2000, "shown with its app")
+            keyClick(Qt.Key_Escape)
+            answeredWith(request, app, "cancelled")
+        }
+
+        // A lock or a switch: the service ends the request (RUY-1720), so the shell answers nothing and the picker goes;
+        // it is not in the read-back either when the player signs in again.
+        function test_a_lock_or_a_switch_ends_a_default_app_picker_data() {
+            return [{ tag: "lock", to: "" }, { tag: "switch", to: "p1" }]
+        }
+        function test_a_lock_or_a_switch_ends_a_default_app_picker(data) {
+            start()
+            openManager()
+            const request = openDefault("psx")
+            if (data.to === "")
+                Profiles.lock()
+            else
+                Profiles.switchTo(data.to, "1234")
+            tryCompare(Profiles, "activeProfile", data.to)
+            tryVerify(() => !defaultPicker().shown)
+            compare(Platform.manageRequests.length, 0)
+            Profiles.switchTo("p2")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            wait(100)
+            compare(Platform.manageRequests.length, 0, "the service holds it no more")
+            verify(!defaultPicker().shown)
+            compare(answersTo(request), [])
+            compare(setSpy.count, 0)
+        }
+
         // The service ended the request: the picker goes, nobody is answered.
         function test_a_closed_default_app_request_takes_the_picker_away() {
             start()
