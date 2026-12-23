@@ -176,14 +176,14 @@ There is no console client library yet: the function is a CC0 C file in the samp
     err = ruya_rom_materialise_set(e->id, members, (size_t)n, path, sizeof path);
 ```
 
-Each call builds the folder afresh: a new folder is filled, then put in place of the old one, so no link of an earlier call survives. When you are done with the set, `ruya_rom_release_set()` ends it: it closes every member's fd, then removes the links and `ruya-roms/<entry-id>/`. Call it when nothing opens the set any more: your core has closed the game, and a child process that got the fds has ended.
+Each call builds the folder afresh: a new folder is filled, then put in place of the old one, so no link of an earlier call survives. When you are done with the set, `ruya_rom_release_set()` ends it: it closes every member's fd, then removes the links and `ruya-roms/<entry-id>/`. Call it when nothing opens the set any more: your core has closed the game, and a child process that got the fds has ended. The folder belongs to the entry id, not to one set: **release the earlier set before you make the same entry again** (an emulator that loads a game anew). Else the folder holds the newer set's links, and releasing the earlier one afterwards removes them, so the newer path stops resolving.
 
 ```c
 /* sample: samples/rom-reader/src/rom-reader.c */
     err = ruya_rom_release_set(e->id, members, (size_t)n);
 ```
 
-The helper removes only its own links (links to `/proc/self/fd/<n>`) and never follows a link. A file your app or a core wrote into the folder stays: the release then answers `-ENOTEMPTY`, and a later `ruya_rom_materialise_set()` moves the old folder aside, to `ruya-roms/.<entry-id>.<random>`. Do not keep saves there. When your instance ends without a release (a crash, a kill), a Flatpak sandbox's runtime folder goes with the sandbox (Flatpak's behaviour, not checked on a console here); run outside a sandbox, the folder stays until the session ends, and the next `ruya_rom_materialise_set()` of that entry replaces it.
+The helper removes only its own links (links to `/proc/self/fd/<n>`) and never follows a link. A file your app or a core wrote into the folder stays: the release then answers `-ENOTEMPTY`, and a later `ruya_rom_materialise_set()` moves the old folder aside, to `$XDG_RUNTIME_DIR/ruya-roms/.<entry-id>.<random>`. The helper never removes a folder moved aside: it stays until your app removes it, or the runtime folder itself goes. Do not keep saves there. When your instance ends without a release (a crash, a kill), a Flatpak sandbox's runtime folder goes with the sandbox (Flatpak's behaviour, not checked on a console here); run outside a sandbox, the folder stays until the session ends, and the next `ruya_rom_materialise_set()` of that entry replaces it.
 
 `ruya_rom_materialise_set()` refuses (`-EINVAL`) an entry id that is not 32 lowercase hex, no member or more than 128, and a member name that is empty, `.`, `..`, has a `/` or is there twice; `-EBADF` for an fd that is not open; `-ENOENT` without `XDG_RUNTIME_DIR`.
 

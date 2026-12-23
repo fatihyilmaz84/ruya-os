@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../src/ruya-rom-set.h"
@@ -404,6 +405,46 @@ static void check_release(const char *run, const char *dir, const char *id)
     check(ruya_rom_release_set(id, NULL, 0) == 0, "no ruya-roms: release fails");
 }
 
+/* A link the release cannot remove (its folder is not writable): that error, not -ENOTEMPTY. Run
+ * in a child that is not root, since root writes anywhere. */
+static void check_unwritable(const char *id)
+{
+    char run[DIR_MAX], at[DIR_MAX + 64], path[PATH_MAX];
+    struct ruya_rom_member pair[2];
+    int status = 0, err, a;
+    pid_t child;
+
+    folder("unwritable", run, sizeof run);
+    if (geteuid() == 0 && (chmod(g_work, 0711) < 0 || chown(run, 65534, 65534) < 0))
+        die(run);
+    child = fork();
+    if (child < 0)
+        die("fork");
+    if (child == 0) {
+        if (geteuid() == 0 && (setgid(65534) < 0 || setuid(65534) < 0))
+            die("setuid");
+        g_failed = 0;
+        setenv("XDG_RUNTIME_DIR", run, 1);
+        open_pair(run, pair);
+        a = pair[0].fd;
+        check(ruya_rom_materialise_set(id, pair, 2, path, sizeof path) == 0,
+              "unwritable: materialise");
+        snprintf(at, sizeof at, "%s/ruya-roms/%s", run, id);
+        if (chmod(at, 0500) < 0)
+            die(at);
+        err = ruya_rom_release_set(id, pair, 2);
+        check(err == -EACCES, "unwritable: release answers %d, not -EACCES", err);
+        check(fd_is_closed(a), "unwritable: an fd is left open");
+        if (chmod(at, 0700) < 0)
+            die(at);
+        check(ruya_rom_release_set(id, pair, 2) == 0, "unwritable: release once writable");
+        _exit(g_failed ? 1 : 0);
+    }
+    if (waitpid(child, &status, 0) != child)
+        die("waitpid");
+    check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "unwritable: the checks of the child");
+}
+
 #define CUE_ID "0123456789abcdef0123456789abcdef"
 #define M3U_ID "00112233445566778899aabbccddeeff"
 #define GDI_ID "fedcba9876543210fedcba9876543210"
@@ -545,6 +586,7 @@ int main(void)
     close(again[0].fd);
     close(again[1].fd);
     check_release(run, d, GDI_ID);
+    check_unwritable(GDI_ID);
     {
         char cmd[WORK_MAX + 16];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_work);

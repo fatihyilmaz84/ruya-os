@@ -72,13 +72,14 @@ static int helper_link(int folder, const char *name)
 
 /* Removes the helper's links in the folder `name` below `dir`, then the folder. Whatever else is
  * in it stays, and the folder with it (-ENOTEMPTY). A `name` that is no folder (a link to one
- * too) is left as it is (-ENOTDIR). 0, also when there is no `name`; else -errno. */
+ * too) is left as it is (-ENOTDIR). 0, also when there is no `name`; else the -errno of what
+ * failed first. */
 static int remove_folder(int dir, const char *name)
 {
     int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     DIR *d;
     struct dirent *e;
-    int err;
+    int err = 0;
     if (fd < 0)
         return errno == ENOENT ? 0 : -errno;
     d = fdopendir(fd);
@@ -88,12 +89,12 @@ static int remove_folder(int dir, const char *name)
         return err;
     }
     while ((e = readdir(d)) != NULL)
-        if (helper_link(fd, e->d_name))
-            unlinkat(fd, e->d_name, 0);
+        if (helper_link(fd, e->d_name) && unlinkat(fd, e->d_name, 0) < 0 && errno != ENOENT && !err)
+            err = -errno;
     closedir(d);
-    if (unlinkat(dir, name, AT_REMOVEDIR) < 0 && errno != ENOENT)
-        return -errno;
-    return 0;
+    if (unlinkat(dir, name, AT_REMOVEDIR) < 0 && errno != ENOENT && !err)
+        err = -errno;
+    return err;
 }
 
 /* Opens <runtime>/ruya-roms, making it first with `create`. The fd, or -errno: -ENOENT when it is

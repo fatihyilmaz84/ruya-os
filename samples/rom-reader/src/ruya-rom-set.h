@@ -19,10 +19,15 @@
  *     must inherit the fds: clear FD_CLOEXEC on each, and give it the same numbers.
  *   - Keep the fds open while the set is in use. They stay valid until you close them, also when
  *     the player takes the permission back; after that the links point nowhere.
+ *   - The folder belongs to the entry id, not to one set: release the earlier set before you make
+ *     the same entry again (a game loaded anew). Else the folder holds the newer set's links, and
+ *     releasing the earlier one afterwards removes them: the newer path stops resolving.
  *   - The helper only ever removes its own links (links to /proc/self/fd/<n>). A file your app or
  *     a core wrote into the folder is never deleted, but it is no safe place for one: the next
- *     materialise moves the whole old folder aside, to ruya-roms/.<entry-id>.<random>, and the
- *     runtime folder does not outlive your instance in a sandbox. Keep saves in $XDG_DATA_HOME.
+ *     materialise moves the whole old folder aside, to
+ *     $XDG_RUNTIME_DIR/ruya-roms/.<entry-id>.<random>. The helper never removes a folder moved
+ *     aside: it stays until your app removes it, or the runtime folder itself goes (in a sandbox,
+ *     with your instance). Keep saves in $XDG_DATA_HOME.
  *   - A member is a plain name. A descriptor that names a file in a sub-folder ("sub/x.bin") or an
  *     absolute path cannot resolve here.
  *   - Opening a link opens the member's file again (a new open, not your fd): it works because the
@@ -60,7 +65,7 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
                              char *path, size_t path_size);
 
 /*
- * The end of a set: closes every member's fd that is not -1 and sets it to -1, then removes the
+ * The end of a set (call it before you make the same entry again): closes every member's fd that is not -1 and sets it to -1, then removes the
  * helper's links in $XDG_RUNTIME_DIR/ruya-roms/<entry-id>/ and the folder itself. Call it when
  * nothing opens the set any more (the core has closed the game; a child process that got the fds
  * has ended). Calling it for a set that has no folder, or twice, is fine.
@@ -69,7 +74,8 @@ int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member 
  * that is not 32 lowercase hex; -ENOENT when XDG_RUNTIME_DIR is not set; -ENOTEMPTY when the folder
  * holds something the helper did not make (that stays, and the folder with it); -ENOTDIR when
  * ruya-roms or the entry's folder is not a folder (a link is never followed); -EPERM when ruya-roms
- * is not a 0700 folder of yours; any other error of open or rmdir.
+ * is not a 0700 folder of yours; any other error of open, unlink or rmdir (the first one, such as
+ * -EACCES for a folder you may not write to).
  */
 int ruya_rom_release_set(const char *entry_id, struct ruya_rom_member *members, size_t n);
 
