@@ -190,6 +190,14 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     // Narrower than 0.75 x a cover card's own 2:3 (0.4): only `cropKeep` 0 keeps it from being fitted there.
     scene("boxslim", 200, 500, QColor(90, 90, 100), QColor(30, 30, 40), QColor(255, 180, 180), 2);
     scene("widehd", 1920, 1080, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
+    // A ROM's own screen (04 §5.16, RUY-2151): 256 x 224, every pixel white or black and never its neighbour's colour, so any
+    // smoothing and any pixel of another size shows.
+    QImage snap(256, 224, QImage::Format_RGB32);
+    for (int y = 0; y < snap.height(); ++y) {
+        for (int x = 0; x < snap.width(); ++x)
+            snap.setPixelColor(x, y, (x + y) % 2 == 0 ? Qt::white : Qt::black);
+    }
+    snap.save(dir.filePath(QStringLiteral("snap.png")));
     // A logo (RUY-856): white letters on a transparent ground, as a .play package's logo.webp.
     QImage logo(480, 120, QImage::Format_ARGB32);
     logo.fill(Qt::transparent);

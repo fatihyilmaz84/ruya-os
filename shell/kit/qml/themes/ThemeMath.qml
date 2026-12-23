@@ -121,6 +121,33 @@ QtObject {
         return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
     }
 
+    // --- A page's artwork (04 §5.16, RUY-2151) ---
+
+    // The shade over the artwork, as PageArtwork draws it. Shares are of the item's width, heights are in design px
+    // measured upwards from the cover's bottom (negative: below it).
+    readonly property var pageArt: ({
+        scrimSolid: 0.35, scrimClear: 0.85,         // the left-to-right `heroScrim`: whole up to here, clear from here on
+        shadeAlpha: 0.9,                            // the most `background` of the bottom fade, and of the text bed
+        fadeClear: 112, fadeSolid: -88,             // the bottom fade
+        bedReach: 0.27,                             // the text bed: whole up to the text's right end, then clear over this share
+        bedClear: 502, bedSolid: 142,
+        bedText: 326                                // the text's top these two are for; they move up with a higher one
+    })
+    function pageArtVeil(background) { return Qt.rgba(background.r, background.g, background.b, 0.8) }
+    // The colour of an artwork's pixel under that shade: `x` its place as a share of the width, `above` its height over the
+    // cover's bottom, `textRight` the text's right end as a share of the width, `rise` how far the text's top is over
+    // `bedText`. `t` is a theme snapshot.
+    function pageArtShaded(t, art, x, above, textRight, rise) {
+        const part = v => Math.max(0, Math.min(1, v))
+        const s = pageArt
+        const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, s.shadeAlpha * alpha)
+        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b,
+                              t.heroScrim.a * part((s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
+        const fade = ground(part((s.fadeClear - above) / (s.fadeClear - s.fadeSolid)))
+        const bed = ground(part((textRight + s.bedReach - x) / s.bedReach) * part((s.bedClear + rise - above) / (s.bedClear - s.bedSolid)))
+        return over(bed, over(fade, over(scrim, art)))
+    }
+
     // The edge of a ring that lies on a picture (04 §4 "The ring on art"): of the two inks, the one further from the ring.
     function ringEdge(ring, inkLight, inkDark) {
         return contrast(inkDark, ring) >= contrast(inkLight, ring) ? inkDark : inkLight

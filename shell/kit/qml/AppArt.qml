@@ -115,7 +115,7 @@ Rectangle {
     // so a reader woken by that change would still see the previous picture's Ready. Once the assignment returns the
     // load has started (or the picture came from Qt's pixmap cache) and `status` describes this picture.
     function showPicture() {
-        image.source = urlOf(picture)
+        image.source = CoverArt.urlOf(picture)
         image.shows = picture
     }
 
@@ -173,11 +173,6 @@ Rectangle {
     gradient: Gradient {
         GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Qt.alpha(Theme.artTop(art.groundHue), art.artOpacity) }
         GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Qt.alpha(Theme.artBottom(art.groundHue), art.artOpacity) }
-    }
-
-    // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
-    function urlOf(path) {
-        return path.length === 0 ? "" : path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
     }
 
     // Shown once the icon has loaded and there is no picture, or one that cannot be loaded: a picture on its way does not
@@ -243,7 +238,7 @@ Rectangle {
         x: (art.width - width) / 2
         y: art.iconShare > 0 ? (art.height - height) / 2
                              : 26 * art.u // token-ok: component-local, clears the caption (04 §5.6)
-        source: art.urlOf(art.icon)
+        source: CoverArt.urlOf(art.icon)
         sourceSize: Qt.size(decoded, decoded)
         fillMode: Image.PreserveAspectFit
         asynchronous: true

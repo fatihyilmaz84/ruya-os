@@ -5,6 +5,7 @@
 #   B. a README row's folder is missing, has no canvas.json or has no *.dc.html file,
 #   C. a folder under docs/design/ (apart from ds/, the shared design-system export) has no README row.
 # A row is a table line whose first cell is the folder in backticks (`rom-door/`); its URL is read from the same line.
+# A folder that was drawn in the repo and is on no canvas has the cell `repo only` where the URL stands, and no URL.
 # One line per finding, naming the file or the folder. -SelfTest proves each failure and a green tree on fixture trees.
 #
 #   .\scripts\lint-design-exports.ps1 [-SelfTest]
@@ -21,17 +22,21 @@ function Get-DesignExportFindings([string]$root) {
     $readmePath = Join-Path $designDir "README.md"
     if (-not (Test-Path -LiteralPath $readmePath)) { $findings.Add("docs/design/README.md: missing"); return $findings }
 
-    $rows = @{}   # folder name -> artifact id ('' when the row has none)
+    $rows = @{}   # folder name -> artifact id ('' when the row has none, 'repo only' for a folder on no canvas)
     foreach ($line in ([IO.File]::ReadAllText($readmePath) -split "`n")) {
         if ($line -notmatch '^\s*\|\s*`(?<dir>[^`/]+)/`\s*\|') { continue }
         $dir = $Matches['dir']   # keep it: the next -match overwrites $Matches
         $id = if ($line -match 'claude\.ai/artifact/(?<id>[A-Za-z0-9]+)') { $Matches['id'] } else { '' }
+        if ($line -match '\|\s*repo only\s*\|') {
+            if ($id -ne '') { $findings.Add("docs/design/README.md: the row of '$dir/' says 'repo only' and has a claude.ai/artifact URL") }
+            $id = 'repo only'
+        }
         $rows[$dir] = $id
     }
     $rowIds = @{}
     foreach ($dir in $rows.Keys) {
-        if ($rows[$dir] -eq '') { $findings.Add("docs/design/README.md: the row of '$dir/' has no claude.ai/artifact/<id> URL") }
-        else { $rowIds[$rows[$dir]] = $dir }
+        if ($rows[$dir] -eq '') { $findings.Add("docs/design/README.md: the row of '$dir/' has no claude.ai/artifact/<id> URL and does not say 'repo only'") }
+        elseif ($rows[$dir] -ne 'repo only') { $rowIds[$rows[$dir]] = $dir }
     }
 
     # A. every cited artifact id has a row.
@@ -87,12 +92,19 @@ if ($SelfTest) {
         if ($mutate) { & $mutate $root }
         return $root
     }
+    function Edit-File([string]$path, [string]$old, [string]$new) { [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).Replace($old, $new)) }
+    function Edit-Readme([string]$r, [string]$old, [string]$new) { Edit-File (Join-Path $r "docs\design\README.md") $old $new }
+    function Edit-Spec([string]$r) { Edit-File (Join-Path $r "docs\specs\04.md") "https://claude.ai/artifact/BBB222" "docs/design/two/" }
     $cases = @(
         @{ Name = "a complete tree (a repeated URL counts once)"; Expect = 0; Like = ""; Mutate = $null },
         @{ Name = "a spec URL with no README row"; Expect = 1; Like = "*CCC333 has no row*"; Mutate = { param($r) Add-Content -LiteralPath (Join-Path $r "docs\specs\04.md") -Value "See https://claude.ai/artifact/CCC333 too." } },
         @{ Name = "a README row whose folder is missing"; Expect = 1; Like = "*two/*folder is missing*"; Mutate = { param($r) Remove-Item -Recurse -Force (Join-Path $r "docs\design\two") } },
         @{ Name = "a row folder with no canvas.json"; Expect = 1; Like = "*two/*no canvas.json*"; Mutate = { param($r) Remove-Item -Force (Join-Path $r "docs\design\two\canvas.json") } },
         @{ Name = "a row folder with no .dc.html"; Expect = 1; Like = "*two/*no .dc.html*"; Mutate = { param($r) Remove-Item -Force (Join-Path $r "docs\design\two\Main.dc.html") } },
+        @{ Name = "a repo only row"; Expect = 0; Like = ""; Mutate = { param($r) Edit-Readme $r "https://claude.ai/artifact/BBB222" "repo only"; Edit-Spec $r } },
+        @{ Name = "a repo only row whose folder is not complete"; Expect = 1; Like = "*two/*no canvas.json*"; Mutate = { param($r) Edit-Readme $r "https://claude.ai/artifact/BBB222" "repo only"; Edit-Spec $r; Remove-Item -Force (Join-Path $r "docs\design\two\canvas.json") } },
+        @{ Name = "a repo only row with a URL"; Expect = 1; Like = "*two/*says 'repo only' and has*"; Mutate = { param($r) Edit-Readme $r "| Two |" "| Two https://claude.ai/artifact/AAA111 |"; Edit-Readme $r "https://claude.ai/artifact/BBB222" "repo only"; Edit-Spec $r } },
+        @{ Name = "a row with neither"; Expect = 1; Like = "*two/*has no claude.ai*"; Mutate = { param($r) Edit-Readme $r "https://claude.ai/artifact/BBB222" "to do"; Edit-Spec $r } },
         @{ Name = "a folder with no README row"; Expect = 1; Like = "*three/*has no row*"; Mutate = { param($r) New-Item -ItemType Directory -Force (Join-Path $r "docs\design\three") | Out-Null } }
     )
     $ok = $true

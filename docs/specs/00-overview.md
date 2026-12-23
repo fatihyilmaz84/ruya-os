@@ -1273,6 +1273,22 @@ Rejected: a request with many names (partial answers, titles sent ahead, no stop
 
 Consequences: 5,000 covers need 79 handshakes instead of 5,000, and a store costs the same in any library. A helper taken over by one hostile image could falsify the later pictures of its session, at most 63; before, none. It still reaches no table, no collection and no other peer.
 
+**A36. Files get a system in one call, and the shell shows an import's result** (answers RUY-1872, RUY-2086 and RUY-2058; amends A12.1 and A28.3's as-built note; wins where they differ). *Accepted (architect, 2026-12-23); to be built by RUY-1872, RUY-2086 and RUY-2058*
+
+Context: the ROM Manager must file many entries at once and say why one was not filed. It must also open the list of files an import refused, which no app may read.
+
+1. **One way to give a system:** `SetSystem(ids as, system s) -> (status s, kept aa{sv})` on GameData1 and RomsManage. FixMatch's `system` key goes; `match` and `title` stay. `ids` is 1 to 500 distinct entry ids, `system` an id of systems.toml; anything else is `invalid-argument` before anything changes.
+2. **Who:** through the door an admitted manager whose profile is an admin, as FixMatch. A call takes one token of the caller's rate. On GameData1 only ruya-platform and root may call it.
+3. **`kept`** has one record per entry not filed, in the order of `ids`: `id`, `reason`, and for `duplicate` also `twin` and `twin_title`. Reasons: `duplicate` (an entry of that system has exactly the same members; the lowest id is the twin), `not-found`, `failed` (its folder could not be moved). An entry already under the system is neither changed nor kept.
+4. **The twin rule is `twins::same_entry`,** not containment: a disc whose whole set is there is filed (A28.3). Of two equal entries in one call the first is filed and the second is its duplicate; if the first fails, the second takes its reason (A30.3).
+5. **One change:** one plan in `pending.json`, the folder moves, one index write, one EntriesChanged, one wake for identification and artwork. If the index is not written, the folders go back and the answer is `failed`. If that cannot be confirmed, it is `failed` too: the caller lists again, and the next start puts folders right. While a job or another change runs it is `busy`.
+6. **`RomsManage.ShowImport(job s) -> (status s, request s)`** asks the shell to show a finished import's result. Action `show-import`, args `{job}`. Any admitted profile but a guest may ask, for a job it started; an admin for any. The door checks this in GameData1's ListJobs before the shell hears of it: another profile's job is `not-allowed`; an unknown, unfinished or cancelled job, or one that is no import, is `not-found`.
+7. **No focus stealing:** the shell shows it only over the asking app and only while that app is in front, as for Play; else it answers `failed` and nothing waits. ManageResponse is `ok` when the player closes it. The request rules hold: one per instance, 600 s, closed with its instance or profile.
+8. **No names to the app:** the shell reads JobProblems itself. Neither the answer nor ManageResponse carries a name or count.
+9. **Problems for want of space come first** (lead, 2026-12-23; amends A21.7 point 3's order): JobProblems puts `no-space` rows before the others and keeps the job's order within each group, so that its 16 rows never hide that the console is full.
+
+Consequences: 500 files cost one call. An app can open a read-only shell sheet over itself, which the player closes with B.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
