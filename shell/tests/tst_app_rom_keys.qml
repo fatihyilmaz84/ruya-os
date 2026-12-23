@@ -282,10 +282,8 @@ Item {
             tryVerify(() => quest !== null && quest.visible && !quest.dimmed, 2000)
             quest.forceActiveFocus()
             const pane = find("appPermissionsBody")
-            const inView = () => {
-                const y = quest.mapToItem(pane.viewport, 0, 0).y
-                return y >= -0.5 && y + quest.height <= pane.viewport.height + 0.5
-            }
+            const topInView = () => quest.mapToItem(pane.viewport, 0, 0).y
+            const inView = () => topInView() >= -0.5 && topInView() + quest.height <= pane.viewport.height + 0.5
             tryVerify(inView, 2000)
             compare(rowKeys()[0], "rom." + tc.quest)
             tryVerify(() => rowKeys()[12] === "rom." + tc.quest, 5000, "last by title")

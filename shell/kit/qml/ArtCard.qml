@@ -11,6 +11,7 @@ CardBase {
     // sides and 20 u above the foot, the `detail` line under it, and the letter of a card with no art `monogramTop` from
     // the top. The card, its focus layers, shadow, ring and pulse are the same ones: one card-focus implementation.
     property bool headlineCaption: false
+    property color detailColor: Theme.text     // the line under the title
     readonly property real captionSide: (headlineCaption ? Theme.spaceM : Theme.spaceS) * u
     readonly property real captionFoot: (headlineCaption ? 20 : Theme.spaceS) * u // token-ok: component-local, DS-1 (04 §5.6)
 
@@ -48,7 +49,7 @@ CardBase {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionSide; bottomMargin: card.captionFoot }
             textFormat: Text.PlainText
             text: card.detail
-            color: Theme.text
+            color: card.detailColor
             font.pixelSize: Theme.typeCaption * card.u
             elide: Text.ElideRight
         }

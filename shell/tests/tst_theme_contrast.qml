@@ -219,6 +219,38 @@ Item {
             verify(ThemeMath.contrast(ring, edge) >= 7, "the two are far apart")
         }
 
+        // RUY-1910 (04 §5.6 "Systems"): a system tile with no game draws its art at `disabledOpacity` over the backdrop and
+        // its count in `textDim` over the caption fade, at every hue a system's id gives. The count's glyphs lie 26 to 43 u
+        // above the foot of the 150 u fade. 4.5:1 on the ground, the gradient and each blob; the blob overlap is the
+        // pessimistic corner, held to the large-text floor like the rest of the gate (04 §7).
+        function test_the_count_of_an_empty_system_tile_reads_data() {
+            return Themes.all.map(s => ({ tag: s.key, key: s.key }))
+        }
+        function test_the_count_of_an_empty_system_tile_reads(data) {
+            const t = Themes.snapshot(Themes.byKey(data.key))
+            const samples = backdropSamples(t, t.defaultTint)
+            for (const [grounds, floor] of [[samples.strict, 4.5], [[samples.overlap], 3]]) {
+                let least = 21
+                let where = ""
+                for (let h = 0; h < 36; ++h) {
+                    for (const [saturation, light] of [[0.55, t.artLightTop], [0.6, t.artLightBottom]]) {
+                        const art = faded(ThemeMath.artColor(h / 36, saturation, light), Theme.disabledOpacity)
+                        for (let g = 0; g < grounds.length; ++g) {
+                            for (const above of [26, 43]) {
+                                const fade = faded(t.artCaptionFade, t.artCaptionFade.a * (1 - above / 150))
+                                const ratio = ThemeMath.contrast(t.textDim, ThemeMath.over(fade, ThemeMath.over(art, grounds[g])))
+                                if (ratio < least) {
+                                    least = ratio
+                                    where = "hue " + h + "/36, ground " + g + ", " + above + " u"
+                                }
+                            }
+                        }
+                    }
+                }
+                verify(least >= floor, data.key + ": " + least.toFixed(2) + " at " + where)
+            }
+        }
+
         function test_the_gate_measures_a_lot() {
             const rows = rowsOf(Themes.snapshot(Themes.byKey("dreamglass")))
             verify(rows.length >= 60, "rows: " + rows.length)
