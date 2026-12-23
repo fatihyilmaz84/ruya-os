@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>From a card to the page</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width:2980px;height:679px;box-sizing:border-box;background:#11141c;padding:40px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px;font-family:Inter,sans-serif;color:#f2f4f8"><div style="display:flex;flex-direction:column;gap:16px"><div style="font-size:30px;line-height:36px">1  The card is pressed</div><div style="width:940px;height:528px;overflow:hidden"><div style="width:1920px;height:1080px;transform:scale(0.4895833);transform-origin:0 0"><dc-import name="Main" scene="a-star+in0" lang="en" hint-size="1920px,1080px"></dc-import></div></div></div><div style="display:flex;flex-direction:column;gap:16px"><div style="font-size:30px;line-height:36px">2  Half way (140 ms): the same cover moves over</div><div style="width:940px;height:528px;overflow:hidden"><div style="width:1920px;height:1080px;transform:scale(0.4895833);transform-origin:0 0"><dc-import name="Main" scene="a-star+in1" lang="en" hint-size="1920px,1080px"></dc-import></div></div></div><div style="display:flex;flex-direction:column;gap:16px"><div style="font-size:30px;line-height:36px">3  There (280 ms). Reduced motion: 1, then 3</div><div style="width:940px;height:528px;overflow:hidden"><div style="width:1920px;height:1080px;transform:scale(0.4895833);transform-origin:0 0"><dc-import name="Main" scene="a-star" lang="en" hint-size="1920px,1080px"></dc-import></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2980,"height":679}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

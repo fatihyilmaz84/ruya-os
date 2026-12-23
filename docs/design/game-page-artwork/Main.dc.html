@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game page · screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.gp{position:relative;overflow:hidden;background:var(--background)}
+.abs{position:absolute}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;font-variation-settings:"FILL" 0,"wght" 400,"opsz" 40;flex:0 0 auto}
+.is-focus .ms,.ms.fill{font-variation-settings:"FILL" 1,"wght" 400,"opsz" 40}
+.pic{position:absolute;inset:0;background-size:cover;background-position:50% 50%}
+.p-starfall-wide{background-image:url("/_blob/eec0b6f4d76504c24fcc0fd531429dec")}
+.p-starfall-cover{background-image:url("/_blob/35edc8e5bec167015e87662615d6f5e2")}
+.p-shot1{background-image:url("/_blob/cab555f4190322030da495bce94e7f78")}
+.p-shot2{background-image:url("/_blob/5580b019c6000eca3e989ca0867ef4ba")}
+.p-shot3{background-image:url("/_blob/8637316ef1445c4fdbf6a7815b3e6bbf")}
+.p-shot4{background-image:url("/_blob/c49a7839f421515ecf9558db52a0b323")}
+.p-harbor-wide{background-image:url("/_blob/07b55ec84ac1fb14c9f2c0f4f318ee87")}
+.p-harbor-cover{background-image:url("/_blob/241663d73ceaf1c19e406fdb5c888bed")}
+.p-lumen-wide{background-image:url("/_blob/fe8edb2d4eb113179355fd252b929357")}
+.p-lumen-cover{background-image:url("/_blob/50d1e1f0bb37c87f3c4c3427ae8b8138")}
+.p-tin-cover{background-image:url("/_blob/8426c51f7581d72732327e58a006bf36")}
+.p-moss-cover{background-image:url("/_blob/c0ce63ff4a1574ffa88fba8fa7b9a3e2")}
+.p-moss-snap{background-image:url("/_blob/f310fa413018b7f5db1038b55ef44d1f");image-rendering:pixelated}
+.i-reel{background-image:url("/_blob/603f41c76c39b33695d4bdb723b5bee6");background-size:contain;background-repeat:no-repeat}
+.blur{filter:blur(90px);transform:scale(1.25)}
+.cov{position:absolute;border-radius:18px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,calc(.45 * var(--shadowStrength)))}
+.cov .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:#f2f4f8}
+.cov .ico{position:absolute;left:20%;top:50%;width:60%;aspect-ratio:1;transform:translateY(-50%)}
+.tt{font-weight:700;letter-spacing:-0.02em;overflow:hidden}
+.tt.one{font-size:96px;line-height:110px;height:110px;white-space:nowrap;text-overflow:ellipsis}
+.tt.two{font-size:64px;line-height:77px;max-height:154px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.fx{display:flex;align-items:center;gap:8px;font-size:30px;line-height:36px;height:36px;white-space:nowrap}
+.fx .ms{font-size:32px;width:32px}
+.sm{font-size:30px;line-height:40px;max-height:80px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.st{font-size:24px;line-height:30px}
+.bt{display:flex;gap:24px}
+.rw-btn{min-width:280px;white-space:nowrap}
+.rw-btn.gear{min-width:0;width:84px;padding:0}
+.rw-btn.dimmed{opacity:.4}
+.rw-btn.primary.dimmed.is-focus{opacity:1;background:color-mix(in srgb,var(--primaryFill) 40%,transparent) !important}
+.bar{height:16px;border-radius:8px;background:var(--glassOpaque);overflow:hidden}
+.bar>i{display:block;height:100%;width:42%;border-radius:8px;background:var(--primaryFill)}
+.rw-badge.solid{background:var(--toastBackground)}
+.rw-badge.error{color:var(--toastError)}
+.sec{position:absolute}
+.sec .h{font-size:34px;font-weight:600;line-height:41px;height:41px}
+.sec .b{position:absolute;left:0;right:0;top:57px}
+.shots{display:flex;gap:24px}
+.shot{position:relative;width:400px;height:225px;border-radius:18px;overflow:hidden;flex:0 0 auto}
+.shot.f{transform:scale(1.08);z-index:3;box-shadow:0 14px 34px rgba(0,0,0,.6),0 0 120px hsla(20,70%,50%,.4)}
+.shot.f::after{content:"";position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.blk{border-radius:32px;padding:24px 36px}
+.txt{font-size:30px;line-height:40px;max-width:1200px}
+.more{display:flex;align-items:center;gap:8px;font-size:30px;font-weight:600;line-height:40px;margin-top:16px}
+.act{height:176px;display:flex;align-items:center;gap:48px;padding:0 36px;border-radius:32px}
+.act{white-space:nowrap}
+.act .v{font-size:34px;font-weight:600;line-height:41px}
+.act .l{font-size:24px;line-height:30px}
+.bars{display:flex;align-items:flex-end;gap:6px;height:96px;margin-left:auto}
+.bars i{width:14px;border-radius:4px 4px 0 0;background:var(--text);opacity:.75}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.fact{display:flex;align-items:center;justify-content:space-between;gap:24px;height:84px;padding:0 36px;font-size:30px;box-shadow:inset 0 -1px 0 var(--glassBorder);white-space:nowrap}
+.fact .r{display:flex;align-items:center;gap:8px;font-weight:600}
+.fact.foc{border-radius:42px}
+.perm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;font-size:30px;line-height:44px}
+.hs{position:absolute;left:0;right:0;bottom:0}
+.hh{position:absolute}
+.gc{position:absolute;width:264px;height:396px;border-radius:18px;overflow:hidden}
+.gc .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:#f2f4f8}
+.gl{position:absolute;width:264px;font-size:24px;font-weight:600;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div class="rw rw-screen gp" data-theme="{{theme}}" style="{{root}}">
+  <div class="rw-backdrop" style="{{groundStyle}}"></div>
+  <sc-if value="{{full}}" hint-placeholder-val="{{false}}">
+    <div class="{{fullCls}}" style="{{fullStyle}}"></div>
+    <div class="abs" style="inset:0;background:var(--background);opacity:.8"></div>
+  </sc-if>
+  <div class="abs" style="{{screen}}">
+  <div class="abs" style="inset:0;{{picOp}}">
+    <div class="{{sharpCls}}" style="{{sharpStyle}}"></div>
+    <div class="{{blurCls}}" style="{{blurStyle}}"></div>
+  </div>
+  <div class="abs" style="{{bed}}"></div>
+  <div class="abs" style="{{shade}}"></div>
+  </div>
+  <div class="abs" style="{{veil}}"></div>
+
+  <sc-if value="{{hasGrid}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="inset:0;{{gridStyle}}">
+      <div class="abs t-display" style="left:96px;top:170px">{{S.games}}</div>
+      <sc-for list="{{grid}}" as="g" hint-placeholder-count="12">
+        <div class="gc" style="{{g.style}}"><div class="{{g.pic}}"></div><div class="ini">{{g.ini}}</div></div>
+        <div class="gl" style="{{g.cap}}">{{g.t}}</div>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{coverShown}}" hint-placeholder-val="{{true}}">
+    <div class="cov" style="{{coverStyle}}">
+      <div class="{{coverPic}}"></div>
+      <sc-if value="{{coverIni}}" hint-placeholder-val="{{false}}"><div class="ini">{{ini}}</div></sc-if>
+      <sc-if value="{{coverIcon}}" hint-placeholder-val="{{false}}"><div class="ico i-reel"></div></sc-if>
+      <sc-if value="{{coverRing}}" hint-placeholder-val="{{false}}"><div class="abs" style="inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)"></div></sc-if>
+    </div>
+  </sc-if>
+
+  <div class="abs" style="{{colStyle}}">
+    <sc-if value="{{hasBadges}}" hint-placeholder-val="{{false}}"><div style="display:flex;gap:8px;margin-bottom:16px"><sc-for list="{{badges}}" as="b" hint-placeholder-count="1"><span class="{{b.cls}}">{{b.t}}</span></sc-for></div></sc-if>
+    <div class="{{titleCls}}">{{title}}</div>
+    <div class="fx" style="margin-top:8px"><sc-if value="{{maker}}" hint-placeholder-val="{{false}}"><span class="ms fill">{{makerIcon}}</span></sc-if><span class="one-line">{{facts}}</span></div>
+    <sc-if value="{{trust}}" hint-placeholder-val="{{false}}"><div class="rw-glass" style="display:inline-flex;align-items:center;gap:16px;height:84px;border-radius:42px;padding:0 36px;margin-top:16px;font-size:30px"><span class="ms c-error">warning</span>{{trust}}<span class="ms">chevron_right</span></div></sc-if>
+    <sc-if value="{{summary}}" hint-placeholder-val="{{false}}"><div class="sm" style="margin-top:16px">{{summary}}</div></sc-if>
+    <sc-if value="{{bar}}" hint-placeholder-val="{{false}}"><div class="bar" style="margin-top:24px"><i></i></div></sc-if>
+    <sc-if value="{{status}}" hint-placeholder-val="{{false}}"><div class="st" style="margin-top:16px">{{status}}</div></sc-if>
+    <sc-if value="{{hasBtns}}" hint-placeholder-val="{{true}}"><div class="bt" style="margin-top:24px">
+      <sc-for list="{{btns}}" as="b" hint-placeholder-count="2"><button type="button" class="{{b.cls}}" aria-label="{{b.aria}}"><sc-if value="{{b.icon}}" hint-placeholder-val="{{false}}"><span class="ms">{{b.icon}}</span></sc-if>{{b.t}}</button></sc-for>
+    </div></sc-if>
+  </div>
+
+  <sc-for list="{{secs}}" as="s" hint-placeholder-count="3">
+    <div class="sec" style="{{s.style}}">
+      <div class="h">{{s.h}}</div>
+      <div class="b">
+        <sc-if value="{{s.isShots}}" hint-placeholder-val="{{true}}"><div class="shots"><sc-for list="{{s.shots}}" as="p" hint-placeholder-count="4"><div class="{{p.cls}}"><div class="{{p.pic}}" style="{{p.sty}}"></div></div></sc-for></div></sc-if>
+        <sc-if value="{{s.isAbout}}" hint-placeholder-val="{{false}}"><div class="{{s.cls}}"><div class="txt">{{aboutText}}</div><div class="more">{{S.more}}<span class="ms">chevron_right</span></div></div></sc-if>
+        <sc-if value="{{s.isAct}}" hint-placeholder-val="{{false}}"><div class="{{s.cls}}"><sc-for list="{{s.stats}}" as="x" hint-placeholder-count="3"><div><div class="v">{{x.v}}</div><div class="l">{{x.l}}</div></div></sc-for><div class="bars" aria-hidden="true"><sc-for list="{{s.bars}}" as="x" hint-placeholder-count="30"><i style="height:{{x}}px"></i></sc-for></div><span class="ms">chevron_right</span></div></sc-if>
+        <sc-if value="{{s.isPerm}}" hint-placeholder-val="{{false}}"><div class="{{s.cls}}"><div class="perm"><sc-for list="{{s.lines}}" as="x" hint-placeholder-count="4"><div>{{x}}</div></sc-for></div></div></sc-if>
+        <sc-if value="{{s.isInfo}}" hint-placeholder-val="{{false}}"><div class="facts"><sc-for list="{{s.facts}}" as="x" hint-placeholder-count="6"><div class="{{x.cls}}"><span>{{x.l}}</span><span class="r"><sc-if value="{{x.icon}}" hint-placeholder-val="{{false}}"><span class="ms fill">{{x.icon}}</span></sc-if>{{x.v}}<sc-if value="{{x.go}}" hint-placeholder-val="{{false}}"><span class="ms">chevron_right</span></sc-if></span></div></sc-for></div></sc-if>
+        <sc-if value="{{s.isManage}}" hint-placeholder-val="{{false}}"><div class="{{s.cls}}" style="width:852px"><span class="lbl">{{S.uninstall}}</span></div></sc-if>
+      </div>
+    </div>
+  </sc-for>
+
+  <sc-if value="{{fold}}" hint-placeholder-val="{{false}}"><div class="abs" style="left:0;right:0;top:1080px;border-top:2px dashed var(--text);opacity:.45"></div><div class="abs" style="right:96px;top:1088px;font-size:24px;line-height:30px">{{S.fold}}</div></sc-if>
+  <div class="hs" style="{{hintShade}}"></div>
+  <div class="rw-hints hh" style="{{hintPos}}">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2"><span class="rw-hint"><span class="rw-glyph">{{h.g}}</span>{{h.t}}</span></sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"text","default":"a-play"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const scene = this.props.scene ?? 'a-play';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const tr = lang === 'tr';
+    const L = (en, t) => (tr ? t : en);
+    const S = {
+      games: L('Games', 'Oyunlar'), more: L('More', 'Devamı'), uninstall: L('Uninstall…', 'Kaldır…'), fold: L('The first screen ends here', 'İlk ekran burada biter')
+    };
+    const ABOUT = {
+      star: L('A lone keeper carries the last lantern over the Drift, a mountain range that moves a little every night. Follow the falling stars, light the old towers and find the way home before the sky goes dark. The story is about ten hours long and saves by itself at every tower.',
+        'Yalnız bir bekçi, son feneri her gece biraz yer değiştiren Drift dağlarından geçirir. Kayan yıldızları izleyin, eski kuleleri yakın ve gökyüzü kararmadan evin yolunu bulun. Hikâye yaklaşık on saat sürer ve her kulede kendiliğinden kaydedilir.'),
+      harbor: L('You inherit a small lighthouse and a boat that leaks. Sail to the islands around you, trade what you find and bring the lamps of the town back one by one. There is no clock and no way to lose; every evening ends at the same quiet harbor.',
+        'Size küçük bir deniz feneri ve su alan bir tekne miras kalır. Çevredeki adalara yelken açın, bulduklarınızı satın ve kasabanın lambalarını tek tek yakın. Zaman sınırı ve kaybetmek yoktur; her akşam aynı sakin limanda biter.'),
+      port: L('A new build of Moss Run for today\'s screens. It reads the game from your own copy and adds widescreen, a steady 60 frames per second and quick saves. Your old saves from the ROM keep working.',
+        'Moss Run oyununun bugünün ekranları için yeni bir sürümü. Oyunu kendi kopyanızdan okur; geniş ekran, sabit 60 kare ve hızlı kayıt ekler. ROM ile yaptığınız eski kayıtlar çalışmaya devam eder.'),
+      app: L('Reel plays the films, series and music you keep at home. Point it to a folder or a server on your network and it sorts everything with covers and descriptions. It remembers where you stopped and works fully with a controller.',
+        'Reel, evinizde sakladığınız film, dizi ve müzikleri oynatır. Bir klasör ya da ağınızdaki bir sunucuyu gösterin; her şeyi kapaklar ve açıklamalarla düzenler. Kaldığınız yeri hatırlar ve kontrolcüyle eksiksiz çalışır.')
+    };
+    const B = {
+      play: L('Play', 'Oyna'), open: L('Open', 'Aç'), install: L('Install', 'Kur'), resume: L('Resume', 'Devam et'), close: L('Close game', 'Oyunu kapat'),
+      update: L('Update', 'Güncelle'), down: L('Downloading…', 'İndiriliyor…'), usb: L('Import from USB', "USB'den içe aktar"), fix: L('Fix match…', 'Eşleştir…'),
+      del: L('Delete…', 'Sil…'), options: L('Options', 'Seçenekler')
+    };
+    const last = (d) => L('Last played ' + d[0], 'Son oynama: ' + d[1]);
+    const Y = ['yesterday', 'dün'], T3 = ['3 days ago', '3 gün önce'], TD = ['today', 'bugün'];
+    const h12 = L('12 h 40 min', '12 sa 40 dk');
+    const star = { title: 'Starfall Drift', cover: 'starfall-cover', wide: 'starfall-wide', facts: ['Northlight', last(Y), h12], btns: ['play', 'gear'], secs: ['shots', 'about', 'act', 'perm', 'info', 'manage'] };
+    const harbor = { title: 'Harbor Lights', cover: 'harbor-cover', wide: 'harbor-wide', facts: ['Quay Studio', last(Y), L('3 h 05 min', '3 sa 05 dk')], btns: ['play'], secs: ['shots', 'about', 'act', 'perm', 'info', 'manage'] };
+    const plays = L('Plays with Snes9x, the default for Super Nintendo games.', 'Snes9x ile oynanır; Super Nintendo oyunları için varsayılan.');
+    const rom = { cover: 'tin-cover', title: 'Tin Harbor', facts: ['Super Nintendo', last(T3)], status: plays, btns: ['play', 'gear'], secs: ['info'], rom: true };
+    const moss = { cover: 'moss-cover', snap: 'moss-snap', title: 'Moss Run', facts: ['Super Nintendo', last(Y)], status: plays, btns: ['play', 'gear'], secs: ['info'], rom: true };
+    const salt = { title: 'Salt and Sparrow', hue: 24, facts: ['PlayStation', L('2 discs', '2 disk')], status: L('Choose the app that plays this game.', 'Bu oyunu oynatacak uygulamayı seçin.'), btns: ['play', 'gear'], secs: ['info'], rom: true };
+    const badge = (en, t, k) => ({ t: L(en, t), cls: 'rw-badge solid ' + (k || '') });
+    const M = (o, x) => Object.assign({}, o, x);
+    const G = {
+      star: star, harbor: harbor, rom: rom, moss: moss, salt: salt,
+      shotg: M(star, { title: 'Copper Valley', cover: '', hue: 14, wide: 'shot2', facts: ['Small Hours', last(T3)], btns: ['play'] }),
+      update: M(star, { badges: [badge('Update ready', 'Güncelleme hazır', 'info')], btns: ['play', 'update', 'gear'] }),
+      running: M(star, { badges: [badge('Running', 'Çalışıyor', 'success')], btns: ['resume', 'close', 'gear'] }),
+      store: M(harbor, { facts: ['Quay Studio', L('Full controller support', 'Tam kontrolcü desteği')], btns: ['install'], secs: ['shots', 'about', 'perm', 'info'],
+        summary: L('Sail, trade and light the lamps of a small coast town, one evening at a time.', 'Küçük bir kıyı kasabasında yelken açın, ticaret yapın ve her akşam lambaları yakın.'),
+        status: L('Download 1.2 GB · 3.4 GB on disk', 'İndirme 1,2 GB · Diskte 3,4 GB') }),
+      getting: M(harbor, { facts: ['Quay Studio', L('Full controller support', 'Tam kontrolcü desteği')], btns: ['down'], bar: true, secs: ['shots', 'about', 'perm', 'info'],
+        status: L('42 % · It keeps going if you leave this page.', '%42 · Bu sayfadan çıksanız da sürer.') }),
+      drive: M(rom, { badges: [badge('Unavailable', 'Kullanılamıyor')], btns: ['playdim', 'gear'], status: L("Connect this game's drive.", 'Oyunun sürücüsünü takın.') }),
+      long: M(salt, { title: 'The Long Road Home: Tales of the Ninth Lantern', status: L('Plays with DuckStation, chosen for this game.', 'DuckStation ile oynanır; bu oyun için seçildi.') }),
+      port: M(moss, { title: 'Moss Run Recompiled', maker: 'check_circle', facts: ['Fernway', last(Y), L('5 h 20 min', '5 sa 20 dk')], status: L('Uses your copy of Moss Run.', 'Moss Run kopyanızı kullanır.'), rom: false, port: true, secs: ['about', 'act', 'perm', 'info', 'manage'] }),
+      portneeds: M(moss, { title: 'Moss Run Recompiled', maker: 'check_circle', facts: ['Fernway'], rom: false, port: true, secs: ['about', 'perm', 'info', 'manage'], badges: [badge('Needs your copy', 'Kopyanız gerekli')], btns: ['usb'],
+        status: L('It plays your own copy of Moss Run (Super Nintendo). Import it from a USB drive.', 'Kendi Moss Run kopyanızı (Super Nintendo) oynatır. USB sürücüden içe aktarın.') }),
+      steam: { title: 'Lumen Caves', cover: 'lumen-cover', wide: 'lumen-wide', facts: ['Steam', last(TD)], btns: ['play'], secs: ['info'], steam: true },
+      app: { title: 'Reel', icon: true, hue: 268, facts: ['Reel Team', L('Last used today', 'Son kullanım: bugün')], btns: ['open'], secs: ['about', 'act', 'perm', 'info', 'manage'], app: true },
+      rm: M(rom, { facts: ['Super Nintendo', '2.0 MB'], status: '', btns: ['play', 'fix', 'del'], secs: ['info'] }),
+      pack: M(harbor, { title: 'Harbor Lights', badges: [badge('Unverified', 'Doğrulanmadı', 'error')], facts: [L('Version 1.2.0', 'Sürüm 1.2.0'), L('Full controller support', 'Tam kontrolcü desteği')],
+        trust: L('Not signed. Anyone could have changed it.', 'İmzasız. Herhangi biri değiştirmiş olabilir.'), btns: ['install', 'options'], secs: ['shots', 'about', 'perm', 'info'], pack: true })
+    };
+    // scene: <layout>-<game>[@section][+flag...]; flags: 125 150 200 over perf in0 in1 full
+    const m = scene.match(/^([abc])-([a-z]+)(?:@([a-z]+))?(.*)$/) || ['', 'a', 'play', undefined, ''];
+    const lay = m[1], g = G[m[2]] || star, at = m[3], flags = m[4].split('+').filter(Boolean);
+    const has = (f) => flags.indexOf(f) >= 0;
+    const ui = has('125') ? 1.25 : has('150') ? 1.5 : has('200') ? 2 : 1;
+    const over = has('over') ? 0.1 : 0.05;
+    const step = has('in0') ? 0 : has('in1') ? 0.5 : 1;
+
+    // ---- frame (design px) ----------------------------------------------------------------------
+    const VW = 1920 / ui, VH = 1080 / ui, MX = VW * over, MY = VH * over;
+    const clear = VH - MY - 128;                       // where the hint shade starts
+    const PEEK = 196;                                  // spaceXxl + heading 41 + spaceS + 75 of the first block
+    const top = MY + 24;
+    let bottom = Math.max(clear - PEEK, Math.min(top + 396, clear - 28));
+    let H = Math.min(396, Math.floor(bottom - top)), W = Math.round(H * 2 / 3);
+    let coverOn = lay === 'a' && (VW - 2 * MX - W - 48) >= 704;
+    let cx = MX, cy = bottom - H, tx = MX + (coverOn ? W + 48 : 0), textW = Math.min(840, VW - MX - tx), ch = H, cw = W;
+    if (lay === 'b') { bottom = 692; tx = MX; textW = 960; }
+    if (lay === 'c') { bottom = 692; tx = MX; textW = 960; coverOn = true; cw = 432; ch = 648; cx = VW - MX - cw; cy = 98; }
+
+    // ---- the ground -----------------------------------------------------------------------------
+    const deep = !!at;
+    const kind = g.wide ? 'wide' : g.snap ? 'snap' : (g.cover ? 'cover' : 'none');
+    const soft = deep || kind === 'cover' || lay === 'c';
+    const src = g.wide || g.snap || g.cover;
+    const perf = has('perf');
+    const picCls = src ? 'pic p-' + src : 'pic';
+    const snapStyle = kind === 'snap' ? 'background-size:' + (256 * 8 / ui) + 'px auto;background-position:50% 62%;' : '';
+    const veilA = deep ? 0.8 : 0;
+    const px = (v) => (VH - bottom + v) + 'px';
+    // Home's left scrim and, over the blocks, a fade to the ground; the text bed is dark only behind the text
+    const shade = deep ? 'display:none' : 'inset:0;opacity:' + step + ';background:linear-gradient(0deg,color-mix(in srgb,var(--background) 90%,transparent) ' + px(-88) + ',transparent ' + px(112) + '),linear-gradient(90deg,var(--heroScrim) 35%,transparent 85%)';
+    const wide = Math.min(textW, Math.max(g.title.length * (g.title.length > 17 ? 34 : 51), g.facts.join(' · ').length * 15, (g.status || '').length * 12, g.summary ? 840 : 0));
+    const bedEnd = Math.round((tx + wide) / VW * 100);
+    const mask = 'linear-gradient(90deg,#000 ' + bedEnd + '%,transparent ' + Math.min(100, bedEnd + 27) + '%),linear-gradient(0deg,#000 ' + px(142) + ',transparent ' + px(502) + ')';
+    const bed = deep ? 'display:none' : 'inset:0;opacity:' + step + ';background:color-mix(in srgb,var(--background) 90%,transparent);-webkit-mask-image:' + mask + ';mask-image:' + mask + ';-webkit-mask-composite:source-in;mask-composite:intersect';
+
+    // ---- the header -----------------------------------------------------------------------------
+    const long = g.title.length > (textW >= 840 ? 17 : 14);
+    const gear = { t: '', icon: 'settings', aria: L('Game options', 'Oyun seçenekleri'), cls: 'rw-btn secondary rw-glass gear' };
+    const btns = g.btns.map((k, i) => {
+      const f = i === 0 && !deep ? ' is-focus' : '';
+      if (k === 'gear') return gear;
+      const dim = k === 'playdim' || k === 'down';
+      const t = k === 'playdim' ? B.play : B[k];
+      return { t: t, icon: '', aria: t, cls: 'rw-btn ' + (i === 0 ? 'primary' : 'secondary rw-glass') + (dim ? ' dimmed' : '') + f };
+    });
+
+    // ---- the blocks -----------------------------------------------------------------------------
+    const F = (l, v, x) => Object.assign({ l: l, v: v, icon: '', go: false, cls: 'fact' }, x || {});
+    const infoFacts = g.steam ? [F(L('Source', 'Kaynak'), 'Steam'), F(L('Steam app ID', 'Steam uygulama kimliği'), '1145360')]
+      : g.rom ? [F(L('System', 'Sistem'), g.facts[0]), F(L('Region', 'Bölge'), L('USA', 'ABD')), F(L('Source', 'Kaynak'), L('ROM Manager', 'ROM Yöneticisi')), F(L('Last played', 'Son oynama'), L('3 days ago', '3 gün önce'))]
+      : [F(g.port ? L('Made by', 'Yapan') : L('Developer', 'Geliştirici'), g.port ? 'Fernway' : g.pack ? 'Quay Studio' : g.facts[0], { icon: g.port ? 'check_circle' : '', go: !!g.port, cls: 'fact' + (at === 'info' ? ' foc is-focus' : '') }), F(L('Source', 'Kaynak'), g.port || g.pack ? '.play' : 'Flathub'), F(L('Version', 'Sürüm'), '1.4.2'), F(L('Updated', 'Güncellenme'), L('2 December 2026', '2 Aralık 2026')),
+        F(L('Size on disk', 'Diskteki boyut'), L('3.4 GB', '3,4 GB')), F(L('Controller', 'Kontrolcü'), L('Full support', 'Tam destek')), F(L('Licence', 'Lisans'), L('Proprietary', 'Tescilli')), F(L('Age rating', 'Yaş sınırı'), '7+')];
+    const cw2 = VW - 2 * MX;
+    const heads = { shots: L('Screenshots', 'Ekran görüntüleri'), about: L('About', 'Hakkında'), act: L('Your activity', 'Etkinliğiniz'), perm: g.app ? L('This app can', 'Bu uygulama şunları yapabilir') : L('This game can', 'Bu oyun şunları yapabilir'), info: L('Information', 'Bilgiler'), manage: L('Manage', 'Yönet') };
+    const size = { shots: 225, about: tr || g.cover !== 'starfall-cover' ? 224 : 264, act: 176, perm: 136, info: Math.ceil(infoFacts.length / 2) * 84, manage: 84 };
+    const bars = [10, 0, 22, 40, 0, 0, 30, 54, 12, 0, 0, 66, 80, 34, 0, 18, 0, 0, 44, 70, 96, 20, 0, 0, 38, 52, 0, 28, 60, 74];
+    let y = bottom + 64;
+    const secs = g.secs.map((k) => {
+      const foc = at === k;
+      const o = { key: k, h: heads[k], y: y, hgt: 57 + size[k], isShots: k === 'shots', isAbout: k === 'about', isAct: k === 'act', isPerm: k === 'perm', isInfo: k === 'info', isManage: k === 'manage', cls: '' };
+      y += o.hgt + 64;
+      if (k === 'shots') o.shots = (g.cover === 'harbor-cover' ? ['', '320% auto;background-position:92% 45%', '260% auto;background-position:30% 62%', '210% auto;background-position:60% 20%', '400% auto;background-position:70% 95%'].map((z) => ['harbor-wide', z]) : ['shot1', 'shot2', 'starfall-wide', 'shot3', 'shot4'].map((n) => [n, ''])).map((p, i) => ({ sty: p[1] ? 'background-size:' + p[1] : '', pic: 'pic p-' + p[0], cls: 'shot' + (foc && i === 0 ? ' f' : '') }));
+      if (k === 'about') o.cls = 'blk' + (foc ? ' is-focus' : '');
+      if (k === 'perm') { o.cls = 'blk' + (foc ? ' is-focus' : ''); o.lines = [L('Use the network', 'Ağı kullanabilir'), L('Play sound', 'Ses çalabilir'), L('Use controllers', 'Kontrolcüleri kullanabilir'), L('Use the graphics card', 'Ekran kartını kullanabilir')]; }
+      if (k === 'act') { o.cls = 'act rw-glass' + (foc ? ' is-focus' : ''); o.bars = VW < 1200 ? [] : bars;
+        o.stats = [{ v: h12, l: g.app ? L('Time used', 'Kullanım süresi') : L('Time played', 'Oynama süresi') }, { v: L('Yesterday', 'Dün'), l: g.app ? L('Last used', 'Son kullanım') : L('Last played', 'Son oynama') }, { v: '23', l: g.app ? L('Times opened', 'Açılma sayısı') : L('Times played', 'Oynama sayısı') }]; }
+      if (k === 'info') o.facts = infoFacts;
+      if (k === 'manage') o.cls = 'rw-row rw-glass' + (foc ? ' is-focus' : '');
+      return o;
+    });
+    const end = y - 64;
+    const full = has('full');                          // the whole column on one board, as if the screen were that tall
+    const TH = full ? Math.max(VH, end + 24 + VH - clear) : VH;
+    const line = MY + 64;                              // where a focused block's heading comes to rest
+    const target = secs.filter((s) => s.key === at)[0];
+    const off = target ? Math.max(0, Math.min(target.y - line, end - clear)) : 0;
+    const shown = secs.filter((s) => full || s.y - off < VH && s.y - off >= MY - 1).map((s) => {
+      s.style = 'left:' + MX + 'px;width:' + cw2 + 'px;top:' + (s.y - off) + 'px;height:' + s.hgt + 'px;opacity:' + (step < 1 ? 0 : 1); return s;
+    });
+
+    // ---- the way in: the pressed card becomes the cover -------------------------------------------
+    const way = has('in0') || has('in1');
+    const names = ['Harbor Lights', 'Lumen Caves', 'Starfall Drift', 'Tin Harbor', 'Moss Run', 'Copper Valley', 'Echo Fields', 'Kite Story', 'Ferry Night', 'Orchard Run', 'Velvet Rally', 'Pine Hollow'];
+    const pics = ['harbor-cover', 'lumen-cover', '', 'tin-cover', 'moss-cover'];
+    const tint = (h) => 'linear-gradient(180deg,hsl(' + h + ',42%,42%),hsl(' + h + ',42%,18%))';
+    const grid = names.map((n, i) => {
+      const gx = 96 + (i % 6) * 288, gy = 290 + Math.floor(i / 6) * 492;
+      return { t: n, ini: i > 4 ? n.charAt(0) : '', pic: pics[i] ? 'pic p-' + pics[i] : 'pic', cap: 'left:' + gx + 'px;top:' + (gy + 408) + 'px', style: 'left:' + gx + 'px;top:' + gy + 'px;background:' + tint(i * 47) + (i === 2 ? ';visibility:hidden' : '') };
+    });
+    let cs = 1;
+    if (way) { const t = has('in0') ? 0 : 0.5; cx = 672 + (cx - 672) * t; cy = 290 + (cy - 290) * t; cs = 1.08 - 0.08 * t; }
+    const hoff = deep ? off : 0;
+    const coverVisible = coverOn && (cy + ch - hoff) > MY + 200;
+    return {
+      theme: theme, S: S, root: 'width:' + VW + 'px;height:' + TH + 'px',
+      full: TH > VH, fold: TH > VH + 300, fullCls: picCls + ' blur', fullStyle: snapStyle + (src ? '' : 'display:none'),
+      screen: TH > VH ? 'left:0;right:0;top:0;height:' + VH + 'px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 74%,transparent);mask-image:linear-gradient(180deg,#000 74%,transparent)' : 'inset:0',
+      groundStyle: kind === 'none' || way ? '' : 'display:none',
+      picOp: 'opacity:' + (src ? step === 1 ? 1 : has('in0') ? 0 : 0.5 : 0),
+      sharpCls: picCls, sharpStyle: snapStyle + (soft ? 'visibility:hidden' : ''),
+      blurCls: picCls + ' blur', blurStyle: snapStyle + (soft && !perf ? '' : 'visibility:hidden'),
+      shade: shade, bed: bed, veil: 'inset:0;background:var(--background);opacity:' + (perf && deep ? 1 : veilA),
+      hasGrid: way, gridStyle: 'opacity:' + (has('in0') ? 1 : 0.25), grid: grid,
+      coverShown: coverVisible, coverStyle: 'left:' + cx + 'px;top:' + (cy - hoff) + 'px;width:' + cw + 'px;height:' + ch + 'px;z-index:2;transform:scale(' + cs + ');' + (g.cover ? '' : 'background:' + tint(g.hue)),
+      coverPic: g.cover ? 'pic p-' + g.cover : 'pic', coverIni: !g.cover && !g.icon, coverIcon: !!g.icon, coverRing: has('in0'), ini: g.title.charAt(0),
+      colStyle: 'left:' + tx + 'px;width:' + textW + 'px;bottom:' + (TH - bottom + hoff) + 'px;opacity:' + (deep ? 0 : has('in0') ? 0 : has('in1') ? 0 : 1),
+      hasBadges: !!(g.badges && g.badges.length), badges: g.badges || [], titleCls: 'tt ' + (long ? 'two' : 'one'), title: g.title,
+      maker: !!g.maker, makerIcon: g.maker || '', facts: g.facts.filter(Boolean).join(' · '), summary: (VH < 700 ? '' : g.summary) || '', bar: !!g.bar, trust: g.trust || '', aboutText: g.port ? ABOUT.port : g.app ? ABOUT.app : g.cover === 'harbor-cover' ? ABOUT.harbor : ABOUT.star, status: g.status || '',
+      hasBtns: btns.length > 0, btns: btns, secs: shown,
+      hintShade: 'top:' + (TH - VH + clear) + 'px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px)',
+      hintPos: 'left:' + MX + 'px;top:' + (TH - MY - 40) + 'px',
+      hints: (at === 'about' ? [{ g: 'A', t: L('Read', 'Oku') }] : at === 'shots' ? [{ g: 'A', t: L('View', 'Göster') }] : g.btns[0] === 'down' && !deep ? [] : [{ g: 'A', t: has('in0') ? L('Open', 'Aç') : L('Select', 'Seç') }]).concat([{ g: 'B', t: L('Back', 'Geri') }])
+    };
+  }
+}
+</script>
+</body>
+</html>
