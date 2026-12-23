@@ -1299,7 +1299,8 @@ Item {
             const reason = find("installBlocked")
             verify(reason.visible)
             verify(copyLine().visible)
-            tryVerify(() => copyLine().y >= reason.y + reason.height, 2000, "the copy line is under the reason")
+            tryVerify(() => reason.y > 0, 2000, "the column has placed it")
+            verify(copyLine().y >= reason.y + reason.height, "the copy line is under the reason")
         }
         function refuseForDeveloperMode() {
             page().info = Object.assign({}, page().info, { tier: "unverified", verdict: "needs-developer-mode" })
