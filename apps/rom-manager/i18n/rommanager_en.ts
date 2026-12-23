@@ -10,13 +10,13 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>While %1 is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</source>
-        <translation>While %1 is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</translation>
+        <source>While %1 is being looked at, cancelling adds nothing.</source>
+        <translation>While %1 is being looked at, cancelling adds nothing.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>While the drive is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</source>
-        <translation>While the drive is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</translation>
+        <source>While the drive is being looked at, cancelling adds nothing.</source>
+        <translation>While the drive is being looked at, cancelling adds nothing.</translation>
     </message>
     <message>
         <location line="+1"/>

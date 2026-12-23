@@ -10,13 +10,13 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>While %1 is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</source>
-        <translation>%1 sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez. Kopyalama başladıysa içe aktarma yine de tamamlanır.</translation>
+        <source>While %1 is being looked at, cancelling adds nothing.</source>
+        <translation>%1 sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>While the drive is being looked at, cancelling adds nothing. Once copying has started, the import still finishes.</source>
-        <translation>Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez. Kopyalama başladıysa içe aktarma yine de tamamlanır.</translation>
+        <source>While the drive is being looked at, cancelling adds nothing.</source>
+        <translation>Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez.</translation>
     </message>
     <message>
         <location line="+1"/>
