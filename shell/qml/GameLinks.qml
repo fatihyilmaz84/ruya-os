@@ -8,11 +8,9 @@ import RuyaShell
 //   keys                the linked games' item ids, "|" separated ("" for none: the owner hides the block)
 //   rowPrefix           the rows' objectName, before the id
 //   lineOf, tailOf, pictureOf, unavailableOf   functions (item) -> the row's texts, art and badge
-Column {
+GlideBlock {
     id: links
 
-    property real u: 1
-    property string heading
     property string keys
     property string rowPrefix
     property var lineOf: item => ""
@@ -32,17 +30,6 @@ Column {
     }
 
     width: 852 * u // token-ok: the link rows' width, 04 §5.10
-    spacing: Theme.spaceS * u
-
-    Text {
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * links.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: links.heading
-    }
 
     Repeater {
         id: repeater

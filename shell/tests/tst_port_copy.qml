@@ -366,11 +366,13 @@ Item {
             verify(first.y < second.y, "in Library1's order")
             compare(first.width, 852 * page().u)
             compare(first.height, 140 * page().u)
-            // The trust row comes first, then the rows (Down), as 04 §5.10 says.
+            // The trust row stands over the buttons (04 §5.16, until RUY-2156); Down goes to the first block, Your copy.
+            keyClick(Qt.Key_Up)
+            verify(find("detailTrustRow").activeFocus, "Up from Play: the trust row")
             keyClick(Qt.Key_Down)
-            verify(find("detailTrustRow").activeFocus, "Down from Play: the trust row")
+            verify(find("detailPrimary").activeFocus)
             keyClick(Qt.Key_Down)
-            verify(first.activeFocus, "then the first Your copy row")
+            verify(first.activeFocus, "Down from Play: the first Your copy row")
             const verbs = []
             for (const b of ["accept", "back"]) {
                 const h = findChild(find("hintBar"), "hint_" + b)

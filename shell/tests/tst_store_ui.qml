@@ -178,7 +178,7 @@ Item {
             openStore()
             openApp("org.example.Racer")
             compare(find("detailPrimary").text, "Install")
-            compare(find("detailSource").text, "Official")
+            compare(find("fact_source").value, "Official")
             keyClick(Qt.Key_Return)
             verify(find("page_appDetail").working)
             verify(find("detailProgress").visible)
@@ -625,18 +625,18 @@ Item {
             compare(Store.catalogue.find(a => a.id === "org.example.Beta").ageRating, "", "the mock app has no rating")
             openStore()
             openApp("org.example.Beta")
-            compare(find("detailAge").text, "Not rated")
+            compare(find("fact_age").value, "Not rated")
         }
 
         function test_all_ages_stays() {
             openStore()
             openApp("org.example.Player")
             compare(Store.catalogue.find(a => a.id === "org.example.Player").ageRating, "all")
-            compare(find("detailAge").text, "All ages")
+            compare(find("fact_age").value, "All ages")
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "store")
             openApp("org.example.Racer")
-            compare(find("detailAge").text, "Ages 7+")
+            compare(find("fact_age").value, "Ages 7+")
         }
 
         // RUY-156: an app that needs a newer API level than the console is not listed anywhere, but

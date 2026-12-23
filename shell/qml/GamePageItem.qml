@@ -78,7 +78,7 @@ Item {
     readonly property string portKeys: romPorts.map(p => p.id).join("|")
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
     readonly property var installations: hasItem ? (item.installations ?? []) : []
-    readonly property bool isApp: hasItem && item.kind === "app"
+    readonly property bool isApp: hasItem ? item.kind === "app" : hasRecord && !(app.categories ?? []).includes("Game")
     // A .play app is known by its id (Play's one rule), not by the Library item: a page whose item has left stays a .play
     // page. Its art, trust badge, signer and trailer come from the item, each only when the item has the data (none once it is gone).
     readonly property bool isPlay: Play.isPlayApp(appId)
@@ -136,6 +136,11 @@ Item {
     readonly property bool activityShown: Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest"
         && !isSteam && !isRom && activityKey !== "" && (installed || (Usage.ready && (ledger.total ?? 0) > 0))
     readonly property bool activityStop: activityShown && Usage.ready && (ledger.total ?? 0) > 0
+    // For the header's facts line; a guest has none of it (04 §5.16).
+    readonly property real lastPlayed: (Profiles.active.role ?? "") === "guest" ? 0
+        : isSteam || isRom ? (item.lastPlayed ?? 0) : activityStop ? (ledger.last ?? 0) : 0
+    readonly property string lastPlayedText: lastPlayed > 0 ? GamePageText.lastPlayed(lastPlayed, isApp) : ""
+    readonly property string timePlayedText: activityStop ? DurationText.plain(ledger.total) : ""
     // Screenshots (RUY-533): the record's pictures, or four placeholders while GetApp is pending.
     // An installed .play app has no store record: its pictures are the Library item's paths (Library1 `play_screenshots`).
     readonly property var playShots: playItem ? (item.playScreenshots ?? []).map(p => ({ image: p, thumb: p, caption: "" })) : []
@@ -191,6 +196,13 @@ Item {
     // The Store does not answer about this item: GetApp failed, the service is away, or the Library lists a Flatpak the Store has no record of.
     // A .play app is never in the Store: its page has nothing to ask it, so it is never "down" (RUY-856).
     readonly property bool storeDown: !isPlay && (detailsFailed || (appId !== "" && !Store.available) || (!hasRecord && hasItem && appId !== ""))
+
+    // The pictures (04 §5.16). The cover is the one of the item's card, and the Store's where the item has none. Behind the page
+    // stands the best picture this machine has, until the Store's better one has come.
+    readonly property var coverArt: !hasRecord || CoverArt.pictureOf(item.art, !isApp) !== "" ? (item.art ?? {}) : ArtRoles.ofRecord(app)
+    readonly property var behindHere: ArtRoles.behind(item)
+    readonly property var behindBest: ArtRoles.behind(hasItem ? item : { kind: isApp ? "app" : "game" },
+                                                      { hero: app.hero, screenshot: app.screenshots?.[0]?.image })
 
     // A .play app's name is the title of its package (the Store's name for it is the id's last part): AppName's rule.
     // Kept once known: it comes from the Library item, which may leave while the page is open.

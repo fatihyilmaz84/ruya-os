@@ -1,0 +1,457 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// The game page on the whole screen (04 §5.16, 02 §1.8, RUY-2153): where the header and the blocks stand at every UI size, the
+// order of the blocks, what the focus does to the column and the artwork, a page with no button, the facts line, what the
+// console draws under the artwork, and the picture a game starts and closes with. What each state offers is in tst_game_page.
+// Signs in as "Ada" (p2, a Standard profile).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+
+    TestCase {
+        id: tc
+        name: "GamePageScreen"
+        when: windowShown
+
+        property Shell shell: null
+        readonly property string puzzle: "flatpak:org.example.Puzzle"
+        readonly property string hopper: "flatpak:play.com.example.starhopper"
+        readonly property string steam: "steam:730"
+        readonly property string today: "2026-11-07"
+
+        function find(name) { return findChild(tc.shell, name) }
+        function slot() { return tc.shell.slots[tc.shell.slots.length - 1] }
+        function page() { return tc.shell.slots.length > 0 ? slot().page : null }
+        function part(name) { return findChild(page(), name) }
+        function at(item) { return item.mapToItem(tc.shell, 0, 0) }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            DeviceSettings.reducedMotion = false
+            DeviceSettings.language = "en"
+            Display.setUiScale(100)
+            Library.resetMockForTests("")
+            Session.mockReset()
+            Store.mockReset()
+            Play.mockReset()
+            Usage.mockReset()
+        }
+        function cleanup() {
+            Display.setUiScale(100)
+            DeviceSettings.language = "en"
+            DeviceSettings.reducedMotion = false
+            DeviceSettings.wallpaper = ""
+            Store.mockPauseJobs(false)
+            host.width = 1920
+            host.height = 1080
+        }
+
+        function start(id) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000)
+            Profiles.switchTo(id ?? "p2", "")
+            tryCompare(Profiles, "activeProfile", id ?? "p2")
+            tryVerify(() => Library.items.length > 0 && Store.available && Store.catalogue.length > 0)
+            tryVerify(() => find("homePlay").activeFocus, 2000)
+        }
+        function open(params, focusName) {
+            tc.shell.openPage("appDetail", params)
+            tryVerify(() => page() && slot().settled, 3000, "the page stands")
+            tryVerify(() => part(focusName ?? "detailPrimary")?.activeFocus ?? false, 2000, "the focus is on " + (focusName ?? "detailPrimary"))
+            tryVerify(() => page().detailsReady || page().appId === "" || page().app.id === undefined, 3000)
+        }
+        function run(app, ago, secs) {
+            const d = new Date(Date.UTC(2026, 10, 7 - ago, 18, 0))
+            return { appId: app, start: d.getTime() / 1000, seconds: secs, reason: "quit", day: d.toISOString().slice(0, 10) }
+        }
+        function seedRuns(profile) {
+            Usage.mockSetData(profile ?? "p2", [run("org.example.Racer", 1, 5400), run("org.example.Puzzle", 0, 1800)], today)
+        }
+        function glided() {
+            const column = part("detailColumn")
+            tryVerify(() => Math.abs(column.y + page().offset) < 0.5, 2000, "the column has come to rest")
+        }
+
+        // ---- the first screen ----
+
+        function test_the_first_screen_data() {
+            const rows = []
+            for (const size of [[1280, 720], [1920, 1080]])
+                for (const ui of [100, 125, 150, 200])
+                    rows.push({ tag: size[1] + "p " + ui + " %", w: size[0], h: size[1], ui: ui })
+            return rows
+        }
+        function test_the_first_screen(data) {
+            host.width = data.w
+            host.height = data.h
+            Display.setUiScale(data.ui)
+            start()
+            open({ appId: "org.example.Racer" })
+            const u = page().u
+            const header = part("detailHeader")
+            const shade = find("hintShade").y
+            fuzzyCompare(at(header).x, tc.shell.marginX, 0.5, "on the safe area's left edge")
+            fuzzyCompare(at(header).y, 0, 0.5, "the header's coordinates are the screen's")
+            compare(header.cover.visible, data.ui < 200)
+            if (data.ui === 100)
+                fuzzyCompare(header.coverBottom / u, 702, 1)
+            verify(header.textTop >= tc.shell.marginY + Theme.spaceM * u - 0.5, "nothing above the safe area")
+            verify(!part("pageTitle") || !part("pageTitle").visible, "no page title")
+            tryCompare(find("statusTray"), "visible", false)
+            const first = part("detailScreenshotsSection")
+            const heading = part("screenshotsHeading")
+            fuzzyCompare(at(first).y, header.coverBottom + Theme.spaceXxl * u, 1, "Screenshots is the first block")
+            if (data.ui <= 150) {
+                // The kit's cover rule keeps the full cover at 150 % and leaves no room: the lead's question on RUY-2153.
+                if (data.ui === 150)
+                    expectFail(data.tag, "04 §5.16 \"Cover\": no room under the full cover at 150 %")
+                verify(at(heading).y + heading.height < shade && at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade,
+                       "its heading and some of its content show")
+            }
+        }
+
+        // The rings of the header's buttons and of every block's stop are whole: inside the view, at the top and at the sides.
+        function test_no_ring_is_cut_data() {
+            return [{ tag: "100 %", ui: 100 }, { tag: "150 %", ui: 150 }, { tag: "200 %", ui: 200 }]
+        }
+        function test_no_ring_is_cut(data) {
+            Display.setUiScale(data.ui)
+            seedRuns()
+            start()
+            open({ appId: "org.example.Racer" })
+            const u = page().u
+            const reach = (Theme.focusRingOffset + Theme.focusRingWidth) * u
+            let last = null
+            let stops = 0
+            for (let i = 0; i < 30; ++i) {
+                glided()
+                const stop = tc.shell.Window.activeFocusItem
+                if (stop === last)
+                    break
+                last = stop
+                ++stops
+                const top = at(stop).y
+                verify(at(stop).x - reach >= 0 && at(stop).x + stop.width + reach <= tc.shell.width + 0.5, stop + " at the sides")
+                verify(top - reach >= 0, stop + " at the top: " + top)
+                if (stop.height < find("hintShade").y - tc.shell.marginY - 2 * Theme.spaceXxl * u)
+                    verify(top + stop.height + reach <= find("hintBar").y, stop + " above the hints: " + (top + stop.height))
+                tryCompare(stop, "opacity", 1)
+                keyClick(Qt.Key_Down)
+            }
+            verify(stops > 6, "the way down passed " + stops + " stops")
+        }
+
+        // ---- the blocks ----
+
+        function test_the_blocks_stand_in_the_approved_order() {
+            seedRuns()
+            start()
+            open({ appId: "org.example.Racer" })
+            tryVerify(() => part("detailActivitySection").visible)
+            const names = ["detailHeader", "detailScreenshotsSection", "detailAboutSection", "detailActivitySection", "detailPermissionsSection",
+                           "detailInformation"]
+            for (let i = 1; i < names.length; ++i)
+                fuzzyCompare(part(names[i]).y, part(names[i - 1]).y + part(names[i - 1]).height + Theme.spaceXxl * page().u, 0.5, names[i])
+            compare(part("permissionsHeading").text, "This game can")
+        }
+
+        // Your activity leaves out its chart in a narrow page (04 §5.16 "Larger UI"), and nothing of it overlaps before that.
+        function test_the_activity_block_at_larger_sizes_data() {
+            return [{ tag: "100 %", ui: 100, chart: true }, { tag: "125 %", ui: 125, chart: true }, { tag: "150 %", ui: 150, chart: true },
+                    { tag: "200 %", ui: 200, chart: false }]
+        }
+        function test_the_activity_block_at_larger_sizes(data) {
+            Display.setUiScale(data.ui)
+            DeviceSettings.language = "tr"
+            seedRuns()
+            start()
+            open({ id: tc.puzzle })
+            tryVerify(() => part("detailActivity").visible)
+            const chart = part("activityBars")
+            compare(chart.visible, data.chart)
+            const last = part("activitySessions")
+            if (data.chart)
+                verify(chart.mapToItem(part("detailActivity"), 0, 0).x >= last.mapToItem(part("detailActivity"), 0, 0).x + last.width, "the chart is beside the numbers")
+            for (const name of ["activityTotal", "activityLast", "activitySessions"])
+                verify(!part(name).children[1].truncated, name)
+        }
+
+        // ---- focus, the column and the artwork ----
+
+        function test_a_block_rests_at_118_over_soft_artwork() {
+            Library.resetMockForTests("play")
+            start()
+            open({ id: tc.hopper })
+            const art = find("detailArtwork")
+            const header = part("detailHeader")
+            verify(art.has)
+            verify(!art.blockFocused, "in the header the artwork is sharp")
+            const info = part("detailInformation")
+            for (let i = 0; i < 12 && !info.stopRows().some(r => r.some(s => s.activeFocus)); ++i)
+                keyClick(Qt.Key_Down)
+            verify(art.blockFocused)
+            glided()
+            const column = part("detailColumn")
+            const most = column.height - page().viewHeight
+            fuzzyCompare(page().offset, Math.min(info.y - 118, most), 1)
+            for (let i = 0; i < 20; ++i)
+                keyClick(Qt.Key_Up)
+            verify(page().atRest)
+            compare(page().offset, 0)
+            verify(!art.blockFocused, "and sharp again")
+            tryCompare(header.cover, "opacity", 1)
+        }
+
+        // No button in the header (04 §5.16): the page put the focus on the first block, and stays at rest until Down.
+        function test_a_page_with_no_button_opens_at_rest() {
+            start()
+            open({ id: tc.steam }, "fact_source")
+            const art = find("detailArtwork")
+            compare(page().offset, 0)
+            verify(page().atRest && !art.blockFocused)
+            keyClick(Qt.Key_Up)
+            verify(page().atRest, "nothing above it")
+            keyClick(Qt.Key_Down)
+            verify(part("fact_source").activeFocus, "the first Down brings up the block that has the focus")
+            verify(!page().atRest && art.blockFocused)
+            verify(page().offset > 0)
+            keyClick(Qt.Key_Down)
+            verify(!part("fact_source").activeFocus, "the next one goes on")
+            keyClick(Qt.Key_Up)
+            verify(part("fact_source").activeFocus)
+            verify(!page().atRest)
+            keyClick(Qt.Key_Up)
+            verify(part("fact_source").activeFocus, "Up from the first block shows the header again")
+            verify(page().atRest && !art.blockFocused)
+            compare(page().offset, 0)
+        }
+
+        // A block that leaves while it has the focus: the page is at rest on its first button again.
+        function test_a_block_that_goes_leaves_the_page_at_rest() {
+            start()
+            open({ id: tc.puzzle })
+            for (let i = 0; i < 20 && !part("detailUninstall").activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(part("detailUninstall").activeFocus && !page().atRest)
+            Store.uninstall("org.example.Puzzle", false)
+            tryVerify(() => part("detailPrimary").activeFocus, 5000)
+            verify(page().atRest)
+            compare(page().offset, 0)
+        }
+
+        // ---- the header's words ----
+
+        function test_the_facts_line() {
+            seedRuns()
+            start()
+            open({ appId: "org.example.Racer" })
+            const facts = () => part("detailHeader").factsLabel.text
+            compare(facts(), "Example Games · Full controller support", "not installed: the maker and the controller")
+            compare(part("detailHeader").summaryLabel.visible, true)
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            open({ id: tc.puzzle })
+            tryVerify(() => facts() === "Example Games · Last played today · 30 min", 2000, facts())
+            compare(part("detailHeader").summaryLabel.visible, false, "installed: no summary")
+            DeviceSettings.language = "tr"
+            tryVerify(() => facts() === "Example Games · Bugün oynandı · 30 dk", 2000, facts())
+            DeviceSettings.language = "en"
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            open({ id: tc.steam }, "fact_source")
+            verify(facts().startsWith("Steam · Last played "), facts())
+            compare(findChild(page(), "detailSource"), null, "where it comes from is no badge")
+            compare(findChild(page(), "detailAge"), null)
+        }
+        function test_a_guest_sees_no_play_facts() {
+            seedRuns("p3")
+            start("p3")
+            open({ id: tc.puzzle })
+            compare(part("detailHeader").factsLabel.text, "Example Games")
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            open({ id: tc.steam }, "fact_source")
+            compare(part("detailHeader").factsLabel.text, "Steam")
+        }
+        function test_the_days_of_last_played_data() {
+            return [{ tag: "today", ago: 0, text: "Last played today", app: "Last used today" },
+                    { tag: "yesterday", ago: 1, text: "Last played yesterday", app: "Last used yesterday" },
+                    { tag: "six days", ago: 6, text: "Last played 6 days ago", app: "Last used 6 days ago" },
+                    { tag: "a week", ago: 7, text: "Last played 31 Oct 2026", app: "Last used 31 Oct 2026" }]
+        }
+        function test_the_days_of_last_played(data) {
+            seedRuns()
+            start()
+            Usage.refresh()
+            tryVerify(() => Usage.ready)
+            const unix = run("", data.ago, 0).start
+            compare(GamePageText.lastPlayed(unix, false), data.text)
+            compare(GamePageText.lastPlayed(unix, true), data.app)
+        }
+
+        // The logo of a .play game stands in the title's place; the title stays its name.
+        function test_a_logo_takes_the_titles_place() {
+            Library.resetMockForTests("play")
+            start()
+            open({ id: tc.hopper })
+            const header = part("detailHeader")
+            tryVerify(() => header.logoShown, 3000)
+            verify(!header.titleLabel.visible && header.logoImage.visible)
+            compare(header.logoImage.Accessible.name, page().title)
+            verify(header.logoImage.height <= 110 * page().u + 0.5)
+            header.logo = "file:///nothing/there.png"
+            tryVerify(() => header.titleLabel.visible, 2000, "a logo that cannot load leaves the title")
+        }
+
+        // ---- what is behind it ----
+
+        // One background at a time, and one blurred copy (04 §3.6): the artwork covers, so the console's own is not drawn.
+        function test_the_console_background_stops_under_the_artwork_data() {
+            return [{ tag: "theme", wallpaper: "" }, { tag: "wallpaper", wallpaper: "dusk" }]
+        }
+        function test_the_console_background_stops_under_the_artwork(data) {
+            Library.resetMockForTests("play")
+            DeviceSettings.wallpaper = data.wallpaper
+            start()
+            open({ id: tc.hopper })
+            const art = find("detailArtwork")
+            const l0 = find("l0")
+            tryVerify(() => art.covering, 3000)
+            tryVerify(() => !find("backdrop").visible || !find("backdrop").shown, 2000)
+            compare(find("wallpaperLayer").visible, false)
+            compare(findChild(find("wallpaperLayer"), "wallpaperBlur"), null, "no second blurred copy")
+            let up = art
+            while (up && up !== l0)
+                up = up.parent
+            compare(up, l0, "the artwork is in the layer that glass blurs")
+            // Another page over it: the console's background is back, and the artwork comes back with its page.
+            tc.shell.openPage("activityGame", { appId: page().appId })
+            tryVerify(() => tc.shell.currentPage === "activityGame" && slot().settled, 3000)
+            compare(find("wallpaperLayer").visible, true)
+            tryVerify(() => !art.visible, 2000)
+            tc.shell.closePage()
+            tryVerify(() => tc.shell.currentPage === "appDetail" && slot().settled, 3000)
+            tryVerify(() => art.visible && !find("wallpaperLayer").visible, 2000)
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            tryVerify(() => find("detailArtwork") === null, 3000, "it goes with its page")
+            compare(find("wallpaperLayer").visible, true)
+        }
+
+        // An item without a picture keeps the console's background, as every page has it.
+        function test_without_a_picture_the_console_background_stays() {
+            start()
+            open({ id: tc.puzzle })
+            verify(!find("detailArtwork").has)
+            compare(find("backdrop").shown, true)
+        }
+
+        // Glass over the sharp artwork is solid (04 §3.6): its tint alone does not carry text there. Over the soft one it blurs.
+        function test_glass_over_sharp_artwork_is_solid() {
+            Library.resetMockForTests("play")
+            start()
+            open({ id: tc.hopper })
+            const layer = find("modalLayer")
+            tryVerify(() => find("detailArtwork").has, 2000)
+            compare(layer.glassSource, null)
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Down)
+            verify(!page().atRest)
+            compare(layer.glassSource, find("l0"))
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            compare(layer.glassSource, find("l0"))
+        }
+
+        // The picture on the page is the one the game starts and closes with (04 §5.1); from Home it is Home's.
+        function test_the_launch_shows_the_pages_picture() {
+            Library.resetMockForTests("play")
+            start()
+            const item = Library.item(tc.hopper)
+            compare(tc.shell.splashPicture(item), ArtRoles.behind(item).picture)
+            verify(ArtRoles.behind(item).picture !== "")
+            open({ id: tc.hopper })
+            tryVerify(() => find("detailArtwork").has, 2000)
+            const picture = find("detailArtwork").picture
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tc.shell.launchState !== null, 2000)
+            compare(tc.shell.launchState.picture, picture)
+        }
+
+        // ---- screenshots (dev.ps1 shots): every state, English and Turkish, 720p and 1080p, and 150 and 200 % ----
+
+        // `mock` the Library's scenario; `go` after the page stands (its focus is on `focus`).
+        readonly property var shotStates: [
+            { name: "play", mock: "play", params: { id: tc.hopper } },
+            { name: "play-shots", mock: "play", params: { id: tc.hopper }, go: () => down(1) },
+            { name: "play-information", mock: "play", params: { id: tc.hopper }, go: () => downTo("fact_appId") },
+            { name: "play-manage", mock: "play", params: { id: tc.hopper }, go: () => downTo("detailUninstall") },
+            { name: "installed", mock: "art:" + artFixtures, params: { id: tc.puzzle } },
+            { name: "activity", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => downTo("detailActivity") },
+            { name: "not-installed", mock: "", params: { appId: "org.example.Racer" } },
+            { name: "job", mock: "", params: { appId: "org.example.Racer" }, before: () => {
+                Store.install("org.example.Racer")
+                tryVerify(() => Store.jobs["org.example.Racer"] !== undefined, 2000)
+                Store.mockPauseJobs(true)
+            } },
+            { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
+            { name: "steam", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source" },
+            { name: "steam-down", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => down(1) },
+            { name: "rom-cover", mock: "romart:" + artFixtures, params: { id: "rom:0123456789abcdef0123456789abcdef" } },
+            { name: "rom-cover-down", mock: "romart:" + artFixtures, params: { id: "rom:0123456789abcdef0123456789abcdef" }, go: () => down(1) },
+            { name: "drive-away", mock: "roms", params: { id: "rom:fedcba9876543210fedcba9876543210" } },
+            { name: "needs-copy", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" } },
+            { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detailTrustRow" },
+            { name: "app", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
+        ]
+        function down(n) {
+            for (let i = 0; i < n; ++i)
+                keyClick(Qt.Key_Down)
+        }
+        function downTo(name) {
+            for (let i = 0; i < 20 && !part(name).activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(part(name).activeFocus, name)
+        }
+
+        function test_zz_screenshots_data() {
+            const rows = []
+            for (const state of shotStates)
+                for (const [w, h, ui] of [[1280, 720, 100], [1920, 1080, 100], [1920, 1080, 150], [1920, 1080, 200]])
+                    for (const lang of ["en", "tr"])
+                        rows.push({ tag: state.name + "-" + lang + "-" + h + "p-" + ui, w: w, h: h, ui: ui, lang: lang, state: state })
+            return rows
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const state = data.state
+            host.width = data.w
+            host.height = data.h
+            Display.setUiScale(data.ui)
+            DeviceSettings.language = data.lang
+            Library.resetMockForTests(state.mock)
+            seedRuns()
+            if (state.before)
+                state.before()
+            start(state.profile)
+            open(state.params, state.focus)
+            if (state.go)
+                state.go()
+            wait(1100)
+            grabImage(tc.shell).save(shotsDir + "/230-game-screen-" + data.tag + ".png")
+        }
+    }
+}

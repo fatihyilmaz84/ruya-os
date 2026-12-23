@@ -6,10 +6,12 @@ import RuyaShell
 // numbers, the last 30 days as bars and a chevron; A opens the game's Activity page. The page decides
 // whether the section is shown and reads the ledger (`game` is `Usage.game(appId)`); this item only draws
 // it. Nothing played yet: one sentence, and no focus stop.
-Column {
+GlideBlock {
     id: root
 
-    property real u: 1
+    heading: qsTr("Your activity")
+    headingName: "activityHeading"
+
     property var game: ({})
     property bool ready: true
     property bool isApp: false
@@ -18,20 +20,6 @@ Column {
     readonly property bool stopShown: ready && played
     readonly property alias block: block
     signal openRequested()
-
-    width: parent ? parent.width : 1728 * u
-    spacing: Theme.spaceS * u
-
-    Text {
-        objectName: "activityHeading"
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * root.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: qsTr("Your activity")
-    }
 
     Text {
         objectName: "activityMessage"
@@ -63,9 +51,12 @@ Column {
             id: stat
             property string value
             property string caption
-            width: 300 * root.u                  // token-ok: 04 §5 Activity summary
+            // Without room for the full widths each is as wide as its words, and the chart takes what is left.
+            width: root.width >= 1700 * root.u ? 300 * root.u // token-ok: 04 §5 Activity summary
+                 : Math.min(300 * root.u, Math.max(statValue.implicitWidth, statCaption.implicitWidth)) // token-ok: 04 §5 Activity summary
             spacing: Theme.spaceXs * root.u
             Text {
+                id: statValue
                 width: parent.width
                 text: stat.value
                 textFormat: Text.PlainText
@@ -76,6 +67,7 @@ Column {
                 maximumLineCount: 1
             }
             Text {
+                id: statCaption
                 width: parent.width
                 text: stat.caption
                 textFormat: Text.PlainText
@@ -115,7 +107,8 @@ Column {
         Column {
             id: chart
             objectName: "activityChart"
-            width: 560 * root.u                  // token-ok: 04 §5 Activity summary
+            visible: root.width >= 1080 * root.u // token-ok: 04 §5.16 "Larger UI" (a page of 1200 less its margins)
+            width: Math.min(560 * root.u, chevron.x - stats.x - stats.width - 2 * Theme.spaceL * root.u) // token-ok: 04 §5 Activity summary
             anchors { right: chevron.left; rightMargin: Theme.spaceL * root.u; verticalCenter: parent.verticalCenter }
             spacing: Theme.spaceXs * root.u
             Text {

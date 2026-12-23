@@ -4,16 +4,19 @@ import RuyaShell
 
 // "Manage" on the game page (02 §1.8): what the player may do with the installed app: its permissions, back to the build before
 // an update, Uninstall; or why it cannot be uninstalled now.
-Column {
+GlideBlock {
     id: manage
 
-    property real u: 1
+    heading: qsTr("Manage")
+
     required property GamePageItem about
 
     signal permissionsRequested()
     signal rollbackRequested()
     signal uninstallRequested()
     signal rowFocused(Item row)
+
+    readonly property real rowWidth: Math.min(852 * u, width) // token-ok: component-local, 04 §5.16 "Blocks"
 
     // The rows of focus stops.
     function stopRows() {
@@ -27,25 +30,12 @@ Column {
         return rows
     }
 
-    width: parent ? parent.width : 0
-    spacing: Theme.spaceS * u
-
-    Text {
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * manage.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: qsTr("Manage")
-    }
-
     // What the app may do on this console (RUY-744): the page Settings -> Privacy opens too.
     SettingRow {
         id: permissionsRow
         objectName: "detailPermissionsRow"
         visible: manage.about.permissionsShown
-        width: parent.width
+        width: manage.rowWidth
         u: manage.u
         kind: "page"
         label: qsTr("Permissions")
@@ -58,7 +48,7 @@ Column {
         id: rollbackRow
         objectName: "detailRollback"
         visible: manage.about.rollbackShown
-        width: parent.width
+        width: manage.rowWidth
         u: manage.u
         kind: "action"
         label: PlayCopy.rollbackLabel(manage.about.previousVersion)
@@ -70,7 +60,7 @@ Column {
         id: uninstallRow
         objectName: "detailUninstall"
         visible: manage.about.uninstallShown
-        width: parent.width
+        width: manage.rowWidth
         u: manage.u
         kind: "action"
         label: qsTr("Uninstall…")
@@ -81,7 +71,7 @@ Column {
     SettingRow {
         objectName: "detailManageNote"
         visible: manage.about.manageShown && !manage.about.uninstallShown
-        width: parent.width
+        width: manage.rowWidth
         u: manage.u
         kind: "info"
         enabled: false

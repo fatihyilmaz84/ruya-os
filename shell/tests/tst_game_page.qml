@@ -4,7 +4,8 @@ import RuyaShell
 
 // The game page, part 1 (02 §1.8, RUY-524): one page per Library or Store item (`appDetail`), a header that
 // changes with the state (not installed, a Store job, installed, update, running, no launch path, the Store
-// not answering), then This app can, Information and Manage; focus stops, the column's offset and Back.
+// not answering), then the blocks; focus stops, the column's offset and Back. Where things stand on the screen is in
+// tst_game_page_screen.
 // Signs in as "Ada" (p2, a Standard profile).
 Item {
     id: host
@@ -42,6 +43,7 @@ Item {
 
         function find(name) { return findChild(tc.shell, name) }
         function page() { return find("page_appDetail") }
+        function facts() { return find("detailHeader").factsLabel.text }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -153,9 +155,9 @@ Item {
             compare(find("detailPrimary").text, "Install")
             compare(find("detailPrimary").dimmed, false)
             verify(find("detailPrimary").width >= 280 * page().u, "at least 280 wide")
-            compare(find("detailSource").text, "Official")
-            compare(find("detailAge").text, "Ages 7+")
-            compare(find("detailDeveloper").text, "Example Games")
+            compare(find("fact_source").value, "Official")
+            compare(find("fact_age").value, "Ages 7+")
+            compare(facts(), "Example Games · Full controller support")
             verify(!find("detailRunning").visible)
             verify(!find("detailUpdateBadge").visible)
             verify(find("detailDownload").visible)
@@ -289,12 +291,9 @@ Item {
             compare(find("detailPrimary"), null, "no launch path: no buttons")
             verify(find("detailNoLaunch").visible)
             compare(find("detailNoLaunch").label, "Start this game from Steam for now.")
-            compare(find("detailSource").text, "Steam")
-            verify(find("detailSource").visible, "the Steam badge shows")
+            compare(find("fact_source").value, "Steam")
+            verify(facts().startsWith("Steam · "), facts())
             compare(page().offset, 0, "the focus the page starts on does not scroll the header away")
-            compare(find("detailDeveloper").text, "Installed through Steam")
-            verify(find("detailDeveloper").visible, "the Steam line shows")
-            verify(!find("detailAge").visible)
             verify(!find("detailPermissionsSection").visible, "no permissions for Steam")
             verify(!find("detailManage").visible)
             compare(find("fact_steamId").value, "730")
@@ -315,8 +314,7 @@ Item {
             compare(find("detail_retry").text, "Try again")
             verify(find("detailStoreDown").visible)
             compare(find("detailStoreDown").text, "Store details are unavailable right now.")
-            verify(!find("detailSource").visible, "a Flatpak with no record has no source badge")
-            verify(!find("detailAge").visible)
+            compare(find("fact_age"), null)
             verify(!find("detailPermissionsSection").visible)
             compare(find("fact_source").value, "Flatpak")
             compare(find("fact_appId").value, "org.example.Unlisted")
@@ -341,25 +339,25 @@ Item {
             tryVerify(() => find("detail_retry") === null, 2000, "and goes when it answers again")
         }
 
-        // The art is the header's right edge: page x 1120..1824 at 1080p (the header starts at the content's x 96).
-        function test_the_art_sits_at_x_1120_to_1824_at_1080p() {
+        // The cover stands on the safe area's left edge: x 96..360 at 1080p, its bottom at y 702 (04 §5.16).
+        function test_the_cover_sits_at_x_96_to_360_at_1080p() {
             host.width = 1920
             host.height = 1080
             start()
             openPage({ appId: "org.example.Racer" })
             tryCompare(tc.shell, "u", 1)
             tryVerify(() => tc.shell.slots[tc.shell.slots.length - 1].settled, 2000, "the page has finished sliding in")
-            const art = find("detailHero")
+            const art = find("detailHeader").cover
             const at = art.mapToItem(tc.shell, 0, 0)
             // The content box is the column; the clipping viewport spans the screen's width (a side bleed of the safe-area margin).
             const column = find("detailColumn")
             const view = column.mapToItem(tc.shell, 0, 0)
             compare(Math.round(view.x), Math.round(tc.shell.marginX), "the content starts at the safe-area margin: " + view.x + " " + tc.shell.marginX)
-            fuzzyCompare(at.x - view.x, 1024, 1, "the art is at page x 1120 relative to the content's left edge")
-            fuzzyCompare(at.x + art.width, view.x + column.width, 1, "the art ends at the content's right edge")
-            compare(art.width, 704)
+            fuzzyCompare(at.x, 96, 1)
+            compare(Qt.size(art.width, art.height), Qt.size(264, 396))
+            fuzzyCompare(at.y + art.height, 702, 1)
             // Owner (lead-27): the focused Play button's ring was cut at the left edge. The whole ring lies
-            // inside the clipping viewport, also on the right of the art's column edge; the viewport reaches
+            // inside the clipping viewport, also on the right of the column's edge; the viewport reaches
             // both screen edges.
             const viewport = find("detailViewport")
             const play = find("detailPrimary")
@@ -368,7 +366,7 @@ Item {
             verify(ring && ring.visible, "Play shows its focus ring")
             const r = ring.mapToItem(viewport, 0, 0)
             verify(r.x >= 0, "the ring's left edge lies inside the viewport: " + r.x)
-            verify(at.x + art.width + Theme.focusRingOffset + Theme.focusRingWidth
+            verify(view.x + column.width + Theme.focusRingOffset + Theme.focusRingWidth
                    <= viewport.mapToItem(tc.shell, 0, 0).x + viewport.width + 0.5, "a ring around the right edge would fit too")
             const edges = viewport.mapToItem(tc.shell, 0, 0)
             fuzzyCompare(edges.x, 0, 0.5, "the viewport reaches the screen's left edge")
@@ -481,14 +479,14 @@ Item {
             keyClick(Qt.Key_Down)
             verify(find("screenshotStrip").activeFocus, "Screenshots is one stop (RUY-533)")
             keyClick(Qt.Key_Down)
-            verify(find("detailAbout").activeFocus, "About is one stop, before This app can (RUY-534)")
+            verify(find("detailAbout").activeFocus, "About is one stop, before This game can (RUY-534)")
             keyClick(Qt.Key_Down)
-            verify(find("detailPermissions").activeFocus, "This app can is one stop")
+            verify(find("detailPermissions").activeFocus, "This game can is one stop")
             compare(hintVerbs(), "back Back")
             keyClick(Qt.Key_Down)
             verify(find("fact_developer").activeFocus, "the first fact")
             const info = find("detailInformation")
-            tryCompare(page(), "offset", Math.min(info.y, column.height - page().viewHeight))
+            tryVerify(() => Math.abs(page().offset - Math.min(info.y - viewport.restAt, column.height - page().viewHeight)) < 0.5, 2000)
             verify(page().offset > 0, "the heading of Information moved up")
             tryVerify(() => Math.abs(column.y + page().offset) < 0.5, 2000, "the column glides to the offset")
             keyClick(Qt.Key_Right)
@@ -916,8 +914,8 @@ Item {
             compare(find("activityBars").highlightIndex, 29)
             compare(find("activityBars").values.length, 30)
             verify(!find("activityMessage").visible)
-            // the heading sits 64 under the header (396), where the design puts it
-            compare(Math.round(find("detailActivitySection").y / page().u), 460)
+            // the first block of a game with no pictures and no description: 64 under the header
+            tryVerify(() => Math.abs(find("detailActivitySection").y - find("detailHeader").coverBottom - Theme.spaceXxl * page().u) <= 1, 3000)
         }
 
         function test_an_app_says_used_and_opened() {
@@ -991,7 +989,7 @@ Item {
             verify(!find("detailActivity").visible)
             keyClick(Qt.Key_Down)
             verify(!find("detailActivity").activeFocus, "skipped by Down")
-            verify(find("detailPermissions").activeFocus, "went on to This app can")
+            verify(find("detailPermissions").activeFocus, "went on to This game can")
         }
 
         function test_loading_before_the_ledger_is_read() {
@@ -1028,7 +1026,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "appDetail")
             tryVerify(() => find("detailActivity").activeFocus, 2000, "Back: the focus is on the block again")
             keyClick(Qt.Key_Down)
-            verify(find("detailPermissions").activeFocus, "Down: This app can")
+            verify(find("detailPermissions").activeFocus, "Down: This game can")
             keyClick(Qt.Key_Up)
             verify(find("detailActivity").activeFocus)
             keyClick(Qt.Key_Up)

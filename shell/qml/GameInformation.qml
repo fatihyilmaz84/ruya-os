@@ -3,10 +3,12 @@ import QtQuick
 import RuyaShell
 
 // "Information" on the game page (02 §1.8): the item's facts in two columns of flat rows, each a focus stop.
-Column {
+GlideBlock {
     id: info
 
-    property real u: 1
+    heading: qsTr("Information")
+    rows: Array.from({ length: repeater.count }, (_, i) => repeater.itemAt(i)).concat([steamNote])
+
     required property GamePageItem about
 
     signal rowFocused(Item row)
@@ -59,19 +61,7 @@ Column {
         return rows
     }
 
-    width: parent ? parent.width : 0
-    spacing: Theme.spaceS * u
     visible: facts.length > 0
-
-    Text {
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * info.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: qsTr("Information")
-    }
 
     Grid {
         width: parent.width
@@ -99,6 +89,7 @@ Column {
     }
 
     SettingRow {
+        id: steamNote
         objectName: "detailSteamPlayTime"
         visible: info.about.isSteam
         width: parent.width

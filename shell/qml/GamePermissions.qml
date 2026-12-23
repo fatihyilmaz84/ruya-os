@@ -2,28 +2,18 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// "This app can" on the game page (02 §1.8): the Store's words for the record's permissions in two columns, one focus stop;
+// "This game can" ("This app can") on the game page (02 §1.8): the Store's words for the record's permissions in two columns, one focus stop;
 // a sentence and no stop while there are none.
-Column {
+GlideBlock {
     id: perms
 
-    property real u: 1
+    heading: isApp ? qsTr("This app can") : qsTr("This game can")
+    headingName: "permissionsHeading"
+
     property var permissions: []
+    property bool isApp: false
     property bool ready: true           // false: the record's details are not in yet
     readonly property alias block: block
-
-    width: parent ? parent.width : 0
-    spacing: Theme.spaceS * u
-
-    Text {
-        width: parent.width
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeHeadline * perms.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
-        text: qsTr("This app can")
-    }
 
     SettingControl {
         id: block
@@ -32,7 +22,7 @@ Column {
         width: parent.width
         height: grid.height + 2 * Theme.spaceM * perms.u
         u: perms.u
-        label: qsTr("This app can")
+        label: perms.heading
         labelVisible: false
         flat: true
         cornerRadius: Theme.radiusL * perms.u

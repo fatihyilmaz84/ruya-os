@@ -28,6 +28,12 @@ FocusScope {
     property var slots: []
     property int slotCount: 0
 
+    // The page on top, and its artwork (04 §5.16; null for a page without): it covers the console's own background once the page
+    // has settled, and until a block has the focus it is raw art, on which no glass may carry text (04 §3.6).
+    readonly property Page topPage: slots.length > 0 ? slots[slots.length - 1].page as Page : null
+    readonly property PageArtwork pageArt: topPage?.artwork ?? null
+    readonly property bool pageArtCovers: pageArt !== null && pageArt.covering && slots[slots.length - 1].settled
+    readonly property bool pageArtRaw: pageArt !== null && pageArt.has && !pageArt.blockFocused
     // Something over the pages has the focus: a menu, a dialog, the Hub, an app. Not the page or the section bar beside it.
     readonly property bool focusOverPages: activeItem !== null && !hasAncestor(activeItem, pageHost) && !hasAncestor(activeItem, sectionNav)
 
@@ -68,6 +74,8 @@ FocusScope {
         page.marginX = Qt.binding(() => root.marginX)
         page.marginY = Qt.binding(() => root.marginY)
         page.topBarFoot = Qt.binding(() => sectionNav.y + sectionNav.height)
+        page.ground = slot.ground
+        page.moving = Qt.binding(() => !slot.settled)
         page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
         page.backRequested.connect(root.closePage)
@@ -1023,7 +1031,7 @@ FocusScope {
                 root.sayBusy(appId)
                 return
             }
-            root.launchApp(appId, item.title ?? id, ArtRoles.wide(item.art), rom)
+            root.launchApp(appId, item.title ?? id, root.splashPicture(item), rom)
         }
         // PlayWith's answer for the ROM being launched (the facade passes the signed-in profile's only): its
         // app gets the pads, then LaunchItem; no app chosen, or no answer, ends the launch as Session1 would.
@@ -1119,6 +1127,13 @@ FocusScope {
         const before = launchState
         Library.launch(itemId)
         return launchState !== null && launchState !== before
+    }
+
+    // The picture a game starts and closes with (04 §5.1): the one behind its page when that is open, else the one behind Home.
+    function splashPicture(item) {
+        const page = topPage as AppDetailPage
+        const open = page && page.item.id !== undefined && page.item.id === item.id ? page.artwork.picture : ""
+        return open || ArtRoles.behind(item).picture
     }
 
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
@@ -1473,7 +1488,7 @@ FocusScope {
         }
         const run = Session.running.find(r => r.instance === instance)
         const app = quickMenuApp
-        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? app.picture : "")
+        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? splashPicture(Library.item(app.itemId)) : "")
         sendAppsHome()                  // Home behind the closing screen, the focus held by the screen
     }
 
@@ -1917,7 +1932,8 @@ FocusScope {
             objectName: "backdrop"
             anchors.fill: parent
             tint: Profiles.active.avatar ?? Theme.defaultTint
-            shown: !wallpaperLayer.covering && !IdleClock.covered   // a wallpaper covers it (T-208); the saver covers all (T-202)
+            // A wallpaper covers it (T-208), a page's artwork (04 §5.16), the saver covers all (T-202).
+            shown: !wallpaperLayer.covering && !root.pageArtCovers && !IdleClock.covered
             // An app in front (T-293) or the Home hero covers it: no frames for a drift nobody sees. And,
             // like the liquid pill's specular, it rests 30 s after the last input (LiquidGate): a still
             // page does not redraw 60 times a second for it (T-421).
@@ -1931,6 +1947,7 @@ FocusScope {
             objectName: "wallpaperLayer"
             anchors.fill: parent
             blurred: root.pageOpen
+            shown: !root.pageArtCovers
             onFailed: (id, reason) => {
                 console.warn("ruya-shell: wallpaper", id, "unusable:", reason, "- using the default look")
                 Notifications.show(qsTr("Wallpaper could not be loaded"), "warning")
@@ -2018,6 +2035,13 @@ FocusScope {
                 }
             }
         }
+
+        // The artwork of the pages (Page.artwork), one layer per page slot.
+        Item {
+            id: pageGrounds
+            objectName: "pageGrounds"
+            anchors.fill: parent
+        }
     }
 
     // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
@@ -2080,9 +2104,10 @@ FocusScope {
     Item {
         id: statusTray
         objectName: "statusTray"
-        // Fades out when an app takes the screen and is not drawn once settled (T-376).
-        opacity: root.appOpen ? 0 : 1
-        visible: root.signedIn && (!root.appOpen || opacity > 0)
+        // Fades out when an app takes the screen or a page that is the whole screen, and is not drawn once settled (T-376).
+        readonly property bool away: root.appOpen || (root.topPage?.ownScreen ?? false)
+        opacity: away ? 0 : 1
+        visible: root.signedIn && (!away || opacity > 0)
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
         width: statusRow.width
@@ -2810,7 +2835,7 @@ FocusScope {
             acceptItem(id)
             break
         case "close":
-            closeCardApp(run ? run.appId : appId, item.title, ArtRoles.wide(item.art))
+            closeCardApp(run ? run.appId : appId, item.title, splashPicture(item))
             break
         case "details":
             openPage("appDetail", { id: id })
@@ -3230,6 +3255,13 @@ FocusScope {
             property Item savedFocus: null
             // Shown and at rest: the fade-in and the slide have ended.
             readonly property bool settled: shown && opacity === 1 && slide.x === 0
+            // Behind the page, in L0: fades with it and does not slide (Page.ground).
+            readonly property Item ground: Item {
+                parent: pageGrounds
+                anchors.fill: parent
+                opacity: slot.opacity
+                visible: opacity > 0
+            }
 
             anchors.fill: parent
             opacity: shown ? 1 : 0
@@ -3312,7 +3344,7 @@ FocusScope {
         anchors.fill: parent
         // Raised above the Hub (z 20) while the notification sheet or "Who's playing?" shows over it.
         z: whosPlaying.visible && systemPanel.open ? 21 : 15
-        glassSource: l0          // the layer the glass sheets of the picker modals blur
+        glassSource: root.pageArtRaw ? null : l0          // the layer the glass sheets of the picker modals blur
         covered: root.overlayUp()
     }
 

@@ -2,13 +2,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The game page's header (02 §1.8): what the shared header says for each state of the item: its badges, its buttons and its
-// status lines. The page acts on them (`actionAccepted`, `actionBlocked`).
+// The game page's header (02 §1.8, 04 §5.16): what the kit's GameHeader says for each state of the item: its cover, badges,
+// facts line, buttons and status lines. The page acts on the buttons (`actionAccepted`, `actionBlocked`).
 //
 //   about, jobs       the page's GamePageItem and GamePageJob
 //   primaryKind       the first button, by the state; secondaryKeys the others
 //   trustItem         the trust row; `signerRequested()` is Accept on it, `trustFocused()` its focus
-AppDetailHeader {
+GameHeader {
     id: header
 
     required property GamePageItem about
@@ -103,23 +103,28 @@ AppDetailHeader {
         return ""
     }
 
+    itemId: about.hasItem ? about.item.id : about.appId
+    title: about.title
+    logo: about.playArt.logo ?? ""
+    art: about.coverArt
+    game: !about.isApp
+
+    // States only (04 §5.16); what a game is and where it comes from is in Information.
     badges: [
+        { name: "detailTrustBadge", shown: about.trustShown && trust.kind === "error", kind: "error", text: trust.badge ?? "" },
         { name: "detailNeedsCopy", shown: about.portCopy.badgeText !== "", text: about.portCopy.badgeText },
-        { name: "detailSource", shown: about.hasRecord || about.isSteam || about.isRom,
-          text: about.hasRecord ? GamePageText.sourceText(about.app.source ?? "") : about.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
-          kind: about.hasRecord ? GamePageText.sourceKind(about.app.source ?? "") : "neutral" },
         { name: "detailUnavailable", shown: (about.isRom && InstallationText.unavailable(about.item)) || about.portCopy.match === "absent",
           text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
-        { name: "detailAge", shown: about.hasRecord, text: GamePageText.ageText(about.app.ageRating ?? "") },
         { name: "detailRunning", shown: about.running, kind: "success", text: qsTr("Running") },
         { name: "detailUpdateBadge", shown: about.hasUpdate, kind: "info", text: qsTr("Update ready") }
     ]
-    // A game installed more than once says which installation Play uses (RUY-137).
-    line: [about.hasRecord ? (about.app.developer ?? "") : about.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(about.item),
-           about.installations.length > 1 ? InstallationText.playUses(about.installations) : ""].filter(t => t !== "").join(" · ")
-    lineLabel.objectName: "detailDeveloper"
-    summary: about.hasRecord ? (about.app.summary ?? "") : ""
-    summaryLabel.objectName: "detailSummary"
+    readonly property var trust: PlayTrust.describe(about.playInfo)
+
+    facts: about.isSteam ? [InstallationText.sourceName("steam"), about.lastPlayedText]
+         : about.isRom ? about.lastPlayedText !== "" ? [about.item.romSystemName ?? "", about.lastPlayedText] : [InstallationText.romLine(about.item)]
+         : !about.installed ? [about.app.developer ?? "", about.hasRecord ? GamePageText.controllerText(about.app.controller ?? "none") : ""]
+         : [about.app.developer ?? "", about.lastPlayedText, about.timePlayedText]
+    summary: about.installed ? "" : (about.app.summary ?? "")
     // The buttons by state: the primary one, then the secondary ones (keys only change the buttons).
     actions: {
         const list = []
@@ -130,106 +135,66 @@ AppDetailHeader {
         return list
     }
 
+    // The oldest first: the latest two show, so what stops the player or just happened comes last (04 §5.16 "Status lines").
     status: [
-        // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that
-        // reason in place of the Play with line.
+        // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that reason instead.
         { name: "detailPlayWith", shown: about.isRom && about.romStatusLine !== "", text: about.romStatusLine },
         // A port that needs your copy: what its state means, then one more line (04 §5.10).
         { name: "detailPortCopy", shown: about.isPort && about.portCopy.statusText !== "", text: about.portCopy.statusText },
-        { name: "detailPortNote", shown: about.isPort && about.portCopy.noteText !== "", tone: about.portCopy.noteTone,
-          text: about.portCopy.noteText },
-        { name: "detailPhase", shown: jobs.working,
-          text: qsTr("%1 % · It keeps going if you leave this page.").arg(about.job ? about.job.percent : 0) },
+        { name: "detailPortNote", shown: about.isPort && about.portCopy.noteText !== "", tone: about.portCopy.noteTone, text: about.portCopy.noteText },
+        // A game installed more than once says which installation Play uses (RUY-137).
+        { name: "detailInstallations", shown: about.installations.length > 1, text: InstallationText.playUses(about.installations) },
         { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed, text: downloadLine },
         { name: "detailUpdateReady", shown: about.hasUpdate && !jobs.working,
           text: (about.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(about.app.version) : qsTr("Update ready") },
-        // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
-        { name: "detailCompat", shown: !about.compatible, bold: true,
-          text: about.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
         { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",
           text: qsTr("The update adds: %1").arg(about.newPermissions.map(p => PermissionText.words(p)).join(", ")) },
         { name: "detailAdminNote", shown: about.needsAdminPin,
           text: about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
         { name: "detailStoreDown", shown: about.storeDown && !about.noLaunch, text: qsTr("Store details are unavailable right now.") },
+        // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
+        { name: "detailCompat", shown: !about.compatible, bold: true,
+          text: about.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
+        { name: "detailPhase", shown: jobs.working,
+          text: qsTr("%1 % · It keeps going if you leave this page.").arg(about.job ? about.job.percent : 0) },
         { name: "detailError", shown: jobs.errorText.length > 0, tone: "error", text: jobs.errorText }
     ]
 
-    art {
-        objectName: "detailHero"
-        appId: header.about.appId !== "" ? header.about.appId : (header.about.item.id ?? "")
-        appName: header.about.title
-        picture: header.about.app.hero || ArtRoles.wide(header.about.item.art)
-    }
-
-    belowLine: Row {
-        objectName: "detailControllerLine"
-        visible: header.about.hasRecord
-        topPadding: Theme.spaceXs * header.u
-        height: 40 * header.u + topPadding
-        spacing: Theme.spaceXs * header.u
-
-        Icon {
-            anchors.verticalCenter: parent.verticalCenter
-            u: header.u
-            name: "sports_esports"
-        }
-        Text {
-            objectName: "detailController"
-            anchors.verticalCenter: parent.verticalCenter
-            text: GamePageText.controllerText(header.about.app.controller ?? "none")
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * header.u
-        }
-    }
-
     // No launch path (a Steam game): a message in place of the buttons.
-    Item {
-        width: parent.width
+    SettingRow {
+        objectName: "detailNoLaunch"
         visible: header.about.noLaunch && header.primaryKind === ""
-        height: visible ? Theme.rowHeight * header.u + (Theme.spaceXl - Theme.spaceS) * header.u : 0
-
-        SettingRow {
-            objectName: "detailNoLaunch"
-            y: (Theme.spaceXl - Theme.spaceS) * header.u
-            width: parent.width
-            u: header.u
-            kind: "info"
-            enabled: false
-            label: qsTr("Start this game from Steam for now.")
-        }
+        width: parent.width
+        u: header.u
+        kind: "info"
+        enabled: false
+        label: qsTr("Start this game from Steam for now.")
     }
 
-    // Who signed the package (a .play app), below the buttons as it is in the focus order: Down from Play lands here.
+    // Who signed the package (a .play app), above the buttons until RUY-2156 makes it a fact.
     Item {
-        width: parent.width
+        width: trustRow.width
         visible: header.about.trustShown
-        height: visible ? trustRow.height + Theme.spaceM * header.u : 0
+        height: header.about.trustShown ? trustRow.height + (header.jobs.working ? Theme.spaceS * header.u : 0) : 0
 
         TrustRow {
             id: trustRow
             objectName: "detailTrustRow"
-            y: Theme.spaceM * header.u
             u: header.u
             info: header.about.playInfo
+            width: Math.min(implicitWidth, header.textWidth)
             onActivated: header.signerRequested()
             onActiveFocusChanged: if (activeFocus) header.trustFocused()
         }
     }
 
-    Item {
-        width: parent.width
+    ProgressBar {
+        objectName: "detailProgress"
+        fillName: "detailProgressFill"
         visible: header.jobs.working
-        height: visible ? 2 * Theme.spaceS * header.u : 0
-
-        ProgressBar {
-            objectName: "detailProgress"
-            fillName: "detailProgressFill"
-            visible: header.jobs.working
-            y: Theme.spaceS * header.u
-            width: parent.width
-            u: header.u
-            trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
-            value: (header.about.job ? header.about.job.percent : 0) / 100
-        }
+        width: parent.width
+        u: header.u
+        trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
+        value: (header.about.job ? header.about.job.percent : 0) / 100
     }
 }

@@ -114,12 +114,13 @@ Item {
 
     // 1 the summary, 2 the title takes one line of its small step, 3 the facts line, 4 the older status line, 5 the badges that
     // are not red. A page whose lost facts matter says them in a block too.
+    // Heights, not implicit heights: the first read of a Text's implicit size lays it out and announces it, inside this binding.
     readonly property int roomStep: {
         const lineRoom = (actions.length > 0 ? buttons.y - Theme.spaceM * u : coverBottom) - topEdge
         const needed = step => (badges.some(b => badgeShows(b, step)) ? badgeRow.height : 0)
             + (step >= 2 ? smallTitleLine : titleLines * titleLine)
             + (step < 3 && factsText.text !== "" ? factsText.height : 0)
-            + (step < 1 && summary !== "" ? summaryText.implicitHeight : 0)
+            + (step < 1 && summary !== "" ? summaryText.height : 0)
             + extrasBox.height + statusHeight(latestLines(step))
         for (let step = 0; step < 5; ++step) {
             if (needed(step) <= lineRoom + 0.5)
@@ -142,7 +143,7 @@ Item {
     function statusHeight(indexes) {
         let sum = 0
         for (const i of indexes)
-            sum += (statusLines.count > i ? statusLines.itemAt(i)?.implicitHeight ?? 0 : 0) + (sum > 0 ? Theme.spaceXs * u : 0)
+            sum += (statusLines.count > i ? statusLines.itemAt(i)?.height ?? 0 : 0) + (sum > 0 ? Theme.spaceXs * u : 0)
         return sum > 0 ? sum + Theme.spaceS * u : 0
     }
 

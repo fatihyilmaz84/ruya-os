@@ -10,10 +10,6 @@ QtObject {
 
     readonly property string language: DeviceSettings.language
 
-    function sourceKind(source) {
-        return source === "official" ? "success" : source === "developer" ? "warning" : "info"
-    }
-
     function sourceText(source) {
         if (language === undefined)
             return ""
@@ -67,6 +63,22 @@ QtObject {
         const ago = Usage.daysAgo(iso)
         return ago < 0 || ago > 6 ? Qt.locale(DeviceSettings.language).toString(new Date(iso + "T12:00:00"), "d MMM yyyy")
                                   : DurationText.dayWord(ago, iso)
+    }
+
+    // When the game was last played, or the app used, as a part of the header's facts line.
+    function lastPlayed(unix, isApp) {
+        if (language === undefined)
+            return ""
+        const iso = TimeZone.formatIsoDate(unix * 1000)
+        const ago = Usage.daysAgo(iso)
+        if (ago === 0)
+            return isApp ? qsTr("Last used today") : qsTr("Last played today")
+        if (ago === 1)
+            return isApp ? qsTr("Last used yesterday") : qsTr("Last played yesterday")
+        if (ago > 1 && ago < 7)
+            return isApp ? qsTr("Last used %n days ago", "", ago) : qsTr("Last played %n days ago", "", ago)
+        const date = Qt.locale(language).toString(new Date(iso + "T12:00:00"), "d MMM yyyy")
+        return isApp ? qsTr("Last used %1").arg(date) : qsTr("Last played %1").arg(date)
     }
 
     function describe(status) {
