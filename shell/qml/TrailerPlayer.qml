@@ -38,12 +38,6 @@ Item {
     readonly property real position: player.position
     readonly property real length: player.duration > 0 ? player.duration : (trailer ? (trailer.seconds ?? 0) * 1000 : 0)
 
-    function url(path) {
-        if (!path)
-            return ""
-        return path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
-    }
-
     function toggle() {
         wantsPlay = !wantsPlay
         wake()
@@ -91,7 +85,7 @@ Item {
 
     MediaPlayer {
         id: player
-        source: root.active && root.trailer ? root.url(root.trailer.video) : ""
+        source: root.active && root.trailer ? CoverArt.urlOf(root.trailer.video ?? "") : ""
         audioOutput: AudioOutput { muted: SoundThemes.dry }   // silent in test runs
         videoOutput: video
         onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia) root.apply()
@@ -116,7 +110,7 @@ Item {
             objectName: "trailerPoster"
             anchors.fill: parent
             visible: root.failed || player.playbackState === MediaPlayer.StoppedState
-            source: root.trailer ? root.url(root.trailer.poster) : ""
+            source: root.trailer ? CoverArt.urlOf(root.trailer.poster ?? "") : ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
         }
