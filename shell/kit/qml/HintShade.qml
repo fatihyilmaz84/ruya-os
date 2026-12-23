@@ -23,7 +23,7 @@ Rectangle {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    height: marginY + (Theme.glyphSize + Theme.spaceM + Theme.spaceXxl) * u
+    height: marginY + Theme.hintBand(u) + Theme.spaceXxl * u
     visible: hintBar !== null && hintBar.hints.length > 0
     gradient: Gradient {
         GradientStop { position: 0.0; color: Theme.heroScrimClear }

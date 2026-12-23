@@ -69,7 +69,7 @@ FocusScope {
         const item = component.createObject(pageHost, Object.assign({
             overlay: dialogLayer, ground: artworkLayer, jobs: romJobs,
             bleedSide: Qt.binding(() => root.marginX), bleedTop: Qt.binding(() => pageHost.y),
-            bleedBottom: Qt.binding(() => root.marginY + (Theme.glyphSize + Theme.spaceM) * root.u),
+            bleedBottom: Qt.binding(() => root.marginY + Theme.hintBand(root.u)),
             safeTop: Qt.binding(() => root.marginY), barFocused: Qt.binding(() => tabBar.activeFocus),
             barRect: Qt.binding(() => Qt.rect(tabBar.x, tabBar.y, tabBar.width, tabBar.height)),
             headRoom: Qt.binding(() => pageHost.y - tabBar.y - tabBar.height)
@@ -242,7 +242,7 @@ FocusScope {
             left: parent.left; leftMargin: root.marginX
             right: parent.right; rightMargin: root.marginX
             top: parent.top; topMargin: root.marginY + topOffset
-            bottom: parent.bottom; bottomMargin: root.marginY + (Theme.glyphSize + Theme.spaceM) * root.u
+            bottom: parent.bottom; bottomMargin: root.marginY + Theme.hintBand(root.u)
         }
     }
 
