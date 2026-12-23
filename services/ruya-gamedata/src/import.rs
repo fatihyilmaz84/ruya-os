@@ -736,6 +736,9 @@ pub(crate) mod tests {
         moved: Result<Moved, Status>,
         /// Cancel the job while it waits for the helper (as `CancelJob` from the bus).
         cancel_in_helper: bool,
+        /// Cancel the job while the mover runs.
+        cancel_in_mover: bool,
+        on_copy: Option<Box<dyn Fn()>>,
         opened: bool,
         copied: Option<usize>,
         announced: Mutex<Vec<String>>,
@@ -762,6 +765,8 @@ pub(crate) mod tests {
                     added: vec!["a".repeat(32)],
                 }),
                 cancel_in_helper: false,
+                cancel_in_mover: false,
+                on_copy: None,
                 opened: false,
                 copied: None,
                 announced: Mutex::default(),
@@ -810,6 +815,9 @@ pub(crate) mod tests {
             assert_eq!(added, NOW as u64);
             assert_eq!(wanted, &Wanted::Every);
             self.copied = Some(entries.len());
+            if let Some(cancel) = &self.on_copy {
+                cancel();
+            }
             self.moved.clone()
         }
         fn announce_added(&self, added: &[String]) {
@@ -839,6 +847,10 @@ pub(crate) mod tests {
         fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
         let (id, control) = jobs.start("p1", "STICK", NOW).unwrap();
+        if fake.cancel_in_mover {
+            let control = Arc::clone(&control);
+            fake.on_copy = Some(Box::new(move || control.cancel()));
+        }
         run(
             fake,
             &shared(),
@@ -1050,6 +1062,21 @@ pub(crate) mod tests {
         assert_eq!(fake.copied, None);
         assert_eq!(word(&record, "status"), "cancelled");
         assert_eq!(word(&record, "reason"), "");
+    }
+
+    /// A cancel while the mover copies the sets in does not stop it: the job ends as it would, and
+    /// what it added stays (the ROM Manager's cancel card says so, RUY-1593).
+    #[test]
+    fn a_cancel_while_the_mover_runs_changes_nothing() {
+        let mut fake = Fake::new(vec![
+            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
+            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
+            done(2),
+        ]);
+        fake.cancel_in_mover = true;
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "status"), "ok");
+        assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
     }
 
     /// The connection ending after an `archive` message names that archive (`bad-archive`, a

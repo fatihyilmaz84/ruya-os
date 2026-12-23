@@ -75,6 +75,11 @@ Item {
             verify(RomsManage.mockFire("job-changed", job(over)), "the mock took the job")
         }
 
+        // A job whose drive is still read: the one phase CancelJob stops.
+        function reading(over) {
+            put(Object.assign({ phase: "scan", percent: 0, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0 }, over))
+        }
+
         function ended(id, finishedAgo, over) {
             put(Object.assign({ id: id, state: "finished", status: "ok", percent: 100, phase: "copy", eta_s: 0, rate_bps: 0,
                                 bytes_done: 3200000000, started: now - finishedAgo - 300, finished: now - finishedAgo }, over))
@@ -292,7 +297,7 @@ Item {
             compare(findChild(row, "jobGlyph").name, "usb")
             verify(child(app, "importsLabel").visible)
             compare(child(app, "importsLabel").text, "Imports")
-            compare(hintTexts(app).join("|"), "Cancel import|Tabs")
+            compare(hintTexts(app).join("|"), "Tabs", "it copies: no Cancel")
             fuzzyCompare(row.height, 140, 0.5)
             fuzzyCompare(row.width, 1200, 0.5)
         }
@@ -476,15 +481,15 @@ Item {
             tryVerify(() => jobRows(app).map(r => r.model.jobId).join(",") === "b,a")
             compare(jobRows(app)[0], rows[1], "b is first now, the same item")
             verify(rows[1].activeFocus)
-            compare(hintTexts(app).join("|"), "Cancel import|Tabs")
+            compare(hintTexts(app).join("|"), "Tabs", "a job that copies cannot be cancelled")
         }
 
         // ---- cancel ---------------------------------------------------------------------------------
 
-        // A on a job that runs opens the card with Keep importing focused; Back and Keep close it with nothing asked;
-        // only Cancel import calls CancelJob, and the job then shows as cancelled with the focus where it was.
+        // A on a job that is being scanned opens the card with Keep importing focused; Back and Keep close it with nothing
+        // asked; only Cancel import calls CancelJob, and the job then shows as cancelled with the focus where it was.
         function test_cancel_asks_first_and_only_cancel_import_sends_it() {
-            put({})
+            reading()
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -496,7 +501,7 @@ Item {
             tryVerify(() => dialog.shown)
             verify(child(app, "keepImporting").activeFocus, "Keep importing has the focus")
             compare(child(app, "cancelTitle").text, "Cancel this import?")
-            compare(child(app, "cancelDetail").text, "Copying from SANDISK stops.")
+            compare(child(app, "cancelDetail").text, "While SANDISK is being looked at, cancelling adds nothing.")
             compare(child(app, "keepImportingLabel").text, "Keep importing")
             compare(child(app, "cancelImportLabel").text, "Cancel import")
             compare(hintTexts(app).join("|"), "Select|Back", "the card's hints, no tabs")
@@ -543,7 +548,7 @@ Item {
         // A held A on the job opens the card; its repeats land on Keep importing and fire nothing, and a held A on
         // Cancel import acts once.
         function test_a_held_a_fires_nothing_in_the_card_the_first_time() {
-            put({})
+            reading()
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -602,16 +607,16 @@ Item {
         }
 
         // A profile that did not start the import (and is no admin) is refused: a caption under that job's row, the card
-        // closed, the job untouched; asking again clears the caption first.
+        // closed, the job untouched. From then on no job of another profile offers Cancel (RUY-1593); its own does.
         function test_a_refused_cancel_is_a_caption_under_the_job() {
-            put({ mine: false })
-            put({ id: "j2", started: now - 900, mine: false })
+            reading({ mine: false })
+            reading({ id: "j2", started: now - 900, mine: false })
             verify(RomsManage.mockRole("standard"))
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
             tryVerify(() => row.activeFocus)
-            compare(lineOf(row), "Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left · another profile started it")
+            compare(lineOf(row), "Looking at the drive… · another profile started it")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
             keyClick(Qt.Key_Right)
@@ -628,16 +633,25 @@ Item {
             compare(entries(app).map(e => e.objectName).join(","), "jobRow,jobCaption,jobRow", "the caption stands between its job and the next")
             verify(caption.y >= row.y + row.height - 1, "under the row")
 
-            // Down skips the caption; asking again clears it, and the refusal brings it back.
+            // The refusal told this profile it is no admin: A over another profile's job has no verb, and does nothing.
+            compare(hintTexts(app).join("|"), "Tabs")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "cancelDialog").shown)
             keyClick(Qt.Key_Down)
             verify(jobRows(app)[1].activeFocus, "the caption takes no focus")
-            keyClick(Qt.Key_Up)
+            compare(hintTexts(app).join("|"), "Tabs", "nor on the other job of another profile")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "cancelDialog").shown)
+            compare(cancelSpy.count, 1, "nothing more was asked")
+
+            // Its own job still offers it.
+            reading({ id: "j2", started: now - 900, mine: true })
+            tryCompare(jobRows(app)[1].model, "mine", true)
+            tryVerify(() => hintTexts(app).join("|") === "Cancel import|Tabs")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Return)
-            tryCompare(cancelSpy, "count", 2)
-            tryVerify(() => findChild(app, "jobCaption") && findChild(app, "jobCaption").visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !child(app, "cancelDialog").shown)
 
             // The job ending removes its caption.
             put({ mine: false, state: "finished", status: "ok", percent: 100, finished: now - 5 })
@@ -646,7 +660,7 @@ Item {
 
         // "Not found" means the job is gone: the list is read again, no caption. Any other status is one sentence.
         function test_a_cancel_that_finds_no_job_refreshes_and_other_failures_are_one_sentence() {
-            put({})
+            reading()
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -677,10 +691,43 @@ Item {
             }
         }
 
+        // Once the files are copied in the job cannot be stopped: no hint, and A opens no card (RUY-1593).
+        function test_a_job_that_copies_offers_no_cancel() {
+            put({})
+            const app = makeApp()
+            openImport(app)
+            const row = jobRows(app)[0]
+            tryVerify(() => row.activeFocus)
+            compare(hintTexts(app).join("|"), "Tabs")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "cancelDialog").shown, "no card")
+            compare(cancelSpy.count, 0)
+            verify(row.activeFocus)
+        }
+
+        // The copy starts while the card is open: the card closes by itself, nothing is asked, the focus is on that row.
+        function test_the_card_closes_when_its_job_starts_to_copy() {
+            reading()
+            const app = makeApp()
+            openImport(app)
+            const row = jobRows(app)[0]
+            tryVerify(() => row.activeFocus)
+            compare(hintTexts(app).join("|"), "Cancel import|Tabs")
+            const dialog = child(app, "cancelDialog")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            put({ percent: 1, bytes_done: 30000000 })
+            tryVerify(() => !dialog.shown, 2000, "the copy started: the card closes")
+            tryVerify(() => row.activeFocus, 2000, "the focus lands on that job's row")
+            compare(cancelSpy.count, 0, "nothing was asked")
+            compare(hintTexts(app).join("|"), "Tabs")
+        }
+
         // The job ends while the card is open: the card closes by itself, nothing is asked, the focus is on that row.
         function test_the_card_closes_when_its_job_ends() {
-            put({})
-            put({ id: "j2", started: now - 900 })
+            reading()
+            reading({ id: "j2", started: now - 900 })
             const app = makeApp()
             openImport(app)
             const rows = jobRows(app)
@@ -704,8 +751,8 @@ Item {
 
         // A drive plugged in or out while the tab is open adds or takes away its row without moving the focus off a job.
         function test_a_drive_comes_and_goes_without_moving_the_focus_off_a_job() {
-            put({})
-            put({ id: "j2", started: now - 900 })
+            reading()
+            reading({ id: "j2", started: now - 900 })
             const app = makeApp()
             openImport(app)
             const rows = jobRows(app)
@@ -794,18 +841,25 @@ Item {
 
         // Back at the tab root does nothing here too (the pane takes it, the page does not leave).
         function test_back_does_nothing_at_the_root() {
-            put({})
+            reading({})
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
             tryVerify(() => row.activeFocus)
             const page = app.page
+            const backs = soundLog.backs()
             for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Left]) {
                 keyClick(key)
                 compare(app.page, page)
                 verify(row.activeFocus, "the focus stays after key " + key)
+                compare(soundLog.backs(), backs, "silent: nothing is left (key " + key + ")")
             }
             verify(!child(app, "cancelDialog").shown)
+            // Where Back does something it sounds.
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "cancelDialog").shown)
+            keyClick(Qt.Key_Escape)
+            compare(soundLog.backs(), backs + 1)
         }
 
         // ---- other kinds of job, the list that is not known, the card without a label ----------------
@@ -895,7 +949,7 @@ Item {
 
         // A drive with no label: the card says "the drive", in both languages (no "USB sürücü sürücüsünden").
         function test_the_card_for_a_drive_without_a_label_says_the_drive() {
-            put({ title: "" })
+            reading({ title: "" })
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -903,9 +957,9 @@ Item {
             compare(findChild(row, "jobTitle").text, "USB drive", "the row names it anyway")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
-            compare(child(app, "cancelDetail").text, "Copying from the drive stops.")
+            compare(child(app, "cancelDetail").text, "While the drive is being looked at, cancelling adds nothing.")
             hooks.setLanguage("tr")
-            tryCompare(child(app, "cancelDetail"), "text", "Sürücüden kopyalama durur.")
+            tryCompare(child(app, "cancelDetail"), "text", "Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez.")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !child(app, "cancelDialog").shown)
         }
@@ -934,7 +988,7 @@ Item {
         function test_the_tab_speaks_turkish() {
             verify(RomsManage.mockFire("import-available", true))
             put({})
-            put({ id: "j2", started: now - 900, mine: false, percent: 0, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0 })
+            reading({ id: "j2", started: now - 900, mine: false })
             ended("j3", 300)
             ended("j4", 600, { status: "cancelled" })
             const app = makeApp()
@@ -953,11 +1007,13 @@ Item {
             compare(hintTexts(app).join("|"), "İçe aktar|Sekmeler")
             tryVerify(() => drive.activeFocus)
             keyClick(Qt.Key_Down)
+            compare(hintTexts(app).join("|"), "Sekmeler", "the job that copies has no verb")
+            keyClick(Qt.Key_Down)
             compare(hintTexts(app).join("|"), "İçe aktarmayı iptal et|Sekmeler")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
             compare(child(app, "cancelTitle").text, "Bu içe aktarma iptal edilsin mi?")
-            compare(child(app, "cancelDetail").text, "SANDISK sürücüsünden kopyalama durur.")
+            compare(child(app, "cancelDetail").text, "SANDISK sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez.")
             compare(child(app, "keepImportingLabel").text, "Devam et")
             compare(child(app, "cancelImportLabel").text, "İçe aktarmayı iptal et")
             keyClick(Qt.Key_Escape)
@@ -1028,10 +1084,8 @@ Item {
             const setups = [
                 { name: "nodrive", focus: "tabBar", prepare: () => {} },
                 { name: "drive", focus: "driveRow", prepare: () => { RomsManage.mockFire("import-available", true) } },
-                { name: "scan", focus: "driveRow", prepare: () => {
-                    RomsManage.mockFire("import-available", true)
-                    put({ percent: 0, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0 })
-                } },
+                { name: "scan", focus: "jobRow", prepare: () => { reading() } },
+                { name: "copy", focus: "jobRow", prepare: () => { put({}) } },
                 { name: "running", focus: "driveRow", prepare: () => {
                     RomsManage.mockFire("import-available", true)
                     put({})
@@ -1039,7 +1093,7 @@ Item {
                     ended("j3", 300)
                 } },
                 { name: "refused", focus: "jobRow", prepare: () => {
-                    put({ mine: false })
+                    reading({ mine: false })
                     RomsManage.mockRole("standard")
                 }, act: app => {
                     keyClick(Qt.Key_Return)
@@ -1048,7 +1102,7 @@ Item {
                     keyClick(Qt.Key_Return)
                     tryVerify(() => findChild(app, "jobCaption") && findChild(app, "jobCaption").visible)
                 } },
-                { name: "cancel", focus: "keepImporting", prepare: () => { put({}) }, act: app => {
+                { name: "cancel", focus: "keepImporting", prepare: () => { reading() }, act: app => {
                     keyClick(Qt.Key_Return)
                     tryVerify(() => child(app, "cancelDialog").shown)
                     tryVerify(() => child(app, "keepImporting").activeFocus)

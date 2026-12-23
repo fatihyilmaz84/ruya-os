@@ -113,6 +113,7 @@ RomPage {
         width: Math.min(page.columnWidth, parent.width)
         height: parent.height
         u: page.u
+        exitSound: false            // Back at a tab root is silent (04 §5.6): nothing is left
         onExitRequested: {}         // Back at a tab root does nothing (the frame's rule)
 
         ToggleRow {

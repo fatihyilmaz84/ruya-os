@@ -57,7 +57,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
 
 One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A `cancelled` that comes because your profile left the active seat (a switch or a lock) does **not** prove the action did not run: if the player had already confirmed a delete it may finish, and an import the shell had started may go on. The collection tells the truth: after such a `cancelled`, list your entries again (`EntriesChanged` follows a delete) and check your jobs (`JobChanged`, `ListJobs`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
 
-`org.ruyaos.Platform1.RomsManage.CancelJob` cancels a job: an admin any job, anyone else only the jobs their own profile started (`not-allowed` otherwise).
+`org.ruyaos.Platform1.RomsManage.CancelJob` cancels a job: an admin any job, anyone else only the jobs their own profile started (`not-allowed` otherwise). It stops an import only while the drive is read (`phase` `scan`), which then adds nothing; once the files are copied in (`copy`) it answers `ok` and changes nothing.
 
 Signals reach only a manager instance that called `Register` (the lifecycle interface) and passes the admission again when the signal is sent; a third-party app never hears them:
 

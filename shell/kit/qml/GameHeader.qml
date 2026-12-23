@@ -9,8 +9,8 @@ import RuyaKit
 // `spaceXs` apart). The art (`AppArt`, 704 x 396, `radiusM`) sits at the header's right edge; the header is as high
 // as the art or the column, whichever is higher.
 //
-//   badges    [{ text, kind, name, shown }]: one `Badge` each, in order; `kind` as Badge's, `name` its objectName,
-//             `shown` false hides it (the entry keeps its badge, so a binding can flip it). The row hides when no
+//   badges    [{ text, kind, name, shown, properName }]: one `Badge` each, in order; `kind` and `properName` as Badge's,
+//             `name` its objectName, `shown` false hides it (the entry keeps its badge, so a binding can flip it). The row hides when no
 //             badge shows.
 //   line      the line under the badges ("" hides it): who made it, or what it is ("PlayStation · 2 discs")
 //   summary   up to two lines ("" hides it)
@@ -102,6 +102,7 @@ Item {
                     u: header.u
                     text: entry.text ?? ""
                     kind: entry.kind ?? "neutral"
+                    properName: entry.properName === true
                 }
             }
         }

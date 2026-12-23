@@ -61,10 +61,10 @@ QtObject {
         return list.find(j => j.jobId === jobId) ?? null
     }
 
-    // Whether the job exists and has not ended.
-    function isRunning(jobId) {
-        const job = find(jobId)
-        return job !== null && job.state === "running"
+    // Whether CancelJob stops this job (null: no such job): it runs and the drive is still read. Once the files are
+    // copied in (phase "copy") the call answers "ok" and changes nothing (Platform1.xml CancelJob).
+    function stoppable(job) {
+        return job !== null && job.state === "running" && job.phase === "scan"
     }
 
     // One ManageJob as the list keeps it. `state` is "running" for every state that has not ended: the player has
