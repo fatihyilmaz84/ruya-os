@@ -574,6 +574,7 @@ Item {
             setUiSize(data.size)
             Batteries.mockPopulate()
             signIn()
+            tryCompare(find("heroArt"), "fading", false)     // else the next picture waits for the fade, and may be measured first
             for (const art of data.art) {
                 showHero(path(art))
                 settledOn(path(art))

@@ -2021,8 +2021,10 @@ FocusScope {
             }
             function fadeTo(next) {
                 const front = showB ? artB : artA
-                // The same picture, or the same item with none (its colour field is the id's).
-                if (!front.blank && front.picture === next.picture && (next.picture !== "" || front.appId === next.id))
+                // The same picture, or the same item with none (its colour field is the id's). One that could not be read is
+                // asked for again: artwork can arrive after the library named it.
+                if (!front.blank && front.picture === next.picture && (next.picture !== "" || front.appId === next.id)) {
+                    front.retry()
                     return
                 const to = showB ? artA : artB
                 to.blank = false

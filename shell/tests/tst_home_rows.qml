@@ -165,6 +165,24 @@ Item {
             compare(seen.fades, 2, "the first card's and the last card's")
         }
 
+        // A picture that could not be read (artwork that arrives after the library named it) is asked for again at the next
+        // library change, in its place, without a fade.
+        function test_a_picture_that_arrives_late_is_shown_at_the_next_library_change() {
+            start("covers:" + artFixtures)
+            tryVerify(() => heroAtRest(), 3000)
+            const hero = find("heroArt")
+            const late = { id: "test:late", title: "Late", art: { hero: artFixtures + "/late-hero.png" } }
+            hero.show(late)
+            tryVerify(() => heroAtRest() && heroFront().pictureFailed, 3000)
+            const seen = watchHero()
+            hero.show(late)
+            tryVerify(() => heroFront().pictureFailed, 3000, "still not there")
+            grabImage(host).save(late.art.hero)
+            hero.show(late)
+            tryVerify(() => heroFront().pictureReady, 3000, "it is there now")
+            compare([seen.fades, seen.pops.join()], [0, ""])
+        }
+
         // Back to the picture that fades in: what waited is dropped, and no second fade follows.
         function test_back_to_the_picture_that_fades_in_starts_no_second_fade() {
             start("covers:" + artFixtures)
