@@ -819,6 +819,13 @@ impl MockEntry {
         record
     }
 
+    /// Its members' SHA-1s in order: what makes two entries the same (ADR-048 A36 point 3).
+    fn member_sha1s(&self) -> Vec<&str> {
+        let mut sha1s: Vec<&str> = self.members.iter().map(|m| m.2.as_str()).collect();
+        sha1s.sort_unstable();
+        sha1s
+    }
+
     /// The bytes of every member.
     fn bytes(&self) -> u64 {
         self.members.iter().map(|m| m.1).sum()
@@ -1172,7 +1179,7 @@ impl MockGameData {
         self.tell(Announced::Restarted);
     }
 
-    /// Whether an import job runs (GameData1's FixMatch is `busy` then).
+    /// Whether an import job runs (GameData1's FixMatch and SetSystem are `busy` then).
     fn importing(&self) -> Result<bool, GameDataStatus> {
         self.with_manage(|m| m.jobs.iter().any(|j| j.state != JobState::Finished))
     }
@@ -1279,13 +1286,6 @@ impl GameDataManage for MockGameData {
             Fix::Match(m) if *m != e.sha1() => return Err(GameDataStatus::NotFound),
             Fix::Match(m) => e.matched.replace(m.clone()).as_ref() != Some(m),
             Fix::Title(t) => std::mem::replace(&mut e.title, t.clone()) != *t,
-            Fix::System(s) => {
-                let moved = std::mem::replace(&mut e.system, s.clone()) != *s;
-                if moved {
-                    e.matched = None;
-                }
-                moved
-            }
         };
         drop(entries);
         if changed {
@@ -1296,6 +1296,66 @@ impl GameDataManage for MockGameData {
             });
         }
         Ok(())
+    }
+
+    /// GameData1's rule (ADR-048 A36): an entry it has not is `not-found`, one of the same members
+    /// (by their SHA-1s, in any order) as an entry of `system` is that one's `duplicate`; the
+    /// others are filed, without their match and cover, and announced together.
+    async fn set_system(
+        &self,
+        ids: &[String],
+        system: &str,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        if self.importing()? {
+            return Err(GameDataStatus::Busy);
+        }
+        let mut entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let (mut kept, mut changed) = (Vec::new(), Vec::new());
+        for id in ids {
+            let refused = |reason: &str| {
+                vec![
+                    ("id", Value::from(id.clone())),
+                    ("reason", Value::from(reason.to_owned())),
+                ]
+            };
+            let Some(at) = entries.iter().position(|e| e.id == *id) else {
+                kept.push(record_of(refused("not-found")));
+                continue;
+            };
+            if entries[at].system == system {
+                continue;
+            }
+            let members = entries[at].member_sha1s();
+            let twin = entries
+                .iter()
+                .filter(|e| e.system == system && e.member_sha1s() == members)
+                .min_by(|a, b| a.id.cmp(&b.id));
+            if let Some(twin) = twin {
+                let mut row = refused("duplicate");
+                row.push(("twin", Value::from(twin.id.clone())));
+                row.push(("twin_title", Value::from(twin.title.clone())));
+                kept.push(record_of(row));
+                continue;
+            }
+            let entry = &mut entries[at];
+            if let Err(err) = take_cover(&self.dir, entry) {
+                eprintln!("ruya-platform-mock: the cover of {id} stayed: {err}");
+                kept.push(record_of(refused("failed")));
+                continue;
+            }
+            entry.system = system.to_owned();
+            entry.matched = None;
+            changed.push(id.clone());
+        }
+        drop(entries);
+        if !changed.is_empty() {
+            self.tell(Announced::EntriesChanged {
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed,
+            });
+        }
+        Ok(kept)
     }
 
     async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
@@ -3180,6 +3240,83 @@ mod tests {
             .into_iter()
             .map(|r| r.into_iter().collect())
             .collect()
+    }
+
+    /// ADR-048 A36: the mock's SetSystem files what it can in one announcement, drops the match and
+    /// the cover of what it filed, and answers the others with their reason in the order asked; of
+    /// two same entries in one call the second is the first's copy; `busy` while an import runs.
+    #[test]
+    fn set_system_files_entries_and_answers_the_kept_ones() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut v = with_entries();
+        let more = [
+            ("a", "", "Copy.nes", "cart"),
+            ("b", "", "New.nes", "new"),
+            ("c", "", "Same.nes", "new"),
+        ];
+        for (digit, system, name, text) in more {
+            v["entries"].as_array_mut().expect("entries").push(serde_json::json!(
+                {"id": digit.repeat(32), "system": system, "members": [{"name": name, "text": text}],
+                 "art": {"text": "a cover"}}
+            ));
+        }
+        let scenario = Scenario::parse(&v.to_string()).expect("valid");
+        std::fs::write(dir.path().join("solo.bin"), b"solo bytes").expect("written");
+        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("served");
+        let [copy, new, same] = ["a", "b", "c"].map(|d| d.repeat(32));
+        let gone = "f".repeat(32);
+        let m = block_on(gd.candidates(&new, "")).expect("found")[0]["match"]
+            .text()
+            .expect("a match")
+            .to_owned();
+        assert_eq!(block_on(gd.fix_match(&new, &Fix::Match(m))), Ok(()));
+        let ids = [
+            gone.clone(),
+            new.clone(),
+            same.clone(),
+            CART.to_owned(),
+            copy.clone(),
+        ];
+        let job = gd.start_import("p1");
+        assert_eq!(
+            block_on(gd.set_system(&ids, "nes")).err(),
+            Some(GameDataStatus::Busy)
+        );
+        assert_eq!(gd.finish_job(&job, STATUS_FAILED), Status::Ok);
+        let _ = told(&gd);
+        let kept = block_on(gd.set_system(&ids, "nes")).expect("answered");
+        let words: Vec<[&str; 4]> = kept
+            .iter()
+            .map(|k| {
+                ["id", "reason", "twin", "twin_title"]
+                    .map(|key| k.get(key).and_then(RecordValue::text).unwrap_or("-"))
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                [gone.as_str(), "not-found", "-", "-"],
+                [same.as_str(), "duplicate", new.as_str(), "New"],
+                [copy.as_str(), "duplicate", CART, "Cart"],
+            ]
+        );
+        assert_eq!(told(&gd), [format!("entries [] [] {:?}", [&new])]);
+        let records = managed_records(&gd);
+        assert_eq!(token_of(&records, &new).as_deref(), Some(""));
+        assert_ne!(token_of(&records, &same).as_deref(), Some(""));
+        let filed = records
+            .iter()
+            .find(|r| r["id"].text() == Some(new.as_str()))
+            .expect("served");
+        assert_eq!(
+            (filed["system"].text(), filed["match"].text()),
+            (Some("nes"), Some(""))
+        );
+        // All are there already or kept: nothing is announced.
+        assert_eq!(block_on(gd.set_system(&[new], "nes")), Ok(vec![]));
+        assert_eq!(told(&gd), [""; 0]);
     }
 
     /// The bytes of `id`'s cover through the mock's OpenArt, under the token its record has; `None`

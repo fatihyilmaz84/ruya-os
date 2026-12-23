@@ -44,6 +44,8 @@
 //!                                  systems with entries only)
 //!     candidates <n> <id> <q>   -> reply <n> <status> <matches>    (Candidates; `-` is "")
 //!     fix <n> <id> <json>       -> reply <n> <status>              (FixMatch)
+//!     set-system <n> <system> <ids> -> reply <n> <status> <id:reason:twin words>  (SetSystem;
+//!                                  `-` for no twin)
 //!     delete <n> <json>         -> reply <n> <status> <request>    (Delete; json: the ids array)
 //!     import <n> <json>         -> reply <n> <status> <request>    (StartImport)
 //!     play <n> <id>             -> reply <n> <status> <request>    (Play)
@@ -105,6 +107,7 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("systems", 2),
     ("candidates", 4),
     ("fix", 4),
+    ("set-system", 4),
     ("delete", 3),
     ("import", 3),
     ("play", 3),
@@ -593,6 +596,11 @@ fn value_of(json: &str) -> Result<Value<'static>, String> {
         .ok_or_else(|| "bad-args:no-value".to_owned())
 }
 
+/// A JSON array of ids.
+fn ids_arg(json: &str) -> Result<Vec<String>, String> {
+    Vec::<String>::try_from(value_of(json)?).map_err(|e| format!("bad-args:{e}"))
+}
+
 type Records = Vec<Map<String, OwnedValue>>;
 
 /// `(status, records)` as `<status> <the records' words joined>`.
@@ -668,9 +676,20 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
             Ok(fix) => door_call(conn, ROMS_MANAGE, "FixMatch", &(*id, fix), body::<String>).await,
             Err(err) => format!("error {err}"),
         },
-        ["delete", _, json] => match value_of(json)
-            .and_then(|v| Vec::<String>::try_from(v).map_err(|e| format!("bad-args:{e}")))
-        {
+        ["set-system", _, system, json] => match ids_arg(json) {
+            Ok(ids) => {
+                let word = |r: &Map<String, OwnedValue>| {
+                    let [id, reason, twin] = ["id", "reason", "twin"].map(|key| text_of(r, key));
+                    format!("{id}:{reason}:{}", dash(twin))
+                };
+                door_call(conn, ROMS_MANAGE, "SetSystem", &(ids, *system), |m| {
+                    listed(m, word)
+                })
+                .await
+            }
+            Err(err) => format!("error {err}"),
+        },
+        ["delete", _, json] => match ids_arg(json) {
             Ok(ids) => door_call(conn, ROMS_MANAGE, "Delete", &(ids,), requested).await,
             Err(err) => format!("error {err}"),
         },

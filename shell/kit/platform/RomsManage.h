@@ -41,8 +41,14 @@ public:
     Q_INVOKABLE int listEntries(const QVariantMap &filter, uint offset, uint limit);
     Q_INVOKABLE int listSystems();
     Q_INVOKABLE int candidates(const QString &id, const QString &query);
-    // An admin's. fix: exactly one of {match}, {system} or {title}.
+    // An admin's. fix: exactly one of {match} or {title}.
     Q_INVOKABLE int fixMatch(const QString &id, const QVariantMap &fix);
+    // An admin's: files 1 to 500 entries under `system` in one call (ADR-048 A36). "ok" does not say that all were filed:
+    // `kept` has {id, reason, twin, twin_title} for each one that was not, in the order of `ids`; `reason` is "duplicate"
+    // (an entry of `system` has exactly the same member sha1s, whatever the file names: `twin`, `twin_title`; of two such
+    // entries in `ids` the first is filed and the second is its duplicate, or takes its reason when the first fails),
+    // "not-found" or "failed". `kept` is empty unless the status is "ok"; only then does it say what was not filed.
+    Q_INVOKABLE int setSystem(const QStringList &ids, const QString &system);
     // Delete, an admin's request: the shell asks the player; manageResponse tells the outcome.
     Q_INVOKABLE int deleteEntries(const QStringList &ids);
     // A request: the shell's import sheet; args: {location}, optional.
@@ -85,7 +91,8 @@ public:
     // the rest of the gate shuts the caller out (another profile is active, the app is no listed manager
     // app, "roms.manage" is denied). mockFail(member, status): a member answers `status` until
     // mockFail(member, ""). mockHold(member, true): its replies wait, in order, until mockHold(member, false) (the page
-    // before a first answer; RUY-1609). mockAnswer(status): the shell's answer to the open request; false when none
+    // before a first answer; RUY-1609). mockKeep(ids): SetSystem files none of these entries, `kept` has them with the
+    // reason "failed", until mockKeep([]) (RUY-1872). mockAnswer(status): the shell's answer to the open request; false when none
     // is open. mockOpenRequest(): its id, "" when none; mockOpenAction(): what it asks, {action, ids} as the shell is
     // shown it ("delete" its entries, "play" its one entry, "start-import" none; "choose-default-app" has its `system`
     // too), {} when none. mockReset(): all of it back to the start.
@@ -109,6 +116,7 @@ public:
     Q_INVOKABLE void mockAdmit(bool admitted);
     Q_INVOKABLE void mockFail(const QString &member, const QString &status);
     Q_INVOKABLE void mockHold(const QString &member, bool hold);
+    Q_INVOKABLE void mockKeep(const QStringList &ids);
     Q_INVOKABLE bool mockAnswer(const QString &status);
     Q_INVOKABLE QString mockOpenRequest() const;
     Q_INVOKABLE QVariantMap mockOpenAction() const;
@@ -126,6 +134,7 @@ signals:
     void listSystemsFinished(int call, const QString &status, const QVariantList &systems);
     void candidatesFinished(int call, const QString &status, const QVariantList &candidates);
     void fixMatchFinished(int call, const QString &status);
+    void setSystemFinished(int call, const QString &status, const QVariantList &kept);
     void deleteEntriesFinished(int call, const QString &status, const QString &request);
     void startImportFinished(int call, const QString &status, const QString &request);
     void playFinished(int call, const QString &status, const QString &request);

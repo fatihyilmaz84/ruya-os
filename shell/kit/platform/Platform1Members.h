@@ -58,6 +58,7 @@ inline constexpr Member Members[] = {
     {RomsManageInterface, "ListSystems", Kind::Method, "", "status:s systems:a(ssut)", "listSystems", ""},
     {RomsManageInterface, "Candidates", Kind::Method, "id:s query:s", "status:s candidates:aa{sv}", "candidates", "Candidate"},
     {RomsManageInterface, "FixMatch", Kind::Method, "id:s fix:a{sv}", "status:s", "fixMatch", ""},
+    {RomsManageInterface, "SetSystem", Kind::Method, "ids:as system:s", "status:s kept:aa{sv}", "setSystem", "KeptEntry"},
     {RomsManageInterface, "Delete", Kind::Method, "ids:as", "status:s request:s", "deleteEntries", ""},
     {RomsManageInterface, "StartImport", Kind::Method, "args:a{sv}", "status:s request:s", "startImport", ""},
     {RomsManageInterface, "Play", Kind::Method, "id:s", "status:s request:s", "play", ""},
@@ -91,6 +92,7 @@ struct Record
 inline constexpr Record Records[] = {
     {"ManageEntry", "id:s title:s system:s region:s hashes:a{ss} header:u members:a(sta{ss}) discs:u available:b identified:b art:s location:s match:s added:t missing:as"},
     {"Candidate", "match:s title:s system:s region:s"},
+    {"KeptEntry", "id:s reason:s twin:s twin_title:s"},
     {"Location", "id:s name:s kind:s present:b entries:u needs_system:u bytes:t free:t"},
     {"Settings", "artwork:b"},
     {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u duplicates:u not_games:u problems:u mine:b"},

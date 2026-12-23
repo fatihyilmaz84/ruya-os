@@ -76,6 +76,7 @@ TestCase {
     function everyMember() {
         return [
             ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
+            ["setSystem", [mystery], "psx"],
             ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["hasApp", alpha], ["defaultApp", "nes"],
             ["chooseDefaultApp", "nes"], ["listLocations"], ["getSettings"],
             ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"]
@@ -137,7 +138,7 @@ TestCase {
     }
 
     // RUY-1876: the tests' own systems (a table of a hundred and more): the door lists them in the given order with no game, a
-    // record outside the id grammar or with no name is ignored, an entry keeps its system, and FixMatch knows the new ones.
+    // record outside the id grammar or with no name is ignored, an entry keeps its system, and SetSystem knows the new ones.
     function test_set_systems_replaces_the_systems() {
         RomsManage.mockSetSystems([{ id: "sega32x", name: "Sega 32X" }, { id: "BAD", name: "Bad" }, { id: "nonames", name: "" },
                                    { id: "nes", name: "NES" }])
@@ -145,8 +146,8 @@ TestCase {
         compare(r[2].map(s => s.id), ["sega32x", "nes"])
         compare(r[2][0].entries, 0)
         compare(r[2][1].entries, 2, "the entries stay")
-        compare(ask("fixMatch", mystery, { system: "sega32x" })[1], "ok")
-        compare(ask("fixMatch", mystery, { system: "psx" })[1], "invalid-argument", "a system the door does not list")
+        compare(ask("setSystem", [mystery], "sega32x")[1], "ok")
+        compare(ask("setSystem", [mystery], "psx")[1], "invalid-argument", "a system the door does not list")
         RomsManage.mockReset()
         compare(ask("listSystems")[2].map(s => s.id), ["nes", "megadrive", "psx"], "mockReset puts the three back")
     }
@@ -172,9 +173,51 @@ TestCase {
         verify(e.identified)
         compare(ask("fixMatch", dump, { match: sha("b") })[1], "not-found", "a row of another system's table")
         compare(ask("fixMatch", dump, { match: "" })[1], "invalid-argument")
-        compare(ask("fixMatch", dump, { title: "A", system: "nes" })[1], "invalid-argument", "exactly one key")
-        compare(ask("fixMatch", mystery, { system: "psx" })[1], "ok")
-        compare(ask("listEntries", { ids: [mystery] }, 0, 1)[2][0].system, "psx")
+        compare(ask("fixMatch", dump, { title: "A", match: sha("d") })[1], "invalid-argument", "exactly one key")
+        compare(ask("fixMatch", mystery, { system: "psx" })[1], "invalid-argument", "a system is SetSystem's")
+    }
+
+    // ADR-048 A36: one call files what it can in one entriesChanged, and `kept` says why each other entry was not, in the order
+    // asked: a copy names the entry it copies, of two copies in one call the second. A filed entry has no match and no art.
+    function test_set_system_files_entries_and_names_the_kept_ones() {
+        const copy = "b".repeat(32), first = "c".repeat(32), second = "d".repeat(32), gone = "f".repeat(32)
+        const same = [{ name: "same.bin", size: 1, hashes: { sha1: sha("8") } }]
+        const disc = ask("listEntries", { ids: [gamma] }, 0, 1)[2][0]
+        RomsManage.mockPut([{ id: copy, system: "", members: disc.members.slice().reverse() },
+                            { id: first, title: "First", system: "", members: same }, { id: second, system: "", members: same },
+                            { id: mystery, art: "c0ver5", match: sha("e"), identified: true }])
+        registerConnection()
+        entriesSpy.clear()
+        const r = ask("setSystem", [second, gone, copy, mystery, gamma, first], "psx")
+        compare(r[1], "ok")
+        compare(r[2], [{ id: gone, reason: "not-found" },
+                       { id: copy, reason: "duplicate", twin: gamma, twin_title: "Gamma Saga" },
+                       { id: first, reason: "duplicate", twin: second, twin_title: second }])
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][0], [])
+        compare(entriesSpy.signalArguments[0][1], [])
+        compare(entriesSpy.signalArguments[0][2], [second, mystery])
+        const e = ask("listEntries", { ids: [mystery] }, 0, 1)[2][0]
+        compare([e.system, e.match, e.identified, e.art], ["psx", "", false, ""])
+        compare(ask("setSystem", [mystery], "psx")[2], [], "already there: not kept")
+        compare(entriesSpy.count, 1, "and not announced")
+        const many = Array.from({ length: 501 }, (_, i) => String(i).padStart(32, "0"))
+        for (const ids of [[], [alpha, alpha], ["x"], many])
+            compare(ask("setSystem", ids, "psx")[1], "invalid-argument", ids.length + " ids")
+        compare(ask("setSystem", many.slice(1), "psx")[2].length, 500)
+        compare(ask("setSystem", [alpha], "")[1], "invalid-argument")
+        compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2][0].system, "nes")
+    }
+
+    // mockKeep: the entries whose files cannot be moved, for an app's own tests of the reason "failed".
+    function test_the_mock_keeps_an_entry_as_failed() {
+        registerConnection()
+        RomsManage.mockKeep([mystery])
+        compare(ask("setSystem", [mystery, gamma], "nes").slice(1), ["ok", [{ id: mystery, reason: "failed" }]])
+        compare(ask("listEntries", { ids: [mystery] }, 0, 1)[2][0].system, "", "it is where it was")
+        compare(ask("listEntries", { ids: [gamma] }, 0, 1)[2][0].system, "nes")
+        RomsManage.mockReset()
+        compare(ask("setSystem", [mystery], "nes").slice(1), ["ok", []], "a reset forgets it")
     }
 
     // AC3: a guest is refused on every member, before its arguments are read, exactly as admits() does.
@@ -186,11 +229,12 @@ TestCase {
         compare(RomsManage.mockOpenRequest(), "", "no request opened")
     }
 
-    // A standard profile may read, import and cancel its own jobs; FixMatch, Delete, SetSetting and
-    // DeleteArtwork are an admin's.
+    // A standard profile may read, import and cancel its own jobs; FixMatch, SetSystem, Delete, SetSetting
+    // and DeleteArtwork are an admin's.
     function test_a_non_admin_is_refused_an_admins_members() {
         verify(RomsManage.mockRole("standard"))
         compare(ask("fixMatch", dump, { title: "Mine" })[1], "not-allowed")
+        compare(ask("setSystem", [mystery], "psx")[1], "not-allowed")
         compare(ask("deleteEntries", [alpha])[1], "not-allowed")
         compare(ask("setSetting", "artwork", false)[1], "not-allowed")
         compare(ask("deleteArtwork")[1], "not-allowed")

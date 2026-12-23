@@ -1,7 +1,7 @@
 //! The index of the collection's entries (ADR-048 A8, A10 points 3, 6 and 9): one JSON file in the
 //! service's own state, `/var/lib/ruyaos/gamedata/index.json`, outside the collection, so the
 //! collection holds nothing but `<system>/<entry-id>/<member>`. The mover (`mover.rs`, RUY-1310)
-//! writes it, and so do Delete and FixMatch (RUY-1399), each through the one writer `Shared::write`
+//! writes it, and so do Delete and FixMatch (RUY-1399) and SetSystem (ADR-048 A36), each through the one writer `Shared::write`
 //! ([`Index::with_change`], [`Index::to_json`]); this module reads it, checks every
 //! entry, and answers the pages and the filter of `ListEntries`.
 //!
@@ -253,7 +253,7 @@ impl Entry {
         check_entry(doc, systems)
     }
 
-    /// This entry filed under `system` (FixMatch `system`, RUY-1399): its match is dropped, as it
+    /// This entry filed under `system` (SetSystem, ADR-048 A36): its match is dropped, as it
     /// named a row of the other system's table, so the entry is unidentified there until it
     /// matches again; title and region stay. `Err` says which rule of the file it breaks.
     pub fn filed(&self, system: &str, systems: &Systems) -> Result<Entry, String> {
@@ -458,7 +458,8 @@ impl<'a> EntryOut<'a> {
 }
 
 /// What one write of the index changes (`Index::with_change`, through `Shared::write`, the one
-/// writer): an import's new entries, FixMatch's corrected entry (the same id), Delete's ids.
+/// writer): an import's new entries, FixMatch's corrected entry and
+/// SetSystem's filed ones (the same ids), Delete's ids.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub added: Vec<Entry>,

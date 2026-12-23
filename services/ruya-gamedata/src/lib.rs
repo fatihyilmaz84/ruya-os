@@ -7,8 +7,8 @@
 //! (`mover.rs`, RUY-1310; its plan and sweep `pending.rs`, the storage traits and their folders
 //! `fsio.rs`, RUY-1809; the duplicate rule `twins.rs`, RUY-1930), the ROM
 //! Manager's settings file (`settings.rs`, RUY-1366) and its
-//! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
-//! RUY-1399), and the identification of the entries against each system's table, fetched through
+//! changes, Delete and FixMatch (`manage.rs`, RUY-1399) and SetSystem (`set_system.rs`, ADR-048
+//! A36), through the mover's plan and the one index writer, and the identification of the entries against each system's table, fetched through
 //! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418) on the thread that also
 //! fetches the box art (`worker.rs`, its order and its waits `schedule.rs`, RUY-1442), and the import jobs
 //! (RUY-1384): the job table and who may cancel (`jobs.rs`), one job's steps through the import
@@ -44,6 +44,7 @@ pub mod pending;
 pub mod refusals;
 pub mod scan;
 pub mod schedule;
+pub mod set_system;
 pub mod settings;
 pub mod status;
 #[cfg(test)]

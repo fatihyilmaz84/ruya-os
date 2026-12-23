@@ -1,7 +1,7 @@
 //! What the collection already has (RUY-1930, split from `mover.rs`): the one duplicate rule
 //! of a new entry ([`Twins`]) and the entries it is asked about ([`Known`]). An import asks it by
 //! the members' sha1s (`mover.rs`), the import preview by their names and sizes (`scan.rs`). A fix
-//! of an entry's system adds no entry and has a narrower one ([`same_entry`]).
+//! of an entry's system adds no entry and has a narrower one ([`SameEntries`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -114,16 +114,35 @@ fn sha1s(members: &[Member]) -> Vec<String> {
     members.iter().map(|m| m.sha1.clone()).collect()
 }
 
-/// Whether `index` has an entry of `system` with exactly these members: FixMatch (`manage.rs`) then
-/// refuses to file another under it. An entry that only holds them does not count: a disc that came
-/// in before its whole set stays beside it (A28 point 3), and can be filed as the set can.
-pub(crate) fn same_entry(index: &Index, system: &str, members: &[Member]) -> bool {
-    let keys = sorted(&sha1s(members));
-    index
-        .all()
-        .iter()
-        .filter(|e| e.system == system && e.members.len() == members.len())
-        .any(|e| sorted(&sha1s(&e.members)) == keys)
+/// The entries of one system by exactly their members, in any order: SetSystem (`set_system.rs`)
+/// files no second entry of the same members under it (ADR-048 A36 point 4). An entry that only
+/// holds them does not count: a disc that came in before its whole set stays beside it (A28 point
+/// 3), and can be filed as the set can.
+pub(crate) struct SameEntries<'a>(HashMap<Vec<&'a str>, &'a Entry>);
+
+impl<'a> SameEntries<'a> {
+    pub(crate) fn of(index: &'a Index, system: &str) -> SameEntries<'a> {
+        let mut same: HashMap<Vec<&str>, &Entry> = HashMap::new();
+        for e in index.all().iter().filter(|e| e.system == system) {
+            let kept = same.entry(Self::key(&e.members)).or_insert(e);
+            if e.id < kept.id {
+                *kept = e;
+            }
+        }
+        SameEntries(same)
+    }
+
+    /// What two entries of the same members share: the members' sha1s, sorted.
+    pub(crate) fn key(members: &[Member]) -> Vec<&str> {
+        let mut key: Vec<&str> = members.iter().map(|m| m.sha1.as_str()).collect();
+        key.sort_unstable();
+        key
+    }
+
+    /// The entry of these members, the one of the lowest id when several have them.
+    pub(crate) fn get(&self, key: &[&str]) -> Option<&'a Entry> {
+        self.0.get(key).copied()
+    }
 }
 
 impl Known {

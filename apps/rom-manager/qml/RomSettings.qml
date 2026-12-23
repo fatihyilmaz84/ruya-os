@@ -18,9 +18,8 @@ import RuyaPlatform
 //
 // Remove all (RUY-1907, ADR-048 A20 point 8): the entries that need a system (`needsSystem`, ListLocations' own count, A11.6)
 // leave through Delete, the one door that deletes an entry. `removeNeedsSystem()` lists their ids (ListEntries with the state
-// "needs-system", a page of 500 at a time while a page is full) and asks Delete for them in chunks of at most 500, one chunk
-// after the other: each Delete is a request the shell answers with its own confirm card (the app draws none), and the next
-// chunk goes only after the player confirmed the one before. `removeResult` is the outcome until the next ask or the next
+// "needs-system", a page of 500 at a time while a page is full) and asks Delete for them (RomRemoval: one shell card for each
+// 500). `removeResult` is the outcome until the next ask or the next
 // time the tab opens: "ok", "cancelled" (the player said no: no error) or the status word that stopped it.
 //
 // The door serves no role. The app learns that this profile is no admin the only way the door tells it: SetSetting,
@@ -57,19 +56,18 @@ QtObject {
     // tab opened.
     property string deleteResult: ""
 
-    // Remove all: the ids' list is being read (the call number, 0 when none), the ids found so far, the ids still to ask
-    // Delete for, and the request of the chunk the shell is asking the player about.
+    // Remove all: the ids' list is being read (the call number, 0 when none) and the ids found so far.
     property int removeListCall: 0
     property var removeFound: []
-    property var removeQueue: []
     // The status word of the last removal ("ok", "cancelled", or what stopped it), "" when none was asked since the tab opened.
     property string removeResult: ""
-    readonly property bool removing: removeListCall !== 0 || removeQueue.length > 0 || removal.open
-    // The most ids Delete takes in one call (ADR-048 A12), and the page ListEntries serves.
+    readonly property bool removing: removeListCall !== 0 || removal.open
+    // The page ListEntries serves.
     readonly property int chunk: 500
 
-    // The Settings tab is open: only then do the figures follow the collection (the tab sets it).
-    property bool shown: false
+    // The page on screen that shows the figures (the Settings tab, the Systems tab with its row), null when none does: only then
+    // do they follow the collection. A page sets it when it shows, and clears it when it goes and it is still the one.
+    property Item shownBy: null
 
     // Reads both again each time the Settings tab opens.
     function reload() {
@@ -84,6 +82,7 @@ QtObject {
     }
 
     function readStorage() {
+        settings.settle.stop()       // a read made now covers the signals that are waiting
         locationsCall = RomsManage.listLocations()
     }
 
@@ -118,37 +117,11 @@ QtObject {
         return true
     }
 
-    // The next chunk of the ids found goes to Delete; none left is the end.
-    function askNextChunk() {
-        if (removeQueue.length === 0) {
-            removeResult = "ok"
-            return
-        }
-        const ids = removeQueue.slice(0, chunk)
-        removeQueue = removeQueue.slice(chunk)
-        removal.begin(RomsManage.deleteEntries(ids))
-    }
-
-    function stopRemoval(word) {
-        removeListCall = 0
-        removeQueue = []
-        removeResult = word
-    }
-
-    // The request of one chunk (RomRequest: the call's answer, then the shell's).
-    property RomRequest removal: RomRequest {
-        onProblemChanged: {
-            if (problem === "")
-                return
-            if (problem === "not-allowed")
+    property RomRemoval removal: RomRemoval {
+        onFinished: status => {
+            if (status === "not-allowed")
                 settings.notAdmin = true
-            settings.stopRemoval(problem)
-        }
-        onOutcome: status => {
-            if (status === "ok")
-                settings.askNextChunk()
-            else if (status === "cancelled")
-                settings.stopRemoval("cancelled")
+            settings.removeResult = status
         }
     }
 
@@ -197,7 +170,7 @@ QtObject {
                 return
             settings.removeListCall = 0
             if (status !== "ok") {
-                settings.stopRemoval(status)
+                settings.removeResult = status
                 return
             }
             const found = settings.removeFound.concat(entries.map(e => e.id))
@@ -207,12 +180,7 @@ QtObject {
                 return
             }
             settings.removeFound = []
-            settings.removeQueue = found
-            settings.askNextChunk()
-        }
-
-        function onDeleteEntriesFinished(call, status, request) {
-            settings.removal.answer(call, status, request)
+            settings.removal.begin(found)
         }
 
         function onListLocationsFinished(call, status, locations) {
@@ -222,14 +190,23 @@ QtObject {
             settings.internal = status === "ok" ? settings.internalOf(locations) : null
         }
 
-        // The figures follow the collection and its locations while the tab is open.
+        // The figures follow the collection and its locations while a page shows them.
         function onEntriesChanged() {
-            if (settings.shown)
-                settings.readStorage()
+            if (settings.shownBy)
+                settings.settle.restart()
         }
 
         function onLocationsChanged() {
-            if (settings.shown)
+            if (settings.shownBy)
+                settings.settle.restart()
+        }
+    }
+
+    // One read for a burst of signals, once they have been quiet (RomEntries' rule).
+    property Timer settle: Timer {
+        interval: 100
+        onTriggered: {
+            if (settings.shownBy)
                 settings.readStorage()
         }
     }

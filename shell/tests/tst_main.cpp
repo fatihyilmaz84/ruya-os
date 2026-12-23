@@ -357,6 +357,13 @@ static QString checkGameDataEntry()
     const QVariantMap entry = gameDataEntry(wire);
     if (entry.value(QStringLiteral("size")).toULongLong() != 5000000106ULL)
         problem += QStringLiteral(" the size is not the bytes of every member");
+    if (entry.value(QStringLiteral("fileName")).toString() != QLatin1String("Saga"))
+        problem += QStringLiteral(" a set of discs is not named by its title");
+    const QVariantMap file{{QStringLiteral("title"), QStringLiteral("boot")}, {QStringLiteral("members"), QVariantList{member("a/boot.img", 1)}}};
+    if (gameDataEntry(file).value(QStringLiteral("fileName")).toString() != QLatin1String("boot.img"))
+        problem += QStringLiteral(" a file is not named by its file name");
+    if (gameDataEntry({{QStringLiteral("title"), QStringLiteral("boot")}}).value(QStringLiteral("fileName")).toString() != QLatin1String("boot"))
+        problem += QStringLiteral(" an entry with no member has no name");
     if (entry.value(QStringLiteral("sha1")).toString() != QLatin1String("bb"))
         problem += QStringLiteral(" the sha1 is not the record's");
     if (entry.value(QStringLiteral("discs")).toInt() != 2 || !entry.value(QStringLiteral("available")).toBool())
@@ -365,6 +372,19 @@ static QString checkGameDataEntry()
         problem += QStringLiteral(" a missing region is not empty");
     if (!entry.value(QStringLiteral("identified")).toBool() || !entry.value(QStringLiteral("missing")).toStringList().isEmpty())
         problem += QStringLiteral(" an unserved identified or missing is flagged");
+    if (entry.value(QStringLiteral("memberSha1s")).toStringList() != QStringList(3, QStringLiteral("aa")))
+        problem += QStringLiteral(" the members' sha1s are not read");
+    // Sorted, whatever the members' order; a member without one leaves none.
+    const auto of = [](const QStringList &sha1s) {
+        QVariantList members;
+        for (const QString &sha1 : sha1s)
+            members.append(QVariantMap{{QStringLiteral("hashes"), sha1.isEmpty() ? QVariantMap() : QVariantMap{{QStringLiteral("sha1"), sha1}}}});
+        return gameDataEntry({{QStringLiteral("members"), members}}).value(QStringLiteral("memberSha1s")).toStringList();
+    };
+    if (of({QStringLiteral("cc"), QStringLiteral("aa"), QStringLiteral("cc")}) != QStringList({QStringLiteral("aa"), QStringLiteral("cc"), QStringLiteral("cc")}))
+        problem += QStringLiteral(" the members' sha1s are not sorted or one is lost");
+    if (!of({QStringLiteral("aa"), QString()}).isEmpty())
+        problem += QStringLiteral(" a member without a sha1 is not told");
     // The record's `identified` is read as it is, true or false (RUY-1767).
     QVariantMap matched = wire;
     matched.insert(QStringLiteral("identified"), true);
