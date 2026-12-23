@@ -199,6 +199,26 @@ Item {
             }
         }
 
+        // RUY-2180 (04 §4 "The ring on art"): whatever lies under the ring, the ring or its edge stands out from it at 3:1.
+        // Contrast knows luminance only, so the greys from black to white are every colour a picture can have.
+        function test_the_ring_on_art_stands_out_on_every_lightness_data() {
+            return Themes.all.map(s => ({ tag: s.key, key: s.key }))
+        }
+        function test_the_ring_on_art_stands_out_on_every_lightness(data) {
+            const ring = Themes.byKey(data.key).focusRing
+            const edge = ThemeMath.ringEdge(ring, Theme.inkLight, Theme.inkDark)
+            let least = 21
+            let ringAlone = 21
+            for (let i = 0; i <= 255; ++i) {
+                const art = Qt.rgba(i / 255, i / 255, i / 255, 1)
+                least = Math.min(least, Math.max(ThemeMath.contrast(ring, art), ThemeMath.contrast(edge, art)))
+                ringAlone = Math.min(ringAlone, ThemeMath.contrast(ring, art))
+            }
+            verify(least >= 3, "the worst art: " + least.toFixed(2))
+            verify(ringAlone < 1.5, "the ring alone is lost on some art: " + ringAlone.toFixed(2))
+            verify(ThemeMath.contrast(ring, edge) >= 7, "the two are far apart")
+        }
+
         function test_the_gate_measures_a_lot() {
             const rows = rowsOf(Themes.snapshot(Themes.byKey("dreamglass")))
             verify(rows.length >= 60, "rows: " + rows.length)

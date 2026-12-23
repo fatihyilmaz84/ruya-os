@@ -38,6 +38,9 @@ RowGrid {
         live: grid.count === 0 || (grid.visible && grid.Window.activeFocusItem !== null)
     }
 
+    // The full name of the card that has the focus, for the page's FocusedName (04 §5.13); "" while none has it.
+    readonly property string focusedName: activeFocus && currentItem ? (currentItem as CardBase)?.fullName ?? "" : ""
+
     y: -glowPadV - room.risen * room.rise
     height: parent ? parent.height + 2 * glowPadV + room.risen * room.rise : 0
     placeWidth: parent ? parent.width : 0

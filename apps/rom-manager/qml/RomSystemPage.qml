@@ -41,7 +41,7 @@ RomPage {
     firstStop: grid
     reading: entries.call !== 0
     headOpacity: ready ? grid.headOpacity : 1
-    focusedName: grid.activeFocus && grid.currentItem ? (grid.currentItem as GameCard)?.fullName ?? "" : ""
+    focusedName: grid.focusedName
     stateTexts: ({
         empty: {
             sentence: qsTr("No games in this system yet. Plug in a USB drive with your game files to add them.")
@@ -85,19 +85,6 @@ RomPage {
         onListChanged: page.sync()
     }
 
-    component GameCard: CoverCard {
-        property string region: ""
-        // A title from the database names its region in brackets; one the player gave may not.
-        readonly property string fullName: region === "" || words((title.match(/[(\[][^)\]]*/g) ?? []).join(" ")).includes(words(region))
-            ? title : title + " (" + region + ")"
-        spokenTitle: fullName
-
-        // `text` as lower case words with one space around each.
-        function words(text) {
-            return " " + text.toLowerCase().split(/[\s,()\[\]]+/).filter(w => w !== "").join(" ") + " "
-        }
-    }
-
     RomGrid {
         id: grid
         objectName: "entriesGrid"
@@ -111,7 +98,7 @@ RomPage {
             page.pushRequested("game", { entryId: row.entryId, title: row.title })
         }
 
-        delegate: GameCard {
+        delegate: CoverCard {
             id: card
 
             required property var model

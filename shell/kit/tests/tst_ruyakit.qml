@@ -104,6 +104,8 @@ Item {
         }
     }
 
+    SignalSpy { id: lineSpy; signalName: "textChanged" }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -430,22 +432,36 @@ Item {
             ]
         }
         function test_the_focused_name_keeps_its_brackets(data) {
+            const line = findChild(nameLine, "focusedNameLine")
             nameLine.fullName = data.full
-            compare([nameLine.name, nameLine.tail], [data.name, data.tail])
+            compare([line.name, line.tail], [data.name, data.tail])
             verify(nameLine.visible)
-            verify(nameLine.text.endsWith(data.tail), nameLine.text)
-            verify(nameLine.contentWidth <= 961, "between the margins")
-            compare(nameLine.text === data.full && !nameLine.truncated, !data.tag.startsWith("long"))
-            compare(nameLine.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
+            verify(line.text.endsWith(data.tail), line.text)
+            verify(line.contentWidth <= 961, "between the margins")
+            compare(line.text === data.full && !line.truncated, !data.tag.startsWith("long"))
+            compare(line.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
             compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
             nameLine.fullName = ""
             verify(!nameLine.visible)
         }
 
+        // A step to another name is one measurement: the name never stands with the old one's tail.
+        function test_a_step_sets_the_line_once() {
+            const line = findChild(nameLine, "focusedNameLine")
+            nameLine.fullName = "Alpha (USA)"
+            lineSpy.target = line
+            lineSpy.clear()
+            nameLine.fullName = "Beta (Europe) (Rev 1)"
+            compare(line.text, "Beta (Europe) (Rev 1)")
+            compare(lineSpy.count, 1)
+            lineSpy.target = null
+            nameLine.fullName = ""
+        }
+
         // The line stands at the left edge for a right-to-left name too, and has no place without a hint bar.
         function test_the_focused_names_place() {
             nameLine.fullName = "שלום (USA)"
-            compare(nameLine.effectiveHorizontalAlignment, Text.AlignLeft)
+            compare(findChild(nameLine, "focusedNameLine").effectiveHorizontalAlignment, Text.AlignLeft)
             verify(nameLine.visible)
             nameLine.hintBar = null
             verify(!nameLine.visible)

@@ -128,6 +128,7 @@ CoverGrid {
         holdShown: GridView.isCurrentItem && hold.ringShown
         holdProgress: hold.ringProgress
         opacity: grid.opacityOf(y, height, GridView.isCurrentItem)
+        pillOffered: !grid.peeks(y, height, GridView.isCurrentItem)
         Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
     }
 

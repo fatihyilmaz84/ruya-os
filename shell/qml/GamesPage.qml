@@ -12,6 +12,7 @@ Page {
 
     title: qsTr("Games")
     headOpacity: grid.headOpacity
+    focusedName: grid.focusedName
 
     property string sourceFilter: "all"
 
