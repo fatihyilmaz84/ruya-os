@@ -25,11 +25,11 @@
 //!   from the others (`Held::launch`), so the launch's end takes it and nothing else: the same id
 //!   picked or matched by a `hash` request stays held.
 //! - They end with the instance (`NotifyLifecycle` "ended"), with the profile, and a key's with a
-//!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under the key
-//!   that admitted it (its `rom.<sha1>`, else `roms.<system>` or `roms.all`) and ends with a deny or a
-//!   clear of that key too (ADR-048 A4: a withdrawn grant
-//!   stops new OpenRom calls; RUY-1307); a pick's is held under no key and stays, and so does the
-//!   launch ROM, which only the launch's end takes.
+//!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under its
+//!   `rom.<sha1>` and, when a library key admitted it, under that one too (`roms.<system>` or
+//!   `roms.all`), and ends with a deny or a clear of either (ADR-048 A4: a withdrawn grant
+//!   stops new OpenRom calls; RUY-1307, RUY-2202); a pick's is held under no key and stays, and so
+//!   does the launch ROM, which only the launch's end takes.
 //!
 //! Pure.
 
@@ -87,9 +87,9 @@ struct Held {
     app_id: String,
     /// The ROM of the instance's bound launch record, until the launch ends ([`Grants::launch_ended`]).
     launch: Option<String>,
-    /// Each ROM id a request gave, with the key it is held under: `Some(<the admitting key>)` for a
-    /// `hash` request's, so a withdrawal of that key ends it; `None` for a pick's, which no key ends.
-    roms: BTreeMap<String, Option<String>>,
+    /// Each ROM id a request gave, with the keys it is held under: a `hash` request's ends with the
+    /// withdrawal of any of them; a pick's has none, so no key ends it.
+    roms: BTreeMap<String, Vec<String>>,
     keys: BTreeSet<String>,
 }
 
@@ -212,22 +212,22 @@ impl Grants {
     /// The instance `id` is granted the ROMs `roms` this time (a pick: those ids only), under no
     /// key. False, and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
     pub fn grant_roms(&mut self, id: &Identity, roms: &[String]) -> bool {
-        self.grant(id, roms.iter().map(|r| (r.as_str(), None)))
+        self.grant(id, roms.iter().map(|r| (r.as_str(), &[][..])))
     }
 
-    /// The instance `id` is granted the ROMs a `hash` request matched this time, each `(id, key)`
-    /// held under the key that admitted it: a deny or a clear of that key ends it ([`Grants::withdrawn`]).
+    /// The instance `id` is granted the ROMs a `hash` request matched this time, each `(id, keys)`
+    /// held under its keys: a deny or a clear of any of them ends it ([`Grants::withdrawn`]).
     /// False, and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
-    pub fn grant_hash_roms(&mut self, id: &Identity, roms: &[(String, String)]) -> bool {
-        self.grant(id, roms.iter().map(|(r, k)| (r.as_str(), Some(k.as_str()))))
+    pub fn grant_hash_roms(&mut self, id: &Identity, roms: &[(String, Vec<String>)]) -> bool {
+        self.grant(id, roms.iter().map(|(r, k)| (r.as_str(), k.as_slice())))
     }
 
-    /// One grant of ROM ids, each with the key it is held under. An id held under no key stays so
+    /// One grant of ROM ids, each with the keys it is held under. An id held under no key stays so
     /// (a pick outlasts the withdrawal of a key that also gave it).
     fn grant<'a>(
         &mut self,
         id: &Identity,
-        roms: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone,
+        roms: impl Iterator<Item = (&'a str, &'a [String])> + Clone,
     ) -> bool {
         let held = self.hold(id);
         let new: BTreeSet<&str> = roms
@@ -238,13 +238,13 @@ impl Grants {
         if held.rom_count() + new.len() > MAX_PER_INSTANCE {
             return false;
         }
-        for (rom, key) in roms {
+        for (rom, keys) in roms {
             let under = held
                 .roms
                 .entry(rom.to_owned())
-                .or_insert(key.map(str::to_owned));
-            if key.is_none() {
-                *under = None;
+                .or_insert_with(|| keys.to_vec());
+            if keys.is_empty() {
+                under.clear();
             }
         }
         true
@@ -299,7 +299,7 @@ impl Grants {
         self.held.retain(|(p, _), h| {
             if p == profile && h.app_id == app_id {
                 h.keys.remove(key);
-                h.roms.retain(|_, under| under.as_deref() != Some(key));
+                h.roms.retain(|_, under| !under.iter().any(|k| k == key));
             }
             !h.is_empty()
         });
@@ -593,7 +593,7 @@ mod tests {
         }
         assert!(g.grant_roms(&picked, &[ROM_A.to_owned()]));
         assert!(g.grant_key(&picked, "roms.snes"));
-        assert!(g.grant_hash_roms(&hashed, &[(ROM_A.to_owned(), key.to_owned())]));
+        assert!(g.grant_hash_roms(&hashed, &[(ROM_A.to_owned(), vec![key.to_owned()])]));
         assert!(!g.launch_ended("p2x", &picked.scope), "no such profile's");
         assert!(!g.launch_ended("p1", &picked.scope), "still held: a pick");
         assert!(g.holds_rom(&picked, ROM_A) && g.holds_key(&picked, "roms.snes"));
@@ -734,7 +734,7 @@ mod tests {
             id("p1", APP, "3"),
             id("p1", "org.example.Other", "4"),
         );
-        let hashed = |rom: &str, key: &str| vec![(rom.to_owned(), key.to_owned())];
+        let hashed = |rom: &str, key: &str| vec![(rom.to_owned(), vec![key.to_owned()])];
         let mut g = Grants::default();
         for i in [&a, &b, &c] {
             assert!(g.grant_hash_roms(i, &hashed(ROM_A, key_a)));

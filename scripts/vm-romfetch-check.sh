@@ -24,8 +24,9 @@
 #          fetches them again; on the Dell that is one helper run per identified entry). Its member's sha1 is the kept
 #          table's row titled "Super Mario Bros. (World)" (the table is fetched first, through an unknown entry, when none is kept);
 #          after a restart the service identifies it and stores its cover in /var/lib/ruyaos/romart as
-#          <id>-<token>.webp, 640 ruya-gamedata:ruya-shell, a RIFF/WEBP file; ListEntries carries the token, Library1
-#          ListItems (as ruya-shell) lists rom:<id> with `art` exactly {cover: <that file's path>} (RUY-1799, within
+#          <id>-cover-<token>.webp, 640 ruya-gamedata:ruya-shell, a RIFF/WEBP file; ListEntries carries the token; its
+#          snap follows as <id>-snap-<token>.webp and no title picture (RUY-1952); Library1
+#          ListItems (as ruya-shell) lists rom:<id> with `art` exactly {cover, snap: <the files' paths>} (RUY-1799, within
 #          30 s: ruya-library follows EntriesChanged), the helper's journal has the WebP's line, ruya-gamedata's journal has the stored line and names no title;
 #          then artwork off, DeleteArtwork and a restart: the cover is gone and the helper is asked for no art (0
 #          connections). Last, `art psx boxart Final Fantasy VII (USA) (Disc 1)`, a multi-disc set's first disc's
@@ -94,13 +95,13 @@ probe() { python3 -I "$helpers/vm-roms-probe.py" romfetch "$1" 2>&1 | tr -d '\r'
 probe_gd() { setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "$@" 2>&1 | tr -d '\r'; }
 gd_call() { busctl --system call "$gd_dest" "$gd_path" "$gd_dest" "$@" 2>&1 | tr -d '\r'; }
 
-# lib_cover <entry id> <path>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one record
-# of the id "rom:<entry id>" and its `art` is {"cover": <path>}; else "FAIL: <why>".
-lib_cover() {
+# lib_art <entry id> <cover> <snap>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one
+# record of the id "rom:<entry id>" and its `art` is {"cover": <cover>, "snap": <snap>}; else "FAIL: <why>".
+lib_art() {
     runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" 2>&1 \
         | python3 -I -c '
 import json, sys
-entry, path = sys.argv[1:3]
+entry, cover, snap = sys.argv[1:4]
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
@@ -111,11 +112,11 @@ except (ValueError, AttributeError):
 found = [r for r in recs if r.get("id") == "rom:" + entry]
 if len(found) != 1:
     print("FAIL: %d records are rom:%s" % (len(found), entry))
-elif found[0].get("art") != {"cover": path}:
-    print("FAIL: rom:%s art is %s, want {cover: %s}" % (entry, found[0].get("art"), path))
+elif found[0].get("art") != {"cover": cover, "snap": snap}:
+    print("FAIL: rom:%s art is %s, want {cover: %s, snap: %s}" % (entry, found[0].get("art"), cover, snap))
 else:
     print("PASS")
-' "$1" "$2"
+' "$1" "$2" "$3"
 }
 
 check_unit() {
@@ -240,7 +241,8 @@ PY
 }
 
 # art_files: the planted entry's art files, one name a line.
-art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-"; }
+# art_files [<role>]: the planted entry's pictures (of one role: cover, snap or title).
+art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-${1:+$1-}"; }
 
 # helper_art_lines: the helper's art request lines in the whole journal, newest last (a count taken before and after a
 # step is exact: journalctl --since cuts at whole seconds, and a line of the step before in the same second as the
@@ -323,33 +325,39 @@ art_plant() {
 }
 
 check_art() {
-    local out since i f token
+    local out since i f snap token
     echo "--- art: ruya-gamedata fetches an identified entry's cover (RUY-1797; needs the Internet)"
     art_plant || return
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
-    for i in $(seq 1 "$art_tries"); do [ -n "$(art_files)" ] && break; sleep 1; done
-    f="$(art_files | head -1)"
+    for i in $(seq 1 "$art_tries"); do [ -n "$(art_files cover)" ] && break; sleep 1; done
+    f="$(art_files cover | head -1)"
     if [ -z "$f" ]; then bad "no cover of the identified entry arrived in $art_dir"; return; fi
     pass "the identified entry's cover is stored as $f"
     out="$(stat -c '%a %U %G' "$art_dir/$f" 2>&1 | tr -d '\r')"
     if [ "$out" = "640 $gd_user ruya-shell" ]; then pass "the cover is 640 $gd_user:ruya-shell"; else bad "the cover is '$out', want 640 $gd_user ruya-shell"; fi
     out="$(python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(12); print("WEBP" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else "OTHER")' "$art_dir/$f" 2>&1)"
     expect "the cover is a WebP" "$out" '^WEBP$'
-    token="${f#"$art_id"-}"
+    token="${f#"$art_id"-cover-}"
     token="${token%.webp}"
     expect "ListEntries carries its token as art" "$(gd_call ListEntries 'a{sv}uu' 1 ids as 1 "$art_id" 0 500)" "\"art\" s \"$token\""
-    # RUY-1799: Library1 lists the stored cover as the item's `cover` role (ruya-library follows GameData1's EntriesChanged).
+    # RUY-1952: the snap comes after the cover, and then no title picture is asked.
+    for i in $(seq 1 "$art_tries"); do [ -n "$(art_files snap)" ] && break; sleep 1; done
+    snap="$(art_files snap | head -1)"
+    if [ -n "$snap" ]; then pass "and its snap as $snap"; else bad "no snap of the identified entry arrived in $art_dir"; return; fi
+    if [ -z "$(art_files title)" ]; then pass "and no title picture beside the snap"; else bad "a title picture beside the snap: $(art_files title)"; fi
+    # RUY-1799: Library1 lists the stored pictures as the item's `cover` and `snap` roles (ruya-library follows GameData1's EntriesChanged).
     for i in $(seq 1 "$lib_tries"); do
-        out="$(lib_cover "$art_id" "$art_dir/$f")"
+        out="$(lib_art "$art_id" "$art_dir/$f" "$art_dir/$snap")"
         [ "$out" = PASS ] && break
         sleep 1
     done
-    if [ "$out" = PASS ]; then pass "Library1 lists rom:$art_id with the cover $art_dir/$f"; else bad "Library1 ListItems: ${out#FAIL: }"; fi
+    if [ "$out" = PASS ]; then pass "Library1 lists rom:$art_id with the cover $art_dir/$f and the snap"; else bad "Library1 ListItems: ${out#FAIL: }"; fi
     out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal has the cover's line" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
+    expect "and the snap's" "$out" '^ruya-romfetch: art nes snap: webp of [0-9]+ bytes, vetted in [0-9]+ ms$'
     out="$(journalctl -u "$gd_unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
-    expect "ruya-gamedata's journal has the stored line" "$out" "^ruya-gamedata: art: $art_id: stored, [0-9]+ bytes\$"
+    expect "ruya-gamedata's journal has the stored line" "$out" "^ruya-gamedata: art: $art_id: cover: stored, [0-9]+ bytes\$"
     if echo "$out" | grep -qF "Super Mario"; then bad "ruya-gamedata's journal names a title: '$(echo "$out" | grep -F "Super Mario" | head -1)'"
     else pass "ruya-gamedata's journal names no title"; fi
     # Artwork off: the art goes (DeleteArtwork), and a restart asks the helper for nothing.
@@ -368,9 +376,9 @@ check_art() {
     rm -rf "${work:?}"
 }
 
-# gd_pid: ruya-gamedata's main process; gd_missed: the missed file's checksum ("none": there is no file).
+# gd_pid: ruya-gamedata's main process; gd_missed: the missed covers (a snap that does not exist may join meanwhile).
 gd_pid() { systemctl show "$gd_unit" -p MainPID | prop MainPID; }
-gd_missed() { if [ -e "$gd_state/missed-art" ]; then sha256sum < "$gd_state/missed-art"; else echo none; fi; }
+gd_missed() { grep ' boxart$' "$gd_state/missed-art" 2>/dev/null; }
 # nm_on_at_boot: NetworkManager starts with networking on, though it is off now (it reads the file at its start only).
 nm_on_at_boot() {
     sed -i 's/^NetworkingEnabled=false$/NetworkingEnabled=true/' "$nm_state" && sync "$nm_state" \
@@ -393,17 +401,17 @@ check_offline() {
         [ -n "$out" ] && break
         sleep 1
     done
-    expect "offline: the cover is refused and asked again later" "$out" "^ruya-gamedata: art: $art_id: the helper refused: (unreachable|timeout); asked again later\$"
+    expect "offline: the cover is refused and asked again later" "$out" "^ruya-gamedata: art: $art_id: cover: the helper refused: (unreachable|timeout); asked again later\$"
     if [ -z "$(art_files)" ]; then pass "offline: no cover is stored"; else bad "offline: a cover arrived: $(art_files | tr '\n' ' ')"; fi
     pid="$(gd_pid)"
     nmcli networking on
     start="$SECONDS"
-    for i in $(seq 1 "$offline_tries"); do [ -n "$(art_files)" ] && break; sleep 1; done
-    if [ -n "$(art_files)" ]; then pass "the cover arrived $((SECONDS - start)) s after networking was turned on, without the 15-minute wait"
+    for i in $(seq 1 "$offline_tries"); do [ -n "$(art_files cover)" ] && break; sleep 1; done
+    if [ -n "$(art_files cover)" ]; then pass "the cover arrived $((SECONDS - start)) s after networking was turned on, without the 15-minute wait"
     else bad "no cover $((SECONDS - start)) s after networking was turned on"; fi
     out="$(gd_pid)"
     if [ -n "$pid" ] && [ "$out" = "$pid" ]; then pass "and without a restart of $gd_unit"; else bad "$gd_unit's process was '$pid', is '$out'"; fi
-    if [ "$(gd_missed)" = "$missed" ]; then pass "the missed file is as before the outage"; else bad "the outage changed the missed file"; fi
+    if [ "$(gd_missed)" = "$missed" ]; then pass "the missed covers are as before the outage"; else bad "the outage changed the missed covers"; fi
     art_unplant
     rm -rf "${work:?}"
 }

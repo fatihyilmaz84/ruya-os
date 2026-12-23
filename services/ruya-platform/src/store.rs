@@ -14,7 +14,10 @@
 //! not there is unset (its family's default, `capabilities.rs`; ADR-048 A3). `commit` and `maker`
 //! are the build the choice was made for (ADR-064: an app id does not say who made the app;
 //! `builds.rs` decides whether it counts). `maker` is absent while nobody can say; `commit` is
-//! absent only in a no given while the installed app was not known. Three caps keep one app from locking out the rest of its
+//! absent only in a no given while the installed app was not known. A no for a `rom.<sha1>` may have
+//! `"covers": ["<sha1>", ...]`, at most [`MAX_COVERS`]: the other SHA-1s the refused requests named that
+//! were not in the collection and had no choice of their own (ADR-048 A39). They are refused with it while they
+//! have none, and go with this record. A full list covers every ROM ([`Choice::covers_rom`]). Three caps keep one app from locking out the rest of its
 //! profile (a file past [`MAX_FILE`] fails closed for every app in it): an app has at most
 //! [`MAX_ROM_KEYS`] `rom.<sha1>` keys and [`MAX_APP_KEYS`] keys in all, and a file never grows past
 //! [`MAX_FILE`]. A set beyond one is refused ([`WriteError::Full`], [`WriteError::TooManyKeys`],
@@ -31,7 +34,7 @@ use std::path::{Path, PathBuf};
 use ruya_flatpak::maker::Build;
 use ruya_flatpak::{valid_app_id, valid_checksum};
 use ruya_fs::{Dir, Kind};
-use ruya_ids::valid_profile_id;
+use ruya_ids::{valid_profile_id, valid_sha1};
 use serde::{Deserialize, Serialize};
 
 use crate::capabilities::{family, is_rom_key};
@@ -44,6 +47,10 @@ pub const MAX_ROM_KEYS: usize = 256;
 /// The most keys of every family one app has in one profile: the ROM keys, one key per system
 /// (the systems file holds a few dozen), `roms.all`, `roms.manage` and `lifecycle`.
 pub const MAX_APP_KEYS: usize = 512;
+/// The most SHA-1s a no covers. One request names 15 beside the copy, and each further card that was open
+/// for that copy at the same time may add 15 more. The door does not limit how many instances ask at
+/// once, so the bound is the app's own on ROMs: with the copy itself as many as it has keys.
+pub const MAX_COVERS: usize = MAX_ROM_KEYS - 1;
 const PROFILES: &str = "profiles";
 const SUFFIX: &str = ".json";
 
@@ -57,6 +64,16 @@ pub struct Choice {
     pub allowed: bool,
     /// `None` only for a no, given while the installed app was not known.
     pub build: Option<Build>,
+    /// The SHA-1s refused with this one (a no for a `rom.<sha1>` only; the module's text).
+    pub covers: BTreeSet<String>,
+}
+
+impl Choice {
+    /// Is the ROM `sha1` refused with this no, while it has no choice of its own? A full list has no room
+    /// to say what else was refused, so it covers every ROM.
+    pub fn covers_rom(&self, sha1: &str) -> bool {
+        self.covers.len() >= MAX_COVERS || self.covers.contains(sha1)
+    }
 }
 
 /// A [`Choice`] as the file holds it.
@@ -68,6 +85,8 @@ struct Record {
     commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maker: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    covers: BTreeSet<String>,
 }
 
 impl From<Choice> for Record {
@@ -80,6 +99,7 @@ impl From<Choice> for Record {
             allowed: choice.allowed,
             commit,
             maker,
+            covers: choice.covers,
         }
     }
 }
@@ -88,6 +108,12 @@ impl TryFrom<Record> for Choice {
     type Error = &'static str;
 
     fn try_from(record: Record) -> Result<Choice, &'static str> {
+        if !record.covers.is_empty() && record.allowed {
+            return Err("an allow covers nothing");
+        }
+        if record.covers.len() > MAX_COVERS || !record.covers.iter().all(|s| valid_sha1(s)) {
+            return Err("not the covered SHA-1s of a request");
+        }
         let build = match (record.commit, record.maker) {
             (Some(commit), _) if !valid_checksum(&commit) => return Err("not a commit"),
             (_, Some(maker)) if maker.is_empty() || maker.len() > MAX_MAKER => {
@@ -101,6 +127,7 @@ impl TryFrom<Record> for Choice {
         Ok(Choice {
             allowed: record.allowed,
             build,
+            covers: record.covers,
         })
     }
 }
@@ -210,6 +237,11 @@ impl Store {
             }
             if let Some(cap) = caps.keys().find(|c| family(c).is_none()) {
                 return Err(invalid(&path, &format!("not a capability: {cap:?}")));
+            }
+            let covers =
+                |(cap, choice): (&String, &Choice)| !choice.covers.is_empty() && !is_rom_key(cap);
+            if caps.iter().any(covers) {
+                return Err(invalid(&path, &format!("{app}: only a rom key covers")));
             }
             if rom_keys(caps) > MAX_ROM_KEYS {
                 return Err(invalid(
@@ -418,6 +450,7 @@ mod tests {
                 commit: commit(n),
                 maker: maker.map(str::to_owned),
             }),
+            covers: BTreeSet::new(),
         }
     }
 
@@ -459,6 +492,7 @@ mod tests {
         let unasked = Choice {
             allowed: false,
             build: None,
+            covers: BTreeSet::new(),
         };
         for c in [
             given_for(true, 1, None),
@@ -634,6 +668,40 @@ mod tests {
 
     fn rom(n: usize) -> String {
         format!("rom.{n:040x}")
+    }
+
+    /// The covered SHA-1s of a no come back as written; a list no refused request can have makes the
+    /// file an error, so every read fails closed (RUY-2202).
+    #[test]
+    fn a_no_keeps_what_it_covers_and_a_wrong_list_fails_closed() {
+        let (dir, store) = store();
+        let sha1s = |n: std::ops::Range<usize>| n.map(|n| format!("{n:040x}")).collect();
+        let no = |covers| Choice {
+            covers,
+            ..given(false)
+        };
+        let good = no(sha1s(1..MAX_COVERS + 1));
+        store.set("p1", APP, &rom(0), good.clone()).expect("writes");
+        assert_eq!(
+            choice(&store, "p1", APP, &rom(0)).expect("reads"),
+            Some(good)
+        );
+        let allow = Choice {
+            covers: sha1s(1..2),
+            ..given(true)
+        };
+        for (key, bad) in [
+            (rom(0), no(sha1s(1..MAX_COVERS + 2))),
+            (rom(0), no(["AB".repeat(20)].into())),
+            (rom(0), no(["rom".to_owned()].into())),
+            (rom(0), allow),
+            ("roms.snes".to_owned(), no(sha1s(1..2))),
+        ] {
+            let apps = BTreeMap::from([(APP, BTreeMap::from([(key, bad)]))]);
+            let text = serde_json::json!({"version": SCHEMA_VERSION, "apps": apps}).to_string();
+            std::fs::write(file(&dir, "p1"), &text).expect("write");
+            assert!(store.load("p1").is_err(), "{text}");
+        }
     }
 
     #[test]

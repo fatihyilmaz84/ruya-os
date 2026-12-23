@@ -61,12 +61,15 @@
       trimmed, cut at 120 characters); an entry whose title is empty after that is left out;
     - "launch" is "": Session1 refuses a "rom:" id until it starts one through Play with (below,
       ADR-048 A13.3, a later ticket);
-    - "art" is {"cover": <path>} when the entry has box art (ruya-gamedata's `art` token, ADR-048
-      A14; RUY-1799): the file /var/lib/ruyaos/romart/<entry-id>-<token>.webp, which the shell reads
+    - "art" has a role for each picture of the entry (ruya-gamedata's tokens, ADR-048 A14 and A35
+      point 13; RUY-1799, RUY-1952): "cover" (its box art), "snap" (a picture of the running game)
+      or, when there is no snap, "title" (of its title screen). Each is the file
+      /var/lib/ruyaos/romart/<entry-id>-<role>-<token>.webp, which the shell reads
       through the folder's group (0640 ruya-gamedata:ruya-shell). The token is in the name, so a new
-      cover is a new path; no token (artwork off, not identified, nothing fetched yet) leaves "art"
-      empty. A cover is portrait: the shell's art rule fits it whole where a wide role is wanted
-      (04 section 5.4).
+      picture is a new path; a role without a token (artwork off, not identified, no such picture,
+      not fetched so far) is absent. A snap and a title picture are only drawn behind the game, as
+      pixels (04 section 5.16). A cover is portrait: the shell's art rule fits it whole where a
+      wide role is wanted (04 section 5.4).
 
   Contract between shell (Qt/QML) and services (Rust); see docs/specs/03-services-and-apps.md §5.
 
@@ -136,7 +139,8 @@
                       path, and the old file goes after the new list was announced
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
                       video) and "trailer" (a video); each is present only when the package has it.
-                      A ROM has "cover" only (its box art), present only when it has one
+                      A ROM has "cover" (its box art) and "snap" or "title" (the picture
+                      behind it), each present only when it has one
     last_played  x    unix seconds, 0 if unknown; the latest of its installations. Known for Steam games
                       only (Steam's own time): this service does not see what is played. For a
                       Flatpak app, a .play app and a ROM it is always 0; when a profile last played

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use ruya_flatpak::oars;
+use ruya_fs::mountinfo;
 use ruya_play_format::manifest::english;
 use ruya_play_trust::{words, Continuity, Request, Risk, TrustRecord};
 use zbus::message::Header;
@@ -425,7 +426,7 @@ impl PlayIface {
     async fn list_sources(&self) -> Vec<Dict> {
         let env = self.env.clone();
         blocking::unblock(move || {
-            let mounts = gates::parse_mountinfo(&env.mountinfo());
+            let mounts = mountinfo::parse_mountinfo(&env.mountinfo());
             sources::list(&mounts).iter().map(source_record).collect()
         })
         .await
@@ -652,7 +653,7 @@ fn gate_with(env: &dyn Environment, incoming: &Path, path: &str) -> Result<PathB
     if !gates::is_plain_absolute(&p) {
         return Err(MethodStatus::Invalid);
     }
-    let mounts = gates::parse_mountinfo(&env.mountinfo());
+    let mounts = mountinfo::parse_mountinfo(&env.mountinfo());
     if p.starts_with(sources::MEDIA_ROOT) && !gates::mount_is_safe_for(&mounts, &p) {
         eprintln!("ruya-play: refused a path on a drive that is not mounted nosuid,nodev,noexec");
         return Err(MethodStatus::UnknownSource);

@@ -2,6 +2,7 @@
 //! every host: who may vouch for an admin, which paths may be opened at all, and whether the drive
 //! under a path is mounted the way `ruya-devices` mounts it.
 
+use ruya_fs::mountinfo::Mount;
 use std::path::{Component, Path, PathBuf};
 
 /// The shell's Unix user, and its private group of the same name.
@@ -70,69 +71,6 @@ pub fn source_allowed(path: &Path, candidates: &[PathBuf], incoming: &Path) -> b
     path.parent() == Some(incoming) && path.file_name().is_some()
 }
 
-/// One line of `/proc/self/mountinfo`, the parts the checks need.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mount {
-    /// Where it is mounted (octal escapes decoded).
-    pub point: PathBuf,
-    /// The per-mount options (`rw,nosuid,nodev,noexec,relatime`).
-    pub options: Vec<String>,
-    /// The filesystem type.
-    pub fstype: String,
-    /// The mount source (`/dev/sdb1`).
-    pub source: String,
-}
-
-impl Mount {
-    /// Mounted `nosuid,nodev,noexec` (05 §7.3 step 1; `ruya-devices` always mounts so).
-    pub fn is_safe(&self) -> bool {
-        ["nosuid", "nodev", "noexec"]
-            .iter()
-            .all(|want| self.options.iter().any(|o| o == want))
-    }
-}
-
-/// `\040` and the other octal escapes the kernel writes for space, tab, newline and backslash.
-fn unescape(field: &str) -> String {
-    let b = field.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\'
-            && i + 3 < b.len()
-            && b[i + 1..i + 4].iter().all(|d| (b'0'..=b'7').contains(d))
-        {
-            let v = (b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0');
-            out.push(v);
-            i += 4;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Parse `/proc/self/mountinfo`: `id parent major:minor root point options [optional...] - fstype
-/// source super-options`. Lines that do not have that shape are skipped.
-pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
-    text.lines()
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split(' ').collect();
-            let sep = fields.iter().position(|f| *f == "-")?;
-            if sep < 6 || fields.len() < sep + 3 {
-                return None;
-            }
-            Some(Mount {
-                point: PathBuf::from(unescape(fields[4])),
-                options: fields[5].split(',').map(str::to_string).collect(),
-                fstype: fields[sep + 1].to_string(),
-                source: unescape(fields[sep + 2]),
-            })
-        })
-        .collect()
-}
-
 /// The mount `path` lives on: the last listed mount whose point is `path` or a parent of it (the
 /// kernel lists mounts in the order they were made, so a later one on the same point hides an
 /// earlier one).
@@ -165,6 +103,7 @@ pub fn mount_is_safe_for(mounts: &[Mount], path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_fs::mountinfo::parse_mountinfo;
 
     const GROUP: &str = "wheel:x:10:fy
 ruya-shell:x:974:

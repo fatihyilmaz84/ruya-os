@@ -44,6 +44,7 @@
 //!   read, neither through a link;
 //! - [`Dir::sync`] and [`set_file_mode`]: a folder flushed after a create or a rename in it, an
 //!   open file's mode set on its handle (the umask does not apply);
+//! - [`mountinfo`]: the one parser of the kernel's mount table;
 //! - [`open_file`]: [`Dir::open_file`] for a file whose folder is itself trusted;
 //! - [`write_atomic`]: [`Dir::write`] for a file whose folder is itself trusted.
 //!
@@ -58,6 +59,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod mountinfo;
 pub mod walk;
 use walk::{list_capped, Listing, Meta};
 
