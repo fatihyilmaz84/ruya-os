@@ -9,7 +9,8 @@
 # this check is scripts/spikes/rom-fd/spike-check.sh. Modes:
 #   check    (default) every mode below. Its art mode's DeleteArtwork EMPTIES /var/lib/ruyaos/romart: since RUY-1797 the
 #            covers ruya-gamedata fetched are gone after a check (with artwork on it fetches them again; on the Dell
-#            that is one helper run per identified entry). vm-platform-check.sh manage does the same through the manager
+#            that is one helper run per identified entry; art holds artwork off meanwhile, so none runs before it puts
+#            the setting back). vm-platform-check.sh manage does the same through the manager
 #            door's DeleteArtwork (RUY-1834), with this script's seed
 #   service  the unit is active, every uid of it is ruya-gamedata's, CapEff, CapPrm, CapBnd and CapAmb are
 #            0, its network namespace has lo only, it is not dumpable (its own uid cannot open
@@ -148,7 +149,9 @@
 #            nothing when none of the ids has art, invalid-argument for one that is not an id among good ones and for
 #            none, each with no fd at all (RUY-1826), and the service is still active after them; ruya-platform may call
 #            OpenArt and DeleteArtwork (its method_callers), a profile uid may not; DeleteArtwork as ruya-platform
-#            answers ok and EMPTIES THE FOLDER (every entry's art: it is rebuildable) and ListEntries then carries ""
+#            answers ok and EMPTIES THE FOLDER (every entry's art: it is rebuildable) and ListEntries then carries "".
+#            Artwork is off for the mode (nothing is fetched into the folder meanwhile) and put back on every exit
+#            (lib/vm-artwork.sh)
 #   clean    removes what fd, inplace, xdev, manage, ident, art and seed planted (all but seed also clean up at the end and on exit)
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
@@ -178,12 +181,13 @@
 #            <entry id>:<token>:O_RDONLY:<sha1 of its bytes> (no change on the system)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # BASH_SOURCE: also right when a fixture sources this file
 # wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
 . "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
+. "$here/lib/vm-artwork.sh" || { echo "FAIL: lib/vm-artwork.sh must be next to this script"; exit 1; }
 mode="${1:-check}"
 dest=org.ruyaos.GameData1
 opath=/org/ruyaos/GameData1
@@ -313,6 +317,8 @@ view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target
 # none is given; an m3u of two discs gives it after its primary, "<id>:<names>:$sys:2:2").
 write_index() {
     local root="$1"; shift
+    # ruya-gamedata is stopped first (its own write would replace the plant); the caller's restart_unit starts it on it.
+    systemctl stop "$unit" || return 1
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
 import hashlib, json, os, sys, time
 root, system, out, specs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -359,14 +365,16 @@ backup_index() {
     planted=1
 }
 
-# Puts the index and the collection back as they were and restarts the service.
+# Puts the index and the collection back as they were and restarts the service, then the artwork setting a mode kept.
 unplant() {
     local id
     [ -n "$proxy_pid" ] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""
     if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
-    [ "$planted" = 1 ] || return 0
+    [ "$planted" = 1 ] || { artwork_restore || fail=1; return 0; }
+    # Stopped while the real index is put back, as for a plant (write_index).
+    systemctl stop "$unit"
     for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
@@ -378,16 +386,16 @@ unplant() {
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
     rm -rf "$work/index-backup"
-    # ident: the table and the artwork setting as they were (the table it fetched goes).
+    # ident: the table as it was (the one it fetched goes).
     if [ -d "$work/ident-backup" ]; then
         rm -f "$table"
         [ -f "$work/ident-backup/dat-$sys.table" ] && mv "$work/ident-backup/dat-$sys.table" "$table"
-        [ -f "$work/ident-backup/artwork" ] && call SetSetting sv artwork b "$(cat "$work/ident-backup/artwork")" >/dev/null
         rm -rf "$work/ident-backup"
     fi
     planted=0
     # A check must never report green while it leaves the service dead for the next one.
-    restart_unit >/dev/null 2>&1 || { echo "FAIL: $unit did not come back after the clean-up"; exit 1; }
+    restart_unit >/dev/null 2>&1 || { artwork_restore; echo "FAIL: $unit did not come back after the clean-up"; exit 1; }
+    artwork_restore || fail=1
 }
 trap unplant EXIT
 
@@ -754,6 +762,9 @@ check_art() {
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     out="$(stat -c '%a %U %G' "$art_dir" 2>&1 | tr -d '\r')"
     if [ "$out" = "2750 $gd_user ruya-shell" ]; then pass "$art_dir is 2750 $gd_user:ruya-shell"; else bad "$art_dir is '$out', want 2750 $gd_user ruya-shell"; return; fi
+    # Artwork off until unplant: a fetch would put covers back into the folder DeleteArtwork empties.
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
+    expect "SetSetting turns artwork off" "$(call SetSetting sv artwork b false)" '^s "ok"$'
     backup_index
     { entry "$coll" "$art_one" && entry "$coll" "$art_none"; } || { bad "cannot make the art entries"; return; }
     file "$coll" "$art_one" one.nes; file "$coll" "$art_none" none.nes
@@ -817,17 +828,16 @@ match_of() {
 }
 
 check_ident() {
-    local props want out since was row sha title
+    local props want out since row sha title
     echo "--- ident: identification through ruya-romfetch (ADR-048 A14, RUY-1418; needs the Internet)"
     props="$(systemctl show "$unit" -p PrivateNetwork -p RestrictAddressFamilies 2>&1 | tr -d '\r')"
     for want in PrivateNetwork=yes RestrictAddressFamilies=AF_UNIX; do
         if echo "$props" | grep -qxF "$want"; then pass "the service keeps $want"; else bad "the service lacks $want: '$(echo "$props" | grep "^${want%%=*}=")'"; fi
     done
-    # The table and the setting as they were: unplant puts them back.
+    # The setting and the table as they were: unplant puts them back.
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
     if [ ! -d "$work/ident-backup" ]; then
         private_dir "$work/ident-backup" || { bad "cannot make $work/ident-backup"; return; }
-        was="$(call GetSettings | sed -n 's/.*"artwork" b \(true\|false\).*/\1/p')"
-        echo "${was:-true}" > "$work/ident-backup/artwork"
         [ -f "$table" ] && mv "$table" "$work/ident-backup/"
     fi
     backup_index
@@ -1820,10 +1830,7 @@ check_access() {
 }
 
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
-# da_candidates <item>: Library1's PlayWithCandidates of the item for the signed-in profile, read as root.
-da_candidates() { busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" "$1" 2>&1; }
-da_known() { da_candidates "$rl_item" | grep -q '^saa{sv} "ok"'; }
-da_plays() { da_candidates "$rl_item" | grep -qF "\"$appa\""; }
+da_plays() { candidates_of "$rl_item" | grep -qF "\"$appa\""; }
 da_clean() { stop_all "$image_app"; rl_clean; }
 # da_asks <label> <entry id> <want HasApp> <want DefaultApp>: the manager's two reads on its own connection, and Library1's word.
 da_asks() {
@@ -1832,7 +1839,7 @@ da_asks() {
     has="$(echo "$out" | sed -n 's/^manage HasApp //p')"; app="$(echo "$out" | sed -n 's/^manage DefaultApp //p' | sed 's/ *$//')"
     [ "$has" = "$3" ] && ok "$1: HasApp is $3" || bad "$1: HasApp is '$has' ($(echo $out)), want '$3'"
     [ "$app" = "$4" ] && ok "$1: DefaultApp (chosen, installed, name) is $4" || bad "$1: DefaultApp is '$app' ($(echo $out)), want '$4'"
-    out="$(da_candidates "$rl_item")"
+    out="$(candidates_of "$rl_item")"
     case "$out" in 'saa{sv} "ok" 0') ;; 'saa{sv} "ok" '*) root=true ;; *) root="$out" ;; esac
     [ "$has" = "ok $root" ] && ok "$1: that is what Library1 says of the entry" || bad "$1: HasApp is '$has', Library1's candidates of the entry: $root"
 }
@@ -1843,7 +1850,7 @@ check_default_app() {
     ids="$(bash "$roms_check" seedids)"; one="${ids#* }"; rl_item="rom:$one"
     out="$(bash "$roms_check" seed 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    wait_for "$da_wait" da_known && ok "Library1 knows $rl_item" || { bad "Library1 does not know $rl_item: $(da_candidates "$rl_item")"; return; }
+    wait_for "$da_wait" library_knows "$rl_item" && ok "Library1 knows $rl_item" || { bad "Library1 does not know $rl_item: $(candidates_of "$rl_item")"; return; }
 
     echo "--- the bus: ruya-platform asks Library1 who plays a game, and nothing else of it"
     out="$(as_door busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" system:nes 2>&1)"
@@ -1863,7 +1870,7 @@ check_default_app() {
 
     echo "--- an emulator of nes is installed"
     emu_systems=nes setup_apps || return
-    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(da_candidates "$rl_item")"; return; }
+    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(candidates_of "$rl_item")"; return; }
     rm_launch || return
     da_asks "the only emulator" "$one" "ok true" "ok false true $da_name"
     out="$(play_with_as_shell SetPlayWith sssb "$pid" system:nes "$appa" false)"
@@ -1885,7 +1892,7 @@ default-app)
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
     if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
+clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
