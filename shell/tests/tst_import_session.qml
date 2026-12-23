@@ -442,6 +442,36 @@ Item {
             compare(ImportSession.volume, "vol-b")
         }
 
+        // The held job of GameData.jobs, stepped until it has ended; its records on the way.
+        function stepToTheEnd() {
+            const now = () => Object.assign({}, GameData.jobs[0])      // a copy: an element of the property reads the list of now
+            const seen = [now()]
+            while (seen[seen.length - 1].state !== "finished" && seen.length < 20) {
+                GameData.mockStepJob()
+                seen.push(now())
+            }
+            return seen
+        }
+
+        // RUY-1877: the mock's job is one large file as the service tells it: its size is known from the start, its bytes
+        // grow while it is copied, with the rate and the time left, and only its end says 100.
+        function test_a_job_of_one_large_file_shows_how_far_it_is() {
+            GameData.mockSetScan({
+                result: { games: 1, files: 1, folders: 0, bytes: 7800000000 },
+                systems: [{ system: "", games: 1, multi_disc: 0, bytes: 7800000000, unchecked: 0, duplicates: 0, room: 7800000000 }],
+                incomplete: [], problems: []
+            })
+            GameData.mockHoldJob(true)
+            scanTo("ready")
+            verify(ImportSession.importNow("p1"))
+            tryVerify(() => GameData.jobs.length === 1)
+            const seen = stepToTheEnd()
+            compare(seen.map(j => [j.phase, j.percent, j.bytesDone, j.rateBps, j.etaS].join(" ")),
+                    ["scan 0 0 0 0", "copy 0 0 0 0", "copy 15 1170000000 24000000 277", "copy 60 4680000000 24000000 130",
+                     "add 99 7800000000 0 0", "add 100 7800000000 0 0"])
+            verify(seen.every(j => j.bytesTotal === 7800000000))
+        }
+
         // The job book: a JobChanged that overtakes the Import reply is in the book when the reply
         // comes, and a job whose every change came first is final there.
         function test_job_changed_before_the_import_reply() {
@@ -454,7 +484,7 @@ Item {
             compare(host.jobAtAnswer.phase, "scan")
             GameData.mockStepJob()
             tryVerify(() => ImportSession.job.phase === "copy")
-            GameData.mockStepJob()
+            stepToTheEnd()
             tryVerify(() => ImportSession.job.state === "finished")
         }
 
@@ -531,7 +561,7 @@ Item {
             GameData.mockStepJob()
             compare(GameData.job(id).phase, "copy")
             compare(counts(GameData.job(id)), [0, 0, 0, 0])
-            GameData.mockStepJob()
+            stepToTheEnd()
             compare(GameData.job(id).state, "finished")
             compare(counts(GameData.job(id)), [3 + 1, 1, 2, 2], "the chosen groups' games")
             answer = askProblems(id)

@@ -221,7 +221,7 @@ impl GameDataIface {
         }
         let args = import_args_of(args, self.read()?.systems_file())?;
         if let Some(scan) = &args.scan {
-            self.scans.claim(scan, volume, false, Instant::now())?;
+            self.scans.claim(scan, volume, Instant::now())?;
         }
         self.read()?.index()?;
         if self.jobs.busy()? {
@@ -652,6 +652,7 @@ fn start_import(
             socket: places.socket,
             folders,
             helper_uid,
+            since: Instant::now(),
             added: Box::new(
                 move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
                     Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
@@ -671,7 +672,8 @@ fn start_import(
 
 /// An import once its volume is open, `what` being (volume id, owner, the job's title): the held
 /// `scan` of `args` is taken first, so one dropped since `import_check` (a new Scan or an unplug
-/// while Devices1 was asked) is `NotFound` and no job starts (A16 point 7); then the job starts and
+/// while Devices1 was asked) is `NotFound` and no job starts (A16 point 7); then the job starts, its
+/// `bytes_total` what the scan found of the chosen groups, and
 /// runs on its own thread over the `io` made for its id (`import::run`), for exactly
 /// `args.wanted`, the groups the helper is asked for and the mover takes. A job refused after the
 /// take (two imports at once, both past `import_check`'s read of the table: accepted, as both
@@ -685,16 +687,20 @@ fn launch_import<I: ImportIo + Send + 'static>(
     args: ImportArgs,
     io: impl FnOnce(&str) -> I,
 ) -> Result<(String, std::thread::JoinHandle<()>), Status> {
+    // Without a scan nobody knows how much there is to copy: 0.
+    let mut to_stage = 0;
     if let Some(scan) = &args.scan {
-        if let Err(status) = scans.claim(scan, volume, true, Instant::now()) {
-            eprintln!(
-                "ruya-gamedata: Import: scan {scan} is no longer held ({})",
-                status.as_str()
-            );
-            return Err(Status::NotFound);
-        }
+        to_stage = scans
+            .take(scan, volume, &args.wanted, Instant::now())
+            .map_err(|status| {
+                eprintln!(
+                    "ruya-gamedata: Import: scan {scan} is no longer held ({})",
+                    status.as_str()
+                );
+                Status::NotFound
+            })?;
     }
-    let (job, control) = jobs.start(owner, title, now_secs())?;
+    let (job, control) = jobs.start(owner, title, to_stage, now_secs())?;
     let mut run = io(&job);
     let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared), job.clone());
     let wanted = args.wanted;
@@ -1367,6 +1373,9 @@ mod tests {
 
     impl ImportIo for ImportByScan {
         type Conn = crate::import::tests::FakeConn;
+        fn millis(&self) -> u64 {
+            0
+        }
         fn free_bytes(&self) -> std::io::Result<u64> {
             Ok(10 << 30)
         }
@@ -1501,9 +1510,9 @@ mod tests {
         let iface = iface_in(state.path());
         let now = Instant::now();
         let (scan, _) = iface.scans().start("v1", now).unwrap();
-        iface
-            .scans()
-            .finish(&scan, crate::scan::Summary::ended("ok", ""), now);
+        let mut found = crate::scan::Summary::ended("ok", "");
+        found.to_stage = [("nes".to_owned(), 500), (String::new(), 9000)].into();
+        iface.scans().finish(&scan, found, now);
         let args: HashMap<String, OwnedValue> = [
             ("scan", Value::from(scan.clone())),
             ("systems", Value::from(vec!["nes".to_owned()])),
@@ -1556,6 +1565,11 @@ mod tests {
         let record = iface.jobs().list().unwrap().into_iter().last().unwrap().1;
         assert_eq!(<&str>::try_from(&*record["id"]).unwrap(), job);
         assert_eq!(<&str>::try_from(&*record["status"]).unwrap(), "ok");
+        assert_eq!(
+            u64::try_from(&*record["bytes_total"]).unwrap(),
+            500,
+            "the job's total is what the scan found of the chosen systems"
+        );
         let index = world.lock().unwrap().reread();
         let systems: Vec<String> = index.all().iter().map(|e| e.system.clone()).collect();
         assert_eq!(systems, ["nes"], "the index gains the chosen group only");

@@ -39,7 +39,7 @@
 //! member; no spawn, no bus call, no file read or written (the drive is the helper's to read). A
 //! `ScanResult` reads memory only (at most N+1 system rows, 16 incomplete sets and 16 problems).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,7 +47,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
-use ruya_romimport_wire::wire::{self, Message, ScanDone, ScanEntry, ScanIncomplete, ScanMember};
+use ruya_romimport_wire::wire::{
+    self, Message, ScanDone, ScanEntry, ScanIncomplete, ScanMember, Wanted,
+};
 use ruya_romimport_wire::{Failure, Problem};
 use ruya_systems::Systems;
 
@@ -114,6 +116,9 @@ pub struct Summary {
     pub counts: Counts,
     /// systems.toml's order, `""` last; only groups with a game.
     pub systems: Vec<SystemRow>,
+    /// What an import stages of each group with an entry: the bytes of its entries, the duplicates
+    /// too (never served; [`Scans::take`] sums the chosen ones as the job's `bytes_total`).
+    pub to_stage: BTreeMap<String, u64>,
     /// At most [`MAX_INCOMPLETE`], in the walk's order.
     pub incomplete: Vec<ScanIncomplete>,
     /// The first [`MAX_NAMED`], in the walk's order (`counts.problems` counts them all).
@@ -128,6 +133,7 @@ impl Summary {
             reason,
             counts: Counts::default(),
             systems: Vec::new(),
+            to_stage: BTreeMap::new(),
             incomplete: Vec::new(),
             problems: Vec::new(),
         }
@@ -175,6 +181,23 @@ pub struct Scans {
 fn poisoned<T>(_: T) -> Status {
     eprintln!("ruya-gamedata: the held scan's lock is poisoned");
     Status::Failed
+}
+
+/// The rule of [`Scans::claim`].
+fn claimed<'a>(held: &'a Option<Held>, id: &str, volume: &str) -> Result<&'a Summary, Status> {
+    let h = held
+        .as_ref()
+        .filter(|h| h.id == id)
+        .ok_or(Status::NotFound)?;
+    match &h.progress {
+        Progress::Finished { summary, .. } if summary.status == STATUS_OK => {
+            if h.volume != volume {
+                return Err(Status::InvalidArgument);
+            }
+            Ok(summary)
+        }
+        _ => Err(Status::NotFound),
+    }
 }
 
 impl Scans {
@@ -263,29 +286,33 @@ impl Scans {
         }
     }
 
-    /// `Import`'s `scan`: the held scan `id` ended `ok` and is of `volume`, else `NotFound` (not
-    /// held, still running, not `ok`) or `InvalidArgument` (another volume). `take` drops it
-    /// (the import consumes it, A16 point 6); without, nothing changes (the check before
-    /// Devices1 is asked).
-    pub fn claim(&self, id: &str, volume: &str, take: bool, now: Instant) -> Result<(), Status> {
+    /// `Import`'s `scan`, checked before Devices1 is asked (nothing changes): the held scan `id`
+    /// ended `ok` and is of `volume`, else `NotFound` (not held, still running, not `ok`) or
+    /// `InvalidArgument` (another volume).
+    pub fn claim(&self, id: &str, volume: &str, now: Instant) -> Result<(), Status> {
+        let held = self.held(now)?;
+        claimed(&held, id, volume).map(|_| ())
+    }
+
+    /// [`Scans::claim`], and the scan is dropped (the import consumes it, A16 point 6): the bytes
+    /// an import of the groups of `wanted` stages, by what it found.
+    pub fn take(
+        &self,
+        id: &str,
+        volume: &str,
+        wanted: &Wanted,
+        now: Instant,
+    ) -> Result<u64, Status> {
         let mut held = self.held(now)?;
-        let h = held
-            .as_ref()
-            .filter(|h| h.id == id)
-            .ok_or(Status::NotFound)?;
-        if !matches!(&h.progress, Progress::Finished { summary, .. } if summary.status == STATUS_OK)
-        {
-            return Err(Status::NotFound);
+        let bytes = claimed(&held, id, volume)?
+            .to_stage
+            .iter()
+            .filter(|(group, _)| wanted.takes(group))
+            .fold(0u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
+        if let Some(h) = held.take() {
+            h.drop_now("an Import took it");
         }
-        if h.volume != volume {
-            return Err(Status::InvalidArgument);
-        }
-        if take {
-            if let Some(h) = held.take() {
-                h.drop_now("an Import took it");
-            }
-        }
-        Ok(())
+        Ok(bytes)
     }
 
     /// What Devices1 lists now (`devices::follow`; nothing when it has no owner): the held scan is
@@ -344,6 +371,8 @@ pub struct Tally {
     rows: Vec<SystemRow>,
     /// A group's place in `rows`.
     at: HashMap<String, usize>,
+    /// [`Summary::to_stage`].
+    to_stage: BTreeMap<String, u64>,
     incomplete: Vec<ScanIncomplete>,
     problems: Vec<NamedProblem>,
     /// Entries of a group systems.toml does not name (the helper reads the same file, so never):
@@ -377,6 +406,7 @@ impl Tally {
             counts: Counts::default(),
             rows,
             at,
+            to_stage: BTreeMap::new(),
             incomplete: Vec::new(),
             problems: Vec::new(),
             strays: 0,
@@ -394,15 +424,17 @@ impl Tally {
         row.room = e.members.iter().fold(row.room, |sum, m| {
             sum.saturating_add(m.size.div_ceil(BLOCK).saturating_mul(BLOCK))
         });
+        let bytes = e
+            .members
+            .iter()
+            .fold(0u64, |sum, m| sum.saturating_add(m.size));
+        let staged = self.to_stage.entry(e.group.clone()).or_default();
+        *staged = staged.saturating_add(bytes);
         if prediction.duplicate(&e.group, &e.members) {
             add(&mut self.counts.duplicates);
             add(&mut row.duplicates);
             return;
         }
-        let bytes = e
-            .members
-            .iter()
-            .fold(0u64, |sum, m| sum.saturating_add(m.size));
         add(&mut row.games);
         if e.discs > 1 {
             add(&mut row.multi_disc);
@@ -446,6 +478,7 @@ impl Tally {
             reason: "",
             counts,
             systems: self.rows.into_iter().filter(|r| r.games > 0).collect(),
+            to_stage: self.to_stage,
             incomplete: self.incomplete,
             problems: self.problems,
         }
@@ -715,7 +748,7 @@ mod tests {
             (
                 "an Import naming it",
                 |s, id, t| {
-                    assert_eq!(s.claim(id, "v1", true, t), Ok(()));
+                    assert_eq!(s.take(id, "v1", &Wanted::Every, t), Ok(0));
                     t
                 },
                 false,
@@ -723,7 +756,7 @@ mod tests {
             (
                 "an Import's check (nothing taken)",
                 |s, id, t| {
-                    assert_eq!(s.claim(id, "v1", false, t), Ok(()));
+                    assert_eq!(s.claim(id, "v1", t), Ok(()));
                     t
                 },
                 true,
@@ -789,11 +822,7 @@ mod tests {
                 assert_eq!(found, Ok(View::Finished(ok_summary())), "{what}");
             } else {
                 assert_eq!(found, Err(Status::NotFound), "{what}");
-                assert_eq!(
-                    scans.claim(&id, "v1", false, at),
-                    Err(Status::NotFound),
-                    "{what}"
-                );
+                assert_eq!(scans.claim(&id, "v1", at), Err(Status::NotFound), "{what}");
                 assert_eq!(scans.cancel(&id, at), Status::NotFound, "{what}");
             }
         }
@@ -819,11 +848,7 @@ mod tests {
         let t0 = Instant::now();
         let scans = Scans::default();
         let (a, control_a) = scans.start("v1", t0).unwrap();
-        assert_eq!(
-            scans.claim(&a, "v1", false, t0),
-            Err(Status::NotFound),
-            "it runs"
-        );
+        assert_eq!(scans.claim(&a, "v1", t0), Err(Status::NotFound), "it runs");
         let (b, control_b) = scans.start("v1", t0).unwrap();
         assert!(control_a.cancelled(), "a new Scan cancels the running one");
         scans.finish(&a, ok_summary(), t0);
@@ -848,21 +873,18 @@ mod tests {
         ] {
             let (id, _) = scans.start("v1", t0).unwrap();
             scans.finish(&id, Summary::ended(status, ""), t0);
-            assert!(scans.claim(&id, "v2", false, t0).is_err(), "{status}");
+            assert!(scans.claim(&id, "v2", t0).is_err(), "{status}");
             if status == STATUS_OK {
                 assert_eq!(
-                    scans.claim(&id, "v2", true, t0),
+                    scans.take(&id, "v2", &Wanted::Every, t0),
                     Err(Status::InvalidArgument),
                     "another volume"
                 );
                 assert!(scans.result(&id, t0).is_ok(), "a refused take keeps it");
             }
-            assert_eq!(scans.claim(&id, "v1", false, t0), want, "{status}");
+            assert_eq!(scans.claim(&id, "v1", t0), want, "{status}");
         }
-        assert_eq!(
-            scans.claim("scan-99", "v1", false, t0),
-            Err(Status::NotFound)
-        );
+        assert_eq!(scans.claim("scan-99", "v1", t0), Err(Status::NotFound));
     }
 
     use crate::import::tests::FakeConn;
@@ -1116,6 +1138,33 @@ mod tests {
             .map(|r| (r.system.as_str(), r.bytes, r.duplicates, r.room))
             .collect();
         assert_eq!(rows, [("nes", 4097, 0, 2 * 4096), ("", 4097, 1, 3 * 4096)]);
+    }
+
+    /// RUY-1877: what an import that takes a scan has to copy is the bytes of every entry of its
+    /// groups, a duplicate's too (it is staged before the mover tells), also of a group that has
+    /// nothing but duplicates and so no row.
+    #[test]
+    fn a_taken_scan_says_the_bytes_of_the_chosen_groups() {
+        let (view, _) = run_scan(&mut FakeIo::new(vec![
+            Message::ScanEntry(file("nes", "Zelda.nes", 4097)),
+            Message::ScanEntry(file("nes", "Mario.nes", 3)),
+            // The collection has it: a duplicate, the only entry of its group.
+            Message::ScanEntry(file("", "Mystery.iso", 7)),
+            done(ScanDone::default()),
+        ]));
+        let View::Finished(found) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(found.systems.len(), 1, "no row for a group of duplicates");
+        let t0 = Instant::now();
+        let only = |g: &str| Wanted::Only(vec![g.to_owned()]);
+        for (wanted, bytes) in [(only("nes"), 4100), (only(""), 7), (Wanted::Every, 4107)] {
+            let scans = Scans::default();
+            let (id, _) = scans.start("v1", t0).unwrap();
+            scans.finish(&id, found.clone(), t0);
+            assert_eq!(scans.take(&id, "v1", &wanted, t0), Ok(bytes), "{wanted:?}");
+            assert_eq!(scans.claim(&id, "v1", t0), Err(Status::NotFound), "taken");
+        }
     }
 
     /// The wire checks only a path's length, so gamedata makes a problem's names plain itself: a

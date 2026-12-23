@@ -767,12 +767,13 @@
            state        s  "queued", "running", "paused" or "finished"
            status       s  how a finished job ended, a word of the job vocabulary; "" before
            reason       s  why it is paused or failed, a word; "" otherwise
-           phase        s  the step it is in: "scan" (the drive is read) or "copy" (the files are
-                           copied in); CancelJob has an effect only in "scan"
-           percent      u  0 to 100
+           phase        s  the step it is in: "scan" (the drive is looked at), "copy" (the files are
+                           copied from it) or "add" (they are put into the collection); CancelJob has
+                           an effect in "scan" and "copy"
+           percent      u  0 to 100; 100 only once it ended "ok"
            bytes_done   t  bytes done
-           bytes_total  t  bytes in all
-           rate_bps     t  bytes a second now
+           bytes_total  t  bytes in all; 0 while that is not known
+           rate_bps     t  bytes a second now, 0 when unknown
            eta_s        u  seconds left, 0 when unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it finished; 0 before
@@ -800,9 +801,9 @@
     </method>
 
     <!-- Cancels the job `job`: an admin's profile any job, any other profile only the jobs it
-         started (GameData1 applies the rule to the caller's profile). It stops an import only in
-         phase "scan", which then adds nothing; in "copy" it answers "ok" and the job ends as it
-         would. "ok", "not-an-app",
+         started (GameData1 applies the rule to the caller's profile). It stops an import in
+         the phases "scan" and "copy", which then adds nothing; in "add" it answers "ok" and the job
+         ends as it would. "ok", "not-an-app",
          "invalid-argument", "not-allowed" (also: not this profile's job), "not-found",
          "rate-limited", "failed". -->
     <method name="CancelJob">

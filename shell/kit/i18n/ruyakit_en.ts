@@ -304,6 +304,64 @@
     </message>
 </context>
 <context>
+    <name>ImportWords</name>
+    <message>
+        <location filename="../qml/ImportWords.qml" line="+14"/>
+        <source>Looking at the drive…</source>
+        <translation>Looking at the drive…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Adding to your library…</source>
+        <comment>An import&apos;s last step: the copied games are put into the player&apos;s library</comment>
+        <translation>Adding to your library…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Copying</source>
+        <translation>Copying</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 of %2</source>
+        <comment>Copy progress: the size copied, then the size of everything</comment>
+        <translation>%1 of %2</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1/s</source>
+        <comment>A copy rate: a size per second</comment>
+        <translation>%1/s</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n s left</source>
+        <comment>Time left of a job, seconds</comment>
+        <translation>
+            <numerusform>%n s left</numerusform>
+            <numerusform>%n s left</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min left</source>
+        <comment>Time left of a job, minutes</comment>
+        <translation>
+            <numerusform>%n min left</numerusform>
+            <numerusform>%n min left</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n h left</source>
+        <comment>Time left of a job, hours</comment>
+        <translation>
+            <numerusform>%n h left</numerusform>
+            <numerusform>%n h left</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>MovingBadge</name>
     <message>
         <location filename="../qml/MovingBadge.qml" line="+19"/>

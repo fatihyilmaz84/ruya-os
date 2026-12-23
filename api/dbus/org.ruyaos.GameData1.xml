@@ -651,16 +651,16 @@
          "no-space") before the drive is read. Otherwise the import helper ruya-romimport is handed
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
          unpacks, recognises the sets and stages their files, of the `systems` groups only when
-         `args` names them (phase "scan"); the mover then checks every staged file (an entry of
+         `args` names them (phase "scan" until the first file is copied, then "copy"); the mover then checks every staged file (an entry of
          another group is refused, "not-chosen", where an archive's entry belongs to the group its
          names give, the scan's row for it, ADR-048 A25 point 3; a disc image's group is decided
          again by its signature, a set's by the signature of its staged boot track, and an
          archive's disc image, the scan's "" row, is filed under that signature, or, when none
          holds, dropped as not a game: its staged copy removed, journalled "not-a-game", no
-         problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a disc
+         problem; ADR-048 A18 and A20 point 6), puts each set into the collection whole (a disc
          image or a set whose boot track's copy then signs as another group is refused,
          "signature-mismatch", and nothing of its set is left) and writes the index once (phase
-         "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set the
+         "add"); the added entries go out in EntriesChanged's `added`, each set once. A set the
          helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete,
          FixMatch and SetSystem answer "busy" while its sets are copied in.
@@ -694,13 +694,23 @@
                            refused, broke its wire or stopped answering), "collection-failed" (the
                            collection's free space or index could not be read or its plan
                            written); "" otherwise
-           phase        s  "scan" (the drive is read and its sets staged) or "copy" (the sets are
-                           copied into the collection)
-           percent      u  100 once it ended "ok", else 0 (unknown)
-           bytes_done   t  the bytes the helper staged so far
-           bytes_total  t  the bytes of the sets the helper found (from phase "copy"); 0 before
-           rate_bps     t  0 (unknown)
-           eta_s        u  0 (unknown)
+           phase        s  what the player waits for (ADR-048 A41): "scan" (the drive is looked at,
+                           nothing is copied yet), "copy" (the games are copied from the drive, the
+                           long part; also inside one large file) or "add" (they are put into the
+                           collection, mostly under a second; CancelJob comes too late). The phase it
+                           ended in once it is finished
+           percent      u  bytes_done of bytes_total, at most 99; 0 while bytes_total is 0; 100 once
+                           it ended "ok" and only then
+           bytes_done   t  the bytes of the games that are behind it, copied or refused, the file
+                           being copied included; never more than bytes_total when that is known,
+                           never less than before; bytes_total in "add"
+           bytes_total  t  the bytes of every game of the chosen `systems` that the scan of `args`
+                           found, the ones the collection has already too (they are copied before that
+                           is certain), from the job's start on. An Import without a scan: 0 (unknown)
+                           until "add", then the bytes of the games it copied. It never shrinks
+           rate_bps     t  bytes a second in "copy", smoothed over about 5 s; 0 while unknown (the
+                           first second, 10 s without a byte) and outside "copy"
+           eta_s        u  seconds left at that rate; 0 while unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
            added        u  the games it added to the collection, each set once; the ones that still
@@ -742,8 +752,8 @@
     <!-- Cancels the job `job` for `profile`, an admin when `admin` (A12.1 point 5 on the actor its
          caller names, A12.2 point 1): an admin any job, any other profile only the jobs it
          started; an empty or malformed profile none ("not-allowed"). A running job ends
-         "cancelled": while the helper reads the drive its connection is closed at once; once its
-         sets are being copied in it is no longer cancelled and ends as it would (JobChanged tells).
+         "cancelled" and adds nothing: in the phases "scan" and "copy" the helper's connection is
+         closed at once; in "add" it is no longer cancelled and ends as it would (JobChanged tells).
          A finished job is "ok" and stays as it ended. Statuses: "ok", "not-allowed", "not-found",
          "failed". -->
     <method name="CancelJob">

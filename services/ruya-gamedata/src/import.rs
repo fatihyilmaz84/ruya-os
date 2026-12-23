@@ -4,19 +4,20 @@
 //!
 //! 1. **Room:** /var must hold more than the 2 GiB reserve (`ruya_ids::ROM_RESERVE_BYTES`, the
 //!    mover's `statvfs`), else the job ends `failed`, `no-space`, before the drive is read.
-//! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
+//! 2. **The helper** (phase `scan`, then `copy` from its first `progress` on): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
 //!    `ruya-romimport`'s socket is made and the request (wire version 4: an import of the groups
 //!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
 //!    6) sent with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
-//!    `failed`: each `problem` kept for the job (counted, the first ones named), `progress` its `bytes_done`, each `entry` a set
+//!    `failed`: each `problem` kept for the job (counted, the first ones named), `progress` its `bytes_done` and rate
+//!    ([`RomJob::copied`](crate::jobs::RomJob::copied)), each `entry` a set
 //!    for the mover. A connection that ends after an `archive` message without `done` or `failed`
 //!    is `bad-archive`, a problem naming that archive; one that ends otherwise, breaks the wire (a scan's message included),
 //!    refuses (`no-systems` too: the helper cannot read systems.toml, an image fault the player
 //!    cannot mend) or stops answering for [`WAIT`] is `helper-failed`.
-//! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
+//! 3. **The mover** (phase `add`): `mover::import` clones or copies the sets in under the changes' lock and
 //!    writes the index once (an entry of a group not chosen, the same `wanted`, is its `not-chosen`); each refused set's problem goes to the job after the helper's, a set
 //!    dropped as no game to its `not_games` beside those `done` counted, the added ids go
 //!    out in `EntriesChanged`.
@@ -35,8 +36,9 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ruya_jobs::rate::Rate;
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 use ruya_romimport_wire::names::shown;
 use ruya_romimport_wire::wire::{self, Message, Wanted, MAX_MESSAGE};
@@ -44,7 +46,7 @@ use ruya_romimport_wire::{Failure, Problem, Refusal};
 
 use crate::collection::Shared;
 use crate::jobs::{
-    Control, Jobs, PHASE_COPY, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
+    Control, Jobs, PHASE_SCAN, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
     REASON_NO_SPACE,
 };
 use crate::mover::{Moved, Outcome, StagedEntry, StagedMember};
@@ -254,6 +256,8 @@ pub(crate) fn ask_helper(
 /// What one job does outside its own logic (module docs): [`HelperRun`] on Linux, a fake in tests.
 pub trait ImportIo {
     type Conn: Exchange;
+    /// A monotonic clock in milliseconds (the rate of the copy is read against it).
+    fn millis(&self) -> u64;
     /// The bytes free on /var for the service (`fsio::free_bytes` of the collection).
     fn free_bytes(&self) -> io::Result<u64>;
     /// Make the job's staging folder, connect to the helper and send `request` with the drive's
@@ -318,8 +322,16 @@ fn steps<I: ImportIo>(
             return (STATUS_FAILED, REASON_HELPER);
         }
     };
+    let mut rate = Rate::default();
+    let mut phase = PHASE_SCAN;
     let mut heard = hear(&mut conn, &mut |bytes| {
-        jobs.update(id, false, |job| job.bytes_done = bytes);
+        let now = io.millis();
+        // The first one starts the copy, which is written to the table as every phase is.
+        let first = phase == PHASE_SCAN;
+        jobs.update(id, first, |job| {
+            job.copied(bytes, &mut rate, now);
+            phase = job.phase;
+        });
     });
     drop(conn);
     control.on_cancel(None);
@@ -353,10 +365,7 @@ fn steps<I: ImportIo>(
         .iter()
         .flat_map(|e| &e.members)
         .fold(0u64, |sum, m| sum.saturating_add(m.size));
-    jobs.update(id, true, |job| {
-        job.phase = PHASE_COPY;
-        job.bytes_total = total;
-    });
+    jobs.update(id, true, |job| job.adding(total));
     let added = u64::try_from(clock()).unwrap_or(0);
     let moved = match io.copy_in(shared, &heard.entries, added, wanted) {
         Ok(moved) => moved,
@@ -390,6 +399,8 @@ pub struct HelperRun {
     pub folders: crate::dbus::Folders,
     /// The helper's uid: every staged file must be its.
     pub helper_uid: u32,
+    /// When the job started: `millis` counts from here.
+    pub since: Instant,
     pub added: Added,
 }
 
@@ -398,6 +409,10 @@ pub type Added = Box<dyn Fn(&[String]) + Send>;
 
 impl ImportIo for HelperRun {
     type Conn = Client;
+
+    fn millis(&self) -> u64 {
+        u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
 
     fn free_bytes(&self) -> io::Result<u64> {
         crate::fsio::free_bytes(&self.folders.collection)
@@ -494,7 +509,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::index::Index;
-    use crate::jobs::{Change, RomJob, PHASE_SCAN};
+    use crate::jobs::{Change, RomJob, PHASE_ADD, PHASE_COPY};
     use crate::mover::Problem;
     use crate::refusals::NamedProblem;
     use ruya_jobs::record::REASON_INTERRUPTED;
@@ -503,7 +518,7 @@ pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
-    use zbus::zvariant::Value;
+    use zbus::zvariant::{OwnedValue, Value};
 
     use crate::jobs::tests::NOW;
 
@@ -749,6 +764,10 @@ pub(crate) mod tests {
         after_a_crash: Option<Dict>,
         /// The job after the run.
         job: Option<RomJob>,
+        /// The job's bytes as its scan found them (0: no scan).
+        total: u64,
+        /// The clock: a second later at each look.
+        millis: std::cell::Cell<u64>,
     }
 
     impl Fake {
@@ -774,12 +793,18 @@ pub(crate) mod tests {
                 table: std::path::PathBuf::new(),
                 after_a_crash: None,
                 job: None,
+                total: 0,
+                millis: std::cell::Cell::default(),
             }
         }
     }
 
     impl ImportIo for Fake {
         type Conn = FakeConn;
+        fn millis(&self) -> u64 {
+            self.millis.set(self.millis.get() + 1000);
+            self.millis.get()
+        }
         fn free_bytes(&self) -> io::Result<u64> {
             match &self.free {
                 Ok(n) => Ok(*n),
@@ -846,7 +871,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
-        let (id, control) = jobs.start("p1", "STICK", NOW).unwrap();
+        let (id, control) = jobs.start("p1", "STICK", fake.total, NOW).unwrap();
         if fake.cancel_in_mover {
             let control = Arc::clone(&control);
             fake.on_copy = Some(Box::new(move || control.cancel()));
@@ -878,7 +903,8 @@ pub(crate) mod tests {
     }
 
     /// A job the helper finished: the mover copies the sets in, the refused one is a problem of
-    /// the job, it ends ok with its final state announced last; phases scan then copy.
+    /// the job, it ends ok with its final state announced last; phases scan, copy, add. Without a
+    /// scan its total is 0 until the helper is done, then what the sets hold.
     #[test]
     fn a_job_scans_copies_and_ends_ok() {
         let mut fake = Fake::new(vec![
@@ -894,16 +920,114 @@ pub(crate) mod tests {
         assert_eq!(fake.copied, Some(2));
         assert_eq!(word(&record, "status"), "ok");
         assert_eq!(word(&record, "reason"), "");
-        assert_eq!(word(&record, "phase"), PHASE_COPY);
+        assert_eq!(word(&record, "phase"), PHASE_ADD);
         assert_eq!(&*record["bytes_total"], &Value::from(20u64));
-        assert_eq!(&*record["bytes_done"], &Value::from(10u64));
-        let phases: Vec<String> = seen.iter().map(|c| word(&c.record, "phase")).collect();
-        assert_eq!(phases.first().map(String::as_str), Some(PHASE_SCAN));
-        assert!(phases.contains(&PHASE_COPY.to_owned()));
+        assert_eq!(&*record["bytes_done"], &Value::from(20u64));
+        let mut phases: Vec<String> = seen.iter().map(|c| word(&c.record, "phase")).collect();
+        phases.dedup();
+        assert_eq!(phases, [PHASE_SCAN, PHASE_COPY, PHASE_ADD]);
+        let copy = &seen
+            .iter()
+            .find(|c| word(&c.record, "phase") == PHASE_COPY)
+            .expect("it copied")
+            .record;
+        assert_eq!(figures(copy), [0, 10, 0, 0, 0], "the total is not known");
         assert!(seen.last().unwrap().last);
         assert_eq!(seen.iter().filter(|c| c.last).count(), 1);
         assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
         assert_eq!(&*record["percent"], &Value::from(100u32));
+    }
+
+    /// percent, bytes_done, bytes_total, rate_bps, eta_s.
+    fn figures(d: &Dict) -> [u64; 5] {
+        let small = |v: &OwnedValue| u64::from(u32::try_from(&**v).expect("a u"));
+        let large = |v: &OwnedValue| u64::try_from(&**v).expect("a t");
+        [
+            small(&d["percent"]),
+            large(&d["bytes_done"]),
+            large(&d["bytes_total"]),
+            large(&d["rate_bps"]),
+            small(&d["eta_s"]),
+        ]
+    }
+
+    /// RUY-1877: a job of one large file whose scan found 1 GB, told of ten times at 100 MB a second:
+    /// its total is there from the start, its share, rate and time left follow the copy, the rate
+    /// 0 until there is one; a helper that says more than the total (an archive's files beside a
+    /// set) or less than before moves nothing past it or back; `add` has no copy left, and only the
+    /// job that ended ok says 100.
+    #[test]
+    fn one_large_file_shows_how_far_it_is() {
+        const MB: u64 = 1_000_000;
+        let progress = |bytes| {
+            msg(&Message::Progress {
+                files: 0,
+                bytes: bytes * MB,
+            })
+        };
+        let mut messages: Vec<_> = (0..10).map(|n| progress(n * 100)).collect();
+        messages.extend([progress(1200), progress(700)]);
+        messages.push(msg(&Message::Entry(entry(
+            EntryKind::File,
+            &["a.nes"],
+            0,
+            1,
+        ))));
+        messages.push(done(1));
+        let mut fake = Fake::new(messages);
+        fake.total = 1000 * MB;
+        let (record, seen) = run_job(&mut fake);
+        let of = |phase: &str| -> Vec<[u64; 5]> {
+            seen.iter()
+                .filter(|c| !c.last && word(&c.record, "phase") == phase)
+                .map(|c| figures(&c.record))
+                .collect()
+        };
+        assert_eq!(of(PHASE_SCAN), [[0, 0, 1000 * MB, 0, 0]]);
+        let mut want = vec![[0, 0, 1000 * MB, 0, 0]];
+        want.extend((1..10).map(|n| [n * 10, n * 100 * MB, 1000 * MB, 100 * MB, 10 - n]));
+        let copy = of(PHASE_COPY);
+        assert_eq!(copy[..10], want);
+        for after in &copy[10..] {
+            assert_eq!(after[..3], [99, 1000 * MB, 1000 * MB]);
+            assert_eq!(after[4], 0, "nothing is left");
+        }
+        for add in of(PHASE_ADD) {
+            assert_eq!(add, [99, 1000 * MB, 1000 * MB, 0, 0]);
+        }
+        assert_eq!(figures(&record), [100, 1000 * MB, 1000 * MB, 0, 0]);
+    }
+
+    /// A job cancelled, or whose drive is pulled, while a file is copied ends as it did before it
+    /// told its bytes: with what it had reached, no rate and never 100.
+    #[test]
+    fn a_job_that_ends_inside_a_file_keeps_what_it_reached() {
+        let half = || {
+            msg(&Message::Progress {
+                files: 0,
+                bytes: 500,
+            })
+        };
+        let failed = msg(&Message::Failed(Failure::DriveUnreadable));
+        for (cancel, end, status, reason) in [
+            (true, None, "cancelled", ""),
+            (false, Some(failed), "failed", "drive-unreadable"),
+        ] {
+            let mut fake = Fake::new(
+                [Some(half()), Some(half()), end]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            );
+            fake.total = 1000;
+            fake.cancel_in_helper = cancel;
+            let (record, _) = run_job(&mut fake);
+            assert_eq!(word(&record, "status"), status);
+            assert_eq!(word(&record, "reason"), reason);
+            assert_eq!(word(&record, "phase"), PHASE_COPY);
+            assert_eq!(figures(&record), [50, 500, 1000, 0, 0]);
+            assert_eq!(fake.copied, None, "the mover is not run");
+        }
     }
 
     /// What the finished job names: (code, file, member).

@@ -10,13 +10,13 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>While %1 is being looked at, cancelling adds nothing.</source>
-        <translation>While %1 is being looked at, cancelling adds nothing.</translation>
+        <source>If you cancel now, no game from %1 is added.</source>
+        <translation>If you cancel now, no game from %1 is added.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>While the drive is being looked at, cancelling adds nothing.</source>
-        <translation>While the drive is being looked at, cancelling adds nothing.</translation>
+        <source>If you cancel now, no game from the drive is added.</source>
+        <translation>If you cancel now, no game from the drive is added.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -233,12 +233,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+339"/>
+        <location line="+337"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-331"/>
+        <location line="-329"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -268,7 +268,7 @@
         <translation>This page may be out of date. Open the game again to update it.</translation>
     </message>
     <message>
-        <location line="+311"/>
+        <location line="+309"/>
         <source>Not identified</source>
         <translation>Not identified</translation>
     </message>
@@ -294,12 +294,12 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+25"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+45"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
@@ -367,13 +367,13 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+79"/>
+        <location line="+57"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
         <translation>%1 %</translation>
     </message>
     <message>
-        <location line="-70"/>
+        <location line="-48"/>
         <source>The import was interrupted. Start it again.</source>
         <translation>The import was interrupted. Start it again.</translation>
     </message>
@@ -402,62 +402,13 @@
         <source>Some files could not be copied. Try again.</source>
         <translation>Some files could not be copied. Try again.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>%n s left</source>
-        <comment>Time left of a job, seconds</comment>
-        <translation>
-            <numerusform>%n s left</numerusform>
-            <numerusform>%n s left</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>%n min left</source>
-        <comment>Time left of a job, minutes</comment>
-        <translation>
-            <numerusform>%n min left</numerusform>
-            <numerusform>%n min left</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>%n h left</source>
-        <comment>Time left of a job, hours</comment>
-        <translation>
-            <numerusform>%n h left</numerusform>
-            <numerusform>%n h left</numerusform>
-        </translation>
-    </message>
     <message>
         <location line="+6"/>
-        <source>Looking at the drive…</source>
-        <translation>Looking at the drive…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Copying</source>
-        <translation>Copying</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>%1 of %2</source>
-        <comment>Copy progress: the size copied, then the size of everything</comment>
-        <translation>%1 of %2</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>%1/s</source>
-        <comment>A copy rate: a size per second</comment>
-        <translation>%1/s</translation>
-    </message>
-    <message>
-        <location line="+5"/>
         <source>another profile started it</source>
         <translation>another profile started it</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
         <source>Done</source>
         <translation>Done</translation>
     </message>
@@ -470,7 +421,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+120"/>
+        <location filename="../qml/RomJobs.qml" line="+114"/>
         <source>just now</source>
         <translation>just now</translation>
     </message>
@@ -1013,7 +964,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+180"/>
+        <location filename="../qml/RomSheet.qml" line="+181"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>

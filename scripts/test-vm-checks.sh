@@ -5839,6 +5839,23 @@ if tool == "busctl":
         for n in (1, 2, 2, 3, 4) if "scan_twice" in bugs else (1, 2, 3, 4):
             print(json.dumps({"type": "signal", "member": "ScanFinished", "payload": var("s", ["scan-%d" % (made + n)])}))
         sys.exit(0)
+    slow = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-progress", "Slow.nes")
+    if "monitor" in args and os.path.exists(slow):
+        # RUY-1877 (progress): the job's JobChanged, its bytes as the helper tells them once a second. progress_whole: a
+        # file is told when it is there (what the owner saw); _grows: the total is what was read; _back: a value falls;
+        # _zero: the percent stays 0 until the end; _no_rate: neither rate nor time left.
+        size = os.path.getsize(slow)
+        shares = (0, 1) if "progress_whole" in bugs else (0, .2, .5, .4, .8, 1) if "progress_back" in bugs else (0, .2, .5, .8, 1)
+        rows = [("running", "scan", 0)] + [("running", "copy", int(size * k)) for k in shares] + [("running", "add", size), ("finished", "add", size)]
+        for state, phase, done in rows:
+            total = done if "progress_grows" in bugs else size
+            told = phase == "copy" and 0 < done < size and "progress_no_rate" not in bugs
+            print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", ["check", {
+                "id": var("s", "job-1"), "state": var("s", state), "status": var("s", "ok" if state == "finished" else ""),
+                "phase": var("s", phase), "bytes_done": var("t", done), "bytes_total": var("t", total),
+                "percent": var("u", 0 if "progress_zero" in bugs else min(99, done * 100 // total) if total else 0),
+                "rate_bps": var("t", 20000000 if told else 0), "eta_s": var("u", 9 if told else 0)}])}))
+        sys.exit(0)
     if "monitor" in args:
         if "no_signals" in bugs:
             print("withheld: JOB check job-1 finished ok")   # the line the check waits for (ADR-058); none of the job's signals
@@ -5984,6 +6001,10 @@ if tool == "busctl":
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2203 (ntfs)
             row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", 256), "unchecked": var("u", 0)}
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [] if "ntfs_empty" in bugs else [row], [], []])))
+        elif os.path.isfile(slow):
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-1877 (progress)
+            row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", os.path.getsize(slow)), "unchecked": var("u", 0)}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [row], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes")):
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2204 (room)
             size = os.path.getsize(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-room", "Big.nes"))
@@ -6086,7 +6107,7 @@ if tool == "busctl":
                         else:
                             open(os.path.join(filing, "Big.nes"), "wb").truncate(1 << 30)
                 elif kind == "ntfs":
-                    doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
+                    doc["entries"].append(one("9" * 32, "nes", "Slow.nes" if os.path.isfile(slow) else "Ruya.nes"))
                 elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
                     # RUY-2060: the entries of the groups `systems` names, every one without it (systems_lost: as if the
                     # check gave none; zip_not_chosen: no archive's, as the mover that chose each by the "" row).
@@ -6136,7 +6157,7 @@ if tool == "busctl":
             shutil.rmtree(os.path.dirname(staged), ignore_errors=True)
         rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "running" if os.path.isdir(filing) else "finished"),
                "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
-               "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
+               "phase": var("s", "scan" if "job_failed" in bugs else "add")}
         if "mine_served" in bugs:
             rec["mine"] = var("b", True)
         # What the import did (RUY-1960): added, duplicates, not_games, problems.
@@ -6668,6 +6689,7 @@ cat > "$rt/bin/df" <<SHIMEOF
 echo "a header"
 case ",\$FAKE_BUG,:\$*" in
     *,room_full,*=avail*) echo " 3000M" ;;
+    *,progress_full,*=avail*) echo " 900M" ;;
     *=avail*) echo " 90000M" ;;
     *) if [ ! -d "$rt/coll/nes/.88888888888888888888888888888888" ]; then echo " 100M"
        else case ",\$FAKE_BUG," in *,room_two_copies,*) echo " 2148M" ;; *) echo " 1124M" ;; esac; : > "$rt/room-seen"; fi ;;
@@ -6726,7 +6748,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
-        FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
+        ROMS_PROGRESS_MIB=1 ROMS_SCSI_DEBUG="$rt/scsi_debug" ROMS_DROP_CACHES="$rt/drop_caches" FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
 # mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
@@ -7024,14 +7046,14 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: the helper's journal names the problem member-missing with its file" "PASS: the helper's journal names the problem nested-archive with its file" \
     "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
-    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the seven new ids" \
+    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its last phase (add)" "PASS: EntriesChanged carried the seven new ids" \
     "PASS: ruya-platform may not call JobProblems (the shell's)" "PASS: JobProblems (as ruya-shell) names the three problems from the drive's root" \
     "PASS: ListJobs names no file of the drive" "PASS: JobProblems of no job is not-found" "PASS: a second import of the stick adds nothing" \
     "PASS: its JobProblems has the three problems first, then the seven duplicates" "PASS: the zipped disc image is the one game the scan could not check" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
     "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
     "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" \
-    "PASS: Import of the scan with systems [nes] answers ok and a job id" "PASS: the zipped import's job finished ok in its copy phase" \
+    "PASS: Import of the scan with systems [nes] answers ok and a job id" "PASS: the zipped import's job finished ok in its last phase (add)" \
     "PASS: the zipped cartridge is filed under the chosen nes, and nothing else" "PASS: the zipped cartridge is deleted again" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
@@ -7069,8 +7091,8 @@ for case in "journal_names:FAIL: the helper's journal names a file that is no pr
     "journal_gdi:FAIL: the helper's journal names a file that is no problem" "journal_pregap:FAIL: the helper's journal names a file that is no problem" \
     "down:FAIL: ruya-romimport.socket is not active" \
     "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
-    "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
-    "mine_served:FAIL: the job finished ok in its copy phase" "counts_lost:FAIL: the job finished ok in its copy phase" \
+    "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its last phase (add)" \
+    "mine_served:FAIL: the job finished ok in its last phase (add)" "counts_lost:FAIL: the job finished ok in its last phase (add)" \
     "dups_problems:FAIL: a second import of the stick adds nothing" "names_listed:FAIL: ListJobs names a file of the drive"; do
     roms_case import "$case"
 done
@@ -7120,7 +7142,7 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
     "PASS: the encrypted zip is the one problem, named from the drive's root" \
     "PASS: a second Scan replaces the first" "PASS: Import of the scan with systems [gb] answers ok and a job id" \
-    "PASS: its job finished ok in its copy phase" "PASS: the index gains exactly the gb entry, nothing of the other groups" \
+    "PASS: its job finished ok in its last phase (add)" "PASS: the index gains exactly the gb entry, nothing of the other groups" \
     "PASS: the import took the scan" "PASS: CancelScan of the held scan is ok" "PASS: a cancelled scan is not-found" \
     "PASS: CancelScan of a dropped scan is not-found" "PASS: the unplug drops the held scan" "PASS: the stick is mounted again" \
     "PASS: Import of the dropped scan is not-found" "PASS: ScanFinished came once for scan-1" "PASS: ScanFinished came once for scan-2" \
@@ -7217,7 +7239,7 @@ for want in "PASS: the helper's scan files the synthetic xiso as xbox by its sig
     "PASS: the helper's scan files the synthetic PlayStation .bin as psx by its iso9660 lookup" \
     "PASS: the helper's scan files the synthetic PS2 .iso as ps2 by its iso9660 lookup" "PASS: the scan ends with three files and no problem" \
     "PASS: ruya-shell's Scan answers ok and a scan id" "PASS: the scan's rows are ps2, psx and xbox, with each disc's bytes" \
-    "PASS: Import of the scan with systems [xbox, psx, ps2] answers ok and a job id" "PASS: its job finished ok in its copy phase" \
+    "PASS: Import of the scan with systems [xbox, psx, ps2] answers ok and a job id" "PASS: its job finished ok in its last phase (add)" \
     "PASS: the index gains exactly the three discs, each under its system" "PASS: Signed.iso is in the collection's xbox/<id>/" \
     "PASS: Ps1.bin is in the collection's psx/<id>/" "PASS: Ps2.iso is in the collection's ps2/<id>/" "ALL CHECKS PASSED"; do
     expect_contains "roms signature: $want" "$out" "$want"
@@ -7325,6 +7347,27 @@ sh -c : & gone=$!; wait "$gone"
 timeout 20 "$realpy" -I -c "$room_writer" "$rt/no-stage" "$rt/no-coll" Big.nes 1 "$rt/no-stop" m "$gone"; code=$?
 [ "$code" = 0 ] && pass "roms room: the writer ends with its check" || fail "roms room: the writer outlived its check (exit $code)"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job" "$rt"/coll/nes/{,.}88888888888888888888888888888888
+
+#@@ section roms-progress uses roms-fake
+# RUY-1877: progress, a large game from a slowed drive, judged by the job's signals.
+mkdir -p "$rt/scsi_debug"; rm -f "$rt/scsi_debug/ndelay" "$rt/drop_caches"
+out="$(roms progress)"
+for want in "PASS: the scan lists the game with its size" "PASS: the drive is slowed" "PASS: the slow import finished ok" \
+    "PASS: its bytes rose 3 times before they were all there" "PASS: they never fell back" "PASS: the total was the game's size" \
+    "PASS: the percent is the share of the bytes" "PASS: a rate and a time left were told" "ALL CHECKS PASSED"; do
+    expect_contains "roms progress: $want" "$out" "$want"
+done
+expect_lacks "roms progress: no FAIL when all is well" "$out" "FAIL"
+[ "$(cat "$rt/drop_caches" 2>/dev/null)" = 3 ] && pass "roms progress: the page cache was dropped, so the drive is read" || fail "roms progress: the page cache was not dropped"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/progress-signals" ] && pass "roms progress: the disk and the log are gone afterwards" || fail "roms progress: left the disk or its log"
+if grep -q 'Slow.nes' "$rt/state/index.json"; then fail "roms progress: the game is still in the index"; else pass "roms progress: the game is deleted again"; fi
+for case in "progress_whole:FAIL: its bytes rose 0 times before they were all there, want more than two" \
+    "progress_back:FAIL: they fell back" "progress_grows:FAIL: the total was not the game's size" \
+    "progress_zero:FAIL: the percent is not the share of the bytes" "progress_no_rate:FAIL: no signal had a rate and a time left" \
+    "job_failed:FAIL: the slow import finished ok" "progress_full:FAIL: less than 1024 MiB free"; do
+    roms_case progress "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/scsi_debug" "$rt/drop_caches"
 
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"

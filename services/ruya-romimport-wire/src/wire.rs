@@ -23,7 +23,13 @@
 //! - `2` archive: `path`. Sent before an archive is opened: when the connection then ends
 //!   without `done` or `failed`, that archive ended the helper (its parser ran out of
 //!   `MemoryMax` or the clock), and the client records it as `bad-archive`.
-//! - `3` progress: `files u32` (staged so far), `bytes u64`. At most once a second.
+//! - `3` progress: `files u32` (staged so far), `bytes u64` (the bytes of the import's entries that
+//!   are behind it, by the sizes a scan's `scan-entry` gives them: what is written of the file being
+//!   copied or unpacked now counts, and an entry that was refused counts whole). The first before
+//!   anything is staged (until then the drive is only looked at), then at most once a second, also
+//!   while one large file is written. Of a drive that did not change it comes to the sum of the scan's
+//!   entries of the wanted groups; while an archive that holds a set is unpacked it can be ahead by
+//!   the files beside the set, and is lower again once the archive is done.
 //! - `4` entry: `kind u8` ([`EntryKind`]), `path`, `inner` (the descriptor's or the file's),
 //!   `primary u16` (an index into the members), `boot u16` and `boot_at u64` (the member its
 //!   signature is read in and the byte it is read from, ADR-048 A29 point 3: a cue's boot track at

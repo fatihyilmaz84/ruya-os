@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room access manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -122,6 +122,11 @@
 #            writes the staged file. Meanwhile a writer that has held the staged file open since the helper made it writes
 #            into it once the filed one is whole (ADR-048 A11 point 4): the filed game keeps its old bytes. Needs
 #            3.75 GiB free; the game is deleted again
+#   progress a large game's import tells how far it is (RUY-1877): a 400 MiB nes game, real bytes on a disk of the ntfs
+#            mode's kind that is slowed after the scan (scsi_debug's ndelay: 30 ms for each command) with the page cache
+#            dropped, imported as the sheet does it. The JobChanged of its `copy` say, from the first, the whole size as
+#            bytes_total; more than two different bytes_done between nothing and all, never a lower one after a higher;
+#            the percent of those bytes; a rate and a time left. The game is deleted again. Needs about 460 MiB of RAM for the disk and 1 GiB free
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -240,6 +245,10 @@ roms_wait="${ROMS_WAIT:-60}"
 imp_wait="${ROMS_IMPORT_WAIT:-300}"
 mon_pause=1
 ntfs_label=RUYANTFS
+# progress: the size of its game, where scsi_debug's delay is set, and where the page cache is dropped.
+progress_mib="${ROMS_PROGRESS_MIB:-400}"
+scsi_debug_dir="${ROMS_SCSI_DEBUG:-/sys/bus/pseudo/drivers/scsi_debug}"
+drop_caches="${ROMS_DROP_CACHES:-/proc/sys/vm/drop_caches}"
 ntfs_loaded=0   # the ntfs mode loaded scsi_debug: ntfs_unplug takes it off again
 stage_group=ruya-romstage
 helpers="$work/helpers"
@@ -1517,8 +1526,8 @@ check_signature() {
     out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 3 xbox psx ps2)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [xbox, psx, ps2] answers ok and a job id"; else bad "Import of the scan with systems [xbox, psx, ps2]: '$out'"; fi
-    expect "its job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
-        '^check rom-import finished ok - copy no-mine added=3 duplicates=0 not_games=0 problems=0$'
+    expect "its job finished ok in its last phase (add), with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - add no-mine added=3 duplicates=0 not_games=0 problems=0$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the index gains exactly the three discs, each under its system" "$(echo "$added" | cut -d' ' -f2- | sort | tr '\n' ';')" \
@@ -1581,16 +1590,16 @@ for v in volumes:
 ' "$ntfs_label"
 }
 ntfs_listed() { [ -n "$(ntfs_volume)" ]; }
-# ntfs_plug <clean|dirty>: a blank removable disk appears, then an NTFS volume on it, written whole so that Devices1
+# ntfs_plug <clean|dirty> [<MiB>, default 64]: a blank removable disk appears, then an NTFS volume on it, written whole so that Devices1
 # sees it for the first time in the state it is to have.
 ntfs_plug() {
-    local img="$work/ntfs.img" disk
+    local img="$work/ntfs.img" disk mib="${2:-64}"
     if ntfs_disk_there; then bad "a scsi_debug disk is there already"; return 1; fi
-    mkdir -p "$work" && rm -f "$img" && truncate -s 64M "$img" && mkntfs -F -Q -q -L "$ntfs_label" "$img" >/dev/null 2>&1 \
+    mkdir -p "$work" && rm -f "$img" && truncate -s "${mib}M" "$img" && mkntfs -F -Q -q -L "$ntfs_label" "$img" >/dev/null 2>&1 \
         || { bad "cannot make an NTFS image at $img"; return 1; }
     [ "$1" = clean ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
     ntfs_loaded=1
-    modprobe scsi_debug dev_size_mb=64 removable=1 || { ntfs_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
+    modprobe scsi_debug dev_size_mb="$mib" removable=1 || { ntfs_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
     wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
     disk="$(ntfs_disk)"
     dd if="$img" of="$disk" bs=1M conv=fsync 2>/dev/null || { bad "cannot write the volume to $disk"; return 1; }
@@ -1626,11 +1635,11 @@ ntfs_unplug() {
     ntfs_loaded=0
 }
 
-# ntfs_ready clean|dirty: such a volume plugged in and listed mounted, its id in ntfs_vid and its mount point in ntfs_mp;
+# ntfs_ready clean|dirty [<MiB>]: such a volume plugged in and listed mounted, its id in ntfs_vid and its mount point in ntfs_mp;
 # else a FAIL line, and the drive is gone again.
 ntfs_ready() {
     local kind="$1" mounted_as
-    ntfs_plug "$kind" || return 1
+    ntfs_plug "$kind" "${2:-64}" || return 1
     wait_for "$roms_wait" ntfs_listed
     read -r ntfs_vid mounted_as ntfs_mp < <(ntfs_volume)
     # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
@@ -1657,7 +1666,7 @@ ntfs_volume_imports() {
     out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
-        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+        '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
     # shellcheck disable=SC2046 # the added ids, split on purpose
@@ -1742,7 +1751,7 @@ check_room() {
     out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the import of the big game finished ok" "$(job_wait "$job")" \
-        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+        '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
     : > "$work/room-stop"; wait "$watch" "$writer"
     peak="$(cat "$work/room-peak")"; rm -f "$work/room-stop" "$work/room-peak"
     if [ "$peak" = 0 ]; then bad "the mover was never seen filing the game: nothing is measured"
@@ -1758,6 +1767,72 @@ check_room() {
     rm -f "$work/room-writer"
     # shellcheck disable=SC2046 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    ntfs_unplug
+}
+
+# $progress_of <job>, a monitor's JobChanged on stdin: "<bytes_done> <bytes_total> <percent> <rate_bps> <eta_s>" for each
+# of the job while it runs in `copy`, and "JOB <owner> <id> <state> <status>" for its last one.
+progress_of='
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    data = m.get("payload", {}).get("data", [])
+    if m.get("member") != "JobChanged" or len(data) != 2:
+        continue
+    get = lambda k: data[1].get(k, {}).get("data", "-")
+    if get("id") != sys.argv[1]:
+        continue
+    if get("state") == "finished":
+        print("JOB", data[0], get("id"), get("state"), get("status"))
+    elif get("phase") == "copy":
+        print(*(get(k) for k in ("bytes_done", "bytes_total", "percent", "rate_bps", "eta_s")))
+'
+# slow_disk: every command of the scsi_debug disk takes 30 ms from now on. The module refuses it (EBUSY) while a command
+# is under way, so it is tried until it is taken.
+slow_disk() { { echo 30000000 > "$scsi_debug_dir/ndelay"; } 2>/dev/null; }
+check_progress() {
+    local size=$((progress_mib * 1048576)) dir s out job mon signals rows rising added began took
+    echo "--- progress: a $progress_mib MiB game from a slow drive says how far it is (RUY-1877)"
+    if [ "$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')" -lt 1024 ]; then bad "less than 1024 MiB free for the collection"; return; fi
+    ntfs_ready clean $((progress_mib + 48)) || return
+    dir="$ntfs_mp/ruya-roms-progress"
+    { mkdir -p "$dir" && head -c "$size" /dev/urandom > "$dir/Slow.nes"; } || { bad "cannot write the game onto $ntfs_mp"; ntfs_unplug; return; }
+    sync
+    s="$(scan_as_shell "$ntfs_vid")"
+    expect "the scan lists the game with its size" "$(scan_wait "$s" | grep '^SYSTEM')" "^SYSTEM nes 1 0 $size 0\$"
+    wait_for "$roms_wait" slow_disk
+    if [ "$(cat "$scsi_debug_dir/ndelay" 2>/dev/null)" = 30000000 ]; then pass "the drive is slowed"; else bad "the drive is not slowed: $scsi_debug_dir/ndelay"; fi
+    echo 3 > "$drop_caches"
+    signals="$work/progress-signals"
+    busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath',member='JobChanged'" > "$signals" 2>&1 &
+    mon=$!
+    sleep "$mon_pause"
+    began=$SECONDS
+    out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    expect "the slow import finished ok" "$(job_wait "$job")" \
+        '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
+    took=$((SECONDS - began))
+    [ -z "$job" ] || wait_for "$roms_wait" signals_have "$signals" "$progress_of" "JOB [^ ]+ $job finished [^ ]+" "$job"
+    kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
+    rows="$(bus_json "$progress_of" "$job" < "$signals" | grep -v '^JOB')"
+    echo "    $took s; bytes_done, bytes_total, percent, rate_bps, eta_s:"
+    echo "$rows" | sed 's/^/    /'
+    rising="$(echo "$rows" | awk -v all="$size" '$1 > last + 0 && $1 < all { n++; last = $1 } END { print n + 0 }')"
+    if [ "$rising" -gt 2 ]; then pass "its bytes rose $rising times before they were all there"; else bad "its bytes rose $rising times before they were all there, want more than two"; fi
+    if [ -n "$rows" ] && [ -z "$(echo "$rows" | awk '$1 + 0 < last + 0; { last = $1 }')" ]; then pass "they never fell back"; else bad "they fell back, or there were none"; fi
+    if [ -n "$rows" ] && [ -z "$(echo "$rows" | awk -v all="$size" '$2 != all')" ]; then pass "the total was the game's size from the first signal to the last"
+    else bad "the total was not the game's size ($size) all the time"; fi
+    if [ -n "$rows" ] && [ -z "$(echo "$rows" | awk '{ p = int($1 * 100 / $2); if (p > 99) p = 99 } $3 != p')" ]; then pass "the percent is the share of the bytes"
+    else bad "the percent is not the share of the bytes"; fi
+    if [ -n "$(echo "$rows" | awk '$4 > 0 && $5 > 0')" ]; then pass "a rate and a time left were told"; else bad "no signal had a rate and a time left"; fi
+    added="$(index_entries | awk '$3 == "Slow.nes" { print $1 }')"
+    # shellcheck disable=SC2086 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $added >/dev/null
+    rm -f "$signals"
     ntfs_unplug
 }
 
@@ -1814,8 +1889,8 @@ check_scan_bus() {
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [gb] answers ok and a job id"; else bad "Import of the scan with systems [gb]: '$out'"; fi
     # The gb game; README.txt and cover.jpg; the encrypted zip and the m3u without its disc, whatever was chosen.
-    expect "its job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
-        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=2 problems=2$'
+    expect "its job finished ok in its last phase (add), with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=2 problems=2$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the index gains exactly the gb entry, nothing of the other groups" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^gb game\.gb;$'
@@ -1884,9 +1959,9 @@ scan_dropped() {
     case "$(shell_call ScanResult s "$1")" in *'"not-found"'*) return 0 ;; esac
     journal_says "$2" "$unit" "scan $1: dropped"
 }
-# signals_have <file> <program> <extended regex>: a line of what the program reads from a monitor's output matches (the
+# signals_have <file> <program> <extended regex> [<the program's argument>]: a line of what the program reads from a monitor's output matches (the
 # whole line), or the output has the fake's "withheld: <such a line>".
-signals_have() { grep -qE "^withheld: $3\$" "$1" 2>/dev/null || bus_json "$2" < "$1" | grep -qE "^$3\$"; }
+signals_have() { grep -qE "^withheld: $3\$" "$1" 2>/dev/null || bus_json "$2" "${@:4}" < "$1" | grep -qE "^$3\$"; }
 # $import_job_of <job>, ListJobs' JSON on stdin: "<owner> <kind> <state> <status> <reason> <phase> <mine?>
 # added=.. duplicates=.. not_games=.. problems=.." (what the import did, RUY-1960), or nothing.
 import_job_of='
@@ -1968,8 +2043,8 @@ import_zipped() {
     out="$(shell_call Import 'ssa{sv}' "$1" check 2 scan s "$scan" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [nes] answers ok and a job id"; else bad "Import of the scan with systems [nes]: '$out'"; fi
-    expect "the zipped import's job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
-        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+    expect "the zipped import's job finished ok in its last phase (add), with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the zipped cartridge is filed under the chosen nes, and nothing else" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Zipped\.nes;$'
@@ -2011,8 +2086,8 @@ check_import_bus() {
     [ -z "$job" ] || wait_for "$roms_wait" signals_have "$signals" "$import_signals_of" "JOB [^ ]+ $job finished [^ ]+"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     echo "    ListJobs: ${state:-no record of $job}"
-    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key), seven games added and three problems" "$state" \
-        '^check rom-import finished ok - copy no-mine added=7 duplicates=0 not_games=0 problems=3$'
+    expect "the job finished ok in its last phase (add), its owner kept, no mine (the door's key), seven games added and three problems" "$state" \
+        '^check rom-import finished ok - add no-mine added=7 duplicates=0 not_games=0 problems=3$'
     out="$(bus_json "$import_signals_of" < "$signals")"
     echo "$out" | sed 's/^/    /'
     ids="$(echo "$out" | sed -n 's/^ENTRIES //p' | tr ' ' '\n' | grep -E '^[0-9a-f]{32}$' | sort -u | tr '\n' ' ')"
@@ -2043,7 +2118,7 @@ check_import_bus() {
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
     again="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "a second import of the stick adds nothing and counts seven duplicates" "$(job_wait "$again")" \
-        '^check rom-import finished ok - copy no-mine added=0 duplicates=7 not_games=0 problems=3$'
+        '^check rom-import finished ok - add no-mine added=0 duplicates=7 not_games=0 problems=3$'
     expect "its JobProblems has the three problems first, then the seven duplicates" "$(job_problems "$again" | cut -d'|' -f3 | tr '\n' ' ')" \
         '^STATE ok 10 ((bad-set|bad-name|unsupported) ){3}(duplicate ){7}$'
     if [ -n "$job" ]; then
@@ -2223,8 +2298,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -2237,6 +2312,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = signature ] && check_signature
 [ "$mode" = check ] || [ "$mode" = ntfs ] && check_ntfs
 [ "$mode" = check ] || [ "$mode" = room ] && check_room
+[ "$mode" = check ] || [ "$mode" = progress ] && check_progress
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident

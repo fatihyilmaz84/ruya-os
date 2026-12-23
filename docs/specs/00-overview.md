@@ -1387,6 +1387,21 @@ Rejected: drawing from the covers only (point 1); set-aside covers before the sn
 
 *As built (RUY-1952, with A35 points 10 to 13; host-tested, VM checks pending: `vm-roms-check.sh art`, `vm-romfetch-check.sh art` and `offline`):* `ruya_ids::ArtRole` and the file names; `covers.rs` `Covers::wants` says what an entry lacks, `schedule.rs` `Queue::behind` holds the snaps and title pictures. A title picture joins the queue when its snap is missed, also when another entry of the same match found that out. After a refusal for room, and once files were removed, a snap or title picture is asked for an entry that a wake names (just identified, or given another match: `Work::Art`), for that entry only, and all of them by the next wake for everything (`Work::ArtAll`: artwork turned on, DeleteArtwork), the next try, when one is due, or the next start; a removal alone starts none. An art file of the old name form (no role) is no art any more: the start's sweep removes it and the cover is fetched again.
 
+**A41. An import job says how far it is while it copies** (answers RUY-1877; amends A12.1.4's job record, A16 point 6 and the cancel rule of A5's job; wins where they differ). *Accepted (lead, 2026-12-23), built RUY-1877*
+
+Context: a job's bytes moved only when a whole file was staged, its phase said "scan" until then, and its percent was 0 until the end. For the one large file of an owner's drive that was "Looking at the drive…" for minutes, then done.
+
+1. **Three phases.** `scan`: the drive is walked, nothing is copied. `copy`: from the helper's first `progress`, which it sends when it opens the first file. `add`: the helper is done and the mover files the games. A job never goes back.
+2. **The total.** An Import that names a scan (`scan`) knows its bytes before it starts: the sum of the chosen groups' files as the scan counted them. It is `bytes_total` from the first record and never changes. An Import without a scan has `bytes_total` 0 (not known) and `percent` 0 until `add`, where the total is what was read.
+3. **What counts.** The helper counts in the scan's sizes: a file that is refused, skipped or not chosen from an archive counts whole when it is settled, so the bytes reach the scan's sum whatever became of the files. gamedata caps `bytes_done` at the total. `percent` is their share, at most 99 until the job ended ok.
+4. **The rate.** `rate_bps` and `eta_s` are ruya-jobs' own, over the last seconds as for every other job; 0 until known and outside `copy`.
+5. **Pace.** The helper sends one `progress` a second at most; a phase change goes out at once.
+6. **Cancel.** `CancelJob` stops a job in `scan` and in `copy`: the staged files go and nothing is added. In `add` it is too late and it changes nothing. (Before, a job in `copy` was one the mover worked on.)
+
+Rejected: a pass over the drive by the job to learn the total (it reads the folders twice, and the sheet has just scanned them); the total growing with what was read (the bar would jump back).
+
+Consequences: no signature changes; `phase` gains the word `add` in GameData1 and in Platform1's ManageJob.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).

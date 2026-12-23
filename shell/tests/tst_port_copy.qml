@@ -236,9 +236,17 @@ Item {
             tryCompare(page().portCopy, "copyState", "importing")
             verify(primary().dimmed, "Import is dimmed while it runs")
             verify(primary().activeFocus, "and keeps the focus")
-            compare(line().text, "Importing from MOCK USB")
-            // The job ends and brought nothing this port accepts.
+            compare(line().text, "Importing from MOCK USB · Looking at the drive…")
+            // The copy in the ROM Manager's words (ImportWords), then the last step (RUY-1877).
             GameData.mockStepJob()
+            GameData.mockStepJob()
+            const job = GameData.jobs[0]
+            verify(job.bytesDone > 0 && job.rateBps > 0 && job.etaS > 0)
+            compare(line().text, "Importing from MOCK USB · " + ImportWords.figures(job.bytesDone, job.bytesTotal, job.rateBps, job.etaS).join(" · "))
+            GameData.mockStepJob()
+            GameData.mockStepJob()
+            compare(line().text, "Importing from MOCK USB · Adding to your library…")
+            // The job ends and brought nothing this port accepts.
             GameData.mockStepJob()
             tryCompare(page().portCopy, "copyState", "nomatch")
             compare(note().text, "That import had no version this game accepts.")
@@ -815,6 +823,31 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             shootPage(data, tc.pong)
             grabImage(tc.shell).save(shotsDir + "/needs-copy-needs-" + data.tag + ".png")
+        }
+
+        // The import the page started, while it copies (RUY-1877), at 100 and 150 %.
+        function test_zz_shot_importing_data() {
+            const big = shotData().slice(0, 2)
+            return big.concat(big.map(d => Object.assign({}, d, { tag: d.tag + "-150", size: 150 })))
+        }
+        function test_zz_shot_importing(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(data.size ?? 0)
+            GameData.mockHoldJob(true)
+            startAt(data)
+            openPage(tc.pong)
+            keyClick(Qt.Key_Return)
+            const sheet = find("detailImportSheet")
+            tryCompare(sheet, "view", "preview")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !sheet.shown, 4000)
+            tryCompare(page().portCopy, "copyState", "importing")
+            GameData.mockStepJob()
+            GameData.mockStepJob()
+            dropToasts()
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-importing-" + data.tag + ".png")
         }
 
         function test_zz_shot_has_data() { return shotData() }

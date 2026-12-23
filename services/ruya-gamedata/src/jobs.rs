@@ -22,9 +22,12 @@
 //!
 //! **The record** ([`RomJob::to_record`]) is `ruya_jobs::record::JobRecord` of kind `rom-import`,
 //! served through [`JobRecord::gamedata_dict`]: the ROM Manager's keys without `mine`, never a
-//! path, a volume or a profile id. Its phases are `scan` (the helper walks the drive, unpacks and
-//! stages; `bytes_done` the bytes it staged) and `copy` (the mover copies the sets in; `bytes_total`
-//! the bytes of the sets the helper found). Its `reason` says why a job ended `failed`:
+//! path, a volume or a profile id. Its phases are what the player waits for (RUY-1877): `scan` (the
+//! helper looks at the drive), `copy` (it copies and unpacks the games into the staging folder:
+//! [`RomJob::copied`], the long part) and `add` (the mover puts them into the collection:
+//! [`RomJob::adding`]). `bytes_total` is what the scan found of the chosen groups, from the job's
+//! start on, or 0 until `add` for an import without one; it never shrinks, `bytes_done` never
+//! passes it nor goes back, and `percent` is their share, 100 only for a job that ended `ok`. Its `reason` says why a job ended `failed`:
 //! [`REASON_INTERRUPTED`], [`REASON_NO_SPACE`] (/var holds no more than the 2 GiB reserve, or the
 //! helper's staging ran out), [`REASON_BAD_ARCHIVE`] (the connection ended after an `archive`
 //! message without `done` or `failed`: that archive ended the helper), the helper's own failures
@@ -46,6 +49,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use ruya_jobs::pace::Pacer;
+use ruya_jobs::rate::{eta_s, Rate};
 use ruya_jobs::record::{
     Dict, ImportCounts, JobRecord, State, REASON_INTERRUPTED, ROM_IMPORT, STATUS_CANCELLED,
     STATUS_FAILED, STATUS_OK,
@@ -63,10 +67,14 @@ pub const JOBS_FORMAT: u64 = 1;
 pub const KEEP_FINISHED: usize = 16;
 /// The record's `source`: not served (the ROM Manager's keys leave it out), kept for the journal.
 pub const SOURCE: &str = "gamedata";
-/// The helper walks the drive, unpacks and stages.
+/// The helper looks at the drive: nothing is staged yet.
 pub const PHASE_SCAN: &str = "scan";
-/// The mover copies the staged sets into the collection.
+/// The helper stages the games: the drive's bytes are copied and unpacked.
 pub const PHASE_COPY: &str = "copy";
+/// The mover puts the staged sets into the collection; a cancel comes too late.
+pub const PHASE_ADD: &str = "add";
+/// The phases a job has (GameData1.xml's `phase`).
+pub const PHASES: [&str; 3] = [PHASE_SCAN, PHASE_COPY, PHASE_ADD];
 /// /var holds no more than the reserve, or the helper's staging ran out of room.
 pub const REASON_NO_SPACE: &str = "no-space";
 /// The connection ended after an `archive` message without `done` or `failed`.
@@ -94,10 +102,14 @@ pub struct RomJob {
     pub status: String,
     /// Why it ended `failed` (the module's reasons), "" otherwise.
     pub reason: String,
-    /// [`PHASE_SCAN`] or [`PHASE_COPY`].
+    /// One of [`PHASES`].
     pub phase: &'static str,
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// The copy's rate and the seconds it leaves, 0 while unknown and outside [`PHASE_COPY`]; not
+    /// kept across a restart (no job runs on).
+    pub rate_bps: u64,
+    pub eta_s: u32,
     /// Unix seconds.
     pub started: i64,
     /// Unix seconds; 0 until finished.
@@ -145,12 +157,12 @@ fn word_ok(word: &str, max: usize) -> bool {
 }
 
 fn phase_of(word: &str) -> Option<&'static str> {
-    [PHASE_SCAN, PHASE_COPY].into_iter().find(|p| *p == word)
+    PHASES.into_iter().find(|p| *p == word)
 }
 
 impl RomJob {
-    /// A new running job.
-    pub fn new(id: String, owner: &str, title: &str, now: i64) -> RomJob {
+    /// A new running job of `total` bytes (0: not known).
+    pub fn new(id: String, owner: &str, title: &str, total: u64, now: i64) -> RomJob {
         RomJob {
             id,
             owner: owner.to_owned(),
@@ -160,7 +172,9 @@ impl RomJob {
             reason: String::new(),
             phase: PHASE_SCAN,
             bytes_done: 0,
-            bytes_total: 0,
+            bytes_total: total,
+            rate_bps: 0,
+            eta_s: 0,
             started: now,
             finished: 0,
             added: 0,
@@ -195,17 +209,55 @@ impl RomJob {
         }
     }
 
+    /// The helper has `bytes` behind it at `now_ms`, `rate` being the job's from its first one on.
+    /// What it says is held to the total (an archive's files beside a set are not in it).
+    pub fn copied(&mut self, bytes: u64, rate: &mut Rate, now_ms: u64) {
+        self.phase = PHASE_COPY;
+        let most = match self.bytes_total {
+            0 => u64::MAX,
+            total => total,
+        };
+        self.bytes_done = self.bytes_done.max(bytes.min(most));
+        rate.sample(now_ms, self.bytes_done);
+        self.rate_bps = rate.bps(now_ms);
+        self.eta_s = eta_s(
+            self.bytes_total.saturating_sub(self.bytes_done),
+            self.rate_bps,
+        );
+    }
+
+    /// The helper is done, its sets have `found` bytes, and the mover starts: whatever became of the
+    /// files, nothing is left to copy.
+    pub fn adding(&mut self, found: u64) {
+        self.phase = PHASE_ADD;
+        self.bytes_total = self.bytes_total.max(found);
+        self.bytes_done = self.bytes_total;
+        (self.rate_bps, self.eta_s) = (0, 0);
+    }
+
+    /// The share of the bytes that are done, 0 while the total is not known; 100 is a job that
+    /// ended `ok`, and no other.
+    fn percent(&self) -> u32 {
+        if self.state == State::Finished && self.status == STATUS_OK {
+            return 100;
+        }
+        let share = (u128::from(self.bytes_done) * 100)
+            .checked_div(u128::from(self.bytes_total))
+            .unwrap_or(0);
+        u32::try_from(share).map_or(99, |p| p.min(99))
+    }
+
     /// End it: `status` and `reason`, at `now`.
     pub fn finish(&mut self, status: &str, reason: &str, now: i64) {
         self.state = State::Finished;
         self.status = status.to_owned();
         self.reason = reason.to_owned();
         self.finished = now;
+        (self.rate_bps, self.eta_s) = (0, 0);
     }
 
     /// The served record (module docs): GameData1's keys only.
     pub fn to_record(&self) -> Dict {
-        let done = self.state == State::Finished && self.status == STATUS_OK;
         JobRecord {
             id: self.id.clone(),
             source: SOURCE,
@@ -216,11 +268,11 @@ impl RomJob {
             status: self.status.clone(),
             reason: self.reason.clone(),
             phase: self.phase,
-            percent: if done { 100 } else { 0 },
+            percent: self.percent(),
             bytes_done: self.bytes_done,
             bytes_total: self.bytes_total,
-            rate_bps: 0,
-            eta_s: 0,
+            rate_bps: self.rate_bps,
+            eta_s: self.eta_s,
             position: 0,
             resumable: false,
             started: self.started,
@@ -297,6 +349,8 @@ impl RomJob {
             phase: phase_of(&raw.phase)?,
             bytes_done: raw.bytes_done,
             bytes_total: raw.bytes_total,
+            rate_bps: 0,
+            eta_s: 0,
             started: raw.started,
             finished: raw.finished,
             added: raw.added,
@@ -365,8 +419,14 @@ impl JobTable {
         self.jobs.iter_mut().find(|j| j.id == id)
     }
 
-    /// A new running job for `owner`: `Busy` while another runs.
-    pub fn start(&mut self, owner: &str, title: &str, now: i64) -> Result<&RomJob, Status> {
+    /// A new running job of `total` bytes (0: not known) for `owner`: `Busy` while another runs.
+    pub fn start(
+        &mut self,
+        owner: &str,
+        title: &str,
+        total: u64,
+        now: i64,
+    ) -> Result<&RomJob, Status> {
         if self.running().is_some() {
             return Err(Status::Busy);
         }
@@ -375,6 +435,7 @@ impl JobTable {
             format!("job-{}", self.counter),
             owner,
             title,
+            total,
             now,
         ));
         self.trim();
@@ -548,16 +609,17 @@ impl Jobs {
         saved
     }
 
-    /// Start a job for `owner` (`Busy` while one runs): it is saved with its owner before it is
+    /// Start a job of `total` bytes (0: not known) for `owner` (`Busy` while one runs): it is saved with its owner before it is
     /// answered (`Failed`, and no job, when the table cannot be written).
     pub fn start(
         &self,
         owner: &str,
         title: &str,
+        total: u64,
         now: i64,
     ) -> Result<(String, Arc<Control>), Status> {
         let mut table = self.table()?;
-        let id = table.start(owner, title, now)?.id.clone();
+        let id = table.start(owner, title, total, now)?.id.clone();
         let control = Arc::new(Control::default());
         *self.running.lock().map_err(poisoned)? = Some(Arc::clone(&control));
         let snapshot = (table.counter(), table.jobs().to_vec());
@@ -602,7 +664,7 @@ impl Jobs {
     }
 
     /// `CancelJob`: the owner rule ([`JobTable::may_cancel`]); a running job is told to stop (it
-    /// ends `cancelled` unless it is copying its sets in already, then it ends as it would); a
+    /// ends `cancelled` unless the mover adds its sets already, then it ends as it would); a
     /// finished one is `Ok` and stays as it is.
     pub fn cancel(&self, id: &str, profile: &str, admin: bool) -> Status {
         let running = match self.table().and_then(|t| t.may_cancel(id, profile, admin)) {
@@ -689,7 +751,7 @@ pub(crate) mod tests {
 
     /// A finished job that added 3, found 5 not games and refused two problems and a duplicate.
     fn told(id: &str) -> RomJob {
-        let mut job = RomJob::new(id.to_owned(), "p1", "STICK", NOW);
+        let mut job = RomJob::new(id.to_owned(), "p1", "STICK", 0, NOW);
         job.added = 3;
         job.not_games = 5;
         job.refusals.add(MoverProblem::Duplicate, "Dup.nes", "");
@@ -726,7 +788,7 @@ pub(crate) mod tests {
             }
         }
         let mut t = JobTable::default();
-        t.start("p1", "", NOW).unwrap();
+        t.start("p1", "", 0, NOW).unwrap();
         assert_eq!(t.problems("job-1"), Ok(&[][..]));
         assert_eq!(t.problems("job-2"), Err(Status::NotFound));
     }
@@ -757,7 +819,7 @@ pub(crate) mod tests {
         ];
         {
             let jobs = Jobs::load(table_in(dir.path()), NOW);
-            let (id, _) = jobs.start("p1", "STICK", NOW).unwrap();
+            let (id, _) = jobs.start("p1", "STICK", 0, NOW).unwrap();
             jobs.update(&id, true, |j| *j = told("job-1"));
         }
         let mut text = std::fs::read_to_string(dir.path().join(JOBS_FILE)).unwrap();
@@ -783,7 +845,7 @@ pub(crate) mod tests {
     /// no profile, no path.
     #[test]
     fn the_record_has_the_gamedata_keys_and_no_owner() {
-        let mut job = RomJob::new("job-3".into(), "p1", "STICK", NOW);
+        let mut job = RomJob::new("job-3".into(), "p1", "STICK", 0, NOW);
         job.refusals.add(HelperProblem::LinkOrDevice, "l", "");
         let d = job.to_record();
         let keys: Vec<&str> = d.keys().map(String::as_str).collect();
@@ -811,10 +873,10 @@ pub(crate) mod tests {
     #[test]
     fn a_second_import_is_busy() {
         let mut t = JobTable::default();
-        assert_eq!(t.start("p1", "A", NOW).unwrap().id, "job-1");
-        assert_eq!(t.start("p2", "B", NOW).unwrap_err(), Status::Busy);
+        assert_eq!(t.start("p1", "A", 0, NOW).unwrap().id, "job-1");
+        assert_eq!(t.start("p2", "B", 0, NOW).unwrap_err(), Status::Busy);
         t.get_mut("job-1").unwrap().finish(STATUS_OK, "", NOW);
-        assert_eq!(t.start("p2", "B", NOW).unwrap().id, "job-2");
+        assert_eq!(t.start("p2", "B", 0, NOW).unwrap().id, "job-2");
     }
 
     /// A12.1 point 5 on the actor given (A12.2 point 1): an admin any job, a profile its own,
@@ -823,7 +885,7 @@ pub(crate) mod tests {
     #[test]
     fn who_may_cancel_is_the_owner_or_an_admin() {
         let mut t = JobTable::default();
-        t.start("p1", "A", NOW).unwrap();
+        t.start("p1", "A", 0, NOW).unwrap();
         assert_eq!(t.may_cancel("job-1", "p1", false), Ok(true));
         assert_eq!(t.may_cancel("job-1", "p2", true), Ok(true));
         assert_eq!(t.may_cancel("job-1", "p2", false), Err(Status::NotAllowed));
@@ -845,7 +907,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         {
             let jobs = Jobs::load(table_in(dir.path()), NOW);
-            let (id, _) = jobs.start("p7", "STICK", NOW).unwrap();
+            let (id, _) = jobs.start("p7", "STICK", 0, NOW).unwrap();
             assert_eq!(id, "job-1");
             jobs.update(&id, true, |j| {
                 j.refusals.add(MoverProblem::Duplicate, "Dup.nes", "");
@@ -886,14 +948,14 @@ pub(crate) mod tests {
             "written at the start"
         );
         assert_eq!(
-            again.start("p1", "", NOW).unwrap().0,
+            again.start("p1", "", 0, NOW).unwrap().0,
             "job-2",
             "job-1 is never reused"
         );
     }
 
     fn change(id: &str, n: u64, last: bool) -> Change {
-        let mut job = RomJob::new(id.to_owned(), "p1", "", NOW);
+        let mut job = RomJob::new(id.to_owned(), "p1", "", 0, NOW);
         job.bytes_done = n;
         if last {
             job.finish(STATUS_OK, "", NOW);
@@ -947,10 +1009,10 @@ pub(crate) mod tests {
     fn the_last_finished_jobs_are_kept() {
         let mut t = JobTable::default();
         for n in 0..20 {
-            let id = t.start("p1", "", NOW + n).unwrap().id.clone();
+            let id = t.start("p1", "", 0, NOW + n).unwrap().id.clone();
             t.get_mut(&id).unwrap().finish(STATUS_OK, "", NOW + n);
         }
-        t.start("p1", "", NOW).unwrap();
+        t.start("p1", "", 0, NOW).unwrap();
         assert_eq!(t.jobs().len(), KEEP_FINISHED + 1);
         assert_eq!(t.jobs()[0].id, "job-5");
         assert!(t.running().is_some());
@@ -963,7 +1025,7 @@ pub(crate) mod tests {
     fn changes_are_announced_and_a_cancel_reaches_the_job() {
         let dir = tempfile::tempdir().unwrap();
         let (jobs, seen) = recorded(dir.path());
-        let (id, control) = jobs.start("p1", "S", NOW).unwrap();
+        let (id, control) = jobs.start("p1", "S", 0, NOW).unwrap();
         jobs.update(&id, false, |j| j.bytes_done = 7);
         assert_eq!(jobs.cancel(&id, "p2", false), Status::NotAllowed);
         assert!(!control.cancelled());

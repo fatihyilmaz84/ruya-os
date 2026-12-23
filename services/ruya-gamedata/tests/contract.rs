@@ -19,6 +19,7 @@ use ruya_gamedata::dbus::{
     settings_record, Dict, Folders, GameDataIface,
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
+use ruya_gamedata::jobs::PHASES;
 use ruya_gamedata::open::ViewOpener;
 use ruya_gamedata::refusals::NamedProblem;
 use ruya_gamedata::scan::{Counts, Summary, SystemRow};
@@ -616,7 +617,7 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     let mut records = iface.manage_list_reply(&dict(&[]), 0, 500).1;
     records.extend(iface.locations_reply().1);
     records.push(iface.settings_reply().1);
-    iface.jobs().start("p1", "STICK", 0).unwrap();
+    iface.jobs().start("p1", "STICK", 0, 0).unwrap();
     records.extend(
         iface
             .list_jobs_reply()
@@ -1075,9 +1076,9 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let jobs = iface.jobs();
-    let (first, _) = jobs.start("p1", "STICK", 1_764_460_800).unwrap();
+    let (first, _) = jobs.start("p1", "STICK", 0, 1_764_460_800).unwrap();
     jobs.finish(&first, "ok", "", 1_764_460_900);
-    jobs.start("p2", "", 1_764_461_000).unwrap();
+    jobs.start("p2", "", 0, 1_764_461_000).unwrap();
     let (status, listed) = iface.list_jobs_reply();
     assert_eq!((status.as_str(), listed.len()), ("ok", 2));
     assert_eq!(
@@ -1092,6 +1093,8 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
         ("a running job", record_signatures(&listed[1].1)),
     ];
     assert_record_served(FILE, "Job", &samples);
+    let phases = quoted_values(&read_contract(FILE), "Job", "phase").unwrap();
+    assert_eq!(phases.expect("the key is documented"), PHASES);
     for (owner, record) in &listed {
         for value in record.values() {
             if let Ok(text) = <&str>::try_from(&**value) {
@@ -1109,7 +1112,7 @@ fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let jobs = iface.jobs();
-    let (id, _) = jobs.start("p1", "STICK", 1_764_460_800).unwrap();
+    let (id, _) = jobs.start("p1", "STICK", 0, 1_764_460_800).unwrap();
     jobs.update(&id, false, |job| {
         job.added = 4;
         job.not_games = 3;
@@ -1198,7 +1201,7 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
         check("v1", "p1", &dict(&[("location", Value::from("internal"))])),
         Some("invalid-argument")
     );
-    iface.jobs().start("p2", "", 0).unwrap();
+    iface.jobs().start("p2", "", 0, 0).unwrap();
     assert_eq!(check("v1", "p1", &none), Some("busy"));
     let broken = iface_with(
         Collection::new(
@@ -1219,7 +1222,7 @@ fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
 fn cancel_job_applies_the_owner_rule_and_import_is_unavailable_at_first() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    let (id, control) = iface.jobs().start("p1", "", 0).unwrap();
+    let (id, control) = iface.jobs().start("p1", "", 0, 0).unwrap();
     assert_eq!(iface.cancel_job_reply(&id, "", true), "not-allowed");
     assert_eq!(iface.cancel_job_reply(&id, "p2", false), "not-allowed");
     assert_eq!(iface.cancel_job_reply("job-9", "p1", true), "not-found");
@@ -1335,6 +1338,7 @@ fn found() -> Summary {
             incomplete: 1,
             problems: 2,
         },
+        to_stage: BTreeMap::new(),
         systems: vec![
             SystemRow {
                 system: "psx".into(),
@@ -1472,7 +1476,7 @@ fn scan_refuses_a_bad_volume_a_running_job_and_a_corrupt_index() {
     for bad in ["", &"v".repeat(257), "v\u{202e}1"] {
         assert_eq!(check(bad), Some("invalid-argument"), "{bad:?}");
     }
-    let (job, _) = iface.jobs().start("p1", "", 0).unwrap();
+    let (job, _) = iface.jobs().start("p1", "", 0, 0).unwrap();
     assert_eq!(check("v1"), Some("busy"), "an import job runs");
     iface.jobs().finish(&job, "ok", "", 1);
     assert_eq!(check("v1"), None, "the job ended");

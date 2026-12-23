@@ -6336,22 +6336,12 @@ Bu geri alınamaz.</translation>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Importing from %1 · %2</source>
-        <translation>İçe aktarım: %1 · %2</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>%1 %</source>
-        <translation>%%1</translation>
-    </message>
-    <message>
         <location line="+1"/>
         <source>Importing from %1</source>
         <translation>İçe aktarım: %1</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+18"/>
         <source>Uses your copy of %1.</source>
         <translation>Kendi %1 kopyanızı kullanır.</translation>
     </message>

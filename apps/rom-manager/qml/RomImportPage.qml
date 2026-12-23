@@ -117,7 +117,7 @@ RomPage {
         jobs.cancel(jobId)
     }
 
-    // The job of the dialog can no longer be stopped (the copy started, it ended or it went) while the card was open:
+    // The job of the dialog can no longer be stopped (its games are being added, it ended or it went) while the card was open:
     // close it, nothing is asked, and the focus lands on the job's row.
     function closeEnded() {
         if (!cancelDialog.shown || jobs.stoppable(jobs.find(cancelDialog.jobId)))

@@ -6376,22 +6376,12 @@ This can&apos;t be undone.</translation>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Importing from %1 · %2</source>
-        <translation>Importing from %1 · %2</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>%1 %</source>
-        <translation>%1 %</translation>
-    </message>
-    <message>
         <location line="+1"/>
         <source>Importing from %1</source>
         <translation>Importing from %1</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+18"/>
         <source>Uses your copy of %1.</source>
         <translation>Uses your copy of %1.</translation>
     </message>

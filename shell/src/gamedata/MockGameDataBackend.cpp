@@ -14,6 +14,7 @@ constexpr qsizetype MaxIds = 500; // GameData1: 1 to 500 ids
 constexpr qsizetype MaxProblems = 16; // JobProblems names the first 16
 constexpr quint32 MaxPage = 500;  // ListEntries caps `limit`
 constexpr quint64 MiB = 1024 * 1024;
+constexpr quint64 MockRate = 24'000'000; // an import's rate_bps
 
 using Files = QList<QPair<QString, quint64>>;
 
@@ -146,6 +147,12 @@ QVariantMap jobRecord(const QString &id, const QString &state, const QString &st
                       const QString &phase, quint64 bytesDone, quint64 bytesTotal, const ImportCounts &counts = {})
 {
     const bool ended = state == QLatin1String("finished");
+    const bool copying = !ended && phase == QLatin1String("copy");
+    const quint64 rate = copying && bytesDone > 0 ? MockRate : 0;
+    // The service's percent: 100 is a job that ended ok, and no other.
+    const quint64 percent = ended && status == QLatin1String("ok") ? 100
+        : bytesTotal > 0                                           ? std::min<quint64>(99, bytesDone * 100 / bytesTotal)
+                                                                   : 0;
     return {{QStringLiteral("id"), id},
             {QStringLiteral("kind"), QStringLiteral("rom-import")},
             {QStringLiteral("title"), QStringLiteral("MOCK USB")},
@@ -153,17 +160,25 @@ QVariantMap jobRecord(const QString &id, const QString &state, const QString &st
             {QStringLiteral("status"), status},
             {QStringLiteral("reason"), reason},
             {QStringLiteral("phase"), phase},
-            {QStringLiteral("percent"), quint32(ended && status == QLatin1String("ok") ? 100 : 0)},
+            {QStringLiteral("percent"), quint32(percent)},
             {QStringLiteral("bytes_done"), bytesDone},
             {QStringLiteral("bytes_total"), bytesTotal},
-            {QStringLiteral("rate_bps"), quint64(0)},
-            {QStringLiteral("eta_s"), quint32(0)},
+            {QStringLiteral("rate_bps"), rate},
+            {QStringLiteral("eta_s"), quint32(rate > 0 ? (bytesTotal - bytesDone + rate - 1) / rate : 0)},
             {QStringLiteral("started"), qint64(1765000000)},
             {QStringLiteral("finished"), qint64(ended ? 1765000060 : 0)},
             {QStringLiteral("added"), counts.added},
             {QStringLiteral("duplicates"), counts.duplicates},
             {QStringLiteral("not_games"), counts.notGames},
             {QStringLiteral("problems"), counts.problems}};
+}
+
+// The running job `record` ended with `status`: its phase and bytes stay what they were.
+QVariantMap endedAsItWas(const QVariantMap &record, const QString &status, const QString &reason)
+{
+    return jobRecord(record.value(QStringLiteral("id")).toString(), QStringLiteral("finished"), status, reason,
+                     record.value(QStringLiteral("phase")).toString(), record.value(QStringLiteral("bytes_done")).toULongLong(),
+                     record.value(QStringLiteral("bytes_total")).toULongLong());
 }
 
 // The service's own order: system, then title, then id.
@@ -737,13 +752,17 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
             m_scan = HeldScan();
         }
         job = QStringLiteral("job-%1").arg(++m_jobCount);
-        const QVariantMap first = jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("scan"), 0, 0);
+        const QVariantMap first = jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("scan"), 0, bytes);
         m_jobs.append({owner, first});
         m_stepJob = job;
         m_steps.clear();
         if (m_jobFailure.isEmpty()) {
-            m_steps.append(jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("copy"), bytes, bytes));
-            m_steps.append(jobRecord(job, QStringLiteral("finished"), QStringLiteral("ok"), QString(), QStringLiteral("copy"),
+            // As the service tells one large file: its bytes grow while it is copied.
+            for (const quint64 share : {0, 15, 60})
+                m_steps.append(jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("copy"),
+                                         bytes * share / 100, bytes));
+            m_steps.append(jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("add"), bytes, bytes));
+            m_steps.append(jobRecord(job, QStringLiteral("finished"), QStringLiteral("ok"), QString(), QStringLiteral("add"),
                                      bytes, bytes, counts));
             m_jobProblems.insert(job, problems);
         } else {
@@ -754,7 +773,7 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
                                                          QStringLiteral("damaged"), QStringLiteral("bad-archive"))});
             }
             m_steps.append(jobRecord(job, QStringLiteral("finished"), QStringLiteral("failed"), m_jobFailure,
-                                     QStringLiteral("scan"), 0, 0, counts));
+                                     QStringLiteral("copy"), bytes * 15 / 100, bytes, counts));
         }
         // The first JobChanged: before the reply when it overtakes it, else after it; the steps
         // after it follow one per turn unless the job is held.
@@ -841,10 +860,9 @@ void MockGameDataBackend::cancelJob(quint64 call, const QString &job, const QStr
         else if (!admin && it->owner != profile)
             status = QStringLiteral("not-allowed");
         else if (it->record.value(QStringLiteral("state")).toString() == QLatin1String("running")
-                 && it->record.value(QStringLiteral("phase")).toString() == QLatin1String("scan")) {
-            // While the drive is read it ends "cancelled" at once; once copying it ends as it would.
-            it->record = jobRecord(job, QStringLiteral("finished"), QStringLiteral("cancelled"), QString(),
-                                   QStringLiteral("scan"), 0, 0);
+                 && it->record.value(QStringLiteral("phase")).toString() != QLatin1String("add")) {
+            // While the drive is read or copied from it ends "cancelled" at once; in "add" it ends as it would.
+            it->record = endedAsItWas(it->record, QStringLiteral("cancelled"), QString());
             if (m_stepJob == job)
                 m_steps.clear();
             m_jobProblems.remove(job);
@@ -896,8 +914,7 @@ void MockGameDataBackend::restart()
     m_stepJob.clear();
     for (GameDataJob &job : m_jobs) {
         if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("running")) {
-            job.record = jobRecord(job.id(), QStringLiteral("finished"), QStringLiteral("failed"),
-                                   QStringLiteral("interrupted"), job.record.value(QStringLiteral("phase")).toString(), 0, 0);
+            job.record = endedAsItWas(job.record, QStringLiteral("failed"), QStringLiteral("interrupted"));
             m_jobProblems.remove(job.id());
         }
     }
