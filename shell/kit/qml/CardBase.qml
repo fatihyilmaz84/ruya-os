@@ -150,7 +150,7 @@ Item {
             anchors { right: parent.right; top: parent.top; margins: Theme.spaceXs * card.u }
             // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); where they do
             // not (a large UI size) the state's glyph says it, and the accessible name has the word.
-            maxWidth: parent.width - 2 * Theme.spaceXs * card.u
+            maxWidth: card.width - 2 * Theme.spaceXs * card.u
             glyph: card.stateGlyph
             u: card.u
             visible: card.pillOffered && card.stateText.length > 0 && !card.lifted
@@ -165,7 +165,7 @@ Item {
             active: card.lifted
             sourceComponent: MovingBadge {
                 objectName: "cardMovingBadge"
-                maxWidth: card.width - (Theme.spaceXs + Theme.spaceXxs) * card.u      // the words fit a 224 u cover up to "9 of 9"
+                maxWidth: card.width - 2 * Theme.spaceXs * card.u     // a 224 u cover: English whole, Turkish up to 9 places
                 place: card.movePlace
                 count: card.moveCount
                 u: card.u

@@ -201,7 +201,9 @@ Item {
                     enabled: row.gliding
                     NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
                 }
-                transform: Translate { x: (card.place - card.index) * row.cardStep }
+                // Held by the card: a row that goes is gone before its cards, and a glide may still run in them.
+                readonly property real step: row.cardStep
+                transform: Translate { x: (card.place - card.index) * card.step }
 
                 objectName: "homeCard_" + row.rowId + "_" + itemId
                 u: row.u

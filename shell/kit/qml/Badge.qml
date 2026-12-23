@@ -34,7 +34,7 @@ Rectangle {
     readonly property real around: 2 * Theme.spaceS * u + edge
     readonly property real wordsWidth: Math.max(label.implicitWidth, Math.ceil(roomMetrics.advanceWidth)) + around
     readonly property real glyphWidth: Theme.typeMicro * u + around
-    readonly property real shortWidth: glyphWidth + Theme.spaceXxs * u + Math.max(shortLabel.implicitWidth, Math.ceil(shortMetrics.advanceWidth))
+    readonly property real shortWidth: glyphWidth + Theme.spaceXxs * u + Math.ceil(shortMetrics.advanceWidth)
     readonly property bool wordsShown: glyph === "" || wordsWidth <= maxWidth
     readonly property bool shortShown: !wordsShown && glyphText !== "" && shortWidth <= maxWidth
 
@@ -69,32 +69,34 @@ Rectangle {
     TextMetrics {
         id: shortMetrics
         font: label.font
-        text: badge.glyphRoomText
+        text: badge.glyphRoomText !== "" ? badge.glyphRoomText : badge.glyphText
     }
 
-    Row {
+    // Only while it shows: every card has a badge, and few need the glyph. The widths above come from the metrics, not from here.
+    Loader {
         anchors.centerIn: parent
         anchors.horizontalCenterOffset: badge.edge / 2
-        visible: !badge.wordsShown
-        spacing: Theme.spaceXxs * badge.u
+        active: !badge.wordsShown
+        sourceComponent: Row {
+            spacing: Theme.spaceXxs * badge.u
 
-        Icon {
-            objectName: "badgeGlyph"
-            anchors.verticalCenter: parent.verticalCenter
-            u: badge.u
-            size: Theme.typeMicro
-            name: badge.glyph
-            color: badge.tone
-        }
-        Text {
-            id: shortLabel
-            objectName: "badgeGlyphText"
-            anchors.verticalCenter: parent.verticalCenter
-            visible: badge.shortShown
-            textFormat: Text.PlainText
-            text: badge.glyphText
-            color: badge.tone
-            font: label.font
+            Icon {
+                objectName: "badgeGlyph"
+                anchors.verticalCenter: parent.verticalCenter
+                u: badge.u
+                size: Theme.typeMicro
+                name: badge.glyph
+                color: badge.tone
+            }
+            Text {
+                objectName: "badgeGlyphText"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: badge.shortShown
+                textFormat: Text.PlainText
+                text: badge.glyphText
+                color: badge.tone
+                font: label.font
+            }
         }
     }
 

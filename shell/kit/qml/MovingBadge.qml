@@ -20,7 +20,7 @@ Badge {
     roomText: place > 0 ? inWords(widest) : ""
 
     function inWords(at) {
-        return qsTr("Moving · %1 of %2", "A badge: this game or row is being moved; it is now at place %1 of %2").arg(at).arg(count)
+        return qsTr("Moving · %1/%2", "A badge: this game or row is being moved; it is now at place %1 of %2").arg(at).arg(count)
     }
     function inShort(at) {
         return at + "/" + count

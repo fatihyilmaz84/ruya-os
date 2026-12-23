@@ -227,6 +227,7 @@ Item {
             tryCompare(card, "scale", Theme.focusScale)
             verify(findChild(card, "cardOptionsMark").shown)
             compare(findChild(card, "cardLiftShadow").kind, "lift")
+            compare(findChild(findChild(card, "artCardPill"), "badgeGlyph"), null, "not made, not even while the card is being built")
             compare(findChild(card, "cardMovingBadge"), null)
             card.lifted = true
             tryCompare(card, "scale", 1.12)
@@ -239,40 +240,53 @@ Item {
             compare([badge.text, badge.kind, badge.solid], ["Moving", "info", true])
             card.moveCount = 12
             card.movePlace = 2
-            compare(badge.text, "Moving · 2 of 12")
-            compare(badge.Accessible.name, "Moving · 2 of 12")
+            compare(badge.text, "Moving · 2/12")
+            compare(badge.Accessible.name, "Moving · 2/12")
             const at = inCard(card, badge)
             compare([at.x, at.y], [8, 8])
-            card.moveCount = 9                          // the most that fits a 224 u cover in words
             const words = findChild(badge, "badgeLabel")
-            const glyph = findChild(badge, "badgeGlyph")
-            const numbers = findChild(badge, "badgeGlyphText")
-            verify(words.visible && !words.truncated && !glyph.visible)
+            verify(words.visible && !words.truncated)
+            compare(findChild(badge, "badgeGlyph"), null, "not made while the words show")
             // As wide at every place, so nothing beside it moves; and on the card.
             const wide = badge.width
-            for (card.movePlace = 1; card.movePlace < 9; ++card.movePlace)
+            for (card.movePlace = 1; card.movePlace < 12; ++card.movePlace)
                 compare(badge.width, wide, "at " + card.movePlace)
-            verify(wide <= 224 - 12)
-            card.moveCount = 12
+            verify(wide <= 224 - 16)
             card.width = 150                            // the words do not fit, the numbers do
+            const glyph = findChild(badge, "badgeGlyph")
+            const numbers = findChild(badge, "badgeGlyphText")
             verify(glyph.visible && numbers.visible && !words.visible)
-            compare(numbers.text, "9/12")
+            compare(numbers.text, "12/12")
             verify(numbers.mapToItem(badge, numbers.width, 0).x <= badge.width && badge.width <= 150 - 16)
             const narrow = badge.width
             card.movePlace = 1
             compare(badge.width, narrow)
-            compare(badge.Accessible.name, "Moving · 1 of 12")
+            compare(badge.Accessible.name, "Moving · 1/12")
             card.width = 90                             // Home's cards at 200 % are this narrow: the glyph, never "..."
             verify(glyph.visible && !numbers.visible && !words.visible)
             verify(glyph.mapToItem(badge, glyph.width, 0).x <= badge.width && badge.width <= 90 - 16)
             card.width = 224
-            verify(numbers.visible, "2 of 12")
-            card.moveCount = 9
-            verify(!glyph.visible && words.visible)
+            verify(words.visible)
+            tryVerify(() => findChild(badge, "badgeGlyph") === null)
             card.lifted = false
             tryCompare(card, "scale", Theme.focusScale)
             verify(findChild(card, "artCardPill").visible)
             tryVerify(() => findChild(card, "cardMovingBadge") === null)
+        }
+
+        // Turkish is longer: a 224 u cover has its words up to 9 places, and the glyph with the numbers from 10 on.
+        function test_a_lifted_card_in_turkish() {
+            DeviceSettings.language = "tr"
+            const card = make({ lifted: true, moveCount: 9, movePlace: 2, width: 224 })
+            const badge = findChild(card, "cardMovingBadge")
+            const words = findChild(badge, "badgeLabel")
+            compare(badge.text, "Taşınıyor · 2/9")
+            verify(words.visible && !words.truncated)
+            card.moveCount = 12
+            compare(badge.text, "Taşınıyor · 2/12")
+            verify(!words.visible)
+            compare(findChild(badge, "badgeGlyphText").text, "2/12")
+            verify(findChild(badge, "badgeGlyphText").visible && badge.width <= 224 - 16)
         }
 
         // One base: both cards say the same words in the same order of precedence, and in every shipped
@@ -312,10 +326,10 @@ Item {
         function test_a_pill_without_room_shows_the_glyph() {
             const card = make({ width: 90, installPercent: 100 })
             const pill = findChild(card, "artCardPill")
-            const glyph = findChild(pill, "badgeGlyph")
             const seen = new Set()
             for (const state of ["unidentified", "needsCopy", "unavailable", "installing", "running", "closing"]) {
                 card[state] = true
+                const glyph = findChild(pill, "badgeGlyph")
                 verify(glyph.visible && !findChild(pill, "badgeLabel").visible, state)
                 verify(glyph.codePoints[glyph.name] !== undefined, state + ": " + glyph.name)
                 seen.add(glyph.name)
@@ -326,7 +340,8 @@ Item {
             }
             compare(seen.size, 6)
             card.width = 224
-            verify(!glyph.visible && findChild(pill, "badgeLabel").visible)
+            verify(findChild(pill, "badgeLabel").visible)
+            tryVerify(() => findChild(pill, "badgeGlyph") === null, 5000, "not made while the word shows")
         }
 
         // An owner hands the item over as one object, and still may set a state by itself.

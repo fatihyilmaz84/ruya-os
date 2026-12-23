@@ -731,7 +731,7 @@ Item {
             verify(!findChild(lifted, "cardOptionsMark").shown)
             compare(column().Accessible.name, Library.item(id).title + ", moving, 3 of 12. Left and right to move, A to drop, B to cancel")
             const badge = findChild(lifted, "cardMovingBadge")
-            compare(badge.text, "Moving · 3 of 12")
+            compare(badge.text, "Moving · 3/12")
             tryCompare(card("pinned", before[1]), "opacity", Theme.peekOpacity)
             compare(lifted.opacity, 1)
             compare(find("homeRowPill_pinned").opacity, 1, "its own row's title is not dimmed")
@@ -741,7 +741,7 @@ Item {
             keyClick(Qt.Key_Right)
             compare(SoundPlayer.navigateCount, moves + 2)
             compare(pinsNow(), movedIn(before, 2, 4))
-            compare(badge.text, "Moving · 5 of 12")
+            compare(badge.text, "Moving · 5/12")
             verify(column().Accessible.name.includes("moving, 5 of 12."), column().Accessible.name)
             compare(at(), "pinned:" + id, "the focus stays on it")
             compare(Library.pinnedIds, before)
@@ -789,7 +789,7 @@ Item {
             compare(hintWords(), "Move,Drop,Cancel")
             compare(tc.shell.hintList[0].actions, ["up", "down"])
             const badge = find("homeRowMoving_pinned")
-            compare(badge.text, "Moving · 2 of 3")
+            compare(badge.text, "Moving · 2/3")
             const pill = find("homeRowPill_pinned").width
             const row = find("homeRow_pinned")
             const tray = find("homeRowTray_pinned")
@@ -814,7 +814,7 @@ Item {
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             compare(rowsDrawn(), "pinned,continue,added")
-            compare(badge.text, "Moving · 1 of 3")
+            compare(badge.text, "Moving · 1/3")
             compare(find("homeRowPill_pinned").width, pill, "the badge pushes nothing")
             compare(column().currentRowId, "pinned")
             compare(homeCallSpy.count, 0)
@@ -1121,7 +1121,7 @@ Item {
             pick("move")
             keyClick(Qt.Key_Right)
             compare(pinsNow().slice(0, 4), [pins[0], pins[1], pins[5], id])
-            compare(findChild(card("pinned", id), "cardMovingBadge").text, "Moving · 4 of 10", "what is hidden does not count")
+            compare(findChild(card("pinned", id), "cardMovingBadge").text, "Moving · 4/10", "what is hidden does not count")
             change(() => keyClick(Qt.Key_Return))
             compare(Library.pinnedIds, movedIn(pins, 2, 5), "after the hidden ones and the one it passed")
             pick("move")
@@ -1135,13 +1135,25 @@ Item {
             compare(column().currentRowId, "continue")
             pick("move")
             keyClick(Qt.Key_Down)
-            compare(find("homeRowMoving_continue").text, "Moving · 2 of 2")
+            compare(find("homeRowMoving_continue").text, "Moving · 2/2")
             change(() => keyClick(Qt.Key_Return))
             compare(Library.homeRows.map(r => r.id), ["pinned", "added", "continue"], "after the hidden one and the one it passed")
             pick("move")
             keyClick(Qt.Key_Up)
             change(() => keyClick(Qt.Key_Return))
             compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"], "next to the row it passed")
+        }
+
+        // A row that goes while its cards still glide: nothing is read from it any more.
+        function test_a_row_that_goes_while_its_cards_glide() {
+            failOnWarning(/TypeError/)
+            onPin()
+            pick("move")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            Library.setHomeRowHidden("pinned", true)
+            tryVerify(() => !find("homeRow_pinned"))
+            wait(2 * Theme.glideMs)
         }
 
         // What is shown but is not in the Library's list has no index there, so nothing can be moved.

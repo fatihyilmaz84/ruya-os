@@ -312,7 +312,7 @@
     </message>
     <message>
         <location line="+4"/>
-        <source>Moving · %1 of %2</source>
+        <source>Moving · %1/%2</source>
         <comment>A badge: this game or row is being moved; it is now at place %1 of %2</comment>
         <translation>Taşınıyor · %1/%2</translation>
     </message>
