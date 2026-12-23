@@ -1960,7 +1960,7 @@ READY=1"
 
     #[test]
     fn an_end_held_for_its_scope_keeps_the_launchers_code() {
-        use ruya_play_format::state::rom_codes;
+        use ruya_play_format::state::launch_codes;
         // The code before the end, and after it (the end held for the scope): both keep it.
         for code_first in [true, false] {
             let (mut w, mut link, sink) = launched(vec![
@@ -1968,18 +1968,18 @@ READY=1"
                 scope_show(SCOPE, 1001, Some(100)),
             ]);
             if code_first {
-                launcher_code(&mut link, rom_codes::CANCELLED);
+                launcher_code(&mut link, launch_codes::CANCELLED);
                 drain(&mut w, &mut link, &sink);
             }
             assert!(deliver(&sink, coded_end(None), link.now()).held);
             if !code_first {
-                launcher_code(&mut link, rom_codes::CANCELLED);
+                launcher_code(&mut link, launch_codes::CANCELLED);
             }
             removed(&mut link, SCOPE);
             let sent = drain(&mut w, &mut link, &sink);
             assert_eq!(
                 sent.last(),
-                Some(&coded_end(Some(rom_codes::CANCELLED))),
+                Some(&coded_end(Some(launch_codes::CANCELLED))),
                 "code first: {code_first}: {sent:?}"
             );
         }
@@ -1987,7 +1987,7 @@ READY=1"
 
     #[test]
     fn a_code_after_the_scope_went_rides_on_the_end_that_follows() {
-        use ruya_play_format::state::rom_codes;
+        use ruya_play_format::state::launch_codes;
         // The launcher's sandbox ends first, then app-run tells the code, then the unit ends.
         let (mut w, mut link, sink) = launched(vec![
             unit_show(1000, Some(10)),
@@ -1995,13 +1995,13 @@ READY=1"
         ]);
         removed(&mut link, SCOPE);
         drain(&mut w, &mut link, &sink);
-        launcher_code(&mut link, rom_codes::BUS);
+        launcher_code(&mut link, launch_codes::BUS);
         drain(&mut w, &mut link, &sink);
         let before = sink.sent.borrow().len();
         assert!(!deliver(&sink, coded_end(None), link.now()).held);
         assert_eq!(
             sink.sent.borrow()[before..],
-            [coded_end(Some(rom_codes::BUS))]
+            [coded_end(Some(launch_codes::BUS))]
         );
         // A text that is not one of the codes is no code.
         let (mut w, mut link, sink) = launched(vec![
@@ -2022,9 +2022,9 @@ READY=1"
     /// `on_status`.)
     #[test]
     fn a_code_before_the_run_was_identified_does_not_stop_it() {
-        use ruya_play_format::state::rom_codes;
+        use ruya_play_format::state::launch_codes;
         let mut unit = unit_show(1000, Some(10));
-        unit.status_text = format!("launch_failed={}", rom_codes::BUS);
+        unit.status_text = format!("launch_failed={}", launch_codes::BUS);
         let (_w, link, sink) = launched(vec![unit]);
         assert!(sink.stops.borrow().is_empty(), "{:?}", sink.stops.borrow());
         let before = sink.sent.borrow().len();
@@ -2036,7 +2036,7 @@ READY=1"
     /// taken first, so the end carries the code.
     #[test]
     fn a_status_text_and_the_end_in_one_change_keep_the_code() {
-        use ruya_play_format::state::rom_codes;
+        use ruya_play_format::state::launch_codes;
         let (mut w, mut link, sink) = launched(vec![
             unit_show(1000, Some(10)),
             scope_show(SCOPE, 1001, Some(100)),
@@ -2051,12 +2051,16 @@ READY=1"
                 active_state: Some("inactive".to_owned()),
                 exec_main_status: Some(1),
                 exec_main_code: Some(1),
-                status_text: Some(format!("launch_failed={}", rom_codes::UNAVAILABLE)),
+                status_text: Some(format!("launch_failed={}", launch_codes::UNAVAILABLE)),
                 ..UnitChange::default()
             },
         });
         let sent = drain(&mut w, &mut link, &sink);
-        assert_eq!(sent, [coded_end(Some(rom_codes::UNAVAILABLE))], "{sent:?}");
+        assert_eq!(
+            sent,
+            [coded_end(Some(launch_codes::UNAVAILABLE))],
+            "{sent:?}"
+        );
     }
 
     #[test]

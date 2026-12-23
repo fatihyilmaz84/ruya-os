@@ -52,6 +52,10 @@ pub struct FakeOs {
     /// Paths whose [`LaunchOs::rename`] (as the source) fails with this error, to cut a rebuild
     /// short at a known step.
     pub rename_errors: BTreeMap<String, io::ErrorKind>,
+    /// Paths that nothing can be written at or below: [`LaunchOs::write_atomic`],
+    /// [`LaunchOs::make_dirs`] and [`LaunchOs::copy`] (as the destination) fail with this error (a
+    /// full disk).
+    pub write_errors: BTreeMap<String, io::ErrorKind>,
     /// The fds [`LaunchOs::inherit`] let pass, in order.
     pub inherited: Vec<i32>,
 }
@@ -227,6 +231,20 @@ impl FakeOs {
         self.rename_errors.insert(path.to_string(), kind);
         self
     }
+
+    /// Make every write at or below `path` fail with `kind` ([`Self::write_errors`]).
+    pub fn fail_write(&mut self, path: &str, kind: io::ErrorKind) -> &mut Self {
+        self.write_errors.insert(path.to_string(), kind);
+        self
+    }
+
+    fn writable(&self, path: &str) -> io::Result<()> {
+        let hit = |at: &str| path == at || path.starts_with(&format!("{at}/"));
+        match self.write_errors.iter().find(|(at, _)| hit(at)) {
+            Some((_, kind)) => Err(io::Error::new(*kind, path.to_string())),
+            None => Ok(()),
+        }
+    }
 }
 
 impl LaunchOs for FakeOs {
@@ -286,6 +304,7 @@ impl LaunchOs for FakeOs {
 
     fn make_dirs(&mut self, base: &str, rel: &str) -> io::Result<()> {
         self.check(base, rel, true)?;
+        self.writable(&join(base, rel))?;
         let mut cur = base.trim_end_matches('/').to_string();
         for part in rel.split('/').filter(|c| !c.is_empty()) {
             cur = join(&cur, part);
@@ -313,6 +332,7 @@ impl LaunchOs for FakeOs {
         {
             return Err(too_deep(deep));
         }
+        self.writable(&join(dst_base, dst_rel))?;
         let dst = self.make_parent(dst_base, dst_rel)?;
         let copied = self.subtree(&src, &dst);
         let merge = matches!(
@@ -415,6 +435,7 @@ impl LaunchOs for FakeOs {
     }
 
     fn write_atomic(&mut self, base: &str, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        self.writable(&join(base, rel))?;
         let path = self.make_parent(base, rel)?;
         self.remove_tree(&path);
         self.nodes.insert(path, Node::File(bytes.to_vec()));

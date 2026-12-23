@@ -1998,12 +1998,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+41"/>
         <source>Press %1 again to leave.</source>
-        <translation>Çıkmak için %1 düğmesine yeniden bas.</translation>
+        <translation>Çıkmak için %1 düğmesine yeniden basın.</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Press any button to see it light up. Press %1 twice or hold it to leave.</source>
-        <translation>Yandığını görmek için bir düğmeye bas. Çıkmak için %1 düğmesine iki kez bas ya da basılı tut.</translation>
+        <translation>Yandığını görmek için bir düğmeye basın. Çıkmak için %1 düğmesine iki kez basın ya da basılı tutun.</translation>
     </message>
 </context>
 <context>
@@ -2048,7 +2048,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+31"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+46"/>
@@ -2239,7 +2239,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+10"/>
         <source>You can change this later in Settings &gt; Controllers.</source>
-        <translation>Bunu sonra Ayarlar &gt; Kontrolcüler’den değiştirebilirsin.</translation>
+        <translation>Bunu sonra Ayarlar &gt; Kontrolcüler’den değiştirebilirsiniz.</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -2410,7 +2410,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+82"/>
@@ -2522,7 +2522,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>Switch Pro Controller or Joy-Con: hold the small sync button until the lights run back and forth. Wii U Pro Controller: press the sync button on the back.</source>
-        <translation>Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tut. Wii U Pro Controller: arkadaki eşleme düğmesine bas.</translation>
+        <translation>Switch Pro Controller ya da Joy-Con: ışıklar ileri geri yanana kadar küçük eşleme düğmesini basılı tutun. Wii U Pro Controller: arkadaki eşleme düğmesine basın.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2790,7 +2790,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+13"/>
         <source>Plug in a USB drive first.</source>
-        <translation>Önce bir USB bellek tak.</translation>
+        <translation>Önce bir USB bellek takın.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -3240,7 +3240,7 @@ Bu geri alınamaz.</translation>
         <location line="+187"/>
         <location line="+36"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="-251"/>
@@ -4545,7 +4545,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+13"/>
+        <location filename="../qml/NamedToasts.qml" line="+14"/>
         <source>%1 is busy</source>
         <translation>%1 meşgul</translation>
     </message>
@@ -4688,7 +4688,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Try again.</source>
-        <translation>Tekrar dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4713,6 +4713,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Its setup did not finish. Try again.</source>
+        <comment>A game&apos;s first-time setup, run before its first start</comment>
+        <translation>Kurulumu tamamlanamadı. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>There is not enough free space for its files.</source>
+        <translation>Dosyaları için yeterli boş alan yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No copy of the game was given to it.</source>
         <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
         <translation>Ona oyunun bir kopyası verilmedi.</translation>
@@ -5635,7 +5646,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="-26"/>
@@ -5940,7 +5951,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+47"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+35"/>
@@ -6894,7 +6905,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Any button counts. Wait 5 seconds to cancel.</source>
-        <translation>Her düğme sayılır. İptal için 5 saniye bekle.</translation>
+        <translation>Her düğme sayılır. İptal için 5 saniye bekleyin.</translation>
     </message>
     <message>
         <location line="+121"/>
@@ -7051,7 +7062,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>The choice could not be saved. Try again.</source>
-        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+        <translation>Seçim kaydedilemedi. Yeniden deneyin.</translation>
     </message>
 </context>
 <context>
@@ -7114,7 +7125,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>This game&apos;s files are damaged. Reinstall it.</source>
-        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükle.</translation>
+        <translation>Bu oyunun dosyaları bozuk. Oyunu yeniden yükleyin.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -7535,7 +7546,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+10"/>
         <source>Welcome, %1.</source>
-        <translation>Hoş geldin, %1.</translation>
+        <translation>Hoş geldiniz, %1.</translation>
     </message>
 </context>
 <context>
@@ -7617,7 +7628,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Restart to finish.</source>
-        <translation>Bitirmek için yeniden başlat.</translation>
+        <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
         <location line="+323"/>
@@ -7932,7 +7943,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+44"/>
         <source>Connect a controller to see the stick move.</source>
-        <translation>Çubuğun hareketini görmek için bir kontrolcü bağla.</translation>
+        <translation>Çubuğun hareketini görmek için bir kontrolcü bağlayın.</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -9405,12 +9416,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Now on %2. Picking it moves %1 here.</source>
-        <translation>Şu an %2 üzerinde. Seçersen %1 buraya geçer.</translation>
+        <translation>Şu an %2 üzerinde. Seçerseniz %1 buraya geçer.</translation>
     </message>
     <message>
         <location line="-16"/>
         <source>Continue as %1.</source>
-        <translation>%1 olarak devam et.</translation>
+        <translation>%1 olarak devam edin.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -9425,7 +9436,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+512"/>
         <source>Try again.</source>
-        <translation>Yeniden dene.</translation>
+        <translation>Yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+244"/>
