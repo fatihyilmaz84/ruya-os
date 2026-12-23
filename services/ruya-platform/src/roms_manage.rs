@@ -27,8 +27,8 @@
 //!   shell hears every end it did not give itself, with who ended it (`ManageClosed`,
 //!   [`EndedBy`]; its own answer it learns from the reply). There is no app-side cancel in v1.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]; OpenArt through the ROM door's
-//!   `GameData::open_art`, with its seat and its share of the fds in flight); FixMatch, SetSetting and
-//!   DeleteArtwork are an admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
+//!   `GameData::open_art`, with its seat and its share of the fds in flight); FixMatch, SetSystem,
+//!   SetSetting and DeleteArtwork are an admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
 //!   the door passes (the caller's profile and whether it is an admin, A12.2 point 1); the door
 //!   keeps no job map. Sets are one entry: the door checks the entry ids' form, that they are
 //!   distinct and at most [`MAX_PAGE`]; all or nothing is the executor's (GameData1).
@@ -139,6 +139,13 @@ pub const CANDIDATE_KEYS: Table = &[
     ("title", "s"),
     ("system", "s"),
     ("region", "s"),
+];
+/// KeptEntry (`SetSystem`).
+pub const KEPT_KEYS: Table = &[
+    ("id", "s"),
+    ("reason", "s"),
+    ("twin", "s"),
+    ("twin_title", "s"),
 ];
 /// Settings (`GetSettings`).
 pub const SETTINGS_KEYS: Table = &[("artwork", "b")];
@@ -255,13 +262,15 @@ pub enum Op {
     RemoveLocation,
     AddLocation,
     FixMatch,
+    /// Entries are filed under a system (ADR-048 A36).
+    SetSystem,
     SetSetting,
     /// Every box art file of the collection goes (RUY-1834, ADR-048 A14).
     DeleteArtwork,
 }
 
 impl Op {
-    pub const ALL: [Op; 10] = [
+    pub const ALL: [Op; 11] = [
         Op::StartImport,
         Op::Delete,
         Op::Play,
@@ -270,6 +279,7 @@ impl Op {
         Op::RemoveLocation,
         Op::AddLocation,
         Op::FixMatch,
+        Op::SetSystem,
         Op::SetSetting,
         Op::DeleteArtwork,
     ];
@@ -291,7 +301,7 @@ impl Op {
             Op::Move => "move",
             Op::RemoveLocation => "remove-location",
             Op::AddLocation => "add-location",
-            Op::FixMatch | Op::SetSetting | Op::DeleteArtwork => return None,
+            Op::FixMatch | Op::SetSystem | Op::SetSetting | Op::DeleteArtwork => return None,
         })
     }
 }
@@ -454,15 +464,14 @@ fn manage_filter(args: &Args, systems: Option<&Systems>) -> Result<ManageFilter,
 }
 
 impl Fix {
-    /// `FixMatch`'s `fix`: exactly one of `match`, `system` or `title`, a string.
-    fn parse(fix: &Args, systems: Option<&Systems>) -> Result<Fix, Status> {
+    /// `FixMatch`'s `fix`: exactly one of `match` or `title`, a string.
+    fn parse(fix: &Args) -> Result<Fix, Status> {
         let mut pairs = fix.iter();
         let (Some((key, ArgValue::Str(value))), None) = (pairs.next(), pairs.next()) else {
             return Err(Status::InvalidArgument);
         };
         match key.as_str() {
             "match" => Ok(Fix::Match(arg(value, MAX_MATCH)?.to_owned())),
-            "system" => Ok(Fix::System(system_id(value, systems)?)),
             "title" => Ok(Fix::Title(arg(value, MAX_QUERY)?.to_owned())),
             _ => Err(Status::InvalidArgument),
         }
@@ -1204,7 +1213,7 @@ pub async fn candidates<G: GameDataManage>(
     Ok(served_all(CANDIDATE_KEYS, found))
 }
 
-/// `FixMatch(id, fix)`, an admin's: exactly one of `match`, `system` or `title`.
+/// `FixMatch(id, fix)`, an admin's: exactly one of `match` or `title`.
 pub async fn fix_match<G: GameDataManage>(
     core: &Mutex<Platform>,
     gd: &G,
@@ -1213,14 +1222,31 @@ pub async fn fix_match<G: GameDataManage>(
     fix: &(impl Unread<Args> + ?Sized),
     now: Instant,
 ) -> Status {
-    let checked = begin(core, caller, Some(Op::FixMatch), now, |door, _| {
-        Ok((entry_id(id)?, Fix::parse(&fix.read()?, door.systems())?))
+    let checked = begin(core, caller, Some(Op::FixMatch), now, |_, _| {
+        Ok((entry_id(id)?, Fix::parse(&fix.read()?)?))
     });
     let (id, fix) = match checked {
         Ok(checked) => checked,
         Err(status) => return status,
     };
     status_of(gd.fix_match(&id, &fix).await.map_err(forwarded))
+}
+
+/// `SetSystem(ids, system)`, an admin's (ADR-048 A36): a KeptEntry record per entry GameData1 did
+/// not file.
+pub async fn set_system<G: GameDataManage>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    caller: &Caller<'_>,
+    ids: &[String],
+    system: &str,
+    now: Instant,
+) -> Result<Vec<Record<G::Value>>, Status> {
+    let (ids, system) = begin(core, caller, Some(Op::SetSystem), now, |door, _| {
+        Ok((entry_ids(ids)?, system_id(system, door.systems())?))
+    })?;
+    let kept = gd.set_system(&ids, &system).await.map_err(forwarded)?;
+    Ok(served_all(KEPT_KEYS, kept))
 }
 
 /// `GetSettings()`: the Settings record.
@@ -1650,7 +1676,7 @@ pub(crate) mod tests {
     use crate::gamedata::fake::{entry, FakeGameData, FakeManage, FakeValue};
     use crate::library1::fake::{candidate, Library};
     use crate::library1::DefaultApp;
-    use crate::limits::MAX_ART_FDS;
+    use crate::limits::{CALLER_RATE, MAX_ART_FDS};
     use crate::roms::{closed, ClosedNotice, Roms, INTERFACE as ROMS};
     use futures_lite::future::block_on;
     use std::sync::Arc;
@@ -1932,6 +1958,13 @@ pub(crate) mod tests {
             )),
             Status::NotAllowed
         );
+        for ids in [&bad, &good] {
+            let c = apps[0].caller();
+            assert_eq!(
+                block_on(set_system(&t.core, &t.gd, &c, ids, "x", t.now)).err(),
+                Some(Status::NotAllowed)
+            );
+        }
         assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed));
         assert!(t.gd.calls().is_empty(), "{:?}", t.gd.calls());
         assert!(t.notices().is_empty());
@@ -2455,6 +2488,10 @@ pub(crate) mod tests {
                 Status::NotAllowed
             );
             assert_eq!(
+                block_on(set_system(&t.core, &t.gd, &c, &bad, "x", t.now)).err(),
+                Some(Status::NotAllowed)
+            );
+            assert_eq!(
                 block_on(set_setting(
                     &t.core,
                     &t.gd,
@@ -2787,9 +2824,10 @@ pub(crate) mod tests {
                 Some("add-location"),
                 None,
                 None,
+                None,
                 None
             ],
-            "FixMatch, SetSetting and DeleteArtwork are direct calls"
+            "FixMatch, SetSystem, SetSetting and DeleteArtwork are direct calls"
         );
     }
 
@@ -2814,7 +2852,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// A standard profile may start an import and read; Delete, FixMatch, SetSetting and
+    /// A standard profile may start an import and read; Delete, FixMatch, SetSystem, SetSetting and
     /// DeleteArtwork are an admin's: refused with no request opened and no GameData1 call. CancelJob is forwarded
     /// for anyone admitted (GameData1 decides whose job it is).
     #[test]
@@ -2835,6 +2873,10 @@ pub(crate) mod tests {
         assert_eq!(
             block_on(fix_match(&t.core, &t.gd, &c, &entry(1), &fix, t.now)),
             Status::NotAllowed
+        );
+        assert_eq!(
+            block_on(set_system(&t.core, &t.gd, &c, &ids, "snes", t.now)).err(),
+            Some(Status::NotAllowed)
         );
         assert_eq!(
             block_on(set_setting(
@@ -3245,7 +3287,7 @@ pub(crate) mod tests {
         for bad in [
             fix(&[]),
             fix(&[("match", s("m")), ("title", s("t"))]),
-            fix(&[("system", s("n64"))]),
+            fix(&[("system", s("snes"))]),
             fix(&[("title", ArgValue::Bool(true))]),
             fix(&[("path", s("/x"))]),
         ] {
@@ -3277,14 +3319,77 @@ pub(crate) mod tests {
                 &t.gd,
                 &c,
                 &entry(1),
-                &fix(&[("system", s("snes"))]),
+                &fix(&[("title", s("Racer"))]),
                 t.now
             )),
             Status::Ok
         );
         assert_eq!(
             t.gd.calls(),
-            [format!("FixMatch {} System(\"snes\")", entry(1))]
+            [format!("FixMatch {} Title(\"Racer\")", entry(1))]
+        );
+    }
+
+    /// ADR-048 A36 points 1 to 3: SetSystem takes 1 to 500 distinct entry ids and a system of the
+    /// image's file, else GameData1 is not asked; what it kept comes back in its order, each
+    /// record rebuilt from its table; one call takes one token, however many ids.
+    #[test]
+    fn set_system_takes_its_form_and_answers_the_kept_entries() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let c = apps[0].caller();
+        let numbered = |n: usize| -> Vec<String> { (0..n).map(|i| format!("{i:032x}")).collect() };
+        let ask = |ids: &[String], system: &str, now: Instant| {
+            block_on(set_system(&t.core, &t.gd, &c, ids, system, now))
+        };
+        let mut at = t.now;
+        for (ids, system) in [
+            (vec![], "snes"),
+            (numbered(501), "snes"),
+            (vec![entry(1), entry(2), entry(1)], "snes"),
+            (vec!["../x".to_owned()], "snes"),
+            (vec![entry(1)], "n64"),
+            (vec![entry(1)], ""),
+            (vec![entry(1)], "../snes"),
+        ] {
+            at += Duration::from_secs(1);
+            assert_eq!(
+                ask(&ids, system, at).err(),
+                Some(Status::InvalidArgument),
+                "{} ids, {system:?}",
+                ids.len()
+            );
+        }
+        assert!(t.gd.calls().is_empty());
+        let text = |s: &str| FakeValue::Text(s.into());
+        let copy: Record<FakeValue> = [
+            ("id".to_owned(), text(&entry(2))),
+            ("reason".to_owned(), text("duplicate")),
+            ("twin".to_owned(), text(&entry(9))),
+            ("twin_title".to_owned(), text("Racer")),
+        ]
+        .into();
+        let gone: Record<FakeValue> = [
+            ("id".to_owned(), text(&entry(1))),
+            ("reason".to_owned(), text("not-found")),
+        ]
+        .into();
+        let mut served = copy.clone();
+        served.insert("path".to_owned(), text("/var/lib/ruyaos/roms"));
+        *t.gd.kept.lock().expect("fake") = vec![served, gone.clone()];
+        at += Duration::from_secs(60);
+        let ids = [entry(2), entry(1)];
+        assert_eq!(ask(&ids, "snes", at), Ok(vec![copy, gone]));
+        assert_eq!(
+            t.gd.calls(),
+            [format!("SetSystem {},{} snes", entry(2), entry(1))]
+        );
+        // The bucket holds as many calls of 500 ids as of one.
+        for _ in 1..CALLER_RATE.capacity {
+            assert!(ask(&numbered(500), "snes", at).is_ok());
+        }
+        assert_eq!(
+            ask(&numbered(500), "snes", at).err(),
+            Some(Status::RateLimited)
         );
     }
 
@@ -3987,7 +4092,7 @@ pub(crate) mod tests {
 
     // ---- the forwarded calls and the follower (RUY-1677) ----
 
-    /// Each of the eleven forwarded calls maps every GameData1 status (A12 point 7, A12.2 point 6):
+    /// Each of the twelve forwarded calls maps every GameData1 status (A12 point 7, A12.2 point 6):
     /// its refusals stay what they are, `ok` gives the call's value or `ok`, and a GameData1
     /// failure is `failed`, never `unavailable`.
     #[test]
@@ -4034,6 +4139,15 @@ pub(crate) mod tests {
                 &fix,
                 next(),
             )));
+            got.push(st(block_on(set_system(
+                &t.core,
+                &t.gd,
+                &c,
+                &[entry(1)],
+                "snes",
+                next(),
+            ))
+            .map(|_| ())));
             got.push(st(
                 block_on(get_settings(&t.core, &t.gd, &c, next())).map(|_| ())
             ));
@@ -4066,7 +4180,7 @@ pub(crate) mod tests {
             (GameDataStatus::Busy, Status::Busy),
             (GameDataStatus::Failed, Status::Failed),
         ] {
-            assert_eq!(call(gamedata), [door; 11], "{gamedata:?}");
+            assert_eq!(call(gamedata), [door; 12], "{gamedata:?}");
         }
         assert_eq!(
             GameDataStatus::ALL.len(),

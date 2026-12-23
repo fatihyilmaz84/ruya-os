@@ -1924,6 +1924,7 @@ mg_invalid_want="ListEntries invalid-argument
 ListSystems ok
 Candidates invalid-argument
 FixMatch invalid-argument
+SetSystem invalid-argument
 Delete invalid-argument
 StartImport invalid-argument
 ListLocations ok

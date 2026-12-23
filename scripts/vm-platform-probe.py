@@ -394,6 +394,7 @@ INVALID = [
     ("ListSystems", "", ()),
     ("Candidates", "ss", (TOO_LONG, TOO_LONG)),
     ("FixMatch", "sa{sv}", (TOO_LONG, [])),
+    ("SetSystem", "ass", ([], TOO_LONG)),
     ("Delete", "as", ([],)),
     ("StartImport", "a{sv}", ([("zzz", ("s", ""))],)),
     ("ListLocations", "", ()),

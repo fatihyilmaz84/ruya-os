@@ -23,15 +23,15 @@
 //! **When a table is fetched** ([`Identifier::pass`], one system at a time on the service's one
 //! identification thread, so one fetch at a time): when a system has an unidentified entry and no
 //! table, which happens at start (every such system, [`crate::collection::Shared::wake_unidentified`]),
-//! when an index write adds an unidentified entry to it (an import; FixMatch filing an entry under
+//! when an index write adds an unidentified entry to it (an import; SetSystem filing entries under
 //! it; `Shared::on_wake`), and when artwork is turned on. Never while the console-wide
 //! `artwork` setting is off (A14 point 4: the service does not connect to the helper at all; a table
 //! already kept still matches offline), never for a system without a dat set. A system whose fetch
 //! failed as the server could not be reached or wants no more requests now is asked again with the
 //! thread's next try (`worker.rs`); one whose table was refused, not before the next start.
 //!
-//! **Writes.** A pass takes the changes' lock (`Shared::job`: it waits for an import, a Delete or a
-//! FixMatch to end; theirs answer `busy` meanwhile) only after the fetch, matches under the read
+//! **Writes.** A pass takes the changes' lock (`Shared::job`: it waits for an import, a Delete, a
+//! FixMatch or a SetSystem to end; theirs answer `busy` meanwhile) only after the fetch, matches under the read
 //! lock and writes the matched entries in one `Shared::write`. Their ids go out in
 //! `EntriesChanged`'s `changed` (the service's thread, `worker.rs`).
 //!

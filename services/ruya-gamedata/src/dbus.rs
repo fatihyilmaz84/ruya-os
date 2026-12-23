@@ -1,7 +1,7 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
 //! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs`,
 //! `volume.rs`, `scan.rs` and `art.rs`; this file converts the filters, the records and the id
-//! lists, runs Delete, FixMatch, DeleteArtwork and an import's or a scan's start off the bus's
+//! lists, runs Delete, FixMatch, SetSystem, DeleteArtwork and an import's or a scan's start off the bus's
 //! executor, starts an import
 //! job's or a scan's thread, and sends `EntriesChanged` (the identification's and an import's too,
 //! from their threads: `announce`), `JobChanged` (`announce_job`, paced by `jobs::announcer`),
@@ -30,6 +30,7 @@ use crate::missed::Missed;
 use crate::open::ViewOpener;
 use crate::refusals::NamedProblem;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
+use crate::set_system::{set_system, Kept, Reason};
 use crate::settings::{Setting, Settings, SettingsStore};
 use crate::status::Status;
 use crate::volume::{self, Volume};
@@ -50,10 +51,10 @@ pub use crate::fsio::FreeBytes;
 /// `MAX_PAGE`).
 pub const MAX_SIGNAL_IDS: usize = MAX_PAGE;
 
-/// The folders Delete and FixMatch write: the collection (`/var/lib/ruyaos/roms`) and the
+/// The folders Delete, FixMatch and SetSystem write: the collection (`/var/lib/ruyaos/roms`) and the
 /// service's state with the index and `pending.json` (`/var/lib/ruyaos/gamedata`); each call opens
 /// them (`CollectionDir`, `StateDir`: no link followed). And the box art (`art.rs`): its folder
-/// (`/var/lib/ruyaos/romart`, which Delete, FixMatch and DeleteArtwork write) and its read-only
+/// (`/var/lib/ruyaos/romart`, which Delete, FixMatch, SetSystem and DeleteArtwork write) and its read-only
 /// view (`/run/ruya-gamedata/art`, which OpenArt opens through).
 #[derive(Debug, Clone)]
 pub struct Folders {
@@ -137,8 +138,8 @@ pub struct GameDataIface {
     collection: Arc<Shared>,
     /// The manager's settings (GetSettings, SetSetting), shared with the identification thread.
     settings: Arc<SettingsStore>,
-    /// The box art: the records' `art`, OpenArt, DeleteArtwork, and Delete's and FixMatch's
-    /// removals.
+    /// The box art: the records' `art`, OpenArt, DeleteArtwork, and Delete's, FixMatch's and
+    /// SetSystem's removals.
     art: Arc<ArtStore>,
     /// The identification tables in the state folder (Candidates, FixMatch's match), shared with
     /// the identification thread.
@@ -147,7 +148,7 @@ pub struct GameDataIface {
     /// with the identification thread.
     missed: Arc<Missed>,
     free_bytes: FreeBytes,
-    /// What Delete and FixMatch write.
+    /// What Delete, FixMatch and SetSystem write.
     folders: Folders,
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -372,7 +373,7 @@ impl GameDataIface {
         self.collection.read()
     }
 
-    /// `EntriesChanged` for what a job, a Delete or a FixMatch changed (each set's id once), as
+    /// `EntriesChanged` for what a job, a Delete, a FixMatch or a SetSystem changed (each set's id once), as
     /// `signal_ids` caps it; nothing is sent when nothing changed.
     pub async fn announce(
         emitter: &SignalEmitter<'_>,
@@ -415,6 +416,16 @@ impl GameDataIface {
             id,
             fix,
         )
+    }
+
+    /// SetSystem: the status, its KeptEntry records and the ids filed (for EntriesChanged's
+    /// `changed`). Blocking, as `delete_reply`.
+    pub fn set_system_reply(
+        &self,
+        ids: &[String],
+        system: &str,
+    ) -> (String, Vec<Dict>, Vec<String>) {
+        set_system_in(&self.collection, &self.art, &self.folders, ids, system)
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
@@ -572,8 +583,8 @@ fn fix_in(
     fix: &HashMap<String, OwnedValue>,
 ) -> (String, Vec<String>) {
     let changed = fix_of(fix).and_then(|fix| {
-        folders.change("FixMatch", |fs, store| {
-            manage::fix_match(shared, tables, art, fs, store, id, &fix)
+        folders.change("FixMatch", |_, store| {
+            manage::fix_match(shared, tables, art, store, id, &fix)
         })
     });
     reply(changed.map(|changed| {
@@ -583,6 +594,20 @@ fn fix_in(
             Vec::new()
         }
     }))
+}
+
+fn set_system_in(
+    shared: &Shared,
+    art: &ArtStore,
+    folders: &Folders,
+    ids: &[String],
+    system: &str,
+) -> (String, Vec<Dict>, Vec<String>) {
+    let (status, done) = reply(folders.change("SetSystem", |fs, store| {
+        set_system(shared, art, fs, store, ids, system)
+    }));
+    let kept = done.kept.iter().map(kept_record).collect();
+    (status, kept, done.filed)
 }
 
 /// What an import's start needs off the bus's executor.
@@ -886,6 +911,19 @@ pub fn candidate_record(c: &Candidate) -> Dict {
     dict(entries)
 }
 
+/// The `KeptEntry` record `SetSystem` serves (public for the contract test).
+pub fn kept_record(k: &Kept) -> Dict {
+    let mut entries = vec![
+        ("id", Value::from(k.id.clone())),
+        ("reason", Value::from(k.reason.as_str())),
+    ];
+    if let Reason::Duplicate { twin, twin_title } = &k.reason {
+        entries.push(("twin", Value::from(twin.clone())));
+        entries.push(("twin_title", Value::from(twin_title.clone())));
+    }
+    dict(entries)
+}
+
 /// The `Location` record `ListLocations` serves (public for the contract test).
 pub fn location_record(l: &Location) -> Dict {
     dict([
@@ -1088,6 +1126,22 @@ macro_rules! gamedata_interface {
                 status
             }
 
+            /// As `fix_match`: the filed ids are announced once, then the kept ones answered.
+            async fn set_system(
+                &self,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+                ids: Vec<String>,
+                system: String,
+            ) -> (String, Vec<Dict>) {
+                let (shared, art, folders) = (self.shared(), self.art(), self.folders.clone());
+                let (status, kept, filed) = blocking::unblock(move || {
+                    set_system_in(&shared, &art, &folders, &ids, &system)
+                })
+                .await;
+                Self::announce(&emitter, &[], &[], &filed).await;
+                (status, kept)
+            }
+
             /// As `fix_match`: the removed ids are announced, then answered.
             async fn delete(
                 &self,
@@ -1221,7 +1275,7 @@ macro_rules! gamedata_interface {
             ) -> zbus::Result<()>;
 
             /// The collection changed (`announce`): an import added sets, a Delete removed some, a
-            /// FixMatch changed one; at most `MAX_SIGNAL_IDS` ids, else all three empty.
+            /// FixMatch changed one, a SetSystem filed some; at most `MAX_SIGNAL_IDS` ids, else all three empty.
             #[zbus(signal)]
             async fn entries_changed(
                 emitter: &SignalEmitter<'_>,
@@ -1322,15 +1376,12 @@ mod tests {
             fix_of(&dict(&[("title", Value::from(" A "))])),
             Ok(Fix::Title("A".into()))
         );
-        assert_eq!(
-            fix_of(&dict(&[("system", Value::from("nes"))])),
-            Ok(Fix::System("nes".into()))
-        );
         for bad in [
             dict(&[]),
-            dict(&[("title", Value::from("A")), ("system", Value::from("nes"))]),
+            dict(&[("title", Value::from("A")), ("match", Value::from("m"))]),
             dict(&[("title", Value::from(7u32))]),
-            dict(&[("system", Value::from(vec!["nes"]))]),
+            // ADR-048 A36: a system is SetSystem's.
+            dict(&[("system", Value::from("nes"))]),
             dict(&[("region", Value::from("Europe"))]),
         ] {
             assert_eq!(fix_of(&bad), Err(Status::InvalidArgument), "{bad:?}");

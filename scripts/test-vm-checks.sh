@@ -6070,8 +6070,8 @@ if tool == "busctl":
             if gone:
                 json.dump(doc, open(path, "w", encoding="utf-8"))
             print(" ".join(['sas "ok" %d' % len(gone)] + ['"%s"' % e["id"] for e in gone]))
-    elif member in ("ManageList", "ManageSystems", "Candidates", "GetSettings", "SetSetting", "ListLocations", "FixMatch"):
-        # RUY-1366, RUY-1399: ruya-platform's forwarded members; root and the shell call them too.
+    elif member in ("ManageList", "ManageSystems", "Candidates", "GetSettings", "SetSetting", "ListLocations", "FixMatch", "SetSystem"):
+        # RUY-1366, RUY-1399, RUY-1872: ruya-platform's forwarded members; root and the shell call them too.
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_reads_denied" not in bugs)
         if not allowed:
             print(denied)
@@ -6129,16 +6129,42 @@ if tool == "busctl":
             if not found:
                 print('s "not-found"')
                 sys.exit(0)
-            e = found[0]
-            if key == "system":
-                if "fix_stays" not in bugs:
-                    os.makedirs(os.path.join(rt, "coll", value), exist_ok=True)
-                    shutil.move(os.path.join(rt, "coll", e["system"] or "needs-system", eid), os.path.join(rt, "coll", value, eid))
-                e["system"] = value
-            else:
-                e["title"] = value
+            if key != "title":
+                print('s "invalid-argument"')
+                sys.exit(0)
+            found[0]["title"] = value
             json.dump(doc, open(path, "w", encoding="utf-8"))
             print('s "ok"')
+        elif member == "SetSystem":
+            # ADR-048 A36: what the system has already (the same members' sha1s) and unknown ids are kept, the rest filed.
+            import json, shutil
+            rest = args[args.index(member) + 1:]
+            ids, system = rest[2:2 + int(rest[1])], rest[-1]
+            path = os.path.join(rt, "state", "index.json")
+            try:
+                doc = json.load(open(path, encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = {"version": 1, "entries": []}
+            sha1s = lambda e: sorted(m["sha1"] for m in e["members"])
+            kept, filed = [], False
+            for eid in ids:
+                e = next((e for e in doc["entries"] if e["id"] == eid), None)
+                twin = e and next((t for t in doc["entries"] if t["system"] == system and sha1s(t) == sha1s(e)), None)
+                if e is None:
+                    kept.append(["id", eid, "reason", "not-found"])
+                elif twin and "copy_filed" not in bugs:
+                    kept.append(["twin", twin["id"], "id", eid, "twin_title", twin["title"], "reason", "duplicate"])
+                else:
+                    if "set_stays" not in bugs:
+                        os.makedirs(os.path.join(rt, "coll", system), exist_ok=True)
+                        shutil.move(os.path.join(rt, "coll", e["system"] or "needs-system", eid), os.path.join(rt, "coll", system, eid))
+                    e["system"], filed = system, True
+            if "kept_order" in bugs:
+                kept.reverse()
+            if filed:
+                json.dump(doc, open(path, "w", encoding="utf-8"))
+            print(" ".join(['saa{sv} "ok" %d' % len(kept)] + ["%d " % (len(r) // 2) + " ".join(
+                '"%s" s "%s"' % (r[n], r[n + 1]) for n in range(0, len(r), 2)) for r in kept]))
         else:
             print({"ManageList": 'saa{sv} "ok" 0', "ManageSystems": 'sa(ssut) "ok" 1 "nes" "N" 0 0',
                    "Candidates": 'saa{sv} "not-found" 0',
@@ -7040,7 +7066,7 @@ for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_m
     expect_contains "roms access: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms access: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
-# RUY-1399: manage, the ROM Manager's members: who may call which, then FixMatch and Delete on a planted
+# RUY-1399: manage, the ROM Manager's members: who may call which, then SetSystem, FixMatch and Delete on a planted
 # collection (the fake GameData1 moves and removes the planted folders and rewrites the index as the service does).
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
@@ -7050,9 +7076,11 @@ for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform
     "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \
-    "PASS: ListLocations counts the one game" "PASS: and the one entry that needs a system apart" \
-    "PASS: ruya-platform may call FixMatch" "PASS: FixMatch files the set that needs a system under nes" "PASS: the set's folder moved whole to nes/" \
-    "PASS: FixMatch retitles the file" "PASS: the index files the set under nes and holds the new title" "PASS: Delete answers both ids" \
+    "PASS: ListLocations counts the one game" "PASS: and the two entries that need a system apart" \
+    "PASS: ruya-platform may call FixMatch" "PASS: ruya-platform may call SetSystem" "PASS: SetSystem files the set under nes and keeps the two others, in order" \
+    "PASS: an id no entry has is kept as not-found" "PASS: the copy is kept as a duplicate" "PASS: and its twin is the file nes has" \
+    "PASS: the copy's folder stayed in needs-system/" "PASS: the set's folder moved whole to nes/" \
+    "PASS: FixMatch retitles the file" "PASS: the index files the set under nes and holds the new title" "PASS: Delete answers the three ids" \
     "PASS: their folders are gone" "PASS: the index no longer names them" "ALL CHECKS PASSED"; do
     expect_contains "roms manage: $want" "$out" "$want"
 done
@@ -7061,7 +7089,8 @@ expect_lacks "roms manage: no FAIL when all is well" "$out" "FAIL"
     && pass "roms manage: the planted entries are gone and the real index is back" || fail "roms manage: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
 for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_denied:FAIL: ruya-shell may call Delete" \
     "platform_import:FAIL: ruya-platform may not call Import" \
-    "platform_reads_denied:FAIL: ruya-platform may call ManageList" "fix_stays:FAIL: the set's folder did not move whole" \
+    "platform_reads_denied:FAIL: ruya-platform may call ManageList" "set_stays:FAIL: the set's folder did not move whole" \
+    "kept_order:FAIL: SetSystem files the set under nes and keeps the two others, in order" "copy_filed:FAIL: the copy is kept as a duplicate" \
     "delete_keeps:FAIL: a deleted entry's folder is left" "locations_all:FAIL: ListLocations counts the one game"; do
     out="$(FAKE_BUG="${case%%:*}" roms manage)"
     expect_contains "roms manage: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -10608,7 +10637,7 @@ MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "
 REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
 UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
-        ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
+        ("SetSystem", "invalid-argument"), ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
         ("Play", "invalid-argument"), ("HasApp", "invalid-argument"), ("DefaultApp", "invalid-argument"),
         ("ChooseDefaultApp", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
@@ -11110,7 +11139,7 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 18"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 19"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
 
 #@@ section roms-default-app uses door-fake

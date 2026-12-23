@@ -3,7 +3,7 @@
 //! (else /usr/share/ruyaos/systems.toml), the state folder `RUYA_GAMEDATA_STATE` (else
 //! /var/lib/ruyaos/gamedata: the index and the manager's settings.json), the read-only view
 //! `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro), the collection `RUYA_GAMEDATA_COLLECTION` (else
-//! /var/lib/ruyaos/roms, whose free space ListLocations reads and which Delete and FixMatch write) and the import's staging
+//! /var/lib/ruyaos/roms, whose free space ListLocations reads and which Delete and SetSystem write) and the import's staging
 //! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage), the box art folder
 //! `RUYA_GAMEDATA_ART` (else /var/lib/ruyaos/romart) and its read-only view `RUYA_GAMEDATA_ART_VIEW`
 //! (else /run/ruya-gamedata/art). Without a valid systems file it does not start. It runs no
