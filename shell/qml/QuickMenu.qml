@@ -1090,6 +1090,9 @@ Item {
                                     width: action.width
                                     height: Theme.buttonHeight * menu.u
                                     spacing: Theme.spaceS * menu.u
+                                    // Both pills exist: `itemAt` says nothing when it changes.
+                                    property bool built: false
+                                    Component.onCompleted: built = true
                                     Repeater {
                                         id: leavePills
                                         model: menu.leaveIds
@@ -1105,7 +1108,7 @@ Item {
                                             objectName: "quickMenuItem_" + modelData
                                             Accessible.role: Accessible.Button
                                             Accessible.name: label
-                                            width: half + excess - (leavePills.itemAt(1 - index)?.excess ?? 0)
+                                            width: half + excess - (leaveRow.built ? leavePills.itemAt(1 - index)?.excess ?? 0 : 0)
                                             height: leaveRow.height
                                             radius: height / 2
                                             color: focused ? Theme.focusFill : Theme.glass
