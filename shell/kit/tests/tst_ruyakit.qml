@@ -132,6 +132,8 @@ Item {
                 return { kind: "page" }
             if (name === "GameHeader")
                 return { topEdge: 78, shadeTop: 898 }
+            if (name === "FillImage")
+                return { areaWidth: 1920, areaHeight: 1080, dpr: 1 }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)

@@ -248,7 +248,7 @@ Item {
         // this ROM, so the launch would end at once (the splash is the one thing under test).
         function showSplash(title) {
             const item = Library.item(tc.romId)
-            tc.shell.launchState = { appId: "", item: tc.romId, title: title ?? item.title, picture: tc.shell.splashPicture(item), profile: "p2",
+            tc.shell.launchState = { appId: "", item: tc.romId, title: title ?? item.title, picture: tc.shell.splashArt(item).picture, profile: "p2",
                                      ok: false, instance: "", slow: false, restore: null, started: false }
         }
 
