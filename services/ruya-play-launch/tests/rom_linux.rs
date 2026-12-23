@@ -3,14 +3,19 @@
 //! and the bus socket. Linux only.
 #![cfg(target_os = "linux")]
 
-use ruya_play_launch::linux::{connect_bus, LinuxOs};
+use ruya_play_format::manifest::{RomDump, RomRequirement};
+use ruya_play_launch::fake::FakeOs;
+use ruya_play_launch::linux::{connect_bus, LinuxDoor, LinuxOs};
 use ruya_play_launch::os::LaunchOs;
-use ruya_play_launch::rom::{fd_path, materialise};
+use ruya_play_launch::rom::{self, codes, fd_path, materialise};
 use std::fs::{self, File};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -155,4 +160,86 @@ fn the_bus_socket_does_not_survive_exec_and_only_a_local_socket_is_one() {
             "{address}: {err}"
         );
     }
+}
+
+/// The bus's own members a client connection calls.
+struct Bus;
+
+#[zbus::interface(name = "org.freedesktop.DBus")]
+impl Bus {
+    fn hello(&self) -> String {
+        ":1.1".into()
+    }
+    fn add_match(&self, _rule: &str) {}
+    fn get_name_owner(&self, _name: &str) -> String {
+        ":1.2".into()
+    }
+}
+
+/// A door that is on the bus and never answers.
+struct SilentDoor;
+
+#[zbus::interface(name = "org.ruyaos.Platform1.Roms")]
+impl SilentDoor {
+    async fn list_roms(&self, _scope: &str, _offset: u32, _limit: u32) -> String {
+        std::future::pending().await
+    }
+}
+
+/// The code a launch's ROM step ends with on the bus `listener` is, `serve` answering it; the
+/// launcher's calls are bounded by `LIMIT`. A step that does not end is red, not a hung test.
+fn code_on(serve: fn(std::os::unix::net::UnixStream)) -> String {
+    const LIMIT: Duration = Duration::from_millis(500);
+    let (_d, dir) = tmp();
+    let path = format!("{dir}/bus");
+    let listener = UnixListener::bind(&path).expect("a socket to connect to");
+    thread::spawn(move || serve(listener.accept().expect("the launcher connects").0));
+    let (done, ended) = mpsc::channel();
+    thread::spawn(move || {
+        let need = RomRequirement {
+            system: "chip8".into(),
+            name: [("en".to_string(), "Pong".to_string())].into(),
+            dumps: vec![RomDump {
+                sha1: "a".repeat(40),
+                label: None,
+                size: None,
+            }],
+        };
+        let mut door = LinuxDoor::at(format!("unix:path={path}"), LIMIT);
+        let got = rom::fetch(&mut FakeOs::new(), &mut door, &need, &Default::default());
+        let _ = done.send(got.expect_err("no ROM from a silent door").code);
+    });
+    ended
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the ROM step ends within its bound")
+}
+
+#[test]
+fn a_bus_that_never_answers_is_no_bus() {
+    let code = code_on(|stream| {
+        // Holds the connection and says nothing.
+        thread::sleep(Duration::from_secs(30));
+        drop(stream);
+    });
+    assert_eq!(code, codes::BUS);
+}
+
+#[test]
+fn a_door_that_never_answers_fails_the_launch() {
+    let code = code_on(|stream| {
+        let _bus = zbus::block_on(
+            zbus::connection::Builder::async_io_unix_stream(stream)
+                .server(zbus::Guid::generate())
+                .expect("a server")
+                .p2p()
+                .serve_at("/org/freedesktop/DBus", Bus)
+                .expect("the bus")
+                .serve_at("/org/ruyaos/Platform1", SilentDoor)
+                .expect("the door")
+                .build(),
+        )
+        .expect("the launcher's connection");
+        thread::sleep(Duration::from_secs(30));
+    });
+    assert_eq!(code, codes::FAILED);
 }
