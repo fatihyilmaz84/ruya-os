@@ -107,6 +107,38 @@ Item {
             }
         }
 
+        // Black and white under one item: neither ink reads and their worst cases are as good as equal, so what most of the
+        // ground is decides (RUY-2076), whatever was chosen last. An ink that reads, or a clear lead, wins as before.
+        function test_a_near_tie_goes_to_the_larger_share() {
+            for (const current of ["", "light", "dark"]) {
+                compare(pick({ high: 1, low: 0, mid: 0 }, current).ink, "light", "mostly black, from " + current)
+                compare(pick({ high: 1, low: 0, mid: 1 }, current).ink, "dark", "mostly white, from " + current)
+                verify(pick({ high: 1, low: 0, mid: 0 }, current).busy, "and the halo")
+            }
+            compare(pick({ high: 0.25, low: 0, mid: 0 }).ink, "light", "a clear lead: the worst case")
+            compare(pick({ high: 0.9, low: 0.12, mid: 0.12 }).ink, "dark", "a clear lead: the worst case, however dark the most of it")
+            compare(pick({ high: 0.9, low: 0.4, mid: 0.4 }).ink, "dark", "dark ink reads")
+            const glass = ThemeMath.bandThroughGlass({ high: 1, low: 0, mid: 0 }, Qt.rgba(1, 1, 1, 0.1))
+            verify(glass.mid > 0 && glass.mid < 0.1, "the middle goes through the glass too: " + glass.mid)
+            const under = ThemeMath.bandUnderFade({ high: 1, low: 0, mid: 1 }, Qt.rgba(0, 0, 0, 1), 0.8, 0.2)
+            verify(under.mid > under.low && under.mid < under.high, "and under the scrim: " + JSON.stringify(under))
+        }
+
+        // At 200 % the clock is wide: a white strip runs under a part of it, the rest lies on black.
+        function test_a_clock_mostly_on_black_is_light() {
+            setUiSize(200)
+            signIn()
+            showHero(path("white"))
+            settledOn(path("white"))
+            const ink = find("clockInk")
+            compare(ink.pick.ink, "dark")
+            showHero(path("clockbusy"))
+            settledOn(path("clockbusy"))
+            verify(ink.band.high > 0.5 && ink.band.mid < 0.05, "a strip under a part of it: " + JSON.stringify(ink.band))
+            compare(ink.pick.ink, "light")
+            verify(ink.halo)
+        }
+
         // Once chosen, the other ink wins only when its worst case beats the current one's by 0.5: no flip near the threshold.
         function test_hysteresis_keeps_the_ink_within_half_a_point() {
             const near = { high: 0.2, low: 0.17 }       // busy: dark ink is a little better than light

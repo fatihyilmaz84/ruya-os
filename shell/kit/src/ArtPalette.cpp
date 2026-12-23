@@ -284,7 +284,8 @@ ArtBand ArtPalette::band(const ArtColors &colors, qreal viewAspect, qreal from, 
             values.push_back(colors.lum[y * w + x]);
     }
     std::sort(values.begin(), values.end());
-    return {Luminance::quantile(values, BandQuantile), Luminance::quantile(values, 1 - BandQuantile)};
+    return {Luminance::quantile(values, BandQuantile), Luminance::quantile(values, 1 - BandQuantile),
+            Luminance::quantile(values, 0.5)};
 }
 
 ArtPalette::ArtPalette(QQmlEngine *engine, QObject *parent)
@@ -337,7 +338,8 @@ QVariantMap ArtPalette::bandOf(const QString &source, qreal viewAspect, qreal fr
     const ArtBand b = band(*c, viewAspect, from, to, top, bottom);
     return {{QStringLiteral("ok"), true},
             {QStringLiteral("high"), b.high},
-            {QStringLiteral("low"), b.low}};
+            {QStringLiteral("low"), b.low},
+            {QStringLiteral("mid"), b.mid}};
 }
 
 void ArtPalette::finish(const QString &source, const ArtColors &colors, qint64 us)

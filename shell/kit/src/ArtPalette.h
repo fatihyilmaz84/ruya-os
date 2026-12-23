@@ -42,11 +42,13 @@ struct ArtColors
     int lumHeight = 0;
 };
 
-// The light of a part of a picture: the BandQuantile (`high`) and 1 - BandQuantile (`low`) relative luminance.
+// The light of a part of a picture: the BandQuantile (`high`) and 1 - BandQuantile (`low`) relative luminance, and the middle one
+// (`mid`: what most of it is).
 struct ArtBand
 {
     qreal high = 0;
     qreal low = 0;
+    qreal mid = 0;
 };
 
 class ArtPalette : public QObject

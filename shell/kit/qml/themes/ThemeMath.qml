@@ -108,17 +108,24 @@ QtObject {
         const s = lum <= 0.0031308 ? lum * 12.92 : 1.055 * Math.pow(lum, 1 / 2.4) - 0.055
         return Qt.rgba(s, s, s, 1)
     }
-    // A band of light ({ high, low } luminances) seen through a layer of `layer` at `alpha` (the wallpaper's dim).
+    // A band of light ({ high, low } luminances, and `mid`, the middle one, where it is known) with each through `change`.
+    function mapBand(band, change) {
+        const out = { high: change(band.high), low: change(band.low) }
+        if (band.mid !== undefined)
+            out.mid = change(band.mid)
+        return out
+    }
+    // A band of light seen through a layer of `layer` at `alpha` (the wallpaper's dim).
     function bandUnder(band, layer, alpha) {
         const veil = Qt.rgba(layer.r, layer.g, layer.b, alpha)
-        return { high: luminance(over(veil, grey(band.high))), low: luminance(over(veil, grey(band.low))) }
+        return mapBand(band, lum => luminance(over(veil, grey(lum))))
     }
     // A band seen through a layer whose strength runs from `alphaFrom` to `alphaTo` across the item (the hero's `heroScrim`):
     // each end at its worst case, so the item's one ink holds over the whole of its width.
     function bandUnderFade(band, layer, alphaFrom, alphaTo) {
         const a = bandUnder(band, layer, alphaFrom)
         const b = bandUnder(band, layer, alphaTo)
-        return { high: Math.max(a.high, b.high), low: Math.min(a.low, b.low) }
+        return Object.assign(bandUnder(band, layer, (alphaFrom + alphaTo) / 2), { high: Math.max(a.high, b.high), low: Math.min(a.low, b.low) })
     }
     // Contrast ratio of two colours; a translucent `fg` is first painted over `bg`.
     function contrast(fg, bg) {
@@ -166,6 +173,8 @@ QtObject {
     // behind it): "light" (`t.inkLight`) or "dark" (`t.inkDark`), and whether the art is `busy` (the chosen ink is
     // under 4.5:1 against its worst case: the glyph halo goes on). Light ink when it reads at 4.5:1 over the band's
     // bright end, else dark ink when it reads at 4.5:1 over its dark end, else the ink whose worst case is higher.
+    // Where neither reads and the two worst cases are within `trayInkHysteresis` (black and white under one item), the ink
+    // that reads better over most of the ground (`band.mid`), whatever `current` is.
     // `current` is the ink chosen last ("" for none): the other ink takes over only when its worst case beats the
     // current one's by `trayInkHysteresis`, so art near the threshold does not flicker. `light` / `dark` in the
     // result: each ink's worst-case contrast. `warning` true: the item shows its warning ink now (a low battery's
@@ -177,7 +186,9 @@ QtObject {
         const light = contrast(t.inkLight, grey(band.high))
         const dark = contrast(t.inkDark, grey(band.low))
         let ink = light >= 4.5 ? "light" : dark >= 4.5 ? "dark" : light >= dark ? "light" : "dark"
-        if ((current === "light" || current === "dark") && ink !== current) {
+        if (Math.max(light, dark) < 4.5 && Math.abs(light - dark) < trayInkHysteresis && band.mid !== undefined) {
+            ink = contrast(t.inkLight, grey(band.mid)) >= contrast(t.inkDark, grey(band.mid)) ? "light" : "dark"
+        } else if ((current === "light" || current === "dark") && ink !== current) {
             const mine = current === "light" ? light : dark
             const other = current === "light" ? dark : light
             if (other < mine + trayInkHysteresis)
@@ -196,6 +207,6 @@ QtObject {
     // the ink that is held over it (trayInk).
     function bandThroughGlass(band, glass) {
         const dim = Math.max(0, grey(band.low).r - glassPillDarken)
-        return { high: luminance(over(glass, grey(band.high))), low: luminance(over(glass, Qt.rgba(dim, dim, dim, 1))) }
+        return Object.assign(mapBand(band, lum => luminance(over(glass, grey(lum)))), { low: luminance(over(glass, Qt.rgba(dim, dim, dim, 1))) })
     }
 }
