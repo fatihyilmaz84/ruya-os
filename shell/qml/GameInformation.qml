@@ -1,0 +1,110 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import RuyaShell
+
+// "Information" on the game page (02 §1.8): the item's facts in two columns of flat rows, each a focus stop.
+Column {
+    id: info
+
+    property real u: 1
+    required property GamePageItem about
+
+    signal rowFocused(Item row)
+
+    // ---- Information: the facts, in reading order; one with no value is left out ----
+    readonly property var facts: {
+        const out = []
+        const add = (id, label, value) => {
+            if (value !== undefined && value !== null && String(value) !== "")
+                out.push({ id: id, label: label, value: String(value) })
+        }
+        if (about.isSteam) {
+            add("source", qsTr("Source"), qsTr("Steam"))
+            add("steamId", qsTr("Steam app ID"), about.item.id.slice(about.item.id.indexOf(":") + 1))
+            add("lastPlayed", qsTr("Last played"), (about.item.lastPlayed ?? 0) > 0 ? GamePageText.dayText(about.item.lastPlayed) : "")
+            return out
+        }
+        if (about.isRom) {    // RUY-144: what the collection knows of the entry; never a path
+            add("source", qsTr("Source"), InstallationText.sourceName("rom"))
+            add("system", qsTr("System"), about.item.romSystemName)
+            add("region", qsTr("Region"), about.item.romRegion)
+            add("discs", qsTr("Discs"), (about.item.romDiscs ?? 1) > 1 ? about.item.romDiscs : "")
+            return out
+        }
+        const bytes = n => (n ?? 0) > 0 ? Storage.formatBytes(n) : ""
+        add("developer", qsTr("Developer"), about.app.developer)
+        add("source", qsTr("Source"), about.hasRecord ? GamePageText.sourceText(about.app.source ?? "") : about.isPlay ? "" : qsTr("Flatpak"))
+        add("version", qsTr("Version"), about.installed ? (about.app.installedVersion || about.app.version) : about.app.version)
+        add("updated", qsTr("Updated"), (about.app.releaseDate ?? 0) > 0 ? Qt.locale(DeviceSettings.language).toString(new Date(TimeZone.formatIsoDate(about.app.releaseDate * 1000) + "T12:00:00"), "d MMM yyyy") : "")
+        if (about.installed) {
+            add("size", qsTr("Size on disk"), bytes(about.app.installedSize))
+        } else {
+            add("downloadSize", qsTr("Download size"), bytes(about.app.downloadSize))
+            add("installedSize", qsTr("Installed size"), bytes(about.app.installedSize))
+        }
+        add("license", qsTr("Licence"), about.app.license)
+        add("categories", qsTr("Categories"), (about.app.categories ?? []).map(c => GamePageText.categoryText(c)).filter(w => w !== "").slice(0, 3).join(", "))
+        add("age", qsTr("Age rating"), about.hasRecord ? GamePageText.ageText(about.app.ageRating ?? "") : "")
+        add("controller", qsTr("Controller"), about.hasRecord ? GamePageText.controllerText(about.app.controller ?? "none") : "")
+        add("appId", qsTr("App ID"), about.appId)
+        return out
+    }
+    readonly property string factKeys: facts.map(f => f.id).join("|")
+
+    // The rows of focus stops: the facts two by two.
+    function stopRows() {
+        const rows = []
+        for (let i = 0; i < repeater.count; i += 2)
+            rows.push([repeater.itemAt(i), repeater.itemAt(i + 1)].filter(f => f))
+        return rows
+    }
+
+    width: parent ? parent.width : 0
+    spacing: Theme.spaceS * u
+    visible: facts.length > 0
+
+    Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        color: Theme.text
+        font.pixelSize: Theme.typeHeadline * info.u
+        font.weight: Theme.weightDemiBold
+        elide: Text.ElideRight
+        text: qsTr("Information")
+    }
+
+    Grid {
+        width: parent.width
+        columns: 2
+        columnSpacing: Theme.spaceM * info.u
+
+        Repeater {
+            id: repeater
+            model: info.factKeys !== "" ? info.factKeys.split("|") : []
+
+            delegate: SettingRow {
+                id: fact
+                required property string modelData
+                readonly property var shown: info.facts.find(f => f.id === modelData) ?? ({})
+                objectName: "fact_" + modelData
+                width: (info.width - Theme.spaceM * info.u) / 2
+                u: info.u
+                kind: "info"
+                ruleBelow: true
+                label: shown.label ?? ""
+                value: shown.value ?? ""
+                onActiveFocusChanged: if (activeFocus) info.rowFocused(fact)
+            }
+        }
+    }
+
+    SettingRow {
+        objectName: "detailSteamPlayTime"
+        visible: info.about.isSteam
+        width: parent.width
+        u: info.u
+        kind: "info"
+        enabled: false
+        label: qsTr("Play time for Steam games is not counted yet.")
+    }
+}

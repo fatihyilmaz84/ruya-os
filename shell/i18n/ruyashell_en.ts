@@ -570,301 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+331"/>
-        <source>Official</source>
-        <translation>Official</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+95"/>
-        <source>Developer</source>
-        <translation>Developer</translation>
-    </message>
-    <message>
-        <location line="-95"/>
-        <source>Community</source>
-        <translation>Community</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Full controller support</source>
-        <translation>Full controller support</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Partial controller support</source>
-        <translation>Partial controller support</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Needs a keyboard or mouse</source>
-        <translation>Needs a keyboard or mouse</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>All ages</source>
-        <translation>All ages</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Ages %1</source>
-        <translation>Ages %1</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Not rated</source>
-        <translation>Not rated</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Action</source>
-        <translation>Action</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Adventure</source>
-        <translation>Adventure</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Arcade</source>
-        <translation>Arcade</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Board</source>
-        <translation>Board</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Card</source>
-        <translation>Card</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Puzzle</source>
-        <translation>Puzzle</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Role-playing</source>
-        <translation>Role-playing</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Shooter</source>
-        <translation>Shooter</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Simulation</source>
-        <translation>Simulation</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Sports</source>
-        <translation>Sports</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Strategy</source>
-        <translation>Strategy</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Audio &amp; video</source>
-        <translation>Audio &amp; video</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Player</source>
-        <translation>Player</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Education</source>
-        <translation>Education</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Internet</source>
-        <translation>Internet</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Utilities</source>
-        <translation>Utilities</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Waiting…</source>
-        <translation>Waiting…</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Rolling back…</source>
-        <translation>Rolling back…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Downloading…</source>
-        <translation>Downloading…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Installing…</source>
-        <translation>Installing…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Updating…</source>
-        <translation>Updating…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Removing…</source>
-        <translation>Removing…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Working…</source>
-        <translation>Working…</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>No network connection. Check it and try again.</source>
-        <translation>No network connection. Check it and try again.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>This app could not be verified, so it was not installed.</source>
-        <translation>This app could not be verified, so it was not installed.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>A part this app needs could not be found.</source>
-        <translation>A part this app needs could not be found.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>There is not enough space on this device.</source>
-        <translation>There is not enough space on this device.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Another change is running. Try again in a moment.</source>
-        <translation>Another change is running. Try again in a moment.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>This game is managed by the Play service, not the Store.</source>
-        <translation>This game is managed by the Play service, not the Store.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Something went wrong. You can try again.</source>
-        <translation>Something went wrong. You can try again.</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <location line="+6"/>
-        <location line="+8"/>
-        <source>Source</source>
-        <translation>Source</translation>
-    </message>
-    <message>
-        <location line="-14"/>
-        <location line="+406"/>
-        <source>Steam</source>
-        <translation>Steam</translation>
-    </message>
-    <message>
-        <location line="-405"/>
-        <source>Steam app ID</source>
-        <translation>Steam app ID</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Last played</source>
-        <translation>Last played</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>System</source>
-        <translation>System</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Region</source>
-        <translation>Region</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Discs</source>
-        <translation>Discs</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Flatpak</source>
-        <translation>Flatpak</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Version</source>
-        <translation>Version</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Updated</source>
-        <translation>Updated</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Size on disk</source>
-        <translation>Size on disk</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Download size</source>
-        <translation>Download size</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Installed size</source>
-        <translation>Installed size</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Licence</source>
-        <translation>Licence</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Categories</source>
-        <translation>Categories</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Age rating</source>
-        <translation>Age rating</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Controller</source>
-        <translation>Controller</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>App ID</source>
-        <translation>App ID</translation>
-    </message>
-    <message>
-        <location line="+27"/>
-        <source>Enter an admin&apos;s PIN</source>
-        <translation>Enter an admin&apos;s PIN</translation>
-    </message>
-    <message>
-        <location line="+295"/>
+        <location filename="../qml/AppDetailPage.qml" line="+198"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -874,155 +580,22 @@ This can&apos;t be undone.</translation>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+57"/>
-        <source>Unavailable</source>
-        <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Unavailable</translation>
-    </message>
-    <message>
-        <location line="+139"/>
+        <location line="+65"/>
         <source>Your copy</source>
         <translation>Your copy</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+20"/>
         <source>Games that use this copy</source>
         <translation>Games that use this copy</translation>
     </message>
     <message>
-        <location line="+116"/>
-        <source>No special permissions.</source>
-        <translation>No special permissions.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Loading…</source>
-        <translation>Loading…</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Information</source>
-        <translation>Information</translation>
-    </message>
-    <message>
-        <location line="+34"/>
-        <source>Play time for Steam games is not counted yet.</source>
-        <translation>Play time for Steam games is not counted yet.</translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Manage</source>
-        <translation>Manage</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Permissions</source>
-        <translation>Permissions</translation>
-    </message>
-    <message>
-        <location line="+25"/>
-        <source>Uninstall…</source>
-        <translation>Uninstall…</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Close the app to uninstall it.</source>
-        <translation>Close the app to uninstall it.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Close the game to uninstall it.</source>
-        <translation>Close the game to uninstall it.</translation>
-    </message>
-    <message>
-        <location line="-984"/>
-        <source>Install</source>
-        <translation>Install</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+36"/>
-        <source>Update</source>
-        <translation>Update</translation>
-    </message>
-    <message>
-        <location line="+591"/>
-        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
-        <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
-    </message>
-    <message>
-        <location line="-467"/>
-        <location line="+467"/>
-        <source>Needs a newer RuyaOS</source>
-        <translation>Needs a newer RuyaOS</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Store details are unavailable right now.</source>
-        <translation>Store details are unavailable right now.</translation>
-    </message>
-    <message>
-        <location line="+207"/>
-        <location line="+9"/>
-        <source>This app can</source>
-        <translation>This app can</translation>
-    </message>
-    <message>
-        <location line="-219"/>
-        <source>The update adds: %1</source>
-        <translation>The update adds: %1</translation>
-    </message>
-    <message>
-        <location line="-628"/>
-        <source>Import from USB</source>
-        <translation>Import from USB</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Open</source>
-        <comment>Button: start an app (a game says Play)</comment>
-        <translation>Open</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Play</source>
-        <translation>Play</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Resume</source>
-        <translation>Resume</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+33"/>
-        <source>Close app</source>
-        <translation>Close app</translation>
-    </message>
-    <message>
-        <location line="-33"/>
-        <location line="+33"/>
-        <source>Close game</source>
-        <translation>Close game</translation>
-    </message>
-    <message>
-        <location line="-31"/>
-        <source>Closing…</source>
-        <translation>Closing…</translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <location line="+489"/>
+        <location line="-89"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
     <message>
-        <location line="-486"/>
-        <source>Try again</source>
-        <translation>Try again</translation>
-    </message>
-    <message>
-        <location line="+492"/>
+        <location line="+6"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1033,62 +606,6 @@ This can&apos;t be undone.</translation>
         <location line="+3"/>
         <source>Back</source>
         <translation>Back</translation>
-    </message>
-    <message>
-        <location line="+56"/>
-        <source>Running</source>
-        <translation>Running</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+36"/>
-        <source>Update ready</source>
-        <translation>Update ready</translation>
-    </message>
-    <message>
-        <location line="-33"/>
-        <source>Installed through Steam</source>
-        <translation>Installed through Steam</translation>
-    </message>
-    <message>
-        <location line="+86"/>
-        <source>Start this game from Steam for now.</source>
-        <translation>Start this game from Steam for now.</translation>
-    </message>
-    <message>
-        <location line="-56"/>
-        <source>%1 % · It keeps going if you leave this page.</source>
-        <translation>%1 % · It keeps going if you leave this page.</translation>
-    </message>
-    <message>
-        <location line="-593"/>
-        <source>Download %1 · %2 on disk</source>
-        <translation>Download %1 · %2 on disk</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Download %1</source>
-        <translation>Download %1</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>%1 on disk</source>
-        <translation>%1 on disk</translation>
-    </message>
-    <message>
-        <location line="+594"/>
-        <source>Update ready: version %1</source>
-        <translation>Update ready: version %1</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>An admin&apos;s PIN is needed to update this app.</source>
-        <translation>An admin&apos;s PIN is needed to update this app.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>An admin&apos;s PIN is needed to install this app.</source>
-        <translation>An admin&apos;s PIN is needed to install this app.</translation>
     </message>
 </context>
 <context>
@@ -3386,6 +2903,116 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>GameInformation</name>
+    <message>
+        <location filename="../qml/GameInformation.qml" line="+22"/>
+        <location line="+6"/>
+        <location line="+8"/>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <location line="-14"/>
+        <source>Steam</source>
+        <translation>Steam</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Steam app ID</source>
+        <translation>Steam app ID</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Last played</source>
+        <translation>Last played</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>System</source>
+        <translation>System</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Region</source>
+        <translation>Region</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Discs</source>
+        <translation>Discs</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Developer</source>
+        <translation>Developer</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Flatpak</source>
+        <translation>Flatpak</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Version</source>
+        <translation>Version</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Updated</source>
+        <translation>Updated</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Size on disk</source>
+        <translation>Size on disk</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Download size</source>
+        <translation>Download size</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Installed size</source>
+        <translation>Installed size</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Licence</source>
+        <translation>Licence</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Categories</source>
+        <translation>Categories</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Age rating</source>
+        <translation>Age rating</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Controller</source>
+        <translation>Controller</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>App ID</source>
+        <translation>App ID</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Information</source>
+        <translation>Information</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Play time for Steam games is not counted yet.</source>
+        <translation>Play time for Steam games is not counted yet.</translation>
+    </message>
+</context>
+<context>
     <name>GameLinkRow</name>
     <message>
         <location filename="../qml/GameLinkRow.qml" line="+41"/>
@@ -3393,6 +3020,34 @@ This can&apos;t be undone.</translation>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
+    </message>
+</context>
+<context>
+    <name>GameManage</name>
+    <message>
+        <location filename="../qml/GameManage.qml" line="+40"/>
+        <source>Manage</source>
+        <translation>Manage</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Permissions</source>
+        <translation>Permissions</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>Uninstall…</source>
+        <translation>Uninstall…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Close the app to uninstall it.</source>
+        <translation>Close the app to uninstall it.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Close the game to uninstall it.</translation>
     </message>
 </context>
 <context>
@@ -3451,6 +3106,385 @@ This can&apos;t be undone.</translation>
             <numerusform>%n installation</numerusform>
             <numerusform>%n installations</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>GamePageHeader</name>
+    <message>
+        <location filename="../qml/GamePageHeader.qml" line="+62"/>
+        <source>Install</source>
+        <translation>Install</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+36"/>
+        <source>Update</source>
+        <translation>Update</translation>
+    </message>
+    <message>
+        <location line="-35"/>
+        <source>Import from USB</source>
+        <translation>Import from USB</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <comment>Button: start an app (a game says Play)</comment>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Play</source>
+        <translation>Play</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume</source>
+        <translation>Resume</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+33"/>
+        <source>Close app</source>
+        <translation>Close app</translation>
+    </message>
+    <message>
+        <location line="-33"/>
+        <location line="+33"/>
+        <source>Close game</source>
+        <translation>Close game</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <source>Closing…</source>
+        <translation>Closing…</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Download %1 · %2 on disk</source>
+        <translation>Download %1 · %2 on disk</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Download %1</source>
+        <translation>Download %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 on disk</source>
+        <translation>%1 on disk</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Game options</source>
+        <translation>Game options</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Steam</source>
+        <translation>Steam</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Unavailable</source>
+        <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
+        <translation>Unavailable</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Running</source>
+        <translation>Running</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+30"/>
+        <source>Update ready</source>
+        <translation>Update ready</translation>
+    </message>
+    <message>
+        <location line="-27"/>
+        <source>Installed through Steam</source>
+        <translation>Installed through Steam</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>%1 % · It keeps going if you leave this page.</source>
+        <translation>%1 % · It keeps going if you leave this page.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Update ready: version %1</source>
+        <translation>Update ready: version %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
+        <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Needs a newer RuyaOS</source>
+        <translation>Needs a newer RuyaOS</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The update adds: %1</source>
+        <translation>The update adds: %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An admin&apos;s PIN is needed to update this app.</source>
+        <translation>An admin&apos;s PIN is needed to update this app.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>An admin&apos;s PIN is needed to install this app.</source>
+        <translation>An admin&apos;s PIN is needed to install this app.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Store details are unavailable right now.</source>
+        <translation>Store details are unavailable right now.</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>Start this game from Steam for now.</source>
+        <translation>Start this game from Steam for now.</translation>
+    </message>
+</context>
+<context>
+    <name>GamePageJob</name>
+    <message>
+        <location filename="../qml/GamePageJob.qml" line="+31"/>
+        <source>Waiting…</source>
+        <translation>Waiting…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Rolling back…</source>
+        <translation>Rolling back…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Downloading…</source>
+        <translation>Downloading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Installing…</source>
+        <translation>Installing…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Updating…</source>
+        <translation>Updating…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Removing…</source>
+        <translation>Removing…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Working…</source>
+        <translation>Working…</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Enter an admin&apos;s PIN</source>
+        <translation>Enter an admin&apos;s PIN</translation>
+    </message>
+</context>
+<context>
+    <name>GamePageText</name>
+    <message>
+        <location filename="../qml/GamePageText.qml" line="+20"/>
+        <source>Official</source>
+        <translation>Official</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Developer</source>
+        <translation>Developer</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Community</source>
+        <translation>Community</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Full controller support</source>
+        <translation>Full controller support</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Partial controller support</source>
+        <translation>Partial controller support</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Needs a keyboard or mouse</source>
+        <translation>Needs a keyboard or mouse</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>All ages</source>
+        <translation>All ages</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not rated</source>
+        <translation>Not rated</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Ages %1</source>
+        <translation>Ages %1</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Action</source>
+        <translation>Action</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Adventure</source>
+        <translation>Adventure</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Arcade</source>
+        <translation>Arcade</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Board</source>
+        <translation>Board</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Card</source>
+        <translation>Card</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Puzzle</source>
+        <translation>Puzzle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Role-playing</source>
+        <translation>Role-playing</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Shooter</source>
+        <translation>Shooter</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Simulation</source>
+        <translation>Simulation</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sports</source>
+        <translation>Sports</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Strategy</source>
+        <translation>Strategy</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Audio &amp; video</source>
+        <translation>Audio &amp; video</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Player</source>
+        <translation>Player</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Education</source>
+        <translation>Education</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Internet</source>
+        <translation>Internet</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Utilities</source>
+        <translation>Utilities</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>No network connection. Check it and try again.</source>
+        <translation>No network connection. Check it and try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This app could not be verified, so it was not installed.</source>
+        <translation>This app could not be verified, so it was not installed.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A part this app needs could not be found.</source>
+        <translation>A part this app needs could not be found.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is not enough space on this device.</source>
+        <translation>There is not enough space on this device.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another change is running. Try again in a moment.</source>
+        <translation>Another change is running. Try again in a moment.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Needs a newer RuyaOS</source>
+        <translation>Needs a newer RuyaOS</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This game is managed by the Play service, not the Store.</source>
+        <translation>This game is managed by the Play service, not the Store.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Something went wrong. You can try again.</source>
+        <translation>Something went wrong. You can try again.</translation>
+    </message>
+</context>
+<context>
+    <name>GamePermissions</name>
+    <message>
+        <location filename="../qml/GamePermissions.qml" line="+25"/>
+        <location line="+10"/>
+        <source>This app can</source>
+        <translation>This app can</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>No special permissions.</source>
+        <translation>No special permissions.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
     </message>
 </context>
 <context>
@@ -5526,7 +5560,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+50"/>
+        <location filename="../qml/PinPad.qml" line="+54"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5541,7 +5575,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+178"/>
         <source>PINs don&apos;t match</source>
         <translation>PINs don&apos;t match</translation>
     </message>
@@ -5559,20 +5593,17 @@ This can&apos;t be undone.</translation>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="+80"/>
-        <location line="+6"/>
-        <location line="+43"/>
+        <location line="-194"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
     <message>
-        <location line="-48"/>
-        <location line="+49"/>
+        <location line="+0"/>
         <source>Confirm PIN</source>
         <translation>Confirm PIN</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+389"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
@@ -5582,7 +5613,7 @@ This can&apos;t be undone.</translation>
         <translation>Keypad</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>Del</source>
         <translation>Del</translation>
     </message>
@@ -7654,7 +7685,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+943"/>
+        <location filename="../qml/Shell.qml" line="+949"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7680,7 +7711,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="+272"/>
+        <location line="+300"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
@@ -7713,7 +7744,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2674"/>
+        <location line="-2702"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7738,7 +7769,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1097"/>
+        <location line="+1125"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7870,7 +7901,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2589"/>
+        <location line="-2617"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7891,7 +7922,7 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1214"/>
+        <location line="+1242"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
