@@ -781,6 +781,16 @@ Item {
             compare(Library.pinnedIds, movedIn(before, 2, 11))
         }
 
+        function placeOf(item) {
+            const p = item.mapToItem(tc.shell, 0, 0)
+            return [p.x, p.y, item.width, item.height]
+        }
+        // Where a pinned card would start at its own size (112: half a cover), whatever its scale is.
+        function pinLeft(id) {
+            const c = card("pinned", id)
+            return c.mapToItem(tc.shell, c.width / 2, 0).x - 112
+        }
+
         // The tray of 04 §5.7 "A row" at 1080p, and the way: one place each, the lifted row stays at the slot.
         function test_a_row_is_moved() {
             onRow()
@@ -794,11 +804,7 @@ Item {
             const row = find("homeRow_pinned")
             const tray = find("homeRowTray_pinned")
             tryCompare(tray, "opacity", 1)
-            const place = () => {
-                const p = tray.mapToItem(tc.shell, 0, 0)
-                return [p.x, p.y, tray.width, tray.height]
-            }
-            tryVerify(() => "" + place() === "80,440,1760,466", 2000, "" + place())
+            tryVerify(() => "" + placeOf(tray) === "80,440,1760,466", 2000, "" + placeOf(tray))
             compare(find("homeRowPill_pinned").border.width, 0, "the ring is the tray's")
             verify(find("homeRowMoving_pinned").visible)
             verify(!find("homeRowMark_pinned").shown)
@@ -818,7 +824,7 @@ Item {
             compare(find("homeRowPill_pinned").width, pill, "the badge pushes nothing")
             compare(column().currentRowId, "pinned")
             compare(homeCallSpy.count, 0)
-            tryVerify(() => "" + place() === "80,440,1760,466", 2000, "" + place())
+            tryVerify(() => "" + placeOf(tray) === "80,440,1760,466", 2000, "" + placeOf(tray))
             change(() => keyClick(Qt.Key_Return))
             compare(calls(), ["MoveHomeRow pinned"])
             compare(Library.homeRows.map(r => r.id), ["pinned", "continue", "added"])
@@ -862,14 +868,13 @@ Item {
             const next = pinsNow()[3]
             pick("move")
             tryCompare(card("pinned", id), "scale", Theme.liftScale)
-            const leftOf = id => { const c = card("pinned", id); return c.mapToItem(tc.shell, c.width / 2, 0).x - 112 }
-            compare([leftOf(id), leftOf(next)], [592, 840])
+            compare([pinLeft(id), pinLeft(next)], [592, 840])
             Theme.motionFactor = 1.0                    // the glide is the subject
             const seen = [[], []]
             const both = [card("pinned", id), card("pinned", next)]
             both.forEach((c, i) => c.placeChanged.connect(() => seen[i].push(c.place)))
             keyClick(Qt.Key_Right)
-            tryVerify(() => leftOf(id) === 840 && leftOf(next) === 592, 2000)
+            tryVerify(() => pinLeft(id) === 840 && pinLeft(next) === 592, 2000)
             verify(seen.every(s => s.some(p => p > 2 && p < 3)), "both glided: " + JSON.stringify(seen))
         }
 
