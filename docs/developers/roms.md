@@ -55,7 +55,7 @@ The door tells your app nothing about the player's collection that the player di
 
 ## Listing and opening
 
-- `org.ruyaos.Platform1.Roms.ListRoms` `(scope s, offset u, limit u) -> (status s, roms aa{sv})` lists what you may open, ordered by system, then title, then id: `held` (what your instance holds this time: a pick, a hash match, the ROM it was started with), a system id (with `roms.<system>` or `roms.all` allowed) or `all` (with `roms.all` allowed). `offset` skips that many; at most `limit` come back, capped at 500; a page past the end is `ok` and empty. Each record (a{sv}) has exactly these keys:
+- `org.ruyaos.Platform1.Roms.ListRoms` `(scope s, offset u, limit u) -> (status s, roms aa{sv})` lists what you may open, ordered by system, then title, then id: `held` (what your instance holds this time: a pick, a hash match, the ROM it was started with), a system id (with `roms.<system>` or `roms.all` allowed) or `all` (with `roms.all` allowed). `offset` skips that many; at most `limit` come back, capped at 500; a page past the end is `ok` and empty. Each record (a{sv}) has these keys:
 
   | Key | Type | What it is |
   |---|---|---|
@@ -70,6 +70,8 @@ The door tells your app nothing about the player's collection that the player di
   | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
   | `identified` | b | the entry matched a row of its system's identification table; `false`: the title is the file's stem and `region` is absent (experimental, like the rest of `Roms`) |
   | `art` | s | the version token of the entry's box art (1 to 16 characters of `[0-9a-z]`), `""` when it has none. A new token means new art: drop a cover you cached under the old one. The art itself comes from `OpenRomArt` (experimental, like the rest of `Roms`) |
+
+  The record is experimental and may gain keys: ignore a key you do not know.
 
 - `org.ruyaos.Platform1.Roms.OpenRom` `(id s, max_fds u) -> (status s, members a(sh))` gives one read-only fd per member, each with its file name, in the record's `members` order. A multi-disc or multi-track set is one entry and always comes whole, in one reply: at most **128 members** (a 99-track disc and its cue fit). `max_fds` is the most fds your connection takes in one message ([below](#how-many-fds-your-connection-takes)); a set with more members is `too-many-fds` and no fd, never a part of the set. The console keeps no fd after its reply. **Your fds stay valid until you close them**, also when the player takes the permission back while you play; the next `OpenRom` of that entry is then `not-allowed`. One `OpenRom` per instance at a time (`busy`), and the console holds at most 512 fds in flight for every app together (`rate-limited`: try again shortly).
 - `org.ruyaos.Platform1.Roms.OpenRomArt` `(ids as) -> (status s, art a(ssh))` gives the box art of 1 to 32 entries (*experimental*). `ok` carries one record per cover: the entry's id, its art token and one read-only fd of a WebP image; any other status carries an empty array. The records follow the order of your ids and an id you name twice comes once, but **match them by id**: an entry you may not see (`OpenRom`'s grant rules), one that is gone, one without a cover and one whose file did not open are left out, and you are not told which it was. With nothing left the answer is `ok` and empty.

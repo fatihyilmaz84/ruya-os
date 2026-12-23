@@ -79,7 +79,7 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 
 Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
 
-No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
+No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table. The records that are dictionaries (`a{sv}`) may gain keys while the door is experimental: ignore a key you do not know.
 
 ## A manager in QML (experimental)
 
