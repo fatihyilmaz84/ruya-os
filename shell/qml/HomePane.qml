@@ -44,6 +44,8 @@ SettingsPane {
         if (before >= 0)
             Qt.callLater(refocusNear, before)
         reflow()
+        if (order.gliding)
+            ensureFocusedVisible()              // now, not after: the scroll is a part of the glide (RowSwitch.place)
     }
 
     component RowSwitch: ToggleRow {
@@ -75,13 +77,14 @@ SettingsPane {
         z: lifted ? 1 : 0
         property real raise: lifted ? 8 * u : 0     // token-ok: a lifted settings row, component-local, 04 §5.7
         Behavior on raise { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
-        // Where it is drawn: behind its place in the column for the time of a glide.
-        property real place: y
+        // Where it is drawn in the view: behind its place there for the time of a glide. The view scrolls with a step at once,
+        // so in a pane one row high the lifted row stays where it is and the others pass.
+        property real place: y - pane.scrollY
         Behavior on place {
             enabled: order.gliding
             NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
         }
-        transform: Translate { y: row.place - row.y - row.raise }
+        transform: Translate { y: row.place - (row.y - pane.scrollY) - row.raise }
 
         GlassShadow {
             z: -1

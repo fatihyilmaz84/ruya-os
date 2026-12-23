@@ -406,6 +406,33 @@ Item {
             verify(pane.viewport.height < 4 * held.height, "the pane is too short for all")
         }
 
+        // On its way too, a cancel included: the view does not run ahead of it.
+        function test_a_lifted_row_glides_inside_a_short_pane() {
+            Library.mockSetHomeRows("p2", ["continue", "pinned", "added", puzzleRow].map(id => ({ id: id, hidden: false })))
+            Display.setUiScale(200)
+            start()
+            open()
+            const held = row("continue")
+            const room = 16 * tc.shell.u                // its raise and its scale
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(held, "raise", 8 * tc.shell.u)
+            Theme.motionFactor = 1.0                    // the glide is the subject
+            const passing = []
+            row("pinned").placeChanged.connect(() => passing.push(row("pinned").place))
+            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Escape]) {
+                const was = held.y
+                keyClick(key)
+                tryVerify(() => held.y !== was)
+                for (let i = 0; i < 25; ++i) {
+                    const top = held.mapToItem(pane.viewport, 0, 0).y
+                    verify(top >= -room && top + held.height <= pane.viewport.height + room, "after key " + key + ": " + top + " of " + pane.viewport.height)
+                    wait(16)
+                }
+            }
+            verify(new Set(passing).size > 4, "the others pass: " + passing)
+        }
+
         // Dropped, and the changed Home is not read yet: the chip is dim and picks nothing up, without a sound.
         function test_no_second_move_before_the_first_is_in() {
             start()

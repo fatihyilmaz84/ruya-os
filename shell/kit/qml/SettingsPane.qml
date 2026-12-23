@@ -126,8 +126,8 @@ FocusScope {
     property Item peekAbove: null
     property Item peekBelow: null
     // The one row that stands out (picked up to be moved, HomePane): every other one is drawn at Theme.peekOpacity, and
-    // what this one draws outside itself (it is raised, with a shadow) is not cut at the view's edge. The view follows it when
-    // the rows change places. Internal (RUY-2077): the owner raises the row, keeps the focus in it, and sets null again.
+    // what this one draws outside itself (it is raised, with a shadow) is not cut at the view's edge. Internal (RUY-2077):
+    // the owner raises the row, keeps the focus in it, scrolls to it when the rows change places, and sets null again.
     property Item soloRow: null
     onSoloRowChanged: updatePeek()
 
@@ -497,11 +497,7 @@ FocusScope {
                     width: flick.width
                     spacing: Theme.spaceS * pane.u
                     onHeightChanged: Qt.callLater(pane.relayout)
-                    onPositioningComplete: {
-                        pane.updateRules()
-                        if (pane.soloRow)
-                            pane.ensureFocusedVisible()
-                    }
+                    onPositioningComplete: pane.updateRules()
                 }
             }
         }
