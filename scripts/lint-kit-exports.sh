@@ -40,7 +40,7 @@ check() { # <build folder>
         if [ -z "$path" ]; then echo "    $lib: not found under $1"; bad=1; continue; fi
         if ! names="$(nm -D --defined-only -C "$path")" || [ -z "$names" ]; then echo "    $lib: nm shows no symbol"; bad=1; continue; fi
         # shellcheck disable=SC2086
-        out="$(strangers ${allowed[$lib]} <<<"$names")"
+        if ! out="$(strangers ${allowed[$lib]} <<<"$names")"; then echo "    $lib: its names could not be read (awk or sort failed)"; bad=1; continue; fi
         if [ -n "$out" ]; then
             n="$(wc -l <<<"$out")"
             echo "    $lib exports $n names that are not on the list (an app's class of the same name would clash):"
@@ -77,9 +77,12 @@ self_test() {
     build hidden "-fvisibility=hidden -fvisibility-inlines-hidden" && build open "" || { echo "    self-test: g++ made no library"; return 1; }
     want "a private class that is not exported" 0 "ok: the kit's libraries export only" hidden
     want "an exported private class" 1 "CueMixer::mix()" open
+    awk() { return 2; }
+    want "an awk that fails" 1 "names could not be read" hidden
+    unset -f awk
     rm "$tmp/hidden/libruyakit.so"
     want "a missing library" 1 "libruyakit.so: not found" hidden
-    [ "$fails" = 0 ] && echo "    kit exports self-test: ok (an exported private class and a missing library are caught)"
+    [ "$fails" = 0 ] && echo "    kit exports self-test: ok (an exported private class, a missing library and a failing awk are caught)"
     return "$fails"
 }
 

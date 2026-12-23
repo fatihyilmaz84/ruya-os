@@ -81,4 +81,12 @@ if(RUYAKIT_BUILD_TESTS)
                                RUYA_SOUND_SOURCE="${RUYAAPPHOST_SOUND_SOURCE}")
     add_dependencies(tst_ruyaapphost ruyakitplugin)
     add_test(NAME ruyaapphost COMMAND tst_ruyaapphost)
+
+    # The built library as an app links it: install() is there and fills the kit's hooks (RUY-2200).
+    qt_add_executable(tst_apphost_library tests/tst_apphost_library.cpp)
+    set_target_properties(tst_apphost_library PROPERTIES AUTOMOC ON RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_apphost_library PRIVATE ruyaapphost Qt6::Test)
+    target_compile_definitions(tst_apphost_library PRIVATE RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    add_dependencies(tst_apphost_library ruyakitplugin)
+    add_test(NAME apphost_library COMMAND tst_apphost_library)
 endif()

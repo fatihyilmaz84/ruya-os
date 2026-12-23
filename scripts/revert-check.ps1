@@ -38,7 +38,7 @@
 # -Mode kit (RUY-1849): a -File under shell\kit\ (RuyaKit, RuyaPlatform, RuyaAppHost, their mocks and tests), which the shell's
 # own `dev.ps1 qml` run never tests. Step 2 is `dev.ps1 kit <-Test names>`: it builds the kit alone (shell\build-kit-win) and runs
 # the named kit runners offscreen (tst_ruyakit, tst_ruyakit_hooks, tst_kitpads, tst_kitcues, tst_ruyaplatform, tst_platform_contract,
-# tst_boxart, tst_ruyaapphost: dev.ps1's $KitRunners; none named: all). Not every runner prints a Totals line: their exit code is the verdict (nonzero = CAUGHT). A build
+# tst_boxart, tst_ruyaapphost, tst_apphost_library: dev.ps1's $KitRunners; none named: all). Not every runner prints a Totals line: their exit code is the verdict (nonzero = CAUGHT). A build
 # break is not a catch; an unknown -Test name is exit 2. Nothing is rebuilt afterwards (the next kit build takes the restored file).
 #   .\scripts\revert-check.ps1 -Mode kit -File shell\kit\platform\qml\Foo.qml -Old '<a rule>' -New '<nothing>' -Test tst_ruyaplatform
 # -Mode image-data (RUY-1891): a -File under image\ (the data the image ships and a service's tests read, e.g. the systems table
