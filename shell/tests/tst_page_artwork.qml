@@ -289,7 +289,11 @@ Item {
             const a = make({ picture: other, blockFocused: true })
             tryVerify(() => a.soft && sharp(a).opacity === 0, tc.decodeMs)
             watch(a)
+            Theme.motionFactor = 1.0        // the subject is the order of the fades
             a.picture = wide
+            tryVerify(() => pictures(a).shown === source(wide), tc.decodeMs)
+            compare(pictures(a).front.opacity, 1, "under the old copy it comes without a fade of its own")
+            verify(sharp(a).opacity < 1, "it is the sharp artwork that fades in, over the old copy")
             tryVerify(() => a.soft && a.copyOf.indexOf(wide) >= 0 && sharp(a).opacity === 0, tc.decodeMs, "its copy shows")
             compare(pictures(a).decoded, 1)
             compare(pictures(a).shown, source(wide))
