@@ -236,7 +236,8 @@
          picker, except for a request that waited for the launch record and got a ROM of its system
          (next). Every "hash" without a stored no, a stored allow's too, and every "pick" waits,
          shown to nobody and with nothing granted, while the console does not know yet what it
-         started the instance with, at most 8 s from the instance's first call (ADR-048 A24, A32;
+         started the instance with, at most 8 s from the instance's first call, and then for that
+         ROM's lookup, normally at once (ADR-048 A24, A32;
          an app the console did not start waits the full 8 s, also for a stored allow). Started
          with a ROM that fits the request ("hash": its system and one of the sha1s; "pick": its
          system), it ends as "ok" with that one id and no card or picker, also with `several`, and
