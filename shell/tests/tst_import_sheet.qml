@@ -121,9 +121,10 @@ Item {
             return Platform.mockManageRequest(Profiles.activeProfile, manager, "start-import", { location: "internal" })
         }
 
-        // The sheet shows `view` (and is on screen).
+        // The sheet shows `view` and is on screen: `visible` is false until the first frame of its fade-in, which a
+        // scan's result can overtake, and nothing in it is visible before.
         function waitView(view) {
-            tryVerify(() => door().shown && sheet() !== null && sheet().shown && sheet().view === view, 3000,
+            tryVerify(() => door().shown && sheet() !== null && sheet().shown && sheet().visible && sheet().view === view, 3000,
                       "the sheet shows " + view + ": " + (sheet() ? sheet().view : "no sheet"))
         }
 
