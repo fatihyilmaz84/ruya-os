@@ -4,13 +4,15 @@ import RuyaShell
 
 // The grid of cover cards of the Games and Apps pages (spec 02 §1, 04 §5.2, §5.9, §5.13): 2:3 covers in the page's
 // `cardSize`, as many columns as fit the place (6 medium ones at 1080p), from the left edge, cards `cardGap` apart.
-// One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys and the state of a card, so a page only says which ids it lists, where the grid sits and what Up from its top row does.
+// One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys and the state of a card, so a
+// page only says which ids it lists, where the grid sits and what Up from its top row does.
 //
 // The size and room of the cards are the kit's `CoverGrid`, the columns, the glow room and the scroll by whole rows (with
 // the peek cue) its base `RowGrid`, which the ROM Manager uses too; this file adds what the shell's pages need: the ids, the
 // keys and the state of a card.
 //
-// Accept is the Shell's to answer (`acceptItem`, Shell.acceptItem: it starts, comes back or opens its game page). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
+// Accept is the Shell's to answer (`acceptItem`, Shell.acceptItem: it starts, comes back or opens its game page). A long
+// Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
 CoverGrid {
     id: grid
 

@@ -31,7 +31,7 @@ Page {
     onItemTitleChanged: if (itemTitle !== "") lastTitle = itemTitle
     title: itemTitle !== "" ? itemTitle : lastTitle
 
-    readonly property bool isRom: (item.source ?? "") === "rom"
+    readonly property bool isRom: InstallationText.romOf(item) !== ""
     // Play with chooses an installation (a game installed twice or more; a ROM chooses its app instead).
     readonly property bool chooseInstallation: !isRom && GameOptions.playWith(item)
     readonly property bool compatShown: GameOptions.compatibility(item)

@@ -434,8 +434,10 @@ Item {
             verify(find("compatRunner").activeFocus, "Runner comes next")
             keyClick(Qt.Key_Up)
             verify(tryRow.activeFocus)
+            const decided = tc.shell.playDecisions
             keyClick(Qt.Key_Return)
             tryCompare(launchSpy, "count", 1)
+            compare(tc.shell.playDecisions, decided + 1, "through the Shell's one Play decision")
             compare(launchSpy.signalArguments[0][0], tc.hopper)
             compare(storedChoice(), "bundled", "stored before the launch")
         }

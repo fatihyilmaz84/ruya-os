@@ -31,7 +31,7 @@ Page {
     // A ROM entry of the console's collection (RUY-144): no Store record; Play starts it with the app Play with names
     // (RUY-1702, 02 §1.8): the status line says which, the choose state opens the picker first, and Play is dimmed
     // (Accept says why) while its drive is absent or no app here plays its system.
-    readonly property bool isRom: hasItem && item.source === "rom"
+    readonly property bool isRom: hasItem && InstallationText.romOf(item) !== ""
     // Its Play with answer (Library1 PlayWith and PlayWithCandidates), asked each time the page is shown (open, and
     // back from the game options page, which may have stored a choice): two calls, none for any other item.
     readonly property PlayWithState romPlay: PlayWithState {
