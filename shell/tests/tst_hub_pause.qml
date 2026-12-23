@@ -267,6 +267,20 @@ Item {
             tryVerify(() => !find("systemPanel").open, 2000, "and closes with it")
         }
 
+        // The other order: the game's window goes first, the app behind comes in front and freezes, then the list.
+        function test_the_lost_pad_hub_stays_for_a_frozen_app_that_came_in_front_first() {
+            const both = loseThePadOverASecondApp()
+            both.puzzle.app.destroy()
+            tryVerify(() => recordOf(both.racer.instance).frozen === true, 2000, "the app behind is frozen under the Hub")
+            endGame(both.puzzle)
+            verify(find("systemPanel").open, "no pad: the Hub stays")
+            tryVerify(() => find("hubGameCard") !== null && find("hubGameCard").visible
+                      && find("systemPanel").app.instance === both.racer.instance, 2000, "it shows the app behind")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
+            endGame(both.racer)
+            tryVerify(() => !find("systemPanel").open, 2000, "and closes with it")
+        }
+
         function test_the_lost_pad_hub_closes_onto_the_app_behind_when_the_pad_is_back() {
             tryVerify(() => Input.devices.some(d => d.id === host.xbox), 2000, "the Xbox pad is listed")
             const record = JSON.parse(JSON.stringify(Input.devices.find(d => d.id === host.xbox)))

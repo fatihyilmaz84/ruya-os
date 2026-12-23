@@ -1645,7 +1645,7 @@ FocusScope {
     // A game that ended keeps its window for a moment (Session1 and the compositor tell it in no order), so no
     // Hub opens over one, and a Hub the lost pad opened closes when its game leaves Session.running, unless the
     // player has gone into a panel or the power choices (it works over Home too, and B closes it), or another
-    // running app would come to the front with the pad still gone (the Hub is then that app's).
+    // running app is or would come in front while player 1's seat is held (the Hub is then that app's).
     property bool player1Held: false
     property bool lostPadHubPending: false
     property string lostPadHubInstance: ""    // the game the lost-pad Hub opened over, while that Hub is open
@@ -1665,8 +1665,14 @@ FocusScope {
         if (instance === "" || Session.running.some(r => r.instance === instance))
             return
         lostPadHubInstance = ""
-        // Closing would put another running app in front of a player with no pad: the Hub stays, as that app's.
-        const next = player1Held && !appsBehindHome ? shownApps.slice().reverse().find(r => !appFrozen(r) && instanceOfWindow(r) !== undefined) : undefined
+        // Closing would leave a player with no pad in front of another running app: the Hub stays, as that app's. It
+        // is in front already (frozen under the Hub) when the ended game's window went first.
+        let next
+        if (player1Held && !appsBehindHome) {
+            const front = focusedApp ? recordOf(focusedApp) : undefined
+            next = front && instanceOfWindow(front)
+                   ? front : shownApps.slice().reverse().find(r => !appFrozen(r) && instanceOfWindow(r) !== undefined)
+        }
         if (next)
             lostPadHubInstance = instanceOfWindow(next).instance
         else if (systemPanel.panelId === "" && !systemPanel.powerMode)
