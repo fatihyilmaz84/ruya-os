@@ -177,7 +177,7 @@ The console changes a game's saves only while the game is stopped (§4.3). So th
 | An emulator with its own files, RetroArch-like | Level 0: point `savefile_directory` and `savestate_directory` at `saves/` and `states/`. Level 2 is a patch in the emulator; the OS has no adapters (ADR-028) |
 | Windows game in a `.play` | Level 0 in the prefix; the package declares `data.saves` (§8) |
 
-**Kit component (SV-9a):** `SlotPicker`, for the Saves app and later a game's own Save and Load screens: a `RowGrid` of `ArtCard`s (400 x 225, `headlineCaption`: title, then progress and date). It takes a model and an image source, `mode` `browse`, `save` or `load`, a "New save" first card in `save`, and dims an unfit state with its reason. It emits `chosen(slot)` and `removeRequested(slot)` and draws no page around itself.
+**Kit component (SV-9a):** `SlotPicker`, for the Saves app and later a game's own Save and Load screens: a `RowGrid` of `ArtCard`s (400 x 225, `headlineCaption`: title, then date and progress; the date first, RUY-2206). It takes a model and an image source, `mode` `browse`, `save` or `load`, a "New save" first card in `save`, and in `load` dims an unfit state with its reason. Whether a slot is `damaged` is a role its owner sets after a failed read, since `ruya_saves_list` reads no data. Numbers: `04` §5.17. It emits `chosen(slot)` and `removeRequested(slot)`, in `save` and `load` only after its own "Delete …?" question (in a game nothing brings a save back), and draws no page around itself.
 
 ### 2.9 `Platform1.Saves` (tier B, experimental, inside ADR-022's "Game data hub" line; not in the first round)
 
@@ -327,36 +327,59 @@ Not covered: states, memory cards, emulators at level 0, a port that got its ROM
 
 ## 6. The Saves app (SV-6 design, SV-7a and SV-7b build)
 
-`apps/saves`, `org.ruyaos.Saves`, built as `apps/rom-manager` is: RuyaKit, `RuyaAppHost`, RuyaPlatform's `SavesManage` with a mock, `Lifecycle`. Existing components and tokens only, plus `SlotPicker`; **SV-6 draws every page before SV-7a** and owns the numbers. The rows below fix content and copy.
+`apps/saves`, `org.ruyaos.Saves`, built as `apps/rom-manager` is: RuyaKit, `RuyaAppHost`, RuyaPlatform's `SavesManage` with a mock, `Lifecycle`. Existing tokens and components plus the parts listed in `04` §5.17, which owns the numbers. **Drawn by RUY-2206** (boards in `docs/design/saves/`, repo only). The points marked **(P1)** to **(P12)** changed the spec of the morning of 2026-12-23 and are **accepted by the lead for the owner, 2026-12-23**; the old way, the reason and three boards to compare are in that folder's README.
 
-**Frame:** one page stack that starts at **Games**, no tab bar (a USB page would be the second tab); `PageTitle`, `HintBar`, the state panel of the ROM Manager (moved to the kit when this app needs it).
+**Frame:** one page stack that starts at **Games**, no tab bar (a USB page would be the second tab; its band stays free at 100 %); `PageTitle` with the app's name beside a game's, `HintBar`, the state panel of the ROM Manager (moved to the kit when this app needs it).
 
 | Page | Rows and focus |
 |---|---|
-| **Games** | `WholeRowsList` of two-line `SettingRow`s, newest first. Label: the game. Detail, **the app's name first**: "Snes Player · 2 saves · 3 save states", or "Star Hopper · Game data · 48 MB". Value: "21 Dec"; "Running" while it runs; "Not installed". A game with nothing but versions stays: detail "Snes Player · Deleted, 29 days left", or "Only older versions" when the game removed them itself. Last line, not focusable: "Older versions use 1.2 GB." Focus on the first row |
-| **A game with slots** | Under the title the app's name. `GlideColumn`: **Saves** (`SlotPicker`), **Save states** (the same), **Older versions** (rows), **Keep a copy now**. Accept on a slot opens a sheet: title, progress, play time, date, size; **Delete** |
-| **A game as a block** | A row **Game data** (size, last change), **Keep a copy now**, then **Older versions**. Note: "This game does not tell Ruya about single saves." |
-| **Older versions** | Row: "21 Dec, 21:40", detail "After playing · 2.1 MB" (or "Before going back", "After a crash"), value "Kept" when kept. **A deleted save is a row of its own**: its title and picture, detail "Deleted 20 Dec · 29 days left". Accept: a sheet with **Go back to this** (for a deleted save **Put back**; focused), **Keep** / **Don't keep**, **Delete…** (the shell's card: it cannot be undone) |
-| **Restore confirm** | `DialogCard`: "Go back to 21 Dec, 21:40?" / "Your current saves are kept as an older version." A block adds "Its settings go back too."; a block of an emulator (an app that names systems in `x-ruya-systems`) adds "This goes back for every game in Snes Player." **Cancel** (focused), **Go back** |
-| **Running** | Instead of a confirm: "Close Lanternfall first" / "It may save once more when it closes." **Close game**, **Cancel** |
+| **Games** | Title "Saves" (P1). `WholeRowsList` of two-line `SettingRow`s, newest first. Label: the game. Detail, **the app's name first**: "Snes Player · 3 saves · 5 save states"; a block of its own: "Game data · 48 MB", an emulator's: "Game data of all its games · 212 MB". When the title is the app's own name it is not repeated (P10). Value: the last change, "21 Dec". While the app runs the detail says "Snes Player (running)"; an app that is gone: "Not installed · 4 saves" (P3). A game with nothing but versions stays: "Snes Player · Deleted, 29 days left", or "Snes Player · Only older versions" when the game removed them itself. At the top right "Older versions: 1.2 GB" (P2). Focus on the first row |
+| **A game with slots** | Two buttons at the top, **Older versions** and **Keep a copy now** (P4); then `GlideColumn`: **Saves** (`SlotPicker`), **Save states** (the same). Focus on the newest save; at 200 % on Older versions, so the title is seen. Accept on a card opens its sheet: title, progress, play time, date, size; **Older versions of this save** (focused), **Delete** |
+| **A game as a block** | A line "Game data · 48 MB · last changed 21 Dec, 21:52" and the note "This game keeps all its saves in one piece. They are kept and restored together." (P10), **Keep a copy now** (focused), then the older versions on the same page |
+| **A game with nothing but versions** | The line "Its saves were deleted. They stay here for 29 more days." and the older versions |
+| **Older versions** | Row: "21 Dec, 21:40", detail the reason and the newest save in it: "After playing · Before the lighthouse" (or "Before restoring", "After a crash", "Your copy"; a block: its size), value "Kept" when kept. **A deleted save is a row of its own, and these stand first**: its title and picture, detail "Deleted 20 Dec · 29 days left". Accept: a sheet with what is in it and **Restore this version** (for a deleted save **Restore**; focused) (P6), **Keep** / **Don't keep**, **Delete…** (the shell's card: it cannot be undone) |
+| **Older versions of one save** | From the save's sheet (P5): the versions that have this save, with its progress then. The sheet is the same; Restore puts back **this save only** |
+| **Restore confirm** | `DialogCard`: "Restore the version of 21 Dec, 21:40?" and **how much goes back**: "The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version." A game's block: "All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version." An emulator's block (an app that names systems in `x-ruya-systems`): "The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version." One save: "Only this save changes. The one you have now is kept as an older version." **Cancel** (focused), **Restore**; Back and Cancel return to the sheet. A deleted save is restored without this question, unless the game has made a new save in that slot: then the one-save question comes |
+| **Running** | On Restore, Delete and Keep the shell's `close-game` card comes at once, no question of the app before it (P7): "Close Snes Player first?" / "Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost." **Cancel** (focused), **Close game**; below: "Asked by Saves." Then the app reads the list again and asks the restore question |
+| **`delete-version`** (shell) | "Delete the version of 20 Dec, 22:35?" or "Delete “The old mill” for good?" / "This can't be undone. Your current saves stay." **Cancel** (focused), **Delete** |
 
-Delete asks nothing, because it can be undone: it acts and the page shows "Deleted. Undo" for as long as it is open. Back leaves every sheet, then the page, then the app. Every string from a game is drawn as plain text on one line, and **wherever a title from a game stands, the app's name stands beside it**; that name comes from the console.
+**Undo (P8).** Delete asks nothing, because it can be undone: it acts, and a line above the hint bar says "“Harbour gate” was deleted." with **Undo** on the Menu button, until the next act, until the page or the app is left (Guide too), or until the list changes under it. The same line reports a restore, with Undo, and "A copy was kept.", "Keeping a copy…" and "Not enough free space. Nothing was changed." without. Undo is the options button's one named act on this page (`02` §1.7). The focus never moves to the line.
 
-**States:** loading: title only. Empty: "No saves yet. They appear here when you play." Failed: "Saves can't be read right now." with **Try again** and the details line. Damaged slot: the card says "Damaged", Accept offers the older versions. Left out: "Some saves are not listed." Too large: "Too large to keep older versions."
+**Back** leaves every sheet, then the page; on Games it does nothing, as in every app (`04` §5.6) (P11). Every string from a game is drawn as plain text on one line, and **wherever a title from a game stands, the app's name stands beside it**; that name comes from the console.
+
+**States:** loading: "Loading…" (P12). Empty: "No saves yet. They appear here when you play." Failed: "Saves can't be read right now." with **Try again** and the details line. No versions: "No older versions yet. The console keeps one each time you finish playing." Damaged slot: the card says "Damaged", its sheet "This save is damaged. An older version may still work." Left out: "Some saves are not listed." Too large: "Too large to keep older versions. The limit for one game is 1 GB.", Keep a copy now dimmed.
 
 | English | Turkish |
 |---|---|
-| Saves (the app) / Games | Kayıtlar / Oyunlar |
-| Save states / Older versions / Game data | Anlık kayıtlar / Eski sürümler / Oyun verileri |
-| Keep a copy now / Kept / Don't keep | Şimdi bir kopya sakla / Saklandı / Saklama |
-| Go back to 21 Dec, 21:40? / Go back | 21 Ara 21:40 kaydına dönülsün mü? / Geri dön |
-| Your current saves are kept as an older version. | Mevcut kayıtlarınız eski sürüm olarak saklanır. |
-| Its settings go back too. / This goes back for every game in Snes Player. | Ayarları da geri döner. / Bu, Snes Player içindeki tüm oyunları geri döndürür. |
-| Deleted. Undo / Put back / Deleted, 29 days left | Silindi. Geri al / Geri koy / Silindi, 29 gün kaldı |
-| Close Lanternfall first / It may save once more when it closes. | Önce Lanternfall'ı kapatın / Kapanırken bir kez daha kaydedebilir. |
+| Saves / Save states / Older versions / Game data | Kayıtlar / Anlık kayıtlar / Eski sürümler / Oyun verileri |
+| (running) / Not installed / Only older versions | (çalışıyor) / Yüklü değil / Yalnızca eski sürümler |
+| Older versions: 1.2 GB | Eski sürümler: 1,2 GB |
+| Keep a copy now / Keep / Kept / Don't keep | Şimdi bir kopya sakla / Koru / Korunuyor / Korumayı bırak |
+| Older versions of this save | Bu kaydın eski sürümleri |
+| After playing / Before restoring / After a crash / Your copy | Oyundan sonra / Geri yüklemeden önce / Çökmeden sonra / Sizin kopyanız |
+| Restore / Restore this version | Geri yükle / Bu sürümü geri yükle |
+| Restore the version of 21 Dec, 21:40? | 21 Ara 21:40 sürümü geri yüklensin mi? |
+| The saves and save states of Lanternfall from that day come back. Ones you added later stay. What you have now is kept as an older version. | Lanternfall oyununun o günkü kayıtları ve anlık kayıtları geri gelir. Sonradan eklenenler kalır. Şimdiki durum eski sürüm olarak saklanır. |
+| All game data of Star Hopper goes back to that day, its settings too. What you have now is kept as an older version. | Star Hopper oyununun tüm verileri, ayarlarıyla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır. |
+| Only this save changes. The one you have now is kept as an older version. | Yalnızca bu kayıt değişir. Şimdiki hâli eski sürüm olarak saklanır. |
+| The saves of every game in Retro Box go back to that day, its settings too. What you have now is kept as an older version. | Retro Box içindeki tüm oyunların kayıtları, ayarlarla birlikte, o güne döner. Şimdikiler eski sürüm olarak saklanır. |
+| “Harbour gate” was deleted. / Undo / A copy was kept. | “Liman kapısı” silindi. / Geri al / Bir kopya saklandı. |
+| Deleted, 29 days left / Deleted 20 Dec · 29 days left | Silindi, 29 gün kaldı / Silindi: 20 Ara · 29 gün kaldı |
+| Its saves were deleted. They stay here for 29 more days. | Kayıtları silindi. 29 gün daha burada kalır. |
+| Close Snes Player first? / Close game / Asked by Saves. | Önce Snes Player kapatılsın mı? / Oyunu kapat / İsteyen: Kayıtlar. |
+| Saves can't change while it is running. It may save once more when it closes. Anything it has not saved is lost. | Çalışırken kayıtlar değiştirilemez. Kapanırken bir kez daha kaydedebilir. Kaydetmediği her şey kaybolur. |
+| Delete the version of 20 Dec, 22:35? / Delete “The old mill” for good? | 20 Ara 22:35 sürümü silinsin mi? / “Eski değirmen” kalıcı olarak silinsin mi? |
+| This can't be undone. Your current saves stay. | Bu geri alınamaz. Şimdiki kayıtlarınız kalır. |
+| This game keeps all its saves in one piece. They are kept and restored together. | Bu oyun tüm kayıtlarını tek parça tutar. Hepsi birlikte saklanır ve geri yüklenir. |
+| Not enough free space. Nothing was changed. | Yeterli boş yer yok. Hiçbir şey değişmedi. |
+| Too large to keep older versions. The limit for one game is 1 GB. | Eski sürüm saklamak için çok büyük. Bir oyunun sınırı 1 GB. |
 | No saves yet. They appear here when you play. | Henüz kayıt yok. Oynadıkça burada görünür. |
+| No older versions yet. The console keeps one each time you finish playing. | Henüz eski sürüm yok. Oyunu her bitirdiğinizde konsol bir sürüm saklar. |
+| Saves can't be read right now. / Some saves are not listed. | Kayıtlar şu an okunamıyor. / Bazı kayıtlar listelenmiyor. |
+| This save is damaged. An older version may still work. | Bu kayıt bozuk. Eski bir sürümü hâlâ çalışabilir. |
+| New save / Autosave / Damaged / Made by another version | Yeni kayıt / Otomatik kayıt / Bozuk / Başka bir sürümle yapılmış |
 
-The Turkish is a draft for the owner's glance.
+"Korunuyor" is the owner's word (2026-12-23); the rest of the Turkish is a draft for the owner's glance.
 
 ## 7. Copies that leave the profile (later)
 
