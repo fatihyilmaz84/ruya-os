@@ -317,6 +317,8 @@ view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target
 # none is given; an m3u of two discs gives it after its primary, "<id>:<names>:$sys:2:2").
 write_index() {
     local root="$1"; shift
+    # ruya-gamedata is stopped first (its own write would replace the plant); the caller's restart_unit starts it on it.
+    systemctl stop "$unit" || return 1
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
 import hashlib, json, os, sys, time
 root, system, out, specs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -371,6 +373,8 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || { artwork_restore || fail=1; return 0; }
+    # Stopped while the real index is put back, as for a plant (write_index).
+    systemctl stop "$unit"
     for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done

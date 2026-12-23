@@ -5517,7 +5517,29 @@ bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 who = os.environ.get("FAKE_AS", "root")
 rt = os.environ["FAKE_RT"]
 line = " ".join(args)
+def index_flush():
+    # RUY-1824: a running service writes what it loaded at its start when it stops, over a plant made beside it.
+    if os.path.exists(os.path.join(rt, "stopped")):
+        return
+    loaded = os.path.join(rt, "loaded-index")
+    text = open(loaded).read() if os.path.exists(loaded) else '{"version": 1, "entries": []}'
+    if os.path.exists(os.path.join(rt, "state", "index.json")):
+        open(os.path.join(rt, "state", "index.json"), "w").write(text)
+def index_load():
+    loaded, ip = os.path.join(rt, "loaded-index"), os.path.join(rt, "state", "index.json")
+    if os.path.exists(ip):
+        open(loaded, "w").write(open(ip).read())
+    elif os.path.exists(loaded):
+        os.remove(loaded)
 if tool == "systemctl":
+    gamedata = args[-1:] == ["ruya-gamedata.service"]
+    if gamedata and args[0] == "stop":
+        index_flush()
+        open(os.path.join(rt, "stopped"), "w").close()
+    elif gamedata and args[0] == "restart":
+        index_flush()
+        if os.path.exists(os.path.join(rt, "stopped")):
+            os.remove(os.path.join(rt, "stopped"))
     if args[0] == "is-active":
         # RUY-1826: art_cut, the image 0.0.121 failure: an answer of OpenArt without art cut the service off the bus.
         print("inactive" if "down" in bugs or os.path.exists(os.path.join(rt, "art-cut")) else "active")
@@ -5568,6 +5590,8 @@ if tool == "systemctl":
             if hit:
                 json.dump(d, open(ip, "w", encoding="utf-8"))
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
+    if gamedata and args[0] == "restart":
+        index_load()
     sys.exit(0)
 if tool == "id":
     if args[0] == "-nG":
@@ -6364,6 +6388,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
     rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
+    rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
         FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
@@ -6967,6 +6992,11 @@ rm -f "$tmp/ruya-artwork-was"
 echo false > "$tmp/ruya-artwork-was"
 roms clean >/dev/null
 [ "$(cat "$rt/artwork")" = false ] && [ ! -e "$tmp/ruya-artwork-was" ] && pass "roms clean: puts a kept artwork setting back" || fail "roms clean: artwork is '$(cat "$rt/artwork")'"
+# A run of this script under a check that holds the setting (vm-platform-check.sh manage) leaves it to that check.
+echo false > "$tmp/ruya-artwork-was"
+artwork_held_by=1 roms clean >/dev/null
+[ "$(cat "$rt/artwork")" = true ] && [ -f "$tmp/ruya-artwork-was" ] && pass "roms clean: leaves a setting its caller holds" || fail "roms clean under a holder: artwork is '$(cat "$rt/artwork")'"
+rm -f "$tmp/ruya-artwork-was"
 out="$(FAKE_BUG=settings_silent roms art)"
 expect_contains "roms art: an unreadable setting FAILs" "$out" "FAIL: cannot read the artwork setting"
 [ "$(cat "$rt/artwork")" = true ] && pass "roms art: and is left alone" || fail "roms art: artwork is '$(cat "$rt/artwork")'"
@@ -10383,7 +10413,8 @@ WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates
 # RUY-1834: the box art folder the fake roms-check.sh seeds and the fake DeleteArtwork empties.
 ROMART = os.environ.get("FAKE_ROMART", "")
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
-      "restarted": False, "request": "", "answered": False, "std": False, "changed": []})
+      "restarted": False, "request": "", "answered": False, "std": False, "changed": [],
+      "artwork": os.environ.get("FAKE_ARTWORK", "true") == "true"})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False):
@@ -10454,6 +10485,9 @@ def delete_artwork(i, user):
             os.remove(os.path.join(ROMART, f))
         if had and "art_unannounced" not in bugs:
             st["changed"] = had
+        # With artwork on ruya-gamedata fetches the covers again (RUY-1824).
+        if had and st["artwork"]:
+            open(os.path.join(ROMART, "%s-0badf00d.webp" % had[0]), "wb").write(b"fetched again")
     return s
 common_tool()
 if tool == "probe":
@@ -10522,6 +10556,8 @@ if tool == "probe":
         elif word.startswith("OpenArt="):
             print(open_art(i, word.split("=", 1)[1], user), flush=True)
         elif word == "DeleteArtwork":
+            if "term" in bugs:
+                os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
             print("manage DeleteArtwork " + delete_artwork(i, user), flush=True)
         elif word.startswith("entries="):
             print("entries - - " + "|".join(st["changed"]) if st["changed"] else "entries none", flush=True)
@@ -10605,6 +10641,14 @@ if tool == "systemctl":
     elif "list-units" in args:
         list_units()
     save()
+    sys.exit(0)
+if tool == "busctl" and args[2:3] == ["org.ruyaos.GameData1"]:
+    if args[5] == "GetSettings":
+        print('sa{sv} "ok" 1 "artwork" b %s' % ("true" if st["artwork"] else "false"))
+    elif args[5] == "SetSetting":
+        st["artwork"] = args[-1] == "true"
+        save()
+        print('s "ok"')
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -10728,18 +10772,25 @@ esac
 SHEOF
 manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
     local rd="$1"
-    rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/tmp"
+    [ -z "${FAKE_KEPT:-}" ] || echo "$FAKE_KEPT" > "$rd/tmp/ruya-artwork-was"
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
     case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$mb_app"; dead_instance "$rd/run/1002" "$mb_app" ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
         FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" VMT_DEADLINES="$vmt_deadlines" \
-        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" manage > "$rd.out" 2>&1
+        CHECK_TMP="$rd/tmp" FAKE_PIDFILE="$rd/pid" RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" \
+        bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-platform-check.sh" "${MODE:-manage}" > "$rd.out" 2>&1
 }
+# artwork_of <run folder>: the setting at the run's end, and what is still kept of it.
+artwork_of() { printf '%s %s' "$(grep -o '"artwork": [a-z]*' "$1/state.json" | cut -d' ' -f2)" "$(cat "$1/tmp/ruya-artwork-was" 2>/dev/null)"; }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
 mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only,no_jobs play_unanswered,seed_failed hub_left art_rdwr,art_unannounced,art_leak art_refused,job_counts art_role_ignored std_stays,art_short leftover"
 manage "$mb/good" &
+FAKE_ARTWORK=false manage "$mb/artoff" &
+(FAKE_BUG=term manage "$mb/term" >/dev/null 2>&1; true) &
+(MODE=clean FAKE_KEPT=false manage "$mb/clean") &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
 out="$(cat "$mb/good.out")"
@@ -10776,6 +10827,13 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     expect_contains "platform manage: $want" "$out" "$want"
 done
 expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
+# RUY-1824: artwork is off for the mode (the fake fetches again after a DeleteArtwork when it is on) and as it was after
+# every end: a normal one, a TERM inside it, and `clean` after a killed run.
+expect_contains "platform manage: artwork is off for the mode" "$out" "PASS: artwork is off for the mode"
+[ "$(artwork_of "$mb/good")" = "true " ] && pass "platform manage: artwork on is put back" || fail "platform manage: artwork at the end '$(artwork_of "$mb/good")'"
+[ "$(artwork_of "$mb/artoff")" = "false " ] && pass "platform manage: artwork off stays off" || fail "platform manage: artwork was off, at the end '$(artwork_of "$mb/artoff")'"
+[ "$(artwork_of "$mb/term")" = "true " ] && pass "platform manage: a TERM still puts the artwork setting back" || fail "platform manage: after a TERM '$(artwork_of "$mb/term")'"
+[ "$(artwork_of "$mb/clean")" = "false " ] && pass "platform manage: clean puts back what a killed run kept" || fail "platform manage: after clean '$(artwork_of "$mb/clean")'"
 [ "$(cat "$mb/good/ruyaos.conf")" = "$(cat "$mb/ruyaos.conf.good")" ] && [ ! -e "$mb/good/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
 grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \

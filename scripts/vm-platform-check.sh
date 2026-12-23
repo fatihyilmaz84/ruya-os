@@ -177,7 +177,8 @@
 # nothing, and neither the door nor ruya-gamedata holds an fd more after them; the admin's DeleteArtwork is ok,
 # the manager (its probe's connection registered) hears EntriesChanged with the single file in `changed`, its OpenArt of the 32 is
 # then ok and nothing, and /var/lib/ruyaos/romart is empty; the seed is removed. The mode's DeleteArtwork (the `invalid` calls
-# too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again).
+# too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again;
+# artwork is off for the mode, so none comes back behind a DeleteArtwork, and is put back on every exit, also by `clean`).
 # (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
 # /var copy shadows the image's); the conf is restored. A standard profile made for the check, signed in, launches the
@@ -198,6 +199,7 @@ fixture_ns=test.ruyaos.fixture
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # BASH_SOURCE: also right when a fixture sources this file
 # wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
 . "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
+. "$here/lib/vm-artwork.sh" || { echo "FAIL: lib/vm-artwork.sh must be next to this script"; exit 1; }
 dest=org.ruyaos.Platform1
 opath=/org/ruyaos/Platform1
 manage=org.ruyaos.Platform1.Manage
@@ -2364,6 +2366,7 @@ mg_clean() {
     mg_std_drop >/dev/null
     drop_apps
     [ -n "$mg_seeded" ] && bash "$roms_check" clean >/dev/null 2>&1 && mg_seeded=""
+    artwork_restore || fail=1
 }
 # mg_left: what the mode left on the VM, one word each: a fixture ref, the /var copy or extension, the remote, or a running
 # instance (scope) of the manager or a test app; nothing when it is clean.
@@ -2391,6 +2394,10 @@ check_manage() {
     role="$(role_of "$pid")"
     [ "$role" = admin ] && ok "$pid is an admin (the admin's Delete below)" || bad "$pid is '$role': the mode needs the admin vm-goto.ps1 signs in"
     var_app="$image_app"
+    # Off until mg_clean: the mode's DeleteArtwork calls empty the box art folder, and a fetch would fill it again.
+    artwork_keep || { bad "cannot read the artwork setting"; return; }
+    [ "$(artwork_call SetSetting sv artwork b false)" = 's "ok"' ] && ok "artwork is off for the mode" \
+        || { bad "cannot turn artwork off"; return; }
     setup_apps || return
     # B adds match rules for the manager door's and Manage's signals (vm-platform-probe.py reads "match" beside its log).
     runuser -u "$user" -- sh -c 'mkdir -p "$1" && printf "%s\n" "$2" "$3" > "$1/match"' _ "$(dirname "$(log_of "$appb")")" \
@@ -2416,7 +2423,7 @@ check_manage() {
 mode="${1:-check}"
 case "$mode" in
 clean)
-    image_ext_clean; drop_apps; echo "removed the Platform1 test apps"; exit 0 ;;
+    image_ext_clean; drop_apps; artwork_restore || exit 1; echo "removed the Platform1 test apps"; exit 0 ;;
 identity)
     put_helpers; signed_in; check_identity; check_door_user
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
