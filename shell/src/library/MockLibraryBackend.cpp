@@ -606,6 +606,7 @@ void MockLibraryBackend::reset(const QString &scenario)
         if (withArt) {
             const QString dir = scenario.mid(4);
             for (int i = 0; i < m_items.size(); ++i) {
+                m_items[i].art.insert(QStringLiteral("hero"), mockArtPath(dir, i)); // Home's hero takes no tile (RUY-2154)
                 m_items[i].art.insert(QStringLiteral("tile"), mockArtPath(dir, i));
                 m_items[i].art.insert(QStringLiteral("icon"), mockArtPath(dir, i));
             }

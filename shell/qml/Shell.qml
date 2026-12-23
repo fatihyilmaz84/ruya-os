@@ -1961,7 +1961,7 @@ FocusScope {
                 to.blank = false
                 to.appId = known ? item.id : ""
                 to.appName = known ? (item.title ?? "") : ""
-                to.picture = known ? ArtRoles.wide(item.art) : ""
+                to.picture = known ? ArtRoles.behind(item).picture : ""
                 showB = !showB
             }
 

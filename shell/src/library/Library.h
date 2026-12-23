@@ -154,7 +154,7 @@ public:
     Q_INVOKABLE QVariantMap itemForApp(const QString &appId) const;
 
     // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
-    // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile is
+    // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile and art.hero are
     // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954) or
     // "home:<dir>" (those, four of them new and never played, RUY-1881) or "versions" (sixteen games and four ROM games, two of them versions of one long name, RUY-2182) or "steamonly" (the default Steam items alone).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
