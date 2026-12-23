@@ -34,7 +34,7 @@ Item {
     Component { id: holdComponent; GuideHold {} }
     Component { id: otherWindowComponent; Window { transientParent: null; width: 200; height: 100; visible: true } }
     Component { id: layerComponent; GuideHoldLayer {} }
-    Component { id: mouseComponent; MouseArea { property int clicks: 0; width: 1280; height: 720; onClicked: ++clicks } }
+    Component { id: probeComponent; PointerProbe {} }
     // A game's picture, light and dark, for the screenshots.
     Component {
         id: pictureComponent
@@ -547,23 +547,13 @@ Item {
                 tryVerify(() => find("page_games") && find("page_games").activeFocus, 2000)
             }
             const under = data.tag === "page" ? find("page_games") : playRacer().app
-            const area = createTemporaryObject(mouseComponent, under)
-            const touch = touchEvent(tc.shell)
-            const poke = () => {
-                mouseClick(tc.shell, 400, 300)
-                touch.press(0, tc.shell, 400, 300).commit()
-                touch.release(0, tc.shell, 400, 300).commit()
-            }
-            tryVerify(() => { mouseClick(tc.shell, 400, 300); return area.clicks > 0 }, 2000, "in reach")
-            area.clicks = 0
-            poke()
-            compare(area.clicks, 2, "a click and a touch reach it")
+            const probe = createTemporaryObject(probeComponent, under)
+            tryVerify(() => { mouseClick(tc.shell, 900, 300); return probe.clicks > 0 }, 2000, "in reach")
+            compare(probe.poke(tc, tc.shell), "1 moves 2", "a click, the mouse's motion and two fingers reach it")
             guideDown()
-            poke()
-            compare(area.clicks, 2)
+            compare(probe.poke(tc, tc.shell), "0 still 0")
             hold().cancel()
-            poke()
-            compare(area.clicks, 4, "and do again after the hold")
+            compare(probe.poke(tc, tc.shell), "1 moves 2", "and do again after the hold")
         }
 
         function test_zz_screenshots_data() {

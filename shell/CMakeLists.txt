@@ -259,6 +259,7 @@ qt_add_qml_module(ruyashell
         qml/RomDoorHost.qml
         qml/GuideHold.qml
         qml/GuideHoldLayer.qml
+        qml/PointerCatcher.qml
         qml/HubPause.qml
         qml/QuickMenu.qml
         qml/HubGameCard.qml

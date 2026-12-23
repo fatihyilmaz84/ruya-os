@@ -33,12 +33,10 @@ Item {
         Behavior on opacity { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
     }
 
-    MouseArea {
+    PointerCatcher {
         objectName: "guideHoldCatcher"
         anchors.fill: parent
-        enabled: layer.active
-        acceptedButtons: Qt.AllButtons
-        onWheel: wheel => { wheel.accepted = true }
+        visible: layer.active
     }
 
     HoldRing {
