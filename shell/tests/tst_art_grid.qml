@@ -119,7 +119,8 @@ Item {
             return caption.mapToItem(null, 0, caption.height).y
         }
 
-        // The grid has come to rest after a change of its room or size: the title done moving, the cursor's card in its cell, and
+        // The grid has come to rest after a change of its room or size: the title done moving (a grid that just got the focus
+        // has yet to begin), the cursor's card in its cell, and
         // the view on a whole row with that row among the whole ones, not past the last. "On a whole row, caption above the
         // shade" is not enough: a layout pass before the grid's deferred scroll leaves it so with the card above the clip.
         function atRest(grid) {
@@ -127,7 +128,8 @@ Item {
             const top = Math.round(rows)
             const row = Math.floor(grid.currentIndex / grid.columns)
             const lowest = Math.max(0, Math.floor((grid.count - 1) / grid.columns) - grid.wholeRows + 1)
-            return (grid.headOpacity === 0 || grid.headOpacity === 1) && onWholeRow(grid)
+            const risen = grid.raised && grid.rises
+            return (grid.raised || !grid.activeFocus) && grid.headOpacity === (risen ? 0 : 1) && onWholeRow(grid)
                 && top <= lowest && row >= top && row < top + grid.wholeRows
                 && Math.abs(grid.currentItem.y - grid.originY - row * grid.cellHeight) < 0.5
         }

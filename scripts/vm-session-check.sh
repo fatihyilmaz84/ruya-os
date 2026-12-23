@@ -1029,7 +1029,7 @@ import json, sys
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+    recs = (json.load(sys.stdin).get("data") or ["", []])[1]
 except ValueError:
     recs = None
 want = "flatpak:" + sys.argv[1]
@@ -1731,10 +1731,10 @@ duplicate-id)
     fi
 
     echo "--- Library1 lists the id once, as the image's copy"
-    as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" Rescan >/dev/null 2>&1
+    as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" Rescan s "" >/dev/null 2>&1
     n=0; verdict=""
     while :; do
-        verdict="$(as_shell busctl --system --json=short call "$lsvc" "$lpath" "$lsvc" ListItems | dup_listed "$image_app" "$image_title")"
+        verdict="$(as_shell busctl --system --json=short call "$lsvc" "$lpath" "$lsvc" ListItems s "" | dup_listed "$image_app" "$image_title")"
         [ "$verdict" = PASS ] || [ "$n" -ge 30 ] && break
         sleep 1; n=$((n + 1))
     done

@@ -3,6 +3,7 @@
 //! service, and what ListItems serves for them.
 
 use std::path::Path;
+use std::time::Instant;
 
 use ruya_library::choices::Status;
 use ruya_library::dbus::{Dict, LibraryIface, Sources};
@@ -10,7 +11,7 @@ use ruya_library::flatpak::FixtureLister;
 use zbus::zvariant::OwnedValue;
 
 mod common;
-use common::{choice_files, full_deployment, FULL_ROW};
+use common::{choice_files, full_deployment, listed, FULL_ROW};
 
 const PLAY: &str = "flatpak:play.com.example.starhopper";
 const FLAT: &str = "flatpak:org.example.Hopper";
@@ -27,26 +28,24 @@ fn rows(with_flatpak: bool) -> String {
 
 fn library(root: &Path, state: &Path, with_flatpak: bool) -> LibraryIface {
     full_deployment(root);
-    let lib = LibraryIface::new(Sources {
+    LibraryIface::new(Sources {
         lister: Box::new(FixtureLister::new(&rows(with_flatpak))),
         play_root: root.to_path_buf(),
         play_runners: root.join("runners"),
         choices_dir: state.to_path_buf(),
         systems: None,
-    });
-    lib.activate("p1").unwrap();
-    lib
+    })
 }
 
 fn text(v: &OwnedValue) -> String {
     String::try_from(v.try_clone().unwrap()).unwrap()
 }
 
-/// (id, launch, confidence, [(installation id, preferred)]) of each record ListItems serves.
+/// (id, launch, confidence, [(installation id, preferred)]) of each record ListItems serves p1.
 type Seen = (String, String, String, Vec<(String, bool)>);
 
 fn seen(lib: &LibraryIface) -> Vec<Seen> {
-    lib.list()
+    listed(lib, "p1")
         .iter()
         .map(|rec: &Dict| {
             let installs = Vec::<Dict>::try_from(rec["installations"].try_clone().unwrap())
@@ -68,7 +67,7 @@ fn seen(lib: &LibraryIface) -> Vec<Seen> {
 }
 
 fn suggestions(lib: &LibraryIface, id: &str) -> Vec<String> {
-    let list = lib.list();
+    let list = listed(lib, "p1");
     let rec = list.iter().find(|r| text(&r["id"]) == id).unwrap();
     rec.get("suggestions")
         .map(|s| Vec::<String>::try_from(s.try_clone().unwrap()).unwrap())
@@ -134,7 +133,7 @@ fn the_preference_survives_a_restart_and_falls_back_while_its_installation_is_go
     )];
     assert_eq!(seen(&lib), chosen, "Play launches the Flatpak");
 
-    // The service restarts: ruya-session sets the active profile again, the state is back.
+    // The service restarts: the state is back.
     let again = library(root.path(), state.path(), true);
     assert_eq!(seen(&again), chosen);
 
@@ -160,12 +159,11 @@ fn the_preference_survives_a_restart_and_falls_back_while_its_installation_is_go
 fn the_links_are_each_profiles_own() {
     let (root, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let lib = library(root.path(), state.path(), true);
-    assert_eq!(lib.link("p2", FLAT, PLAY), Ok(false), "p2 is not in front");
-    assert_eq!(seen(&lib).len(), 2, "p1 sees two games");
-    assert_eq!(lib.activate("p2"), Ok((true, true)));
-    assert_eq!(seen(&lib).len(), 1, "p2's link");
-    assert_eq!(lib.activate(""), Ok((true, true)), "nobody: no link");
-    assert_eq!(seen(&lib).len(), 2);
+    assert_eq!(lib.link("p2", FLAT, PLAY), Ok(true));
+    let games = |profile| listed(&lib, profile).len();
+    assert_eq!(games("p1"), 2);
+    assert_eq!(games("p2"), 1, "p2's link");
+    assert_eq!(games(""), 2, "nobody: no link");
 }
 
 #[test]
@@ -188,6 +186,7 @@ fn the_installation_calls_answer_the_contracts_statuses() {
         Err(Status::Unknown)
     );
     assert_eq!(lib.unlink("p1", "steam:1"), Err(Status::Unknown));
-    assert_eq!(lib.activate("../x"), Err(Status::Invalid));
+    let (status, items) = lib.list("../x", Instant::now());
+    assert_eq!((status, items.len()), (Status::Invalid, 0));
     assert_eq!(choice_files(state.path()), 0);
 }

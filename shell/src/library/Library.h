@@ -43,8 +43,9 @@ class Library : public QObject
     // licence, sourceUrl } ("" for an absent licence or source). Read at start and whenever the
     // service appears; the mock lists the pinned GE-Proton and Wine.
     Q_PROPERTY(QVariantList runners READ runners NOTIFY runnersChanged)
-    // Whose runner choices the choice calls read and store (Shell binds the signed-in profile, as it
-    // does NotificationCentre's; "" = nobody, and Library1 refuses the calls as "invalid").
+    // Whose library this is, and whose runner choices the choice calls read and store (Shell binds the signed-in
+    // profile, as it does NotificationCentre's; "" = nobody: the console's items, and Library1 refuses the choice calls as
+    // "invalid"). A change takes the profile before's Steam games and links out of `items` at once.
     Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
     // The signed-in profile's Home (Library1 GetHome, RUY-1879, 02 section 1.10). homeRows: every row in the player's order,
     // { id, hidden }, id "continue" | "pinned" | "added" | "app:<flatpak id>" (an id the shell does not know may be
@@ -57,13 +58,10 @@ class Library : public QObject
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
     Q_PROPERTY(bool homeLoaded READ isHomeLoaded NOTIFY homeChanged)
-    // The signed-in profile's own list was read: false from a profile change until ListItems answered with Library1's
-    // ActiveProfile on this profile. A list that cannot be read counts as read; it stays false while Library1 is not told of the profile.
+    // `items` is the whole library of `profile`: false from a profile change until ListItems answered for it, and while that
+    // answer is "reading" (ADR-065): then `items` holds what is known so far, and the library is not to be called empty.
+    // Library1 ends "reading" by itself. A list that cannot be read counts as read.
     Q_PROPERTY(bool itemsLoaded READ isItemsLoaded NOTIFY itemsLoadedChanged)
-    // Library1 ActiveProfile (ADR-045): whose Steam items the service lists, "" for nobody. While it is
-    // not `profile` (and `profile` is not ""), items, games, apps and recent hold no Steam item, so no profile
-    // sees another's games during a switch; the list is read again when it changes.
-    Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
 
 public:
     explicit Library(std::unique_ptr<LibraryBackend> backend, QObject *parent = nullptr);
@@ -87,7 +85,6 @@ public:
     // Whose play record the items' times come from; without one they are Library1's.
     void setUsage(Usage *usage);
     void setProfile(const QString &profile);
-    QString activeProfile() const { return m_backend->activeProfile(); }
 
     // The signed-in profile's runner choice for a .play item (Library1, RUY-959, RUY-905): "package",
     // "bundled" or "system". The choice calls follow `profile`, so QML never passes a profile id. Each
@@ -214,9 +211,10 @@ public:
     // fails; resetMockForTests ends both.
     Q_INVOKABLE void mockHoldList(bool hold);
     Q_INVOKABLE void mockFailList(bool fail);
-    // From now on a sign-in does not reach Library1 (ruya-session's SetActiveProfile is late or fails), so activeProfile stays
-    // what it is; ended, the signed-in profile is told. resetMockForTests ends it.
-    Q_INVOKABLE void mockHoldActiveProfile(bool hold);
+    // From now on `profile`'s first Steam read has not ended: its list is "reading" and has no Steam game, until this is
+    // ended (itemsChanged follows) or the read fails (its list is read then, still without them). resetMockForTests ends both.
+    Q_INVOKABLE void mockHoldFirstRead(const QString &profile, bool hold);
+    Q_INVOKABLE void mockFailFirstRead(const QString &profile);
     // From now on GetHome gets no answer, until a mockHomeDelayed or this is ended (then the next one answers);
     // resetMockForTests ends it.
     Q_INVOKABLE void mockHoldHome(bool hold);
@@ -230,7 +228,6 @@ signals:
     void launchRequested(const QString &id, const QString &launchSpec);
     void runnersChanged();
     void profileChanged();
-    void activeProfileChanged();
     // The choice signals are the signed-in profile's only.
     void runnerChoiceAnswered(const QString &id, const QString &status, const QString &choice);
     void runnerChoiceSet(const QString &id, const QString &choice, const QString &status);
@@ -261,8 +258,7 @@ private:
     // The play record changed, or the wait for it ended: the items' times and order, then the Home that waited for it.
     void followUsage();
 
-    // items, games, apps and recent from the last list, its Steam items left out while the service's active
-    // profile is not the signed-in one. itemsChanged after every list, otherwise only when they differ.
+    // items, games, apps and recent from the last list. itemsChanged after every list, otherwise only when they differ.
     void rebuild(bool listed);
     // The runner calls name a .play installation (Library1); QML names the game. The game's preferred
     // installation for a game id, and the game whose preferred installation it is, from the last list
@@ -272,7 +268,7 @@ private:
 
     std::unique_ptr<LibraryBackend> m_backend;
     Usage *m_usage = nullptr;
-    QList<LibraryItem> m_listed; // the last list, as Library1 sent it
+    QList<LibraryItem> m_listed; // the last list, as Library1 sent it; after a profile change, what is every profile's
     QVariantList m_items;
     QVariantList m_games;
     QVariantList m_apps;
@@ -282,8 +278,6 @@ private:
     LibraryHome m_home;
     QVariantList m_homeRows; // m_home.rows as QML sees them
     bool m_homeLoaded = false;
-    enum class List { Asked, Read, Failed };
-    List m_list = List::Asked; // the last outcome of a list for the active profile
     bool m_itemsLoaded = false;
     std::optional<LibraryHome> m_waitingHome; // the profile's Home, read before its play record
     bool m_available = false;

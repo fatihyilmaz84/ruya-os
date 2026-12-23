@@ -313,7 +313,7 @@ echo x > "$rtroot/src/usr/lib64/python3.99/os.py"; echo x > "$rtroot/src/usr/lib
 printf '#!/bin/sh
 case "$*" in *DESTSHARED*) echo "${FAKE_DESTSHARED:-/usr/lib64/python3.99/lib-dynload}" ;; *platstdlib*) echo /usr/local/lib64/python3.99 ;; *stdlib*) echo /usr/lib64/python3.99 ;; *) exec "%s" "$@" ;; esac
 ' "$realpy" > "$rtroot/bin/python3"; chmod +x "$rtroot/bin/python3"
-ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
+ij_list() { local IFS=,; printf '{"type":"saa{sv}","data":["ok",[%s]]}' "$*"; }
 
 #@@ section devices
 # --- vm-devices-check.sh: volumes are picked by key, not by position in the text --------------------
@@ -3335,7 +3335,7 @@ got="$(echo '{"type":"ss","data":["ok","job-7"]}' | pc second)"
 srcs='{"type":"aa{sv}","data":[[{"size":{"type":"t","data":5},"path":{"type":"s","data":"/run/media/ruya-shell/A/x.play.zip"},"kind":{"type":"s","data":"zip"}},{"path":{"type":"s","data":"/run/media/ruya-shell/A/Game"}}]]}'
 got="$(echo "$srcs" | pc sources | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "/run/media/ruya-shell/A/x.play.zip /run/media/ruya-shell/A/Game " ] && pass "play: ListSources paths by key" || fail "play: sources read as '$got'"
-got="$(echo '{"type":"aa{sv}","data":[[{"name":{"type":"s","data":"Hello"},"id":{"type":"s","data":"flatpak:play.com.example.hello"}}]]}' | pc items)"
+got="$(echo '{"type":"saa{sv}","data":["ok",[{"name":{"type":"s","data":"Hello"},"id":{"type":"s","data":"flatpak:play.com.example.hello"}}]]}' | pc items)"
 [ "$got" = flatpak:play.com.example.hello ] && pass "play: Library1 ids by key" || fail "play: items read as '$got'"
 # RUY-876: Library1 item ids are flatpak:<id>; the check's greps must match that form.
 appid=com.example.hello
@@ -3429,13 +3429,38 @@ gid() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" guestid 2>&1; }
 [ -z "$(gid 'ssu "not-allowed" "" 0')" ] && pass "vm-library-check.sh guestid: nothing for a refused CreateGuest" || fail "vm-library-check.sh guestid refused: '$(gid 'ssu "not-allowed" "" 0')'"
 [ -z "$(gid 'ssu "ok" "../p1" 1')" ] && pass "vm-library-check.sh guestid: nothing for an id that is no profile id" || fail "vm-library-check.sh guestid: a bad id gave '$(gid 'ssu "ok" "../p1" 1')'"
 # RUY-1056: the steam mode reads the steam: ids of ListItems (busctl's text), each once and sorted.
-sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
+sids="$(printf '%s\n' 'saa{sv} "ok" 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"
-sids="$(printf '%s\n' 'aa{sv} 1 7 "id" s "flatpak:org.x.A" "launch" s "flatpak:org.x.A"' | bash "$here/vm-library-check.sh" steamids 2>&1)"
+sids="$(printf '%s\n' 'saa{sv} "ok" 1 7 "id" s "flatpak:org.x.A" "launch" s "flatpak:org.x.A"' | bash "$here/vm-library-check.sh" steamids 2>&1)"
 [ -z "$sids" ] && pass "vm-library-check.sh steamids: none in a Flatpak-only list" || fail "vm-library-check.sh steamids: '$sids'"
 # RUY-137: a game's installations are nested in its record; steamids still reads each id once.
-sids="$(printf '%s\n' 'aa{sv} 1 9 "id" s "steam:220" "installations" aa{sv} 1 5 "id" s "steam:220" "launch" s "steam://rungameid/220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
+sids="$(printf '%s\n' 'saa{sv} "ok" 1 9 "id" s "steam:220" "installations" aa{sv} 1 5 "id" s "steam:220" "launch" s "steam://rungameid/220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 " ] && pass "vm-library-check.sh steamids: a nested installation's id once" || fail "vm-library-check.sh steamids nested: '$sids'"
+# RUY-2091: readsjudge reads the statuses a restarted Library1 answers, one a line: reading first, then ok.
+rds() { printf '%s\n' "$@" | bash "$here/vm-library-check.sh" readsjudge 2>&1; }
+expect_contains "vm-library-check.sh readsjudge: reading, then ok passes" "$(rds reading reading ok)" "PASS"
+expect_contains "vm-library-check.sh readsjudge: ok at once fails" "$(rds ok)" "FAIL: ListItems said 'ok'"
+expect_contains "vm-library-check.sh readsjudge: reading without an end fails" "$(rds reading reading)" "FAIL: ListItems said 'reading'"
+expect_contains "vm-library-check.sh readsjudge: reading that comes back fails" "$(rds reading ok reading ok)" "FAIL: ListItems said 'reading ok reading ok'"
+expect_contains "vm-library-check.sh readsjudge: no answer fails" "$(rds "")" "FAIL: ListItems said ''"
+rdms() { printf 'ok\nok\n' | bash "$here/vm-library-check.sh" readsjudge "$1" 2>&1; }
+expect_contains "vm-library-check.sh readsjudge: ok at once passes when the reader was over in 150 ms" "$(rdms 150)" "PASS"
+expect_contains "vm-library-check.sh readsjudge: ok at once fails when the reader took 3 s" "$(rdms 3150)" "FAIL: ListItems said 'ok' and the reader took '3150' ms"
+# The reader's drop-in: it is the user's, and nothing of it stays but what was there before.
+rdi="$tmp/readerdropin"; mkdir -p "$rdi/run/7/systemd" "$rdi/run/8/systemd/user/run-.service.d"; touch "$rdi/run/8/systemd/user/run-.service.d/own.conf"
+sed -n '/^# --- reader drop-in begin/,/^# --- reader drop-in end/p' "$here/vm-library-check.sh" > "$rdi/block.sh"
+[ -s "$rdi/block.sh" ] && pass "vm-library-check.sh has the reader drop-in block" || fail "no reader drop-in block in vm-library-check.sh"
+rdrun() { # <uid> <after the drop-in is made>
+    READER_RUN="$rdi/run" RDI="$rdi" RD_UID="$1" bash -c 'id() { echo "$RD_UID"; }; systemctl() { echo "$*" >> "$RDI/systemctl"; }
+        runuser() { echo "$2 $4" >> "$RDI/runuser"; shift 3; "$@"; }
+        . "$RDI/block.sh"; reader_slow ruya-p1 0; reader_slow ruya-p1 1; eval "$1"; reader_mend' _ "$2"
+}
+out="$(rdrun 7 'cat "$READER_RUN/7/systemd/user/run-.service.d/ruya-check.conf"')"
+expect_contains "vm-library-check.sh reader drop-in: the reader waits and then fails" "$out" "ExecStartPre=/usr/bin/sh -c 'sleep 3; exit 1'"
+[ -d "$rdi/run/7/systemd" ] && [ ! -e "$rdi/run/7/systemd/user" ] && pass "vm-library-check.sh reader drop-in: the folders it made are gone, the one it found stays" || fail "vm-library-check.sh reader drop-in left: $(find "$rdi/run/7")"
+[ "$(sort -u "$rdi/runuser" | tr '\n' ' ')" = "ruya-p1 mkdir ruya-p1 tee " ] && pass "vm-library-check.sh reader drop-in: made as the user" || fail "vm-library-check.sh reader drop-in was made by: $(cat "$rdi/runuser")"
+rdrun 8 ''
+[ "$(ls -A "$rdi/run/8/systemd/user/run-.service.d")" = own.conf ] && pass "vm-library-check.sh reader drop-in: another drop-in stays" || fail "vm-library-check.sh reader drop-in: $(find "$rdi/run/8")"
 # RUY-137: installjudge reads ListItems (busctl --json=short): one game of two installations, or two games.
 ij_inst() { # <id> <preferred true|false>
     printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"launch":{"type":"s","data":"flatpak:%s"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":%s}}' "$1" "${1#flatpak:}" "$2"
@@ -3617,7 +3642,7 @@ case "$user:$FAKE_BUG" in ruya-shell:shell_blind) exit 1;; ruya-shell:*|nobody:n
 FAKEEOF
 chmod +x "$ic/bin/"*
 icj() { # <path> [bug]
-    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
+    printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
         "$fixture_ns" "${1:+\"icon\":\"$1\"}" \
         | LIBRARY_ART_DIR="$ic/art" FAKE_BUG="${2:-}" PATH="$ic/bin:$PATH" bash "$here/vm-library-check.sh" iconjudge "${fixture_ns}.TestGame" 2>&1
 }
@@ -3656,7 +3681,7 @@ icon="\"icon\":\"$LIBRARY_ART_DIR/x.webp\""; id="flatpak:$IC_APP"
 [ -d "$LIBRARY_ART_DIR" ] || [ "$FAKE_BUG" = stale ] || icon=""
 [ -d "$LIBRARY_ART_DIR" ] && [ "$FAKE_BUG" = lost ] && icon=""
 [ "$FAKE_BUG" = unlisted ] && id="flatpak:x"
-printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
+printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
 FAKEEOF
 chmod +x "$ic/bin/"*
 icf() ( # [bug]; the check's waits run on a clock of their own: a sleep is over at once and took two minutes
@@ -3958,7 +3983,7 @@ echo "== vm-library-check.sh: a .play app in Library1 (RUY-852) =="
 plroot="$tmp/plroot"; mkdir -p "$plroot"; : > "$plroot/icon-512.webp"; : > "$plroot/card-540.webp"
 for i in 0 1; do : > "$plroot/screenshot-$i-1080.webp"; done
 play_rec() { # <play value> <tier json fragment> <icon path>
-    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:org.example.Tux"}},{"play":{"type":"b","data":%s},"id":{"type":"s","data":"flatpak:play.com.example.hello"},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":["platformer"]},"players":{"type":"(uu)","data":[1,2]}%s,"art":{"type":"a{ss}","data":{"card":"%s/card-540.webp","icon":"%s"}}}]]}' "$1" "$2" "$plroot" "$3"
+    printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:org.example.Tux"}},{"play":{"type":"b","data":%s},"id":{"type":"s","data":"flatpak:play.com.example.hello"},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":["platformer"]},"players":{"type":"(uu)","data":[1,2]}%s,"art":{"type":"a{ss}","data":{"card":"%s/card-540.webp","icon":"%s"}}}]]}' "$1" "$2" "$plroot" "$3"
 }
 pj() { PLAY_FIXTURE_ROOT="$plroot" PATH="$shims:$PATH" bash "$here/vm-library-check.sh" playjudge com.example.hello "$@"; }
 tier=',"play_tier":{"type":"s","data":"developer"}'
@@ -3974,9 +3999,9 @@ out="$(play_rec true "$tier" "$plroot/gone.webp" | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an art path that cannot be read FAILs" || fail "library play: a missing art file passed"
 out="$(play_rec true "$tier" "/etc/passwd" | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an art path outside the deployment FAILs" || fail "library play: an outside path passed"
-out="$(echo '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:org.example.Tux"}}]]}' | pj)"; rc=$?
+out="$(echo '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:org.example.Tux"}}]]}' | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an app that is not listed FAILs" || fail "library play: a missing item passed"
-out="$(printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:play.com.example.hello"},"play":{"type":"b","data":true},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":[]},"art":{"type":"a{ss}","data":{}}}]]}' | pj)"; rc=$?
+out="$(printf '{"type":"saa{sv}","data":["ok",[{"id":{"type":"s","data":"flatpak:play.com.example.hello"},"play":{"type":"b","data":true},"title":{"type":"s","data":"Hello"},"genres":{"type":"as","data":[]},"art":{"type":"a{ss}","data":{}}}]]}' | pj)"; rc=$?
 [ "$rc" != 0 ] && pass "library play: an item without art FAILs" || fail "library play: an item without icon passed"
 # RUY-886: play_signer_key_id and play_screenshots. The sample installs unsigned and declares n shots.
 shots() { printf ',"play_screenshots":{"type":"as","data":[%s]}' "$1"; }
@@ -7136,7 +7161,7 @@ def restart():
     for name, lines, mode in (("fake-journal-romfetch", rlines, "a"), ("fake-journal-gamedata", glines, "w")):
         open(os.path.join(gd, name), mode).write("".join(l + "\n" for l in lines))
 if tool == "busctl":
-    if "ListItems" in args:
+    if args[-3:] == ["ListItems", "s", ""]:
         # RUY-1799: Library1 as ruya-shell sees it (busctl --json=short): each index entry one ROM item, its `art` the
         # cover of the art folder's file when it has one ("no_cover": a library that does not list it).
         recs = []
@@ -7148,7 +7173,7 @@ if tool == "busctl":
             files = art_of(e["id"])
             cover = {"cover": art + "/" + files[0]} if files and "no_cover" not in bugs else {}
             recs.append({"id": {"type": "s", "data": "rom:" + e["id"]}, "art": {"type": "a{ss}", "data": cover}})
-        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+        print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
         sys.exit(0)
     member = args[5]
     if member == "ListSystems":
@@ -9867,7 +9892,7 @@ if tool == "busctl":
         print('s "ok"')
     elif "ListRunning" in args:
         print('aa{sv} 1 1 "instance" s "%s"' % open(ii + "/state/running").read() if flag("running") else "aa{sv} 0")
-    elif "ListItems" in args:
+    elif args[-3:] == ["ListItems", "s", ""]:
         def s(v):
             return {"type": "s", "data": v}
         title = APP if "dup_wrongtitle" in bugs else "ROM Manager"
@@ -9876,7 +9901,7 @@ if tool == "busctl":
             inst.append({"id": s("flatpak:" + APP), "source": s("flatpak")})
         rec = {"id": s("flatpak:" + APP), "title": s(title), "source": s("flatpak"), "installations": {"type": "aa{sv}", "data": inst}}
         recs = [rec] + ([dict(rec)] if "dup_two" in bugs else [])
-        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+        print(json.dumps({"type": "saa{sv}", "data": ["ok", recs]}))
     sys.exit(0)
 if tool == "journalctl":
     if "-b" in args and "--since" in args and "avc" in bugs:
@@ -10030,7 +10055,7 @@ dl() { # <app id> <title>: a ListItems reply on stdin
     bash -c ". '$dlsrc'; dup_listed \"\$1\" \"\$2\"" _ "$1" "$2"
 }
 jl() { # <reply JSON of ListItems built by the fake>
-    FAKE_II="$ii" FAKE_BUG="$1" "$realpy" "$ii/fake.py" busctl --json=short call x y z ListItems
+    FAKE_II="$ii" FAKE_BUG="$1" "$realpy" "$ii/fake.py" busctl --json=short call x y z ListItems s ""
 }
 [ "$(jl "" | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')" = PASS ] && pass "dup_listed: one record, one installation, the image copy's title" || fail "dup_listed on a good reply: $(jl "" | dl org.ruyaos.RomManager "ROM Manager")"
 for case in "dup_two:2 records hold flatpak:org.ruyaos.RomManager" "dup_twoinst:holds 2 installations, want 1" "dup_wrongtitle:is titled 'org.ruyaos.RomManager', the image copy is 'ROM Manager'"; do
@@ -10038,7 +10063,7 @@ for case in "dup_two:2 records hold flatpak:org.ruyaos.RomManager" "dup_twoinst:
     expect_contains "dup_listed: ${case%%:*} FAILs" "$out" "FAIL: "
     expect_contains "dup_listed: ${case%%:*} says why" "$out" "${case#*:}"
 done
-out="$(printf '{"type":"aa{sv}","data":[[]]}' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
+out="$(printf '{"type":"saa{sv}","data":["ok",[]]}' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
 expect_contains "dup_listed: no record at all FAILs" "$out" "0 records hold flatpak:org.ruyaos.RomManager"
 out="$(echo 'not json' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
 expect_contains "dup_listed: no ListItems reply FAILs" "$out" "FAIL: no ListItems reply"
