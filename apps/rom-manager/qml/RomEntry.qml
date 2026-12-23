@@ -55,7 +55,7 @@ QtObject {
             entry.status = status
             if (status !== "ok") {
                 if (entry.loaded && status !== "not-allowed" && !entry.automatic)
-                    retry.restart()
+                    entry.retry.restart()
                 return
             }
             if (records.length === 0) {
