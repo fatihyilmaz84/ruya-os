@@ -5853,6 +5853,16 @@ if tool == "busctl":
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
         vols = [] if gone else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
                                                "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/STICK")}]
+        # RUY-2203 (ntfs): the volume on the scsi_debug disk ($rt/ntfs-disk, what the check wrote to it) once it is NTFS;
+        # ntfs_dirty_unmounted: one with the dirty flag set stays unmounted, as with udisks' ntfs3 driver.
+        disk_p = os.path.join(rt, "ntfs-disk")
+        disk = open(disk_p, "rb").read(16384) if os.path.exists(disk_p) else b""
+        if disk[3:7] == b"NTFS":
+            dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
+            open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
+            up = not (dirty and "ntfs_dirty_unmounted" in bugs)
+            vols.append({"id": var("s", "ntfs-1"), "label": var("s", "RUYANTFS"), "removable": var("b", True), "mounted": var("b", up),
+                         "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS" if up else "")})
         print(json.dumps(var("aa{sv}", [vols])))
         sys.exit(0)
     member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
@@ -5937,6 +5947,8 @@ if tool == "busctl":
             held = []
         if not (who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_scan" in bugs)):
             print(denied)
+        elif member == "Scan" and rest[1] == "ntfs-1" and "ntfs_refused" in bugs:
+            print('ss "not-found" ""')   # RUY-2203: the service that took no FUSE mount
         elif member == "Scan":
             n_p = os.path.join(rt, "scan-n")
             n = int(open(n_p).read()) + 1 if os.path.exists(n_p) else 1
@@ -5960,6 +5972,10 @@ if tool == "busctl":
             rows = [{"system": var("s", s), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", b),
                      "unchecked": var("u", int(s == "" and "unchecked_lost" not in bugs))} for s, b in (("nes", 256), ("gb", 128), ("", 4096))]
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, rows, [], []])))
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "ruya-roms-ntfs", "Ruya.nes")):
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}   # RUY-2203 (ntfs)
+            row = {"system": var("s", "nes"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", 256), "unchecked": var("u", 0)}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [] if "ntfs_empty" in bugs else [row], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -6014,7 +6030,7 @@ if tool == "busctl":
             print(denied)
         elif rest[2] == "":
             print('ss "not-allowed" ""')
-        elif rest[1] != "stick-1" or (scan is not None and scan not in held):
+        elif rest[1] not in ("stick-1", "ntfs-1") or (scan is not None and scan not in held):
             print('ss "not-found" ""')
         else:
             # RUY-1960: which import the job is, by what the drive holds: "first" and "again" of the whole stick (no scan),
@@ -6022,7 +6038,7 @@ if tool == "busctl":
             kind_p = os.path.join(rt, "import-kind")
             here = lambda *p: os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", *p))
             before = open(kind_p).read() if os.path.exists(kind_p) else ""
-            kind = ("again" if before == "first" else "first") if scan is None else "zip" if here("ruya-roms-check", "cart.zip") \
+            kind = ("again" if before == "first" else "first") if scan is None else "ntfs" if rest[1] == "ntfs-1" else "zip" if here("ruya-roms-check", "cart.zip") \
                 else "sig" if here("ruya-roms-signature", "Signed.iso") else "gb"
             open(kind_p, "w").write(kind)
             if scan is not None:
@@ -6037,7 +6053,9 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+                if kind == "ntfs":
+                    doc["entries"].append(one("9" * 32, "nes", "Ruya.nes"))
+                elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
                     # RUY-2060: the entries of the groups `systems` names, every one without it (systems_lost: as if the
                     # check gave none; zip_not_chosen: no archive's, as the mover that chose each by the "" row).
                     chosen = rest[rest.index("systems") + 3:] if "systems" in rest and "systems_lost" not in bugs else ["nes", "gb", ""]
@@ -6078,7 +6096,7 @@ if tool == "busctl":
         # What the import did (RUY-1960): added, duplicates, not_games, problems.
         kind_p = os.path.join(rt, "import-kind")
         kind = open(kind_p).read() if os.path.exists(kind_p) else "first"
-        did = {"first": (7, 0, 0, 3), "again": (0, 7, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2)}[kind]
+        did = {"first": (7, 0, 0, 3), "again": (0, 7, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2), "ntfs": (1, 0, 0, 0)}[kind]
         if "dups_problems" in bugs:   # one count for both, as the codes were kept before A21
             did = (did[0], 0, did[2], did[1] + did[3])
         if "counts_lost" not in bugs:
@@ -6574,7 +6592,52 @@ cat > "$rt/bin/umount" <<SHIMEOF
 case "\$1" in */media/ruya-shell/*) : > "$rt/unplugged"; exit 0 ;; esac
 if grep -qxF "\$1" "$rt/binds" 2>/dev/null; then grep -vxF "\$1" "$rt/binds" > "$rt/binds.new"; mv "$rt/binds.new" "$rt/binds"; else rm -f "$rt/mounted"; fi
 SHIMEOF
-printf '#!/bin/sh\necho "/dev/sdb1 vfat rw,nosuid,nodev,relatime"\n' > "$rt/bin/findmnt"
+cat > "$rt/bin/findmnt" <<SHIMEOF
+#!/bin/sh
+case "\$*" in
+    *"FSTYPE,SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo "ntfs3 /dev/sdz" ;; *) echo "fuseblk /dev/sdz" ;; esac ;;
+    *) echo "/dev/sdb1 vfat rw,nosuid,nodev,relatime" ;;
+esac
+SHIMEOF
+# RUY-2203 (ntfs): scsi_debug's disk is the file \$rt/ntfs-disk while the module is loaded (ntfs_no_module: no such module;
+# ntfs_stuck: it does not unload); lsblk lists it beside the player's own drive. mkntfs writes the least of a volume that
+# ntfs_dirty reads: the boot sector and record 3 of the MFT (cluster 1) and of its mirror (cluster 2).
+cat > "$rt/bin/modprobe" <<SHIMEOF
+#!/bin/sh
+echo "\$*" >> "$rt/modprobe-log"
+case ",\$FAKE_BUG,:\$1" in
+    *,ntfs_no_module,*) exit 1 ;;
+    *,ntfs_stuck,*:-r) exit 1 ;;
+    *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
+    *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
+esac
+SHIMEOF
+cat > "$rt/bin/lsblk" <<SHIMEOF
+#!/bin/sh
+echo "/dev/sdb Portable_SSD"
+[ ! -e "$rt/ntfs-disk" ] || echo "$rt/ntfs-disk scsi_debug"
+SHIMEOF
+cat > "$rt/mkntfs.py" <<'PYEOF'
+import struct, sys
+record = bytearray(1024)
+record[:4] = b"FILE"
+struct.pack_into("<H", record, 0x14, 0x20)
+struct.pack_into("<II", record, 0x20, 0x60, 0x18)              # $VOLUME_NAME, skipped
+struct.pack_into("<II", record, 0x38, 0x70, 0x28)              # $VOLUME_INFORMATION, its value 0x18 in
+struct.pack_into("<H", record, 0x38 + 0x14, 0x18)
+struct.pack_into("<I", record, 0x60, 0xffffffff)
+boot = bytearray(512)
+boot[3:11] = b"NTFS    "
+struct.pack_into("<HB", boot, 0x0b, 512, 8)
+struct.pack_into("<QQb", boot, 0x30, 1, 2, -10)
+with open(sys.argv[-1], "r+b") as f:
+    f.write(boot)
+    for table in (0x1000, 0x2000):
+        f.seek(table + 3 * 1024)
+        f.write(record)
+PYEOF
+printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$realpy" "$rt/mkntfs.py" > "$rt/bin/mkntfs"
+chmod +x "$rt/bin/modprobe" "$rt/bin/lsblk" "$rt/bin/mkntfs"
 chmod +x "$rt/bin/mount" "$rt/bin/umount" "$rt/bin/findmnt"
 printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
 # sleep: the real one (ADR-058). The check's waits end on their event or a sentinel the fake writes (withheld: ...), so
@@ -6596,7 +6659,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log"; rm -rf "$rt/media/ruya-shell/NTFS"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7140,6 +7203,31 @@ for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_m
 done
 # RUY-1399: manage, the ROM Manager's members: who may call which, then SetSystem, FixMatch and Delete on a planted
 # collection (the fake GameData1 moves and removes the planted folders and rewrites the index as the service does).
+#@@ section roms-ntfs uses roms-fake
+# RUY-2203: ntfs, an NTFS drive as udisks mounts it (ntfs-3g, fuseblk): a scsi_debug disk with a clean volume, then one
+# whose dirty flag the check really sets (in both copies of MFT record 3), each scanned and imported from.
+out="$(roms ntfs)"
+for kind in clean dirty; do
+    for want in "PASS: the $kind NTFS volume is mounted at" "PASS: the $kind volume is a fuseblk mount of a device" \
+        "PASS: ruya-shell's Scan of the $kind volume answers ok" "PASS: the scan of the $kind volume lists its game" \
+        "PASS: the import from the $kind volume finished ok" "PASS: the $kind volume's game is in the index under nes"; do
+        expect_contains "roms ntfs: $want" "$out" "$want"
+    done
+done
+expect_contains "roms ntfs: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
+[ "$(uniq "$rt/ntfs-seen" | tr '\n' ' ')" = "clean dirty " ] && pass "roms ntfs: the first volume is clean, the second has the dirty flag in both records" \
+    || fail "roms ntfs: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
+[ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
+    && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
+for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
+    "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
+    "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
+    "ntfs_stuck:FAIL: scsi_debug stays loaded"; do
+    roms_case ntfs "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
 #@@ section roms-manage uses roms-fake
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"

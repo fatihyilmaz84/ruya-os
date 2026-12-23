@@ -623,8 +623,11 @@
          plain name (ruya_fs::valid_file_name) in /run/media/ruya-shell, compared by component; that
          folder is opened from the media folder (which the service may search but not list) with
          O_DIRECTORY | O_NOFOLLOW and must be, on its descriptor, the root of a mount
-         (STATX_ATTR_MOUNT_ROOT), of a file system Devices1 mounts (fstatfs: ext4, btrfs, exFAT,
-         vfat, NTFS) and not on /var's device. Anything else is "not-found".
+         (STATX_ATTR_MOUNT_ROOT), of a file system Devices1 mounts (ext4, btrfs, exFAT, vfat or NTFS;
+         by fstatfs, and for NTFS, which ntfs-3g mounts, a "fuseblk" mount of a device below /dev in
+         this service's mount table, no other FUSE mount) and not on /var's device. Anything else is
+         "not-found": the same answer for a drive that left and for one that is refused, so a caller
+         that still sees the volume in ListVolumes must not call it unplugged.
 
          The job: when /var holds no more than the 2 GiB reserve it ends "failed" (reason
          "no-space") before the drive is read. Otherwise the import helper ruya-romimport is handed

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature access manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs access manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -108,6 +108,12 @@
 #            Import of that scan with `systems` ["xbox", "psx", "ps2"] ends ok, the index gains exactly the three
 #            entries, each under its system, and each file is in the collection's <system>/<id>/ (deleted again). On
 #            the Dell, the owner's Burnout xiso on the stick lands in xbox the same way (by hand)
+#   ntfs     an NTFS drive (RUY-2203): udisks mounts it through ntfs-3g (fuseblk), whose fstatfs magic is every FUSE
+#            file system's. A disk of its own, no stick: the kernel's scsi_debug module makes a removable 64 MiB one
+#            in RAM, nothing else is ever written to. Twice, with a clean volume and with one whose dirty flag is set
+#            (a drive pulled out without ejecting; the ntfs3 driver does not mount it): Devices1 lists it mounted,
+#            findmnt says fuseblk, ruya-shell's Scan lists its one nes game, Import of that scan ends ok with the
+#            game added (deleted again). The module is unloaded at the end and on exit
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -224,6 +230,8 @@ imp_user=ruya-romimport
 roms_wait="${ROMS_WAIT:-60}"
 imp_wait="${ROMS_IMPORT_WAIT:-300}"
 mon_pause=1
+ntfs_label=RUYANTFS
+ntfs_loaded=0   # the ntfs mode loaded scsi_debug: ntfs_unplug takes it off again
 stage_group=ruya-romstage
 helpers="$work/helpers"
 index="$state/index.json"
@@ -376,6 +384,7 @@ backup_index() {
 unplant() {
     local id
     [ -n "$proxy_pid" ] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""
+    ntfs_unplug || fail=1
     if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
@@ -1504,6 +1513,109 @@ check_signature() {
     rm -rf "$drive"; sync
 }
 
+# ntfs_dirty <image>: sets the dirty flag of an NTFS volume, bit 0 of the flags in $VOLUME_INFORMATION (attribute 0x70,
+# 10 bytes into its value) of MFT record 3, in the MFT and in its mirror.
+ntfs_dirty() {
+    python3 -I - "$1" <<'PY'
+import struct, sys
+with open(sys.argv[1], "r+b") as f:
+    boot = f.read(512)
+    cluster = struct.unpack_from("<H", boot, 0x0b)[0] * boot[0x0d]
+    size, = struct.unpack_from("<b", boot, 0x40)    # a record: clusters, or as a negative number the power of two
+    size = 1 << -size if size < 0 else size * cluster
+    for table in struct.unpack_from("<QQ", boot, 0x30):
+        start = table * cluster + 3 * size
+        f.seek(start)
+        record = f.read(size)
+        if record[:4] != b"FILE":
+            sys.exit("no MFT record 3 at %d" % start)
+        at, = struct.unpack_from("<H", record, 0x14)
+        kind, length = struct.unpack_from("<II", record, at)
+        while kind != 0x70:
+            if kind == 0xffffffff or length == 0:
+                sys.exit("no $VOLUME_INFORMATION in the record at %d" % start)
+            at += length
+            kind, length = struct.unpack_from("<II", record, at)
+        at += struct.unpack_from("<H", record, at + 0x14)[0] + 10
+        f.seek(start + at)
+        f.write(struct.pack("<H", struct.unpack_from("<H", record, at)[0] | 1))
+PY
+}
+# ntfs_disk: the device of the scsi_debug disk, found by its model: the only disk this mode writes to.
+ntfs_disk() { lsblk -dnpo NAME,MODEL 2>/dev/null | tr -d '\r' | awk '$2 == "scsi_debug" { print $1; exit }'; }
+ntfs_disk_there() { [ -n "$(ntfs_disk)" ]; }
+# ntfs_volume: "<volume id> <mounted> <mount point>" of the volume labelled $ntfs_label, or nothing.
+ntfs_volume() {
+    busctl --system --json=short call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Storage ListVolumes 2>/dev/null | bus_json '
+import json, sys
+try:
+    volumes = json.load(sys.stdin)["data"][0]
+except (ValueError, KeyError, IndexError):
+    sys.exit(0)
+for v in volumes:
+    get = lambda k: v.get(k, {}).get("data")
+    if get("label") == sys.argv[1]:
+        print(get("id"), get("mounted"), get("mount_point"))
+        break
+' "$ntfs_label"
+}
+ntfs_listed() { [ -n "$(ntfs_volume)" ]; }
+# ntfs_plug <clean|dirty>: a blank removable disk appears, then an NTFS volume on it, written whole so that Devices1
+# sees it for the first time in the state it is to have.
+ntfs_plug() {
+    local img="$work/ntfs.img" disk
+    if ntfs_disk_there; then bad "a scsi_debug disk is there already"; return 1; fi
+    mkdir -p "$work" && rm -f "$img" && truncate -s 64M "$img" && mkntfs -F -Q -q -L "$ntfs_label" "$img" >/dev/null 2>&1 \
+        || { bad "cannot make an NTFS image at $img"; return 1; }
+    [ "$1" = clean ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
+    ntfs_loaded=1
+    modprobe scsi_debug dev_size_mb=64 removable=1 && wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
+    disk="$(ntfs_disk)"
+    dd if="$img" of="$disk" bs=1M conv=fsync 2>/dev/null || { bad "cannot write the volume to $disk"; return 1; }
+    rm -f "$img"
+}
+# ntfs_unplug: the drive goes, with what is on it; nothing when the mode made none.
+ntfs_unplug() {
+    local disk
+    [ "$ntfs_loaded" = 1 ] || return 0
+    rm -f "$work/ntfs.img"
+    disk="$(ntfs_disk)"
+    [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
+    udevadm settle 2>/dev/null   # udev may still read the disk, which keeps the module in use
+    modprobe -r scsi_debug || { bad "scsi_debug stays loaded"; return 1; }
+    ntfs_loaded=0
+}
+
+check_ntfs() {
+    local kind vid mounted_as mp s out before job added
+    echo "--- ntfs: an NTFS drive, mounted by ntfs-3g (RUY-2203)"
+    for kind in clean dirty; do
+        ntfs_plug "$kind" || return
+        wait_for "$roms_wait" ntfs_listed
+        read -r vid mounted_as mp < <(ntfs_volume)
+        # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
+        if [ "${mounted_as:-}" = True ]; then pass "the $kind NTFS volume is mounted at $mp"
+        else bad "Devices1 does not list the $kind NTFS volume mounted: '$(ntfs_volume)'"; ntfs_unplug; continue; fi
+        expect "the $kind volume is a fuseblk mount of a device" "$(findmnt -n -o FSTYPE,SOURCE "$mp")" '^fuseblk +/dev/'
+        { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
+        sync
+        s="$(scan_as_shell "$vid")"
+        if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
+        else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; continue; fi
+        expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
+        before="$(index_entries)"
+        out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
+        job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+        expect "the import from the $kind volume finished ok with the game added" "$(job_wait "$job")" \
+            '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
+        added="$(index_entries | grep -vxF -f <(echo "$before"))"
+        expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
+        # shellcheck disable=SC2046 # the added ids, split on purpose
+        [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+        ntfs_unplug || return
+    done
+}
+
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
 check_scan_bus() {
     local stick vid mp dir out before after mon signals s1 s2 s3 s4 n src cue_bytes want i job added since
@@ -1966,8 +2078,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -1978,6 +2090,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = scan ] && check_scan
 [ "$mode" = check ] || [ "$mode" = zips ] && check_zips
 [ "$mode" = check ] || [ "$mode" = signature ] && check_signature
+[ "$mode" = check ] || [ "$mode" = ntfs ] && check_ntfs
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
