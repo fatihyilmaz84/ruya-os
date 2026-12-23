@@ -1826,10 +1826,7 @@ check_access() {
 }
 
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
-# da_candidates <item>: Library1's PlayWithCandidates of the item for the signed-in profile, read as root.
-da_candidates() { busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" "$1" 2>&1; }
-da_known() { da_candidates "$rl_item" | grep -q '^saa{sv} "ok"'; }
-da_plays() { da_candidates "$rl_item" | grep -qF "\"$appa\""; }
+da_plays() { candidates_of "$rl_item" | grep -qF "\"$appa\""; }
 da_clean() { stop_all "$image_app"; rl_clean; }
 # da_asks <label> <entry id> <want HasApp> <want DefaultApp>: the manager's two reads on its own connection, and Library1's word.
 da_asks() {
@@ -1838,7 +1835,7 @@ da_asks() {
     has="$(echo "$out" | sed -n 's/^manage HasApp //p')"; app="$(echo "$out" | sed -n 's/^manage DefaultApp //p' | sed 's/ *$//')"
     [ "$has" = "$3" ] && ok "$1: HasApp is $3" || bad "$1: HasApp is '$has' ($(echo $out)), want '$3'"
     [ "$app" = "$4" ] && ok "$1: DefaultApp (chosen, installed, name) is $4" || bad "$1: DefaultApp is '$app' ($(echo $out)), want '$4'"
-    out="$(da_candidates "$rl_item")"
+    out="$(candidates_of "$rl_item")"
     case "$out" in 'saa{sv} "ok" 0') ;; 'saa{sv} "ok" '*) root=true ;; *) root="$out" ;; esac
     [ "$has" = "ok $root" ] && ok "$1: that is what Library1 says of the entry" || bad "$1: HasApp is '$has', Library1's candidates of the entry: $root"
 }
@@ -1849,7 +1846,7 @@ check_default_app() {
     ids="$(bash "$roms_check" seedids)"; one="${ids#* }"; rl_item="rom:$one"
     out="$(bash "$roms_check" seed 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    wait_for "$da_wait" da_known && ok "Library1 knows $rl_item" || { bad "Library1 does not know $rl_item: $(da_candidates "$rl_item")"; return; }
+    wait_for "$da_wait" library_knows "$rl_item" && ok "Library1 knows $rl_item" || { bad "Library1 does not know $rl_item: $(candidates_of "$rl_item")"; return; }
 
     echo "--- the bus: ruya-platform asks Library1 who plays a game, and nothing else of it"
     out="$(as_door busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" system:nes 2>&1)"
@@ -1869,7 +1866,7 @@ check_default_app() {
 
     echo "--- an emulator of nes is installed"
     emu_systems=nes setup_apps || return
-    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(da_candidates "$rl_item")"; return; }
+    wait_for "$da_wait" da_plays && ok "Library1 lists the fixture as the entry's candidate" || { bad "Library1 does not list the fixture for $rl_item: $(candidates_of "$rl_item")"; return; }
     rm_launch || return
     da_asks "the only emulator" "$one" "ok true" "ok false true $da_name"
     out="$(play_with_as_shell SetPlayWith sssb "$pid" system:nes "$appa" false)"

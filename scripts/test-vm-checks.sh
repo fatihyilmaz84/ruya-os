@@ -11087,6 +11087,9 @@ if tool == "probe":
                 answer = "failed"
             elif "play_other" in bugs:
                 answer = "not-found"
+            # By what is installed, as the shell reads it: no emulator of chip8, no-app ("no_app_ok": a shell that says ok).
+            if answer == "ok" and C8 not in st["installed"] and "no_app_ok" not in bugs:
+                answer = "no-app"
             if "play_unanswered" in bugs:
                 print("response none", flush=True)
             else:
@@ -11171,7 +11174,10 @@ if method == "Launch":
     print('ss "ok" "%s"' % unit(app))
 elif method == "PlayWithCandidates":
     listed = C8 in st["installed"] and st.get("emu") and "no_candidate" not in bugs
-    print('sa{sv} "ok" 1 1 "app" s "%s"' % C8 if listed else 'sa{sv} "ok" 0')
+    if "other_emulator" in bugs and C8 not in st["installed"]:
+        print('saa{sv} "ok" 1 1 "app" s "org.example.Chip8"')
+    else:
+        print('saa{sv} "ok" 1 1 "app" s "%s"' % C8 if listed else 'saa{sv} "ok" 0')
 elif method == "SetPlayWith":
     if rest[3] == "":
         st["choice"] = ""
@@ -11266,7 +11272,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
 # vm-inject-key.py: the key goes to the fake.
 printf 'import os, sys\nos.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake.py"), "key"] + sys.argv[1:])\n' > "$rmx/key.py"
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
+rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_app_ok other_emulator no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -11279,6 +11285,7 @@ for b in $rm_art_bugs; do (MODE=art FAKE_BUG="$b" rmplay "$rmx/art-$b" "$rmx/non
 wait
 out="$(cat "$rmx/good.out")"
 for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry $rm_id" \
+    "PASS: Library1 knows rom:$rm_id" "PASS: no installed app plays it" "PASS: Play($rm_id) with no emulator installed: ManageResponse(req-play, no-app)" \
     "the chip8 fixture is built" "chip8 installed" "Library1 lists rom:$rm_id with the fixture as its Play with candidate" \
     "SetPlayWith system:chip8 the fixture: ok" "Launch $rm_app through Session1: ruya-app-ruya-p1-$rm_app.service" \
     "ruya-session sent the door its launch record (app-flatpak-$rm_app-" "RomsManage.Play($rm_id) from the manager: ok, request req-play" \
@@ -11295,7 +11302,7 @@ expect_lacks "rom manager: no FAIL when all is well" "$out" "FAIL"
     && grep -q '"choice": ""' "$rmx/good/state.json" && grep -q '"inst": {}' "$rmx/good/state.json" && [ ! -e "$rmx/good/coll" ] \
     && pass "rom manager: the fixtures, the remote, the choice, every instance and the planted entry are gone at the end" \
     || fail "rom manager: something the mode made is left: $(head -c 400 "$rmx/good/state.json") coll: $(ls "$rmx/good" | tr '\n' ' ')"
-grep -q '"plays": 1' "$rmx/good/state.json" && pass "rom manager: one Play when the shell answers ok at once" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
+grep -q '"plays": 2' "$rmx/good/state.json" && pass "rom manager: one Play answered no-app, one ok, neither asked again" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
 out="$(cat "$rmx/check.out")"
 expect_contains "rom manager: check passes" "$out" "ALL CHECKS PASSED"
 expect_contains "rom manager: check is play" "$out" "the game is starting"
@@ -11324,6 +11331,8 @@ for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_candidate:FAIL: Library1 does not list the fixture as a candidate for rom:$rm_id" \
     "setplay_refused:FAIL: SetPlayWith system:chip8: s \"invalid\"" \
     "no_manager_record:FAIL: no 'p1 app-flatpak-$rm_app-" \
+    "no_app_ok:FAIL: Play with no emulator installed: 'ok'" \
+    "other_emulator:FAIL: candidates before the fixture is installed: saa{sv} \"ok\" 1 1 \"app\" s \"org.example.Chip8\"" \
     "play_refused:FAIL: the manager's Play: 'manage Play not-allowed" \
     "play_failed:FAIL: the shell's answer to the Play: 'failed'" \
     "play_other:FAIL: the shell's answer to the Play: 'not-found'" \
@@ -11349,12 +11358,12 @@ expect_contains "rom manager: hub_left says to reset the console" "$out" "vm-got
 expect_lacks "rom manager: hub_left asks nothing of the shell" "$out" "Launch"
 # The shell is asked again while it answers failed (the manager's window is not in front yet), up to the tries; any other
 # answer is final.
-grep -q '"plays": 3' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
-grep -q '"plays": 1' "$rmx/bug-play_other/state.json" && pass "rom manager: not-found is final, asked once" || fail "rom manager: plays with not-found: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_other/state.json")"
+grep -q '"plays": 6' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more (before the install and after it)" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
+grep -q '"plays": 2' "$rmx/bug-play_other/state.json" && pass "rom manager: not-found is final, asked once each time" || fail "rom manager: plays with not-found: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_other/state.json")"
 out="$(cat "$rmx/bug-late_front.out")"
 expect_contains "rom manager: a shell that answers failed at first and ok at the second ask passes" "$out" "the shell answered the request: ManageResponse(req-play, ok)"
 expect_contains "rom manager: late_front ends passed" "$out" "ALL CHECKS PASSED"
-grep -q '"plays": 2' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
+grep -q '"plays": 3' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice before the no-app, once after it" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
 # leftover (no bug): a dead RomManager folder from an earlier run and the Launch's folder written after Launch answered;
 # the mode skips the newest folder from before the Launch, so it finds the run's own instance.
 out="$(cat "$rmx/bug-leftover.out")"

@@ -651,6 +651,10 @@ item_as_shell() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" LaunchI
 lsvc=org.ruyaos.Library1
 lpath=/org/ruyaos/Library1
 play_with_as_shell() { as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" "$@" 2>&1; }
+# candidates_of <item>: Library1's PlayWithCandidates of the item for the signed-in profile, read as root.
+# library_knows <item>: Library1 has the item, with or without an app that plays it.
+candidates_of() { busctl --system call "$lsvc" "$lpath" "$lsvc" PlayWithCandidates ss "$pid" "$1" 2>&1; }
+library_knows() { candidates_of "$1" | grep -q '^saa{sv} "ok"'; }
 # The door's journal since $1: how many launch records with ROM $2 ruya-session sent (RUY-1455).
 grants_since() { door_since "$1" | grep -F ": launch record of " | grep -cF "(rom $2)"; }
 rl_item=""
