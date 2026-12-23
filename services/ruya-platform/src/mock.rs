@@ -854,6 +854,10 @@ impl MockEntry {
                 "art",
                 Some(Value::from(self.art.as_deref().unwrap_or_default())),
             ),
+            // The console's own pictures (ADR-048 A35 point 13): GameData1 serves them to this
+            // service, no door passes them on.
+            ("art_snap", Some(Value::from("50a9"))),
+            ("art_title", Some(Value::from("71c3"))),
         ];
         entries
             .into_iter()
