@@ -9,7 +9,7 @@ import RuyaPlatform
 // the title gives way while the focus is in the grid (CoverGrid). The frame creates it with `systemId` and `title` (the
 // system's name). Above the grid stands the "Default app" row (04 §5.6, RUY-1819): 900 u wide, the grid then starts at y 366.
 // Its value is what DefaultApp says for the signed-in profile (RomAnswer): the app's name; "Choose" / "Not chosen yet" while
-// no choice is stored; "None installed"; "Not available" when the door does not say (A reads it again). A opens the shell's
+// no choice is stored; "None installed" (no detail line: the picker A opens says which games no app plays); "Not available" when the door does not say (A reads it again). A opens the shell's
 // picker (ChooseDefaultApp, no app is named here) and the answer is read again after any ManageResponse to it and when the
 // page is shown again. Up from the grid's first row reaches the row, Up from the row the tab pill; while the grid rises over
 // the title (CoverGrid) the row fades with it. A card is a CoverCard: its picture is the entry's box art (RomsManage.artUrl, RUY-1800: the kit asks the
@@ -139,64 +139,71 @@ RomPage {
         }
     }
 
-    SettingRow {
-        id: defaultRow
-        objectName: "defaultAppRow"
-        width: 900 * page.u     // token-ok: component-local, 04 §5.6 "One system" (the row's width)
-        u: page.u
+    // The row and its caption, fading with the title while the grid rises over them (the fade is this item's: the
+    // row animates its own opacity and would trail the grid).
+    Item {
+        id: rowHead
+        objectName: "defaultAppHead"
+        width: parent.width
+        height: defaultRow.height
         opacity: grid.headOpacity
-        kind: page.appState === "failed" || page.appState === "loading" ? "item" : "page"
-        dimmed: page.appState === "loading"
-        label: qsTr("Default app")
-        value: {
-            switch (page.appState) {
-            case "loading": return qsTr("Loading…")
-            case "failed": return qsTr("Not available")
-            case "none": return qsTr("None installed")
-            case "choose": return qsTr("Choose")
-            }
-            return app.answer.name
-        }
-        detail: {
-            switch (page.appState) {
-            case "failed": return qsTr("Default app can't be read right now.")
-            case "none": return qsTr("No app here plays %1 games").arg(page.title)
-            case "choose": return qsTr("Not chosen yet")
-            }
-            return ""
-        }
-        onActivated: page.chooseApp()
-        Keys.onDownPressed: {
-            if (grid.count > 0) {
-                Sfx.navigate()
-                grid.forceActiveFocus()
-            }
-        }
-    }
 
-    // A refused ChooseDefaultApp, beside the row.
-    Text {
-        objectName: "defaultAppRefusal"
-        anchors {
-            left: defaultRow.right; leftMargin: Theme.spaceM * page.u
-            right: parent.right
-            verticalCenter: defaultRow.verticalCenter
+        SettingRow {
+            id: defaultRow
+            objectName: "defaultAppRow"
+            width: 900 * page.u     // token-ok: component-local, 04 §5.6 "One system" (the row's width)
+            u: page.u
+            kind: page.appState === "failed" || page.appState === "loading" ? "item" : "page"
+            dimmed: page.appState === "loading"
+            label: qsTr("Default app")
+            value: {
+                switch (page.appState) {
+                case "loading": return qsTr("Loading…")
+                case "failed": return qsTr("Not available")
+                case "none": return qsTr("None installed")
+                case "choose": return qsTr("Choose")
+                }
+                return app.answer.name
+            }
+            detail: {
+                switch (page.appState) {
+                case "failed": return qsTr("Default app can't be read right now.")
+                case "choose": return qsTr("Not chosen yet")
+                }
+                return ""
+            }
+            onActivated: page.chooseApp()
+            Keys.onDownPressed: {
+                if (grid.count > 0) {
+                    Sfx.navigate()
+                    grid.forceActiveFocus()
+                }
+            }
         }
-        visible: choice.problem !== ""
-        opacity: grid.headOpacity
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        maximumLineCount: 2
-        elide: Text.ElideRight
-        color: Theme.errorText
-        font.pixelSize: Theme.typeCaption * page.u
-        text: page.refusalCaption(choice.problem)
+
+        // A refused ChooseDefaultApp, beside the row.
+        Text {
+            objectName: "defaultAppRefusal"
+            anchors {
+                left: defaultRow.right; leftMargin: Theme.spaceM * page.u
+                right: parent.right
+                verticalCenter: defaultRow.verticalCenter
+            }
+            visible: choice.problem !== ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Theme.errorText
+            font.pixelSize: Theme.typeCaption * page.u
+            text: page.refusalCaption(choice.problem)
+        }
     }
 
     // The grid's place: under the row.
     Item {
         id: gridPlace
-        anchors { left: parent.left; right: parent.right; top: defaultRow.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: rowHead.bottom; bottom: parent.bottom }
 
         RomGrid {
             id: grid

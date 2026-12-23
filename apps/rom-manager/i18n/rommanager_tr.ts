@@ -848,11 +848,6 @@
     </message>
     <message>
         <location line="+1"/>
-        <source>No app here plays %1 games</source>
-        <translation>Burada %1 oyunlarını oynatan uygulama yok</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Not chosen yet</source>
         <translation>Henüz seçilmedi</translation>
     </message>

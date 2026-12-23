@@ -533,7 +533,7 @@ Item {
             fuzzyCompare(rowAt.y, 258 * u, 0.5, "the row at y 258")
             fuzzyCompare(row.width, 900 * u, 0.5)
             fuzzyCompare(row.height, 84 * u, 0.5)
-            compare(row.opacity, 1)
+            compare(child(app, "defaultAppHead").opacity, 1)
             fuzzyCompare(at(2).x, (96 + 2 * (264 + 24)) * u, 0.5)
             fuzzyCompare(card(1).width, 264 * u, 0.5)
             fuzzyCompare(card(1).height, (396 + 72) * u, 0.5)
@@ -557,12 +557,13 @@ Item {
             tryCompare(title, "opacity", 0)
             compare(grid.itemWidth, Theme.cardWidthCover, "the size is kept")
             fuzzyCompare(y(), 54 + (92 + 40) * 1.25, 0.5, "40 u under the tab bar")
-            const row = child(app, "defaultAppRow")
-            tryCompare(row, "opacity", 0, 2000, "the risen grid stands where the row was")
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead")
+            tryCompare(head, "opacity", 0, 2000, "the risen grid stands where the row was")
+            compare(head.opacity, title.opacity, "gone with the title, not after it")
             press(Qt.Key_Up)
             verify(row.activeFocus)
             tryCompare(title, "opacity", 1)
-            tryCompare(row, "opacity", 1)
+            tryCompare(head, "opacity", 1)
             console.log("large-ui rest y", y(), 54 + (204 + 84 + 24) * 1.25, title.y, row.y, row.height)
             fuzzyCompare(y(), 54 + (204 + 84 + 24) * 1.25, 0.5)
             press(Qt.Key_Up)
@@ -602,13 +603,11 @@ Item {
         }
 
         function test_the_default_app_row_says_each_state_data() {
-            const nes = "Nintendo Entertainment System"
             return [
                 { tag: "chosen", apps: ["Snes9x", "Mesen"], chosen: "Mesen", en: ["Mesen", ""], tr: ["Mesen", ""] },
                 { tag: "two, none chosen", apps: ["Snes9x", "Mesen"], en: ["Choose", "Not chosen yet"], tr: ["Seç", "Henüz seçilmedi"] },
                 { tag: "the only app, not chosen", apps: ["Mesen"], en: ["Choose", "Not chosen yet"], tr: ["Seç", "Henüz seçilmedi"] },
-                { tag: "none installed", apps: [], en: ["None installed", "No app here plays " + nes + " games"],
-                  tr: ["Kurulu uygulama yok", "Burada " + nes + " oyunlarını oynatan uygulama yok"] }
+                { tag: "none installed", apps: [], en: ["None installed", ""], tr: ["Kurulu uygulama yok", ""] }
             ]
         }
         function test_the_default_app_row_says_each_state(data) {

@@ -858,11 +858,6 @@
     </message>
     <message>
         <location line="+1"/>
-        <source>No app here plays %1 games</source>
-        <translation>No app here plays %1 games</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Not chosen yet</source>
         <translation>Not chosen yet</translation>
     </message>
