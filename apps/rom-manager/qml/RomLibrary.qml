@@ -29,6 +29,13 @@ QtObject {
     // sheet offers all of them, a file may belong to a system that holds no game yet) and the names of those a candidate or
     // an entry points at.
     property var allSystems: []
+    // The systems that hold games, in the Systems tab's order: the first group of the system picker.
+    readonly property var heldSystems: systems.filter(s => s.entries > 0)
+    // The system the player chose last in the picker on this visit to the app, "" before the first: where it opens.
+    property string lastSystem: ""
+    // The page of the files that need a system closed because none is left: the system whose tile the Systems tab gives
+    // the focus, "" for its first tile; null when there is nothing to say (RomSystemsPage takes it).
+    property var landing: null
     // What they hold: entries (a set counts once) and bytes, summed from ListSystems.
     property int games: 0
     property real bytes: 0

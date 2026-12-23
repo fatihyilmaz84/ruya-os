@@ -507,7 +507,8 @@ mod tests {
 
     /// A37 point 7: a file imported again is a duplicate after it was filed under a system with a
     /// header rule or without one. Its other readings are not its own: a clean dump beside a file
-    /// filed whole is another file.
+    /// filed whole is another file. Known under its own system only: the same bytes named as
+    /// another system's come in (A18.7).
     #[test]
     fn a_file_imported_again_after_it_was_filed_is_a_duplicate() {
         let file = file_of(4 * 1024 + 512);
@@ -515,11 +516,12 @@ mod tests {
             let mut w = World::with_systems(image_systems());
             let id = import_one(&mut w, "Game.dsk", &file, 1);
             assert_eq!(file_in(&mut w, &[&id], system), filed(&[&id]));
-            w.draws = vec![[2; ruya_ids::ENTRY_ID_BYTES]];
+            w.draws = vec![[2; ruya_ids::ENTRY_ID_BYTES], [3; ruya_ids::ENTRY_ID_BYTES]];
             let again = w.stage.entry(0, &[("Game.dsk", &file)]);
             let dump = w.stage.entry(0, &[("Clean.dsk", &file[512..])]);
-            let moved = w.run(&[again, dump]).unwrap();
-            assert_eq!(problems(&moved), ["duplicate", clean], "{system}");
+            let other = w.stage.entry(0, &[("Game.gba", &file)]);
+            let moved = w.run(&[again, dump, other]).unwrap();
+            assert_eq!(problems(&moved), ["duplicate", clean, "ok"], "{system}");
         }
     }
 

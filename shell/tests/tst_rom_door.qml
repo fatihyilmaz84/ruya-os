@@ -231,7 +231,7 @@ Item {
             ask([e1])
             waitCard()
             const longTitle = "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley and Its Many Seasons"
-            card().entries = [{ id: e1, title: longTitle, discs: 1 }]
+            card().entries = [{ id: e1, system: "snes", title: longTitle, discs: 1 }]
             const title = find("manageConfirmTitle")
             tryVerify(() => title.text.indexOf("…") > 0, 2000, title.text)
             verify(title.text.startsWith(data.head), title.text)
@@ -534,14 +534,103 @@ Item {
             ask(pileIds(22))
             waitCard()
             compare(text("manageConfirmTitle"), "Delete 22 files?")
-            verify(find("manageConfirmNames").visible, "the first files are named")
+            compare(text("manageConfirmNames"), "file-0001.bin, file-0002.bin, file-0003.bin and 19 more", "by their file names")
+            verify(find("manageConfirmNames").visible && find("manageConfirmSize").visible)
+            compare(text("manageConfirmSize"), Storage.formatBytes(22 * 2048), "all of them together")
             verify(!find("manageConfirmSets").visible)
             compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
             compare(text("manageConfirmDelete"), "Delete 22 files")
             verify(find("manageConfirmCancel").activeFocus, "Cancel is the safe answer")
             const lists = GameData.mockCalls().filter(c => c.op === "list")
-            compare(lists.length, 1, "one list for the request")
+            compare(lists.length, 2, "one list for the request, one for the copies")
             verify(lists[0].managed, "the manager's list, which holds the files that need a system")
+            verify(!lists[1].managed && lists[1].filter.sha1s.length === 22, "the games with the files' primary sha1s")
+            verify(!find("manageConfirmStays").visible, "no file is a copy")
+        }
+
+        // RUY-2086: every file a copy of a game that stays (the same member sha1s, whatever the files are called): the card
+        // says it, as its own finding.
+        function test_copies_of_games_say_that_the_games_stay() {
+            const [one, two] = pileIds(2)
+            start()
+            openApp(manager)
+            GameData.mockAddCopy(one, e1)
+            GameData.mockAddCopy(two, e4)
+            ask([one])
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete “copy-0001-0.bin”?")
+            verify(find("manageConfirmStays").visible)
+            compare(text("manageConfirmStays"), "The game in your library stays.")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => noCurrent())
+            ask([one, two])
+            waitCard()
+            compare(text("manageConfirmStays"), "The games in your library stay.")
+            verify(find("manageConfirmStays").visible)
+            DeviceSettings.language = "tr"
+            tryCompare(find("manageConfirmStays"), "text", "Kitaplığınızdaki oyunlar kalır.")
+        }
+
+        // A copy that is deleted by the same request does not stay, whatever list names it.
+        function test_a_copy_that_is_deleted_too_does_not_stay() {
+            const [one] = pileIds(1)
+            start()
+            openApp(manager)
+            GameData.mockAddCopy(one, e1)
+            ask([one])
+            waitCard()
+            const file = card().ordered[0]
+            verify(card().allStay([{ id: e1, memberSha1s: file.memberSha1s }]))
+            verify(!card().allStay([file]), "the file itself is no copy that stays")
+        }
+
+        // Nothing is promised when one file has no copy, when a disc is missing from the copy, when the other copy is a file
+        // too, when a game goes with it, or when the list of the copies fails.
+        function test_nothing_stays_unless_every_file_has_its_copy_data() {
+            const [one, two] = pileIds(2)
+            return [{ tag: "one of two", copies: [[one, e1]], plain: [two], ids: [one, two] },
+                    { tag: "a disc less", copies: [[one, e4, true]], plain: [], ids: [one] },
+                    { tag: "the original goes too", copies: [[one, e1]], plain: [], ids: [one, e1] },
+                    { tag: "both are files", copies: [[one, e1], [two, e1]], plain: [], ids: [one, two], without: e1 },
+                    { tag: "the list fails", copies: [[one, e1]], plain: [], ids: [one], fail: true }]
+        }
+        function test_nothing_stays_unless_every_file_has_its_copy(data) {
+            start()
+            openApp(manager)
+            data.copies.forEach(c => GameData.mockAddCopy(c[0], c[1], c[2] ?? false))
+            GameData.mockAddNeedsSystem(data.plain)
+            if (data.without)
+                GameData.deleteEntries([data.without])
+            if (data.fail)
+                GameData.mockReplyDelay(100)
+            ask(data.ids)
+            if (data.fail) {
+                tryVerify(() => GameData.mockCalls().filter(c => c.op === "list").length === 1)
+                GameData.mockFault("failed")
+            }
+            waitCard()
+            verify(!find("manageConfirmStays").visible)
+            GameData.mockFault("")
+        }
+
+        // One file: its name with the extension, cut in the middle when it is long, and its size.
+        function test_one_file_is_named_by_its_file_name() {
+            start()
+            openApp(manager)
+            GameData.mockAddNeedsSystem(pileIds(1))
+            ask(pileIds(1))
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete “file-0001.bin”?")
+            verify(!find("manageConfirmNames").visible)
+            verify(find("manageConfirmSize").visible)
+            compare(text("manageConfirmSize"), Storage.formatBytes(2048))
+            compare(text("manageConfirmLine"), "The file is removed from this console's ROM collection, for every profile. The drive it came from keeps its own copy. This can't be undone.")
+            DeviceSettings.language = "tr"
+            compare(text("manageConfirmLine"), "Dosya bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldiği sürücü kendi kopyasını korur. Bu geri alınamaz.")
+            DeviceSettings.language = "en"
+            const name = "Ironbark Knights - The Long Winter of the Northern Marches Special Edition (Europe) (Rev 2).iso"
+            card().entries = [{ id: pileIds(1)[0], system: "", title: "x", fileName: name, size: 5, discs: 1 }]
+            verify(/^Delete “Iron.*….*Rev 2\).iso”\?$/.test(text("manageConfirmTitle")), text("manageConfirmTitle"))
         }
 
         // One game among them: the words stay "games".
@@ -552,6 +641,7 @@ Item {
             ask([e1].concat(pileIds(2)))
             waitCard()
             compare(text("manageConfirmTitle"), "Delete 3 games?")
+            verify(!find("manageConfirmSize").visible, "the size is for files only")
             compare(text("manageConfirmDelete"), "Delete 3 games")
         }
 
@@ -606,12 +696,14 @@ Item {
                 GameData.mockFault("failed")
             if (mode === "files")
                 GameData.mockAddNeedsSystem(ids)
+            if (mode === "copies")
+                ids.forEach((id, i) => GameData.mockAddCopy(id, [e1, e2, e3][i]))
             start()
             openApp(manager)
             ask(ids)
             waitCard()
             if (mode === "long")
-                card().entries = [{ id: e1, title: "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley", discs: 1 }]
+                card().entries = [{ id: e1, system: "snes", title: "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley", discs: 1 }]
             wait(900)
         }
 
@@ -622,7 +714,10 @@ Item {
                            { name: "three", ids: [e1, e2, e3], mode: "" }, { name: "long-name", ids: [e1], mode: "long" },
                            { name: "generic", ids: [e1, e2], mode: "generic" },
                            // Remove all of the ROM Manager's Settings (RUY-1907): 22 files that need a system, none listed.
-                           { name: "pile", ids: pileIds(22), mode: "files" }]
+                           { name: "pile", ids: pileIds(22), mode: "files" },
+                           { name: "file", ids: pileIds(1), mode: "files" },
+                           // Three copies of games the library has (RUY-2086).
+                           { name: "copies", ids: pileIds(3), mode: "copies" }]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
                 host.height = v[1]
