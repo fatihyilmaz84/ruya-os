@@ -103,10 +103,12 @@ make -C "$root/samples/rom-reader" clean > /dev/null
 # RUY-2205: the saves library: its kill, fault and case-file tests, then the two samples built on it (hello-game's
 # save here, chip8 below).
 for s in ruya-saves hello-game; do
-    if make -C "$root/samples/$s" test; then
-        summary="${summary}$s: make test ok\n"
+    targets=test; [ "$s" != hello-game ] || targets="test test-window" # the second needs SDL 3
+    # shellcheck disable=SC2086
+    if make -C "$root/samples/$s" $targets; then
+        summary="${summary}$s: make $targets ok\n"
     else
-        summary="${summary}$s: FAILED (make test)\n"; fail=1
+        summary="${summary}$s: FAILED (make $targets)\n"; fail=1
     fi
     make -C "$root/samples/$s" clean > /dev/null
 done

@@ -43,6 +43,7 @@
 
 #include "chip8.h"
 #include "door.h"
+#include "ask-replace.h"
 #include "ruya-saves.h"
 
 #define PLATFORM "org.ruyaos.Platform1"
@@ -218,15 +219,13 @@ static void text(SDL_Renderer *r, float x, float y, const char *fmt, ...)
     SDL_SetRenderScale(r, 1.0f, 1.0f);
 }
 
-/* One line of text on a plain screen, or two (`below` is NULL: one). */
-static void draw_message(struct app *a, const char *line, const char *below)
+/* One line of text on a plain screen. */
+static void draw_message(struct app *a, const char *line)
 {
     SDL_SetRenderDrawColor(a->renderer, 14, 18, 36, 255);
     SDL_RenderClear(a->renderer);
     SDL_SetRenderDrawColor(a->renderer, 240, 244, 255, 255);
     text(a->renderer, 96.0f, 480.0f, "%s", line);
-    if (below)
-        text(a->renderer, 96.0f, 528.0f, "%s", below);
     SDL_RenderPresent(a->renderer);
 }
 
@@ -254,7 +253,7 @@ static int wait_events(struct app *a, const char *line)
                 g_terminate = 1;
             handle_pad_event(a, &e);
         }
-        draw_message(a, line, NULL);
+        draw_message(a, line);
     }
     return !g_terminate && !g_stopping;
 }
@@ -302,7 +301,7 @@ static void show_message(struct app *a, const char *message)
         }
         if (done)
             break;
-        draw_message(a, message, NULL);
+        draw_message(a, message);
         if (a->bus) {
             while (sd_bus_process(a->bus, NULL) > 0)
                 ;
@@ -315,40 +314,28 @@ static void show_message(struct app *a, const char *message)
  * memory was left. So a new game does not save over it unless the player says so. 1: they do. */
 static int ask_replace(struct app *a, int err)
 {
-    char line[DOOR_MESSAGE];
-    snprintf(line, sizeof line, "Where you stopped could not be loaded: %s.",
-             err == -ENOTSUP   ? "another version saved it"
-             : err == -EBADMSG ? "it is damaged"
-                               : "the console had a problem");
-    printf("chip8: %s\n", line);
+    struct ask question;
+    enum ask_answer answer = ASK_NONE;
+    ask_start(&question, "Where you stopped", err);
+    printf("chip8: %s could not be loaded. %s\n", question.what, question.why);
     fflush(stdout);
-    if (a->headless)
-        return 0; /* nobody to ask */
-    SDL_PumpEvents(); /* a button of before the question is no answer */
-    SDL_FlushEvent(SDL_EVENT_KEY_DOWN);
-    SDL_FlushEvent(SDL_EVENT_GAMEPAD_BUTTON_DOWN);
-    while (!g_terminate && !g_stopping) {
+    while (!a->headless && answer == ASK_NONE && !g_terminate && !g_stopping) {
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        while (answer == ASK_NONE && SDL_PollEvent(&e)) {
             handle_pad_event(a, &e);
             if (e.type == SDL_EVENT_QUIT)
                 g_terminate = 1;
-            if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) ||
-                (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_RETURN))
-                return 1;
-            if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) ||
-                (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE))
-                return 0;
+            answer = ask_event(&question, &e);
         }
-        draw_message(a, line, a->pad ? "A: start again and replace it   B: keep it, play without saving"
-                                     : "Enter: start again and replace it   Esc: keep it, play without saving");
+        ask_draw(a->renderer, &question, a->pad != NULL);
+        SDL_RenderPresent(a->renderer);
         if (a->bus) {
             while (sd_bus_process(a->bus, NULL) > 0)
                 ;
         }
-        SDL_Delay(50);
+        SDL_Delay(10);
     }
-    return 0;
+    return answer == ASK_REPLACE;
 }
 
 /* The ROM, from the door. 0 with the ROM, 1 with `message`. */

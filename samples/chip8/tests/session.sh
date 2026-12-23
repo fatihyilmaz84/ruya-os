@@ -182,7 +182,7 @@ has other.log "not saved: resume could not be loaded and is kept"
 settle
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$player" --held > "$work/ask.log" 2>&1 &
 player_pid=$!
-wait_for ask.log "chip8: Where you stopped could not be loaded: another version saved it."
+wait_for ask.log "chip8: Where you stopped could not be loaded. Another version of this game made it."
 kill -TERM "$player_pid"
 finish ask.log
 has ask.log "not saved: resume could not be loaded and is kept"

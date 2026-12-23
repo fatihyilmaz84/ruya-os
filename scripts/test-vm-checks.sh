@@ -4786,7 +4786,7 @@ for s in hello-play-native hello-play-wine; do
     mkdir -p "$pv/samples/$s/package"; echo "$s" > "$pv/samples/$s/package/play.json"
     printf 'cd "$(dirname "$0")" && mkdir -p package/payload && echo built > package/payload/game && echo zip > %s.play.zip\n' "$s" > "$pv/samples/$s/build.sh"
 done
-(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h samples/ruya-saves/tests/test-saves.c; do echo "$f" > "$f"; done)
+(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h samples/ruya-saves/tests/test-saves.c; do echo "$f" > "$f"; done)
 cat > "$pv/bin/cargo" <<'EOF'
 #!/bin/bash
 mkdir -p "$CARGO_TARGET_DIR/release"; printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/ruya-pack"; chmod +x "$CARGO_TARGET_DIR/release/ruya-pack"
@@ -4798,7 +4798,7 @@ pvlist() { (cd "$pv" && sha256sum -c --quiet "output/play-vm/$1.sources" 2>&1 &&
 pvwant() { printf '%s\n' rust-toolchain.toml scripts/lib-samples.sh scripts/play-vm-files.sh services/Cargo.lock services/Cargo.toml services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs "$@" | sort | tr '\n' ' '; }
 [ "$rc" = 0 ] && [ "$(pvlist ruya-pack)" = "$(pvwant)" ] && pass "play-vm-files: ruya-pack.sources lists its sources, the toolchain and the build scripts" || fail "play-vm-files: exit $rc, ruya-pack.sources: $(pvlist ruya-pack), out: $out"
 got="$(pvlist hello-play-native.play.zip)"
-[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h)" ] && pass "play-vm-files: the native package's list adds the sample, its game and the saves library, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
+[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h)" ] && pass "play-vm-files: the native package's list adds the sample, its game and the saves library, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
 got="$(pvlist hello-play-wine.play.zip)"
 [ "$got" = "$(pvwant samples/hello-play-wine/build.sh samples/hello-play-wine/package/play.json)" ] && pass "play-vm-files: the Windows package's list adds its sample" || fail "play-vm-files: hello-play-wine.play.zip.sources: $got"
 
@@ -4810,7 +4810,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/ruya-saves" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
-for f in Makefile ruya-saves.c ruya-saves.h; do echo source > "$sv/samples/ruya-saves/$f"; done
+for f in Makefile ask-replace.c ask-replace.h ruya-saves.c ruya-saves.h; do echo source > "$sv/samples/ruya-saves/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -4828,11 +4828,11 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$svb/cc"
 chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
 svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
-svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ruya-saves.[ch]' | tr '\n' ' '); }
+svleft() { (cd "$sv" && find samples -type f ! -name Makefile ! -name 'ruya-saves.[ch]' ! -name 'ask-replace.[ch]' | tr '\n' ' '); }
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
 for s in rom-reader chip8; do
-    lib=; [ "$s" != chip8 ] || lib="samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h "
+    lib=; [ "$s" != chip8 ] || lib="samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h "
     [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile ${lib}scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
         && pass "sample-vm-files: $s.sources lists its sources and the build scripts, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
 done

@@ -17,6 +17,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "ask-replace.h"
 #include "game.h"
 
 static volatile sig_atomic_t g_terminate;
@@ -92,7 +93,7 @@ static float deadzone(float v)
     return fabsf(v) < 0.2f ? 0.0f : v;
 }
 
-/* `lost`: the save there is could not be loaded. `flash`: just saved (above 0), or not (below). */
+/* `lost`: the save there is could not be loaded, and the player keeps it. `flash`: just saved (above 0), or not (below). */
 static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int lost, int flash)
 {
     SDL_SetRenderDrawColor(renderer, 14, 18, 36, 255);
@@ -108,8 +109,7 @@ static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int l
     text(renderer, SAFE_X, SAFE_Y + 36, have_pad ? "Stick or D-pad: move   A: save now"
                                                  : "Arrows: move   Enter: save now");
     if (lost)
-        text(renderer, SAFE_X, SAFE_Y + 72, "Your save could not be loaded. It is kept until you replace it: %s",
-             have_pad ? "A" : "Enter");
+        text(renderer, SAFE_X, SAFE_Y + 72, "Playing without saving: your save could not be loaded");
     if (flash != 0)
         text(renderer, WORLD_W - SAFE_X - 24 * 9, SAFE_Y, flash > 0 ? "Saved" : "Not saved");
 }
@@ -118,7 +118,7 @@ static void draw(SDL_Renderer *renderer, const GameState *g, int have_pad, int l
  * two squares does it on a worker thread. */
 static int save_now(GameSaves *saves, const GameState *g, const char *why)
 {
-    int by_player = strcmp(why, "button") == 0 || strcmp(why, "key") == 0;
+    int by_player = strcmp(why, "button") == 0 || strcmp(why, "key") == 0 || strcmp(why, "replace") == 0;
     int err = game_save(saves, g, !by_player);
     if (err >= 0)
         printf("hello-game: saved (%s) score=%d best=%d plays=%d played=%us\n", why, g->score,
@@ -194,6 +194,12 @@ int main(int argc, char **argv)
 
     SDL_Gamepad *pad = NULL;
     int running = 1;
+    /* A save that could not be loaded may still be good. Nothing is saved over it before the player
+     * says so, and the game waits for the answer. */
+    struct ask question;
+    int asking = saves.failed != 0;
+    if (asking)
+        ask_start(&question, "Your save", saves.failed);
     Uint64 last = SDL_GetTicks();
     Uint64 second = 0; /* milliseconds of play not yet added to played_s */
     int flash = 0; /* frames left of "Saved", or below 0 of "Not saved" */
@@ -201,6 +207,15 @@ int main(int argc, char **argv)
     while (running && !g_terminate) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (asking) {
+                enum ask_answer answer = ask_event(&question, &e);
+                if (answer == ASK_REPLACE)
+                    flash = save_now(&saves, &g, "replace") ? 90 : -90;
+                if (answer != ASK_NONE)
+                    asking = 0;
+                if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                    continue; /* it was for the question, not for the game */
+            }
             switch (e.type) {
             case SDL_EVENT_QUIT:
                 running = 0;
@@ -220,7 +235,12 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) { /* A / Cross */
-                    flash = save_now(&saves, &g, "button") ? 90 : -90;
+                    if (saves.failed) {
+                        ask_start(&question, "Your save", saves.failed);
+                        asking = 1;
+                    } else {
+                        flash = save_now(&saves, &g, "button") ? 90 : -90;
+                    }
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
@@ -229,7 +249,12 @@ int main(int argc, char **argv)
                 if (e.key.key == SDLK_ESCAPE && windowed)
                     running = 0;
                 if (e.key.key == SDLK_RETURN && !e.key.repeat) {
-                    flash = save_now(&saves, &g, "key") ? 90 : -90;
+                    if (saves.failed) {
+                        ask_start(&question, "Your save", saves.failed);
+                        asking = 1;
+                    } else {
+                        flash = save_now(&saves, &g, "key") ? 90 : -90;
+                    }
                 }
                 break;
             default:
@@ -242,6 +267,12 @@ int main(int argc, char **argv)
         last = now;
         if (dt > 0.1f)
             dt = 0.1f; /* a long pause (suspend, a slow frame) must not teleport the player */
+        if (asking) {
+            ask_draw(renderer, &question, pad != NULL);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(2);
+            continue;
+        }
         second += (Uint64)(dt * 1000.0f);
         while (second >= 1000) {
             second -= 1000;

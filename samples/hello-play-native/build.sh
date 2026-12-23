@@ -17,7 +17,7 @@ payload="$here/package/payload"
 mkdir -p "$payload"
 # shellcheck disable=SC2046
 ${CC:-cc} -std=c11 -O2 -D_DEFAULT_SOURCE -Wall -Wextra -I"$saves" \
-    -o "$payload/hello-game" "$game/main.c" "$game/game.c" "$saves/ruya-saves.c" \
+    -o "$payload/hello-game" "$game/main.c" "$game/game.c" "$saves/ruya-saves.c" "$saves/ask-replace.c" \
     $(pkg-config --cflags --libs sdl3) -lm
 chmod 755 "$payload/hello-game"
 echo "built $payload/hello-game"

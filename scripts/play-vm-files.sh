@@ -45,7 +45,7 @@ for sample in $samples; do
     cp "$zip" "$out/$sample.play.zip"
     samples_clean_outputs "$root" "$sample"
     # hello-game, with its saves library: the program of the native sample. ruya-pack writes the package, so its sources count too.
-    game=; [ "$sample" != hello-play-native ] || game="samples/hello-game/src samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h"
+    game=; [ "$sample" != hello-play-native ] || game="samples/hello-game/src samples/ruya-saves/ask-replace.c samples/ruya-saves/ask-replace.h samples/ruya-saves/ruya-saves.c samples/ruya-saves/ruya-saves.h"
     # shellcheck disable=SC2086
     samples_stamp "$root" "$out/$sample.play.zip" "samples/$sample" $game $pack_sources
     echo "play-vm-files: $out/$sample.play.zip ($(wc -c < "$out/$sample.play.zip") bytes)"

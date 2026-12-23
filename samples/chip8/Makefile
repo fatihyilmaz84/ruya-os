@@ -12,7 +12,7 @@ all: chip8
 
 # SDL3 (the window, the controller, the beep) and sd-bus (libsystemd: the ROM door and the
 # lifecycle events), both in the freedesktop runtime.
-chip8: src/main.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c
+chip8: src/main.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
 >$(CC) $(CFLAGS) -I$(SAVES) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
 
 # The test ROM is text in the repository (rom/test.ch8.hex) and a binary only here, git-ignored.
@@ -26,15 +26,22 @@ tests/test.ch8: rom/test.ch8.hex hex2bin
 test-core: tests/test-core.c src/chip8.c
 >$(CC) $(CFLAGS) -o $@ $^
 
-# The core's test, then the player against the developer mock on a private bus (tests/run.sh).
-test: chip8 test-core tests/test.ch8
+# The player without a screen, and its question about a state it cannot load.
+WRAPPED = SDL_Delay SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
+comma = ,
+test-question: tests/test-question.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
+>$(CC) $(CFLAGS) -I$(SAVES) $(shell pkg-config --cflags sdl3 libsystemd) $(WRAPPED:%=-Wl$(comma)--wrap=%) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
+
+# The core's test, its question, then the player against the developer mock on a private bus (tests/run.sh).
+test: chip8 test-core test-question tests/test.ch8
 >./test-core tests/test.ch8
+>./test-question
 >sh tests/run.sh
 
 install: chip8
 >install -Dm755 chip8 $(DESTDIR)$(PREFIX)/bin/chip8
 
 clean:
->rm -f chip8 test-core hex2bin tests/test.ch8
+>rm -f chip8 test-core test-question hex2bin tests/test.ch8
 
 .PHONY: all test install clean
