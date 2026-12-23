@@ -30,7 +30,7 @@
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
 #   (i) QtMultimedia's SoundEffect in the shell (the QML type under shell/qml, <QSoundEffect> in shell/src or
 #       shell/compositor): it can destroy a finished cue on the audio thread and hang the shell (RUY-2198,
-#       QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this rule goes). The shell plays a cue with SoundCue; shell/src/sound/CueOutput.h says why.
+#       QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this rule goes). The shell plays a cue with SoundCue; shell/kit/cues/CueOutput.h says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -185,7 +185,7 @@ function Invoke-Lint([string]$repo) {
 
     # (g) the app host is the app's: no include of one of its headers anywhere else under shell/, and the rest of
     # the kit includes no QtMultimedia header (A4: only the app host plays).
-    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and -not ((Get-Rel $_.FullName $repo) -like "shell/kit/apphost/*") })) {
+    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and (Get-Rel $_.FullName $repo) -notmatch '^shell/kit/(apphost|cues)/' })) {
         $code = [IO.File]::ReadAllText($f.FullName)
         foreach ($m in $IncludeRe.Matches($code)) {
             $inc = $m.Groups[2].Value

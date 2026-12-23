@@ -4069,7 +4069,8 @@ function Do-Shell {
 # module from that folder offscreen, instantiates every type of the generated qmldir and checks that
 # ThemeSource and the kit's other singletons resolve. RUY-1469: tst_ruyakit_hooks links the shared
 # library and registers test providers (ThemeSource, Sfx, InputSource): the host hooks' own tests.
-# RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices).
+# RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices),
+# RUY-2200: tst_kitcues its private cue player (RuyaKitCues).
 # RUY-1407 (ADR-015 A3.1): the same build makes RuyaPlatform (shell\kit\platform), the Platform1 bindings;
 # tst_ruyaplatform runs its QML tests on the mock backends, tst_platform_contract checks its member table
 # against api\dbus\org.ruyaos.Platform1.xml and the facades against the table; tst_boxart (RUY-1800) plays the door for the box art's loader. RUY-1783 (ADR-015 A4): the same
@@ -4087,6 +4088,7 @@ $KitRunners = [ordered]@{
     "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
     "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
     "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
+    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled and a changed output, the player's thread)"
     "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
     "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     "tst_boxart" = "RuyaPlatform box art (tst_boxart: the loader's batches, rate and refusals, the cache, the picture checks)"

@@ -10,9 +10,9 @@
 // USB drive; `ruya-shell --check-sound-theme <folder>` (scripts/lint-sound-themes.ps1) calls the same
 // one. It reads the folder as DATA only: sizes are checked before a file is read, a cue file is read
 // whole only when it is at most CueFile::MaxBytes (CueFile.h: the cues' reader and their limits), an Ogg
-// ambient only at its head and tail, a FLAC ambient whole (at most MaxAmbientBytes) and decoded by the checker's own small decoder over at most
-// MaxMeasuredMs of its loop (no codec library), and nothing is executed. A path that leaves the folder
-// (`..`, absolute, a drive letter, a symlink) is refused.
+// ambient only at its head and tail, a FLAC ambient whole (at most MaxAmbientBytes) and decoded by the
+// checker's own small decoder over at most MaxMeasuredMs of its loop (no codec library), and nothing is
+// executed. A path that leaves the folder (`..`, absolute, a drive letter, a symlink) is refused.
 //
 // The folder may be a Qt resource (":/..."): the bundled theme of the Windows dev build.
 namespace SoundTheme {
