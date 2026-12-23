@@ -486,7 +486,8 @@ Item {
         }
 
         function test_there_is_never_a_second_dim_data() {
-            return [{ tag: "Hub", ring: true }, { tag: "options menu", ring: true }, { tag: "closing screen", ring: false }]
+            return [{ tag: "Hub", ring: true }, { tag: "options menu", ring: true }, { tag: "closing screen", ring: false },
+                    { tag: "power choices", ring: false }]
         }
         function test_there_is_never_a_second_dim(data) {
             start()
@@ -499,6 +500,10 @@ Item {
                 playRacer()
                 keyClick(Qt.Key_HomePage)
                 tryVerify(() => hubReady() && gone(), 2000)
+            }
+            if (data.tag === "power choices") {
+                hub().showPower()           // a hold leads nowhere from here
+                tryVerify(() => hubReady(), 2000)
             }
             if (data.tag === "closing screen") {
                 Session.mockIgnoreStop(true)

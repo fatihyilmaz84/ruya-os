@@ -622,7 +622,7 @@ FocusScope {
         onHeld: {
             if (!systemPanel.open)
                 root.openHubByGuide()
-            if (!root.closingScreen && !systemPanel.powerMode)      // no power choices over the closing screen
+            if (root.holdOpensPower)
                 systemPanel.showPower()
         }
         onActiveChanged: {
@@ -3388,8 +3388,10 @@ FocusScope {
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
     // While Guide's ring shows nothing else can be pressed, so there are none.
     readonly property var hintList: guideRing ? [] : ControlState.resolveHints(activeItem, declaredHints)
-    // The ring says that a hold leads to the power choices, so not over the closing screen (02 §1.4b).
-    readonly property bool guideRing: guideHold.ringShown && !closingScreen
+    // A hold leads to the power choices: not over the closing screen, and not where they are open already (02 §1.4b).
+    readonly property bool holdOpensPower: !closingScreen && !systemPanel.powerMode
+    // The ring says so.
+    readonly property bool guideRing: guideHold.ringShown && holdOpensPower
     // What the screen on top declares, before the resolver.
     readonly property var declaredHints: {
         if (modeConfirm.shown)
