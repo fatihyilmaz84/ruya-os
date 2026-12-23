@@ -128,6 +128,19 @@
     players         s    "1", "1-2", "2-4", ...; absent when the manifest declares none
     controller      s    "full" | "partial" | "none"; absent when the manifest declares none
     size            t    bytes the installed package will take
+    play_rom_system s    a port that needs the player's own copy of a game (play.json requires.rom,
+                         ADR-039; RUY-2009): that game's system id. This key and the four below
+                         are absent when the package needs no ROM
+    play_rom_system_name s  the system's display name from systems.toml; the id itself when the file
+                         does not name it (the package is refused then). Absent as above
+    play_rom_name   s    the game's name, as Library1's play_rom_name of the installed port (English).
+                         Absent as above
+    play_rom_size   t    bytes of the package's preferred dump, for display only; absent when the
+                         package names none
+    play_rom_sha1s  as   the dumps the package accepts, the preferred one first: 1 to 16 distinct
+                         SHA-1s of 40 lowercase hex digits. For Library1 MatchRom, which says
+                         whether the player has a copy; a client compares nothing itself and shows
+                         none of them. Absent as above
     requirement     s    "ok" | "unsupported" (format too new or another architecture)
     verdict         s    what Install would finish with if an admin started it now: "ok" or a
                          JobFinished status ("invalid-package", "bad-signature",

@@ -30,6 +30,7 @@ use crate::pictures::{App, Icons};
 use crate::play;
 use crate::play_with::{self, Candidate, Choice, Key, Layer, Layers, Origin};
 use crate::profile_items;
+use crate::romlink;
 use crate::runners::{self, Resolution, Runner};
 use crate::view::{may_put, View};
 
@@ -580,6 +581,14 @@ impl LibraryIface {
             .is_some_and(|s| s.contains(system))
     }
 
+    /// `MatchRom`: the entries of the collection a package of `system` with the dumps `sha1s` can use,
+    /// as an installed port's are found; `failed` until the collection was read once in this run.
+    pub fn rom_match(&self, system: &str, sha1s: &[String]) -> Result<Vec<String>, Status> {
+        let need = romlink::requirement(system, sha1s).ok_or(Status::Invalid)?;
+        let view = self.view.lock().map_err(|_| Status::Failed)?;
+        view.rom_matches(&need).ok_or(Status::Failed)
+    }
+
     /// The system of ROM item `item` and its Play-with candidates, from the current view: `invalid`
     /// for an id that is not `rom:<entry-id>`, `unknown` for one the collection does not hold.
     fn rom_candidates(&self, item: &str) -> Result<(String, Vec<Candidate>), Status> {
@@ -1011,12 +1020,15 @@ fn item_entries(
             entries.push(("play_rom_system", Value::from(rom.need.system.clone())));
             entries.push(("play_rom_system_name", Value::from(rom.system_name.clone())));
             entries.push(("play_rom_name", Value::from(rom.name.clone())));
-            if let Some(size) = rom.size() {
+            if let Some(size) = rom.need.size() {
                 entries.push(("play_rom_size", Value::from(size)));
             }
-            entries.push(("play_rom_matches", Value::from(rom.matches.clone())));
-            let labels: HashMap<String, String> = rom.match_labels.clone().into_iter().collect();
-            entries.push(("play_rom_match_labels", Value::from(labels)));
+            if let Some(matches) = &rom.matches {
+                entries.push(("play_rom_matches", Value::from(matches.clone())));
+                let labels: HashMap<String, String> =
+                    rom.match_labels.clone().into_iter().collect();
+                entries.push(("play_rom_match_labels", Value::from(labels)));
+            }
         }
     }
     // A ROM adds its own keys (RUY-144); others have none of them.
@@ -1335,6 +1347,13 @@ impl LibraryIface {
                 Status::Ok.as_str().to_owned(),
                 list.iter().map(candidate_record).collect(),
             ),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
+    }
+
+    fn match_rom(&self, system: &str, sha1s: Vec<String>) -> (String, Vec<String>) {
+        match self.rom_match(system, &sha1s) {
+            Ok(entries) => (Status::Ok.as_str().to_owned(), entries),
             Err(status) => (status.as_str().to_owned(), Vec::new()),
         }
     }

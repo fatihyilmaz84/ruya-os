@@ -434,10 +434,11 @@ FocusScope {
         }
     }
 
-    // An overlay that pauses the game is up: the Hub or "Who's playing?" (its hand-over between two pads included). A
-    // function, not a property: the overlays' own signal handlers ask it before a binding would have followed.
+    // What pauses the game is up: the Hub, "Who's playing?" (its hand-over between two pads included) or a held Guide
+    // (GuideHold), which leaves the focus where it is. A function, not a property: the overlays' own signal handlers ask it
+    // before a binding would have followed.
     function overlayUp() {
-        return systemPanel.open || whosPlaying.pausing
+        return systemPanel.open || whosPlaying.pausing || guideHold.active
     }
 
     // The dialog that keeps the focus over the player's place and gives it back there (its `returnTo`): "Who's playing?",
@@ -605,14 +606,43 @@ FocusScope {
         routeFocus()
     }
 
-    // The Guide button opens the overlay from home or from any page; pages and tiles leave
-    // it unhandled. (The overlay itself and the PIN pad are modal and accept every key.)
-    //
-    // Holding Guide for Theme.guideHoldMs switches the open overlay to the power choices
-    // (spec 01 §2.2). A short press still opens the overlay at once; the hold is timed from
-    // that press and cancelled by the release. Autorepeat events are ignored: they are the
-    // same physical press.
-    property bool guideHeld: false
+    // The Guide button (02 §1.4b): the press pauses the game, the release opens or closes the Hub, and a hold of
+    // Theme.guideHoldMs opens its power choices. The press comes from the router (an app has the focus), from the Hub, or
+    // unhandled from Home and the pages (dialogs, the PIN pad and the keyboard take every key); from then on the router
+    // reports the button, whatever has the focus.
+    GuideHold {
+        id: guideHold
+        objectName: "guideHold"
+        onTapped: {
+            if (systemPanel.open)
+                systemPanel.open = false
+            else
+                root.openHubByGuide()
+        }
+        onHeld: {
+            if (!systemPanel.open)
+                root.openHubByGuide()
+            if (root.holdOpensPower)
+                systemPanel.showPower()
+        }
+        onActiveChanged: {
+            if (active)
+                ControlState.cancelHold()           // an Accept held before it acts on nothing
+            else
+                root.forgetPausingOverlay()
+        }
+    }
+    function openHubByGuide() {
+        pageProbe.begin("hub")          // the Hub's open time goes to the journal like a page's (T-455)
+        pageProbe.created("hub")
+        systemPanel.open = true
+    }
+
+    // A held Guide ends with nothing opened when the ground under it goes: a sign-out, a switch, a notice that takes the
+    // keys, the window without the keyboard.
+    readonly property bool guideHoldLost: !signedIn || thermalPolicy.noticeShown || modeConfirm.shown || IdleClock.covered
+                                          || (Window.window !== null && !Window.window.active)
+    onGuideHoldLostChanged: if (guideHoldLost) guideHold.cancel()
 
     // Which keys are Guide is decided in C++ (KeyRouter.isGuideKey). Menu is the context-menu
     // key (spec 02 4.2), not Guide.
@@ -620,24 +650,9 @@ FocusScope {
         return keyRouter.isGuideKey(key)
     }
 
-    function guideDown(autoRepeat) {
-        if (thermalPolicy.noticeShown)
-            return                              // the heat notice keeps the keys (RUY-2096)
-        if (!autoRepeat) {
-            if (!systemPanel.open) {
-                pageProbe.begin("hub")          // the Hub's open time goes to the journal like a page's (T-455)
-                pageProbe.created("hub")
-            }
-            systemPanel.open = true
-            guideHeld = true
-            guideHoldTimer.restart()
-        }
-    }
-    function guideUp(autoRepeat) {
-        if (!autoRepeat) {
-            guideHeld = false
-            guideHoldTimer.stop()
-        }
+    function guideDown(key, autoRepeat) {
+        if (signedIn && !thermalPolicy.noticeShown)             // the heat notice keeps the keys (RUY-2096)
+            guideHold.press(key, autoRepeat)
     }
 
     // With an app focused the router takes the Guide keys before the app sees them (the
@@ -646,8 +661,9 @@ FocusScope {
         id: keyRouter
         window: root.Window.window
         appItem: root.focusedApp
-        onGuidePressed: autoRepeat => { if (root.signedIn && !systemPanel.open) root.guideDown(autoRepeat) }
-        onGuideReleased: autoRepeat => root.guideUp(autoRepeat)
+        captureKeys: guideHold.active
+        onGuidePressed: (key, autoRepeat) => root.guideDown(key, autoRepeat)
+        onGuideReleased: (key, autoRepeat) => guideHold.release(key, autoRepeat)
         // While the screen saver or the dark screen is up, the first input only wakes the console
         // (IdleClock.covered): KeyRouter eats it, so no page and no app sees it (T-202). Input in
         // the second after the screen came back is eaten too (IdleClock.wakeGapMs, T-293).
@@ -679,7 +695,15 @@ FocusScope {
             presence.check()
         }
         // Woken from sleep: "Who's playing?" in wake mode when seat 1 has no connected pad (RUY-707).
-        function onResumed() { whosPlaying.wake() }
+        // A Guide held as the console went to sleep: over the paused game the Hub, as after any sleep (ADR-051).
+        function onResumed() {
+            if (guideHold.active) {
+                if (hubPause.front !== "")
+                    systemPanel.open = true
+                guideHold.cancel()
+            }
+            whosPlaying.wake()
+        }
     }
     Binding {
         target: IdleClock
@@ -906,20 +930,8 @@ FocusScope {
 
     Keys.onPressed: event => {
         if (signedIn && !systemPanel.open && isGuideKey(event.key)) {
-            guideDown(event.isAutoRepeat)
+            guideDown(event.key, event.isAutoRepeat)
             event.accepted = true
-        }
-    }
-    Keys.onReleased: event => {
-        if (isGuideKey(event.key))
-            guideUp(event.isAutoRepeat)
-    }
-    Timer {
-        id: guideHoldTimer
-        interval: Theme.guideHoldMs
-        onTriggered: {
-            if (root.guideHeld && systemPanel.open && !systemPanel.powerMode)
-                systemPanel.showPower()
         }
     }
 
@@ -1174,7 +1186,7 @@ FocusScope {
             if (!root.launchState)
                 return
             root.launchState = Object.assign({}, root.launchState, { slow: true })
-            if (!root.overlayUp())
+            if (!systemPanel.open && !whosPlaying.pausing)         // under a held Guide the splash has the focus
                 launchSplash.focusClose()
         }
     }
@@ -1575,13 +1587,20 @@ FocusScope {
             whosPlaying.checkLateWake()
             const first = Input.players.find(p => p.slot === 1)
             const held = first !== undefined && first.held === true
-            if (held && !root.player1Held && root.signedIn && root.appOpen && root.focusedApp !== null
-                    && !systemPanel.open) {
+            const lost = held && !root.player1Held && root.signedIn
+            const overApp = root.appOpen && root.focusedApp !== null
+            if (lost && overApp && !systemPanel.open) {
                 if (whosPlaying.pausing)
                     root.lostPadHubPending = true
                 else
                     root.openLostPadHub()
             }
+            // Its Guide was down: over an app the Hub is what stays; elsewhere it counts as let go, as when the
+            // release comes first (02 §1.4b).
+            if (lost && overApp)
+                guideHold.cancel()
+            else if (lost && guideHold.key === Qt.Key_HomePage)
+                guideHold.letGo()
             if (!held)
                 root.lostPadHubPending = false
             root.player1Held = held
@@ -1608,6 +1627,7 @@ FocusScope {
                 return                          // its game is being closed, and the notice keeps the keys
             console.info("ruya-shell: the game in front slept frozen: the Hub opens over it")
             systemPanel.open = true
+            guideHold.cancel()
         }
     }
 
@@ -3295,7 +3315,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         allowed: root.signedIn && !root.setupActive
-        blocked: IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
+        blocked: guideHold.active || IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
         overGame: root.appOpen && root.focusedApp !== null
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
@@ -3366,7 +3386,12 @@ FocusScope {
     }
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
-    readonly property var hintList: ControlState.resolveHints(activeItem, declaredHints)
+    // While Guide's ring shows nothing else can be pressed, so there are none.
+    readonly property var hintList: guideRing ? [] : ControlState.resolveHints(activeItem, declaredHints)
+    // A hold leads to the power choices: not over the closing screen, and not where they are open already (02 §1.4b).
+    readonly property bool holdOpensPower: !closingScreen && !systemPanel.powerMode
+    // The ring says so.
+    readonly property bool guideRing: guideHold.ringShown && holdOpensPower
     // What the screen on top declares, before the resolver.
     readonly property var declaredHints: {
         if (modeConfirm.shown)
@@ -3537,11 +3562,11 @@ FocusScope {
                 Power.refresh()
                 present()
             } else {
-                guideHoldTimer.stop()
                 root.focusCurrent()      // the app, else the page if one is open, else Home
             }
         }
         onCloseRequested: open = false
+        onGuidePressed: key => root.guideDown(key, false)
         onHomeRequested: root.sendAppsHome()
         onCloseGameRequested: root.closeFrontGame(false)
         onSwitchToRequested: appId => root.switchToApp(appId)
@@ -3584,6 +3609,20 @@ FocusScope {
                 systemPanel.actions.forceActiveFocus()
             Qt.callLater(() => { if (!powerConfirm.shown) root.pendingRestartItem = 0 })
         }
+    }
+
+    // What a held Guide shows: above the Hub and every dialog of the shell, under the heat notice and the hints.
+    GuideHoldLayer {
+        objectName: "guideHoldLayer"
+        anchors.fill: parent
+        z: 25.5
+        u: root.u
+        marginX: root.marginX
+        active: guideHold.active
+        dims: !systemPanel.open && !optionsMenu.shown && !root.closingScreen
+        ringShown: root.guideRing
+        ringProgress: guideHold.ringProgress
+        powerRows: systemPanel.powerActions().length
     }
 
     // What the console does about heat: a toast and fewer effects when hot, a notice, stopping the

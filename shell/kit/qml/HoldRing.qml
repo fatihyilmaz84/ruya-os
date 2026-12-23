@@ -3,7 +3,7 @@ import QtQuick.Shapes
 import RuyaKit
 
 // The Hold ring (04 §5, 02 §1.7): the long-press feedback on an item that has an Options menu. A round
-// disc `buttonHeight` across in `glassOpaque` with the `more_horiz` glyph in its centre, a
+// disc `buttonHeight` across in `ground` with `glyph` in its centre (an Options menu's by default), a
 // `focusRingWidth` track in `glassBorder` on its edge and over it an arc in `focusRing` with round ends
 // that grows clockwise from 12 o'clock. The owner (AcceptHold) says when it is `shown` and how far the
 // hold has come (`progress`, 0 to 1); the ring fades in over `focusMs` when it appears and is cut when it
@@ -14,6 +14,9 @@ Item {
     property real u: 1
     property bool shown: false
     property real progress: 0
+    property string glyph: "more_horiz"
+    // The disc's fill: `panel` where it lies on raw art (04 §5.14).
+    property color ground: Theme.glassOpaque
 
     readonly property real diameter: Theme.buttonHeight * u
     readonly property real stroke: Theme.focusRingWidth * u
@@ -49,15 +52,17 @@ Item {
     }
 
     Rectangle {
+        objectName: "holdRingDisc"
         anchors.fill: parent
         radius: width / 2
-        color: Theme.glassOpaque
+        color: ring.ground
     }
 
     Icon {
+        objectName: "holdRingGlyph"
         anchors.centerIn: parent
         u: ring.u
-        name: "more_horiz"
+        name: ring.glyph
         color: Theme.text
     }
 

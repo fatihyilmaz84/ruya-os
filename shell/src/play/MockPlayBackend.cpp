@@ -184,6 +184,19 @@ const QList<MockPlayBackend::Fixture> &MockPlayBackend::fixtures()
                                 "developer", "full", "all", 150);
         offline.permissions = {perm("input:controllers", "Uses controllers", "low")};
         add("offlinegame", "folder", "offline", offline);
+
+        // A port that needs the player's own copy of a game (requires.rom, RUY-2009): Pong Remix of the mock Library's
+        // "romports", before its install. The second dump is the one its Library entry of Pong would be.
+        PlayInfo pong = base("com.example.pongremix", "Pong Remix", "A remake that plays your own copy of Pong.",
+                             "Example Games", 1, "developer", "full", "all", 90);
+        pong.permissions = {perm("input:controllers", "Uses controllers", "low"),
+                            perm("requires.rom", "Can ask for your copy of a game", "low")};
+        pong.playRomSystem = QStringLiteral("chip8");
+        pong.playRomSystemName = QStringLiteral("CHIP-8");
+        pong.playRomName = QStringLiteral("Pong");
+        pong.playRomSize = 246;
+        pong.playRomSha1s = {QString(40, QLatin1Char('a')), QString(40, QLatin1Char('b'))};
+        add("pongremix", "folder", "ok", pong);
         return out;
     }();
     return all;

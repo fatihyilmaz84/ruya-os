@@ -184,6 +184,7 @@ LibraryItem toItem(const QVariantMap &d)
             i.playRomSystemName = d.value(QStringLiteral("play_rom_system_name")).toString();
             i.playRomName = d.value(QStringLiteral("play_rom_name")).toString();
             i.playRomSize = d.value(QStringLiteral("play_rom_size")).toLongLong();
+            i.playRomMatchesKnown = d.contains(QStringLiteral("play_rom_matches"));
             i.playRomMatches = d.value(QStringLiteral("play_rom_matches")).toStringList();
             const QVariant labels = d.value(QStringLiteral("play_rom_match_labels"));
             if (labels.canConvert<QDBusArgument>())
@@ -374,6 +375,17 @@ void DBusLibraryBackend::playWithCandidates(const QString &profile, const QStrin
                                           records<LibraryCandidate>(out.at(1), toCandidate));
         else
             emit playWithCandidatesListed(profile, item, QStringLiteral("failed"), {});
+    });
+}
+
+void DBusLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
+{
+    const quint64 request = beginMatchRequest();
+    call(QStringLiteral("MatchRom"), {system, sha1s}, 2, [this, request, system, sha1s](bool ok, const QVariantList &out) {
+        if (ok)
+            deliverMatch(request, system, sha1s, out.at(0).toString(), out.at(1).toStringList());
+        else
+            deliverMatch(request, system, sha1s, QStringLiteral("failed"), {});
     });
 }
 

@@ -35,6 +35,9 @@ Item {
     Item {
         id: gridPlace
         height: 400
+        // A Down the grid leaves unused (RUY-2167).
+        property int downsPassedOn: 0
+        Keys.onDownPressed: downsPassedOn++
         RowGrid {
             id: rowGrid
             height: parent.height
@@ -250,6 +253,51 @@ Item {
                     }
                 }
             }
+        }
+
+        // RUY-2167 (04 §5.2): Down from a column the short last row does not reach goes to its last card; every other Down
+        // is the view's own. 600 items in 7 columns end on a row of 5 (595 to 599), 595 items on a full row.
+        function test_down_reaches_the_last_card_of_a_short_last_row() {
+            gridPlace.LayoutMirroring.enabled = false
+            rowGrid.u = 1
+            rowGrid.itemWidth = 100
+            rowGrid.itemHeight = 100
+            gridPlace.width = 7 * rowGrid.cellWidth - rowGrid.cellGap
+            rowGrid.model = 600
+            rowGrid.forceLayout()
+            rowGrid.forceActiveFocus()
+            compare(rowGrid.columns, 7)
+            gridPlace.downsPassedOn = 0
+
+            function down(from, to) {
+                rowGrid.currentIndex = from
+                keyClick(Qt.Key_Down)
+                compare(rowGrid.currentIndex, to, "Down from " + from)
+            }
+            down(580, 587)          // a row further up: by column
+            down(588, 595)          // the row above the last, a column the last row has: by column
+            down(592, 599)          // its last such column
+            down(593, 599)          // no card below: the last one
+            down(594, 599)
+            compare(gridPlace.downsPassedOn, 0, "the grid used every one")
+            compare(rowGrid.rowsAbove() + rowGrid.wholeRows, 86, "the last row is scrolled into the clear zone")
+            const card = rowGrid.currentItem
+            verify(card.y + card.height - rowGrid.contentY <= rowGrid.clearBottom + 0.5, "the card is whole above the shade")
+            // Held or pressed on: it stays on the last card, and Down goes on below the grid as before.
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            compare(rowGrid.currentIndex, 599)
+            compare(gridPlace.downsPassedOn, 2)
+            keyClick(Qt.Key_Up)
+            compare(rowGrid.currentIndex, 592, "Up goes by column")
+            down(596, 596)          // on the last row, not its end: no jump
+            compare(gridPlace.downsPassedOn, 3)
+
+            rowGrid.model = 595
+            rowGrid.forceLayout()
+            down(587, 594)          // a full last row: by column
+            down(589, 589)          // on a full last row Down does not move
+            rowGrid.model = 24
         }
 
         // RUY-2082 (04 §5.13 "Picture"): the cover; for a game the wide pictures after it, never for an app.

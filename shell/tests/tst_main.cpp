@@ -6,6 +6,7 @@
 #include "KeySender.h"
 #include "KitUiWriter.h"
 #include "LibraryItemRecord.h"
+#include "PlayInfoRecord.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
@@ -363,11 +364,39 @@ static QString checkGameDataEntry()
     return problem.trimmed();
 }
 
+// The Inspect record of Play1 as the client reads it (RUY-2009): every play_rom_* key of a package that needs a ROM reaches
+// QML, and a package that needs none has none of them. Returns "" or what went wrong; tst_installusb.qml asserts it
+// (`playInfoCheck`).
+static QString checkPlayInfoRecord()
+{
+    const QStringList sha1s{QString(40, QLatin1Char('a')), QString(40, QLatin1Char('b'))};
+    const QVariantMap port{{QStringLiteral("id"), QStringLiteral("com.example.dx")},
+                           {QStringLiteral("play_rom_system"), QStringLiteral("megadrive")},
+                           {QStringLiteral("play_rom_system_name"), QStringLiteral("Sega Mega Drive / Genesis")},
+                           {QStringLiteral("play_rom_name"), QStringLiteral("Lanternfall")},
+                           {QStringLiteral("play_rom_size"), qulonglong(1048576)},
+                           {QStringLiteral("play_rom_sha1s"), sha1s}};
+    const QVariantMap seen = playInfoFromRecord(QStringLiteral("/x"), port).toVariant();
+    const QVariantMap want{{QStringLiteral("playRomSystem"), QStringLiteral("megadrive")},
+                           {QStringLiteral("playRomSystemName"), QStringLiteral("Sega Mega Drive / Genesis")},
+                           {QStringLiteral("playRomName"), QStringLiteral("Lanternfall")},
+                           {QStringLiteral("playRomSize"), qint64(1048576)},
+                           {QStringLiteral("playRomSha1s"), sha1s}};
+    QString problem;
+    for (auto it = want.cbegin(); it != want.cend(); ++it) {
+        if (seen.value(it.key()) != it.value())
+            problem += QStringLiteral(" %1 is not read").arg(it.key());
+        if (playInfoFromRecord(QStringLiteral("/x"), {{QStringLiteral("id"), QStringLiteral("a.b.c")}}).toVariant().contains(it.key()))
+            problem += QStringLiteral(" a package that needs no ROM has %1").arg(it.key());
+    }
+    return problem;
+}
+
 // The Item record of Library1.ListItems as the client reads it (RUY-1985 keys, RUY-1986): every play_rom_* key of a port and
 // every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
 // play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
 // installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
-// tst_library_roms.qml asserts it (`libraryItemCheck`).
+// tst_port_copy.qml asserts it (`libraryItemCheck`).
 static QString checkLibraryItemRecord()
 {
     QString problem;
@@ -393,6 +422,10 @@ static QString checkLibraryItemRecord()
     const LibraryItem unsized = libraryItemFromRecord(noSize);
     if (!unsized.requiresRom || unsized.playRomSize != 0 || !unsized.playRomMatches.isEmpty())
         problem += QStringLiteral(" a missing play_rom_size is not 0 or lost the requirement");
+    // No play_rom_matches: the collection is not read yet, which is not "no copy" (RUY-2009): QML has no such key.
+    if (unsized.playRomMatchesKnown || unsized.toVariant().contains(QStringLiteral("playRomMatches"))
+        || !item.playRomMatchesKnown || item.toVariant().value(QStringLiteral("playRomMatches")).toStringList() != matches)
+        problem += QStringLiteral(" a missing play_rom_matches reads as a list");
     // No play_rom_system: an ordinary .play game.
     QVariantMap plain = port;
     plain.remove(QStringLiteral("play_rom_system"));
@@ -802,6 +835,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
         static const QString libraryItem = checkLibraryItemRecord();
         engine->rootContext()->setContextProperty(QStringLiteral("libraryItemCheck"), libraryItem);
+        static const QString playInfo = checkPlayInfoRecord();
+        engine->rootContext()->setContextProperty(QStringLiteral("playInfoCheck"), playInfo);
         static const QString accessAnswer = checkAccessAnswerArguments();
         engine->rootContext()->setContextProperty(QStringLiteral("accessAnswerCheck"), accessAnswer);
         static const QString wallpaperCheck = checkWallpaperPersistence();

@@ -41,6 +41,8 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            // A settings pane squeezed by the UI size cuts its labels and values: no row's width may feed itself.
+            failOnWarning(/Binding loop detected for property "labelWanted"/)
             DeviceSettings.language = "en"
             Display.setUiScale(100)
             tryCompare(Theme, "uiScale", 1)

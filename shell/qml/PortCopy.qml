@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // A .play port that plays the player's own copy of a game (play.json requires.rom, ADR-039; RUY-1986, 04 §5.10): which of
-// the four match states the port is in, decided here once for every surface. The card's pill, the card's Accept, Home's
+// the match states the port is in, decided here once for every surface. The card's pill, the card's Accept, Home's
 // hero, the Options menu and the game page (PortCopyState adds what only the page knows) all read this one rule, so the
 // Library cannot show "Copy needed" on a card and a Play button on its page.
 //
@@ -39,12 +39,15 @@ QtObject {
         return item?.play === true && item.playRomSystem !== undefined     // Library1 serves play_rom_* for requires.rom only
     }
 
-    // "" (not a port that needs a ROM) | "needs" (no match) | "has" (one) | "several" (two or more) | "absent" (every
-    // match has files on an absent drive, so Play cannot start).
+    // "" (not a port that needs a ROM) | "unknown" (no playRomMatches: the library has not read the collection yet, so nothing
+    // is said about a copy and Play is as any game's) | "needs" (no match) | "has" (one) | "several" (two or more) | "absent"
+    // (every match has files on an absent drive, so Play cannot start).
     function matchState(item) {
         if (!isPort(item))
             return ""
-        const matches = item.playRomMatches ?? []
+        const matches = item.playRomMatches
+        if (matches === undefined)
+            return "unknown"
         if (matches.length === 0)
             return "needs"
         if (matches.every(id => installationOf(id)?.available === false))
