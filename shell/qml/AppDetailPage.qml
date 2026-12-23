@@ -776,7 +776,7 @@ Page {
     // Below, the viewport reaches the screen's bottom edge (under the hint bar's band), so scrolled content
     // runs into the Shell's hint shade and fades instead of ending in a hard line (owner, lead-27). The
     // scroll still uses the room above the hints: `viewHeight`.
-    readonly property real underHints: marginY + (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real underHints: marginY + Theme.hintBand(u)
     readonly property real viewHeight: viewport.viewHeight
 
     component Heading: Text {

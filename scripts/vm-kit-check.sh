@@ -336,20 +336,32 @@ check_sound() {
         || bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the $kwait s after the Accept (the lines above: every stream of that server)"
 }
 
+# The shell's own word that the app's window is gone. Session1 drops the instance when its processes have ended, the shell
+# takes the window away when it has read that its connection ended, and only the latter is what its Hub rule reads
+# (Shell.qml: appOpen and focusedApp): the pad must not leave before it, or on a slow VM the check itself makes the Hub open
+# over a game that has already gone.
+kit_window_gone() {
+    shell_lines "$k_t0" 'ruya-compositor: app .* uid [0-9]+ pid ' >/dev/null || return 0   # it never showed a window
+    wait_for "$kwait" shell_lines "$k_t0" 'ruya-compositor: app gone ' >/dev/null && ok "the shell took the app's window away (app gone)" \
+        || bad "no 'ruya-compositor: app gone' in the shell's journal $kwait s after $image_app left ListRunning: the shell keeps the window of a process that has ended"
+}
 # Everything the modes made, undone: the app, the pads, profile B (A signed in again), ui.json. The app goes first: with
 # player 1's pad gone while the app is in front the shell opens the Hub over the game ("player 1's controller is gone",
 # Shell.qml player1Held), and that Hub stays open over Home after the game is gone, so the checks after this one find no
-# app in front (RUY-1828). With the app stopped first the pad's loss opens nothing; the journal proves it.
+# app in front (RUY-1828). With the app stopped and its window gone first the pad's loss opens nothing; the journal proves it.
 kit_clean() {
     local out hub
     standin_stop
-    [ -n "$k_inst" ] && { stop_app "$k_inst" || bad "$image_app ($k_inst) is still in ListRunning 15 s after Stop"; k_inst=""; }
+    if [ -n "$k_inst" ]; then
+        if stop_app "$k_inst"; then kit_window_gone; else bad "$image_app ($k_inst) is still in ListRunning 15 s after Stop"; fi
+        k_inst=""
+    fi
     pad_stop
     if [ -n "$k_t0" ]; then
         sleep 2
         hub="$(hub_opened_over_game "$k_t0")"
         [ -z "$hub" ] && ok "the shell is at Home with no Hub: it opened none over the app since the check began" \
-            || bad "the shell opened a Hub (it stays open over Home and fails the checks after this one: reset it with vm-goto.ps1 home): $(echo "$hub" | tail -1)"
+            || bad "the shell opened a Hub (it stays open over Home and fails the checks after this one: reset it with vm-goto.ps1 home): $(echo "$hub" | tail -1) [the app's window: $(shell_lines "$k_t0" 'ruya-compositor: (app|surface) gone ' | tail -1)]"
     fi
     if [ -n "$k_b" ]; then
         out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$k_b" 2>&1)"
