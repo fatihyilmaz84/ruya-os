@@ -62,7 +62,8 @@ Item {
     readonly property alias actions: actions
     readonly property alias panel: panel
 
-    signal closeRequested()           // Back, Guide or the game card (Resume)
+    signal closeRequested()           // Back or the game card (Resume)
+    signal guidePressed(int key)      // the shell decides on its release (GuideHold)
     signal homeRequested()
     signal closeGameRequested()
     signal switchToRequested(string appId)
@@ -224,12 +225,14 @@ Item {
     // The column of the focused row (0 in a row of one control).
     readonly property int currentColumn: columnIn(currentRow)
 
+    // The power choices the console allows, in their order.
+    function powerActions() {
+        return [...(Power.canSuspend ? ["suspend"] : []), ...(Power.canRestart ? ["restart"] : []),
+                ...(Power.canPowerOff ? ["poweroff"] : [])]
+    }
     function keysNow() {
         if (powerMode) {
-            return [...(Power.canSuspend ? ["suspend"] : []),
-                    ...(Power.canRestart ? ["restart"] : []),
-                    ...(Power.canPowerOff ? ["poweroff"] : []),
-                    "switch", "back"]
+            return [...powerActions(), "switch", "back"]
         }
         if (panelId !== "")
             return panelKeys(panelId)
@@ -681,7 +684,7 @@ Item {
 
     anchors.fill: parent
     opacity: open ? 1 : 0
-    visible: opacity > 0
+    visible: open || opacity > 0       // from the open itself: the catcher takes input before the fade's first frame
     Behavior on opacity { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
     onOpenChanged: {
         powerMode = false
@@ -695,6 +698,13 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: Theme.scrimOverlay
+    }
+
+    // Nothing of the mouse or touch reaches the app or the page under the open menu.
+    PointerCatcher {
+        objectName: "hubCatcher"
+        anchors.fill: parent
+        visible: menu.open
     }
 
     // The panel slides in from the left over overlayMs.
@@ -983,7 +993,7 @@ Item {
                                        && (rowKey === "leave" || rowKey === "running" || rowKey === "panels")) {
                                 menu.stepColumn(rowKey, toRight ? 1 : -1)
                             } else if (event.isAutoRepeat) {
-                                // Holding Guide repeats the key: not a second press that would close us.
+                                // Holding Back repeats the key: not a second press that would close us.
                             } else if ((event.key === Qt.Key_Menu || event.key === Qt.Key_Delete) && row && row.kind === "item") {
                                 // Start clears the item, as in the centre sheet; a pinned one has no clear().
                                 if (row.clear) {
@@ -996,7 +1006,9 @@ Item {
                             } else if (menu.panelId !== "" && BackKey.isBackOrBackspace(event.key)) {
                                 Sfx.back()
                                 menu.closePanel()
-                            } else if (BackKey.isBackOrBackspace(event.key) || menu.guideKey(event.key)) {
+                            } else if (menu.guideKey(event.key)) {
+                                menu.guidePressed(event.key)
+                            } else if (BackKey.isBackOrBackspace(event.key)) {
                                 menu.closeRequested()
                             }
                             event.accepted = true      // modal: nothing leaks to what lies underneath
@@ -1068,7 +1080,8 @@ Item {
                                     Component.onCompleted: menu.cardInfoHeight = infoHeight
                                 }
                             }
-                            // Home | Close game: two pills of half the row, `spaceS` apart.
+                            // Home | Close game: two pills of half the row, `spaceS` apart. A label too long for its half takes the room
+                            // the other one does not need: what gets closed is read whole.
                             Component {
                                 id: leaveComponent
                                 Row {
@@ -1085,18 +1098,32 @@ Item {
                                             required property string modelData
                                             readonly property bool focused: action.focused && menu.leaveCol === index
                                             readonly property string label: menu.labelOf(modelData)
+                                            readonly property real half: (leaveRow.width - leaveRow.spacing) / 2
+                                            readonly property real padding: Theme.spaceS * menu.u
+                                            function need(metrics) {
+                                                return Math.ceil(metrics.advanceWidth) + 2 * padding
+                                            }
+                                            // What the pill of label `taker` takes from the pill of label `giver`: no more than it lacks, nor
+                                            // than the other half can spare. Two labels that are both too long keep their halves.
+                                            function taken(taker, giver) {
+                                                return Math.max(0, Math.min(need(taker) - half, half - need(giver)))
+                                            }
+                                            TextMetrics { id: ownLabel; font: leaveText.font; text: leavePill.label }
+                                            TextMetrics { id: otherLabel; font: leaveText.font; text: menu.labelOf(menu.leaveIds[1 - leavePill.index]) }
                                             objectName: "quickMenuItem_" + modelData
                                             Accessible.role: Accessible.Button
                                             Accessible.name: label
-                                            width: (leaveRow.width - leaveRow.spacing) / 2
+                                            width: half + taken(ownLabel, otherLabel) - taken(otherLabel, ownLabel)
                                             height: leaveRow.height
                                             radius: height / 2
                                             color: focused ? Theme.focusFill : Theme.glass
                                             border.width: focused ? Theme.focusRingWidth * menu.u : 1
                                             border.color: focused ? Theme.focusRing : Theme.glassBorder
                                             Text {
+                                                id: leaveText
+                                                objectName: "hubLeaveLabel_" + leavePill.modelData
                                                 anchors.centerIn: parent
-                                                width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceM * menu.u)
+                                                width: Math.min(implicitWidth, parent.width - 2 * leavePill.padding)
                                                 textFormat: Text.PlainText
                                                 text: leavePill.label
                                                 color: Theme.text

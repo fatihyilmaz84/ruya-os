@@ -485,7 +485,7 @@ Item {
             tryVerify(() => find("optionsMenu").opacity === 1 && !grid.activeFocus, 2000, "the card's menu")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")
@@ -553,6 +553,20 @@ Item {
             tryCompare(grid.itemAtIndex(0), "opacity", 1)
             grid.height = second + grid.shadeReach
             tryCompare(grid.itemAtIndex(6), "opacity", 1, 2000, "clear of the shade")
+        }
+
+        // RUY-2167: the grid has keys of its own, and takes the base's Down for a short last row.
+        function test_down_reaches_the_last_card_of_a_short_last_row() {
+            const grid = createTemporaryObject(gridComponent, host, { u: 0.5, placeWidth: 900, ids: Array.from({ length: 600 }, (x, i) => "item" + i) })
+            compare(grid.columns, 6)
+            grid.ids = grid.ids.slice(0, 599)                  // the last row: 594 to 598
+            grid.forceActiveFocus()
+            grid.currentIndex = 593                            // above the empty place
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 598)
+            verify(onWholeRow(grid))
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 598)
         }
 
         // ---- a change of the list ----
