@@ -1203,7 +1203,7 @@ Context: A24 lets only a request that would show a card wait for the launch reco
 5. **`pick`, `system` and `all` are unchanged.** `pick` waits as in A24, and after the record it opens the picker. A library key still lists its whole library; there the app reads `held` to learn what the player started.
 6. **No consent is added.** The one id is what the instance holds through its own record (A24.7). A stored allow gives less than before, never more.
 7. **Residual:** a record that comes after the 8 s cannot take back an answer. The door logs one line when a record with a ROM binds to an instance whose `hash` was already answered without it, with the scope and no title or id. No start waits without a bound.
-8. **The 8 s are for the record, not for its ROM.** Once the instance's record names a ROM, the request waits for that ROM's one lookup until GameData1 answers or its call limit (10 s) ends, whenever the record came. The deadline ends only the wait for a record. This holds for `hash` and for a waiting `pick`. A lookup that fails or does not fit goes on by the stored keys (point 4). *Accepted (architect, 2026-12-23), answers RUY-2122; amends A24.2, A24.5, points 1 and 4; wins where they differ; not built.*
+8. **The 8 s are for the record, not for its ROM.** Once the instance's record names a ROM, the request waits for that ROM's one lookup until GameData1 answers or its call limit (10 s) ends, whenever the record came. The deadline ends only the wait for a record. This holds for `hash` and for a waiting `pick`. A lookup that fails or does not fit goes on by the stored keys (point 4). *Accepted (architect, 2026-12-23), answers RUY-2122; amends A24.2, A24.5, points 1 and 4; wins where they differ; as built (RUY-2122).*
 
    *Why:* cut at 8 s, a stored allow hands over every copy, the port may play the other one, and no line is logged (point 7 covers only a late record). A request made after 8 s already waits this way, so one rule replaces two.
 
@@ -1437,7 +1437,7 @@ A barrier timeout loses the code and the shell shows today's toast.
 5. *Why the status file, although the game can write it:* the game can already exit 0, so it gains nothing. Reading the installed `play.json` in app-run instead would call a Flatpak failure (status 1 before the launcher ran) "ok", and could read the version of an update made during the run.
 6. **Not now: a sentence per code.** No package needs one yet, and it costs a method, untrusted text in a system toast, a design and translations. It can be added later, because every value but `"ok"` is refused today; the price is that an older console refuses a package that uses the later form as a whole, not only its sentence. Its shape then: a localized map (with `en`), one line, plain text, at most 80 characters or fewer if the toast's one line needs it. The shell asks Library1 once, on that exit only, with the player's language. The title is the console's own ("%1 closed"), the sentence only the detail. Not a record key (Library1's records have no player language, and every list would carry the texts), and not a Session1 signal (the root service carries no package text).
 
-**Amendment 2: four more reasons a .play could not start — *Accepted (architect, 2026-12-23), answers RUY-2074; not built.***
+**Amendment 2: four more reasons a .play could not start — *Accepted (architect, 2026-12-23), answers RUY-2074; as built (RUY-2074; vm pending: `vm-play-check.sh exit-codes`)*.**
 
 **Context.** Only the ROM step leaves a code. Every other failure of the launcher ends with 125 and reads "crashed", although the game never ran.
 
@@ -1448,7 +1448,7 @@ A barrier timeout loses the code and the shell shows today's toast.
 |---|---|---|---|
 | `launch.setup_failed` | `launch.setup_failed` | Its setup did not finish. Try again. | Kurulumu tamamlanamadı. Yeniden deneyin. |
 | `launch.no_runner` | `resolve.*`, `launch.runner_missing`, `launch.runner_kind` | This console has no runner for this game. | Bu konsolda bu oyun için çalıştırıcı yok. |
-| `launch.damaged` | every failure of `load()` | This game's files are damaged. Reinstall it. | Bu oyunun dosyaları bozuk. Oyunu yeniden yükle. |
+| `launch.damaged` | every failure of `load()` | This game's files are damaged. Reinstall it. | Bu oyunun dosyaları bozuk. Oyunu yeniden yükleyin. |
 | `launch.no_space` | any launcher I/O error of kind `StorageFull` | There is not enough free space for its files. | Dosyaları için yeterli boş alan yok. |
 
 2. The rest keep "crashed": `launch.argument`, `launch.environment`, `launch.placeholder`, `launch.runner_entry`, a failed `exec`, and `launch.state`, `launch.prefix`, `launch.epoch` and `launch.game` for any other error. They are our faults or the developer's, and the player can do nothing.

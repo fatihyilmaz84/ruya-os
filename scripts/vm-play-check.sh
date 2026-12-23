@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile rompkg romport romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows launchfailjudge libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile romlogjudge rompkg romport romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -125,8 +125,8 @@
 #          or ruya-pack (env PLAY_CHIP8, PLAY_ROMPKG, PLAY_PACK). remove is removeapp of that id
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
-#   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
-#          `romstatejudge <state.json> <code>` and `romfailjudge <monitor.log> <app id> <instance> <code>` print PASS
+#   romlogjudge, romstatejudge, launchfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
+#          `romstatejudge <state.json> <code>` and `launchfailjudge <monitor.log> <app id> <instance> <code>` print PASS
 #          or FAIL: <why> for what rom-door asserts of a port's log, the launcher's status file and Session1's signals;
 #          `romwaitjudge <monitor.log> <app id> tile|page` the same for what rom-tile asserts of Platform1's messages
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
@@ -180,8 +180,9 @@
 #   exit-codes RUY-2022 (ADR-060 amendment 1): the native sample as a copy that declares run.exit_codes {"1": "ok",
 #          "42": "ok"} and whose program ends with the code the check wrote to <data>/exit-code (exitpkg). One start each:
 #          42 and 1 (declared) end AppExited 0 "quit" and app-run's journal line names the real code; 4 (not declared) is
-#          4 "crashed"; then the launcher itself fails (its status file is a folder): 125 "crashed", though the package
-#          declares 1. A Flatpak failure before the launcher ran is a host test only (app_run.rs)
+#          4 "crashed"; then its setup step ends with 1: LaunchFailed launch.setup_failed and AppExited "launch-failed"
+#          (ADR-060 amendment 2, RUY-2074); then the launcher itself fails (its status file is a folder), which has no
+#          code: 125 "crashed", though the package declares 1. A Flatpak failure before the launcher ran is a host test only (app_run.rs)
 #   exit-codes-windows RUY-2022: whether the exit code of a Windows program arrives unchanged through GE-Proton. The Windows
 #          sample (it declares {"42": "ok"}) with check.exe as its program, which ends with the exit= of check.ini (exitwinpkg):
 #          exit=42 ends AppExited 0 "quit" with the real code 42 in the journal; the next build has exit=4: 4 "crashed".
@@ -604,13 +605,15 @@ PY
 
 # exit_pkg <in.zip> <out.zip> <id>: what exit-codes installs (RUY-2022): the native sample under <id>, declaring 1 and 42 as
 # normal ends, its program a script that ends with the code in <data>/exit-code after 5 s (a game that ran, not a start
-# that failed).
+# that failed). The same script is its setup step, `setup`, which ends with the code in <data>/setup-code, else 0.
 exit_pkg() {
     patch_manifest "$1" "$2.id" "$(python3 -c '
 import json, sys
-print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "42": "ok"}}}))
+print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "42": "ok"},
+    "setup": [{"id": "vmcheck", "command": ["${payload}/hello-game", "setup"]}]}}))
 ' "$3")" || return 1
     bump_build "$2.id" "$2" hello-game '#!/bin/sh
+[ "$1" = setup ] && exit "$(cat "$XDG_DATA_HOME/setup-code" 2>/dev/null || echo 0)"
 sleep 5
 exit "$(cat "$XDG_DATA_HOME/exit-code")"
 ' >/dev/null
@@ -744,9 +747,9 @@ rom_log_judge() {
     grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
 }
 
-# rom_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
+# launch_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
 # the instance's LaunchFailed <code> is directly followed by its AppExited with the reason launch-failed.
-rom_failed_judge() {
+launch_failed_judge() {
     python3 -I - "$1" "$2" "$3" "$4" <<'PY'
 import json, sys
 log, app, inst, code = sys.argv[1:5]
@@ -1137,8 +1140,8 @@ if [ "$mode" = romlogjudge ]; then
     out="$(rom_log_judge "${2:?log}" "${3:?rom file}")" && echo "PASS: rom_log_judge" || echo "FAIL: $out"
     exit 0
 fi
-if [ "$mode" = romfailjudge ]; then
-    out="$(rom_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: rom_failed_judge" || echo "FAIL: $out"
+if [ "$mode" = launchfailjudge ]; then
+    out="$(launch_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: launch_failed_judge" || echo "FAIL: $out"
     exit 0
 fi
 if [ "$mode" = romstatejudge ]; then
@@ -1901,6 +1904,16 @@ exit_case() {
 }
 
 # exit_codes: the native sample, one start per code, then a failure of the launcher's own.
+# setup_case <app> <n>: the n-th start, whose setup step fails: the launcher's code, then AppExited launch-failed.
+setup_case() {
+    local app="$1" n="$2" inst out
+    start_app "$app" "$n" || return 1
+    inst="$linst"
+    expect_exit "$app" "$n" 60 "-1 launch-failed" "a setup step ends with 1" || return 1
+    out="$(launch_failed_judge "$work/signals.log" "$app" "$inst" launch.setup_failed 2>&1)" \
+        && ok "Session1 said LaunchFailed launch.setup_failed directly before AppExited launch-failed" \
+        || { bad "after the failed setup step: $out"; return 1; }
+}
 exit_codes_checks() {
     local app="play.$appid" user="ruya-$lprof" data
     data="/var/home/$user/.var/app/$app/data"
@@ -1911,10 +1924,14 @@ exit_codes_checks() {
     end_with 42; exit_case "$app" 1 60 42 ok "the game ends with 42 (declared ok)" || return
     end_with 1; exit_case "$app" 2 60 1 ok "the game ends with 1 (declared ok)" || return
     end_with 4; exit_case "$app" 3 60 4 crashed "the game ends with 4 (not declared)" || return
+    echo "--- a setup step that fails (ADR-060 amendment 2)"
+    runuser -u "$user" -- sh -c 'echo 1 > "$1/setup-code"' sh "$data" || bad "cannot write $data/setup-code"
+    setup_case "$app" 4 || return
+    runuser -u "$user" -- rm -f "$data/setup-code"
     echo "--- the launcher cannot start the game"
     rm -f "$data/.ruya-play/state.json"
     runuser -u "$user" -- mkdir "$data/.ruya-play/state.json" || { bad "cannot make $data/.ruya-play/state.json a folder"; return; }
-    exit_case "$app" 4 60 125 crashed "the launcher fails before the game" || return
+    exit_case "$app" 5 60 125 crashed "the launcher fails before the game" || return
     avc_checks
 }
 
@@ -2390,7 +2407,7 @@ rom_door_checks() {
     platform answer_once "$id" "rom-door declined" "$log" deny || { fail=1; return; }
     rom_end 4 "chip8 whose ROM was declined ends" || return
     grep -q '^ROM ' "$log" 2>/dev/null && bad "chip8 got a ROM although the player said no: $(grep '^ROM ' "$log" | tr '\n' ' ')" || ok "the port got no ROM"
-    out="$(rom_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
+    out="$(launch_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
         && ok "Session1 said LaunchFailed launch.rom_cancelled directly before AppExited launch-failed" || bad "after the no: $out"
     out="$(rom_state_judge "$failed_json" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
 }

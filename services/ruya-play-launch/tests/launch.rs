@@ -5,11 +5,13 @@
 mod common;
 
 use common::*;
+use ruya_play_format::state::launch_codes;
 use ruya_play_launch::fake::{FakeDoor, FakeOs, Node};
 use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
 use ruya_play_launch::plan::{substitute, Places};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
 use ruya_play_launch::state::{RunnerInUse, State};
+use ruya_play_launch::Failure;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -965,6 +967,116 @@ fn the_status_file_keeps_the_last_runner() {
             ..State::default()
         }
     );
+}
+
+// ----- the codes of a launch that failed (ADR-060 amendment 2, RUY-2074) ----------------------
+
+const STATE: &str = "/home/p/.var/app/play.com.example.hop/data/.ruya-play/state.json";
+
+/// A status file of a past launch, with a code and declared exits of its own.
+fn past_run() -> State {
+    State {
+        launch_failed: Some(launch_codes::CANCELLED.into()),
+        exit_ok: [3].into(),
+        ..State::default()
+    }
+}
+
+/// The launch over a past run's file fails and leaves `code`, and no declared exit codes.
+fn leaves(mut os: FakeOs, args: &[&str], code: &str) -> State {
+    os.file(STATE, past_run().to_bytes());
+    launch(&mut os, args).unwrap_err();
+    let after = state(&os);
+    assert_eq!(after.launch_failed.as_deref(), Some(code));
+    assert!(after.exit_ok.is_empty());
+    after
+}
+
+#[test]
+fn a_failed_setup_step_leaves_its_code() {
+    let mut os = Game::wine().install();
+    os.on_run("vc.exe", Exit::Code(1), Duration::from_secs(5));
+    let after = leaves(os, &[], "launch.setup_failed");
+    assert!(after.setup_failed.is_some(), "what the setup saved stays");
+}
+
+#[test]
+fn a_runner_that_cannot_be_had_leaves_no_runner() {
+    let mut g = Game::wine();
+    g.set("/components/0/source", json!("system"));
+    g.manifest["components"][0]
+        .as_object_mut()
+        .expect("a component")
+        .remove("bundled");
+    g.files.retain(|(p, _)| !p.starts_with("components/"));
+    let err = launch(&mut g.install(), &[]).unwrap_err();
+    assert!(err.code.starts_with("resolve."), "{}", err.code);
+    leaves(g.install(), &[], "launch.no_runner");
+
+    for code in ["launch.runner_missing", "launch.runner_kind"] {
+        assert_eq!(
+            Failure::new(code, "x").player_code,
+            Some("launch.no_runner"),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_damaged_package_leaves_its_code_whatever_is_wrong_with_it() {
+    let mut os = Game::native().install();
+    os.file("/app/play.json", r#"{"format": 1, "id": "x"}"#);
+    leaves(os, &[], "launch.damaged");
+
+    let mut os = Game::native().install();
+    os.nodes.remove("/app/play.files");
+    leaves(os, &[], "launch.damaged");
+
+    let mut g = Game::native();
+    g.files.retain(|(p, _)| p != "payload/game");
+    leaves(g.install(), &[], "launch.damaged");
+}
+
+#[test]
+fn a_full_disk_leaves_no_space() {
+    use std::io::ErrorKind::StorageFull;
+    // The prefix template cannot be copied.
+    let mut os = Game::wine().install();
+    os.fail_write(PREFIX, StorageFull);
+    leaves(os, &[], "launch.no_space");
+
+    // Best effort: no room for the status file either, so no code and the old file stays.
+    let mut os = Game::native().install();
+    let old = past_run().to_bytes();
+    os.file(STATE, old.clone());
+    os.fail_write(&format!("{DATA}/.ruya-play"), StorageFull);
+    assert_eq!(launch(&mut os, &[]).unwrap_err().code, "launch.state");
+    assert_eq!(os.read(STATE), Some(&old[..]), "not this run's file");
+}
+
+/// The failures the player can do nothing about leave no code, and no code of a past run is
+/// carried into a file this launch writes.
+#[test]
+fn a_failure_without_a_code_leaves_none_of_a_past_run() {
+    // Refused before the status file is read: it is not touched.
+    let mut os = Game::native().install();
+    let old = past_run().to_bytes();
+    os.file(STATE, old.clone());
+    launch(&mut os, &["--nope"]).unwrap_err();
+    assert_eq!(os.read(STATE), Some(&old[..]));
+
+    // A rebuild saves where it got to, then fails on a folder, and not because the disk is full.
+    let mut os = played_once();
+    let mut file = state(&os);
+    file.launch_failed = Some(launch_codes::CANCELLED.into());
+    os.file(STATE, file.to_bytes());
+    update_to_epoch(&mut os, 2);
+    os.fail_write(PREFIX, std::io::ErrorKind::PermissionDenied);
+    let err = launch(&mut os, &[]).unwrap_err();
+    assert_eq!(err.player_code, None, "{}", err.code);
+    let after = state(&os);
+    assert!(after.backup_of.is_some(), "the file is this launch's");
+    assert_eq!(after.launch_failed, None);
 }
 
 // ----- the declared exit codes (ADR-060 amendment 1, RUY-2022) -------------------------------

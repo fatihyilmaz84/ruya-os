@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use ruya_play_format::state::launch_codes;
 use ruya_play_launch::fake::{FakeOs, Node};
 use ruya_play_launch::game::{Base, BASE, NEW, STAGE, TREE};
 use ruya_play_launch::os::LaunchOs;
@@ -533,4 +534,21 @@ fn a_kept_file_is_never_replaced() {
     launch(&mut os, &[]).expect("and again");
     assert_eq!(file(&os, &kept(0, "Maps/notes.txt")), "first");
     assert_eq!(file(&os, &kept(0, "Maps/notes.txt~1")), "second");
+}
+
+#[test]
+fn a_tree_that_meets_a_full_disk_leaves_no_space() {
+    let mut os = ut().install();
+    // Only the tree: the status file beside it can still be written.
+    os.fail_write(
+        &format!("{DATA}/.ruya-play/game.new"),
+        std::io::ErrorKind::StorageFull,
+    );
+    let err = launch(&mut os, &[]).expect_err("no room for the tree");
+    assert_eq!(err.code, "launch.game");
+    assert_eq!(err.player_code, Some(launch_codes::NO_SPACE));
+    assert_eq!(
+        state(&os).launch_failed.as_deref(),
+        Some(launch_codes::NO_SPACE)
+    );
 }
