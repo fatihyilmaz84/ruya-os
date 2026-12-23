@@ -135,7 +135,7 @@
                       says, and for an app without a usable one (an SVG alone); another icon is another
                       path, and the old file goes after the new list was announced
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
-                      video) and "trailer" (a video); each is present only when the package has it.
+                      video), "trailer" (a video) and "poster" (the trailer's 16:9 still); each is present only when the package has it.
                       A ROM has "cover" only (its box art), present only when it has one
     last_played  x    unix seconds, 0 if unknown; the latest of its installations. Known for Steam games
                       only (Steam's own time): this service does not see what is played. For a

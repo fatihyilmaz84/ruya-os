@@ -171,7 +171,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `art.screenshots[].caption` | Localized, at most 100 characters. |
 | `art.trailer` | Optional video. |
 | `art.trailer.file` | WebM or MP4 under `art/`. |
-| `art.trailer.poster` | A 16:9 still for the trailer. |
+| `art.trailer.poster` | A 16:9 still for the trailer: its card on the game page, and what shows until it plays. Without one the console shows your hero art, else the cover. |
 | `art.preview` | Optional muted loop for the Home hero, no audio track. |
 | `components` | The runners your game needs (at most 16); see [Choosing a runner](#choosing-a-runner-source). |
 | `components[].id` | Your name for it (lower case, at most 32 bytes); `run.component` refers to it. |

@@ -455,7 +455,8 @@ void MockLibraryBackend::reset(const QString &scenario)
                          {QStringLiteral("card"), at("playcard")},
                          {QStringLiteral("cover"), at("playcover")},
                          {QStringLiteral("hero"), at("playhero")},
-                         {QStringLiteral("trailer"), QStringLiteral("/mock/play/trailer.webm")}};
+                         {QStringLiteral("trailer"), QStringLiteral("/mock/play/trailer.webm")},
+                         {QStringLiteral("poster"), at("pastel")}};
                 p.playScreenshots = {at("playhero"), at("playcover"), at("playcard")};
                 LibraryItem quiet = item("flatpak:play.com.example.quiet", "game", "Quiet Quest", 1762050000);
                 quiet.art = {{QStringLiteral("icon"), at("pastel")}};

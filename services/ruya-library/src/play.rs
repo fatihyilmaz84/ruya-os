@@ -206,14 +206,10 @@ fn art(art_dir: &Path, manifest: &serde_json::Value) -> (Vec<(String, String)>, 
             .iter()
             .map(|(lang, files)| (lang.as_deref(), files.as_slice())),
     );
-    // The roles are what the shell draws on a card; the trailer's poster belongs to the store
-    // page (Play1). An installed app has no Play1 record, so the game page gets its screenshots
-    // from here.
+    // An installed app has no Play1 record, so the game page gets its screenshots and the
+    // trailer's poster from here too.
     (
-        roles
-            .into_iter()
-            .filter(|(role, _)| role != "poster")
-            .collect(),
+        roles.into_iter().collect(),
         screenshots
             .into_iter()
             .take(usize::from(ruya_play_art::MAX_SCREENSHOTS))

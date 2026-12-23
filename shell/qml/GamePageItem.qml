@@ -90,7 +90,7 @@ Item {
     readonly property var playInfo: playTier !== "" ? { tier: playTier, signerName: item.playSigner ?? "", signerKeyId: item.playSignerKeyId ?? "", keyState: "" } : null
     readonly property bool trustShown: playInfo !== null
     readonly property var playTrailer: (playArt.trailer ?? "") !== ""
-        ? { video: playArt.trailer, poster: playArt.cover || playArt.hero || playArt.card || "", name: title, seconds: 0 } : null
+        ? { video: playArt.trailer, poster: ArtRoles.poster(playArt), name: title, seconds: 0 } : null
     // An item the Library lists but Session1 cannot start (a Steam game). A ROM has its own dimmed Play instead.
     readonly property bool noLaunch: hasItem && !isRom && Library.sessionAppId(item.id) === ""
     // The job of the service that owns the app (the Store, or Play for a .play app: the Uninstall dialog knows which).

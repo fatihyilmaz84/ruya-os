@@ -161,6 +161,8 @@ Item {
             compare(trust.trust.line, "Signed by Example Games · key 0123…cdef", "the name and the short key Library1 gives")
             compare(find("detailScreenshotsSection").visible, true)
             compare(find("screenshotsHeading").text, "Screenshots and trailer")
+            compare(page().playTrailer.poster, Library.item(hopper).art.poster, "the trailer card shows the package's own poster")
+            verify(page().playTrailer.poster !== "")
             compare(find("detailScreenshotsSection").count, 3, "the item's three pictures (the trailer card is extra)")
             compare(page().storeDown, false, "a .play app is not a Store app: no 'Store details are unavailable'")
             compare(find("detailStoreDown").visible, false)

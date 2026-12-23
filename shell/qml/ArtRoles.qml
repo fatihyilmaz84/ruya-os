@@ -10,6 +10,7 @@ import QtQuick
 //              the quick menu's picture, the app page's header and the screen saver (which also keeps only the
 //              apps for which this is not "").
 //   tile(art)  tile, card, cover, hero: the 16:9 cards of the Hub's running strip and of the game page's versions.
+//   poster(art)  the still of a .play app's trailer: its own poster, else hero, cover, card.
 //   behind(item, known)  the picture behind a page or a hero (Home's; 02 §1.8 "Target", 04 §5.16, RUY-2154).
 //              Not `wide`: that takes the cover and the tile as any other wide picture.
 //
@@ -24,6 +25,10 @@ QtObject {
 
     function tile(art) {
         return art ? (art.tile || art.card || art.cover || art.hero || "") : ""
+    }
+
+    function poster(art) {
+        return art ? (art.poster || art.hero || art.cover || art.card || "") : ""
     }
 
     // { picture, kind }: the first of these that `item` (a Library item, null for none) has. A game: hero, card,
