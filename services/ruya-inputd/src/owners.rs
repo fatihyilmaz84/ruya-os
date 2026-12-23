@@ -1,4 +1,4 @@
-//! A pad remembers its player (RUY-124, ADR-017 amendment 1): per stable pad id, the last
+//! A pad remembers its player (RUY-124, ADR-017 point 3): per stable pad id, the last
 //! non-guest profile seated on it. The shell starts "Who's playing?" on that profile's card;
 //! nothing signs in by it. Kept in `<StateDirectory>/owners.json` (0600), written whole and
 //! atomically, at most `MAX_PADS` pads (the oldest dropped).
