@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -134,6 +135,28 @@ void post(const QPointer<ArtPalette> &self, const QString &source, const ArtColo
     }, Qt::QueuedConnection);
 }
 
+// The cells [first, last) of `count` that lie under `start`..`end` (all in cells): those whose centres lie in it and any
+// it touches by more than `glyph` (an item over a patch's edge has the patch's light behind its glyph); at least the one
+// under its middle.
+std::pair<int, int> cellsUnder(int count, qreal start, qreal end, qreal glyph)
+{
+    int first = count;
+    int last = 0;
+    for (int c = 0; c < count; ++c) {
+        const qreal overlap = std::min<qreal>(c + 1, end) - std::max<qreal>(c, start);
+        const bool centreIn = c + 0.5 >= start && c + 0.5 <= end;
+        if (centreIn || overlap > glyph) {
+            first = std::min(first, c);
+            last = std::max(last, c + 1);
+        }
+    }
+    if (last <= first) {
+        first = std::clamp(int(std::floor((start + end) / 2)), 0, count - 1);
+        last = first + 1;
+    }
+    return {first, last};
+}
+
 // Decodes with `load` and analyses on a worker thread, then hands the result to the GUI thread.
 template <typename Load>
 void analyseInBackground(const QPointer<ArtPalette> &self, const QString &source, Load load)
@@ -230,7 +253,7 @@ ArtColors ArtPalette::analyse(const QImage &image)
     return out;
 }
 
-ArtBand ArtPalette::band(const ArtColors &colors, qreal viewAspect, qreal from, qreal to)
+ArtBand ArtPalette::band(const ArtColors &colors, qreal viewAspect, qreal from, qreal to, qreal top, qreal bottom)
 {
     const int w = colors.lumWidth;
     const int h = colors.lumHeight;
@@ -249,30 +272,11 @@ ArtBand ArtPalette::band(const ArtColors &colors, qreal viewAspect, qreal from, 
         x0 = (w - shown) / 2;
         x1 = x0 + shown;
     }
-    // The top BandShare of the visible rows; every sample pixel the band touches counts (at least one row).
-    const qreal bandEnd = y0 + (y1 - y0) * BandShare;
-    const int rowFrom = std::clamp(int(std::floor(y0)), 0, h - 1);
-    const int rowTo = std::clamp(int(std::ceil(bandEnd)), rowFrom + 1, h);
-    const qreal left = x0 + (x1 - x0) * std::clamp(std::min(from, to), qreal(0), qreal(1));
-    const qreal right = x0 + (x1 - x0) * std::clamp(std::max(from, to), qreal(0), qreal(1));
-    // The columns under the x range: those whose centres lie in it, and one it touches by more than a glyph (GlyphShare
-    // of the view's width: an item over a patch's edge has the patch's light behind its glyph); at least the one
-    // under its middle.
+    // The box in sample pixels. Both ways a cell is as wide as it is high on the screen, so one glyph's size serves both.
+    const auto at = [](qreal lo, qreal hi, qreal share) { return lo + (hi - lo) * std::clamp(share, qreal(0), qreal(1)); };
     const qreal glyph = (x1 - x0) * GlyphShare;
-    int colFrom = w;
-    int colTo = 0;
-    for (int c = 0; c < w; ++c) {
-        const qreal overlap = std::min<qreal>(c + 1, right) - std::max<qreal>(c, left);
-        const bool centreIn = c + 0.5 >= left && c + 0.5 <= right;
-        if (centreIn || overlap > glyph) {
-            colFrom = std::min(colFrom, c);
-            colTo = std::max(colTo, c + 1);
-        }
-    }
-    if (colTo <= colFrom) {
-        colFrom = std::clamp(int(std::floor((left + right) / 2)), 0, w - 1);
-        colTo = colFrom + 1;
-    }
+    const auto [colFrom, colTo] = cellsUnder(w, at(x0, x1, std::min(from, to)), at(x0, x1, std::max(from, to)), glyph);
+    const auto [rowFrom, rowTo] = cellsUnder(h, at(y0, y1, std::min(top, bottom)), at(y0, y1, std::max(top, bottom)), glyph);
     std::vector<double> values;
     values.reserve(size_t(rowTo - rowFrom) * (colTo - colFrom));
     for (int y = rowFrom; y < rowTo; ++y) {
@@ -325,12 +329,12 @@ QVariantMap ArtPalette::colorsOf(const QString &source)
             {QStringLiteral("neutral"), c->neutral}};
 }
 
-QVariantMap ArtPalette::bandOf(const QString &source, qreal viewAspect, qreal from, qreal to)
+QVariantMap ArtPalette::bandOf(const QString &source, qreal viewAspect, qreal from, qreal to, qreal top, qreal bottom)
 {
     const ArtColors *c = lookup(source);
     if (!c || !c->ok)
         return {};
-    const ArtBand b = band(*c, viewAspect, from, to);
+    const ArtBand b = band(*c, viewAspect, from, to, top, bottom);
     return {{QStringLiteral("ok"), true},
             {QStringLiteral("high"), b.high},
             {QStringLiteral("low"), b.low}};

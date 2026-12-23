@@ -47,7 +47,7 @@ Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one
 // colour; redblue is red on the left half and blue on the right; grey and pastel exercise the
-// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band; coverwhite, coverblack and coverbusy the ring on art. Exposed to the tests as `artFixtures` (a path); the mock library and store take
+// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip, belowbar, tealflat and greyflat exercise the light behind the top bar; coverwhite, coverblack and coverbusy the ring on art. Exposed to the tests as `artFixtures` (a path); the mock library and store take
 // the first six as card art (MockArt.h).
 static QString writeArtFixtures(const QTemporaryDir &dir)
 {
@@ -109,8 +109,8 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     band("squaredarktop", 300, 300, 90, Qt::black, Qt::white);
     // Black with white in one rectangle, 16:9. Where the clock is (the sample column from 145 of 160, about 1740..1800
     // of a 1080p screen, RUY-1136): a small patch, about 5 % of the top band (darkpatch); a strip down the whole
-    // height (clockstrip: the clock's own band is white, the rest of the bar's black); a strip over the top two of
-    // the band's four sample rows only (clockbusy: the clock's own band is busy, the rest of the bar's black).
+    // height (clockstrip: the clock's own light is white, the rest of the bar's black); a strip of that one sample column
+    // (clockbusy: the clock reaches into the black beside it, so it alone is busy).
     auto blackWith = [&](const char *name, const QRect &white) {
         QImage image(160, 90, QImage::Format_RGB32);
         image.fill(Qt::black);
@@ -121,11 +121,14 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     };
     blackWith("darkpatch", QRect(144, 0, 8, 18));
     blackWith("clockstrip", QRect(145, 0, 15, 90));
-    blackWith("clockbusy", QRect(145, 0, 15, 10));
+    blackWith("clockbusy", QRect(145, 0, 5, 90));
     // A patch edge through the clock (clockedge: white from sample column 30, x 0.9375, the clock lies over 0.898..0.95) and
-    // busy art under the nav's words (navbusy: the top two rows of the band's four, over the left half), RUY-1159.
+    // busy art under the nav's words (navbusy: white over the left quarter, which ends under them), RUY-1159.
     blackWith("clockedge", QRect(150, 0, 10, 90));
-    blackWith("navbusy", QRect(0, 0, 80, 10));
+    blackWith("navbusy", QRect(0, 0, 40, 90));
+    // A bright shape just under the bar (RUY-2076; 1 px is 12 u of a 1080p screen): from 180 u down, where the glyphs end
+    // at 124 u (at 137 u with the UI at 125 %).
+    blackWith("belowbar", QRect(0, 15, 160, 60));
     // A strip under the bell tab only (sample columns 21 and 22 of 32, about 1260..1380 of a 1080p screen, left of the tray,
     // RUY-1170; the bell's 1268..1344 touches both, ArtPalette's GlyphShare): the nav's words and the tray on black.
     blackWith("bellstrip", QRect(105, 0, 10, 90));
@@ -135,6 +138,12 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     QImage flat(160, 90, QImage::Format_RGB32);
     flat.fill(QColor(150, 150, 150));
     flat.save(dir.filePath(QStringLiteral("greyflat.png")));
+
+    // Bright teal all over (tealflat, relative luminance 0.32, RUY-2076): bare it takes dark ink, under the hero's left scrim it is
+    // dark. No bright art of a real game is in the repo.
+    QImage teal(160, 90, QImage::Format_RGB32);
+    teal.fill(QColor(0, 170, 170));
+    teal.save(dir.filePath(QStringLiteral("tealflat.png")));
 
     // Covers for the ring on art (RUY-2180, 04 §4): all white, all black, and a check of both with a strong colour.
     for (const char *name : {"coverwhite", "coverblack", "coverbusy"}) {

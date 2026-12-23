@@ -28,9 +28,8 @@
 //
 // The same pass keeps the light of the sample (RUY-1117, 04 §5.5): the WCAG relative luminance (linearised sRGB,
 // transparent pixels over black) of each of the sample's pixels, `lumWidth` x `lumHeight`, row by row. The top bar's
-// ink (RUY-1136) reads the top band of what is on screen from it (`band`): the picture is drawn as a centred
-// PreserveAspectCrop, so the band is the top BandShare of the rows the crop for the view's aspect leaves visible, and
-// each item of the bar reads the part of it under its own x range.
+// ink (RUY-1136) reads from it what is on screen behind each of its items (`band`): the picture is drawn as a centred
+// PreserveAspectCrop, so an item's box is looked up in what the crop for the view's aspect leaves visible.
 struct ArtColors
 {
     bool ok = false;
@@ -43,7 +42,7 @@ struct ArtColors
     int lumHeight = 0;
 };
 
-// The light of a band of a picture: the BandQuantile (`high`) and 1 - BandQuantile (`low`) relative luminance.
+// The light of a part of a picture: the BandQuantile (`high`) and 1 - BandQuantile (`low`) relative luminance.
 struct ArtBand
 {
     qreal high = 0;
@@ -73,12 +72,11 @@ public:
     static constexpr qreal MinStrength = 0.20;
     static constexpr qreal NeutralStrengthMax = 0.60;
     static constexpr int SampleSize = 32;
-    static constexpr qreal BandShare = 0.20;        // the top band: this share of the rows (at least one)
     // A band's `high` is this quantile of its luminances, its `low` 1 - this: a bright patch behind the clock or
     // the nav counts, a few stray pixels do not.
     static constexpr qreal BandQuantile = 0.98;
-    // A column the item's x range touches by more than this share of the view's width (one glyph of the clock, about
-    // 19 px at 1080p) is under it too: an item over a patch's edge is busy as a whole (RUY-1159).
+    // A sample column or row the item's box touches by more than this share of the view's width (one glyph of the clock,
+    // about 19 px at 1080p) is under it too: an item over a patch's edge is busy as a whole (RUY-1159).
     static constexpr qreal GlyphShare = 0.01;
     static constexpr int CacheLimit = 256;          // pictures remembered; the cache starts over beyond this
     // The most bytes a host's art fetcher may deliver for one picture (RuyaKit::setArtFetcher); more is
@@ -96,12 +94,12 @@ public:
 
     // The pure part, used by the worker and the tests: the colours of an image.
     static ArtColors analyse(const QImage &image);
-    // The pure part of bandOf: the top band of `colors`' sample as drawn into a view of `viewAspect` (width / height)
-    // with a centred PreserveAspectCrop (0 or less: the whole picture is shown, no crop), under the view's x range
-    // `from`..`to` (fractions of its width, RUY-1136): the sample columns whose centres lie in it and any it touches by
-    // more than GlyphShare (RUY-1159), at least the one under its middle (a column is about 60 px of a 1080p screen: one
-    // touched by less is mostly the neighbour's art).
-    static ArtBand band(const ArtColors &colors, qreal viewAspect, qreal from = 0, qreal to = 1);
+    // The pure part of bandOf: the light of `colors`' sample as drawn into a view of `viewAspect` (width / height) with a
+    // centred PreserveAspectCrop (0 or less: the whole picture is shown, no crop), under the box `from`..`to` across and
+    // `top`..`bottom` down (fractions of the view's width and height; RUY-1136, RUY-2076): the sample columns and rows
+    // whose centres lie in it and any it touches by more than GlyphShare (RUY-1159), at least the one under its middle
+    // (one is about 60 px of a 1080p screen: touched by less, it is mostly the neighbour's art).
+    static ArtBand band(const ArtColors &colors, qreal viewAspect, qreal from = 0, qreal to = 1, qreal top = 0, qreal bottom = 1);
 
     int analysed() const { return m_analysed; }
     qint64 lastAnalyseUs() const { return m_lastUs; }
@@ -116,11 +114,12 @@ public:
     // scheme has no fetcher, stays empty for good (the card keeps its placeholder colour) and emits nothing.
     Q_INVOKABLE QVariantMap colorsOf(const QString &source);
 
-    // The light of the top band of the picture as drawn into a view of `viewAspect` (RUY-1117, see `band`), under the
-    // view's x range `from`..`to` (fractions of its width; the whole width by default, RUY-1136):
+    // The light of the picture as drawn into a view of `viewAspect` (RUY-1117, see `band`), under the box `from`..`to`
+    // across and `top`..`bottom` down (fractions of the view; all of it by default):
     // { ok: true, high, low } (relative luminances 0..1) once known, else an empty map, loaded and analysed like
     // colorsOf (the same decode, the same cache, the same `sampled(source)`). An unreadable picture stays empty.
-    Q_INVOKABLE QVariantMap bandOf(const QString &source, qreal viewAspect, qreal from = 0, qreal to = 1);
+    Q_INVOKABLE QVariantMap bandOf(const QString &source, qreal viewAspect, qreal from = 0, qreal to = 1,
+                                   qreal top = 0, qreal bottom = 1);
 
     // The worker's result, on the GUI thread (called by the worker's queued hand-over; not for callers).
     static void deliver(ArtPalette *self, const QString &source, const ArtColors &colors, qint64 us)

@@ -1999,10 +1999,11 @@ FocusScope {
                 showB = !showB
             }
 
-            // Left scrim for the text, bottom fade for the rows (04 §3.1).
+            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1).
+            readonly property real scrimWidth: 0.75
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                width: parent.width * 0.75
+                width: parent.width * heroArt.scrimWidth
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: Theme.heroScrim }
@@ -2022,9 +2023,9 @@ FocusScope {
 
     // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
     // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
-    // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect }
+    // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
     // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
-    // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the band of the visible crop).
+    // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the visible crop; `scrimmed`: Home's left scrim lies over it).
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
@@ -2032,23 +2033,25 @@ FocusScope {
                 return { kind: "backdrop", source: "", aspect: 0 }
             // A fitted picture (RUY-1823) is a colour ground with the picture inside the safe area: not measured, as a placeholder.
             if (front.picture.length > 0 && !front.fitted)
-                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height),
+                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height), scrimmed: true,
                          ready: front.pictureReady }
             if (front.fitted || !wallpaperLayer.has)
                 return { kind: "unknown", source: "", aspect: 0 }
         }
         if (wallpaperLayer.has)
-            return { kind: "wallpaper", source: wallpaperLayer.target, aspect: wallpaperLayer.width / Math.max(1, wallpaperLayer.height) }
+            return { kind: "wallpaper", source: wallpaperLayer.target, aspect: wallpaperLayer.width / Math.max(1, wallpaperLayer.height),
+                     scrimmed: !root.pageOpen }
         return { kind: "backdrop", source: "", aspect: 0 }
     }
 
-    // The light behind the top bar (RUY-1136, 04 §5.5): what lies behind it, measured under each item's x range.
+    // The light behind the top bar (RUY-1136, 04 §5.5): what lies behind it, measured under each item's glyphs.
     TopBarLight {
         id: barLight
         objectName: "barLight"
         frame: root
         behind: root.trayBackground()
         wallpaperDim: wallpaperLayer.effectiveDim
+        scrimWidth: heroArt.scrimWidth
     }
     // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own
     // glyph halo over busy art. The tray lies flat on the art; the nav's words and its bell take theirs in SectionNav.

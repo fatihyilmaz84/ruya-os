@@ -113,6 +113,13 @@ QtObject {
         const veil = Qt.rgba(layer.r, layer.g, layer.b, alpha)
         return { high: luminance(over(veil, grey(band.high))), low: luminance(over(veil, grey(band.low))) }
     }
+    // A band seen through a layer whose strength runs from `alphaFrom` to `alphaTo` across the item (the hero's `heroScrim`):
+    // each end at its worst case, so the item's one ink holds over the whole of its width.
+    function bandUnderFade(band, layer, alphaFrom, alphaTo) {
+        const a = bandUnder(band, layer, alphaFrom)
+        const b = bandUnder(band, layer, alphaTo)
+        return { high: Math.max(a.high, b.high), low: Math.min(a.low, b.low) }
+    }
     // Contrast ratio of two colours; a translucent `fg` is first painted over `bg`.
     function contrast(fg, bg) {
         const f = over(fg, bg)
