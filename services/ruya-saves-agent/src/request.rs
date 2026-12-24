@@ -4,10 +4,9 @@
 use serde::Deserialize;
 
 use ruya_flatpak::valid_session_app_id;
-use ruya_ids::valid_entry_id;
 use ruya_saves_format::limits::MAX_NUMBER;
 use ruya_saves_format::manifest::{Build, Reason};
-use ruya_saves_format::names::valid_game;
+use ruya_saves_format::names::{valid_game, version_number};
 
 /// The longest request.
 pub const MAX_REQUEST: u64 = 4_096;
@@ -17,7 +16,11 @@ pub const MAX_REQUEST: u64 = 4_096;
 #[serde(tag = "verb", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     /// Every app of the profile with its games, slots and versions. Writes nothing.
-    List {},
+    List {
+        /// Apps that are not looked at (Steam: its folder is huge and its own cloud keeps its saves).
+        #[serde(default)]
+        skip: Vec<String>,
+    },
     /// A version of every game of the app that changed after its newest one, or of the one named by
     /// `game` or `block`; then the count of §3.3.
     Version {
@@ -27,8 +30,9 @@ pub enum Request {
         #[serde(default)]
         block: bool,
         reason: Asked,
-        /// The bytes of all versions of the profile's other apps, which this run cannot see.
-        others: u64,
+        /// The bytes all versions of this app may have. `ruya-saves` works it out, as this run does not see
+        /// the other apps.
+        room: u64,
         /// Whether the console's clock is synchronised: only then is anything cleared by its age.
         clock_trusted: bool,
         #[serde(default)]
@@ -51,10 +55,10 @@ pub enum Request {
         version: String,
         clock_trusted: bool,
     },
-    /// The count of §3.3, and room for new versions when a limit is reached.
+    /// The count of §3.3, and then down to `room`.
     Trim {
         app: String,
-        others: u64,
+        room: u64,
         clock_trusted: bool,
     },
 }
@@ -65,6 +69,7 @@ pub enum Request {
 pub enum Asked {
     Played,
     Crashed,
+    Found,
     Kept,
 }
 
@@ -73,6 +78,7 @@ impl From<Asked> for Reason {
         match asked {
             Asked::Played => Reason::Played,
             Asked::Crashed => Reason::Crashed,
+            Asked::Found => Reason::Found,
             Asked::Kept => Reason::Kept,
         }
     }
@@ -91,7 +97,7 @@ impl Request {
     /// The app it is about; a list is about all of them.
     pub fn app(&self) -> Option<&str> {
         match self {
-            Request::List {} => None,
+            Request::List { .. } => None,
             Request::Version { app, .. }
             | Request::SetKept { app, .. }
             | Request::DeleteVersion { app, .. }
@@ -102,7 +108,7 @@ impl Request {
     /// Whether the run may believe the console's clock. A list does not look at it.
     pub fn clock_trusted(&self) -> bool {
         match self {
-            Request::List {} => false,
+            Request::List { .. } => false,
             Request::Version { clock_trusted, .. }
             | Request::SetKept { clock_trusted, .. }
             | Request::DeleteVersion { clock_trusted, .. }
@@ -112,12 +118,12 @@ impl Request {
 
     fn is_valid(&self) -> bool {
         let fields = match self {
-            Request::List {} => true,
+            Request::List { skip } => skip.iter().all(|id| valid_session_app_id(id)),
             Request::Version {
                 game,
                 block,
                 reason,
-                others,
+                room,
                 app_version,
                 commit,
                 maker,
@@ -129,16 +135,16 @@ impl Request {
                     maker: maker.clone(),
                 };
                 let one = game.is_some() || *block;
-                *others <= MAX_NUMBER
+                *room <= MAX_NUMBER
                     && build.is_valid()
                     && game.as_deref().is_none_or(valid_game)
                     && !(game.is_some() && *block)
                     && (one || *reason != Asked::Kept)
             }
             Request::SetKept { version, .. } | Request::DeleteVersion { version, .. } => {
-                valid_entry_id(version)
+                version_number(version).is_some()
             }
-            Request::Trim { others, .. } => *others <= MAX_NUMBER,
+            Request::Trim { room, .. } => *room <= MAX_NUMBER,
         };
         fields && self.app().is_none_or(valid_session_app_id)
     }
@@ -154,25 +160,27 @@ mod tests {
 
     #[test]
     fn each_verb_is_read() {
-        let id = "0123456789abcdef0123456789abcdef";
+        let id = "7-0123456789abcdef0123456789abcdef";
         let ok = [
             r#"{"verb":"list"}"#.to_owned(),
-            r#"{"verb":"version","app":"org.a.B","reason":"played","others":0,"clock_trusted":true}"#.to_owned(),
-            r#"{"verb":"version","app":"org.a.B","reason":"kept","block":true,"others":0,"clock_trusted":true}"#
+            r#"{"verb":"list","skip":["com.valvesoftware.Steam","play.org.example.game"]}"#.to_owned(),
+            r#"{"verb":"version","app":"org.a.B","reason":"found","room":0,"clock_trusted":true}"#.to_owned(),
+            r#"{"verb":"version","app":"org.a.B","reason":"played","room":0,"clock_trusted":true}"#.to_owned(),
+            r#"{"verb":"version","app":"org.a.B","reason":"kept","block":true,"room":0,"clock_trusted":true}"#
                 .to_owned(),
             format!(
-                r#"{{"verb":"version","app":"org.a.B","game":"main","reason":"crashed","others":9,"clock_trusted":false,
+                r#"{{"verb":"version","app":"org.a.B","game":"main","reason":"crashed","room":9,"clock_trusted":false,
                 "app_version":"1.0","commit":"{}","maker":"image"}}"#,
                 "a".repeat(64)
             ),
             format!(r#"{{"verb":"set-kept","app":"org.a.B","version":"{id}","kept":true,"clock_trusted":true}}"#),
             format!(r#"{{"verb":"delete-version","app":"org.a.B","version":"{id}","clock_trusted":true}}"#),
-            r#"{"verb":"trim","app":"org.a.B","others":5,"clock_trusted":true}"#.to_owned(),
+            r#"{"verb":"trim","app":"org.a.B","room":5,"clock_trusted":true}"#.to_owned(),
         ];
         for text in ok {
             let request = Request::parse(text.as_bytes());
             let request = request.unwrap_or_else(|| panic!("refused: {text}"));
-            let app = (request != Request::List {}).then_some("org.a.B");
+            let app = (!matches!(request, Request::List { .. })).then_some("org.a.B");
             assert_eq!(request.app(), app);
         }
     }
@@ -192,16 +200,16 @@ mod tests {
         refused(r#"{"verb":"List"}"#);
         refused(r#"{"app":"org.a.B"}"#);
         refused(r#"{"verb":"list","path":"/etc"}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":true,"path":"/etc"}"#);
-        refused(
-            r#"{"verb":"trim","app":"org.a.B","app":"org.a.C","others":0,"clock_trusted":true}"#,
-        );
-        refused(r#"{"verb":"trim","verb":"list","app":"org.a.B","others":0,"clock_trusted":true}"#);
+        refused(r#"{"verb":"list","skip":["../x"]}"#);
+        refused(r#"{"verb":"list","skip":"org.a.B"}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","room":0,"clock_trusted":true,"path":"/etc"}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","app":"org.a.C","room":0,"clock_trusted":true}"#);
+        refused(r#"{"verb":"trim","verb":"list","app":"org.a.B","room":0,"clock_trusted":true}"#);
         refused(r#"{"verb":"trim","app":"org.a.B","clock_trusted":true}"#);
         // Without a word about the clock, or with one that is no yes or no.
-        refused(r#"{"verb":"trim","app":"org.a.B","others":0}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":1}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":null}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","room":0}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","room":0,"clock_trusted":1}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","room":0,"clock_trusted":null}"#);
         // Ids that are paths, or too long.
         let long = format!("org.a.{}", "b".repeat(200));
         for app in [
@@ -214,14 +222,16 @@ mod tests {
             &long,
         ] {
             refused(&format!(
-                r#"{{"verb":"trim","app":"{app}","others":0,"clock_trusted":true}}"#
+                r#"{{"verb":"trim","app":"{app}","room":0,"clock_trusted":true}}"#
             ));
         }
         for version in [
             "..",
             "../../x",
             "",
-            "0123456789ABCDEF0123456789ABCDEF",
+            "0123456789abcdef0123456789abcdef",
+            "7-0123456789ABCDEF0123456789ABCDEF",
+            "07-0123456789abcdef0123456789abcdef",
             &long,
         ] {
             refused(&format!(
@@ -229,7 +239,7 @@ mod tests {
             ));
         }
         let version = |more: &str| {
-            format!(r#"{{"verb":"version","app":"org.a.B","others":0,"clock_trusted":true{more}}}"#)
+            format!(r#"{{"verb":"version","app":"org.a.B","room":0,"clock_trusted":true{more}}}"#)
         };
         for more in [
             "",
@@ -246,9 +256,7 @@ mod tests {
             refused(&version(more));
         }
         assert!(Request::parse(version(r#","reason":"played""#).as_bytes()).is_some());
-        refused(r#"{"verb":"trim","app":"org.a.B","others":-1,"clock_trusted":true}"#);
-        refused(
-            r#"{"verb":"trim","app":"org.a.B","others":9007199254740993,"clock_trusted":true}"#,
-        );
+        refused(r#"{"verb":"trim","app":"org.a.B","room":-1,"clock_trusted":true}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","room":9007199254740993,"clock_trusted":true}"#);
     }
 }

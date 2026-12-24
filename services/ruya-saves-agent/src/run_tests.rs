@@ -3,20 +3,24 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use ruya_fs::Space;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
-use ruya_saves_format::limits::{MAX_NUMBER, NUMBER_GAP};
 use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
+use ruya_saves_format::names::version_number;
 
 use crate::run::{list, Apps};
-use crate::testsupport::{ask, ask_by, save, FakeStore, APP, DAY, GIB, NOON};
+use crate::testsupport::{
+    a_version, ask, ask_by, dice, save, FakeStore, APP, DAY, GIB, NOON, ROOM,
+};
 
 fn version(more: &str) -> String {
-    format!(r#"{{"verb":"version","app":"{APP}","others":0,{more}}}"#)
+    format!(r#"{{"verb":"version","app":"{APP}","room":{ROOM},{more}}}"#)
 }
 
 fn played() -> String {
@@ -24,7 +28,7 @@ fn played() -> String {
 }
 
 fn trim() -> String {
-    format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#)
+    format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#)
 }
 
 /// The statuses of the games of a `version` run.
@@ -189,10 +193,7 @@ fn a_cut_at_every_step_leaves_whole_versions_only() {
     let oldest = &ids[ids.len() - 1];
     let requests = [
         (played(), 1),
-        (
-            format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB),
-            4,
-        ),
+        (format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#), 4),
         (
             format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{oldest}"}}"#),
             1,
@@ -457,51 +458,435 @@ fn states_go_with_the_saves_up_to_256_mib() {
 #[test]
 fn a_limit_stops_automatic_versions_and_never_the_players_own() {
     let app = one_save();
-    let kept = version(r#""reason":"kept","game":"main""#);
-    let others = |bytes: u64| {
-        format!(r#"{{"verb":"version","app":"{APP}","reason":"played","others":{bytes}}}"#)
+    let kept = |room: u64| {
+        format!(r#"{{"verb":"version","app":"{APP}","reason":"kept","game":"main","room":{room}}}"#)
     };
-    // 10 GiB, or 5 % of a small disk; 2 GiB free.
-    let full = [
-        (1_000 * GIB, 500 * GIB, 10 * GIB),
-        (100 * GIB, 50 * GIB, 5 * GIB),
-        (1_000 * GIB, 2 * GIB - 1, 0),
-    ];
-    for (size, free, bytes) in full {
-        let store = FakeStore::new().with_space(size, free);
-        assert_eq!(made(&ask(&store, &app, &others(bytes), NOON)), ["no-space"]);
-        assert_eq!(store.copies(), 0);
-        assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["ok"]);
+    let bytes = ask(&FakeStore::new(), &app, &played(), NOON)["bytes"].as_u64();
+    let bytes = bytes.expect("bytes");
+    for (free, room, status) in [
+        (2 * GIB - 1, ROOM, "no-space"),
+        // The disk comes first: what it stops says nothing of the room.
+        (2 * GIB - 1, 0, "no-space"),
+        (2 * GIB, bytes - 1, "saves-full"),
+        (2 * GIB, bytes, "ok"),
+    ] {
+        for reason in ["played", "crashed", "found"] {
+            let store = FakeStore::new().with_space(1_000 * GIB, free);
+            let answer = ask(&store, &app, &in_room(reason, room), NOON);
+            assert_eq!(made(&answer), [status], "{reason}");
+            if status != "ok" {
+                assert_eq!(answer["versions"], json!([]));
+                assert!(!store.seen.nodes().contains_key(&folder(&store, 1)));
+                assert_eq!(made(&ask(&store, &app, &kept(room), NOON)), ["ok"]);
+            }
+        }
     }
-    let store = FakeStore::new().with_space(100 * GIB, 50 * GIB);
-    assert_eq!(made(&ask(&store, &app, &others(4 * GIB), NOON)), ["ok"]);
     // A disk that fills during the copy: nothing of it stays.
     let store = FakeStore::new().copies_fail(ErrorKind::StorageFull);
-    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["no-space"]);
-    assert_eq!(files(&store, &json!("")), Vec::<String>::new());
+    assert_eq!(made(&ask(&store, &app, &kept(ROOM), NOON)), ["no-space"]);
+    assert_eq!(store.seen.nodes().len(), 0);
     let store = FakeStore::new().copies_fail(ErrorKind::PermissionDenied);
-    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["failed"]);
+    assert_eq!(made(&ask(&store, &app, &kept(ROOM), NOON)), ["failed"]);
+}
+
+/// The folder of the first version with the number `n`, if there is one.
+fn folder(store: &FakeStore, n: u64) -> String {
+    let nodes = store.seen.nodes();
+    let mut folders = nodes.keys().filter(|path| path.matches('/').count() == 1);
+    let start = format!("versions/{n}-");
+    let found = folders.find(|path| path.starts_with(&start));
+    found.cloned().unwrap_or_default()
+}
+
+/// A run of an automatic version of every game, with `room` for all versions of the app.
+fn in_room(reason: &str, room: u64) -> String {
+    format!(r#"{{"verb":"version","app":"{APP}","reason":"{reason}","room":{room}}}"#)
+}
+
+/// The numbers of the versions of an answer, newest first.
+fn numbers(answer: &Value) -> Vec<u64> {
+    let versions = answer["versions"].as_array().expect("versions").iter();
+    let names = versions.map(|v| v["version"].as_str().expect("id"));
+    names.map(|id| version_number(id).expect("n")).collect()
+}
+
+/// A store with five versions of `main`, all of the same size, and that size.
+fn five() -> (FakeFiles, FakeStore, u64) {
+    let app = one_save();
+    let store = FakeStore::new();
+    let mut last = Value::Null;
+    for day in 0..5 {
+        save(&app, "save", "main", "slot1", 3 + day, "123");
+        last = ask(&store, &app, &played(), NOON + day as i64 * DAY);
+    }
+    let bytes = last["bytes"].as_u64().expect("bytes");
+    assert_eq!((numbers(&last).len(), bytes % 5), (5, 0));
+    (app, store, bytes / 5)
 }
 
 #[test]
-fn trim_clears_only_what_is_missing() {
-    let app = one_save();
-    let store = FakeStore::new();
-    for day in 0..5 {
-        save(&app, "save", "main", "slot1", 3 + day, "123");
-        ask(&store, &app, &played(), NOON + day as i64 * DAY);
-    }
-    let bytes = ask(&store, &app, &played(), NOON)["versions"][0]["bytes"].as_u64();
-    let bytes = bytes.expect("bytes");
-    let trim = |others: u64| format!(r#"{{"verb":"trim","app":"{APP}","others":{others}}}"#);
-    let cleared = |others: u64| {
-        let answer = ask(&store, &app, &trim(others), NOON + 4 * DAY);
+fn trim_clears_only_what_is_above_the_room() {
+    let (app, store, bytes) = five();
+    let cleared = |room: u64| {
+        let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":{room}}}"#);
+        let answer = ask(&store, &app, &trim, NOON + 4 * DAY);
+        assert_eq!(answer["status"], "ok");
         answer["cleared"].as_array().map(Vec::len).expect("cleared")
     };
-    assert_eq!(cleared(10 * GIB - 5 * bytes), 0);
-    assert_eq!(cleared(10 * GIB - 5 * bytes + 1), 1);
-    assert_eq!(cleared(10 * GIB), 3, "the newest good one stays");
+    assert_eq!(cleared(5 * bytes), 0);
+    assert_eq!(cleared(5 * bytes - 1), 1);
+    assert_eq!(cleared(0), 3, "the newest good one stays");
     assert_eq!(cleared(0), 0);
+}
+
+/// What the player sees of an app that fills its room: each save gets its version, the oldest go.
+#[test]
+fn an_app_at_its_room_keeps_getting_versions() {
+    for holds in 1..4 {
+        let (app, store, bytes) = five();
+        for n in 8..20 {
+            save(&app, "save", "main", "slot1", n, "123");
+            // (A number with more digits makes its slot.json a little longer.)
+            let room = holds * (bytes + 20);
+            let request = in_room("played", room);
+            let answer = ask(&store, &app, &request, NOON + n as i64 * DAY);
+            assert_eq!(made(&answer), ["ok"]);
+            let newest: Vec<u64> = (0..holds).map(|back| n - 2 - back).collect();
+            assert_eq!(numbers(&answer), newest);
+            let versions = answer["versions"].as_array().expect("versions").iter();
+            let sizes: Vec<_> = versions.map(|v| v["bytes"].as_u64().expect("n")).collect();
+            assert_eq!(answer["bytes"], json!(sizes.iter().sum::<u64>()));
+            assert!(sizes.iter().sum::<u64>() <= room);
+            assert_eq!(answer["stays"], json!(sizes[0]));
+        }
+        // One byte less than the newest alone: none is made, and none goes for it.
+        save(&app, "save", "main", "slot1", 20, "123");
+        let before = store.safe_versions();
+        let answer = ask(&store, &app, &in_room("played", bytes - 1), NOON + 20 * DAY);
+        assert_eq!(made(&answer), ["saves-full"]);
+        let left = store.safe_versions();
+        assert_eq!(left.last(), before.last());
+    }
+}
+
+/// A crash or a find does not replace the last good version, so both must fit.
+#[test]
+fn what_stays_and_the_new_one_must_fit_together() {
+    for reason in ["crashed", "found"] {
+        let (app, store, bytes) = five();
+        save(&app, "save", "main", "slot1", 8, "123");
+        let small = ask(&store, &app, &in_room(reason, 2 * bytes - 1), NOON);
+        assert_eq!(made(&small), ["saves-full"], "{reason}");
+        let answer = ask(&store, &app, &in_room(reason, 2 * bytes), NOON);
+        assert_eq!(made(&answer), ["ok"], "{reason}");
+        assert_eq!(numbers(&answer), [6, 5], "{reason}");
+        // The next one takes the place of that one, and of nothing else.
+        assert_eq!(answer["stays"], json!(2 * bytes), "{reason}");
+        save(&app, "save", "main", "slot1", 9, "123");
+        let small = ask(&store, &app, &in_room(reason, 2 * bytes - 1), NOON);
+        assert_eq!(made(&small), ["saves-full"], "{reason}");
+        assert_eq!(numbers(&small), [6, 5], "{reason}");
+        let answer = ask(&store, &app, &in_room(reason, 2 * bytes), NOON);
+        assert_eq!(made(&answer), ["ok"], "{reason}");
+        assert_eq!(numbers(&answer), [7, 5], "{reason}");
+    }
+    // What the player keeps is there for good: nothing is copied to find that out.
+    let (app, store, bytes) = five();
+    let id = folder(&store, 1).replace("versions/", "");
+    let keep = format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":true}}"#);
+    let answer = ask(&store, &app, &keep, NOON);
+    assert_eq!(answer["stays"], json!(2 * bytes));
+    save(&app, "save", "main", "slot1", 8, "123");
+    let copies = store.copies();
+    let answer = ask(&store, &app, &in_room("played", bytes - 1), NOON);
+    assert_eq!(made(&answer), ["saves-full"]);
+    assert_eq!(store.copies(), copies);
+}
+
+/// Only the copies show that a slot is damaged, and that the old version with it whole must stay.
+#[test]
+fn a_damaged_slot_counts_in_the_room() {
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot1", 1, "one");
+    save(&app, "save", "main", "slot2", 1, "two");
+    let store = FakeStore::new();
+    let first = ask(&store, &app, &played(), NOON)["bytes"].as_u64();
+    let first = first.expect("bytes");
+    app.file("data/saves/main/slot1/data-1", b"ONE");
+    let answer = ask(&store, &app, &in_room("played", first), NOON);
+    assert_eq!(made(&answer), ["saves-full"]);
+    assert_eq!(numbers(&answer), [1]);
+    assert_eq!(folder(&store, 2), "", "its copies are gone");
+    let answer = ask(&store, &app, &in_room("played", 2 * first), NOON);
+    assert_eq!((made(&answer), numbers(&answer)), (vec!["ok"], vec![2, 1]));
+}
+
+/// What a run made stays to its end, whoever else needs the room.
+#[test]
+fn a_run_never_clears_what_it_made() {
+    // Two games that crashed: the version of the first is not given up for one of the second.
+    let app = FakeFiles::new();
+    save(&app, "save", "a", "slot1", 1, "123");
+    let store = FakeStore::new();
+    let bytes = ask(&store, &app, &played(), NOON)["bytes"].as_u64();
+    let bytes = bytes.expect("bytes");
+    app.file("data/saves/a/slot1/data-1", b"123");
+    save(&app, "save", "b", "slot1", 1, "123");
+    let answer = ask(&store, &app, &in_room("crashed", 2 * bytes), NOON);
+    assert_eq!(made(&answer), ["ok", "saves-full"]);
+    assert_eq!(numbers(&answer), [2, 1]);
+    // An old version that the disk does not let go of: the app is above its room then.
+    let (app, filled, bytes) = five();
+    let store = FakeStore::on(&filled.seen).stuck_at(&folder(&filled, 1));
+    save(&app, "save", "main", "slot1", 8, "123");
+    let answer = ask(&store, &app, &in_room("crashed", 2 * bytes), NOON);
+    assert_eq!(
+        (made(&answer), numbers(&answer)),
+        (vec!["ok"], vec![6, 5, 1])
+    );
+    // The player's own copy is made in any room, and the automatic ones go for it.
+    let store = FakeStore::on(&filled.seen);
+    let kept = version(r#""reason":"kept","game":"main""#).replace(&ROOM.to_string(), "0");
+    let answer = ask(&store, &app, &kept, NOON);
+    assert_eq!((made(&answer), numbers(&answer)), (vec!["ok"], vec![6, 5]));
+    assert_eq!(answer["versions"][0]["kept"], true);
+}
+
+/// The power goes at any step of a run at the room: an old version is missing only when the new one is
+/// surely there.
+#[test]
+fn the_new_version_is_whole_before_an_old_one_goes() {
+    let (app, filled, bytes) = five();
+    save(&app, "save", "main", "slot1", 8, "123");
+    let mut cleared_late = 0;
+    for steps in 0.. {
+        let store = FakeStore::on(&filled.seen).cut_after(steps);
+        ask(&store, &app, &in_room("played", bytes), NOON + 5 * DAY);
+        for view in [store.seen.snapshot(), store.disk()] {
+            let there = |n: u64| {
+                let start = format!("versions/{n}-");
+                let nodes = view.nodes();
+                let mut paths = nodes.keys().filter(|p| p.ends_with("/manifest.json"));
+                paths.any(|path| path.starts_with(&start))
+            };
+            let old = (1..=5).filter(|n| there(*n)).count();
+            assert!(old == 5 || there(6), "cut after {steps}");
+            cleared_late += usize::from(old < 5);
+        }
+        store.safe_versions();
+        if !store.was_cut() {
+            assert_eq!(store.safe_versions().len(), 1);
+            break;
+        }
+    }
+    assert!(cleared_late > 2);
+}
+
+/// Less than 2 GiB free: the old versions share their bytes with the game, so clearing them may free
+/// nothing.
+#[test]
+fn a_low_disk_clears_nothing_for_the_count_or_the_room() {
+    let (app, filled, _) = five();
+    save(&app, "save", "main", "slot1", 8, "123");
+    let low = || FakeStore::on(&filled.seen).with_space(1_000 * GIB, 2 * GIB - 1);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let store = low();
+    let answer = ask(&store, &app, &trim, NOON + 90 * DAY);
+    assert_eq!(answer["status"], "no-space");
+    assert_eq!(answer["cleared"], json!([]));
+    assert_eq!(store.seen.nodes(), filled.seen.nodes());
+    let answer = ask(&store, &app, &in_room("played", 0), NOON);
+    assert_eq!(
+        (made(&answer), numbers(&answer).len()),
+        (vec!["no-space"], 5)
+    );
+    assert_eq!(store.seen.nodes(), filled.seen.nodes());
+    // The player's own copy is made, and nothing goes for it.
+    let kept = version(r#""reason":"kept","game":"main""#).replace(&ROOM.to_string(), "0");
+    let answer = ask(&store, &app, &kept, NOON);
+    assert_eq!((made(&answer), numbers(&answer).len()), (vec!["ok"], 6));
+}
+
+/// After a power cut the save may be torn: the last version from a normal end stays, however many follow.
+/// What the player deleted goes after its 30 days on a low disk too, with what goes with it, and nothing else.
+#[test]
+fn a_low_disk_does_not_stop_the_30_days() {
+    let app = one_save();
+    let filled = FakeStore::new();
+    ask(&filled, &app, &played(), NOON);
+    save(&app, "save", "main", "slot1", 3, "three");
+    let answer = ask(&filled, &app, &played(), NOON);
+    as_deleted(&filled, &answer, Some(NOON));
+    for n in 1..8 {
+        save(&app, "save", "other", "slot1", n, "123");
+        let other = version(r#""reason":"played","game":"other""#);
+        ask_by(&filled, &app, &other, NOON, false);
+    }
+    save(&app, "save", "other", "slot1", 8, "123");
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let of_other = version(r#""reason":"played","game":"other""#);
+    for (request, statuses) in [(trim, vec![]), (of_other, vec!["no-space"])] {
+        for (days, trusted, left) in [(29, true, 9), (90, false, 9), (30, true, 7)] {
+            let store = FakeStore::on(&filled.seen).with_space(1_000 * GIB, 2 * GIB - 1);
+            let answer = ask_by(&store, &app, &request, NOON + days * DAY, trusted);
+            match statuses.is_empty() {
+                true => assert_eq!(answer["status"], "no-space"),
+                false => assert_eq!(made(&answer), statuses),
+            }
+            let there = numbers(&answer);
+            assert_eq!(there.len(), left, "{request} on day {days}: {answer}");
+            assert_eq!(there.contains(&1), left == 9);
+            assert_eq!(answer["cleared"].as_array().map(Vec::len), Some(9 - left));
+        }
+    }
+}
+
+#[test]
+fn a_version_found_at_sign_in_is_not_a_good_one() {
+    let app = one_save();
+    let store = FakeStore::new();
+    let first = ask(&store, &app, &played(), NOON);
+    for n in 3..15 {
+        save(&app, "save", "main", "slot1", n, "torn");
+        let answer = ask(&store, &app, &in_room("found", ROOM), NOON + n as i64 * DAY);
+        assert_eq!(made(&answer), ["ok"]);
+        assert_eq!(answer["versions"][0]["reason"], "found");
+        assert_eq!(numbers(&answer).last(), Some(&1));
+        assert!(numbers(&answer).len() <= 6);
+    }
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let answer = ask(&store, &app, &trim, NOON + 20 * DAY);
+    assert_eq!(numbers(&answer), [13, 1]);
+    assert_eq!(
+        answer["versions"][1]["version"],
+        first["versions"][0]["version"]
+    );
+    // A game nobody ever saw end keeps its newest.
+    let store = FakeStore::new();
+    for n in 15..18 {
+        save(&app, "save", "main", "slot1", n, "torn");
+        ask(&store, &app, &in_room("found", ROOM), NOON);
+    }
+    assert_eq!(numbers(&ask(&store, &app, &trim, NOON)), [3]);
+}
+
+#[test]
+fn the_player_is_told_once_that_the_room_is_full() {
+    let (app, store, bytes) = five();
+    let state = |answer: &Value| (answer["full"] == true, answer["full_new"] == true);
+    let line = |store: &FakeStore| {
+        let stores = Folders::default().with(APP, &store.seen);
+        listed(&Folders::default(), &stores)[0]["full"] == true
+    };
+    let mut n = 8;
+    let mut run = |store: &FakeStore, room: u64| {
+        save(&app, "save", "main", "slot1", n, "123");
+        n += 1;
+        ask(store, &app, &in_room("played", room), NOON)
+    };
+    for _ in 0..2 {
+        assert_eq!(state(&run(&store, bytes + 20)), (false, false));
+        assert!(!line(&store));
+        assert_eq!(state(&run(&store, 0)), (true, true));
+        assert_eq!(store.seen.regular("full").expect("a file").size, 0);
+        assert_eq!(state(&run(&store, 0)), (true, false));
+        assert!(line(&store));
+        // The player's own copy and a trim are no automatic version.
+        let kept = version(r#""reason":"kept","game":"main""#);
+        assert_eq!(state(&ask(&store, &app, &kept, NOON)), (true, false));
+        assert_eq!(state(&ask(&store, &app, &trim(), NOON)), (true, false));
+        assert_eq!(state(&run(&store, 0)), (true, false));
+        // Nor does a low disk say anything of the room.
+        let low = FakeStore::on(&store.seen).with_space(1_000 * GIB, 0);
+        assert_eq!(state(&run(&low, 0)), (true, false));
+        // Nor does a run that made nothing, whatever the reason.
+        let unchanged = FakeStore::on(&store.seen);
+        assert_eq!(state(&run(&unchanged, ROOM)), (false, false));
+        unchanged.seen.file("full", b"");
+        let again = ask(&unchanged, &app, &in_room("played", ROOM), NOON);
+        assert_eq!(
+            (made(&again), state(&again)),
+            (vec!["unchanged"], (true, false))
+        );
+        let failed = FakeStore::on(&store.seen).copies_fail(ErrorKind::Other);
+        let answer = run(&failed, ROOM);
+        assert_eq!(
+            (made(&answer), state(&answer)),
+            (vec!["failed"], (true, false))
+        );
+        let json = "data/saves/main/slot1/slot.json";
+        app.close(json);
+        let answer = ask(&store, &app, &in_room("played", ROOM), NOON);
+        assert_eq!(
+            (made(&answer), state(&answer)),
+            (vec!["damaged"], (true, false))
+        );
+        app.mend(json);
+        assert_eq!(state(&run(&store, 0)), (true, false), "not told again");
+        // The kept ones make the room bigger for the next round.
+        for id in store.safe_versions().iter().filter(|m| m.kept) {
+            let id = folder(&store, id.n).replace("versions/", "");
+            let delete = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+            assert_eq!(state(&ask(&store, &app, &delete, NOON)), (true, false));
+        }
+    }
+    // One game that is refused among others that are not.
+    save(&app, "save", "a", "slot1", 1, "1");
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &in_room("played", bytes), NOON);
+    assert_eq!(made(&answer), ["ok", "saves-full"]);
+    assert_eq!(state(&answer), (true, true));
+    // It cannot be remembered: not told, as it would be told after every game.
+    let store = FakeStore::on(&five().1.seen).full();
+    assert_eq!(state(&run(&store, 0)), (false, false));
+    // Anything in its place is as good as the file.
+    let store = five().1;
+    store.seen.link("full");
+    assert_eq!(state(&run(&store, 0)), (true, false));
+    assert_eq!(state(&run(&store, ROOM)), (false, false));
+    assert!(!store.seen.nodes().contains_key("full"));
+}
+
+/// Of an app that is skipped nothing is opened, not its folder and not its store.
+#[test]
+fn a_skipped_app_is_not_opened() {
+    let steam = "com.valvesoftware.Steam";
+    let app = one_save();
+    let store = FakeStore::new();
+    ask(&store, &app, &played(), NOON);
+    let apps = Folders::default().with(APP, &app).with(steam, &app);
+    let stores = (Folders::default().with(APP, &store.seen)).with(steam, &store.seen);
+    let lines = list_without(&apps, &stores, &[steam.to_owned()]);
+    let names: Vec<_> = lines.iter().map(|l| l["app"].as_str()).collect();
+    assert_eq!(names, [Some(APP), None]);
+    assert_eq!(lines[1]["apps"], 1);
+    for folders in [&apps, &stores] {
+        assert_eq!(*folders.opened.lock().expect("lock"), [APP]);
+    }
+    assert_eq!(listed(&apps, &stores).len(), 3);
+}
+
+#[test]
+fn a_list_tells_what_the_versions_take_and_may_take() {
+    let (app, store, bytes) = five();
+    let answer = ask(&store, &app, &trim(), NOON);
+    as_deleted(&store, &answer, Some(NOON));
+    let bad = format!("versions/{}/manifest.json", a_version(9, "f"));
+    store.seen.file(&bad, b"{");
+    let disk = |size: u64| Some(Space { size, free: 0 });
+    let mut apps = Folders::default().with(APP, &app);
+    let mut stores = Folders::default().with(APP, &store.seen);
+    let lines = listed(&apps, &stores);
+    // The deleted one, and the newest good one below it; nobody knows the size of the damaged one.
+    assert_eq!(lines[0]["bytes"], json!(5 * bytes));
+    assert_eq!(lines[0]["stays"], json!(2 * bytes));
+    assert_eq!(lines[0]["full"], false);
+    assert_eq!(lines[1].get("limit"), None);
+    // A new profile has the apps' folders and no stores.
+    apps.space = disk(1_000 * GIB);
+    assert_eq!(listed(&apps, &stores)[1]["limit"], json!(10 * GIB));
+    stores.space = disk(100 * GIB);
+    assert_eq!(listed(&apps, &stores)[1]["limit"], json!(5 * GIB));
 }
 
 #[test]
@@ -559,7 +944,7 @@ fn the_player_keeps_ten_and_can_undo() {
     assert_eq!(set(&newest, true)["status"], "ok");
     assert_eq!(set(&newest, true)["status"], "ok", "kept already");
     assert_eq!(set(oldest, true)["status"], "kept-full");
-    assert_eq!(set(&"f".repeat(32), true)["status"], "not-found");
+    assert_eq!(set(&a_version(1, "f"), true)["status"], "not-found");
     // The other games have their own ten.
     save(&app, "save", "other", "slot1", 1, "other");
     let other = version(r#""reason":"kept","game":"other""#);
@@ -605,7 +990,7 @@ fn the_other_verbs_need_no_folder_of_the_app() {
     let versions = ask(
         &store,
         &gone,
-        &format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+        &format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#),
         NOON,
     );
     let id = versions["versions"][0]["version"].as_str().expect("id");
@@ -633,10 +1018,10 @@ fn nothing_is_written_while_a_journal_is_there() {
     for journal in [Node::Link, Node::Folder, Node::Fifo] {
         files.put("journal.json", journal);
         let store = FakeStore::on(&files);
-        let id = "a".repeat(32);
+        let id = a_version(1, "a");
         for request in [
             played(),
-            format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+            format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#),
             format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#),
         ] {
             assert_eq!(ask(&store, &app, &request, NOON)["status"], "interrupted");
@@ -651,7 +1036,9 @@ fn a_store_that_was_changed_from_outside_harms_nothing() {
     let store = FakeStore::new();
     ask(&store, &app, &played(), NOON);
     let good = store.seen.snapshot();
-    let folder = |c: &str| format!("versions/{}", c.repeat(32));
+    let numbers = BTreeMap::from([("a", 7), ("b", 2), ("c", 12), ("d", 9), ("e", 8)]);
+    let name = |c: &str| a_version(numbers[c], c);
+    let folder = |c: &str| format!("versions/{}", name(c));
     // A link with a version's name, a version whose manifest is a link, one that is no JSON, and one of a console
     // to come; a folder with a name of its own is not the agent's.
     good.link(&folder("a"));
@@ -660,6 +1047,20 @@ fn a_store_that_was_changed_from_outside_harms_nothing() {
     let newer = br#"{"format":2,"n":9,"time":5,"bytes":7,"game":"main","files":{}}"#;
     good.file(&format!("{}/manifest.json", folder("d")), newer);
     good.file("versions/mine/file", b"mine");
+    // A sound manifest under another number, and a name without one.
+    let sound = good
+        .nodes()
+        .into_iter()
+        .find_map(|(path, node)| match node {
+            Node::File(file) if path.ends_with("/manifest.json") && path.contains("/1-") => {
+                Some(file.bytes)
+            }
+            _ => None,
+        });
+    let sound = sound.expect("a manifest");
+    good.file(&format!("{}/manifest.json", folder("e")), &sound);
+    let no_number = format!("versions/{}/manifest.json", "0".repeat(32));
+    good.file(&no_number, &sound);
     let store = FakeStore::on(&good);
     save(&app, "save", "main", "slot1", 3, "three");
     let answer = ask(&store, &app, &played(), NOON);
@@ -670,23 +1071,25 @@ fn a_store_that_was_changed_from_outside_harms_nothing() {
         .map(|v| (v["damaged"] == true, v["newer"] == true))
         .collect();
     let (sound, damaged, newer) = ((false, false), (true, false), (false, true));
-    assert_eq!(told, [sound, newer, sound, damaged, damaged]);
+    // By the number in the folder's name: the new one is above all of them.
+    assert_eq!(told, [sound, damaged, newer, damaged, damaged, sound]);
     let delete = |c: &str| {
-        let id = c.repeat(32);
+        let id = name(c);
         let request = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
         ask(&store, &app, &request, NOON)["status"].clone()
     };
     let keep = format!(
         r#"{{"verb":"set-kept","app":"{APP}","version":"{}","kept":true}}"#,
-        "d".repeat(32)
+        name("d")
     );
     assert_eq!(ask(&store, &app, &keep, NOON)["status"], "unsupported");
     assert_eq!(delete("a"), "not-found");
     assert!(store.seen.nodes().contains_key(&folder("a")));
-    for c in ["b", "c", "d"] {
+    for c in ["b", "c", "d", "e"] {
         assert_eq!(delete(c), "ok", "{c}");
     }
     assert!(store.seen.nodes().contains_key("versions/mine/file"));
+    assert!(store.seen.nodes().contains_key(&no_number));
 
     // The folder of the versions is a link: nothing is made, read or removed behind it.
     let files = FakeFiles::new();
@@ -700,6 +1103,9 @@ fn a_store_that_was_changed_from_outside_harms_nothing() {
 struct Folders {
     folders: BTreeMap<String, FakeFiles>,
     broken: bool,
+    space: Option<Space>,
+    /// The apps whose folder was opened.
+    opened: Mutex<Vec<String>>,
 }
 
 impl Folders {
@@ -719,18 +1125,27 @@ impl Apps for Folders {
         Ok((self.folders.keys().cloned().collect(), true))
     }
 
+    fn space(&self) -> io::Result<Option<Space>> {
+        Ok(self.space)
+    }
+
     fn open(&self, app: &str) -> io::Result<Option<FakeFiles>> {
+        self.opened.lock().expect("lock").push(app.to_owned());
         Ok(self.folders.get(app).cloned())
     }
 }
 
 fn listed(apps: &Folders, stores: &Folders) -> Vec<Value> {
+    list_without(apps, stores, &[])
+}
+
+fn list_without(apps: &Folders, stores: &Folders, skip: &[String]) -> Vec<Value> {
     let mut lines = Vec::new();
     let mut out = |line: &str| {
         lines.push(serde_json::from_str(line).expect("JSON"));
         Ok(())
     };
-    list(apps, stores, &|| Duration::ZERO, &mut out).expect("an answer");
+    list(apps, stores, skip, &|| Duration::ZERO, &mut out).expect("an answer");
     lines
 }
 
@@ -887,7 +1302,8 @@ fn as_deleted(store: &FakeStore, answer: &Value, time: Option<i64>) -> String {
 fn manifest(store: &FakeStore, id: &str) -> Manifest {
     let path = format!("versions/{id}/manifest.json");
     let bytes = store.seen.read(&path, 1 << 20).expect("a manifest");
-    let Found::Version(manifest) = parse(&bytes, APP) else {
+    let n = version_number(id).expect("a version's name");
+    let Found::Version(manifest) = parse(&bytes, APP, n) else {
         panic!("{id} is damaged");
     };
     *manifest
@@ -897,7 +1313,7 @@ fn manifest(store: &FakeStore, id: &str) -> Manifest {
 /// delete was given, and the clock of the runs after it.
 #[test]
 fn a_wrong_clock_never_clears_what_the_player_deleted() {
-    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#);
     let count = |answer: &Value| answer["versions"].as_array().map(Vec::len);
     // No time (a clock not trusted), 1970, a time before the game was played, one to come.
     for given in [None, Some(5), Some(NOON - 1), Some(NOON + 900 * DAY)] {
@@ -975,6 +1391,221 @@ fn the_only_whole_copy_of_a_slot_stays() {
         let last = ask(&store, &app, &played(), NOON + 9 * DAY);
         assert_eq!(last["versions"].as_array().map(Vec::len), Some(5));
     }
+}
+
+/// The newest version left slot1 out, and only its manifest says so. While that cannot be read the last whole
+/// copy of slot1 stays, in a `trim` and in a run that makes a version of another game. The version before it
+/// says nothing of slot1: the player had removed it, and brought it back since.
+#[test]
+fn the_only_whole_copy_stays_when_a_manifest_cannot_be_read() {
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot2", 1, "one");
+    let store = FakeStore::new();
+    ask(&store, &app, &in_room("played", ROOM), NOON);
+    save(&app, "save", "main", "slot1", 1, "only");
+    save(&app, "save", "main", "slot2", 2, "two");
+    ask(&store, &app, &in_room("crashed", ROOM), NOON);
+    app.take_away("data/saves/main/slot1");
+    ask(&store, &app, &in_room("crashed", ROOM), NOON);
+    save(&app, "save", "main", "slot1", 1, "only");
+    app.file("data/saves/main/slot1/data-1", b"ONLY");
+    save(&app, "save", "main", "slot2", 3, "three");
+    let answer = ask(&store, &app, &in_room("played", ROOM), NOON);
+    assert_eq!(numbers(&answer), [4, 3, 2, 1]);
+    assert_eq!(answer["versions"][0]["slots_left_out"], 1);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let of_other = version(r#""reason":"kept","game":"other""#).replace(&ROOM.to_string(), "0");
+    save(&app, "save", "other", "slot1", 1, "1");
+    for request in [trim, of_other] {
+        let store = FakeStore::on(&store.seen);
+        let newest = format!("{}/manifest.json", folder(&store, 4));
+        store.seen.close(&newest);
+        let answer = ask(&store, &app, &request, NOON);
+        assert_eq!(answer["status"], "ok", "{request}");
+        assert!(numbers(&answer).contains(&2), "{request}: {answer}");
+        store.seen.mend(&newest);
+        let answer = ask(&store, &app, &request, NOON);
+        assert!(numbers(&answer).ends_with(&[4, 2]), "{request}: {answer}");
+    }
+}
+
+/// The version after a crash alone has slot1, which is damaged then. No version says so yet: a run that is
+/// refused for the room, one that finds nothing whole and a `trim` must leave it.
+#[test]
+fn a_slot_damaged_since_the_newest_version_stays_in_it() {
+    let filled = |app: &FakeFiles| {
+        save(app, "save", "main", "slot2", 1, "two");
+        let store = FakeStore::new();
+        ask(&store, app, &in_room("played", ROOM), NOON);
+        save(app, "save", "main", "slot1", 1, "one");
+        let answer = ask(&store, app, &in_room("crashed", ROOM), NOON);
+        assert_eq!(numbers(&answer), [2, 1]);
+        app.file("data/saves/main/slot1/data-1", b"ONE");
+        (store, answer["bytes"].as_u64().expect("bytes"))
+    };
+    let app = FakeFiles::new();
+    let (store, bytes) = filled(&app);
+    let answer = ask(&store, &app, &in_room("crashed", bytes - 1), NOON);
+    assert_eq!(made(&answer), ["saves-full"]);
+    assert_eq!(numbers(&answer), [2, 1]);
+    assert_eq!(answer["stays"], json!(bytes));
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    assert_eq!(numbers(&ask(&store, &app, &trim, NOON)), [2, 1]);
+    app.file("data/saves/main/slot2/data-1", b"TWO");
+    let answer = ask(&store, &app, &in_room("played", 0), NOON);
+    assert_eq!(
+        (made(&answer), numbers(&answer)),
+        (vec!["damaged"], vec![2, 1])
+    );
+}
+
+/// The numbers of the writes of a slot that the versions hold, as their manifests say. (`save` calls the
+/// write `n` "Part n".)
+fn writes_held(store: &FakeStore, game: &str, slot: &str) -> Vec<u64> {
+    let mut found = Vec::new();
+    for (path, node) in store.seen.nodes() {
+        let Node::File(file) = node else { continue };
+        let Some(id) = path.strip_suffix("/manifest.json") else {
+            continue;
+        };
+        let n = version_number(id.trim_start_matches("versions/")).expect("n");
+        let Found::Version(manifest) = parse(&file.bytes, APP, n) else {
+            panic!("{path} is damaged");
+        };
+        let of_game = manifest.game.as_deref() == Some(game);
+        for held in manifest.slots.iter().filter(|s| of_game && s.slot == slot) {
+            let title = held.title.as_deref().and_then(|t| t.strip_prefix("Part "));
+            found.push(title.expect("a title").parse().expect("a number"));
+        }
+    }
+    found
+}
+
+/// How many histories the next test plays: enough for each case, in a few seconds. `SAVES_HISTORIES` asks for
+/// more by hand.
+const HISTORIES: u64 = 300;
+
+/// An app over many runs: its slots are played, damaged and removed between them, the room is often a few
+/// bytes too small, the disk may be low, and some manifests cannot be read or are of a newer format for one
+/// run. The last write of a damaged slot that any version held whole is still held whole.
+#[test]
+fn the_last_whole_write_of_a_damaged_slot_is_never_lost() {
+    const SLOTS: [(&str, &str); 4] = [("main", "a"), ("main", "b"), ("main", "c"), ("other", "a")];
+    #[derive(Clone, Copy, Default)]
+    struct Truth {
+        /// The number of its last write, and of its first since it was there.
+        last: u64,
+        first: u64,
+        there: bool,
+        damaged: bool,
+        /// The last write any version held.
+        held: Option<u64>,
+        /// It was removed and brought back, and no version was made since: none says that it is there again.
+        back: bool,
+    }
+    let asked = std::env::var("SAVES_HISTORIES").ok();
+    let histories = asked.map_or(HISTORIES, |n| n.parse().expect("a number"));
+    let mut roll = dice();
+    let (mut checked, mut refused, mut cleared) = (0, 0, 0);
+    for round in 0..histories {
+        let app = FakeFiles::new();
+        let store = FakeStore::new();
+        let mut slots = [Truth::default(); SLOTS.len()];
+        let (mut bytes, mut time) = (0, NOON);
+        for run in 0..28 {
+            for _ in 0..roll(3) {
+                let i = roll(SLOTS.len() as u64) as usize;
+                let ((game, slot), truth) = (SLOTS[i], &mut slots[i]);
+                let at = format!("data/saves/{game}/{slot}");
+                match roll(8) {
+                    0 => {
+                        app.take_away(&at);
+                        (truth.there, truth.damaged, truth.held) = (false, false, None);
+                    }
+                    1..=3 if truth.there => {
+                        app.file(&format!("{at}/data-{}", truth.last), b"damaged");
+                        if roll(2) == 0 {
+                            app.take_away(&format!("{at}/data-{}", truth.last - 1));
+                        }
+                        truth.damaged = true;
+                    }
+                    1..=5 if !truth.there && truth.last > 0 => {
+                        save(&app, "save", game, slot, truth.last, "123");
+                        (truth.there, truth.back) = (true, true);
+                    }
+                    _ => {
+                        truth.last += 1;
+                        if !truth.there {
+                            truth.first = truth.last;
+                        }
+                        (truth.there, truth.damaged) = (true, false);
+                        save(&app, "save", game, slot, truth.last, "123");
+                    }
+                }
+            }
+            // For this run only.
+            let mut hidden = Vec::new();
+            let manifests: Vec<(String, Node)> = (store.seen.nodes().into_iter())
+                .filter(|(path, _)| path.ends_with("/manifest.json"))
+                .collect();
+            for (path, node) in &manifests {
+                let Node::File(file) = node else {
+                    panic!("{path} is no file");
+                };
+                match roll(12) {
+                    0 => store.seen.close(path),
+                    1 => {
+                        let mut json: Value = serde_json::from_slice(&file.bytes).expect("JSON");
+                        json["format"] = 2.into();
+                        store.seen.file(path, json.to_string().as_bytes());
+                    }
+                    _ => continue,
+                }
+                hidden.push((path, &file.bytes));
+            }
+            let room = match roll(6) {
+                0 => 0,
+                1 => ROOM,
+                2 => bytes + roll(400),
+                _ => bytes.saturating_sub(1 + roll(40)),
+            };
+            let request = match roll(4) {
+                0 => format!(r#"{{"verb":"trim","app":"{APP}","room":{room}}}"#),
+                n => in_room(["played", "crashed", "found"][n as usize - 1], room),
+            };
+            time += roll(3) as i64 * DAY / 2;
+            let answer = ask_by(&store, &app, &request, time, roll(4) > 0);
+            for (path, bytes) in hidden {
+                store.seen.mend(path);
+                store.seen.file(path, bytes);
+            }
+            bytes = answer["bytes"].as_u64().expect("bytes");
+            refused += u32::from(answer["made"].to_string().contains("saves-full"));
+            cleared += answer["cleared"].as_array().map_or(0, Vec::len);
+            for ((game, slot), truth) in SLOTS.iter().zip(&mut slots) {
+                let made = answer["made"].as_array().expect("made").iter();
+                let is_new = |m: &Value| m["game"] == *game && m["status"] == "ok";
+                truth.back &= !made.into_iter().any(is_new);
+                if !truth.there || truth.back {
+                    continue;
+                }
+                let held = writes_held(&store, game, slot);
+                let now = held.into_iter().filter(|n| *n >= truth.first).max();
+                if truth.damaged {
+                    let what = format!("history {round}, run {run}: {game}/{slot}: {request}");
+                    assert!(now >= truth.held, "{what}: {now:?}, not {:?}", truth.held);
+                    checked += u32::from(truth.held.is_some());
+                }
+                truth.held = truth.held.max(now);
+            }
+        }
+    }
+    let least = histories as u32;
+    assert!(
+        checked > 5 * least && refused > least,
+        "{checked} {refused}"
+    );
+    assert!(cleared > 3 * least as usize, "{cleared}");
 }
 
 #[test]
@@ -1079,13 +1710,13 @@ fn a_failed_run_says_which_versions_there_are() {
 fn a_store_that_is_not_read_whole_takes_a_delete_only() {
     let files = FakeFiles::new();
     for n in 0..=5_000 {
-        files.file(&format!("versions/{n:032x}/manifest.json"), b"{");
+        files.file(&format!("versions/{}-{n:032x}/manifest.json", n + 1), b"{");
     }
     let store = FakeStore::on(&files);
-    let id = "0".repeat(32);
+    let id = a_version(1, "0");
     for request in [
         played(),
-        format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+        format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#),
         format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":true}}"#),
     ] {
         let answer = ask(&store, &one_save(), &request, NOON);
@@ -1096,13 +1727,16 @@ fn a_store_that_is_not_read_whole_takes_a_delete_only() {
     assert_eq!(store.seen.nodes(), files.nodes());
     // One that was read, the one that was not, and one that is not there.
     let delete = |n: u64| {
-        let request = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{n:032x}"}}"#);
+        let request = format!(
+            r#"{{"verb":"delete-version","app":"{APP}","version":"{}-{n:032x}"}}"#,
+            n + 1
+        );
         ask(&store, &one_save(), &request, NOON)
     };
     let answer = delete(5_000);
     assert_eq!(answer["status"], "ok");
     assert_eq!(answer["left_out"]["versions"], true);
-    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":{ROOM}}}"#);
     assert_eq!(
         ask(&store, &one_save(), &trim, NOON)["status"],
         "ok",
@@ -1235,15 +1869,20 @@ fn the_player_can_make_room_on_a_full_disk() {
     let answer = ask_by(&filled, &app, &played(), NOON, false);
     let deleted = as_deleted(&filled, &answer, None);
     let oldest = answer["versions"][5]["version"].as_str().expect("id");
-    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
     let delete =
         |id: &str| format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
-    for (request, left) in [(trim, 2), (delete(oldest), 5), (delete(&deleted), 5)] {
+    for (request, status, left) in [
+        // Nothing goes by itself: that may free nothing.
+        (trim, "no-space", 6),
+        (delete(oldest), "ok", 5),
+        (delete(&deleted), "ok", 5),
+    ] {
         let store = FakeStore::on(&filled.seen)
             .full()
             .with_space(1_000 * GIB, 0);
         let answer = ask(&store, &app, &request, NOON + 90 * DAY);
-        assert_eq!(answer["status"], "ok", "{request}");
+        assert_eq!(answer["status"], status, "{request}");
         let versions = answer["versions"].as_array().expect("versions");
         assert_eq!(versions.len(), left, "{request}");
         if !request.contains(&deleted) {
@@ -1275,8 +1914,8 @@ fn a_version_that_cannot_be_removed_ends_nothing() {
     let stuck = format!("versions/{}", ids[5]);
     // Room for five of the six: the oldest should go, the next one does.
     let store = FakeStore::on(&filled.seen).stuck_at(&stuck);
-    let others = 10 * GIB - 5 * bytes;
-    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":{others}}}"#);
+    let room = 5 * bytes;
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":{room}}}"#);
     let answer = ask_by(&store, &app, &trim, NOON, false);
     assert_eq!(
         (&answer["status"], &answer["cleared"]),
@@ -1311,12 +1950,12 @@ fn versions_that_nobody_saw_are_not_pushed_out() {
     assert_eq!(ids, [1, 2, 3, 4, 5]);
     save(&app, "save", "main", "slot1", 8, "new");
     let before = store.seen.nodes();
-    let one = "01".repeat(16);
+    let one = a_version(1, "01");
     for after in 0..=5 {
         store.seen.cut_list("versions", after);
         for request in [
             played(),
-            format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB),
+            format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#),
             format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{one}","kept":true}}"#),
         ] {
             let answer = ask(&store, &app, &request, NOON);
@@ -1344,74 +1983,79 @@ fn versions_that_nobody_saw_are_not_pushed_out() {
 
 /// Manifests that cannot be read for one run, the last `closed` of five; with `bad` one more that never can.
 #[test]
-fn a_number_is_not_given_twice_when_manifests_come_back() {
-    for (closed, bad) in [(1, false), (5, false), (1, true), (5, true)] {
+fn a_new_version_is_above_those_that_cannot_be_read() {
+    for (closed, bad) in [(1, false), (3, false), (5, false), (1, true), (5, true)] {
         let app = one_save();
         let store = FakeStore::new();
         if bad {
-            store
-                .seen
-                .file(&format!("versions/{}/manifest.json", "f".repeat(32)), b"{");
+            let path = format!("versions/{}/manifest.json", a_version(7, "f"));
+            store.seen.file(&path, b"{");
         }
         for n in 3..8 {
             save(&app, "save", "main", "slot1", n, "more");
             ask(&store, &app, &played(), NOON);
         }
-        let numbers = |store: &FakeStore| {
-            let answer = ask(store, &app, &trim(), NOON);
+        let told = |answer: &Value| {
             let versions = answer["versions"].as_array().expect("versions");
             let sound = versions.iter().filter(|v| v["damaged"] != true);
             let ids = sound.map(|v| v["version"].as_str().expect("id").to_owned());
-            ids.map(|id| (manifest(store, &id).n, id))
-                .collect::<Vec<_>>()
+            ids.collect::<Vec<_>>()
         };
-        let there = numbers(&store);
+        let there = told(&ask(&store, &app, &trim(), NOON));
         assert_eq!(there.len(), 5);
-        let hidden: Vec<_> = there[..closed]
-            .iter()
-            .map(|(_, id)| format!("versions/{id}/manifest.json"))
-            .collect();
+        let path = |id: &String| format!("versions/{id}/manifest.json");
+        let hidden: Vec<_> = there[..closed].iter().map(path).collect();
         hidden.iter().for_each(|path| store.seen.close(path));
         save(&app, "save", "main", "slot1", 8, "new");
         let answer = ask(&store, &app, &played(), NOON);
         assert_eq!(made(&answer), ["ok"]);
         assert_eq!(answer["cleared"], json!([]));
         let new = answer["made"][0]["version"].as_str().expect("id");
-        let highest = there.get(closed).map_or(0, |(n, _)| *n);
-        let gap = NUMBER_GAP * (closed as u64 + u64::from(bad));
-        assert_eq!(manifest(&store, new).n, highest + gap, "{closed} {bad}");
+        let highest = version_number(&there[0]).expect("n");
+        assert_eq!(version_number(new), Some(highest + 1), "{closed} {bad}");
+        assert_eq!(manifest(&store, new).n, highest + 1);
         hidden.iter().for_each(|path| store.seen.mend(path));
         // It is the newest, also for the runs that follow.
-        assert_eq!(numbers(&store)[0].1, new, "{closed} {bad}");
+        let after = told(&ask(&store, &app, &trim(), NOON));
+        assert_eq!(after[0], new, "{closed} {bad}");
+        assert_eq!(after[1..], there[..4], "the count takes the oldest");
         save(&app, "save", "main", "slot1", 9, "newer");
-        ask(&store, &app, &played(), NOON);
-        let after = numbers(&store);
-        assert_eq!(after[1].1, new, "{closed} {bad}");
-        assert!(after.windows(2).all(|two| two[0].0 > two[1].0), "{after:?}");
+        assert_eq!(told(&ask(&store, &app, &played(), NOON))[1], new);
     }
 }
 
+/// Two bad days: first three manifests cannot be read, later only the one that was made then.
 #[test]
-fn a_gap_near_the_end_of_the_numbers_stays_below_it() {
+fn the_newest_stays_after_two_episodes_of_a_bad_disk() {
     let app = one_save();
     let store = FakeStore::new();
-    let answer = ask(&store, &app, &played(), NOON);
-    let id = answer["versions"][0]["version"].as_str().expect("id");
-    let mut high = manifest(&store, id);
-    high.n = MAX_NUMBER - 100;
-    let path = format!("versions/{id}/manifest.json");
-    store.seen.file(&path, &high.encode().expect("small"));
-    let bad = format!("versions/{}/manifest.json", "f".repeat(32));
-    store.seen.file(&bad, b"{");
-    let mut last = high.n;
-    for n in 3..6 {
-        save(&app, "save", "main", "slot1", n, "more");
-        let answer = ask(&store, &app, &played(), NOON);
-        let id = answer["made"][0]["version"].as_str().expect("id");
-        let n = manifest(&store, id).n;
-        assert!(n > last && n < MAX_NUMBER, "{n}");
-        last = n;
-    }
+    let mut run = {
+        let mut n = 2;
+        let (app, store) = (app.clone(), &store);
+        move || {
+            n += 1;
+            save(&app, "save", "main", "slot1", n, "more");
+            let answer = ask(store, &app, &played(), NOON);
+            answer["made"][0]["version"]
+                .as_str()
+                .expect("id")
+                .to_owned()
+        }
+    };
+    let path = |id: &String| format!("versions/{id}/manifest.json");
+    let three: Vec<_> = (0..3).map(|_| path(&run())).collect();
+    three.iter().for_each(|path| store.seen.close(path));
+    let seventh = run();
+    three.iter().for_each(|path| store.seen.mend(path));
+    store.seen.close(&path(&seventh));
+    let eighth = run();
+    store.seen.mend(&path(&seventh));
+    let both = [&seventh, &eighth].map(|id| version_number(id));
+    assert_eq!(both, [Some(4), Some(5)]);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let answer = ask(&store, &app, &trim, NOON);
+    assert_eq!(answer["versions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(answer["versions"][0]["version"], json!(eighth));
 }
 
 /// What is no folder has no slot in it, and a name that is no text is none.
@@ -1561,7 +2205,7 @@ fn a_copy_that_cannot_be_read_costs_its_slot_alone() {
     for (closed, left, is_left_out) in UNREAD {
         let app = two_slots();
         let store = FakeStore::new();
-        let first = "01".repeat(16);
+        let first = a_version(1, "01");
         for file in closed {
             let path = format!("versions/{first}/data/saves/main/slot1/{file}");
             store.seen.close(&path);
@@ -1596,7 +2240,7 @@ fn a_game_of_which_nothing_can_be_read_gets_no_version() {
         let store = FakeStore::new();
         match copy {
             true => {
-                let first = "01".repeat(16);
+                let first = a_version(1, "01");
                 store.seen.close(&format!("versions/{first}/{file}"));
             }
             false => app.close(&file),

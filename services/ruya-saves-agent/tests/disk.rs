@@ -58,7 +58,7 @@ impl Home {
     }
 
     fn version(&self, reason: &str) -> Value {
-        let block = r#""others":0,"block":true"#;
+        let block = r#""room":1000000000,"block":true"#;
         self.ask(&format!(
             r#"{{"verb":"version","app":"{APP}","reason":"{reason}","clock_trusted":true,{block}}}"#
         ))
@@ -168,7 +168,7 @@ fn without_its_store_nothing_is_written() {
     let home = Home::with_app();
     home.file("data/save.dat", b"progress");
     let request = format!(
-        r#"{{"verb":"version","app":"{APP}","reason":"kept","others":0,"block":true,"clock_trusted":true}}"#
+        r#"{{"verb":"version","app":"{APP}","reason":"kept","room":1000000000,"block":true,"clock_trusted":true}}"#
     );
     let other = home.store().with_file_name("org.example.Other");
     fs::create_dir(&other).expect("mkdir");
@@ -198,7 +198,7 @@ fn a_bad_request_is_answered_and_does_nothing() {
     for request in [
         "",
         "{}",
-        r#"{"verb":"trim","app":"../x","others":0,"clock_trusted":true}"#,
+        r#"{"verb":"trim","app":"../x","room":1000000000,"clock_trusted":true}"#,
         &long,
     ] {
         assert_eq!(home.ask(request)["status"], "bad-request");
@@ -225,7 +225,7 @@ mod linux {
         let answer = home.version("played");
         let status = &answer["made"][0]["status"];
         if status == "no-space" {
-            // This disk has less than 2 GiB free, or is so small that 5 % is nothing.
+            // This disk has less than 2 GiB free.
             return;
         }
         assert_eq!(status, "ok", "{answer}");
@@ -237,7 +237,7 @@ mod linux {
         let manifest = fs::read_to_string(version.join("manifest.json")).expect("read");
         assert!(manifest.contains(r#""mode":493"#), "{manifest}");
         let trim = home.ask(&format!(
-            r#"{{"verb":"trim","app":"{APP}","others":0,"clock_trusted":true}}"#
+            r#"{{"verb":"trim","app":"{APP}","room":1000000000,"clock_trusted":true}}"#
         ));
         assert_eq!(
             (&trim["status"], &trim["cleared"]),
@@ -245,6 +245,34 @@ mod linux {
         );
         let reasons = [&home.version("crashed")["made"][0]["status"]].map(Value::clone);
         assert_eq!(reasons, ["unchanged"]);
+        // No room: told once, by a file in the store. The version's folder begins with its number.
+        assert!(version.ends_with(answer["versions"][0]["version"].as_str().expect("id")));
+        assert!(entries(&home.store().join("versions"))[0].starts_with("1-"));
+        let found = |room: u64| {
+            home.ask(&format!(
+                r#"{{"verb":"version","app":"{APP}","reason":"found","room":{room},"clock_trusted":true}}"#
+            ))
+        };
+        for told in [true, false] {
+            home.file("data/run.sh", format!("written, {told}").as_bytes());
+            let answer = found(0);
+            assert_eq!(answer["made"][0]["status"], "saves-full", "{answer}");
+            assert_eq!(
+                (&answer["full"], &answer["full_new"]),
+                (&json!(true), &json!(told))
+            );
+            assert_eq!(entries(&home.store()), ["full", "versions"]);
+        }
+        let list = home.ask_with(r#"{"verb":"list"}"#, None);
+        assert_eq!(list[0]["full"], true);
+        assert!(list[1]["limit"].as_u64().is_some_and(|limit| limit > 0));
+        let skip = format!(r#"{{"verb":"list","skip":["{APP}"]}}"#);
+        assert_eq!(home.ask_with(&skip, None).len(), 1);
+        let answer = found(1_000_000_000);
+        assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
+        assert_eq!(answer["full"], false);
+        assert_eq!(entries(&home.store()), ["versions"]);
+        assert_eq!(entries(&home.store().join("versions")).len(), 2);
     }
 
     #[test]
@@ -318,7 +346,7 @@ mod linux {
         slot("saves", 1);
         slot("states", 1);
         let request = format!(
-            r#"{{"verb":"version","app":"{APP}","reason":"kept","game":"main","others":0,"clock_trusted":true}}"#
+            r#"{{"verb":"version","app":"{APP}","reason":"kept","game":"main","room":1000000000,"clock_trusted":true}}"#
         );
         let answer = home.ask(&request);
         assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
@@ -358,7 +386,7 @@ mod linux {
         let odd: &OsStr = odd;
         fs::create_dir(home.app().join("data/saves/main").join(odd)).expect("mkdir");
         let request = format!(
-            r#"{{"verb":"version","app":"{APP}","reason":"played","others":0,"clock_trusted":true}}"#
+            r#"{{"verb":"version","app":"{APP}","reason":"played","room":1000000000,"clock_trusted":true}}"#
         );
         let slots = |answer: &Value| {
             let line = &answer["versions"][0];
@@ -393,7 +421,10 @@ mod linux {
         assert_eq!(entries(&elsewhere), ["precious"]);
         fs::remove_file(home.store().join("versions")).expect("remove");
         // A folder left by a cut run is removed with its links, not what they name.
-        let left = home.store().join("versions").join("a".repeat(32));
+        let left = home
+            .store()
+            .join("versions")
+            .join(format!("7-{}", "a".repeat(32)));
         fs::create_dir_all(&left).expect("mkdir");
         symlink(&elsewhere, left.join("data")).expect("link");
         let answer = home.version("kept");
