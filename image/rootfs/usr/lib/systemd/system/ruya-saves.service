@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 Type=dbus
 BusName=org.ruyaos.Saves1
 ExecStart=/usr/bin/ruya-saves
+# On SIGTERM it sends the answers it owes and ends (milliseconds); a hang must not hold the next sign-in.
+TimeoutStopSec=10s
 # Its own unprivileged account (sysusers.d/ruyaos.conf): no capability, no network, no folder. The
 # files of the saves are the player's; ruya-saves-agent reads and writes them as that user, and this
 # service never sees a path of them.
