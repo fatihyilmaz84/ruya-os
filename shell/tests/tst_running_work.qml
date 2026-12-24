@@ -303,7 +303,7 @@ Item {
         readonly property var importEnds: ["An import is running and has to start again.", "Süren içe aktarmanın baştan başlaması gerekecek."]
         readonly property var importWaits: ["An import is running. It waits until the console wakes.", "Bir içe aktarma sürüyor. Konsol uyanana kadar bekler."]
         readonly property var several: ["Several tasks are running and have to start again.", "Süren birkaç işin baştan başlaması gerekecek."]
-        readonly property var severalWait: ["Several tasks are running. They wait until the console wakes.", "Birkaç iş sürüyor. Konsol uyanana kadar beklerler."]
+        readonly property var severalWait: ["Several tasks are running. They wait until the console wakes.", "Birkaç iş sürüyor. Konsol uyanana kadar bekler."]
         readonly property var install: ["An installation is running and has to start again.", "Süren kurulumun baştan başlaması gerekecek."]
         readonly property var installWaits: ["An installation is running. It waits until the console wakes.", "Bir kurulum sürüyor. Konsol uyanana kadar bekler."]
         readonly property var task: ["A task is running and has to start again.", "Süren bir işin baştan başlaması gerekecek."]

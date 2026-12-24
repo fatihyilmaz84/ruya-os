@@ -103,11 +103,24 @@ void Power::mockGoesDown(bool on)
         mock->setGoesDown(on);
 }
 
+void Power::mockRefuseNext()
+{
+    if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get()))
+        mock->refuseNext(true);
+}
+
+void Power::mockLoseService()
+{
+    if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get()))
+        mock->loseService();
+}
+
 void Power::mockReset()
 {
     if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get())) {
         mock->setCapabilities(QStringLiteral("yes"), QStringLiteral("yes"), QStringLiteral("yes"));
         mock->setGoesDown(false);
+        mock->refuseNext(false);
     }
     if (!m_mockVerified) {
         m_mockVerified = true;

@@ -21,6 +21,9 @@ Item {
         }
     }
 
+    Component { id: doneSpy; SignalSpy { target: Power; signalName: "done" } }
+    Component { id: busySpy; SignalSpy { target: Power; signalName: "busyChanged" } }
+
     TestCase {
         id: tc
         name: "PowerAsks"
@@ -55,6 +58,7 @@ Item {
             GameData.mockFault("")
             Update.mockReset()
             Power.mockReset()
+            tryCompare(Theme, "uiScale", 1)             // the last test's size is gone
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -75,6 +79,7 @@ Item {
             host.height = 720
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
+            Display.setUiScale(0)
             Session.mockReset()
             Store.mockReset()
             GameData.mockFault("")
@@ -273,6 +278,46 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(Power, "actionCount", 2)
         }
+        // logind refused it, or went away with its answer or in the middle: the console stays up and the player chooses again.
+        function test_a_failed_action_can_be_chosen_again_data() {
+            const rows = []
+            for (const action of ["suspend", "restart", "poweroff"])
+                for (const how of ["refused", "gone before its answer", "gone while it prepares"])
+                    rows.push({ tag: action + " " + how, action: action, how: how })
+            return rows
+        }
+        function test_a_failed_action_can_be_chosen_again(data) {
+            const prepares = data.how === "gone while it prepares"
+            const answers = createTemporaryObject(doneSpy, host)
+            const busy = createTemporaryObject(busySpy, host)
+            goTo("page", data.action)
+            if (data.how === "gone before its answer") {
+                Power[{ suspend: "suspend", restart: "restart", poweroff: "powerOff" }[data.action]]()   // a key press would let it answer
+                verify(Power.busy && answers.count === 0, "asked for, and no answer yet")
+                Power.mockLoseService()
+            } else if (prepares) {
+                Power.mockGoesDown(true)
+                press("page", data.action)
+                tryCompare(answers, "count", 1)
+                verify(Power.busy, "logind has answered and still prepares")
+                Power.mockLoseService()
+            } else {
+                Power.mockRefuseNext()
+                press("page", data.action)
+            }
+            compare(Power.actionCount, 1)
+            tryVerify(() => !Power.busy, 2000, "it is over")
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][1], prepares, "whether logind took it")
+            wait(50)
+            verify(!Power.busy && answers.count === 1, "and nothing comes after it")
+            compare(busy.count, 2, "it was under way once")
+            Power.mockGoesDown(false)
+            press("page", data.action)
+            tryCompare(Power, "actionCount", 2, 2000, "the same row acts again")
+            tryCompare(answers, "count", 2)
+            compare(answers.signalArguments[1][1], true)
+        }
 
         // ---- the question is open --------------------------------------------------------------------------------
 
@@ -421,20 +466,35 @@ Item {
             tryVerify(() => AppName.of("org.example.Long") === longName, 2000)
             runs("org.example.Long", "p2")
         }
+        // The new UI size has reached the shell, not only the setting.
+        function sized(percent) {
+            Display.setUiScale(percent)
+            tryCompare(Theme, "uiScale", percent / 100)
+            tryCompare(questionOf("card"), "u", host.height / 1080 * percent / 100)
+        }
         function test_the_words_fit_data() {
             const rows = []
             for (const lang of ["en", "tr"])
                 for (const h of [1080, 720])
-                    rows.push({ tag: lang + " " + h, lang: lang, h: h })
+                    for (const size of [100, 150, 200])
+                        for (const what of ["a long name and a job", "another profile's app"])
+                            for (const action of ["restart", "poweroff"])
+                                rows.push({ tag: [lang, h, size + " %", what, action].join(", "), lang: lang, h: h, size: size, what: what, action: action })
             return rows
         }
         function test_the_words_fit(data) {
             host.width = data.h * 16 / 9
             host.height = data.h
             DeviceSettings.language = data.lang
-            longNamed()
-            downloads()
-            press("card", "poweroff")
+            sized(data.size)
+            const named = data.what === "a long name and a job"
+            if (named) {
+                longNamed()
+                downloads()
+            } else {
+                runs(racer, "p1")
+            }
+            press("card", data.action)
             const question = questionOf("card")
             tryVerify(() => onCancel(question), 2000)
             tryCompare(question, "opacity", 1)
@@ -442,18 +502,45 @@ Item {
             const words = findChild(question, "powerConfirmDetail")
             const title = findChild(question, "powerConfirmTitle")
             const button = findChild(question, "powerCancel")
-            verify(words.text.includes("The Extraordinarily Long Adve…"), "the name is cut, the sentence is whole: " + words.text)
-            verify(words.lineCount >= 2, "a line for the app, a line for the job")
+            const confirm = findChild(question, "powerConfirm")
+            compare(question.u, data.h / 1080 * data.size / 100, "drawn at the new size")
+            if (named) {
+                verify(words.text.includes("The Extraordinarily Long Adve…"), "the name is cut, the sentence is whole: " + words.text)
+                verify(words.lineCount >= 2, "a line for the app, a line for the job")
+            }
             const at = item => item.mapToItem(panel, 0, 0)
-            verify(!words.truncated)
-            verify(at(words).x >= 0 && at(words).x + words.width <= panel.width, "inside the card's sides")
+            for (const text of [title, words, findChild(question, "powerCancelLabel"), findChild(question, "powerConfirmLabel")])
+                verify(!text.truncated && text.contentWidth <= text.width + 0.5, "whole: " + text.text)
+            for (const item of [title, words, button, confirm])
+                verify(at(item).x >= question.paddingX - 0.5 && at(item).x + item.width <= panel.width - question.paddingX + 0.5, "inside the card's padding: " + item)
             verify(at(words).y >= at(title).y + title.height && at(words).y + words.height <= at(button).y, "between the title and the buttons")
-            verify(panel.mapToItem(host, 0, 0).y >= 0 && panel.mapToItem(host, 0, panel.height).y <= host.height, "on the screen")
+            const from = panel.mapToItem(host, 0, 0)
+            const to = panel.mapToItem(host, panel.width, panel.height)
+            verify(from.x >= host.width * Theme.safeArea && to.x <= host.width * (1 - Theme.safeArea), "inside the safe area: x " + from.x + " to " + to.x)
+            verify(from.y >= host.height * Theme.safeArea && to.y <= host.height * (1 - Theme.safeArea), "inside the safe area: y " + from.y + " to " + to.y)
+            verify(onCancel(question), "Cancel has the focus")
+        }
+
+        // The other questions of the same card carry names from outside in the title (a profile, a device).
+        function test_a_long_title_wraps_inside_the_card() {
+            host.width = 1920
+            host.height = 1080
+            sized(200)
+            const question = questionOf("card")
+            question.customTitle = "Forget " + longName + "?"
+            question.open("custom")
+            const panel = findChild(question, "powerConfirmPanel")
+            const title = findChild(question, "powerConfirmTitle")
+            tryVerify(() => title.lineCount > 1, 2000)
+            verify(!title.truncated && title.contentWidth <= title.width + 0.5)
+            tryVerify(() => title.mapToItem(panel, 0, 0).x >= question.paddingX - 0.5, 2000, "inside the card's padding")
+            question.cancel()
         }
 
         function test_zz_screenshots_data() {
             const rows = []
-            const add = (scene, theme, lang, h) => rows.push({ tag: scene + "-" + theme + "-" + lang + "-" + h, scene: scene, theme: theme, lang: lang, h: h })
+            const add = (scene, theme, lang, h, size) => rows.push({ tag: [scene, theme, lang, h].concat(size ? ["ui" + size] : []).join("-"),
+                                                                       scene: scene, theme: theme, lang: lang, h: h, size: size ?? 100 })
             for (const scene of ["app", "app-job", "no-answer"])
                 for (const lang of ["en", "tr"])
                     for (const h of [1080, 720])
@@ -461,6 +548,8 @@ Item {
             for (const lang of ["en", "tr"]) {
                 add("sleep-job", "dreamglass", lang, 1080)
                 add("long-name", "dreamglass", lang, 720)
+                add("long-name", "dreamglass", lang, 1080, 200)
+                add("other-profile", "dreamglass", lang, 1080, 200)
             }
             add("app-job", "daylight", "en", 1080)
             return rows
@@ -472,9 +561,12 @@ Item {
             host.height = data.h
             DeviceSettings.theme = data.theme
             DeviceSettings.language = data.lang
+            sized(data.size)
             if (data.scene === "long-name") {
                 longNamed()
                 downloads()
+            } else if (data.scene === "other-profile") {
+                runs(racer, "p1")
             } else {
                 make({ "app": "an app", "app-job": "an app and a download", "no-answer": "no answer", "sleep-job": "a download" }[data.scene])
             }

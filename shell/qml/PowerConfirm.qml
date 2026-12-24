@@ -119,17 +119,21 @@ DialogCard {
         close()
     }
 
+    fitToScreen: true
     panel.objectName: "powerConfirmPanel"
 
     Text {
         id: titleText
         objectName: "powerConfirmTitle"
         anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, dialog.textMax)
         textFormat: Text.PlainText
         text: dialog.action === "custom" ? dialog.customTitle : (dialog.titles[dialog.action] ?? "")
         color: Theme.text
         font.pixelSize: Theme.typeTitle * dialog.u
         font.weight: Theme.weightDemiBold
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
     }
 
     Text {
@@ -160,14 +164,14 @@ DialogCard {
             Keys.onRightPressed: { Sfx.navigate(); confirmButton.forceActiveFocus() }
         }
 
-        // The action pill grows with its label and stops where the dialog (90 % of the window, minus the card
-        // padding) stops; beyond that the label elides on the right, the full text stays in the accessible name.
+        // The action pill grows with its label and stops where the card's room (minus its padding) stops; beyond that
+        // the label elides on the right, the full text stays in the accessible name.
         DialogButton {
             id: confirmButton
             objectName: "powerConfirm"
             u: dialog.u
             kind: dialog.action === "suspend" || (dialog.action === "custom" && !dialog.customDestructive) ? "neutral" : "danger"
-            maxWidth: Math.max(cancelButton.cancelWidth, 0.9 * dialog.width - 2 * dialog.paddingX - cancelButton.cancelWidth - Theme.spaceM * dialog.u)
+            maxWidth: Math.max(cancelButton.cancelWidth, dialog.room - 2 * dialog.paddingX - cancelButton.cancelWidth - Theme.spaceM * dialog.u)
             text: dialog.confirmName
             onActivated: dialog.confirm()
             Keys.onLeftPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }

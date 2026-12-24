@@ -2,6 +2,8 @@
 
 #include <QTimer>
 
+#include <utility>
+
 MockPowerBackend::MockPowerBackend(QObject *parent)
     : PowerBackend(parent)
 {
@@ -26,11 +28,25 @@ void MockPowerBackend::failOnce(int ms)
 // Asynchronous like the real service, so QML behaves the same with either backend.
 void MockPowerBackend::perform(const QString &action)
 {
+    m_asked.append(action);
     QTimer::singleShot(0, this, [this, action] {
+        if (!m_asked.removeOne(action))
+            return;                         // the service went away and took the answer with it
+        if (std::exchange(m_refuseNext, false)) {
+            emit finished(action, false, QStringLiteral("refused"));
+            return;
+        }
         if (m_goesDown)
             emit preparing(true);
         emit finished(action, true, QString());
     });
+}
+
+void MockPowerBackend::loseService()
+{
+    for (const QString &action : std::exchange(m_asked, {}))
+        emit finished(action, false, QStringLiteral("no reply"));
+    emit preparing(false);
 }
 
 void MockPowerBackend::setGoesDown(bool on)

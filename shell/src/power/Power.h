@@ -64,6 +64,10 @@ public:
     Q_INVOKABLE void mockFailOnce(int ms = 0);
     // Tests only: an action that is asked for from now on is under way (`busy`) until this is called with false.
     Q_INVOKABLE void mockGoesDown(bool on);
+    // Tests only: the next action is refused, as by polkit.
+    Q_INVOKABLE void mockRefuseNext();
+    // Tests only: logind goes away, with the answers it owes and what it prepared.
+    Q_INVOKABLE void mockLoseService();
     Q_INVOKABLE void mockSetSuspendVerified(bool verified);
     Q_INVOKABLE void mockReset();
 
