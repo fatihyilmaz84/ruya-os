@@ -18,14 +18,19 @@ import RuyaShell
 // the Thaws on their way; an instance leaves it only with the answer. A failed Thaw says so in a toast;
 // the game is then frozen and in neither list, so the sweep (below) or the next Hub over it retries.
 //
-// The sweep: a frozen app of the signed-in profile that is in neither list (nor a child of one that
-// is: the service freezes a Steam game with Steam's instance, and thaws it with it) was frozen behind this
+// **Steam and its games are one whole (RUY-2258).** Session1 freezes and thaws a parent's games with it (ADR-041 point 7), a
+// sleep marks the games alone (Steam itself is never frozen, ADR-042), a change of profile marks Steam too (ADR-046), and
+// the window in front is Steam's for an X11 game (its X server's process) and the game's own for a Wayland one. So what is
+// asked, thawed and remembered here is always `whole(instance)`: the parent of a game, else the instance itself. Two games of
+// one Steam pause and resume together.
+//
+// The sweep: a frozen app of the signed-in profile that is in neither list was frozen behind this
 // object's back (a shell restart while a game was frozen, a Thaw the service refused because the
 // profile was switched as the Hub closed, a Freeze served after its Thaw, which since RUY-570 can only
 // happen for `asked` apps: the service announces the profile change's freezes inside the freezer's turn): it is thawed. It runs on
 // every change of the running list and of the signed-in profile.
 //
-// The belt (T-464): an app in `asked` that runs again while another app or Home is in front is frozen
+// The belt (T-464): an app that waits, was seen frozen (`paused`) and runs again while another app or Home is in front is frozen
 // again (`rebelt`). Shell never makes a frozen app the front app by itself (Shell.fallbackFront).
 //
 // The sleep (ADR-051, RUY-1548): ruya-session freezes every app before the system sleeps (the record's
@@ -53,27 +58,48 @@ QtObject {
     // over it, so the player sees how to resume.
     signal sleptInFront(string instance)
 
-    property var asked: []
+    property var asked: []                  // of wholes, as `thawing`
     property var thawing: []
     // The Freezes on their way (the Hub's and the belt's, below); an instance leaves it with the answer.
     property var freezing: []
+    // The instances that wait for the player and were seen frozen since: what the belt may freeze again. A game that starts
+    // while Steam waits behind Home is not one: it has to run until its window is there (RUY-2258).
+    property var paused: []
+    onAskedChanged: notePaused()
 
     function forget(instance) {
         if (asked.includes(instance))
             asked = asked.filter(i => i !== instance)
     }
 
+    // What `instance` is frozen and thawed with: its parent while that runs, else itself ("" for no app in front).
+    function whole(instance) {
+        const parent = Session.running.find(r => r.instance === instance)?.parent ?? ""
+        return Session.running.some(r => r.instance === parent) ? parent : instance
+    }
+
+    // `instance` waits for the player.
+    function holds(instance) {
+        return asked.includes(whole(instance))
+    }
+
+    function notePaused() {
+        paused = Session.running.filter(r => holds(r.instance) && (r.frozen === true || paused.includes(r.instance)))
+                                .map(r => r.instance)
+    }
+
     function thaw(instance) {
-        forget(instance)
-        if (!thawing.includes(instance))
-            thawing = thawing.concat([instance])
-        Session.thaw(instance)
+        const all = whole(instance)
+        forget(all)
+        if (!thawing.includes(all))
+            thawing = thawing.concat([all])
+        Session.thaw(all)
     }
 
     // Thaws `instance` if it was frozen here.
     function release(instance) {
-        if (instance !== "" && asked.includes(instance)) {
-            resuming(instance)
+        if (holds(instance)) {
+            resuming(whole(instance))           // whose Thaw is answered
             thaw(instance)
         }
     }
@@ -84,33 +110,27 @@ QtObject {
             release(front)
     }
 
-    // An instance this object asked to freeze (or is thawing) covers its children: the service freezes
-    // a parent's games with it and thaws them with it (ADR-041 point 7, ADR-042), so they are not
-    // frozen behind this object's back.
-    function covered(r) {
-        return asked.includes(r.instance) || thawing.includes(r.instance)
-            || (r.parent !== undefined && r.parent !== "" && (asked.includes(r.parent) || thawing.includes(r.parent)))
-    }
-
     // An app the sleep froze (ADR-051) waits for the player: it is this object's to resume from now on, and
     // with no pausing overlay over it in front, the Hub is asked for.
     function adopt(instance) {
-        if (!asked.includes(instance))
-            asked = asked.concat([instance])
-        if (!overlayOpen && instance === front)
-            sleptInFront(instance)
+        if (!holds(instance))
+            asked = asked.concat([whole(instance)])
+        if (!overlayOpen && whole(front) === whole(instance))
+            sleptInFront(front)
     }
 
+    // A whole of which the sleep froze any part waits for the player, whatever froze the rest.
     function sweep() {
         if (profile === "")
             return
         for (const r of Session.running) {
-            if (r.profile !== profile || r.frozen !== true || covered(r))
+            const all = whole(r.instance)
+            if (r.profile !== profile || r.frozen !== true || asked.includes(all) || thawing.includes(all))
                 continue
-            if (r.frozenBy === "sleep")
-                adopt(r.instance)
+            if (Session.running.some(o => o.frozen === true && o.frozenBy === "sleep" && whole(o.instance) === all))
+                adopt(all)
             else
-                thaw(r.instance)
+                thaw(all)
         }
     }
 
@@ -120,24 +140,31 @@ QtObject {
     // first (a Resume, Switch to and B are never undone). Only a running instance is frozen again: a
     // game being closed (Close game, a thermal stop) is thawed on purpose so that it can quit.
     function rebelt() {
+        notePaused()
         if (profile === "")
             return
         for (const r of Session.running) {
             if (r.profile === profile && r.frozen !== true && r.state === "running" && r.instance !== front
-                    && asked.includes(r.instance) && !freezing.includes(r.instance)) {
+                    && paused.includes(r.instance) && !freezing.includes(r.instance)) {
                 freezing = freezing.concat([r.instance])
                 Session.freeze(r.instance)
             }
         }
     }
 
-    // The app in front, under the open Hub, is paused.
+    // The app in front, under the open Hub, is paused: also a game that was starting when the Hub paused its Steam, once its
+    // own window comes (that Freeze did not reach it).
     function pauseFront() {
-        if (overlayOpen && pauseOn && front !== "" && !asked.includes(front)) {
-            asked = asked.concat([front])
-            freezing = freezing.concat([front])
-            Session.freeze(front)
-        }
+        if (!overlayOpen || !pauseOn || front === "")
+            return
+        const all = whole(front)
+        const missed = front !== all && Session.running.some(r => r.instance === front && r.frozen !== true)
+        if (holds(front) && !missed)
+            return
+        if (!holds(front))
+            asked = asked.concat([all])
+        freezing = freezing.concat([all])
+        Session.freeze(all)
     }
 
     onOverlayOpenChanged: {
@@ -161,8 +188,10 @@ QtObject {
         }
         function onFreezeFinished(instance, status) {
             pause.freezing = pause.freezing.filter(i => i !== instance)
-            if (status !== "ok")
-                pause.forget(instance)          // the game keeps running: no Thaw will be needed
+            if (status !== "ok") {              // the game keeps running: no Thaw will be needed
+                pause.paused = pause.paused.filter(i => i !== instance)
+                pause.forget(instance)
+            }
         }
         function onThawFinished(instance, status) {
             pause.thawing = pause.thawing.filter(i => i !== instance)

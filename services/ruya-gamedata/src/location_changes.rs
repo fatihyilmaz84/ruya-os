@@ -17,11 +17,13 @@
 //! the check of another console's drive exists (RUY-2238). A marker that is there is never written
 //! over, not even a broken one.
 //!
-//! **Locks.** `Shared::placing` is held by the one AddLocation or RemoveLocation that is at work, and
-//! never waited for. No other lock is held while the drive is read or written.
+//! **Locks.** `Shared::placing` is held by the one change of the drives that is at work (a Delete or a
+//! SetSystem there is one too, `drive_sets.rs`), and never waited for. No other lock is held while the
+//! drive is read or written.
 //!
 //! **RemoveLocation** is one write of the index: the record and its entries go, then their art, as a
-//! Delete's. No drive is opened, so it works while the drive is away, and what is on it stays.
+//! Delete's; then the plan drops the sets a Delete or a SetSystem left at it. No drive is opened, so it
+//! works while the drive is away, and what is on it stays.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -333,6 +335,8 @@ fn add_by_steps(
     Candidate { seen, name }: &Candidate,
     before: &dyn Fn(Step) -> io::Result<()>,
 ) -> Result<Added, Status> {
+    // Its end asks for a look: also because one that began before the marker was there may still say that
+    // this drive is not the location's.
     let _placing = shared.try_placing()?;
     if jobs.busy()? {
         return Err(Status::Busy);
@@ -435,13 +439,12 @@ fn add_by_steps(
         mount: drive.mount,
         read_only,
         gone,
+        in_doubt: false,
     };
     let mut news = shared
         .change_presence(|presence| presence.attach(&place.id, attached))
         .unwrap_or_default();
     news.locations |= !is_added;
-    // A look that began before the marker was there may still say that this drive is not it.
-    shared.look_again();
     Ok(Added {
         location: place.id,
         news,
@@ -486,8 +489,9 @@ fn write(
 
 /// RemoveLocation (module docs): what to announce. `InvalidArgument` for an id that is not a drive
 /// location's ("internal" too); `Busy` while a job or another change runs, or while `pending.json`
-/// still names one of its sets; `NotFound` when the index has no such location; `Failed` when the
-/// index or the plan could not be read or written (logged; nothing removed).
+/// still names one of its entries' sets elsewhere than at the location; `NotFound` when the index has no
+/// such location; `Failed` when the index or the plan could not be read or written (logged; nothing
+/// removed).
 pub fn remove(
     shared: &Shared,
     jobs: &Jobs,
@@ -512,7 +516,8 @@ pub fn remove(
         let sets = locations::sets_at(index, location);
         sets.into_values().flatten().collect()
     };
-    if Plan::read(&*store, "RemoveLocation")?.names(&removed) {
+    let plan = Plan::read(&*store, "RemoveLocation")?;
+    if plan.names_off(location, &removed) {
         return Err(Status::Busy);
     }
     let change = Change {
@@ -521,6 +526,9 @@ pub fn remove(
         ..Change::default()
     };
     write(shared, store, "RemoveLocation", change)?;
+    // Nor does the plan name anything at it any more: what is on the drive stays as it is. (Not
+    // written: the next start's sweep drops them, `pending::sweep`.)
+    plan.forget(store, |s| s.is_at(location));
     // The index names it no more: it is not attached either.
     let _ = shared.change_presence(|_| ());
     if art.remove(&removed).is_err() {
@@ -1331,6 +1339,33 @@ mod tests {
         );
     }
 
+    /// A drive that was plugged in while one of them ran found the drives' lock taken: when it ends, done or
+    /// refused, a look is asked for, and finds the lock free.
+    #[test]
+    fn the_end_of_either_asks_for_a_look() {
+        let mut b = Bench::with_a_location();
+        b.plug("STICK", OTHER_UUID);
+        let (ask, asks) = std::sync::mpsc::channel();
+        let ask = std::sync::Mutex::new(ask);
+        let shared = std::sync::Arc::downgrade(&b.w.collection);
+        b.w.collection.on_look(Box::new(move || {
+            let is_free = shared.upgrade().unwrap().try_placing_to_look().is_ok();
+            ask.lock().unwrap().send(is_free).unwrap();
+        }));
+        let pulled = |step| match step {
+            Step::Flush => Err(io::ErrorKind::NotConnected.into()),
+            _ => Ok(()),
+        };
+        assert_eq!(b.add_with("STICK", &pulled), Err(Status::Failed));
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "it failed");
+        assert!(b.add("STICK").is_ok());
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "added");
+        assert!(b.remove(PLACE).is_ok());
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "removed");
+        assert_eq!(b.remove(PLACE), Err(Status::NotFound));
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "refused");
+    }
+
     /// Criterion 3: RemoveLocation takes the record, its entries and their art, in one write, with
     /// the drive there or not, opens no drive and changes no file; an internal game stays.
     #[test]
@@ -1396,6 +1431,7 @@ mod tests {
             dir: "nes".into(),
             id: id.into(),
             from: None,
+            location: None,
         };
         let plan = pending_text(&[set(&id(9)), set(&b.games[1])]);
         b.w.store.write_pending(&plan).unwrap();

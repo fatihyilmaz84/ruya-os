@@ -12,12 +12,29 @@
 //! filed and the second is its duplicate; when the first fails, the second takes its reason.
 //!
 //! **One change**: one plan names every move (`from` and `dir`), each set's folder is renamed whole
-//! (`CollectionFs::move_set`; one that cannot be is `failed`, it stays where it was, and the others
+//! (`SetFolders::move_set`; one that cannot be is `failed`, it stays where it was, and the others
 //! go on), the folders are flushed once, the box art of the moved entries, which showed another
 //! game, is removed (A36 point 10, `ArtStore::write_index_without`), then the index is written once. A flush or an index write
 //! that fails takes every move back, and nothing is filed. A crash at any step is put right by the
 //! start's sweep (`pending::sweep`), which renames each folder to where the index says; so is an
 //! index write of which it cannot be told whether it happened.
+//!
+//! **A set on a drive** (ADR-048 A42, `drive_sets.rs`) is moved first: the plan names it with its
+//! location, its folder is renamed and the drive flushed, with the changes' lock let go; then, under that
+//! lock again, all ids are judged again, the internal sets are moved and the index is written once
+//! for all; last the plan drops the drive's sets. When an import or another change has the lock by then it
+//! is not waited for: the folders go back, nothing is filed and the call is `busy`. When the process dies, or the drive is pulled:
+//!
+//! | After | On the drive | The index | At the next attach (`drive_sets::settle`) |
+//! |---|---|---|---|
+//! | the plan | under the old system | the old one | nothing to do |
+//! | the move | under the new system | the old one | renamed back: it is not filed |
+//! | the index | under the new system | the new one | nothing to do: it is filed |
+//! | the plan dropped it | under the new system | the new one | nothing is planned |
+//!
+//! The start's sweep mends none of it, as no drive is there yet; it keeps the plan. Between the move and
+//! the index the entry does not open (`failed`). A set whose drive left is `unavailable`, one that could
+//! not be moved or flushed is `failed`, and the other ids go on.
 //!
 //! **After it** ([`Entry::filed`](crate::index::Entry::filed)): a filed entry has no match, so the index write wakes the
 //! identification of the system, and then the cover fetch is woken for all of them, also when the
@@ -27,9 +44,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::art::ArtStore;
 use crate::collection::{Collection, IndexWrite, Shared};
-use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
+use crate::drive_sets;
+use crate::fsio::{SetFolders, StateStore};
 use crate::index::{Change, Entry, MAX_PAGE};
 use crate::layout;
+use crate::locations::DriveSource;
 use crate::pending::{moved_already, PendingSet, Plan};
 use crate::status::Status;
 use crate::twins::SameEntries;
@@ -88,12 +107,13 @@ enum Judged {
 
 /// File the entries `ids` under `system` (module docs). `InvalidArgument` for no id, more than
 /// `MAX_PAGE`, one that is not an entry id or is there twice, and a system not in systems.toml;
-/// `Busy` while another change runs; `Failed` when the index could not be read, or the plan, the
-/// flush or the index could not be written (logged; nothing filed, or the next start decides).
-pub fn set_system<C: CollectionFs>(
+/// `Busy` while another change runs, or came while a drive was worked on (nothing filed); `Failed` when the index could not be read, or the plan, the
+/// flush or the index could not be written (logged; nothing filed, or the next start or attach decides).
+pub fn set_system<C: SetFolders, S: DriveSource>(
     shared: &Shared,
     art: &ArtStore,
     fs: &mut C,
+    drives: &S,
     store: &mut dyn StateStore,
     ids: &[String],
     system: &str,
@@ -108,55 +128,135 @@ pub fn set_system<C: CollectionFs>(
     {
         return Err(Status::InvalidArgument);
     }
-    let _job = shared.try_job()?;
-    let judged = {
-        let c = shared.read()?;
-        judge(&c, ids, system)?
-    };
-    let to = layout::folder_of(system);
-    let planned: Vec<PendingSet> = judged
-        .iter()
-        .filter_map(|j| match j {
-            Judged::File(from, e) => Some(PendingSet {
-                dir: to.to_owned(),
-                id: e.id.clone(),
-                from: Some(from.clone()),
-            }),
-            _ => None,
-        })
+    let placing = shared.try_placing_for(ids)?;
+    let job = shared.try_job()?;
+    let judged = judge(&*shared.read()?, ids, system)?;
+    let on_drives: Vec<PendingSet> = moves_of(&judged, system)
+        .filter(|s| s.location.is_some())
         .collect();
-    if planned.is_empty() {
-        return Ok(outcome(ids, &judged, &HashSet::new()));
+    if on_drives.is_empty() {
+        return file(
+            shared,
+            art,
+            fs,
+            store,
+            ids,
+            system,
+            judged,
+            &OnDrives::default(),
+        );
     }
-    let plan = Plan::read(&*store, "SetSystem")?;
-    plan.write(store, &planned).map_err(|e| {
-        eprintln!("ruya-gamedata: SetSystem: {PENDING_FILE} not written, nothing moved: {e}");
-        Status::Failed
-    })?;
-    let moved: Vec<PendingSet> = planned
+    if placing.is_none() {
+        // An entry came to a drive since it was asked: another change ran.
+        return Err(Status::Busy);
+    }
+    Plan::read(&*store, "SetSystem")?.write_for(store, &on_drives, "SetSystem")?;
+    drop(job);
+
+    let mut work = drive_sets::work(shared, drives, &on_drives, |fs, s| {
+        fs.move_set(from_of(s), &s.dir, &s.id)
+    });
+    let done = shared.try_job().and_then(|_job| {
+        work.check_attached(shared)?;
+        // Again: an import or an internal change could run meanwhile.
+        let mut now = judge(&*shared.read()?, ids, system)?;
+        for (now, before) in now.iter_mut().zip(judged) {
+            // What was kept on a drive then was not moved, whatever could be done with it now.
+            if matches!(now, Judged::File(_, e) if e.place().is_some())
+                && matches!(before, Judged::Kept(_))
+            {
+                *now = before;
+            }
+        }
+        let ids_moved = on_drives.iter().map(|s| s.id.clone());
+        let on_drives = OnDrives {
+            moved: ids_moved
+                .filter(|id| !work.failed.contains_key(id))
+                .collect(),
+            failed: work.failed.clone(),
+        };
+        file(shared, art, fs, store, ids, system, now, &on_drives)
+    });
+    work.end(shared, store, placing);
+    done
+}
+
+/// What was done with the call's sets on drives, by entry id.
+#[derive(Default)]
+struct OnDrives {
+    /// Their folder is under the new system, and flushed.
+    moved: HashSet<String>,
+    failed: HashMap<String, Status>,
+}
+
+/// The planned moves of the sets to be filed under `system`.
+fn moves_of<'j>(judged: &'j [Judged], system: &'j str) -> impl Iterator<Item = PendingSet> + 'j {
+    judged.iter().filter_map(|j| match j {
+        Judged::File(from, e) => Some(PendingSet {
+            dir: layout::folder_of(system).to_owned(),
+            id: e.id.clone(),
+            from: Some(from.clone()),
+            location: e.place().map(str::to_owned),
+        }),
+        _ => None,
+    })
+}
+
+/// Move the internal sets of `judged` to `system`, and write the index with them and those `on_drives` (which the
+/// caller settles, whatever comes of it). Under the changes' lock.
+#[allow(clippy::too_many_arguments)] // the call's own, and what the drives did
+fn file<C: SetFolders>(
+    shared: &Shared,
+    art: &ArtStore,
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    ids: &[String],
+    system: &str,
+    judged: Vec<Judged>,
+    on_drives: &OnDrives,
+) -> Result<Filed, Status> {
+    let inside: Vec<PendingSet> = moves_of(&judged, system)
+        .filter(|s| s.location.is_none())
+        .collect();
+    let plan = match inside.is_empty() {
+        true => None,
+        false => {
+            let plan = Plan::read(&*store, "SetSystem")?;
+            plan.write_for(store, &inside, "SetSystem")?;
+            Some(plan)
+        }
+    };
+    let moved: Vec<PendingSet> = inside
         .into_iter()
         .filter(|s| match fs.move_set(from_of(s), &s.dir, &s.id) {
             Ok(()) => true,
             Err(e) => {
                 let from = from_of(s);
                 eprintln!(
-                    "ruya-gamedata: SetSystem: {from}/{} not moved to {to}: {e}",
-                    s.id
+                    "ruya-gamedata: SetSystem: {from}/{} not moved to {}: {e}",
+                    s.id, s.dir
                 );
                 false
             }
         })
         .collect();
-    let filed: HashSet<&str> = moved.iter().map(|s| s.id.as_str()).collect();
-    let done = outcome(ids, &judged, &filed);
+    let filed: HashSet<&str> = moved
+        .iter()
+        .map(|s| s.id.as_str())
+        .chain(on_drives.moved.iter().map(String::as_str))
+        .collect();
+    let done = outcome(ids, &judged, &filed, &on_drives.failed);
     if moved.is_empty() {
-        plan.end(store);
-        return Ok(done);
-    }
-    if let Err(e) = fs.flush_moves(&dirs_of(&moved)) {
+        if let Some(plan) = &plan {
+            plan.end(store);
+        }
+    } else if let Err(e) = fs.flush_moves(&dirs_of(&moved)) {
         eprintln!("ruya-gamedata: SetSystem: the moves are not flushed, taken back: {e}");
-        take_back(fs, store, &plan, &moved);
+        take_back(fs, store, plan.as_ref(), &moved);
         return Err(Status::Failed);
+    }
+    if done.filed.is_empty() {
+        return Ok(done);
     }
     let change = Change {
         replaced: judged
@@ -170,17 +270,19 @@ pub fn set_system<C: CollectionFs>(
     };
     match art.write_index_without(shared, change, store) {
         IndexWrite::Written => {
-            plan.end_moves(store, &moved, &[]);
+            if let Some(plan) = plan.filter(|_| !moved.is_empty()) {
+                plan.end_moves(store, &moved, &[]);
+            }
             Ok(done)
         }
         IndexWrite::NotWritten(why) => {
             eprintln!("ruya-gamedata: SetSystem: {why}; the moves are taken back");
-            take_back(fs, store, &plan, &moved);
+            take_back(fs, store, plan.as_ref(), &moved);
             Err(Status::Failed)
         }
         IndexWrite::Unknown(why) => {
-            // index.json may name either system: the plan stays, the next start puts the folders
-            // where the index says.
+            // index.json may name either system: the plan stays, the next start (the next attach after
+            // it for those on drives) puts the folders where the index says.
             eprintln!("ruya-gamedata: SetSystem: {why}; the moves are left to the next start");
             Err(Status::Failed)
         }
@@ -204,11 +306,6 @@ fn judge(c: &Collection, ids: &[String], system: &str) -> Result<Vec<Judged>, St
             }
             if !c.reach(entry).is_here() {
                 return Judged::Kept(Reason::Unavailable);
-            }
-            if entry.place().is_some() {
-                // `fs` and the plan are the internal collection's; those of a drive are RUY-2236's.
-                eprintln!("ruya-gamedata: SetSystem {id}: it is on a drive, where nothing is moved yet");
-                return Judged::Kept(Reason::Failed);
             }
             let filed = match entry.filed(system, systems) {
                 Ok(filed) => filed,
@@ -243,8 +340,20 @@ fn judge(c: &Collection, ids: &[String], system: &str) -> Result<Vec<Judged>, St
     Ok(judged)
 }
 
-/// The answer, when the entries `filed` are filed.
-fn outcome(ids: &[String], judged: &[Judged], filed: &HashSet<&str>) -> Filed {
+/// The answer, when the entries `filed` are filed; `failed` is why the others on drives are not.
+fn outcome(
+    ids: &[String],
+    judged: &[Judged],
+    filed: &HashSet<&str>,
+    failed: &HashMap<String, Status>,
+) -> Filed {
+    let not_filed = |j: &Judged| match j {
+        Judged::Kept(reason) => reason.clone(),
+        Judged::File(_, e) if failed.get(&e.id) == Some(&Status::Unavailable) => {
+            Reason::Unavailable
+        }
+        _ => Reason::Failed,
+    };
     let mut done = Filed::default();
     for (id, j) in ids.iter().zip(judged) {
         let reason = match j {
@@ -253,14 +362,13 @@ fn outcome(ids: &[String], judged: &[Judged], filed: &HashSet<&str>) -> Filed {
                 done.filed.push(id.clone());
                 continue;
             }
-            Judged::File(..) => Reason::Failed,
-            Judged::Kept(reason) => reason.clone(),
+            Judged::File(..) | Judged::Kept(_) => not_filed(j),
             Judged::SameAs(first) => match &judged[*first] {
                 Judged::File(_, e) if filed.contains(e.id.as_str()) => Reason::Duplicate {
                     twin: e.id.clone(),
                     twin_title: e.title.clone(),
                 },
-                _ => Reason::Failed,
+                first => not_filed(first),
             },
         };
         done.kept.push(Kept {
@@ -286,12 +394,15 @@ fn dirs_of(moves: &[PendingSet]) -> BTreeSet<&str> {
 
 /// Moves the index does not name are taken back (each folder renamed to `from` again). Those that
 /// cannot be, or all when the folders cannot be flushed, stay planned for the next start's sweep.
-fn take_back<C: CollectionFs>(
+fn take_back<C: SetFolders>(
     fs: &mut C,
     store: &mut dyn StateStore,
-    plan: &Plan,
+    plan: Option<&Plan>,
     moved: &[PendingSet],
 ) {
+    let Some(plan) = plan.filter(|_| !moved.is_empty()) else {
+        return; // nothing internal was moved
+    };
     let mut left: Vec<PendingSet> = Vec::new();
     for s in moved {
         let from = from_of(s);
@@ -321,6 +432,7 @@ mod tests {
     use crate::ident::tests::{encode, row, Ident};
     use crate::ident::Tables;
     use crate::index::Filter;
+    use crate::locations::tests::Drives;
     use crate::manage;
     use crate::pending::sweep;
     use crate::testsupport::{
@@ -330,7 +442,15 @@ mod tests {
 
     fn file_in(w: &mut World, ids: &[&String], system: &str) -> Result<Filed, Status> {
         let ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
-        set_system(&w.collection, &w.art, &mut w.fs, &mut w.store, &ids, system)
+        set_system(
+            &w.collection,
+            &w.art,
+            &mut w.fs,
+            &Drives::new(),
+            &mut w.store,
+            &ids,
+            system,
+        )
     }
 
     /// The answer when all of `ids` are filed.
@@ -414,7 +534,8 @@ mod tests {
     }
 
     /// ADR-048 A42 point 7: an entry on a drive that is away stays under its system (`unavailable`),
-    /// the others are filed; with the drive there nothing is moved on it yet (RUY-2236).
+    /// the others are filed; so does one whose drive is said to be there and does not open
+    /// (`drive_sets.rs` has the calls on a drive that is).
     #[test]
     fn an_entry_on_an_absent_drive_is_kept() {
         let (mut w, set, one) = planted();
@@ -425,7 +546,7 @@ mod tests {
         assert_eq!(system_of(&w, &set), "");
         w.plug_in();
         let got = file_in(&mut w, &[&set], "psx").unwrap();
-        assert_eq!(got.kept, [kept(&set, Reason::Failed)]);
+        assert_eq!(got.kept, [kept(&set, Reason::Unavailable)]);
         assert_eq!(system_of(&w, &set), "");
     }
 
@@ -709,7 +830,15 @@ mod tests {
         let writes = w.store.pending_writes.len();
         let numbered = |n: usize| -> Vec<String> { (0..n).map(|i| format!("{i:032x}")).collect() };
         let ask = |w: &mut World, ids: &[String], system: &str| {
-            set_system(&w.collection, &w.art, &mut w.fs, &mut w.store, ids, system)
+            set_system(
+                &w.collection,
+                &w.art,
+                &mut w.fs,
+                &Drives::new(),
+                &mut w.store,
+                ids,
+                system,
+            )
         };
         for ids in [
             vec![],
@@ -969,6 +1098,7 @@ mod tests {
         let removed = manage::delete(
             &w.collection,
             &mut w.fs,
+            &Drives::new(),
             &mut w.store,
             &w.art,
             std::slice::from_ref(&set),
@@ -1134,6 +1264,7 @@ mod tests {
             &t.shared,
             &t.w.art,
             &mut t.w.fs,
+            &Drives::new(),
             &mut t.w.store,
             &asked,
             "psx",

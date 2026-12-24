@@ -35,6 +35,8 @@
 //! - [`Dir::remove`]: a tree removed entry by entry (`unlinkat`, `AT_REMOVEDIR` for a folder), each
 //!   folder made 0700 before it is emptied so a read-only one does not stop it; a link is removed,
 //!   never followed;
+//! - [`Dir::remove_flat`]: a folder of files alone removed with no mode changed, on this folder's mount
+//!   (a drive, whose files are another user's); one that holds a folder is left as it is;
 //! - [`Dir::copy`]: a tree copied (folders and regular files with their modes, links made again as
 //!   links with the same target, never followed; FIFOs, devices and sockets skipped), with a depth
 //!   cap; a file's bytes are shared with a reflink (`FICLONE`) where the file system can, else
@@ -768,6 +770,52 @@ impl Dir {
             },
             Some(_) => ignore_missing(self.inner.unlink(name)),
         }
+    }
+
+    /// Remove the folder `name` in this one and the files in it, with no mode changed (only an owner
+    /// may, and the files of a drive are another user's). Refused with nothing removed when it is no
+    /// folder, is another mount, holds a folder or holds more than `max` names ([`Self::is_flat`]). A
+    /// link in it is removed, never followed. Nothing there is not an error.
+    pub fn remove_flat(&self, name: &str, max: usize) -> io::Result<()> {
+        let Some((sub, held)) = self.flat(name, max)? else {
+            return Ok(());
+        };
+        for entry in held {
+            ignore_missing(sub.inner.unlink(&entry))?;
+        }
+        ignore_missing(self.inner.remove_dir(OsStr::new(name)))
+    }
+
+    /// Whether the folder `name` in this one is there; an error when [`Self::remove_flat`] would
+    /// refuse it.
+    pub fn is_flat(&self, name: &str, max: usize) -> io::Result<bool> {
+        Ok(self.flat(name, max)?.is_some())
+    }
+
+    /// The folder `name` in this one, on this folder's mount, and the at most `max` names in it, of
+    /// which none is a folder.
+    fn flat(&self, name: &str, max: usize) -> io::Result<Option<(Dir, Vec<OsString>)>> {
+        if names(Path::new(name))?.len() != 1 {
+            return Err(refuse(Path::new(name), "is not one plain name"));
+        }
+        let sub = match self.walk_on_mount(Path::new(name)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            sub => sub?,
+        };
+        let held: Vec<OsString> = sub
+            .inner
+            .entry_iter()?
+            .take(max.saturating_add(1))
+            .collect::<io::Result<_>>()?;
+        if held.len() > max {
+            return Err(refuse(&sub.path, "holds too many names"));
+        }
+        for entry in &held {
+            if sub.inner.kind(entry)? == Some(Kind::Dir) {
+                return Err(refuse(&sub.path, "holds a folder"));
+            }
+        }
+        Ok(Some((sub, held)))
     }
 
     /// Copy `rel` (a file, a folder with everything in it, or a link; this folder itself when

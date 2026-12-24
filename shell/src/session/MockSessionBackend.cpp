@@ -548,11 +548,17 @@ QString MockSessionBackend::freezable(const QString &instance) const
 void MockSessionBackend::setChildrenFrozen(const QString &parentInstance, bool frozen)
 {
     for (int c = 0; c < m_running.size(); ++c) {
-        if (m_running.at(c).parent != parentInstance || m_running.at(c).state != QLatin1String("running"))
+        if (m_running.at(c).parent != parentInstance || m_running.at(c).state != QLatin1String("running")
+            || m_running.at(c).frozen == frozen)
             continue;
         m_calls.append(QLatin1String(frozen ? "freeze " : "thaw ") + m_running.at(c).instance);
         setFrozen(c, frozen, Pause);
     }
+}
+
+bool MockSessionBackend::neverFrozen(int index) const
+{
+    return m_running.at(index).appId == SteamAppId && m_running.at(index).parent.isEmpty();
 }
 
 void MockSessionBackend::setFrozen(int index, bool frozen, const QString &by)
@@ -569,10 +575,10 @@ void MockSessionBackend::setFrozen(int index, bool frozen, const QString &by)
 void MockSessionBackend::sleep()
 {
     // As ruya-session at PrepareForSleep(true) (ADR-051): every running record that is not frozen yet,
-    // children with their parent's, is frozen for "sleep"; the mock has no freeze rule ("never").
+    // children with their parent's, is frozen for "sleep", but for the Steam client (neverFrozen).
     m_sleeping = true;
     const auto freezeOne = [this](int i) {
-        if (m_running.at(i).frozen || m_running.at(i).state != QLatin1String("running"))
+        if (m_running.at(i).frozen || m_running.at(i).state != QLatin1String("running") || neverFrozen(i))
             return;
         m_calls.append(QStringLiteral("freeze ") + m_running.at(i).instance);
         if (!m_failFreeze)                      // a failed freeze is undone: the app runs on
@@ -603,8 +609,10 @@ void MockSessionBackend::freeze(const QString &instance)
                 status = QStringLiteral("failed");     // undone at once: the app keeps running
             } else {
                 setChildrenFrozen(instance, true);     // ADR-041 point 7: the children first
-                m_calls.append(QStringLiteral("freeze ") + instance);
-                setFrozen(i, true, Pause);
+                if (!neverFrozen(i)) {
+                    m_calls.append(QStringLiteral("freeze ") + instance);
+                    setFrozen(i, true, Pause);
+                }
             }
         }
     }
@@ -622,8 +630,11 @@ void MockSessionBackend::thaw(const QString &instance)
             status = QStringLiteral("failed");     // still frozen
         } else {
             setChildrenFrozen(instance, false);
-            m_calls.append(QStringLiteral("thaw ") + instance);
-            setFrozen(indexOf(instance), false, {});
+            const int i = indexOf(instance);
+            if (!neverFrozen(i) || m_running.at(i).frozen) {   // a change of profile freezes Steam too
+                m_calls.append(QStringLiteral("thaw ") + instance);
+                setFrozen(i, false, {});
+            }
         }
     }
     QTimer::singleShot(0, this, [this, instance, status] { emit thawFinished(instance, status); });

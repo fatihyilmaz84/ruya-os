@@ -1,7 +1,8 @@
 //! The storage of the collection's changes (split from `mover.rs`, RUY-1809, RUY-1930): the traits
-//! the mover, Delete, FixMatch, SetSystem and the sweep write through ([`CollectionFs`], [`StateStore`],
-//! [`Staging`]), the names of the state and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and
-//! their real folders and system calls: the collection folder ([`CollectionDir`]), the state folder
+//! the mover, Delete, FixMatch, SetSystem and the sweep write through ([`SetFolders`] and what the mover
+//! needs besides it, [`CollectionFs`]; [`StateStore`], [`Staging`]), the names of the state and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and
+//! their real folders and system calls: the internal collection's folder ([`CollectionDir`]; a location's on a
+//! drive is `drive_sets.rs`'s), the state folder
 //! ([`StateDir`]), a job's staging folder (`StageJob`, Linux), the free bytes ([`free_bytes`]), the
 //! random source ([`random_bytes`]) and the lock error every holder maps ([`poisoned`]). The rules
 //! that use them are in `mover.rs`, `manage.rs`, `set_system.rs` and `pending.rs`; this module knows none of them.
@@ -51,9 +52,26 @@ pub trait Staging {
     fn remove(&mut self, staged: u32) -> io::Result<()>;
 }
 
-/// The collection's writes, below its root (`CollectionDir`, or a fake in tests). `dir` is a
-/// system folder (`layout::system_dir`), `id` an entry id.
-pub trait CollectionFs {
+/// What a change does to whole sets, below the root of a collection: the internal one's
+/// (`CollectionDir`, or a fake in tests) or a drive's (`drive_sets::DriveSets`). `dir` is a system folder
+/// (`layout::system_dir`), `id` an entry id.
+pub trait SetFolders {
+    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
+    /// link; nothing there is not an error.
+    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
+    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (SetSystem; `<to>` made when
+    /// missing). An error means that nothing moved: nothing at `<from>/<id>` is `NotFound` (a live
+    /// SetSystem fails on it; the take-back and the sweep read it as "moved already",
+    /// `pending::moved_already`), a folder at `<to>/<id>` as well is `AlreadyExists`. The moves
+    /// last once [`Self::flush_moves`] flushed their folders.
+    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
+    /// Flush these system folders (one that is not there has nothing to flush) and the root, whose
+    /// entry a system folder made by a move is: once for all the moves of a change.
+    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()>;
+}
+
+/// The writes of a new set (the mover's), below the collection's root.
+pub trait CollectionFs: SetFolders {
     /// An open hidden set folder.
     type Set;
     /// A member of an open set folder, opened again for reading.
@@ -69,18 +87,6 @@ pub trait CollectionFs {
     fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
     /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
     fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
-    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
-    /// link; nothing there is not an error.
-    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
-    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (SetSystem; `<to>` made 0700 when
-    /// missing). An error means that nothing moved: nothing at `<from>/<id>` is `NotFound` (a live
-    /// SetSystem fails on it; the take-back and the sweep read it as "moved already",
-    /// `pending::moved_already`), a folder at `<to>/<id>` as well is `AlreadyExists`. The moves
-    /// last once [`Self::flush_moves`] flushed their folders.
-    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
-    /// Flush these system folders (one that is not there has nothing to flush) and the root, whose
-    /// entry a system folder made by a move is: once for all the moves of a change.
-    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()>;
 }
 
 /// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
@@ -166,7 +172,9 @@ impl CollectionFs for CollectionDir {
         }
         Ok(())
     }
+}
 
+impl SetFolders for CollectionDir {
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
         self.root.remove(&Path::new(dir).join(name), 1)
     }

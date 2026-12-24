@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -169,6 +169,14 @@
 #            still there and adding it takes the same id over; removed with the drive in, the marker stays too. The player's
 #            files are the same after each step. This runs in the unit itself, so its syscall filter has what the marker's
 #            write needs (syncfs, renameat2, fsync)
+#   drive-change  games on a drive are filed and deleted (ADR-048 A42 points 7 to 9, RUY-2236): an exFAT, a FAT and an NTFS
+#            volume in turn, each with the console's folder, two games a planted index names there, a set folder no index names
+#            and a player's own files. SetSystem moves the one game to a system that has no folder there yet, Delete removes
+#            the other, and the plan (pending.json) is empty after each. The same after the drive went and came. Then a Delete
+#            that was cut short is planted, the set under its hidden name and the plan naming it: the service's start, with
+#            the drive out, keeps the plan, and the drive back has the game in its folder again, available. All other files
+#            are the same after each step. This runs in the unit itself, as the owner of none of the files (no chmod) and in
+#            its syscall filter (syncfs, renameat2)
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -296,7 +304,7 @@ mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
 # drive-access and drive-attach (drive-location: the location): the entry whose file is on the drive, and the location there.
-dr_one="$(id_of 35)"; dr_place="$(id_of 36)"
+dr_one="$(id_of 35)"; dr_place="$(id_of 36)"; dr_two="$(id_of 37)"; dr_other="$(id_of 38)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
@@ -422,14 +430,32 @@ file() {
     chown "${5:-$gd_user}:${5:-$gd_user}" "$1/$sys/$2/$3"; chmod "${4:-0644}" "$1/$sys/$2/$3"
 }
 
-# The real index is kept in $work/index-backup (or a marker that there was none) until unplant puts
-# it back; a backup left by an earlier run that died is restored, never overwritten.
+# The real index is kept in $work/index-backup (index.json, or `none` when there was none), with pending.json, until
+# unplant puts it back; a backup left by an earlier run that died is restored, never overwritten.
+index_backup="$work/index-backup"
+# index_kept: the backup is whole, so an index can be planted, and a pending.json in $state is not the machine's own.
+index_kept() { [ -f "$index_backup/index.json" ] || [ -f "$index_backup/none" ]; }
+# move_plan <from> <to>: a pending.json that is there, never over another one.
+move_plan() { [ ! -e "$1/pending.json" ] || { [ ! -e "$2/pending.json" ] && mv "$1/pending.json" "$2/pending.json"; }; }
 backup_index() {
-    if [ ! -d "$work/index-backup" ]; then
-        private_dir "$work/index-backup"
-        if [ -f "$index" ]; then cp -p "$index" "$work/index-backup/index.json"; else : > "$work/index-backup/none"; fi
-    fi
     planted=1
+    index_kept && return
+    # Its plan (what a change left to do) goes first: carried out by a planted index it would remove real games. What
+    # makes the backup whole comes last, at once.
+    private_dir "$index_backup" && move_plan "$state" "$index_backup" \
+        && if [ -f "$index" ]; then cp -p "$index" "$index_backup/index.new" && mv "$index_backup/index.new" "$index_backup/index.json"
+        else : > "$index_backup/none"; fi \
+        || { echo "FAIL: cannot keep $index and $state/pending.json in $index_backup: nothing is planted"; exit 1; }
+}
+# restore_index: the reverse, for a backup that is not whole too; cut short anywhere it can be done again. When it fails
+# the backup stays.
+restore_index() {
+    [ -d "$index_backup" ] || return 0
+    if index_kept; then
+        if [ -f "$index_backup/index.json" ]; then cp -p "$index_backup/index.json" "$index"; else rm -f "$index"; fi \
+            && rm -f "$state/pending.json" && rm -f "$index_backup/index.json" "$index_backup/none"
+    fi && move_plan "$index_backup" "$state" && rm -rf "$index_backup" \
+        || { echo "FAIL: the machine's own index or plan is not back: it is in $index_backup"; return 1; }
 }
 
 # Puts the index and the collection back as they were and restarts the service, then the artwork setting a mode kept.
@@ -453,9 +479,7 @@ unplant() {
     rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"* "${art_dir:?}/$seed_c8-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
-    if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
-    elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
-    rm -rf "$work/index-backup"
+    restore_index || fail=1
     # ident: the table as it was (the one it fetched goes).
     if [ -d "$work/ident-backup" ]; then
         rm -f "$table"
@@ -2520,6 +2544,81 @@ check_drive_location() {
     unplant
 }
 
+# drive-change (RUY-2236, ADR-048 A42). $dr_one is deleted, $dr_two filed under $dr_new; $dr_other is a set nobody names.
+dr_new=snes
+# change_home: a player's files, and the console's folder with its marker, the two games and the set nobody names.
+change_home() {
+    drive_home || return 1
+    as ruya-shell sh -c 'umask 022; mkdir -p "$1/Photos" "$2/$3" "$2/$4" && printf ruya-check-photo > "$1/Photos/one.jpg" && printf ruya-check-two > "$2/$3/two.nes" && printf ruya-check-theirs > "$2/$4/theirs.nes"' \
+        sh "$ram_mp" "$ram_mp/RuyaOS/ROMs" "$sys/$dr_two" "$sys/$dr_other" || { bad "ruya-shell cannot write to the volume at $ram_mp"; return 1; }
+}
+# change_files: every file of the drive but the two games', names and bytes.
+change_files() { (cd "$ram_mp" && find . -type f ! -path "*$dr_one/*" ! -path "*$dr_two/*" -exec sha1sum {} + | sort); }
+# change_folders <id>: where the drive has a folder of that id, its hidden name too.
+change_folders() { (cd "$ram_mp/RuyaOS/ROMs" && find . -name "*$1" | sort | paste -sd' '); }
+# change_plan: how many sets pending.json names.
+change_plan() { python3 -I -c 'import json, os, sys
+print(len(json.load(open(sys.argv[1], encoding="utf-8"))["sets"]) if os.path.exists(sys.argv[1]) else 0)' "$state/pending.json" 2>&1 | tr -d '\r'; }
+change_two() { call ManageList 'a{sv}uu' 1 ids as 1 "$dr_two" 0 1; }
+change_two_there() { change_two | grep -q '^[^w].*"available" b true'; }
+# change_settled: it is available and nothing is left to do (or the fake's "withheld: <the answer>", which ends the wait).
+change_settled() { { change_two_there && [ "$(change_plan)" = 0 ]; } || change_two | grep -q '^withheld: '; }
+# change_kept <when>: what no change may touch is the same, and no change is left to do.
+change_kept() {
+    if [ "$(change_files)" = "$dc_files" ]; then pass "$1, all other files on the drive are the same"
+    else bad "$1, other files on the drive changed: $(diff <(echo "$dc_files") <(change_files) | tr '\n' ' ')"; fi
+    expect "$1, the plan names no set" "$(change_plan)" '^0$'
+}
+# change_two_is <when>: the filed game is in its new system's folder alone, whole, and available.
+change_two_is() {
+    wait_for "$roms_wait" change_settled
+    if change_two_there; then pass "$1, the filed game is available"; else bad "$1, the filed game is not available: '$(change_two)'"; fi
+    expect "$1, its folder is $dr_new's alone" "$(change_folders "$dr_two")" "^\./$dr_new/$dr_two\$"
+    expect "$1, its file is whole" "$(cat "$ram_mp/RuyaOS/ROMs/$dr_new/$dr_two/two.nes" 2>&1 | tr -d '\r')" '^ruya-check-two$'
+}
+# change_cut <when>: the drive is out, and a Delete of the filed game was cut short after its folder got its hidden name.
+change_cut() {
+    { systemctl stop "$unit" \
+        && printf '{"version":1,"sets":[{"dir":"%s","id":"%s","location":"%s"}]}' "$dr_new" "$dr_two" "$dr_place" > "$state/pending.json" \
+        && chown "$gd_user:$gd_user" "$state/pending.json" && chmod 0600 "$state/pending.json" && restart_unit; } \
+        || { bad "$1, $unit did not answer after the restart with a plan"; return; }
+    expect "$1, the service's start keeps the plan" "$(change_plan)" '^1$'
+}
+# change_steps <the volume's name>
+change_steps() {
+    local dc_files
+    change_home || return
+    dc_files="$(change_files)"
+    { write_index "$ram_mp/RuyaOS/ROMs" "$dr_one:drive.nes" "$dr_two:two.nes" && drive_index && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit; } \
+        || { bad "$unit did not answer after the restart with a location in its index"; return; }
+    wait_for "$roms_wait" change_settled
+    expect "$1, SetSystem files a game under $dr_new" "$(shell_call SetSystem ass 1 "$dr_two" "$dr_new")" '^saa\{sv\} "ok" 0$'
+    change_two_is "$1, filed"
+    change_kept "$1, filed"
+    expect "$1, Delete removes the other game" "$(shell_call Delete as 1 "$dr_one")" "^sas \"ok\" 1 \"$dr_one\"\$"
+    expect "$1, deleted, no folder of it is left" "$(change_folders "$dr_one")" '^$'
+    change_kept "$1, deleted"
+    drive_out_and_in "$1, unplugged" true || return
+    change_two_is "$1, plugged in again"
+    expect "$1, plugged in again, the deleted game is not listed" "$(drive_game)" '^saa\{sv\} "ok" 0$'
+    change_kept "$1, plugged in again"
+    as ruya-shell mv "$ram_mp/RuyaOS/ROMs/$dr_new/$dr_two" "$ram_mp/RuyaOS/ROMs/$dr_new/.$dr_two" || { bad "$1, ruya-shell cannot hide the game's folder"; return; }
+    drive_out_and_in "$1, a Delete cut short" change_cut || return
+    change_two_is "$1, back after a Delete cut short"
+    change_kept "$1, back after a Delete cut short"
+}
+check_drive_change() {
+    local kind
+    echo "--- drive-change: games on a drive are filed and deleted (ADR-048 A42, RUY-2236)"
+    backup_index
+    for kind in exfat vfat clean; do
+        ram_ready "$kind" || continue
+        change_steps "$(ram_name "$kind")"
+        ram_unplug
+    done
+    unplant
+}
+
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
 # da_chose: the mode stored its own choice for nes, which the clean-up takes back; without it the player's stays. da_port:
 # the id part of the port the mode installed (vm-play-check.sh romport), "" when there is none to remove.
@@ -2636,12 +2735,12 @@ default-app)
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
     if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
+clean) { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -2659,6 +2758,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = drive-access ] && check_drive_access
 [ "$mode" = check ] || [ "$mode" = drive-attach ] && check_drive_attach
 [ "$mode" = check ] || [ "$mode" = drive-location ] && check_drive_location
+[ "$mode" = check ] || [ "$mode" = drive-change ] && check_drive_change
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 [ "$mode" = check ] || [ "$mode" = art ] && check_art

@@ -6081,6 +6081,68 @@ if tool == "busctl":
                  "free": var("t", 1 << 20 if there and "attach_no_free" not in bugs else 0)}
         print(json.dumps(var("saa{sv}", ["ok", [inside] if "attach_unlisted" in bugs and not there else [inside, drive]])))
         sys.exit(0)
+    def drive_change():
+        """RUY-2236 (drive-change): what the service does with the sets of two games, on the drive's folder."""
+        state = os.path.join(rt, "state")
+        path, plan_p = os.path.join(state, "index.json"), os.path.join(state, "pending.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        home = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "RuyaOS", "ROMs")
+        asked = [e for e in doc["entries"] if e["id"] in args]
+        def save(plan):
+            for to in (path, os.path.join(rt, "loaded-index")):
+                json.dump(doc, open(to, "w", encoding="utf-8"))
+            json.dump({"version": 1, "sets": plan}, open(plan_p, "w", encoding="utf-8"))
+        if member == "SetSystem":
+            # chg_refused: the folder is not moved (EPERM); chg_unmoved: it says it is; chg_plan_left: the plan stays.
+            e, system = asked[0], args[-1]
+            if "chg_refused" in bugs:
+                print('saa{sv} "ok" 1 2 "id" s "%s" "reason" s "failed"' % e["id"])
+                return
+            if "chg_unmoved" not in bugs:
+                os.makedirs(os.path.join(home, system), exist_ok=True)
+                os.rename(os.path.join(home, e["system"], e["id"]), os.path.join(home, system, e["id"]))
+            save([{"dir": system, "id": e["id"], "from": e["system"], "location": place["id"]}] if "chg_plan_left" in bugs else [])
+            e["system"] = system
+            save(json.load(open(plan_p))["sets"])
+            print('saa{sv} "ok" 0')
+        elif member == "Delete":
+            # chg_kept: failed; chg_hidden: the hidden folder stays; chg_wipes: the set nobody names goes too.
+            e = asked[0]
+            if "chg_kept" in bugs:
+                print('sas "failed" 0')
+                return
+            folder = os.path.join(home, e["system"], e["id"])
+            if "chg_hidden" in bugs:
+                os.rename(folder, os.path.join(home, e["system"], "." + e["id"]))
+            else:
+                shutil.rmtree(folder)
+            if "chg_wipes" in bugs:
+                shutil.rmtree(os.path.join(home, e["system"], "c0ffee%026x" % 38))
+            doc["entries"].remove(e)
+            save([])
+            print('sas "ok" 1 "%s"' % e["id"])
+        else:
+            # ManageList. The attach ends a Delete that was cut short; chg_no_settle: it does not; chg_settle_removes: it
+            # removes the set, which the index names.
+            plan = json.load(open(plan_p, encoding="utf-8"))["sets"] if os.path.exists(plan_p) else []
+            if there and plan and not bugs & {"chg_no_settle", "chg_plan_left"}:
+                for one in plan:
+                    hidden = os.path.join(home, one["dir"], "." + one["id"])
+                    if os.path.isdir(hidden):
+                        shutil.rmtree(hidden) if "chg_settle_removes" in bugs else os.rename(hidden, os.path.join(home, one["dir"], one["id"]))
+                save([])
+            if not asked:
+                print('saa{sv} "ok" 0')
+                return
+            e = asked[0]
+            up = there and os.path.isdir(os.path.join(home, e["system"], e["id"]))
+            print('saa{sv} "ok" 1 2 "id" s "%s" "available" b %s' % (e["id"], "true" if up else "false"))
+            if there and (not up or plan and bugs & {"chg_no_settle", "chg_plan_left"}):
+                print('withheld: "available" b true')   # the line the check waits for (ADR-058)
+    if place and member in ("ManageList", "SetSystem", "Delete") and (there or member == "ManageList") \
+            and not bugs & {"attach_never", "attach_any", "attach_stays", "attach_deletes"}:
+        drive_change()
+        sys.exit(0)
     if member == "ManageList" and place:
         print('saa{sv} "ok" 1 2 "id" s "%s" "available" b %s' % ("c0ffee%026x" % 35, "true" if there else "false"))
         if bugs & {"attach_never", "attach_any", "attach_stays"}:
@@ -7703,6 +7765,57 @@ for case in "loc_refused:FAIL: exFAT, added, AddLocation answers 'sss \"failed\"
     roms_case drive-location "$case"
 done
 rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS"
+
+#@@ section roms-drive-change uses roms-fake
+# RUY-2236: drive-change, games on an exFAT, a FAT and an NTFS drive are filed and deleted, and a cut Delete is mended.
+# The machine's own plan is put away meanwhile (every "the plan names no set") and is back afterwards.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+change_plan='{"version":1,"sets":[{"dir":"nes","id":"0000000000000000000000000000beef"}]}'
+printf '%s' "$change_plan" > "$rt/state/pending.json"
+out="$(roms drive-change)"
+for name in exFAT FAT "clean NTFS"; do
+    for want in "$name, SetSystem files a game under snes" "$name, filed, the filed game is available" "$name, filed, its folder is snes's alone" \
+        "$name, filed, all other files on the drive are the same" "$name, filed, the plan names no set" "$name, Delete removes the other game" \
+        "$name, deleted, no folder of it is left" "$name, deleted, all other files on the drive are the same" "$name, plugged in again, its file is whole" \
+        "$name, plugged in again, the deleted game is not listed" "$name, a Delete cut short, the service's start keeps the plan" \
+        "$name, back after a Delete cut short, the filed game is available" "$name, back after a Delete cut short, its folder is snes's alone" \
+        "$name, back after a Delete cut short, the plan names no set"; do
+        expect_contains "roms drive-change: $want" "$out" "PASS: $want"
+    done
+done
+expect_contains "roms drive-change: ends passed" "$out" "ALL CHECKS PASSED"
+[ "$(cat "$rt/state/pending.json")" = "$change_plan" ] \
+    && pass "roms drive-change: the machine's own plan is back" || fail "roms drive-change: the machine's own plan is '$(cat "$rt/state/pending.json" 2>&1)'"
+rm -f "$rt/state/pending.json"
+expect_lacks "roms drive-change: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-change: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-change: left the disk, the kept volume or its index"
+# A run that was killed while it kept or put back the index and the plan: the machine's own plan is lost at no point.
+kept="$rt/work/index-backup"
+for case in "before the plan was put away:state" "after the plan was put away:kept" "after the plan was put back:state"; do
+    rm -rf "$kept" "$rt/state/pending.json"; mkdir -p "$kept"
+    if [ "${case##*:}" = state ]; then printf '%s' "$change_plan" > "$rt/state/pending.json"; else printf '%s' "$change_plan" > "$kept/pending.json"; fi
+    out="$(roms clean)"
+    [ "$(cat "$rt/state/pending.json" 2>&1)" = "$change_plan" ] && [ ! -e "$kept" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+        && pass "roms clean: killed ${case%:*}, the plan and the index are the machine's own" || fail "roms clean: killed ${case%:*}, the plan or the index is not back: $out"
+done
+# Two plans: neither is written over, and nothing is planted.
+mkdir -p "$kept"; printf other > "$kept/pending.json"
+out="$(roms drive-change)"
+expect_contains "roms drive-change: a plan that cannot be put away stops it" "$out" "nothing is planted"
+expect_lacks "roms drive-change: it stops before the first drive" "$out" "exFAT"
+[ "$(cat "$rt/state/pending.json")" = "$change_plan" ] && [ "$(cat "$kept/pending.json")" = other ] \
+    && pass "roms drive-change: both plans are left as they were" || fail "roms drive-change: a plan was lost"
+rm -rf "$kept" "$rt/state/pending.json"
+# Two bugs that break lines of their own share a run.
+for case in "chg_refused,chg_kept:FAIL: exFAT, SetSystem files a game under snes" "chg_refused,chg_kept:FAIL: exFAT, Delete removes the other game" \
+    "chg_unmoved,chg_wipes:FAIL: exFAT, filed, its folder is snes's alone" "chg_unmoved,chg_wipes:FAIL: clean NTFS, deleted, other files on the drive changed" \
+    "chg_plan_left,chg_hidden:FAIL: exFAT, filed, the plan names no set" "chg_plan_left,chg_hidden:FAIL: FAT, deleted, no folder of it is left" \
+    "chg_no_settle:FAIL: exFAT, back after a Delete cut short, the filed game is not available" \
+    "chg_settle_removes:FAIL: exFAT, back after a Delete cut short, its file is whole"; do
+    roms_case drive-change "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json"
 
 #@@ section roms-room uses roms-fake
 # RUY-2204: room, a big game's import measured while the mover files it.

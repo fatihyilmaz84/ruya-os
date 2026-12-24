@@ -18,6 +18,14 @@
 //! formatted again is not either. Of two drives with one UUID (a byte for byte copy) the first attached
 //! keeps the location.
 //!
+//! Then, before the location counts as there, the sets the plan names at it are put where the index says
+//! (`drive_sets::settle`: a Delete or a SetSystem that was cut short). A look that finds the drive still
+//! attached does the same for what is still planned. While another change of the drives is at work this
+//! waits for a later look, and the location is there all the same, without the sets that are not where
+//! the index says. That change may have just these aside, so the later look lists the drive again
+//! ([`Attached::in_doubt`]). It is asked for when that change ends (`collection::Placing`), however long
+//! that took.
+//!
 //! **Presence** is the unique id of the drive's mount (`STATX_MNT_ID_UNIQUE`, `ruya_fs`), as it was when
 //! it was attached. Every open compares it ([`open_attached`]): another drive under the same name, and
 //! the same drive mounted again, have another one. Without such ids (before Linux 6.8) no drive is
@@ -35,6 +43,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -44,6 +53,8 @@ use ruya_fs::Dir;
 
 use crate::changes::ChangedIds;
 use crate::collection::Shared;
+use crate::drive_sets::{self, DriveSets, Settled};
+use crate::fsio::StateStore;
 use crate::index::{Entry, Index, Place};
 use crate::layout;
 use crate::volume::Volume;
@@ -59,6 +70,10 @@ pub const MAX_MARKER: u64 = 4096;
 pub const MAX_LISTED: usize = 100_000;
 /// How long the listings of one drive may take; what is not listed by then counts as there.
 pub const LIST_TIME: Duration = Duration::from_secs(30);
+/// How long settling the planned sets on one drive, or those of one change, may take
+/// (`drive_sets::settle`): no set is begun after it. The others stay planned for the next look, and are
+/// not available until then.
+pub const SETTLE_TIME: Duration = Duration::from_secs(30);
 
 /// When a drive that did not open or read is looked at again, each time after the look before.
 pub const RETRY_AFTER: [Duration; 3] = [
@@ -132,6 +147,9 @@ pub struct Attached {
     pub read_only: bool,
     /// The entries at the location whose folder was not on the drive.
     pub gone: HashSet<String>,
+    /// It was listed while a change of the drives was at work, which may have had a set of `gone` aside
+    /// for a moment: the next look lists it again.
+    pub in_doubt: bool,
 }
 
 impl Attached {
@@ -205,12 +223,26 @@ impl Presence {
     }
 
     /// [`Self::attach`] for a look. What it found gone may be older than what is known of the mount
-    /// (an AddLocation that listed the drive meanwhile): on the same mount that stays.
-    fn attach_found(&mut self, id: &str, mut at: Attached) {
-        if let Some(known) = self.at(id).filter(|known| known.mount == at.mount) {
+    /// (an AddLocation that listed the drive meanwhile): on the same mount that stays, unless it is in
+    /// doubt, but for the sets that were `settled` now.
+    fn attach_found(&mut self, id: &str, mut at: Attached, settled: &Settled) {
+        let known = self.at(id).filter(|known| known.mount == at.mount);
+        if let Some(known) = known.filter(|known| !known.in_doubt) {
             at.gone = known.gone.clone();
+            at.in_doubt = false;
         }
+        let mounted = at.mounted();
         self.attach(id, at);
+        self.settled(id, &mounted, settled);
+    }
+
+    /// What was `settled` at the location `id`, on the mount `on`: nothing when that is not the mount it
+    /// is attached on.
+    pub(crate) fn settled(&mut self, id: &str, on: &Mounted, settled: &Settled) {
+        if let Some(at) = self.attached.get_mut(id).filter(|at| at.mounted() == *on) {
+            at.gone.retain(|id| !settled.there.contains(id));
+            at.gone.extend(settled.gone.iter().cloned());
+        }
     }
 
     /// The location `id` is not on the volume `seen` after all.
@@ -471,47 +503,106 @@ fn gone_from(
     gone
 }
 
+/// What a look at a volume found.
+struct Found<'a> {
+    at: Attached,
+    settled: Settled,
+    /// Held until the location counts as there: no change of its sets runs before that.
+    _placing: Option<MutexGuard<'a, ()>>,
+}
+
 /// Look for `place` on the volume `seen` (module docs): what to attach, or why it is not there.
-fn attach_on(
-    shared: &Shared,
+fn attach_on<'a>(
+    shared: &'a Shared,
     drives: &impl DriveSource,
+    store: &mut dyn StateStore,
     place: &Place,
     seen: &Seen,
-) -> Result<Attached, Miss> {
+) -> Result<Found<'a>, Miss> {
     let begun = Instant::now();
     // Devices1 lists it as mounted, so whatever keeps it from opening can pass.
     let drive = drives
         .open(&seen.folder)
         .map_err(|e| Miss::Unread(format!("it does not open: {}", plain(&e.to_string()))))?;
-    let unusable = |_| Miss::NotIt("the collection is not read".to_owned());
-    let (before, sets) = {
-        let c = shared.read().map_err(unusable)?;
-        let before = c.presence().at(&place.id).cloned();
-        (before, sets_at(c.index().map_err(unusable)?, &place.id))
+    let before = {
+        let c = shared
+            .read()
+            .map_err(|_| Miss::NotIt("the collection is not read".to_owned()))?;
+        c.presence().at(&place.id).cloned()
     };
-    let gone = match before {
+    let mut found = Found {
+        at: Attached {
+            seen: seen.clone(),
+            mount: drive.mount,
+            read_only: drive.read_only,
+            gone: HashSet::new(),
+            in_doubt: false,
+        },
+        settled: Settled::default(),
+        _placing: None,
+    };
+    let known = before.filter(|at| at.mount == drive.mount);
+    let is_known = known.is_some();
+    if let Some(at) = known {
+        found.at.gone = at.gone;
+        found.at.in_doubt = at.in_doubt;
+    }
+    let planned = drive_sets::planned_at(&*store, &place.id);
+    if is_known && !planned && !found.at.in_doubt {
         // The mount it was attached on: nothing on it is looked at again.
-        Some(at) if at.mount == drive.mount => at.gone,
-        _ => {
-            let home = drive.home().map_err(|e| Miss::of(HOME, &e))?;
-            check_marker(&home, &place.id)?;
-            let there = || shared.read().is_ok_and(|c| c.presence().sees(seen));
-            let stop = || begun.elapsed() >= LIST_TIME || !there();
-            gone_from(&home, sets, MAX_LISTED, &stop)
+        return Ok(found);
+    }
+    if planned || found.at.in_doubt {
+        // Before anything is read, so that no change of its sets runs from the marker to the attach.
+        found._placing = shared.try_placing_to_look().ok();
+        if found._placing.is_none() {
+            found.settled.again = true;
+            if is_known {
+                return Ok(found);
+            }
         }
+    }
+    let home = drive.home().map_err(|e| Miss::of(HOME, &e));
+    let home = home.and_then(|home| check_marker(&home, &place.id).map(|()| home));
+    let home = match home {
+        Err(Miss::Unread(why)) if is_known => {
+            eprintln!("ruya-gamedata: the planned sets on a drive wait: {why}");
+            found.settled.again = true;
+            return Ok(found);
+        }
+        home => home?,
     };
-    Ok(Attached {
-        seen: seen.clone(),
-        mount: drive.mount,
-        read_only: drive.read_only,
-        gone,
-    })
+    let mut fs = DriveSets::new(drives, found.at.mounted(), home);
+    let is_waiting = found.settled.again;
+    if planned && !is_waiting {
+        let begun = Instant::now();
+        let stop = || begun.elapsed() >= SETTLE_TIME;
+        found.settled = drive_sets::settle(shared, store, &place.id, &mut fs, None, &stop);
+    }
+    if !is_known || found.at.in_doubt {
+        found.at.in_doubt = is_waiting;
+        // After the settling: what is not where the index says now is gone.
+        let sets = shared
+            .read()
+            .and_then(|c| Ok(sets_at(c.index()?, &place.id)))
+            .map_err(|_| Miss::NotIt("the collection is not read".to_owned()))?;
+        let there = || shared.read().is_ok_and(|c| c.presence().sees(seen));
+        let stop = || begun.elapsed() >= LIST_TIME || !there();
+        found.at.gone = gone_from(fs.home(), sets, MAX_LISTED, &stop);
+    }
+    Ok(found)
 }
 
 /// Look at every location of the index on the volumes Devices1 listed last (module docs), and tell
-/// `announce` what changed, once for each drive; whether a drive did not open or read, so that another
-/// look may find it. Blocking, for as long as a drive takes; no lock is held meanwhile.
-pub fn look(shared: &Shared, drives: &impl DriveSource, announce: &dyn Fn(News)) -> bool {
+/// `announce` what changed, once for each drive; whether a drive did not open or read, or a set the plan
+/// in `store` names there is not settled, so that another look may do it. Blocking, for as long as a
+/// drive takes; no lock another call waits for is held meanwhile.
+pub fn look(
+    shared: &Shared,
+    drives: &impl DriveSource,
+    store: &mut dyn StateStore,
+    announce: &dyn Fn(News),
+) -> bool {
     let mut unread = false;
     let places = match shared.read() {
         Ok(c) => c.index().map(|i| i.places().to_vec()).unwrap_or_default(),
@@ -523,26 +614,30 @@ pub fn look(shared: &Shared, drives: &impl DriveSource, announce: &dyn Fn(News))
             Err(_) => return false,
         };
         for seen in &candidates {
-            let found = attach_on(shared, drives, place, seen);
-            if let Err(miss) = &found {
-                let volume = plain(&seen.volume);
-                let why = match miss {
-                    Miss::Unread(why) => {
-                        unread = true;
-                        why
-                    }
-                    Miss::NotIt(why) => why,
-                };
-                eprintln!(
-                    "ruya-gamedata: location {} is not on {volume}: {why}",
-                    place.id
-                );
+            let found = attach_on(shared, drives, store, place, seen);
+            match &found {
+                Ok(found) => unread |= found.settled.again,
+                Err(miss) => {
+                    let volume = plain(&seen.volume);
+                    let why = match miss {
+                        Miss::Unread(why) => {
+                            unread = true;
+                            why
+                        }
+                        Miss::NotIt(why) => why,
+                    };
+                    eprintln!(
+                        "ruya-gamedata: location {} is not on {volume}: {why}",
+                        place.id
+                    );
+                }
             }
             let attached = found.is_ok();
-            let news = shared.change_presence(|presence| match found {
-                Ok(at) => presence.attach_found(&place.id, at),
+            let news = shared.change_presence(|presence| match &found {
+                Ok(found) => presence.attach_found(&place.id, found.at.clone(), &found.settled),
                 Err(_) => presence.detach(&place.id, seen),
             });
+            drop(found);
             if let Ok(news) = news {
                 announce(news);
             }
@@ -556,11 +651,12 @@ pub fn look(shared: &Shared, drives: &impl DriveSource, announce: &dyn Fn(News))
 
 /// The loop of the thread that looks: once for each time it was asked, however often it was asked
 /// while it looked, and after each of the times `retry_after` for as long as a drive that is listed
-/// did not open or read. It ends with the sender.
+/// did not open or read, or has a set that is not settled. It ends with the sender.
 pub fn run(
     asked: &std::sync::mpsc::Receiver<()>,
     shared: &Shared,
     drives: &impl DriveSource,
+    store: &mut dyn StateStore,
     retry_after: &[Duration],
     announce: &dyn Fn(News),
 ) {
@@ -580,7 +676,7 @@ pub fn run(
             Err(Timeout) => {}
             Err(Disconnected) => return,
         }
-        let unread = look(shared, drives, announce);
+        let unread = look(shared, drives, store, announce);
         wait = if unread { waits.next() } else { None };
     }
 }
@@ -593,6 +689,7 @@ pub(crate) mod tests {
     use super::{marker_text as marker, *};
     use crate::changes::MAX_SIGNAL_IDS;
     use crate::collection::Collection;
+    use crate::fsio::StateDir;
     use crate::index::tests::{doc_with, entry_json, id, place_json, placed};
     use crate::status::Status;
     use crate::testsupport::{systems, volume, MEDIA, PLACE, PLACE_UUID};
@@ -605,7 +702,13 @@ pub(crate) mod tests {
         pub(crate) mounts: RefCell<BTreeMap<String, u64>>,
         pub(crate) read_only: bool,
         opened: RefCell<Vec<String>>,
+        /// How many opens there were since [`Drives::on_open`].
+        pub(crate) opens: std::cell::Cell<usize>,
+        on_open: RefCell<OnOpen>,
     }
+
+    /// What happens before the n-th open (1: the first) of a drive.
+    type OnOpen = Box<dyn Fn(&Drives, usize) + Send>;
 
     impl Drives {
         pub(crate) fn new() -> Drives {
@@ -614,7 +717,15 @@ pub(crate) mod tests {
                 mounts: RefCell::default(),
                 read_only: false,
                 opened: RefCell::default(),
+                opens: Default::default(),
+                on_open: RefCell::new(Box::new(|_, _| ())),
             }
+        }
+
+        /// From now on `then` runs before each open.
+        pub(crate) fn on_open(&self, then: impl Fn(&Drives, usize) + Send + 'static) {
+            self.opens.set(0);
+            *self.on_open.borrow_mut() = Box::new(then);
         }
 
         /// Mount a drive at `folder`: a location's home with `marker`, and these set folders in it.
@@ -647,6 +758,8 @@ pub(crate) mod tests {
     impl DriveSource for Drives {
         fn open(&self, folder: &str) -> io::Result<OpenDrive> {
             self.opened.borrow_mut().push(folder.to_owned());
+            self.opens.set(self.opens.get() + 1);
+            (self.on_open.borrow())(self, self.opens.get());
             let mount = self.mounts.borrow().get(folder).copied();
             Ok(OpenDrive {
                 mount: mount.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
@@ -679,8 +792,16 @@ pub(crate) mod tests {
     /// One look: every news of it.
     pub(crate) fn look_at(shared: &Shared, drives: &Drives) -> Vec<News> {
         let news = RefCell::new(Vec::new());
-        look(shared, drives, &|n| news.borrow_mut().push(n));
+        look(shared, drives, &mut no_plan(), &|n| {
+            news.borrow_mut().push(n)
+        });
         news.into_inner()
+    }
+
+    /// A state folder without a plan.
+    fn no_plan() -> StateDir {
+        // Its handle outlives the folder, and nothing is there to read.
+        StateDir::open(tempfile::tempdir().unwrap().path()).unwrap()
     }
 
     /// The Devices1 volume the location is on.
@@ -918,16 +1039,54 @@ pub(crate) mod tests {
             mount,
             read_only: false,
             gone: gone.iter().cloned().collect(),
+            in_doubt: false,
         };
         c.change_presence(|p| p.attach(PLACE, at(7, &[id(2)])))
             .unwrap();
         assert_eq!(reach(&c, 2), Reach::Gone);
-        let news = c.change_presence(|p| p.attach_found(PLACE, at(7, &[])));
+        let news = c.change_presence(|p| p.attach_found(PLACE, at(7, &[]), &Settled::default()));
         assert_eq!(news.unwrap(), News::default());
         assert_eq!(reach(&c, 2), Reach::Gone);
-        c.change_presence(|p| p.attach_found(PLACE, at(8, &[])))
+        c.change_presence(|p| p.attach_found(PLACE, at(8, &[]), &Settled::default()))
             .unwrap();
         assert_eq!(reach(&c, 2), Reach::Here);
+        // A first attach that was too slow to list the drive has what its settling found gone.
+        let settled = Settled {
+            gone: HashSet::from([id(2)]),
+            ..Settled::default()
+        };
+        see(&c, &[]);
+        see(&c, std::slice::from_ref(&stick));
+        c.change_presence(|p| p.attach_found(PLACE, at(8, &[]), &settled))
+            .unwrap();
+        assert_eq!(reach(&c, 2), Reach::Gone);
+    }
+
+    /// A drive that was listed while a change had a set aside is listed again by the next look, also when
+    /// the change ended, and told the presence, before the listing was taken in: nothing is planned then.
+    #[test]
+    fn a_listing_in_doubt_is_made_again() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let stick = volume("sdb1", PLACE_UUID, "STICK");
+        see(&c, std::slice::from_ref(&stick));
+        let at = Attached {
+            seen: Seen::of(&stick, Path::new(MEDIA)).unwrap(),
+            mount: 7,
+            read_only: false,
+            gone: HashSet::from([id(2)]),
+            in_doubt: true,
+        };
+        c.change_presence(|p| p.attach(PLACE, at)).unwrap();
+        let placing = c.try_placing().unwrap();
+        assert!(look(&c, &drives, &mut no_plan(), &|_| ()), "not yet");
+        assert_eq!(reach(&c, 2), Reach::Gone);
+        drop(placing);
+        let news = look_at(&c, &drives);
+        assert_eq!(news[0].entries, crate::testsupport::changed(&[id(2)]));
+        assert_eq!(reach(&c, 2), Reach::Here);
+        assert!(!c.read().unwrap().presence().at(PLACE).unwrap().in_doubt);
     }
 
     /// What is not read whole counts as there, so a slow or huge drive hides no game.
@@ -995,7 +1154,11 @@ pub(crate) mod tests {
         see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
         let (tell, told) = mpsc::channel();
         let looking = Arc::clone(&c);
-        std::thread::spawn(move || run(&asked, &looking, &slow, &[], &|n| tell.send(n).unwrap()));
+        std::thread::spawn(move || {
+            run(&asked, &looking, &slow, &mut no_plan(), &[], &|n| {
+                tell.send(n).unwrap()
+            })
+        });
         c.look_again();
         opens.recv().unwrap();
         assert_eq!(c.open_entry(&Inside, &id(1)).map(|m| m.len()), Ok(1));
@@ -1051,7 +1214,7 @@ pub(crate) mod tests {
         let looking = Arc::clone(&c);
         let thread = std::thread::spawn(move || {
             let after = [Duration::from_millis(1); 3];
-            run(&asked, &looking, &flaky, &after, &|n| {
+            run(&asked, &looking, &flaky, &mut no_plan(), &after, &|n| {
                 if !listed {
                     see(&looking, &[]);
                 }
@@ -1087,11 +1250,20 @@ pub(crate) mod tests {
         let c = shared(&game());
         see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
         let drives = Drives::new();
-        assert!(look(&c, &drives, &|_| ()), "it does not open");
+        assert!(
+            look(&c, &drives, &mut no_plan(), &|_| ()),
+            "it does not open"
+        );
         drives.mount("STICK", 7, &marker(&id(9)), &[]);
-        assert!(!look(&c, &drives, &|_| ()), "another marker");
+        assert!(
+            !look(&c, &drives, &mut no_plan(), &|_| ()),
+            "another marker"
+        );
         std::fs::remove_dir_all(drives.home("STICK")).unwrap();
-        assert!(!look(&c, &drives, &|_| ()), "no folder of the console");
+        assert!(
+            !look(&c, &drives, &mut no_plan(), &|_| ()),
+            "no folder of the console"
+        );
         let hung = io::Error::from_raw_os_error(5);
         assert!(matches!(Miss::of(MARKER, &hung), Miss::Unread(_)));
     }
