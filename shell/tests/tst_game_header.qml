@@ -209,8 +209,25 @@ Item {
             compare(play.mapToItem(screen, 0, 0).x, 408)
             compare(play.mapToItem(screen, 0, 0).y, 618)
             compare(head.textWidth, 840)
-            const facts = head.factsLabel.mapToItem(screen, 0, head.factsLabel.height).y
+            const facts = head.factsLabel.parent.mapToItem(screen, 0, head.factsLabel.parent.height).y
             compare(facts, 618 - Theme.spaceM)
+        }
+
+        // The lines stand in the design's line boxes, whatever the font needs: a platform whose font is a pixel higher moves nothing.
+        function test_the_lines_take_their_line_boxes_not_the_fonts_height() {
+            const screen = make({}, { summary: "A harbour town, a lantern and a very long night.", status: lines(2) })
+            const block = part(screen, "gameHeaderLines")
+            const wanted = 110 + (8 + 36) + (16 + 40) + (16 + 30 + 8 + 30)
+            compare(block.height, wanted)
+            for (const [label, box] of [[screen.header.factsLabel, 8 + 36], [screen.header.summaryLabel, 16 + 40], [part(screen, "line0"), 30], [part(screen, "line1"), 30]]) {
+                verify(label.visible)
+                label.font.pixelSize = 38
+                label.text = "Tin"
+                verify(label.height > box, "a font higher than the line box: " + label.height)
+            }
+            settle(screen)
+            compare(block.height, wanted)
+            compare(screen.header.roomStep, 0)
         }
 
         // A 10 % safe area: the cover moves up with the hint shade and keeps its size.

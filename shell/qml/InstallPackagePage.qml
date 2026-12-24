@@ -495,19 +495,25 @@ Page {
                     font.pixelSize: Theme.typeCaption * page.u
                 }
 
-                Text {
-                    objectName: "installSummary"
-                    visible: page.info !== null && text !== ""
+                LineBox {
+                    line: summaryText
                     width: parent.width
-                    textFormat: Text.PlainText      // the package's own text
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 40 * page.u         // token-ok: AppDetailPage's summary
-                    text: page.info ? (page.info.summary ?? "") : ""
-                    color: Theme.text
-                    font.pixelSize: Theme.typeBody * page.u
+                    visible: page.info !== null && summaryText.text !== ""
+
+                    Text {
+                        id: summaryText
+                        objectName: "installSummary"
+                        width: parent.width
+                        textFormat: Text.PlainText      // the package's own text
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 40 * page.u         // token-ok: AppDetailPage's summary
+                        text: page.info ? (page.info.summary ?? "") : ""
+                        color: Theme.text
+                        font.pixelSize: Theme.typeBody * page.u
+                    }
                 }
 
                 // The buttons, or the progress in their place.
