@@ -1455,6 +1455,8 @@ out="$(runlost "" "work-probe: session=known apps=a restart=asks")"
 expect_contains "services-lost: a shell that goes on saying what it knew fails" "$out" "FAIL: ruya-session is away: the shell says that it does not know: not within 20 s; the shell's last word: work-probe: session=known"
 out="$(runlost "work-probe: session=unknown apps=a restart=asks" "")"
 expect_contains "services-lost: a shell that never asks again fails" "$out" "FAIL: ruya-session is back: the shell knows again, and what it says is right: not within 60 s"
+out="$(runlost $'work-probe: session=known apps=a restart=asks\nwork-probe: session=unknown apps=a restart=asks' "")"
+expect_contains "services-lost: what the shell said before it lost the service is not its word once it is back" "$out" "FAIL: ruya-session is back"
 out="$(runlost "work-probe: session=unknown apps=a restart=asks" "work-probe: session=known apps= restart=acts")"
 expect_contains "services-lost: a shell that lost the app fails" "$out" "FAIL: ruya-session is back"
 grep -q '^# modes:.* services-lost ' "$here/vm-session-check.sh" && grep -q '^services-lost)$' "$here/vm-session-check.sh" \
