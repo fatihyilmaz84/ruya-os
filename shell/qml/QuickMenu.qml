@@ -1274,10 +1274,7 @@ Item {
                                         if (!action.isItem)
                                             return ""
                                         const it = action.row.item
-                                        return (it.icon ?? "") !== "" ? it.icon
-                                             : it.kind === "success" ? "check_circle"
-                                             : it.kind === "warning" ? "warning"
-                                             : it.kind === "error" ? "error" : "info"
+                                        return (it.icon ?? "") !== "" ? it.icon : Notifications.kindGlyph(it.kind)
                                     }
                                 }
                             }
