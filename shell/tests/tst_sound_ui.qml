@@ -192,6 +192,12 @@ Item {
             tryCompare(bed, "fade", 1, 3000)
             Audio.setChannelVolume("ambient", 50)
             tryVerify(() => Math.abs(bed.outputVolume - 0.5 * SoundThemes.ambientGain) < 0.02, 2000, "level " + bed.outputVolume)
+            for (const i of [0, 1]) {
+                const voice = bed.player(i)
+                compare(voice.sound.player, voice, "the shell plays the voice's sound (RUY-2201)")
+                fuzzyCompare(voice.sound.volume, bed.outputVolume * voice.share, 0.001)
+                verify(voice.sound.muted, "a test run opens no connection")
+            }
             Audio.setChannelVolume("ambient", 0)
             tryCompare(bed, "wantsSound", false)
             tryVerify(() => bed.fade === 0, 3000, "faded out")

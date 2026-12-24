@@ -12820,6 +12820,48 @@ done
 grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
     && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
 
+#@@ section sounds-restart
+# RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the
+# level, whether the server was killed (yes or no), the shell's pid; the variant is what goes wrong.
+echo "== vm-sounds-check.sh: the bed over a restart of the sound server (RUY-2201) =="
+sr="$tmp/sounds-restart"; mkdir -p "$sr/bin"
+cat > "$sr/bin/pw-dump" <<'EOF'
+#!/usr/bin/env bash
+name="Ambient sound"; state=running
+[ "$SR_VARIANT" != idle ] || state=idle
+[ "$SR_VARIANT" != cue-only ] || name="QtmPulseStream-7-1"
+if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then echo '[]'; exit; fi
+if [ "$(cat "$SR/killed")" = yes ] && [ "$SR_VARIANT" = silent ]; then echo '[]'; exit; fi
+printf '[{"id": 9, "type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}]' "$state" "$name"
+EOF
+chmod +x "$sr/bin/pw-dump"
+srun() { # <variant> <function>
+    echo no > "$sr/killed"; echo 40 > "$sr/level"; echo 7 > "$sr/pid"
+    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^bed_streams() /p; /^bed_running() /p; /^bed_gone() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; as_shell() { "$@"; }
+        wait_for() { shift; "$@"; }
+        shell_pid() { cat "$SR/pid"; }
+        ambient_level() { cat "$SR/level"; }
+        set_ambient() { echo "$1" > "$SR/level"; [ "$(cat "$SR/killed")" = no ] || [ "$SR_VARIANT" != dies ] || echo 8 > "$SR/pid"; }
+        kill_sound_server() { echo yes > "$SR/killed"; [ "$SR_VARIANT" != no-server ]; }
+        [ "$SR_VARIANT" != level-0 ] || echo 0 > "$SR/level"
+        '"$2"
+}
+out="$(srun good bed_over_a_restart)"
+expect_contains "sounds restart: the bed comes back" "$out" "PASS: the bed sounds again after its sound server was killed"
+expect_contains "sounds restart: the same shell" "$out" "PASS: the shell lived through it (pid 7)"
+expect_lacks "sounds restart: nothing fails" "$out" "FAIL"
+[ "$(cat "$sr/killed") $(cat "$sr/level")" = "yes 40" ] && pass "sounds restart: the server was killed and the level is back" || fail "sounds restart: no kill, or the level is not back"
+expect_contains "sounds restart: a shell that died" "$(srun dies bed_over_a_restart)" "FAIL: the shell did not live through it: pid 7 is now '8'"
+expect_contains "sounds restart: a bed that stays silent" "$(srun silent bed_over_a_restart)" "FAIL: no running ambient stream 20 s after"
+expect_contains "sounds restart: no server to kill" "$(srun no-server bed_over_a_restart)" "FAIL: there was no pipewire-pulse to kill"
+expect_contains "sounds restart: a level of 0 is no bed" "$(srun level-0 bed_over_a_restart)" "FAIL: the Ambient level is '0'"
+expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_over_a_restart)" "FAIL: the bed still has a stream with its level at 0"
+[ "$(cat "$sr/killed") $(cat "$sr/level")" = "no 40" ] && pass "sounds restart: then the level is put back and nothing killed" || fail "sounds restart: a bed that does not stop leaves the level at 0"
+expect_contains "sounds: the bed is found by its name" "$(srun good 'bed_running && echo yes')" "yes"
+for variant in idle cue-only; do expect_lacks "sounds: $variant is no running bed" "$(srun $variant 'bed_running && echo yes')" "yes"; done
+grep -q 'name: "Ambient sound"' "$here/../shell/qml/AmbientLoop.qml" && pass "sounds: the bed has that name in AmbientLoop.qml" || fail "sounds: AmbientLoop.qml names its stream otherwise"
+
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and
 # free-space-wsl.sh and ci-shell-linux.sh refuse during one), proved on command lines as /proc shows them: the real builds, and the

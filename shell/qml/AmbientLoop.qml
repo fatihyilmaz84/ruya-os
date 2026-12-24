@@ -57,8 +57,13 @@ Item {
         // This player's share of the bed: 1 alone, fading to 0 while the other comes in.
         readonly property real share: bed.current === voice.index ? 1 - bed.blend : bed.blend
         source: SoundThemes.dry ? "" : SoundThemes.ambientUrl
-        audioOutput: AudioOutput { volume: bed.outputVolume * voice.share }
         loops: MediaPlayer.Once
+        readonly property PlayerSound sound: PlayerSound {
+            player: voice
+            name: "Ambient sound"       // for a mixer, not for the player: untranslated
+            volume: bed.outputVolume * voice.share
+            muted: SoundThemes.dry
+        }
     }
     Voice { id: voiceA; index: 0 }
     Voice { id: voiceB; index: 1 }
@@ -70,8 +75,8 @@ Item {
         first.position = SoundThemes.ambientLoopStart
         first.play()
     }
-    // Stopped, not paused: a paused player keeps its audio output (a silent PipeWire stream, decoder
-    // wake-ups) open for as long as an app is in front (T-376). The next start begins the loop again.
+    // Stopped, not paused: a paused player keeps its decoder open for as long as an app is in front (T-376). The
+    // next start begins the loop again.
     function stopLoop() {
         stopCount++
         cross.stop()

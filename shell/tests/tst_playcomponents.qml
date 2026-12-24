@@ -577,6 +577,7 @@ Item {
             const v = openTrailer(r)
             const player = v.trailerPlayer.player
             tryCompare(player, "playbackState", 1)
+            compare(v.trailerPlayer.sound.player, player, "the shell plays its sound (RUY-2201)")
             keyClick(Qt.Key_Return)
             tryCompare(player, "playbackState", 2)           // PausedState
             compare(v.modalHints[0].text, "Play")

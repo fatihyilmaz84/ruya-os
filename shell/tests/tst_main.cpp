@@ -2,6 +2,7 @@
 #include "CueOutput.h"
 #include "DeviceSettings.h"
 #include "FakeCueStream.h"
+#include "FakeSoundServer.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
 #include "GameDataImport.h"
@@ -13,6 +14,8 @@
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
+#include "PlayerSound.h"
+#include "SoundConnection.h"
 #include "SoundCue.h"
 #include "SoundThemeCheck.h"
 #include "TestKitUiFs.h"
@@ -741,6 +744,56 @@ static QString checkSoundCue()
     return *heard == once ? QString() : QStringLiteral("%1 samples heard, not %2").arg(int(*heard)).arg(once);
 }
 
+// A player's sound reaches the sound server at its level, ends with the player, and is there again after the server was
+// gone; a muted one connects to nothing (RUY-2201). Returns "" or what went wrong; tst_sounds.qml asserts it.
+static QString checkPlayerSound()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("long.wav"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return QStringLiteral("no temporary file");
+    file.write(cueWav(QList<qint16>(30 * 48000 * 2, 16384), 2, 48000));     // 30 s at 0.5
+    file.close();
+
+    FakeSoundWorld world;
+    const std::shared_ptr<SoundConnection> connection = SoundConnection::shared(world.opener());
+    if (!world.server)
+        return QStringLiteral("something holds a connection already");
+    const auto heard = [&world] { return world.hear(480).contains(0.25f); };        // at half volume
+
+    QMediaPlayer player;
+    PlayerSound sound;
+    sound.setMuted(true);
+    sound.setPlayer(&player);
+    sound.setVolume(0.5);
+    player.setSource(QUrl::fromLocalFile(path));
+    player.play();
+    if (!QTest::qWaitFor([&] { return player.position() > 0; }))
+        return QStringLiteral("the player does not play");
+    if (world.attempts != 0)
+        return QStringLiteral("a muted player connected");
+    player.stop();
+    sound.setMuted(false);
+    if (world.attempts != 0)
+        return QStringLiteral("a stopped player connected");
+    player.play();
+    if (!QTest::qWaitFor(heard))
+        return QStringLiteral("the player was not heard");
+    world.die();
+    world.mode = FakeSoundWorld::Up;
+    if (!QTest::qWaitFor(heard))
+        return QStringLiteral("not heard after the server was gone");
+    player.pause();
+    if (!world.live.isEmpty())
+        return QStringLiteral("a paused player has a stream");
+    player.play();
+    if (!QTest::qWaitFor(heard))
+        return QStringLiteral("not heard after a pause");
+    player.stop();
+    return world.live.isEmpty() ? QString() : QStringLiteral("a stopped player has a stream");
+}
+
 // DeviceSettings.wallpaper and wallpaperDim survive a restart (T-208), and a stored value that is not
 // a wallpaper id (a path, a value out of range) falls back. Same hermetic store as above.
 // Returns "" or what went wrong; tst_wallpaper.qml asserts it (`wallpaperPersistence`).
@@ -917,7 +970,7 @@ private:
     QHash<QByteArray, int> m_hits;
 };
 
-// checkSoundCue() for tst_sounds.qml only (`soundCueCheck.run()`): it waits.
+// checkSoundCue() and checkPlayerSound() for tst_sounds.qml only (`soundCueCheck`): they wait.
 class SoundCueCheck : public QObject
 {
     Q_OBJECT
@@ -925,6 +978,7 @@ class SoundCueCheck : public QObject
 public:
     using QObject::QObject;
     Q_INVOKABLE QString run() const { return checkSoundCue(); }
+    Q_INVOKABLE QString runPlayer() const { return checkPlayerSound(); }
 };
 
 class Setup : public QObject

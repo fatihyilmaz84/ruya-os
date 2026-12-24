@@ -314,6 +314,11 @@ Item {
             compare(soundCueCheck.run(), "")
         }
 
+        // A MediaPlayer's sound, from the QML type to the server (RUY-2201); the connection has its own tests there too.
+        function test_a_players_sound_is_heard() {
+            compare(soundCueCheck.runPlayer(), "")
+        }
+
         function test_the_toggle_cue_follows_the_direction() {
             const on = SoundPlayer.toggleOnCount
             const off = SoundPlayer.toggleOffCount
