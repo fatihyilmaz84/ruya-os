@@ -13,6 +13,12 @@
 //! Everything read here was written by a sandboxed app, or can have been changed by code that runs
 //! as the profile. No reader panics on it, follows a link or takes more than its limit.
 
+/// The apps' folders below a profile's home.
+pub const APPS: &str = ".var/app";
+/// The stores of their versions below it, one folder an app (08 §3.5): where `StateDirectory=ruyaos/saves/<app-id>` of
+/// the agent's unit is.
+pub const STORES: &str = ".local/state/ruyaos/saves";
+
 pub mod answer;
 pub mod files;
 #[cfg(any(test, feature = "fixtures"))]

@@ -333,8 +333,9 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Root only (ruya-store, ruya-play). The saves of `app` are about to be removed: its waiting runs go, a
-         running one is stopped (RunUnwanted) and waited for, at most 10 s, and the app leaves the catalogue.
+    <!-- Root only (ruya-store). The saves of `app` are about to be removed: its waiting runs go, a
+         running one is stopped (RunUnwanted) and waited for, at most 10 s, and the app leaves the catalogue. Until
+         AppStarted, or a SignedIn that has it in `running`, it gets no version and is not listed.
          The caller removes them whatever this answers.
          Statuses: "ok" (also when nobody is signed in), "invalid-argument", "not-allowed", "busy". -->
     <method name="Forget">
