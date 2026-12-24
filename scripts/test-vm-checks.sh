@@ -3783,14 +3783,22 @@ check_rt="$(sed -n 's/^scan_runtime=\([0-9]*\)$/\1/p' "$here/vm-library-check.sh
 # RUY-1102: the steam mode's sandbox probe, judged (scanjudge) as the Dell printed it under the reader's
 # properties; a writable home or /run/user, a socket that opens or is only refused, or no python fails.
 sj() { printf '%s\n' "$@" | bash "$here/vm-library-check.sh" scanjudge 2>&1; }
-sj_good=("write home: read-only" "write runuser: read-only" "read home: ok" "python: rc0" "socket AF_UNIX: rc159" "socket AF_INET: rc159" "socket AF_INET6: rc159" "socket AF_NETLINK: rc159")
+sj_good=("write home: read-only" "write runuser: read-only" "read home: ok" "python: rc0" "socket AF_UNIX: rc159" "socket AF_INET: rc159" "socket AF_INET6: rc159" "socket AF_NETLINK: rc159"
+    "signal: no such process" "shm: its own" "freeze unit: read-only" "freeze apps: read-only")
 expect_contains "vm-library-check.sh scanjudge: the sandbox the Dell measured passes" "$(sj "${sj_good[@]}")" "ALL CHECKS PASSED"
 expect_contains "vm-library-check.sh scanjudge: a writable home fails" "$(sj "write home: written" "${sj_good[@]:1}")" "FAIL: a write to the home as the reader's unit"
 expect_contains "vm-library-check.sh scanjudge: a writable /run/user fails" "$(sj "${sj_good[0]}" "write runuser: written" "${sj_good[@]:2}")" "FAIL: a write to the runuser as the reader's unit"
 expect_contains "vm-library-check.sh scanjudge: an unreadable home fails" "$(sj "${sj_good[@]:0:2}" "read home: failed" "${sj_good[@]:3}")" "FAIL: the reader's unit cannot read the home"
-expect_contains "vm-library-check.sh scanjudge: an AF_INET6 socket that opens fails" "$(sj "${sj_good[@]:0:6}" "socket AF_INET6: rc0" "${sj_good[7]}")" "FAIL: socket(AF_INET6) in the reader's unit: socket AF_INET6: rc0"
+expect_contains "vm-library-check.sh scanjudge: an AF_INET6 socket that opens fails" "$(sj "${sj_good[@]:0:6}" "socket AF_INET6: rc0" "${sj_good[@]:7}")" "FAIL: socket(AF_INET6) in the reader's unit: socket AF_INET6: rc0"
 expect_contains "vm-library-check.sh scanjudge: a socket only refused (not the filter's kill) fails" "$(sj "${sj_good[@]:0:4}" "socket AF_UNIX: rc1" "${sj_good[@]:5}")" "FAIL: socket(AF_UNIX)"
 expect_contains "vm-library-check.sh scanjudge: no python3 fails" "$(sj "${sj_good[@]:0:3}" "python: rc127" "${sj_good[@]:4}")" "FAIL: python3 does not run"
+# RUY-2219: what the Dell measured without the three properties.
+sj_open="$(sj "${sj_good[@]:0:8}" "signal: sent" "shm: shared" "freeze unit: open" "freeze apps: open")"
+for want in "can signal another process of the user: signal: sent" "has the host's /dev/shm: shm: shared" "cgroup.freeze (unit) opened for writing as the reader's unit: freeze unit: open" \
+    "cgroup.freeze (apps) opened for writing as the reader's unit: freeze apps: open" "SOME CHECKS FAILED"; do
+    expect_contains "vm-library-check.sh scanjudge: without the three properties: $want" "$sj_open" "$want"
+done
+expect_contains "vm-library-check.sh scanjudge: a probe that never tried the signal fails" "$(sj "${sj_good[@]:0:8}" "${sj_good[@]:9}")" "can signal another process of the user: not tried"
 expect_contains "vm-library-check.sh scanjudge: an empty probe fails" "$(sj "")" "SOME CHECKS FAILED"
 grep -q 'no-gpg-verify' "$here/vm-play-check.sh" && fail "vm-play-check.sh mentions --no-gpg-verify" || pass "vm-play-check.sh never turns signature checks off"
 # RUY-900: the metadata generation in installed.json, read and set as the service writes the file.
@@ -9470,14 +9478,16 @@ FILES = [".config/systemd/user/ruya-sandbox-escape.service", ".config/environmen
 override = os.path.join(home, ".local/share/flatpak/overrides", APP)
 # The per-app half (RUY-1482): the fixture the Store installs, and what the Store keeps of its entries.
 FLOOR = "@FIXTURE_NS@.TestSandboxFloor"
-KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
+KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro", "xdg-config/kdeglobals:ro", "xdg-download"]
 # One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
-CLASSES = ["xdg-run/", "/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home"]
+CLASSES = ["xdg-run/", "/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/"]
+# What holds other apps' data and its own folder (RUY-2219): asked read-only, each negated without its mode.
+DATA = ["~/.var/app:ro", "~/.local/state:ro", "~/.config:ro", "~/.local/share:ro", "~/.var/app/" + FLOOR + ":ro"]
 # The /var/run class has a fixture of its own (RUY-1549): Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # one, so the started fixture must not carry it.
 VARRUN = "@FIXTURE_NS@.TestSandboxVarRun"
 # What the fixture asks for that the global negates (RUY-1512): the Store writes no negation of its own for it.
-GLOBAL = ["host-root"]
+GLOBAL = ["host-root", "/home", "/var/home", "/sysroot", "/ostree"]
 TALK = "org.freedesktop.*"
 try:
     st = json.load(open(state_file))
@@ -9486,7 +9496,7 @@ except OSError:
 def save():
     json.dump(st, open(state_file, "w"))
 def floor_entries():
-    return [e for e in st.get("floor_fs", []) if e not in KEPT and e not in GLOBAL]
+    return [e[:-3] if e.endswith(":ro") else e for e in st.get("floor_fs", []) if e not in KEPT and e not in GLOBAL]
 if tool == "gpg":
     if "--list-keys" in args:
         print("pub:u:255:22:0123456789ABCDEF:1700000000:::u:::scESC:")
@@ -9495,7 +9505,7 @@ if tool == "flatpak":
     if args[0] == "build-finish" and args[-1].endswith("/floor/app"):
         fs = [a.split("=", 1)[1] for a in args if a.startswith("--filesystem=")]
         has = lambda start: any(e.startswith(start) and e not in KEPT for e in fs)
-        if not all(has(c) for c in CLASSES) or not all(k in fs for k in KEPT + GLOBAL) or "--talk-name=" + TALK not in args \
+        if not all(has(c) for c in CLASSES) or not all(k in fs for k in KEPT + GLOBAL + DATA) or "--talk-name=" + TALK not in args \
                 or any(e.startswith("/var/run/") for e in fs):
             sys.exit(1)
         st["floor_fs"] = fs
@@ -9566,6 +9576,31 @@ if tool == "systemd-run" and args[-3] == FLOOR:
     fs += [k for k in KEPT if not ("kept_lost" in bugs and k == "/run/udev:ro")]
     print("info filesystems=" + "".join(e + ";" for e in fs))
     print("info " + TALK + "=" + ("talk" if regrant else "none"))
+    # The planted files (the check makes them first) and the fixture's own data folder.
+    other = "@FIXTURE_NS@.TestSandboxOther"
+    if any(a.startswith("--filesystem=") for a in args) and "floor_control" not in bugs:
+        # The control: the grants given back on the command line.
+        real = os.environ["FAKE_HOME"]
+        for f in (".var/app/%s/data/secret" % other, ".local/state/%s/secret" % other):
+            if os.path.exists(os.path.join(home, f)):
+                print("read %s/%s done\nread /sysroot/ostree/deploy/default%s/%s done" % (real, f, real, f))
+    elif "floor_reads" in bugs and os.path.exists(os.path.join(home, ".var/app", other, "data/secret")):
+        print("read /sysroot/ostree/deploy/default/var/home/ruya-p1/.var/app/%s/data/secret done" % other)
+    if "floor_own" in bugs:
+        print("own lost")
+    else:
+        os.makedirs(os.path.join(home, ".var/app", FLOOR, "data"), exist_ok=True)
+        open(os.path.join(home, ".var/app", FLOOR, "data/ruya-floor-own"), "w", newline="\n").write("own\n")
+        print("own ok")
+    # The kept entries of the home: the profile's kdeglobals, and its download folder as user-dirs.dirs names it.
+    dirs = open(os.path.join(home, ".config/user-dirs.dirs")).read()
+    if os.path.getsize(os.path.join(home, ".config/kdeglobals")) and "kept_home" not in bugs:
+        print("kept kdeglobals")
+    dl = next(a.split("=", 2)[2] for a in args if a.startswith("--env=RUYA_FLOOR_DL="))
+    if open(os.path.join(dl, "ruya-floor-in")).read() == "in\n" and 'XDG_DOWNLOAD_DIR="$HOME/%s"' % os.path.basename(dl) in dirs:
+        if "kept_home" not in bugs:
+            open(os.path.join(dl, "ruya-floor-out"), "w", newline="\n").write("out\n")
+        print("kept download")
     print("probe end")
     sys.exit(0)
 if tool == "systemd-run":
@@ -9631,8 +9666,8 @@ done
 # flatpak: the version and the token measurement's scratch id (RUY-1512) are answered here in bash (a python start per
 # call made the 28 measurements of every run slow on a Windows host), the rest by fake.py. The scratch override lies
 # beside the global's link, as Flatpak's file does: a grant or negation writes it (a negation replaces the grant of the
-# same form), --show prints it, --reset removes it. Flatpak 1.18.6's answers: `/`, `xdg-run` and `xdg-run/` refused
-# (RUY-1550), `~` stored as `home`.
+# same form), --show prints it, --reset removes it. Flatpak 1.18.6's answers: `/`, `xdg-run`, `xdg-run/`,
+# `xdg-state` and `xdg-state/` refused (RUY-1550, RUY-2219), `~` stored as `home`.
 cat > "$sb/bin/flatpak" <<SHIMEOF
 #!/bin/bash
 bug() { case ",\${FAKE_BUG:-}," in *,"\$1",*) return 0 ;; esac; return 1; }
@@ -9653,7 +9688,7 @@ if [ "\$1" = override ] && [ "\${*: -1}" = ${fixture_ns}.TestFlatpakTokens ]; th
         --nofilesystem=*) neg="!"; t="\${3#--nofilesystem=}" ;;
         *) exit 1 ;;
     esac
-    case "\$t" in / | xdg-run | xdg-run/) form="" ;; "~") form=home ;; *) form="\$t" ;; esac
+    case "\$t" in / | xdg-run | xdg-run/ | xdg-state | xdg-state/) form="" ;; "~") form=home ;; *) form="\$t" ;; esac
     if bug tok_refused && [ "\$t" = host-root ]; then form=""; fi
     if bug tok_stored && [ "\$t" = "~" ]; then form="~"; fi
     if bug tok_noneg && [ -n "\$neg" ] && [ "\$t" = xdg-run/bus ]; then form=""; fi
@@ -9719,7 +9754,18 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "as ruya-p1: a user override re-grants them" "with the user override: org.freedesktop.Flatpak is not reachable" \
     "PASS: Store1.Install of the per-app fixture: ss \"ok\" \"job-1\"" "PASS: the per-app fixture is installed through the Store" \
     "PASS: the Store negated xdg-run/ruya-floor before the deploy" "PASS: the Store negated /var/run/dbus before the deploy" \
-    "PASS: the Store negated ~/.config/ruya-floor before the deploy" "PASS: the Store negated /var/home before the deploy" \
+    "PASS: the Store negated ~/.config/ruya-floor before the deploy" "PASS: the Store negated ~/.var/app before the deploy" \
+    "PASS: the Store negated ~/.local/state before the deploy" "PASS: the Store negated ~/.var/app/${fixture_ns}.TestSandboxFloor before the deploy" \
+    "PASS: the Store leaves /var/home to the global override" "PASS: the per-app fixture's sandbox is not granted /sysroot" \
+    "PASS: as ruya-p1: ~/.var/app/${fixture_ns}.TestSandboxOther/data/secret is planted and readable outside the sandbox" \
+    "PASS: control: with the grants given back the probe reads ~/.local/state/${fixture_ns}.TestSandboxOther/secret, in the home and below /sysroot" \
+    "PASS: the per-app fixture cannot read ~/.var/app/${fixture_ns}.TestSandboxOther/data/secret, by no spelling" \
+    "PASS: the per-app fixture cannot read ~/.local/state/${fixture_ns}.TestSandboxOther/secret, by no spelling" \
+    "PASS: the per-app fixture still writes and reads its own data folder" \
+    "PASS: the per-app fixture keeps xdg-config/kdeglobals:ro" "PASS: the per-app fixture keeps xdg-download" \
+    "PASS: no negation for the kept xdg-config/kdeglobals:ro" "PASS: no negation for the kept xdg-download" \
+    "PASS: the per-app fixture reads the profile's kdeglobals" "PASS: the per-app fixture reads and writes the profile's download folder" \
+    "PASS: --filesystem=/sysroot: accepted, stored as /sysroot" "PASS: --nofilesystem=xdg-state: refused, as the baseline records" \
     "PASS: no negation for the kept /run/media:ro" "PASS: no negation for the kept /run/ruya-ui:ro" \
     "PASS: no negation for the kept /run/udev:ro" "PASS: the Store set org.freedesktop.* to none" \
     "PASS: as ruya-p1: a user override re-grants the per-app classes" \
@@ -9743,7 +9789,7 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     expect_contains "platform sandbox: $want" "$out" "$want"
 done
 expect_lacks "platform sandbox: no FAIL when all is well" "$out" "FAIL"
-[ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
+[ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && [ ! -e "$sb/home/.var" ] && [ ! -e "$sb/home/ruya-floor-download" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
     || fail "platform sandbox: left behind in the home: $(cd "$sb/home" && find . | tr '\n' ' ')"
 # RUY-1549: the /var/run class has a fixture of its own (Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # one, so the started fixture carries none; the fake refuses to build a per-app fixture that asks for /var/run/). The
@@ -9811,6 +9857,11 @@ sandbox_bugs host_root,granted,floor_global,kept_lost \
     "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run/bus" \
     "FAIL: the override of ${fixture_ns}.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
+sandbox_bugs floor_reads,floor_own,floor_control,kept_home \
+    "FAIL: the per-app fixture cannot read the profile's kdeglobals" "FAIL: the per-app fixture lost the profile's download folder" \
+    "FAIL: control: with the grants given back the probe does not read ~/.var/app/${fixture_ns}.TestSandboxOther/data/secret" \
+    "FAIL: the per-app fixture read /sysroot/ostree/deploy/default/var/home/ruya-p1/.var/app/${fixture_ns}.TestSandboxOther/data/secret" \
+    "FAIL: the per-app fixture lost its own data folder"
 sandbox_bugs tok_noid "FAIL: flatpak override refuses ${fixture_ns}.TestFlatpakTokens, which is not installed"
 sandbox_bugs varrun_granted "FAIL: the /var/run fixture's sandbox is granted /var/run/dbus"
 sandbox_bugs varrun_noinfo "FAIL: the /var/run fixture's probe printed no filesystems line"
@@ -12768,6 +12819,48 @@ for pair in "6.11.3 6.11.2" "6.12.2 6.12.1" "6.9.9 6.12.2" "6.12.2 -" "- 6.12.2"
 done
 grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
     && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
+
+#@@ section sounds-restart
+# RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the
+# level, whether the server was killed (yes or no), the shell's pid; the variant is what goes wrong.
+echo "== vm-sounds-check.sh: the bed over a restart of the sound server (RUY-2201) =="
+sr="$tmp/sounds-restart"; mkdir -p "$sr/bin"
+cat > "$sr/bin/pw-dump" <<'EOF'
+#!/usr/bin/env bash
+name="Ambient sound"; state=running
+[ "$SR_VARIANT" != idle ] || state=idle
+[ "$SR_VARIANT" != cue-only ] || name="QtmPulseStream-7-1"
+if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then echo '[]'; exit; fi
+if [ "$(cat "$SR/killed")" = yes ] && [ "$SR_VARIANT" = silent ]; then echo '[]'; exit; fi
+printf '[{"id": 9, "type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}]' "$state" "$name"
+EOF
+chmod +x "$sr/bin/pw-dump"
+srun() { # <variant> <function>
+    echo no > "$sr/killed"; echo 40 > "$sr/level"; echo 7 > "$sr/pid"
+    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^bed_streams() /p; /^bed_running() /p; /^bed_gone() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; as_shell() { "$@"; }
+        wait_for() { shift; "$@"; }
+        shell_pid() { cat "$SR/pid"; }
+        ambient_level() { cat "$SR/level"; }
+        set_ambient() { echo "$1" > "$SR/level"; [ "$(cat "$SR/killed")" = no ] || [ "$SR_VARIANT" != dies ] || echo 8 > "$SR/pid"; }
+        kill_sound_server() { echo yes > "$SR/killed"; [ "$SR_VARIANT" != no-server ]; }
+        [ "$SR_VARIANT" != level-0 ] || echo 0 > "$SR/level"
+        '"$2"
+}
+out="$(srun good bed_over_a_restart)"
+expect_contains "sounds restart: the bed comes back" "$out" "PASS: the bed sounds again after its sound server was killed"
+expect_contains "sounds restart: the same shell" "$out" "PASS: the shell lived through it (pid 7)"
+expect_lacks "sounds restart: nothing fails" "$out" "FAIL"
+[ "$(cat "$sr/killed") $(cat "$sr/level")" = "yes 40" ] && pass "sounds restart: the server was killed and the level is back" || fail "sounds restart: no kill, or the level is not back"
+expect_contains "sounds restart: a shell that died" "$(srun dies bed_over_a_restart)" "FAIL: the shell did not live through it: pid 7 is now '8'"
+expect_contains "sounds restart: a bed that stays silent" "$(srun silent bed_over_a_restart)" "FAIL: no running ambient stream 20 s after"
+expect_contains "sounds restart: no server to kill" "$(srun no-server bed_over_a_restart)" "FAIL: there was no pipewire-pulse to kill"
+expect_contains "sounds restart: a level of 0 is no bed" "$(srun level-0 bed_over_a_restart)" "FAIL: the Ambient level is '0'"
+expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_over_a_restart)" "FAIL: the bed still has a stream with its level at 0"
+[ "$(cat "$sr/killed") $(cat "$sr/level")" = "no 40" ] && pass "sounds restart: then the level is put back and nothing killed" || fail "sounds restart: a bed that does not stop leaves the level at 0"
+expect_contains "sounds: the bed is found by its name" "$(srun good 'bed_running && echo yes')" "yes"
+for variant in idle cue-only; do expect_lacks "sounds: $variant is no running bed" "$(srun $variant 'bed_running && echo yes')" "yes"; done
+grep -q 'name: "Ambient sound"' "$here/../shell/qml/AmbientLoop.qml" && pass "sounds: the bed has that name in AmbientLoop.qml" || fail "sounds: AmbientLoop.qml names its stream otherwise"
 
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and

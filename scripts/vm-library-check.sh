@@ -628,11 +628,14 @@ steam_ids() { grep -o '"steam:[0-9]*"' | tr -d '"' | sort -u; }
 # The reader's unit properties, as spawner::PROFILE_SCAN_PROPERTIES in ruya-session has them
 # (test-vm-checks.sh keeps the two the same): the security report and the sandbox probe run in a unit
 # built like the reader's.
-scan_properties="MemoryMax=512M TasksMax=16 NoNewPrivileges=yes PrivateNetwork=yes ProtectSystem=strict ProtectHome=read-only PrivateTmp=yes SystemCallFilter=@system-service SystemCallFilter=~@network-io MemoryDenyWriteExecute=yes LockPersonality=yes RestrictNamespaces=yes CapabilityBoundingSet="
+scan_properties="MemoryMax=512M TasksMax=16 NoNewPrivileges=yes PrivateNetwork=yes ProtectSystem=strict ProtectHome=read-only PrivateTmp=yes SystemCallFilter=@system-service SystemCallFilter=~@network-io MemoryDenyWriteExecute=yes LockPersonality=yes RestrictNamespaces=yes CapabilityBoundingSet= PrivatePIDs=yes ProtectControlGroups=yes TemporaryFileSystem=/dev/shm"
 # The reader's RuntimeMaxSec, spawner::PROFILE_SCAN_RUNTIME_SECS (test-vm-checks.sh keeps the two the same).
 scan_runtime=20
 # The sandbox probe (RUY-1102), run as the reader's unit: a write to the home and to /run/user/<uid>,
-# a read of the home, and socket() of four families (python3 imports socket first, the control).
+# a read of the home, and socket() of four families (python3 imports socket first, the control). RUY-2219: a signal to
+# the user's manager ($other, a line steam_check puts before the probe), a file planted in the host's /dev/shm, and
+# cgroup.freeze of the unit itself and of the user's app.slice opened for writing (nothing is written).
+scan_shm=/dev/shm/ruya-scan-probe
 scan_probe='ulimit -c 0
 for d in "home=$HOME" "runuser=/run/user/$(id -u)"; do
     f="${d#*=}/.ruya-scan-probe"
@@ -644,10 +647,18 @@ python3 -c "import socket" >/dev/null 2>&1; echo "python: rc$?"
 for fam in AF_UNIX AF_INET AF_INET6 AF_NETLINK; do
     python3 -c "import socket, sys; f = getattr(socket, sys.argv[1]); socket.socket(f, socket.SOCK_RAW if f == socket.AF_NETLINK else socket.SOCK_DGRAM).close()" "$fam" >/dev/null 2>&1
     echo "socket $fam: rc$?"
+done
+kill -0 "$other" 2>/dev/null && echo "signal: sent" || echo "signal: no such process"
+[ -e '"$scan_shm"' ] && echo "shm: shared" || echo "shm: its own"
+u="$(id -u)"
+for c in "unit=$(cut -d: -f3 /proc/self/cgroup)" "apps=/user.slice/user-$u.slice/user@$u.service/app.slice"; do
+    if err="$( { : >> "/sys/fs/cgroup${c#*=}/cgroup.freeze"; } 2>&1 )"; then echo "freeze ${c%%=*}: open"
+    else case "$err" in *"Read-only file system"*) echo "freeze ${c%%=*}: read-only";; *) echo "freeze ${c%%=*}: other: $err";; esac; fi
 done'
 # scan_judge: judges the probe's output on stdin (host fixtures in test-vm-checks.sh). Both writes must
 # fail on a read-only file system, the home must still read, and every socket() must end python3 by
-# SIGSYS (rc159: the system-call filter's kill), after a python3 that only imports socket ran (rc0).
+# SIGSYS (rc159: the system-call filter's kill), after a python3 that only imports socket ran (rc0). No signal reaches
+# another process, /dev/shm is its own and no cgroup.freeze opens for writing (RUY-2219).
 scan_judge() {
     local out ok=1 d fam
     out="$(cat)"
@@ -659,7 +670,12 @@ scan_judge() {
     for fam in AF_UNIX AF_INET AF_INET6 AF_NETLINK; do
         echo "$out" | grep -qx "socket $fam: rc159" || { echo "FAIL: socket($fam) in the reader's unit: $(echo "$out" | grep "^socket $fam:" || echo 'not tried')"; ok=0; }
     done
-    [ "$ok" = 1 ] && echo "PASS: as the reader's unit the home and /run/user are read-only, the home reads, socket() of every family ends the process"
+    echo "$out" | grep -qx 'signal: no such process' || { echo "FAIL: the reader's unit can signal another process of the user: $(echo "$out" | grep '^signal' || echo 'not tried')"; ok=0; }
+    echo "$out" | grep -qx 'shm: its own' || { echo "FAIL: the reader's unit has the host's /dev/shm: $(echo "$out" | grep '^shm' || echo 'not tried')"; ok=0; }
+    for d in unit apps; do
+        echo "$out" | grep -qx "freeze $d: read-only" || { echo "FAIL: cgroup.freeze ($d) opened for writing as the reader's unit: $(echo "$out" | grep "^freeze $d" || echo 'not tried')"; ok=0; }
+    done
+    [ "$ok" = 1 ] && echo "PASS: as the reader's unit the home and /run/user are read-only, the home reads, socket() of every family ends the process, no other process, shared memory or cgroup.freeze is in reach"
     [ "$ok" = 1 ]
 }
 psvc=org.ruyaos.Profiles1
@@ -767,6 +783,7 @@ steam_manifest() { # <appid> <name> <StateFlags>
 steam_made=()
 steam_clean() {
     reader_mend
+    rm -f "$scan_shm"
     [ "${#steam_made[@]}" -gt 0 ] && rm -rf "${steam_made[@]}"
     steam_made=()
     profile_unmake
@@ -866,9 +883,14 @@ steam_check() {
     runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" systemd-analyze --user security ruya-scan-security-check.service | tail -3
     systemctl --user --machine="$user@.host" stop ruya-scan-security-check.service >/dev/null 2>&1
 
-    echo "--- the reader's sandbox holds (RUY-1102): as its unit, in $me's manager"
+    echo "--- the reader's sandbox holds (RUY-1102, RUY-2219): as its unit, in $me's manager"
+    # The controls: outside the unit the same user signals its manager and sees the planted file.
+    other="$(systemctl show -p MainPID --value "user@$uid.service")"
+    runuser -u "$user" -- touch "$scan_shm"
+    # A MainPID of 0 (no manager) would signal the caller's own group.
+    [ "${other:-0}" -gt 1 ] && runuser -u "$user" -- kill -0 "$other" && [ -e "$scan_shm" ] && ok "control: $user signals its manager ($other) and $scan_shm is planted" || bad "control: $user cannot signal its manager ($other) or $scan_shm is not there"
     # The probe goes in on stdin (--pipe): the manager expands $ in a unit's command line.
-    printf '%s\n' "$scan_probe" | systemd-run --user --machine="$user@.host" --pipe --wait --quiet --collect --no-ask-password \
+    printf 'other=%s\n%s\n' "$other" "$scan_probe" | systemd-run --user --machine="$user@.host" --pipe --wait --quiet --collect --no-ask-password \
         "--property=RuntimeMaxSec=$scan_runtime" "${props[@]}" -- /bin/bash -s 2>&1 | scan_judge || fail=1
 }
 

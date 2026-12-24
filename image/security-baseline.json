@@ -521,6 +521,22 @@
     {
       "token": "--nofilesystem=/var/run",
       "reason": "the same /run through its /var link; Flatpak keeps the spelling apart from /run (ADR-048 A15 (i))"
+    },
+    {
+      "token": "--nofilesystem=/home",
+      "reason": "every profile's home, all apps' data in it (ADR-048 A15 (n))"
+    },
+    {
+      "token": "--nofilesystem=/var/home",
+      "reason": "the folder /home links to; Flatpak keeps the spelling apart from /home (ADR-048 A15 (n))"
+    },
+    {
+      "token": "--nofilesystem=/sysroot",
+      "reason": "the disk itself: /var/home is also /sysroot/ostree/deploy/<os>/var/home, and an app with this grant read and could write another app's data there (measured on the Dell, RUY-2219; ADR-048 A15 (n))"
+    },
+    {
+      "token": "--nofilesystem=/ostree",
+      "reason": "a link to /sysroot/ostree; Flatpak keeps the spelling apart (RUY-2219; ADR-048 A15 (n))"
     }
   ],
   "flatpak_tokens_version": "1.18.6",
@@ -539,7 +555,13 @@
     { "token": "/", "stored": null, "reason": "refused: '--filesystem=/ is not available, use --filesystem=host for a similar result' (flatpak_context_parse_filesystem); a keyfile entry of it is dropped, so neither the global nor a per-app override can hold it and no app can be granted it" },
     { "token": "/var", "stored": "/var" },
     { "token": "/run", "stored": "/run" },
-    { "token": "/var/run", "stored": "/var/run" }
+    { "token": "/var/run", "stored": "/var/run" },
+    { "token": "xdg-state", "stored": null, "reason": "refused: 'Unknown filesystem location xdg-state' (Flatpak 1.18.6 does not know the token, RUY-2219)" },
+    { "token": "xdg-state/", "stored": null, "reason": "refused like xdg-state (RUY-2219)" },
+    { "token": "/home", "stored": "/home" },
+    { "token": "/var/home", "stored": "/var/home" },
+    { "token": "/sysroot", "stored": "/sysroot" },
+    { "token": "/ostree", "stored": "/ostree" }
   ],
   "flatpak_run_keep": [
     {

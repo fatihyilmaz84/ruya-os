@@ -150,6 +150,7 @@ qt_add_qml_module(ruyashell
         src/sound/SoundThemeCheck.h src/sound/SoundThemeCheck.cpp
         src/sound/SoundThemes.h src/sound/SoundThemes.cpp
         src/sound/SoundCue.h src/sound/SoundCue.cpp
+        src/sound/PlayerSound.h src/sound/PlayerSound.cpp
         src/performance/FrameMeter.h src/performance/FrameMeter.cpp
         src/performance/PerformanceBackend.h
         src/performance/MockPerformanceBackend.h src/performance/MockPerformanceBackend.cpp

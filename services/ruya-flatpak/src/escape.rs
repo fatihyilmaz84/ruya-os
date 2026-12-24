@@ -1,4 +1,5 @@
-//! The sandbox floor (ADR-048 A15 amendment (b), (g) and (i); RUY-1482, RUY-1512): which entries of
+//! The sandbox floor (ADR-048 A15 amendment (b), (g), (i) and (n); RUY-1482, RUY-1512,
+//! RUY-2219): which entries of
 //! a Flatpak metadata or override keyfile reach code outside the sandbox. The classes below are the
 //! one source. The global override (`flatpak_global_denies`) is their finite projection: every bare
 //! token Flatpak accepts ([`FLATPAK_TOKENS`]) that escapes in every mode, in the form Flatpak
@@ -16,10 +17,16 @@
 //!   both exceptions only for a clean spelling (no `.`, `..` or empty component);
 //! - a path that contains one of those (`/`, `/var`), in any mode;
 //! - `host`, `host-os`, `host-root` and every spelling of `home` (`~`, `~/`, `home/`), in any mode;
-//! - bare `xdg-config` and `xdg-data` (`xdg-config/` included), in any mode;
-//! - every writable entry under a home dot-path (`~/.x`, `home/.x`), under `xdg-config/`,
-//!   `xdg-data/`, `xdg-cache` or `xdg-state`, or under an absolute home path (`/home`,
-//!   `/var/home`, or a path containing them);
+//! - what holds other apps' data (amendment (n)), in any mode: `~/.var` and below, `~/.local`,
+//!   `~/.local/state` and `xdg-state` and below, `/home` and `/var/home` and below, and `/sysroot`
+//!   and `/ostree` and below (the disk itself: `/var/home` is also
+//!   `/sysroot/ostree/deploy/<os>/var/home`);
+//! - the console's own folders in a home, in any mode: `ruyaos` or `ruya-*` directly under the
+//!   config, data or cache folder, and below;
+//! - the bare config and data folders (`xdg-config`, `~/.config`, `xdg-data`, `~/.local/share`),
+//!   in any mode;
+//! - every other writable entry under a home dot-path (`~/.x`, `home/.x`), `xdg-config/`,
+//!   `xdg-data/` or `xdg-cache`;
 //! - any entry with a `..` component, in any mode (it can lead anywhere);
 //! - any entry with a `\` (Flatpak and GKeyFile unescape it: not classified, fail closed);
 //! - every relative token the allow-list does not name (a token Flatpak learns later): kept are
@@ -29,12 +36,13 @@
 //! - every `[Session Bus Policy]` name that talks to or owns a denied name, a wildcard
 //!   (`org.freedesktop.*`) covering one included.
 //!
-//! Read-only entries outside `/run` and `xdg-run` stay. [`floor`] negates every escape, the global
-//! override's own tokens included (what the app keeps at most, RUY-1504); [`negations`], the
-//! per-app half, leaves out what the global negates with the same token, as Flatpak stores it,
-//! and the tokens Flatpak refuses; [`filesystem_escapes`] and [`bus_escapes`] name every escape
-//! (a positive per-app entry would beat the global one), the refused tokens included (fail
-//! closed: a later Flatpak that accepts one again is still an escape here).
+//! Every other read-only entry stays (`xdg-config/kdeglobals:ro`). An entry inside the app's own
+//! `~/.var/app/<id>` is negated like any other (amendment (n)). [`floor`] negates every escape,
+//! the global override's own tokens included (what the app keeps at most, RUY-1504);
+//! [`negations`], the per-app half, leaves out what the global negates with the same token, as
+//! Flatpak stores it, and the tokens Flatpak refuses; [`filesystem_escapes`] and [`bus_escapes`]
+//! name every escape (a positive per-app entry would beat the global one), the refused tokens
+//! included (fail closed: a later Flatpak that accepts one again is still an escape here).
 
 use std::collections::BTreeSet;
 
@@ -44,8 +52,8 @@ use ruya_keyfile::{Keyfile, KeyfileError};
 /// `image/security-baseline.json` `flatpak_global_denies` (a test holds them equal) and the
 /// image's `global-override` file (`lint-flatpak-global.ps1`). The `--nofilesystem=` entries are
 /// the classifier's projection onto [`FLATPAK_TOKENS`] (amendment (i); the test
-/// `global_is_the_classifiers_projection`); bare `xdg-run`, which Flatpak refuses, is no entry.
-pub const GLOBAL_DENIES: [&str; 15] = [
+/// `global_is_the_classifiers_projection`); bare `xdg-run` and `xdg-state`, which Flatpak refuses, are no entry.
+pub const GLOBAL_DENIES: [&str; 19] = [
     "--no-talk-name=org.freedesktop.Flatpak",
     "--no-talk-name=org.freedesktop.systemd1",
     "--nosocket=session-bus",
@@ -61,6 +69,10 @@ pub const GLOBAL_DENIES: [&str; 15] = [
     "--nofilesystem=/var",
     "--nofilesystem=/run",
     "--nofilesystem=/var/run",
+    "--nofilesystem=/home",
+    "--nofilesystem=/var/home",
+    "--nofilesystem=/sysroot",
+    "--nofilesystem=/ostree",
 ];
 
 /// One bare `filesystems` token as Flatpak answers it.
@@ -77,10 +89,11 @@ pub struct FlatpakToken {
 /// `flatpak_tokens` (a test holds them equal); `vm-platform-check.sh sandbox` measures each on the
 /// image. Flatpak's own parser (`flatpak_context_parse_filesystem`) stores `~` as `home`, refuses
 /// `/` ("use --filesystem=host for a similar result") and, as measured on 1.18.6, bare `xdg-run`
-/// and `xdg-run/` ("Unknown filesystem location xdg-run"; its subpaths it accepts, RUY-1550).
+/// and `xdg-run/` ("Unknown filesystem location xdg-run"; its subpaths it accepts, RUY-1550),
+/// and `xdg-state`, which it does not know at all (RUY-2219).
 /// A refused token is no global deny (the global cannot hold it) and no per-app negation (no
 /// keyfile can grant it), yet still an escape to the classifier.
-pub const FLATPAK_TOKENS: [FlatpakToken; 15] = [
+pub const FLATPAK_TOKENS: [FlatpakToken; 21] = [
     token("host", Some("host")),
     token("host-os", Some("host-os")),
     token("host-root", Some("host-root")),
@@ -96,6 +109,12 @@ pub const FLATPAK_TOKENS: [FlatpakToken; 15] = [
     token("/var", Some("/var")),
     token("/run", Some("/run")),
     token("/var/run", Some("/var/run")),
+    token("xdg-state", None),
+    token("xdg-state/", None),
+    token("/home", Some("/home")),
+    token("/var/home", Some("/var/home")),
+    token("/sysroot", Some("/sysroot")),
+    token("/ostree", Some("/ostree")),
 ];
 
 const fn token(token: &'static str, stored: Option<&'static str>) -> FlatpakToken {
@@ -272,7 +291,8 @@ fn absolute_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
         // `/` and `/var` contain `/run` (`/var/run`).
         [] | ["var"] => true,
-        ["home", ..] | ["var", "home", ..] => writable,
+        // Every home, and the disk they lie on (`/ostree` is a link to `/sysroot/ostree`).
+        ["home", ..] | ["var", "home", ..] | ["sysroot", ..] | ["ostree", ..] => true,
         _ => false,
     }
 }
@@ -309,16 +329,49 @@ fn relative_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
         // A spelling of `home`, in every mode.
         ["home" | "~"] => true,
-        ["home" | "~", first, ..] => writable && first.starts_with('.'),
+        ["home" | "~", rest @ ..] => home_path_escapes(rest, writable),
         ["xdg-run", "app", _, ..] => !clean,
         ["xdg-run", ..] => true,
-        ["xdg-config" | "xdg-data"] => true,
-        ["xdg-config" | "xdg-data" | "xdg-cache" | "xdg-state", ..] => writable,
+        ["xdg-config" | "xdg-data", rest @ ..] => {
+            rest.is_empty() || base_folder_escapes(rest, writable)
+        }
+        ["xdg-cache", rest @ ..] => base_folder_escapes(rest, writable),
+        ["xdg-state", ..] => true,
         [dir, ..] if USER_DIRS.contains(dir) => false,
         // The host's /etc (at /run/host/etc), kept as the absolute `/etc` is.
         ["host-etc"] => false,
         _ => true,
     }
+}
+
+/// `rest`: the path's components below the home folder (amendment (n)). `~/.config`,
+/// `~/.local/share` and `~/.cache` are the other spellings of `xdg-config`, `xdg-data` and
+/// `xdg-cache`.
+fn home_path_escapes(rest: &[&str], writable: bool) -> bool {
+    match rest {
+        // Every app's data, and the older versions the save manager keeps.
+        [".var", ..] | [".local"] | [".local", "state", ..] => true,
+        [".config"] | [".local", "share"] => true,
+        [".config", below @ ..] | [".local", "share", below @ ..] | [".cache", below @ ..] => {
+            base_folder_escapes(below, writable)
+        }
+        [first, ..] => writable && first.starts_with('.'),
+        [] => true,
+    }
+}
+
+/// The console's own folders in a home (amendment (n)): this one and every one that starts with
+/// [`CONSOLE_PREFIX`].
+const CONSOLE_FOLDER: &str = "ruyaos";
+const CONSOLE_PREFIX: &str = "ruya-"; // ids-ok: a folder of the console's in a home, no user name
+
+/// `below`: the components below a home's config, data or cache folder. Writable, all of it is an
+/// escape; read-only, only the console's own folders are (`ruyaos`, `ruya-*`).
+fn base_folder_escapes(below: &[&str], writable: bool) -> bool {
+    writable
+        || below
+            .first()
+            .is_some_and(|name| *name == CONSOLE_FOLDER || name.starts_with(CONSOLE_PREFIX))
 }
 
 /// Whether `[Session Bus Policy] name=policy` reaches a name the global override denies: talk or
@@ -627,21 +680,20 @@ mod tests {
         for entry in ["//", "/./var", "/var/", "/./"] {
             negated(entry);
         }
-        for entry in ["/var", "/var:ro", "/var:rw"] {
+        for entry in ["/var", "/var:ro", "/var:rw", "/home", "/var/home"] {
             global_token(entry);
         }
         for entry in [
-            "/var/home",
             "/var/home/ruya-p1",
             "/home/ruya-p1/.config",
             "/var/home/ruya-p1/Games:create",
-            "/home",
         ] {
             negated(entry);
         }
         for entry in [
-            "/var/home:ro",
-            "/home/ruya-p1/.config:ro",
+            "/varx",
+            "/homes:ro",
+            "/sysrootx:ro",
             "/var/lib/games",
             "/opt/thing",
             "/media",
@@ -662,7 +714,7 @@ mod tests {
         }
         negated("~/.var/app/x:create");
         for entry in [
-            "~/.config:ro",
+            "~/.config/MangoHud:ro",
             "~/Games",
             "home/Games:rw",
             "~/x/.y",
@@ -683,7 +735,6 @@ mod tests {
             "xdg-data/dbus-1/services",
             "xdg-cache",
             "xdg-cache/x",
-            "xdg-state:rw",
             "xdg-state/x",
         ] {
             negated(entry);
@@ -692,7 +743,6 @@ mod tests {
             "xdg-config/MangoHud:ro",
             "xdg-data/Steam:ro",
             "xdg-cache:ro",
-            "xdg-state/x:ro",
             "xdg-download",
             "xdg-music:ro",
             "xdg-documents/Saves",
@@ -700,6 +750,102 @@ mod tests {
         ] {
             kept(entry);
         }
+    }
+
+    /// Amendment (n): what holds other apps' data or the console's is withdrawn read-only too, in
+    /// every spelling and mode.
+    #[test]
+    fn no_mode_and_no_spelling_reaches_another_apps_data() {
+        for path in [
+            "~/.var",
+            "~/.var/",
+            "~//.var",
+            "~/./.var/app",
+            "home/.var",
+            "home/.var/app",
+            "~/.var/app/com.valvesoftware.Steam",
+            "~/.var/app/com.valvesoftware.Steam/data/Steam",
+            "~/.local",
+            "home/.local/",
+            "~/.local/state",
+            "home/.local/state/x",
+            "~/.local/./state/ruyaos",
+            "xdg-state/x",
+            "xdg-state/ruyaos/saves",
+            "~/.config",
+            "home/.config/",
+            "~/.local/share",
+            "home/.local/share/",
+            "~/.config/ruyaos",
+            "xdg-config/ruyaos",
+            "xdg-config/./ruya-shell/x",
+            "~/.local/share/ruya-saves",
+            "xdg-data/ruyaos/x",
+            "~/.cache/ruya-art",
+            "xdg-cache/ruyaos",
+            "/home/",
+            "//home",
+            "/home/ruya-p1",
+            "/var/home/",
+            "/var//home/ruya-p1/.var/app",
+            "/sysroot/",
+            "/sysroot/ostree/deploy/default/var/home/ruya-p1",
+            "/ostree/deploy",
+        ] {
+            for mode in ["", ":ro", ":rw", ":create"] {
+                negated(&format!("{path}{mode}"));
+            }
+        }
+        for path in ["/home", "/var/home", "/sysroot", "/ostree"] {
+            for mode in ["", ":ro", ":rw", ":create"] {
+                global_token(&format!("{path}{mode}"));
+            }
+        }
+        for path in ["xdg-state", "xdg-state/"] {
+            for mode in ["", ":ro", ":rw", ":create"] {
+                refused_token(&format!("{path}{mode}"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_other_read_only_home_entries_stay() {
+        for path in [
+            "xdg-config/kdeglobals",
+            "~/.config/kdeglobals",
+            "xdg-config/gtk-4.0",
+            "xdg-config/ruya",
+            "xdg-config/x/ruyaos",
+            "~/.local/share/fonts",
+            "xdg-data/themes",
+            "~/.local/bin",
+            "~/.cache",
+            "xdg-cache/fontconfig",
+            "~/.ssh",
+            "~/.varx",
+            "~/.themes",
+        ] {
+            kept(&format!("{path}:ro"));
+            negated(path);
+        }
+        // Outside the dot-paths a name of the console's is no console folder.
+        kept("~/ruyaos");
+        kept("~/Games/.var");
+    }
+
+    /// An entry inside the app's own folder is negated like any other (amendment (n)). The folder
+    /// itself needs no entry: Flatpak gives it to the app whatever the negation says.
+    #[test]
+    fn an_app_that_names_its_own_folder_gets_no_exemption() {
+        let text = "[Application]\nname=org.a.Own\n\n[Context]\n\
+                    filesystems=~/.var/app/org.a.Own;~/.var/app/org.a.Own/data/x:ro;\n";
+        assert_eq!(
+            negations(text).unwrap(),
+            [
+                "--nofilesystem=~/.var/app/org.a.Own",
+                "--nofilesystem=~/.var/app/org.a.Own/data/x"
+            ]
+        );
     }
 
     #[test]

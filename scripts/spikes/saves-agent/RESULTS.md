@@ -25,7 +25,7 @@ Each run is `systemd-run --user --machine=ruya-p1@.host --wait --pipe --collect`
 - The tmpfs is mounted read-only: a write beside the binds fails, it is never lost in memory.
 - Both binding ways hold the write limit. Only tmpfs hides the other apps' saves, so a link planted in the app's folder leads nowhere even if the agent followed it.
 - In every set: `/var/lib` read-only by path, `/var/lib/ruyaos` can be listed (8 names) but its private folders not (`EACCES`), `/tmp` private, a socket of any kind kills the process (`SIGSYS`).
-- **Three holes of the base**, also open for the Steam reader (`profile-scan`) today: `/dev/shm` is the profile's own and writable; other processes of the profile can be signalled (tried with signal 0); the cgroup of a running app is writable (its `cgroup.freeze` opened for writing). "Closed" is `PrivatePIDs=yes ProtectControlGroups=yes TemporaryFileSystem=/dev/shm InaccessiblePaths=/var/lib/ruyaos`: all accepted by the user manager, all four shown to work.
+- **Three holes of the base**, open for the Steam reader (`profile-scan`) too until RUY-2219: `/dev/shm` is the profile's own and writable; other processes of the profile can be signalled (tried with signal 0); the cgroup of a running app is writable (its `cgroup.freeze` opened for writing). "Closed" is `PrivatePIDs=yes ProtectControlGroups=yes TemporaryFileSystem=/dev/shm InaccessiblePaths=/var/lib/ruyaos`: all accepted by the user manager, all four shown to work.
 
 ## 2. Traps (modes `traps`, `sandbox`)
 
@@ -36,7 +36,7 @@ Each run is `systemd-run --user --machine=ruya-p1@.host --wait --pipe --collect`
 | The named folder is itself a planted link to another app | **followed**. With `ReadWritePaths=` that app becomes writable by its own path; with `BindPaths=` its content appears under the link's name. Only code that runs unsandboxed as the profile can plant it (`~/.var/app` is not writable for an app) |
 | A process killed by the call filter | over `--machine` it is a bare exit 1, with no message. bash (`getpeername` at its start) dies this way |
 | A Flatpak app whose manifest asks for `xdg-data:ro` or `xdg-state:ro` | sees neither store place: the first is withdrawn, the second Flatpak 1.18.6 does not know |
-| ... `~/.local/state:ro`, `xdg-data/<folder>:ro`, `~/.var/app:ro` | **reads it**: the store in the first two, every app's live saves in the third. The sandbox floor keeps read-only grants of these spellings (`ruya_flatpak::escape`) |
+| ... `~/.local/state:ro`, `xdg-data/<folder>:ro`, `~/.var/app:ro` | **reads it**: the store in the first two, every app's live saves in the third. The sandbox floor kept read-only grants of these spellings (`ruya_flatpak::escape`); withdrawn since RUY-2219 |
 
 ## 3. Who makes the store folder (mode `folder`)
 
