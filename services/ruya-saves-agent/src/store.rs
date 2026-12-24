@@ -1,4 +1,4 @@
-//! The store of one app, `~/.local/state/ruyaos/saves/<app-id>` (08 §3.5): `versions/<id>/` with the
+//! The store of one app, `~/.local/state/ruyaos/saves/<app-id>` (08 §3.5): `versions/<number>-<id>/` with the
 //! copied files at `data/...` and `config/...` and their `manifest.json`, and the `journal.json` of a
 //! restore. What a run may do there is [`Store`], so that every step can be cut in a test.
 
@@ -6,10 +6,11 @@ use std::io;
 
 use ruya_fs::walk::join;
 use ruya_fs::{Kind, Space};
-use ruya_ids::{entry_id_from, valid_entry_id, ENTRY_ID_BYTES};
+use ruya_ids::{entry_id_from, ENTRY_ID_BYTES};
 use ruya_saves_format::files::{is_no_file, Files};
-use ruya_saves_format::limits::{MAX_MANIFEST, MAX_NUMBER, MAX_VERSIONS, NUMBER_GAP};
+use ruya_saves_format::limits::{MAX_MANIFEST, MAX_NUMBER, MAX_VERSIONS};
 use ruya_saves_format::manifest::{self, Found, Manifest, MANIFEST_JSON};
+use ruya_saves_format::names::{version_name, version_number};
 
 use crate::retention::Entry;
 
@@ -17,6 +18,10 @@ use crate::retention::Entry;
 pub const VERSIONS: &str = "versions";
 /// Written by a restore or a delete (RUY-2210) while it changes the app's folder.
 pub const JOURNAL_JSON: &str = "journal.json";
+
+/// An empty file, there while the app's automatic versions are refused for its room (08 §3.3): the player
+/// was told.
+pub const FULL: &str = "full";
 
 /// The writes of a run. No path leaves the store, no link is followed, and nothing there is replaced
 /// but a manifest.
@@ -49,10 +54,11 @@ fn manifest_of(id: &str) -> String {
     join(&folder_of(id), MANIFEST_JSON)
 }
 
-/// One version of the store: its id and what its manifest says.
+/// One version of the store: its id, the number in that, and what its manifest says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stored {
     pub id: String,
+    pub n: u64,
     pub found: Found,
 }
 
@@ -117,10 +123,17 @@ pub fn versions<F: Files>(store: &F, app: &str) -> io::Result<(Vec<Stored>, Seen
     Ok((found, seen))
 }
 
+/// The highest number of a version whose manifest cannot be read ([`crate::retention::plan`]).
+pub fn unread(versions: &[Stored]) -> Option<u64> {
+    let damaged = versions.iter().filter(|v| v.found == Found::Damaged);
+    damaged.map(|v| v.n).max()
+}
+
 /// The version `id`; `None` without a manifest: no version, but what a cut run left ([`sweep`]).
 fn read<F: Files>(store: &F, app: &str, id: &str) -> Option<Stored> {
+    let n = version_number(id)?;
     let mut found = match store.read(&manifest_of(id), MAX_MANIFEST) {
-        Ok(bytes) => manifest::parse(&bytes, app),
+        Ok(bytes) => manifest::parse(&bytes, app, n),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(_) => Found::Damaged,
     };
@@ -128,12 +141,11 @@ fn read<F: Files>(store: &F, app: &str, id: &str) -> Option<Stored> {
         manifest.files = Vec::new();
     }
     let id = id.to_owned();
-    Some(Stored { id, found })
+    Some(Stored { id, n, found })
 }
 
 fn newest_first(versions: &mut [Stored]) {
-    let n = |v: &Stored| v.entry().map(|e| e.n);
-    versions.sort_by(|a, b| (n(b), &b.id).cmp(&(n(a), &a.id)));
+    versions.sort_by(|a, b| (b.n, &b.id).cmp(&(a.n, &a.id)));
 }
 
 /// Brings `versions` up to date with the version `id`, which was made or marked since they were read.
@@ -161,7 +173,7 @@ fn ids<F: Files>(store: &F) -> io::Result<(Vec<String>, Seen)> {
     // A link or a file with such a name is nobody's version: it is neither read nor removed.
     // One that cannot be looked at is there all the same: its manifest will not be read either.
     let may_be = |id: &str| matches!(store.kind(&folder_of(id)), Ok(Some(Kind::Dir)) | Err(_));
-    names.retain(|name| valid_entry_id(name) && may_be(name));
+    names.retain(|name| version_number(name).is_some() && may_be(name));
     Ok((names, seen))
 }
 
@@ -193,21 +205,17 @@ pub fn sweep<S: Store>(store: &S) -> io::Result<()> {
     Ok(())
 }
 
-/// The id of a new version.
-pub fn new_id<S: Store>(store: &S) -> io::Result<String> {
-    Ok(entry_id_from(store.random()?))
+/// The number and the id of a new version: one above the highest, also when that one is damaged.
+pub fn new_version<S: Store>(store: &S, versions: &[Stored]) -> io::Result<(u64, String)> {
+    let highest = versions.iter().map(|v| v.n).max().unwrap_or(0);
+    let n = (highest + 1).min(MAX_NUMBER);
+    Ok((n, version_name(n, &entry_id_from(store.random()?))))
 }
 
-/// The number of a new version: one above the highest. A manifest that cannot be read may hold a higher
-/// one and be read again tomorrow, so each of them leaves a gap: one version may have been numbered above
-/// the gap that another one left. Near the end of the numbers a gap is half of what is left.
-pub fn next_n(versions: &[Stored]) -> u64 {
-    let numbers = versions.iter().filter_map(Stored::entry).map(|e| e.n);
-    let highest = numbers.max().unwrap_or(0);
-    let unread = versions.iter().filter(|v| v.found == Found::Damaged);
-    let gap = (unread.count() as u64).saturating_mul(NUMBER_GAP);
-    let left = MAX_NUMBER.saturating_sub(highest);
-    (highest + gap.min(left / 2).max(1)).min(MAX_NUMBER)
+/// Whether the player was told that the app has no room. An entry nobody can look at counts: better not
+/// told than told after every game.
+pub fn is_full<F: Files>(store: &F) -> bool {
+    !matches!(store.kind(FULL), Ok(None))
 }
 
 /// Makes the folder `id`, whose files are copied, a version. Everything it names is flushed before the
@@ -241,12 +249,13 @@ pub fn mark<S: Store>(
     id: &str,
     change: impl FnOnce(&mut Manifest),
 ) -> Result<(), NotMarked> {
+    let n = version_number(id).ok_or(NotMarked::Missing)?;
     let bytes = match store.read(&manifest_of(id), MAX_MANIFEST) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(NotMarked::Missing),
         Err(e) => return Err(NotMarked::Io(e)),
     };
-    let mut manifest = match manifest::parse(&bytes, app) {
+    let mut manifest = match manifest::parse(&bytes, app, n) {
         Found::Version(manifest) => manifest,
         Found::Newer(_) => return Err(NotMarked::Newer),
         Found::Damaged => return Err(NotMarked::Damaged),

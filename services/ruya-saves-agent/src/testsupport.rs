@@ -13,6 +13,7 @@ use ruya_ids::ENTRY_ID_BYTES;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
 use ruya_saves_format::manifest::{parse, Found, Manifest};
+use ruya_saves_format::names::{version_name, version_number};
 
 use crate::request::Request;
 use crate::run;
@@ -21,6 +22,8 @@ use crate::version::Now;
 
 pub const APP: &str = "org.example.Game";
 pub const GIB: u64 = 1 << 30;
+/// A room no test fills by chance.
+pub const ROOM: u64 = 10 * GIB;
 pub const DAY: i64 = 86_400;
 /// Noon of some day.
 pub const NOON: i64 = 20_000 * DAY + DAY / 2;
@@ -160,7 +163,9 @@ impl FakeStore {
                 let Node::File(file) = node else {
                     panic!("{path} is no file");
                 };
-                let Found::Version(manifest) = parse(&file.bytes, APP) else {
+                let name = folder.strip_prefix("versions/").expect("a version");
+                let n = version_number(name).expect("a version's name");
+                let Found::Version(manifest) = parse(&file.bytes, APP, n) else {
                     panic!("{path} is cut");
                 };
                 for file in &manifest.files {
@@ -299,6 +304,11 @@ impl Store for FakeStore {
     }
 }
 
+/// The name of a version that no test's store makes, with `c` for its random part.
+pub fn a_version(n: u64, c: &str) -> String {
+    version_name(n, &c.repeat(32 / c.len()))
+}
+
 /// Runs `request` at `time` by a synchronised clock and gives its answer.
 pub fn ask(store: &FakeStore, app: &FakeFiles, request: &str, time: i64) -> serde_json::Value {
     ask_by(store, app, request, time, true)
@@ -352,4 +362,15 @@ pub fn save(app: &FakeFiles, kind: &str, game: &str, slot: &str, n: u64, data: &
     }
     app.file(&format!("{at}/data-{n}"), data.as_bytes());
     app.file(&format!("{at}/slot.json"), json.to_string().as_bytes());
+}
+
+/// A fixed row of random numbers.
+pub fn dice() -> impl FnMut(u64) -> u64 {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    move |below| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    }
 }
