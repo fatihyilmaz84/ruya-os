@@ -7741,6 +7741,23 @@ rm -f "$rt/state/pending.json"
 expect_lacks "roms drive-change: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
     && pass "roms drive-change: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-change: left the disk, the kept volume or its index"
+# A run that was killed while it kept or put back the index and the plan: the machine's own plan is lost at no point.
+kept="$rt/work/index-backup"
+for case in "before the plan was put away:state" "after the plan was put away:kept" "after the plan was put back:state"; do
+    rm -rf "$kept" "$rt/state/pending.json"; mkdir -p "$kept"
+    if [ "${case##*:}" = state ]; then printf '%s' "$change_plan" > "$rt/state/pending.json"; else printf '%s' "$change_plan" > "$kept/pending.json"; fi
+    out="$(roms clean)"
+    [ "$(cat "$rt/state/pending.json" 2>&1)" = "$change_plan" ] && [ ! -e "$kept" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+        && pass "roms clean: killed ${case%:*}, the plan and the index are the machine's own" || fail "roms clean: killed ${case%:*}, the plan or the index is not back: $out"
+done
+# Two plans: neither is written over, and nothing is planted.
+mkdir -p "$kept"; printf other > "$kept/pending.json"
+out="$(roms drive-change)"
+expect_contains "roms drive-change: a plan that cannot be put away stops it" "$out" "nothing is planted"
+expect_lacks "roms drive-change: it stops before the first drive" "$out" "exFAT"
+[ "$(cat "$rt/state/pending.json")" = "$change_plan" ] && [ "$(cat "$kept/pending.json")" = other ] \
+    && pass "roms drive-change: both plans are left as they were" || fail "roms drive-change: a plan was lost"
+rm -rf "$kept" "$rt/state/pending.json"
 # Two bugs that break lines of their own share a run.
 for case in "chg_refused,chg_kept:FAIL: exFAT, SetSystem files a game under snes" "chg_refused,chg_kept:FAIL: exFAT, Delete removes the other game" \
     "chg_unmoved,chg_wipes:FAIL: exFAT, filed, its folder is snes's alone" "chg_unmoved,chg_wipes:FAIL: clean NTFS, deleted, other files on the drive changed" \

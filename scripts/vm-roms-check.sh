@@ -430,16 +430,32 @@ file() {
     chown "${5:-$gd_user}:${5:-$gd_user}" "$1/$sys/$2/$3"; chmod "${4:-0644}" "$1/$sys/$2/$3"
 }
 
-# The real index is kept in $work/index-backup (or a marker that there was none), with pending.json, until unplant puts
-# it back; a backup left by an earlier run that died is restored, never overwritten.
+# The real index is kept in $work/index-backup (index.json, or `none` when there was none), with pending.json, until
+# unplant puts it back; a backup left by an earlier run that died is restored, never overwritten.
+index_backup="$work/index-backup"
+# index_kept: the backup is whole, so an index can be planted, and a pending.json in $state is not the machine's own.
+index_kept() { [ -f "$index_backup/index.json" ] || [ -f "$index_backup/none" ]; }
+# move_plan <from> <to>: a pending.json that is there, never over another one.
+move_plan() { [ ! -e "$1/pending.json" ] || { [ ! -e "$2/pending.json" ] && mv "$1/pending.json" "$2/pending.json"; }; }
 backup_index() {
-    if [ ! -d "$work/index-backup" ]; then
-        private_dir "$work/index-backup"
-        if [ -f "$index" ]; then cp -p "$index" "$work/index-backup/index.json"; else : > "$work/index-backup/none"; fi
-        # Its plan (what a change left to do) goes with it: carried out by a planted index it would remove real games.
-        if [ -f "$state/pending.json" ]; then mv "$state/pending.json" "$work/index-backup/pending.json"; fi
-    fi
     planted=1
+    index_kept && return
+    # Its plan (what a change left to do) goes first: carried out by a planted index it would remove real games. What
+    # makes the backup whole comes last, at once.
+    private_dir "$index_backup" && move_plan "$state" "$index_backup" \
+        && if [ -f "$index" ]; then cp -p "$index" "$index_backup/index.new" && mv "$index_backup/index.new" "$index_backup/index.json"
+        else : > "$index_backup/none"; fi \
+        || { echo "FAIL: cannot keep $index and $state/pending.json in $index_backup: nothing is planted"; exit 1; }
+}
+# restore_index: the reverse, for a backup that is not whole too; cut short anywhere it can be done again. When it fails
+# the backup stays.
+restore_index() {
+    [ -d "$index_backup" ] || return 0
+    if index_kept; then
+        if [ -f "$index_backup/index.json" ]; then cp -p "$index_backup/index.json" "$index"; else rm -f "$index"; fi \
+            && rm -f "$state/pending.json" && rm -f "$index_backup/index.json" "$index_backup/none"
+    fi && move_plan "$index_backup" "$state" && rm -rf "$index_backup" \
+        || { echo "FAIL: the machine's own index or plan is not back: it is in $index_backup"; return 1; }
 }
 
 # Puts the index and the collection back as they were and restarts the service, then the artwork setting a mode kept.
@@ -463,13 +479,7 @@ unplant() {
     rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"* "${art_dir:?}/$seed_c8-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
-    if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
-    elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
-    if [ -d "$work/index-backup" ]; then
-        rm -f "$state/pending.json"
-        if [ -f "$work/index-backup/pending.json" ]; then mv "$work/index-backup/pending.json" "$state/pending.json"; fi
-    fi
-    rm -rf "$work/index-backup"
+    restore_index || fail=1
     # ident: the table as it was (the one it fetched goes).
     if [ -d "$work/ident-backup" ]; then
         rm -f "$table"
@@ -2725,7 +2735,7 @@ default-app)
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance runs" || bad "left on the VM after the mode: $left"
     if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
+clean) { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit "$fail" ;;
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
