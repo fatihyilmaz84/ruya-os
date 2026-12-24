@@ -280,6 +280,7 @@ qt_add_qml_module(ruyashell
         qml/NotificationRow.qml
         qml/NotificationCentreView.qml
         qml/NotificationSheet.qml
+        qml/SideCover.qml
         qml/NotificationsPage.qml
         qml/NotificationsPane.qml
         qml/PrivacyPane.qml
@@ -376,8 +377,8 @@ target_link_libraries(ruyashell PUBLIC ruyakit)
 # (RuyaKitPads, kit/CMakeLists.txt: PadDevices, PadMapper; ADR-015 A3.3): one copy, shell -> kit.
 # PUBLIC: EmergencyReader.h, a header of this module, includes PadDevices.h.
 target_link_libraries(ruyashell PUBLIC RuyaKitPads)
-# The player of the UI cues and their WAV reader (RuyaKitCues, kit/CMakeLists.txt; ADR-015 A4.3 amendment):
-# SoundCue and the sound theme checker (src/sound) use it, shell -> kit.
+# The connection to the sound server, the player of the UI cues and their WAV reader (RuyaKitCues, kit/CMakeLists.txt;
+# ADR-015 A4.3 amendments): SoundCue, PlayerSound and the sound theme checker (src/sound) use it, shell -> kit.
 target_link_libraries(ruyashell PUBLIC RuyaKitCues)
 
 # Visual Studio generators skip qmltyperegistrar on the first build after a header changed, so a
@@ -436,9 +437,9 @@ if(RUYA_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
-    # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
-    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src kit/tests)   # FakeCueStream.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml). Multimedia: PlayerSound.h.
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
+    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src kit/tests)   # CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

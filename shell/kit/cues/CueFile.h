@@ -5,7 +5,7 @@
 #include <QString>
 
 // A UI cue's WAV file: the one reader, and the limits a cue keeps (docs/developers/sound-themes.md). The sound
-// theme checker (SoundThemeCheck) judges a theme's cues with it, and CueWorker plays what it reads. The file is
+// theme checker (SoundThemeCheck) judges a theme's cues with it, and CueOutput plays what it reads. The file is
 // data only and may be hostile: at most MaxBytes of it are read, and every size in it is checked before use.
 namespace CueFile {
 

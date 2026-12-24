@@ -38,7 +38,6 @@
 #include <QWindow>
 #include <QtTest>
 
-#include <atomic>
 #include <filesystem>
 #include <memory>
 
@@ -746,56 +745,53 @@ private slots:
     }
 
     // The default player reads each file once, off the GUI thread: a file it cannot read is complained about once,
-    // however often it is asked for, and from the cue thread; the log line does not name another program.
+    // however often it is asked for, and from the reader's thread; the log line does not name another program.
     void playerReadsAFileOnceOffTheGuiThread()
     {
         complaints.clear();
         complaintThreads.clear();
         MixedCuePlayer player;
-        QCOMPARE(player.worker(), nullptr);         // no output before there is something to play
+        QCOMPARE(player.output(), nullptr);         // no output before there is something to play
         const QUrl missing = QUrl::fromLocalFile(m_root->filePath(QStringLiteral("missing.wav")));
         handlerBefore = qInstallMessageHandler(complaint);
         player.preload(missing);
         player.preload(missing);
         player.play(missing, 1.0);
-        // The cue thread has done all of it when it answers.
-        const bool answered = player.worker()
-            && QMetaObject::invokeMethod(player.worker(), [] {}, Qt::BlockingQueuedConnection);
+        QVERIFY(player.output());
+        player.preload(QUrl::fromLocalFile(m_root->filePath(QStringLiteral("last.wav"))));     // read in order: this one last
+        const auto complaintsAbout = [](const char *file) {
+            const QMutexLocker guard(&complaintsLock);
+            return complaints.filter(QLatin1String(file)).size();
+        };
+        const bool read = QTest::qWaitFor([&] { return complaintsAbout("last.wav") == 1; });
         qInstallMessageHandler(handlerBefore);
-        QVERIFY(answered);
+        QVERIFY(read);
         const QStringList about = complaints.filter(QStringLiteral("missing.wav"));
         QCOMPARE(about.size(), 1);
         QVERIFY2(about.first().startsWith(QLatin1String("ruya-cues: UI sound ")), qPrintable(about.first()));
         QVERIFY(complaintThreads.at(complaints.indexOf(about.first())) != QThread::currentThread());
     }
 
-    // The default player ends on aboutToQuit (ADR-015 A4.3 amendment, point 4): its worker is destroyed on the cue
-    // thread while the application exists. An AppSfx that plays afterwards is silent. As a child of the application
+    // The default player ends on aboutToQuit (ADR-015 A4.3 amendment, point 4): its output is destroyed while
+    // the application exists. An AppSfx that plays afterwards is silent. As a child of the application
     // alone it would end inside ~QCoreApplication.
     void playerEndsBeforeTheApplication()
     {
         const ScopedEnv dry("RUYA_SOUNDS_DRY", QByteArray());
         auto *player = new MixedCuePlayer(QCoreApplication::instance());
         AppSfx sfx(nullptr, player, QStringLiteral(RUYA_SOUND_SOURCE));
-        QVERIFY(player->worker());
-        QThread *const cueThread = player->worker()->thread();
-        QVERIFY(cueThread != QThread::currentThread());
-        std::atomic<QThread *> endedOn = nullptr;
-        std::atomic<bool> hadApplication = false;
-        connect(player->worker(), &QObject::destroyed, player->worker(), [&] {
-            endedOn = QThread::currentThread();
-            hadApplication = QCoreApplication::instance() != nullptr;
-        }, Qt::DirectConnection);
+        QVERIFY(player->output());
+        bool ended = false;
+        connect(player->output(), &QObject::destroyed, this, [&ended] { ended = QCoreApplication::instance() != nullptr; });
         QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit);
         QCoreApplication::exec();                   // ends with aboutToQuit
-        QCOMPARE(endedOn.load(), cueThread);
-        QVERIFY(hadApplication);
-        QCOMPARE(player->worker(), nullptr);
+        QVERIFY(ended);
+        QCOMPARE(player->output(), nullptr);
         sfx.select();                               // silent, no crash
         const QUrl unseen = QUrl::fromLocalFile(m_root->filePath(QStringLiteral("unseen.wav")));
         player->preload(unseen);                    // a file it does not have yet opens nothing again
         player->play(unseen, 1.0);
-        QCOMPARE(player->worker(), nullptr);
+        QCOMPARE(player->output(), nullptr);
         delete player;
         sfx.select();
     }

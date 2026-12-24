@@ -230,6 +230,10 @@ assert_installation() {
         for d in qml/RuyaKit/qmldir qml/RuyaPlatform/qmldir lib/libruyakit.so lib/libruyaplatform.so lib/libruyaapphost.so share/sounds/dreamglass/theme.json; do
             [ -e "$root/$ext/active/files/$d" ] || problems+=("$ext: no $d")
         done
+        # An app that plays only the console's cues must not load Qt's sound output (ADR-015 A4.3 second amendment). A
+        # library names what it needs as text; this stage has no readelf.
+        ! grep -aqs libQt6Multimedia "$root/$ext/active/files/lib/libruyaapphost.so" ||
+            problems+=("$ext: lib/libruyaapphost.so needs libQt6Multimedia")
     done
     if [ -n "$apps" ]; then
         [ -f "$apps" ] || die "$apps: no such file"

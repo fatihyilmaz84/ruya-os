@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QtGlobal>
+#include "SoundSource.h"
 
 #include <atomic>
 #include <chrono>
@@ -15,13 +15,9 @@
 // server asks for, and for a late buffer. The lead is taken anew after a start, a jump or a gap. While it plays, the
 // two clocks drift apart, and a server that misses a turn leaves a block behind; when more than Slack waits beyond
 // what should, the oldest goes.
-class SoundQueue
+class SoundQueue : public SoundSource
 {
 public:
-    static constexpr int SampleRate = 48000;
-    static constexpr int Channels = 2;
-    using Time = std::chrono::steady_clock::time_point;
-
     static constexpr std::chrono::milliseconds MinLead{40};
     static constexpr std::chrono::milliseconds Margin{15};      // the lead beyond a block of the server's
     static constexpr std::chrono::milliseconds Slack{15};
@@ -36,8 +32,8 @@ public:
 
     // `start` is where the buffer belongs in its source.
     void push(const float *samples, qint64 frames, std::chrono::microseconds start, Time now);
-    // Fills `out`, with silence where there is nothing to play.
-    void read(float *out, qint64 frames, Time now);
+    // All of `out`, with silence where there is nothing to play: the server keeps asking, at an even pace.
+    qint64 read(float *out, qint64 frames, Time now) override;
 
     qint64 waiting() const;         // frames
 

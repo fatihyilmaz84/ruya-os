@@ -1,32 +1,30 @@
-// RuyaKitCues (ADR-015 A4.3 amendment, RUY-2200): the kit's private player of the UI cues, tested without QML and
-// without hearing anything. CueFile reads a WAV, CueMixer sums the cues that sound, CueWorker feeds an output
-// (played by FakeCueStream.h) and CueOutput owns the thread. Moved from the shell's tst_sounds.qml and
-// tst_main.cpp (RUY-2198) assertion for assertion when the classes left the shell; the QML type SoundCue and its
-// test stay there.
+// RuyaKitCues (ADR-015 A4.3 amendments; RUY-2200, RUY-2201, RUY-2220): the sound of the console's own programs, tested
+// without QML and without hearing anything. CueFile reads a WAV, CueMixer sums the cues that sound, CueOutput plays
+// them; SoundQueue holds a player's decoded sound; SoundConnection is the process's connection to the sound server
+// (played by FakeSoundServer.h). The QML types over them, SoundCue and PlayerSound, are tested in the shell.
 #include "CueFile.h"
 #include "CueMixer.h"
 #include "CueOutput.h"
-#include "CueWorker.h"
-#include "FakeCueStream.h"
+#include "CueWav.h"
 #include "FakeSoundServer.h"
 #include "SoundConnection.h"
+#include "SoundQueue.h"
 
 #include <QFile>
 #include <QMutex>
-#include <QPointer>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <utility>
 
 namespace {
 
 QList<float> read(CueMixer &mixer, int frames)
 {
-    const QByteArray data = mixer.read(frames * CueMixer::FrameBytes);
-    QList<float> out(data.size() / qsizetype(sizeof(float)));
-    std::memcpy(out.data(), data.constData(), std::size_t(out.size()) * sizeof(float));
+    QList<float> out(frames * CueMixer::Channels, -1.0f);
+    out.resize(mixer.read(out.data(), frames, {}) * CueMixer::Channels);
     return out;
 }
 
@@ -79,14 +77,34 @@ int firstHeard(SoundQueue &queue, qint64 frames, Clock now)
 constexpr double PauseScale = 0.04;         // 250 ms and 5 s become 10 and 200 ms
 
 #ifdef Q_OS_LINUX
-// The playback streams with this name at the sound server, -1 when it does not say.
-int streamsAtTheServer(const QByteArray &name)
+// What `pactl list sink-inputs` says, null when the sound server does not answer.
+QByteArray sinkInputs()
 {
     QProcess pactl;
     pactl.start(QStringLiteral("pactl"), {QStringLiteral("list"), QStringLiteral("sink-inputs")});
     if (!pactl.waitForFinished() || pactl.exitStatus() != QProcess::NormalExit || pactl.exitCode() != 0)
-        return -1;
-    return int(pactl.readAllStandardOutput().count("media.name = \"" + name + '"'));
+        return {};
+    return pactl.readAllStandardOutput() + '\n';
+}
+
+QByteArray named(const QByteArray &name) { return "media.name = \"" + name + '"'; }
+
+// The playback streams with this name at the sound server, -1 when it does not say.
+int streamsAtTheServer(const QByteArray &name)
+{
+    const QByteArray all = sinkInputs();
+    return all.isEmpty() ? -1 : int(all.count(named(name)));
+}
+
+// What the sound server says about the one with this name, from its number on.
+QByteArray sinkInput(const QByteArray &name)
+{
+    const QByteArray all = sinkInputs();
+    const qsizetype at = all.indexOf(named(name));
+    if (at < 0)
+        return {};
+    const qsizetype from = all.lastIndexOf("Sink Input #", at);
+    return all.mid(from, at - from);
 }
 #endif
 
@@ -110,14 +128,14 @@ private slots:
         mixer.add(samples({0.5f, -0.5f, 0.25f, 0.25f, 0.1f, 0.1f}), 0.5f);
         QVERIFY2(same(read(mixer, 1), {0.25f, -0.25f}), "the gain");
         mixer.add(samples({0.5f, 0.5f}), 1.0f);
-        QCOMPARE(mixer.bytesAvailable(), 2 * CueMixer::FrameBytes);     // the longest cue counts
-        QVERIFY2(same(read(mixer, 8), {0.625f, 0.625f, 0.05f, 0.05f}), "two cues sum, each from its own place");
-        QVERIFY2(!mixer.isActive() && mixer.bytesAvailable() == 0, "an ended cue is gone");
+        QVERIFY2(same(read(mixer, 8), {0.625f, 0.625f, 0.05f, 0.05f}), "two cues sum, each from its own place, as long as the longest");
+        QVERIFY2(!mixer.isActive() && read(mixer, 1).isEmpty(), "an ended cue is gone");
+        QCOMPARE(mixer.pulled(), 3);
         mixer.add(samples({0.9f, -0.9f}), 1.0f);
         mixer.add(samples({0.9f, -0.9f}), 1.0f);
         QVERIFY2(same(read(mixer, 1), {1.0f, -1.0f}), "the sum stays inside -1..1");
         mixer.add(samples({1.0f, 1.0f}), 1.0f);
-        for (std::size_t i = 0; i < CueMixer::MaxVoices; ++i)
+        for (qsizetype i = 0; i < CueMixer::MaxVoices; ++i)
             mixer.add(samples({0.01f, 0.01f}), 1.0f);
         QVERIFY2(same(read(mixer, 1), {0.16f, 0.16f}), "one cue too many ends the oldest");
     }
@@ -147,10 +165,10 @@ private slots:
         QVERIFY2(why.contains(QLatin1String("sample rate")), qPrintable(why));
     }
 
-    // CueOutput with a real output, where the machine has one: cues played over each other, two outputs' lives,
-    // the second ended while a cue sounds. The samples are zeros: nothing is heard. Everything the cue thread
-    // owns must also end there; Qt logs a line about "another thread" when a notifier or a timer does not.
-    void the_output_lives_and_dies_on_its_thread()
+    // CueOutput with a real output, where the machine has one: cues played over each other, two outputs' lives, the
+    // second ended while a cue sounds. The samples are zeros: nothing is heard. Qt logs a line about "another thread"
+    // when a notifier or a timer is used or ends on the wrong one (the fault that hung the shell, RUY-2198).
+    void the_real_output_lives_and_dies_in_order()
     {
         const QString path = write(QList<qint16>(2400), 1, 48000);      // 50 ms
         threadComplaints.clear();
@@ -174,109 +192,118 @@ private slots:
         QCOMPARE(threadComplaints, QStringList());
     }
 
-    // An output that stalls: a cue is heard late and whole, and one that waited too long is never heard, not even
-    // the part in the stream's own buffer (the few ms a real server already took may be).
+    // The stream is there before the first cue, and paused. An output that stalls: a cue is heard late and whole, and
+    // one that waited too long is never heard, not even the part the output held (what a real server's sound card
+    // already took may be).
     void a_stalled_output_plays_late_and_never_old()
     {
         const QString path = write(QList<qint16>(5760, 16384), 1, 48000);       // 120 ms at 0.5
         const QList<float> whole(5760 * CueMixer::Channels, 0.5f);
-        FakeCueStream *stream = nullptr;
-        CueWorker worker([&stream](const QAudioDevice &) {
-            auto made = std::make_unique<FakeCueStream>();
-            stream = made.get();
-            return made;
-        }, 50);
-        worker.setDevice(QAudioDevice());
-        worker.addCue(1, path);
-        const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
+        FakeSoundWorld world;
+        CueOutput output(std::make_shared<SoundConnection>(world.opener(), PauseScale), 50);
+        const int cue = output.addCue(path);
+        const int brief = output.addCue(write(QList<qint16>(960, 16384), 1, 48000, QStringLiteral("brief.wav")));
+        QTRY_COMPARE(world.live.size(), 1);
+        QVERIFY(world.live.first()->paused);
 
-        play();
-        QTRY_VERIFY2(stream->suspended || stream->drainedAsked >= 2 || !stream->audible, "the running stream is looked at");
-        QVERIFY2(!stream->suspended, "suspended before the cue was heard");
-        stream->serve();
-        QVERIFY2(stream->heard == whole, "a cue on a slow output is heard late and whole");
-        stream->heard.clear();
-        play();
-        stream->serve();
-        QVERIFY2(stream->heard == whole, "the cue after it is heard alone");
-        QTRY_VERIFY2(stream->suspended, "suspended when nothing sounds");
+        output.play(brief, 1.0f);
+        QTRY_VERIFY(!world.live.first()->paused);                   // its file is read
+        QTRY_VERIFY2(world.live.first()->paused || world.live.first()->drainedAsked >= 2, "the running stream is looked at");
+        QVERIFY2(!world.live.first()->paused, "paused before the cue was heard");
+        world.serve();
+        QVERIFY2(world.heard == QList<float>(960 * CueMixer::Channels, 0.5f), "a cue on a slow output is heard late and whole");
+        world.heard.clear();
+        output.play(cue, 1.0f);
+        world.serve();
+        QVERIFY2(world.heard == whole, "the cue after it is heard alone");
+        QTRY_VERIFY2(world.live.first()->paused, "paused when nothing sounds");
+        QCOMPARE(world.opened, 1);
 
-        stream->heard.clear();
-        play();
-        QTRY_VERIFY2(!stream->audible, "an output that takes nothing is given up");
-        play();
-        stream->serve();
-        QVERIFY2(!stream->heard.isEmpty() && stream->heard.count(0.0f) == stream->heard.size(),
-                 "nothing old is heard when the output comes back");
-        QTRY_VERIFY2(stream->suspended, "suspended when the held part is out");
-        stream->heard.clear();
-        play();
-        stream->serve();
-        QVERIFY2(stream->heard == whole, "a cue after the stall is heard whole and alone");
+        world.heard.clear();
+        output.play(cue, 1.0f);
+        QVERIFY(!world.live.first()->paused && !world.live.first()->held.isEmpty());
+        QTRY_COMPARE(world.opened, 2);                              // an output that takes nothing is given up
+        QCOMPARE(world.live.size(), 1);
+        QVERIFY(world.live.first()->paused);
+        output.play(cue, 1.0f);
+        world.serve();
+        QVERIFY2(world.heard == whole, "a cue after the stall is heard whole and alone");
     }
 
-    // The output changes while a cue waits: nothing stays connected to the old stream, and the next cue is heard
-    // whole and alone.
+    // The output changes or its server restarts, while a cue sounds and while one waits: the first does not go on
+    // there, the other and the next are heard whole and alone.
     void a_changed_output_leaves_nothing_behind()
     {
-        const QString path = write(QList<qint16>(5760, 16384), 1, 48000);       // 120 ms at 0.5
-        int ghostReads = 0;
-        FakeCueStream *stream = nullptr;
-        QList<QPointer<QObject>> mixers;
-        CueWorker worker([&](const QAudioDevice &) {
-            auto made = std::make_unique<FakeCueStream>(&ghostReads);
-            stream = made.get();
-            mixers.append(&made->mixer());
-            return made;
-        });
-        worker.addCue(1, path);
-        for (int change = 0; change < 3; ++change) {
-            worker.open(QAudioDevice());
-            worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs));    // the first two are cut off, 40 ms held and 80 waiting
+        const QList<float> whole(5760 * CueMixer::Channels, 0.5f);
+        FakeSoundWorld world;
+        CueOutput output(std::make_shared<SoundConnection>(world.opener(), PauseScale));
+        const int cue = output.addCue(write(QList<qint16>(5760, 16384), 1, 48000));     // 120 ms at 0.5
+        QTRY_COMPARE(world.live.size(), 1);
+        output.play(cue, 1.0f);
+        QTRY_VERIFY(!world.live.first()->held.isEmpty());           // 40 ms held and 80 waiting
+        for (int change = 0; change < 2; ++change) {
+            world.die();
+            QVERIFY(world.live.isEmpty());
+            world.mode = FakeSoundWorld::Up;
+            QTRY_COMPARE(world.live.size(), 1);
+            output.play(cue, 1.0f);
         }
-        stream->serve();
-        QVERIFY2(stream->heard == QList<float>(5760 * CueMixer::Channels, 0.5f), "the cue after two changes is whole and alone");
-        QCOMPARE(ghostReads, 0);
-        QCOMPARE(mixers.size(), 3);
-        QVERIFY2(!mixers[0] && !mixers[1] && mixers[2], "a closed output's mixer is gone");
+        world.serve();
+        QVERIFY2(world.heard == whole, "the cue after two changes is whole and alone");
+
+        world.heard.clear();
+        world.die();
+        world.mode = FakeSoundWorld::Up;
+        output.play(cue, 1.0f);
+        QTRY_COMPARE(world.live.size(), 1);
+        world.serve();
+        QVERIFY2(world.heard == whole, "a cue asked for during the change is heard after it");
     }
 
-    // An output that ended with an error is left alone: Qt has freed its stream under the sink. The next output
-    // plays again.
-    void a_failed_output_is_not_used_again()
+    // No server for longer than a cue may wait: nobody asks for it any more, and the cue is not heard when it is back.
+    // The next cue asks at once.
+    void a_cue_does_not_wait_for_a_server_that_stays_away()
     {
-        const QString path = write(QList<qint16>(960, 16384), 1, 48000);        // 20 ms at 0.5
-        FakeCueStream *stream = nullptr;
-        CueWorker worker([&stream](const QAudioDevice &) {
-            auto made = std::make_unique<FakeCueStream>();
-            stream = made.get();
-            return made;
-        }, 5);
-        worker.addCue(1, path);
-        worker.open(QAudioDevice());
-        const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
+        FakeSoundWorld world;
+        world.mode = FakeSoundWorld::Refuses;
+        CueOutput output(std::make_shared<SoundConnection>(world.opener(), PauseScale), 20);
+        const int cue = output.addCue(write(QList<qint16>(960, 16384), 1, 48000));      // 20 ms at 0.5
+        output.play(cue, 1.0f);
+        QTRY_VERIFY(world.attempts > 2);
+        int attempts = -1;                                          // the pauses are 200 ms at most
+        QTRY_VERIFY2((QTest::qWait(300), std::exchange(attempts, world.attempts) == world.attempts), "asked for good");
+        world.mode = FakeSoundWorld::Up;
+        output.play(cue, 1.0f);
+        QCOMPARE(world.attempts, attempts + 1);
+        QTRY_COMPARE(world.live.size(), 1);
+        world.serve();
+        QVERIFY2(world.heard == QList<float>(960 * CueMixer::Channels, 0.5f), "the old cue is heard with the new one");
+    }
 
-        play();                                     // it runs, and so does the worker's check
-        QVERIFY(!stream->suspended);
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^ruya-cues: UI sounds are off until the output changes")));
-        stream->fail();
-        const int asked = stream->drainedAsked;
-        stream->suspended = true;
-        play();
-        QTest::qWait(50);                           // ten checks' time
-        QVERIFY2(stream->suspended, "a cue resumed the failed output");
-        QCOMPARE(stream->drainedAsked, asked);
-
-        worker.open(QAudioDevice());
-        play();
-        stream->serve();
-        QVERIFY2(stream->heard == QList<float>(960 * CueMixer::Channels, 0.5f), "the next output plays the next cue whole and alone");
+    // A cue asked for while its file is still being read sounds when it is; one removed in that time does not.
+    void a_cue_sounds_as_soon_as_its_file_is_read()
+    {
+        FakeSoundWorld world;
+        CueOutput output(std::make_shared<SoundConnection>(world.opener(), PauseScale));
+        const QString path = write(QList<qint16>(960, 16384), 1, 48000);
+        const int removed = output.addCue(path);
+        const int cue = output.addCue(path);
+        output.play(removed, 1.0f);
+        output.play(cue, 0.5f);
+        output.removeCue(removed);
+        QTRY_VERIFY((world.serve(), !world.heard.isEmpty()));
+        QVERIFY(world.heard == QList<float>(960 * CueMixer::Channels, 0.25f));
+        output.removeCue(cue);
+        output.play(cue, 1.0f);
+        world.serve();
+        QCOMPARE(world.heard.size(), 960 * CueMixer::Channels);
     }
 
     // Ids are the output's own: never 0, never given twice.
     void the_output_numbers_its_cues()
     {
-        CueOutput output([](const QAudioDevice &) { return std::unique_ptr<CueStream>(); });
+        FakeSoundWorld world;
+        CueOutput output(std::make_shared<SoundConnection>(world.opener()));
         const QString path = write({1}, 1, 48000);
         const int first = output.addCue(path);
         output.removeCue(first);
@@ -408,23 +435,23 @@ private slots:
         FakeSoundWorld world;
         {
             const auto connection = std::make_shared<SoundConnection>(world.opener(), PauseScale);
-            SoundStream one(connection, QStringLiteral("one"));
-            SoundStream two(connection, QStringLiteral("two"));
+            SoundStream one(connection, QStringLiteral("one"), std::make_shared<CueMixer>());
+            SoundStream two(connection, QStringLiteral("two"), std::make_shared<CueMixer>());
             QTest::qWait(20);
             QCOMPARE(world.attempts, 0);
-            one.setPlaying(true);
-            two.setPlaying(true);
+            one.play();
+            two.play();
             QCOMPARE(world.attempts, 1);
             QTRY_COMPARE(world.live.size(), 2);
-            QVERIFY(world.names.contains(QStringLiteral("one")) && world.names.contains(QStringLiteral("two")));
-            one.setPlaying(false);
-            QCOMPARE(world.names, QStringList(QStringLiteral("two")));
-            one.setPlaying(true);
-            one.setPlaying(true);
+            QVERIFY(world.names().contains(QStringLiteral("one")) && world.names().contains(QStringLiteral("two")));
+            one.close();
+            QCOMPARE(world.names(), QStringList(QStringLiteral("two")));
+            one.play();
+            one.play();
             QCOMPARE(world.opened, 3);
             QCOMPARE(world.attempts, 1);
-            two.setPlaying(false);
-            one.setPlaying(false);
+            two.close();
+            one.close();
             world.die();                                            // with nothing playing, nobody asks for it
             QTest::qWait(50);
             QCOMPARE(world.attempts, 1);
@@ -438,8 +465,8 @@ private slots:
     {
         FakeSoundWorld world;
         const auto connection = std::make_shared<SoundConnection>(world.opener(), PauseScale);
-        SoundStream stream(connection, QStringLiteral("bed"));
-        stream.setPlaying(true);
+        SoundStream stream(connection, QStringLiteral("bed"), std::make_shared<CueMixer>());
+        stream.play();
         QTRY_COMPARE(world.live.size(), 1);
         QList<int> pauses;                                          // after each failure: the connection hears of it first
         connect(world.server, &SoundServer::failed, connection.get(), [&] { pauses.append(connection->pauseMs()); });
@@ -449,8 +476,8 @@ private slots:
         QCOMPARE(pauses, QList<int>({0, 10, 20, 40, 80, 160, 200, 200}));
         QCOMPARE(world.attempts, 8);
 
-        SoundStream trailer(connection, QStringLiteral("trailer"));
-        trailer.setPlaying(true);
+        SoundStream trailer(connection, QStringLiteral("trailer"), std::make_shared<CueMixer>());
+        trailer.play();
         QCOMPARE(world.attempts, 9);                                // at once
         world.mode = FakeSoundWorld::Up;
         QTRY_COMPARE(world.live.size(), 2);
@@ -465,11 +492,42 @@ private slots:
         world.die();
         QCOMPARE(connection->pauseMs(), 0);
 
-        stream.setPlaying(false);
-        trailer.setPlaying(false);
+        stream.close();
+        trailer.close();
         const int attempts = world.attempts;
         QTest::qWait(50);
         QCOMPARE(world.attempts, attempts);
+    }
+
+    // A stream that is only paused is there before its first sound, and again after its server restarted. While the
+    // server is away nobody keeps asking for its sake.
+    void a_paused_stream_asks_no_more_than_once()
+    {
+        FakeSoundWorld world;
+        const auto connection = std::make_shared<SoundConnection>(world.opener(), PauseScale);
+        SoundStream stream(connection, QStringLiteral("cues"), std::make_shared<CueMixer>());
+        stream.pause();
+        QTRY_COMPARE(world.live.size(), 1);
+        QVERIFY(world.live.first()->paused);
+        stream.play();
+        QVERIFY(!world.live.first()->paused);
+        stream.pause();
+        QVERIFY(world.live.first()->paused);
+        QCOMPARE(world.opened, 1);
+
+        QTest::qWait(int(SoundConnection::LongestPauseMs * PauseScale) + 20);
+        world.die();
+        QCOMPARE(connection->pauseMs(), 0);
+        world.mode = FakeSoundWorld::Up;
+        QTRY_COMPARE(world.live.size(), 1);
+
+        QTest::qWait(int(SoundConnection::LongestPauseMs * PauseScale) + 20);
+        const int attempts = world.attempts;
+        world.die();                                                // and stays away
+        QTest::qWait(50);
+        QCOMPARE(world.attempts, attempts + 1);
+        stream.play();
+        QCOMPARE(world.attempts, attempts + 2);
     }
 
     void the_connection_ends_in_every_state_data()
@@ -489,8 +547,9 @@ private slots:
         FakeSoundWorld world;
         world.mode = decltype(world.mode)(mode);
         {
-            SoundStream stream(std::make_shared<SoundConnection>(world.opener(), PauseScale), QStringLiteral("s"));
-            stream.setPlaying(true);
+            SoundStream stream(std::make_shared<SoundConnection>(world.opener(), PauseScale), QStringLiteral("s"),
+                               std::make_shared<CueMixer>());
+            stream.play();
             if (wait)
                 QTest::qWait(30);
         }                                                           // the stream, and with it the connection
@@ -505,12 +564,54 @@ private slots:
     void the_real_server_is_left_in_order()
     {
         for (int life = 0; life < 3; ++life) {
-            SoundStream stream(SoundConnection::shared(), QStringLiteral("Test"));
-            stream.setPlaying(true);
+            const auto queue = std::make_shared<SoundQueue>();
+            queue->setOpen(true);
+            SoundStream stream(SoundConnection::shared(), QStringLiteral("Test"), queue);
+            stream.play();
             const QList<float> silence(9600 * 2);
-            stream.queue()->push(silence.constData(), 9600, 0ms, std::chrono::steady_clock::now());
+            queue->push(silence.constData(), 9600, 0ms, std::chrono::steady_clock::now());
             QTest::qWait(life * 60);
         }
+    }
+
+    // The real stream, as the cues use it: made paused, it plays a sound to its end once it runs, says so, and plays the
+    // next one after it ran empty. Zeros again.
+    void a_real_stream_plays_every_sound_to_its_end()
+    {
+        const std::unique_ptr<SoundServer> server = openSoundServer();
+        bool ready = false, failed = false;
+        connect(server.get(), &SoundServer::ready, this, [&ready] { ready = true; });
+        connect(server.get(), &SoundServer::failed, this, [&failed] { failed = true; });
+        server->connectToServer();
+        QTRY_VERIFY(ready || failed);
+        if (!ready && !qEnvironmentVariableIsSet("RUYA_TEST_SOUND_SERVER"))
+            QSKIP("this machine has no sound output");
+        QVERIFY(ready);
+        const auto mixer = std::make_shared<CueMixer>();
+        const CueMixer::Samples sound = samples(QList<float>(4800 * CueMixer::Channels));       // 100 ms
+        std::unique_ptr<SoundServer::Stream> stream = server->open(QStringLiteral("Test"), mixer, true);
+        QTest::qWait(100);
+        mixer->add(sound, 1.0f);
+        stream->setPaused(false);
+        for (int i = 0; i < 3; ++i) {
+            stream->wake();
+#ifdef Q_OS_LINUX
+            QVERIFY(!stream->isDrained());                          // the server has the first of it, and has not said more
+#endif
+            QTRY_VERIFY(!mixer->isActive());
+            QTRY_VERIFY(stream->isDrained());
+            stream->setPaused(true);
+            stream->setPaused(false);
+            mixer->add(sound, 1.0f);
+        }
+        QVERIFY(!failed);
+        // The connection is over and the stream's owner does not know yet.
+        stream->wake();
+        server->disconnectFromServer();
+        stream->wake();
+        stream->isDrained();
+        stream->setPaused(true);
+        stream.reset();
     }
 
 #ifdef Q_OS_LINUX
@@ -521,29 +622,47 @@ private slots:
         if (!qEnvironmentVariableIsSet("RUYA_TEST_SOUND_SERVER"))
             QSKIP("needs a sound server: bash scripts/with-sound-server.sh tst_kitcues");
         const auto connection = SoundConnection::shared();
-        SoundStream first(connection, QStringLiteral("First"));
-        first.setPlaying(true);
+        SoundStream first(connection, QStringLiteral("First"), std::make_shared<CueMixer>());
+        first.play();
         QTRY_COMPARE(streamsAtTheServer("First"), 1);           // connected, so each of these is asked for at once
         for (const int ms : {0, 20, 50}) {
             for (int i = 0; i < 10; ++i) {
-                SoundStream ended(connection, QStringLiteral("Ended"));
-                ended.setPlaying(true);
+                SoundStream ended(connection, QStringLiteral("Ended"), std::make_shared<CueMixer>());
+                ended.play();
                 QTest::qWait(ms);
             }
         }
-        SoundStream last(connection, QStringLiteral("Last"));
-        last.setPlaying(true);
+        SoundStream last(connection, QStringLiteral("Last"), std::make_shared<CueMixer>());
+        last.play();
         QTRY_COMPARE(streamsAtTheServer("Last"), 1);            // the server has come to all that was asked before
         QTRY_COMPARE(streamsAtTheServer("Ended"), 0);
         QCOMPARE(streamsAtTheServer("First"), 1);
+    }
+
+    // The cues' stream at the real server: there before the first cue, running for a cue, and paused again after it
+    // because the server says that it has played all of it. A stream that never said so would be given up for a new one.
+    void the_cues_stream_is_paused_at_the_server_after_a_cue()
+    {
+        if (!qEnvironmentVariableIsSet("RUYA_TEST_SOUND_SERVER"))
+            QSKIP("needs a sound server: bash scripts/with-sound-server.sh tst_kitcues");
+        CueOutput output(SoundConnection::shared(), 100);
+        const int cue = output.addCue(write(QList<qint16>(480), 1, 48000));     // 10 ms, shorter than any buffer
+        QTRY_VERIFY(sinkInput("UI sounds").contains("Corked: yes"));
+        const QByteArray stream = sinkInput("UI sounds").split('\n').first();
+        for (int i = 0; i < 3; ++i) {
+            output.play(cue, 1.0f);
+            QTRY_VERIFY(sinkInput("UI sounds").contains("Corked: no"));
+            QTRY_VERIFY(sinkInput("UI sounds").contains("Corked: yes"));
+        }
+        QCOMPARE(sinkInput("UI sounds").split('\n').first(), stream);           // its number
     }
 #endif
 
 private:
     // A WAV file with these samples, in place of the one before.
-    QString write(const QList<qint16> &list, quint16 channels, quint32 rate)
+    QString write(const QList<qint16> &list, quint16 channels, quint32 rate, const QString &name = QStringLiteral("cue.wav"))
     {
-        const QString path = m_dir.filePath(QStringLiteral("cue.wav"));
+        const QString path = m_dir.filePath(name);
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(cueWav(list, channels, rate)) <= 0)
             qFatal("cannot write %s", qPrintable(path));

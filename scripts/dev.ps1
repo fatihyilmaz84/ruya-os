@@ -4081,7 +4081,7 @@ $KitRunners = [ordered]@{
     "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
     "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
     "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
-    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled, a changed and a failed output, the player's thread)"
+    "tst_kitcues" = "RuyaKit cue player (tst_kitcues: the WAV reader, the mixer, a stalled and a changed output, the connection to the sound server)"
     "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
     "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     "tst_boxart" = "RuyaPlatform box art (tst_boxart: the loader's batches, rate and refusals, the cache, the picture checks)"

@@ -64,7 +64,7 @@
       <arg name="items" type="a(ussssssa(ss)sbbx)" direction="out"/>
     </method>
 
-    <!-- Clears one item (X in the centre). A pinned item answers "pinned" and stays. Removed
+    <!-- Clears one item (Clear in its Options menu). A pinned item answers "pinned" and stays. Removed
          follows (reason "dismissed"). -->
     <method name="Dismiss">
       <arg name="id" type="u" direction="in"/>
