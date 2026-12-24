@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use ruya_contract_test::unit_files::repo_file;
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, quoted_values,
     read_contract, record_signatures,
@@ -203,7 +204,7 @@ fn the_words_of_the_records_are_documented() {
 }
 
 fn table(name: &str) -> serde_json::Value {
-    let text = ruya_contract_test::unit_files::repo_file("image/security-baseline.json");
+    let text = repo_file("image/security-baseline.json");
     let baseline: serde_json::Value = serde_json::from_str(&text).unwrap();
     baseline[name].clone()
 }
@@ -254,8 +255,7 @@ fn the_policy_denies_the_shell_what_is_roots() {
     ];
     assert_eq!(of("root"), BTreeSet::from(roots.map(str::to_owned)));
     assert_eq!(of("shell"), BTreeSet::from(["DeleteVersion".to_owned()]));
-    let policy = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Saves1.conf";
-    let policy = ruya_contract_test::unit_files::repo_file(policy);
+    let policy = repo_file("image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Saves1.conf");
     let shell = policy
         .split("<policy user=\"ruya-shell\">")
         .nth(1)

@@ -4,15 +4,17 @@ use ruya_contract_test::unit_files::{one, repo_file, values};
 use ruya_saves::dbus::BUS_NAME;
 use ruya_saves_format::answer::MAX_LIST;
 
-const UNIT: &str = "image/rootfs/usr/lib/systemd/system/ruya-saves.service";
+fn unit() -> String {
+    repo_file("image/rootfs/usr/lib/systemd/system/ruya-saves.service")
+}
 
 #[test]
 fn the_bus_starts_it_and_nothing_else_does() {
-    let start = "image/rootfs/usr/share/dbus-1/system-services/org.ruyaos.Saves1.service";
-    let start = repo_file(start);
+    let start =
+        repo_file("image/rootfs/usr/share/dbus-1/system-services/org.ruyaos.Saves1.service");
     assert_eq!(one(&start, "Name"), BUS_NAME);
     assert_eq!(one(&start, "SystemdService"), "ruya-saves.service");
-    let unit = repo_file(UNIT);
+    let unit = unit();
     assert_eq!(
         (one(&unit, "Type"), one(&unit, "BusName")),
         ("dbus".into(), BUS_NAME.into())
@@ -26,7 +28,7 @@ fn the_bus_starts_it_and_nothing_else_does() {
 
 #[test]
 fn it_has_no_capability_no_network_and_no_folder() {
-    let unit = repo_file(UNIT);
+    let unit = unit();
     for (key, value) in [
         ("User", "ruya-saves"),
         ("CapabilityBoundingSet", ""),
@@ -58,7 +60,7 @@ fn it_has_no_capability_no_network_and_no_folder() {
 /// The message, its copy and what is read from it fit beside the catalogue they replace.
 #[test]
 fn the_largest_answer_fits_its_memory() {
-    let memory = one(&repo_file(UNIT), "MemoryMax");
+    let memory = one(&unit(), "MemoryMax");
     let mib: usize = memory.strip_suffix('M').expect("MiB").parse().unwrap();
     assert!(mib << 20 >= 8 * MAX_LIST);
 }
