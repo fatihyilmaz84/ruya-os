@@ -20,7 +20,7 @@
   (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries and
   EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
-  RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
+  RemoveLocation (A12 point 4: the shell confirms, then calls them itself) with LocationDrives, and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
   service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting, FixMatch and SetSystem is the
@@ -105,8 +105,8 @@
   location's id; whether it is attached is in memory alone, by the id of its mount, which every open
   compares again. Of two drives of one location the first keeps it. The entries of a drive that is not
   attached stay in every list with `available` false, keep their art, match, title and default app, and
-  count as known: an import of the same game is a duplicate. No location can be added yet (AddLocation
-  below is planned).
+  count as known: an import of the same game is a duplicate. AddLocation makes a drive a location and
+  RemoveLocation takes it out of the index, with its entries and never a file. At most 16 locations.
 
   System ids are [a-z0-9_]{1,32} ("all" and "manage" are reserved) and come from one data file,
   /usr/share/ruyaos/systems.toml (id, name, libretro database name). Entry ids are 32 lowercase
@@ -137,7 +137,9 @@
                         included), a value of another type, `systems` without `scan` or not 1 to
                         N+1 distinct systems.toml ids or "", a `scan` of another volume; Scan: a
                         volume id as Import's; OpenArt: no id, more than 32, or one that is not 32
-                        lowercase hex digits
+                        lowercase hex digits; AddLocation: an owner or a volume id as Import's, a key
+                        in `args`; RemoveLocation: "internal", a location that is not 32 lowercase
+                        hex digits, a key in `args`
     "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
@@ -146,16 +148,27 @@
                         root of a mount, of a file system Devices1 mounts, off /var's device; Devices1
                         cannot be asked); Import: a `scan` that is not held or did not end "ok";
                         Scan: as Import's volume; ScanResult, CancelScan: no scan held has that id
-                        (never one, replaced, dropped); CancelJob: no job has that id
+                        (never one, replaced, dropped); CancelJob: no job has that id;
+                        AddLocation: Devices1 lists no removable, mounted volume of that id in
+                        /run/media/ruya-shell, or cannot be asked; RemoveLocation: no such location
     "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
                         job (a non-admin another profile's job, an empty or malformed profile);
-                        ruya-platform's manager door forwards it unchanged; Import: an empty owner
+                        ruya-platform's manager door forwards it unchanged; Import,
+                        AddLocation: an empty owner
     "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
-                        at a time); Scan: an import job runs
+                        at a time); Scan: an import job runs; AddLocation, RemoveLocation: a job, another
+                        of the two or another change of the collection runs; RemoveLocation: an
+                        earlier change of one of its games is not finished (the service's next start
+                        does that)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
                         its folder is gone from it (its record says `available` false); Delete: one of
                         the ids is such an entry, and nothing was deleted
+    "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
+    "read-only"         AddLocation: nothing can be written to the drive
+    "twin"              AddLocation: the drive is a copy of a location's, and that one is plugged in
+    "no-space"          AddLocation: the drive is full
+    "limit-reached"     AddLocation: there are 16 locations, the absent ones included
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
@@ -168,7 +181,8 @@
                         changed, or the service's next start completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
                         job's thread did not start (no job); Scan: the import helper's user does not
-                        exist, or the scan's thread did not start (no scan); ListJobs, JobProblems, CancelJob: the
+                        exist, or the scan's thread did not start (no scan); AddLocation, RemoveLocation: see
+                        there; LocationDrives: Devices1's volumes could not be read; ListJobs, JobProblems, CancelJob: the
                         job table cannot be read (its lock is poisoned by a panic)
 -->
 <node>
@@ -660,7 +674,7 @@
          of what it previewed and the scan is dropped; a scan that is not held or not "ok" is
          "not-found", one of another volume "invalid-argument") and `systems as` (needs `scan`; 1 to
          N+1 distinct systems.toml ids or ""; only those groups are staged and copied). No args:
-         every group. Any other key, `location` included (planned, RUY-1420), is
+         every group. Any other key, `location` included, is
          "invalid-argument". It answers at once with the job's id; the job then runs on its own and
          is followed with JobChanged.
 
@@ -806,35 +820,87 @@
       <arg name="available" type="b" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
-         PROVISIONAL until RUY-1420 settles it (it differs from Platform1.RomsManage's request,
-         which returns a request id; this is the shell's execution): the shell moves the entries `ids` to `location` as a job started for `owner`, the
-         profile the player is. -->
+    <!-- Planned (declared only, not served yet; RUY-2236 and after): the shell moves the entries that
+         `filter` (ManageList's keys, resolved once when the job starts) takes to `location`,
+         "internal" or a drive's, as a job started for `owner`, the profile the player is. `args`: no
+         key exists yet, any is "invalid-argument". Statuses: "ok", "invalid-argument",
+         "not-allowed", "not-found", "unavailable", "read-only", "busy", "failed". -->
     <method name="Move">
       <annotation name="org.ruyaos.Caller" value="shell"/>
-      <arg name="ids" type="as" direction="in"/>
+      <arg name="filter" type="a{sv}" direction="in"/>
       <arg name="location" type="s" direction="in"/>
       <arg name="owner" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="job" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
-         PROVISIONAL until RUY-1420 settles it (Platform1.RomsManage's AddLocation() -> (s, s) is the
-         app's request; this is the shell's execution): the shell adds the Devices1 volume `volume` as an in-place location and is answered its location id. -->
+    <!-- The drives a location could be on (ADR-048 A42.1): every volume Devices1 lists as removable
+         and mounted in the shell's media folder, in its order. From Devices1's records and what is
+         attached: no drive is opened, so nothing here says what is on one. An absent location is not
+         in it (ListLocations has it). Ask again after Devices1's VolumesChanged and after
+         LocationsChanged.
+
+         LocationDrive record (a{sv}), keys:
+           volume    s  the Devices1.Storage volume id, what AddLocation takes; the shell's alone
+           location  s  the id of the location that is on it; "" when none is
+           state     s  "free": AddLocation can be asked for it (it still looks at the drive, and may
+                        refuse it); "added": `location` is on it; "read-only": nothing can be written
+                        to it, by Devices1's record; "unsupported": not vfat, exfat or ntfs, or
+                        without a file system UUID; "twin": a copy of a location's drive, the other
+                        one is plugged in and has the location
+
+         Statuses: "ok", "failed" (the index or Devices1's volumes could not be read). -->
+    <method name="LocationDrives">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="drives" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- The shell makes the folder `RuyaOS/ROMs` on the Devices1 volume `volume` a location of the
+         collection (LOCATIONS above), for `owner`, the profile the player is, and is answered its
+         id. `job` is "": the check of a folder that holds games already is a later step, and until
+         then such a folder is "failed". `args`: no key exists yet, any is "invalid-argument".
+
+         The drive is opened with Import's checks. The folder and the marker are made when they are
+         missing and flushed to the drive, and only then the index gets the location, so a crash or a
+         pull leaves nothing listed. What is on the drive is never changed or removed: a folder that
+         holds anything but the marker, empty folders of systems and the sets the index has at this
+         location is "failed" and is left as it is; so is a marker that is broken, larger than
+         4 KiB, a link or of a later version. A marker decides which location it is:
+           none, and the index does not know the drive  a new location, named after the drive's label
+           none, and the drive is a known location's    that location again; its games show as gone
+           of a location the index does not have        a location of that id
+           of this drive's location                     "ok" with it, nothing is written (also on a
+                                                        drive that is read-only)
+           of a location whose drive is another one     that location is on this drive now when the
+                                                        other is not plugged in, else "twin"
+           of another location than this drive's        "failed": remove one of the two first
+         It is attached when this answers; LocationsChanged and, for its games, EntriesChanged were
+         sent. Statuses: "ok", "invalid-argument", "not-allowed" (an empty owner), "not-found",
+         "unsupported", "read-only", "twin", "no-space", "limit-reached", "busy", "failed" (also
+         when the drive left meanwhile). -->
     <method name="AddLocation">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="volume" type="s" direction="in"/>
+      <arg name="owner" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="location" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
-         PROVISIONAL until RUY-1420 settles it (Platform1.RomsManage's RemoveLocation -> (s, s) is
-         the app's request; this is the shell's execution): the shell drops the location's entries from the index, never its files. -->
+    <!-- The shell removes the location `location` (a drive's id; "internal" is "invalid-argument")
+         and its entries from the index, in one write, and then their art. No drive is opened: it
+         works while the drive is absent, and the marker and every file on it stay, so the drive can
+         be added again. The titles and the matches the player chose are gone. An app that has a file
+         of it open keeps reading. `args`: no key exists yet, any is "invalid-argument". The
+         entries go out in EntriesChanged's `removed`, then the drive is "free" in LocationDrives.
+         Statuses: "ok", "invalid-argument", "not-found", "busy", "failed" (nothing removed). -->
     <method name="RemoveLocation">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="location" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 
@@ -853,7 +919,7 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem
+         `removed` those a Delete or a RemoveLocation removed, `changed` the one a FixMatch changed, those a SetSystem
          filed, those the identification matched (IDENTIFICATION above), those whose box art
          arrived or was removed by DeleteArtwork, and those whose `available` changed as a drive
          came or went (one signal per drive). `behind` are those of which only `art_snap` or
@@ -874,8 +940,9 @@
     </signal>
 
     <!-- The `present` or `read_only` of a location changed (its drive came, went or was mounted
-         again): list them again with ListLocations. What the counts, the bytes and the free space
-         say changes with EntriesChanged. No argument, so no drive is named. -->
+         again), or a location was added or removed: list them again with ListLocations. What the
+         counts, the bytes and the free space say changes with EntriesChanged. No argument, so no
+         drive is named. -->
     <signal name="LocationsChanged"/>
   </interface>
 </node>

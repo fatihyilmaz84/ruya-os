@@ -21,6 +21,7 @@ use ruya_gamedata::dbus::{
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::jobs::PHASES;
+use ruya_gamedata::location_changes::DriveState;
 use ruya_gamedata::locations::Reach;
 use ruya_gamedata::refusals::NamedProblem;
 use ruya_gamedata::scan::{Counts, Summary, SystemRow};
@@ -48,8 +49,10 @@ fn stick() -> Volume {
         id: "v1".to_owned(),
         fs_uuid: "6257-3969".to_owned(),
         label: "STICK".to_owned(),
+        filesystem: "exfat".into(),
         removable: true,
         mounted: true,
+        read_only: false,
         mount_point: "/run/media/ruya-shell/STICK".to_owned(),
     }
 }
@@ -124,10 +127,10 @@ fn shell_only() -> Vec<String> {
 fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    // Declared, not built: the shell's executions Move, AddLocation and RemoveLocation (in-place locations, RUY-1420; their shapes are provisional). zvariant has no fd type off Unix: the host
+    // Declared, not built: the shell's execution Move (RUY-2236 and after). zvariant has no fd type off Unix: the host
     // build does not serve OpenEntry and OpenArt either (dbus.rs); the Linux build (CI, the image)
     // compares them.
-    let mut not_built = vec!["Move", "AddLocation", "RemoveLocation"];
+    let mut not_built = vec!["Move"];
     if !cfg!(target_os = "linux") {
         not_built.extend(["OpenEntry", "OpenArt"]);
     }
@@ -459,6 +462,53 @@ fn the_manager_records_have_the_documented_keys() {
         &[("served", record_signatures(&settings))],
     );
     assert_eq!(settings_record(Settings::default()), settings);
+}
+
+/// LocationDrives, AddLocation and RemoveLocation as the bus brings them (ADR-048 A42.1): the record's
+/// keys and states, the owner's rule, `args` without a key, and which refusal is first.
+#[test]
+fn the_calls_for_a_drive_keep_the_contract() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let (status, drives) = iface.location_drives_reply(&[stick()]);
+    assert_eq!(status, "ok");
+    assert_record_served(
+        FILE,
+        "LocationDrive",
+        &[("a free drive", record_signatures(&drives[0]))],
+    );
+    assert_eq!(<&str>::try_from(&*drives[0]["volume"]).unwrap(), "v1");
+    assert_eq!(<&str>::try_from(&*drives[0]["state"]).unwrap(), "free");
+    let states = quoted_values(&read_contract(FILE), "LocationDrive", "state").unwrap();
+    assert_eq!(states.unwrap(), DriveState::ALL.map(DriveState::as_str));
+
+    let none = dict(&[]);
+    let some = dict(&[("scan", Value::from("s"))]);
+    let check = |volume, owner, args| iface.add_location_check(volume, owner, args);
+    assert_eq!(check("v1", "p1", &none), Ok(()));
+    assert_eq!(check("v1", "", &none), Err(Status::NotAllowed));
+    let long = "v".repeat(257);
+    for (volume, owner, args) in [
+        ("v1", "p 1", &none),
+        ("", "p1", &none),
+        (long.as_str(), "p1", &none),
+        ("v\n1", "p1", &none),
+        ("v1", "p1", &some),
+    ] {
+        let refused = check(volume, owner, args);
+        assert_eq!(refused, Err(Status::InvalidArgument), "{volume:?} {owner}");
+    }
+    let remove = |location: &str, args| iface.remove_location_reply(location, args).0;
+    assert_eq!(remove("internal", &none), "invalid-argument");
+    assert_eq!(remove(ENTRY_A, &some), "invalid-argument");
+    assert_eq!(
+        remove(ENTRY_A, &none),
+        "not-found",
+        "an entry is no location"
+    );
+    iface.jobs().start("p1", "STICK", 0, 0).unwrap();
+    assert_eq!(check("v1", "p1", &none), Err(Status::Busy));
+    assert_eq!(remove(ENTRY_A, &none), "busy");
 }
 
 /// The values v1 serves (ADR-048 A12.1, RUY-1366): every entry is in "internal", unidentified (no table kept),

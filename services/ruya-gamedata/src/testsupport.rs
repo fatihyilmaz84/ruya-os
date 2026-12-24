@@ -533,8 +533,10 @@ pub(crate) fn volume(id: &str, fs_uuid: &str, folder: &str) -> crate::volume::Vo
         id: id.to_owned(),
         fs_uuid: fs_uuid.to_owned(),
         label: "STICK".to_owned(),
+        filesystem: "exfat".into(),
         removable: true,
         mounted: true,
+        read_only: false,
         mount_point: format!("{MEDIA}/{folder}"),
     }
 }

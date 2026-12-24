@@ -70,7 +70,7 @@ pub const RETRY_AFTER: [Duration; 3] = [
 const MAX_TOLD: usize = 256;
 
 /// `text`, which may hold names of a drive, as it may be logged: escaped, on one line, and cut.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.escape_debug().take(MAX_TOLD).collect()
 }
 
@@ -100,6 +100,19 @@ pub struct Seen {
     pub fs_uuid: String,
     /// The name of its mount point in the media folder.
     pub folder: String,
+}
+
+impl Seen {
+    pub fn of(volume: &Volume, media: &Path) -> Option<Seen> {
+        if volume.fs_uuid.is_empty() {
+            return None;
+        }
+        Some(Seen {
+            volume: volume.id.clone(),
+            fs_uuid: volume.fs_uuid.clone(),
+            folder: volume.media_name(media)?.to_owned(),
+        })
+    }
 }
 
 /// The mount a location was attached on: what an open finds again, or refuses.
@@ -143,17 +156,8 @@ impl Presence {
     /// Devices1 lists `volumes` now (none: it is not there): a location whose volume is not among
     /// them, or is mounted elsewhere, is away from now on.
     pub fn see(&mut self, volumes: &[Volume], media: &Path) {
-        self.seen = volumes
-            .iter()
-            .filter(|v| !v.fs_uuid.is_empty())
-            .filter_map(|v| {
-                Some(Seen {
-                    volume: v.id.clone(),
-                    fs_uuid: v.fs_uuid.clone(),
-                    folder: v.media_name(media)?.to_owned(),
-                })
-            })
-            .collect();
+        let seen = volumes.iter().filter_map(|v| Seen::of(v, media));
+        self.seen = seen.collect();
         let seen = &self.seen;
         self.attached.retain(|_, at| seen.contains(&at.seen));
     }
@@ -161,6 +165,24 @@ impl Presence {
     /// Whether Devices1 still listed `seen` when it was asked last.
     pub fn sees(&self, seen: &Seen) -> bool {
         self.seen.contains(seen)
+    }
+
+    /// Whether `place` is another drive's than `seen`: attached there or, while it is attached
+    /// nowhere, to be looked for there. Such a drive keeps it.
+    pub fn is_elsewhere(&self, place: &Place, seen: &Seen) -> bool {
+        match self.at(&place.id) {
+            Some(at) => at.seen != *seen,
+            None => self
+                .seen
+                .iter()
+                .any(|s| s.fs_uuid == place.fs_uuid && s != seen),
+        }
+    }
+
+    /// Only these locations are there.
+    pub(crate) fn keep(&mut self, places: &[Place]) {
+        self.attached
+            .retain(|id, _| places.iter().any(|p| p.id == *id));
     }
 
     /// The volumes to look for `place` on: the one it is attached on first, then the others with its
@@ -180,6 +202,15 @@ impl Presence {
         if self.sees(&at.seen) {
             self.attached.insert(id.to_owned(), at);
         }
+    }
+
+    /// [`Self::attach`] for a look. What it found gone may be older than what is known of the mount
+    /// (an AddLocation that listed the drive meanwhile): on the same mount that stays.
+    fn attach_found(&mut self, id: &str, mut at: Attached) {
+        if let Some(known) = self.at(id).filter(|known| known.mount == at.mount) {
+            at.gone = known.gone.clone();
+        }
+        self.attach(id, at);
     }
 
     /// The location `id` is not on the volume `seen` after all.
@@ -225,7 +256,7 @@ pub struct OpenDrive {
 
 impl OpenDrive {
     /// The console's folder on it, never through a link nor on another mount than the drive's.
-    fn home(&self) -> io::Result<Dir> {
+    pub(crate) fn home(&self) -> io::Result<Dir> {
         self.root.walk_on_mount(Path::new(HOME))
     }
 }
@@ -347,7 +378,7 @@ struct MarkerDoc {
 
 /// Why a volume with a location's UUID does not have the location.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Miss {
+pub(crate) enum Miss {
     /// It did not open or read, which can pass: worth another look.
     Unread(String),
     /// What is on it is not the location.
@@ -356,7 +387,7 @@ enum Miss {
 
 impl Miss {
     /// `e`, of reading `what` on an open drive: what is not there or is not of its form stays so.
-    fn of(what: &str, e: &io::Error) -> Miss {
+    pub(crate) fn of(what: &str, e: &io::Error) -> Miss {
         use io::ErrorKind::{InvalidData, InvalidInput, NotFound, Unsupported};
         let why = format!("{what}: {}", plain(&e.to_string()));
         match e.kind() {
@@ -366,8 +397,21 @@ impl Miss {
     }
 }
 
+/// The text of the marker of the location `id`.
+pub(crate) fn marker_text(id: &str) -> String {
+    format!(r#"{{"version": 1, "id": "{id}"}}"#)
+}
+
 /// The marker in `home` is that of the location `id`.
 fn check_marker(home: &Dir, id: &str) -> Result<(), Miss> {
+    match read_marker(home)? {
+        named if named == id => Ok(()),
+        _ => Err(Miss::NotIt(format!("{MARKER}: it is another location's"))),
+    }
+}
+
+/// The location id the marker in `home` names.
+pub(crate) fn read_marker(home: &Dir) -> Result<String, Miss> {
     let bytes = home
         .read(Path::new(MARKER), MAX_MARKER)
         .map_err(|e| Miss::of(MARKER, &e))?;
@@ -376,14 +420,13 @@ fn check_marker(home: &Dir, id: &str) -> Result<(), Miss> {
         Err(_) => "it is no marker (JSON with a version and an id alone)",
         Ok(doc) if doc.version != 1 => "its version is not 1",
         Ok(doc) if !ruya_ids::valid_entry_id(&doc.id) => "its id is not 32 lowercase hex digits",
-        Ok(doc) if doc.id != id => "it is another location's",
-        Ok(_) => return Ok(()),
+        Ok(doc) => return Ok(doc.id),
     };
     Err(Miss::NotIt(format!("{MARKER}: {why}")))
 }
 
 /// The entries of `index` at `place`, by their system's folder.
-fn sets_at(index: &Index, place: &str) -> BTreeMap<String, Vec<String>> {
+pub(crate) fn sets_at(index: &Index, place: &str) -> BTreeMap<String, Vec<String>> {
     let mut sets: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for e in index.all().iter().filter(|e| e.place() == Some(place)) {
         let folder = layout::folder_of(&e.system).to_owned();
@@ -497,7 +540,7 @@ pub fn look(shared: &Shared, drives: &impl DriveSource, announce: &dyn Fn(News))
             }
             let attached = found.is_ok();
             let news = shared.change_presence(|presence| match found {
-                Ok(at) => presence.attach(&place.id, at),
+                Ok(at) => presence.attach_found(&place.id, at),
                 Err(_) => presence.detach(&place.id, seen),
             });
             if let Ok(news) = news {
@@ -543,29 +586,29 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::sync::{mpsc, Arc};
 
-    use super::*;
+    use super::{marker_text as marker, *};
     use crate::changes::MAX_SIGNAL_IDS;
     use crate::collection::Collection;
     use crate::index::tests::{doc_with, entry_json, id, place_json, placed};
     use crate::status::Status;
     use crate::testsupport::{systems, volume, MEDIA, PLACE, PLACE_UUID};
 
-    const OTHER_UUID: &str = "D3F0-0001";
+    pub(crate) const OTHER_UUID: &str = "D3F0-0001";
 
     /// The media folder: a folder of a temporary one for each mounted drive, and its mount's id.
-    struct Drives {
-        dir: tempfile::TempDir,
-        mounts: RefCell<BTreeMap<String, u64>>,
-        read_only: bool,
+    pub(crate) struct Drives {
+        pub(crate) dir: tempfile::TempDir,
+        pub(crate) mounts: RefCell<BTreeMap<String, u64>>,
+        pub(crate) read_only: bool,
         opened: RefCell<Vec<String>>,
     }
 
     impl Drives {
-        fn new() -> Drives {
+        pub(crate) fn new() -> Drives {
             Drives {
                 dir: tempfile::tempdir().unwrap(),
                 mounts: RefCell::default(),
@@ -575,7 +618,13 @@ mod tests {
         }
 
         /// Mount a drive at `folder`: a location's home with `marker`, and these set folders in it.
-        fn mount(&self, folder: &str, mount: u64, marker: &str, sets: &[(&str, String)]) {
+        pub(crate) fn mount(
+            &self,
+            folder: &str,
+            mount: u64,
+            marker: &str,
+            sets: &[(&str, String)],
+        ) {
             let home = self.home(folder);
             std::fs::create_dir_all(&home).unwrap();
             std::fs::write(home.join(MARKER), marker).unwrap();
@@ -585,12 +634,12 @@ mod tests {
             self.mounts.borrow_mut().insert(folder.to_owned(), mount);
         }
 
-        fn home(&self, folder: &str) -> PathBuf {
+        pub(crate) fn home(&self, folder: &str) -> PathBuf {
             self.dir.path().join(folder).join(HOME)
         }
 
         /// The names opened since the last time.
-        fn opened(&self) -> Vec<String> {
+        pub(crate) fn opened(&self) -> Vec<String> {
             self.opened.take()
         }
     }
@@ -607,10 +656,6 @@ mod tests {
         }
     }
 
-    fn marker(id: &str) -> String {
-        format!(r#"{{"version": 1, "id": "{id}"}}"#)
-    }
-
     /// A collection with one internal game (1) and the games `on_drive` of [`PLACE`].
     fn shared(on_drive: &[String]) -> Shared {
         let mut entries = vec![entry_json(1, "nes", "Inside", 1)];
@@ -625,14 +670,14 @@ mod tests {
         vec![entry_json(2, "nes", "On the drive", 1)]
     }
 
-    fn see(shared: &Shared, volumes: &[Volume]) -> News {
+    pub(crate) fn see(shared: &Shared, volumes: &[Volume]) -> News {
         shared
             .change_presence(|p| p.see(volumes, Path::new(MEDIA)))
             .unwrap()
     }
 
     /// One look: every news of it.
-    fn look_at(shared: &Shared, drives: &Drives) -> Vec<News> {
+    pub(crate) fn look_at(shared: &Shared, drives: &Drives) -> Vec<News> {
         let news = RefCell::new(Vec::new());
         look(shared, drives, &|n| news.borrow_mut().push(n));
         news.into_inner()
