@@ -365,7 +365,8 @@ fn inside(kept: &escape::KeptGrants, negation: &str) -> bool {
 /// needs (`escape::private_folders`) and those of `withdrawals`, except a folder on which
 /// `metadata` keeps a grant. Only negations, the kept devices and such folders are taken (anything
 /// else is an error), so the result never grants an escape; "" when there is nothing to write. A
-/// text the keyfile reader cannot read is an error: the caller writes nothing and fails.
+/// text the keyfile reader cannot read is an error, the result included: the caller writes nothing
+/// and fails.
 pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<String, String> {
     render_beside(metadata, "", over, withdrawals)
 }
@@ -456,6 +457,9 @@ pub fn render_beside(
             out.push_str(&format!("{policy}\n"));
         }
     }
+    // Our reader has a cap, and a negation is longer than its entry: what it could not read back
+    // would count as an override that takes nothing away.
+    Keyfile::parse_lenient(&out).map_err(unreadable("new override"))?;
     Ok(out)
 }
 
@@ -1181,8 +1185,9 @@ mod tests {
                 };
                 (text, over)
             };
-            // The override spells each negation with a `!`, so the text stays below the cap.
-            let (small, large) = (of_size(11 * 1024), of_size(44 * 1024));
+            // An override is up to 1.7 times as long as the entries it takes away, and the renderer
+            // refuses one over the cap (64 KB).
+            let (small, large) = (of_size(9 * 1024), of_size(36 * 1024));
             let (one, four) = (best(&small.0, &small.1), best(&large.0, &large.1));
             println!("{name}: {one:?}, {four:?}");
             assert!(four < one * 9, "{name}: {one:?} became {four:?}");

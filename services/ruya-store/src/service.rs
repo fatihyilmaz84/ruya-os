@@ -5338,6 +5338,36 @@ directory=launcher
         assert!(!s.get_app(ESCAPER).1.installed);
     }
 
+    /// A floor longer than the keyfile reader's cap could not be read back, so it could never be
+    /// checked: the app is not deployed, and one that is installed is named, never taken as right.
+    #[test]
+    fn an_app_whose_floor_is_too_long_to_read_back_is_not_deployed() {
+        let mut long = "[Context]\nfilesystems=".to_owned();
+        for i in 0.. {
+            if long.len() > 63 * 1024 {
+                break;
+            }
+            long += &format!("~/{i:x}/a;");
+        }
+        assert!(
+            ruya_flatpak::escape::negations(&long).is_ok(),
+            "the metadata can be read"
+        );
+        let err = overrides::bring_up(&long, None, "").unwrap_err();
+        assert!(err.contains("new override"), "{err}");
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, &long),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(detail.contains("sandbox floor"), "{detail}");
+        assert!(!s.get_app(ESCAPER).1.installed);
+        assert!(s.flatpak.override_writes().is_empty());
+    }
+
     #[test]
     fn a_skipped_operation_passes_with_nothing_written() {
         // Skipped: that very version is installed already, with its floor.
