@@ -920,12 +920,13 @@ check_ident() {
         private_dir "$work/ident-backup" || { bad "cannot make $work/ident-backup"; return; }
         [ -f "$table" ] && mv "$table" "$work/ident-backup/"
     fi
+    # Artwork off: the start's pass finds an unidentified entry and no table, and connects to nothing. Asked for
+    # before write_index, which stops the service.
+    expect "SetSetting turns artwork off" "$(call SetSetting sv artwork b false)" '^s "ok"$'
     backup_index
     { entry "$coll" "$id_unknown" && file "$coll" "$id_unknown" unknown.nes; } || { bad "cannot make the ident entry"; return; }
     write_index "$coll" "$id_unknown:unknown.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    # Artwork off: the start's pass finds an unidentified entry and no table, and connects to nothing.
-    expect "SetSetting turns artwork off" "$(call SetSetting sv artwork b false)" '^s "ok"$'
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     # The fence: the start's pass of $sys says what it did (fetched nothing, or a table); no table before that proves nothing.
