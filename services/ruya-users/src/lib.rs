@@ -1,8 +1,9 @@
 //! The system's user database as the services ask it (NSS: `getpwnam_r`, `getpwuid_r`,
-//! `getgrgid_r`): the passwd record of a user name, the uid of a name, the name of a uid, and
-//! whether a uid or a gid is taken. The one copy of these calls (RUY-1098): `ruya-session`,
-//! `ruya-notifications`, `ruya-platform`, `ruya-profiles` and `ruya-accounts` use it (RUY-1264:
-//! ruya-profiles runs no `getent`). Off Linux there are no Unix users: every lookup answers "no
+//! `getgrgid_r`, `getgrnam_r`): the passwd record of a user name, the uid of a name, the name of a
+//! uid, whether a uid or a gid is taken, and the gid of a group a user is a member of. The one copy
+//! of these calls (RUY-1098): `ruya-session`, `ruya-notifications`, `ruya-platform`,
+//! `ruya-profiles`, `ruya-accounts` and `ruya-devices` use it (RUY-1264: ruya-profiles runs no
+//! `getent`). Off Linux there are no Unix users: every lookup answers "no
 //! such user".
 
 /// The fields of a passwd record that the services read (`struct passwd`, password and shell
@@ -196,6 +197,64 @@ pub fn gid_in_use(_gid: u32) -> Result<bool, i32> {
     Ok(false)
 }
 
+/// Whether a group record names `user` as a member.
+///
+/// # Safety
+/// `grp.gr_mem` is null or an array of C strings that ends with a null pointer.
+#[cfg(target_os = "linux")]
+unsafe fn lists_member(grp: &libc::group, user: &str) -> bool {
+    let mut member = grp.gr_mem;
+    if member.is_null() {
+        return false;
+    }
+    // `c_field` answers `None` for the null pointer at the end.
+    while let Some(name) = c_field(unsafe { *member }) {
+        if name.to_bytes() == user.as_bytes() {
+            return true;
+        }
+        member = unsafe { member.add(1) };
+    }
+    false
+}
+
+/// The gid of the group `group` when it lists `user` as a member; `Ok(None)` when there is no such
+/// group or it does not (a user's own primary group lists nobody), `Err` (the errno) when the
+/// database could not be asked.
+#[cfg(target_os = "linux")]
+pub fn gid_with_member(group: &str, user: &str) -> Result<Option<u32>, i32> {
+    let Ok(cname) = std::ffi::CString::new(group) else {
+        return Err(libc::EINVAL);
+    };
+    let mut gid = None;
+    nss_lookup(|buf| {
+        // SAFETY: an all-zero `group` is a valid value for getgrnam_r to fill in.
+        let mut grp: libc::group = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call and `buf.len()` is the buffer's real size.
+        let rc = unsafe {
+            libc::getgrnam_r(
+                cname.as_ptr(),
+                &mut grp,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        // SAFETY: getgrnam_r filled the record in, and its strings live in `buf`.
+        if rc == 0 && !result.is_null() && unsafe { lists_member(&grp, user) } {
+            gid = Some(grp.gr_gid);
+        }
+        (rc, !result.is_null())
+    })?;
+    Ok(gid)
+}
+
+/// Off Linux: no such group.
+#[cfg(not(target_os = "linux"))]
+pub fn gid_with_member(_group: &str, _user: &str) -> Result<Option<u32>, i32> {
+    Ok(None)
+}
+
 /// The shell's Unix user. Its uid is looked up by name (`uid_of`), never assumed.
 pub const SHELL_USER: &str = "ruya-shell";
 
@@ -218,6 +277,43 @@ mod tests {
         let root = passwd_of("root").unwrap().unwrap();
         assert_eq!((root.uid, root.gid, root.home.as_str()), (0, 0, "/root"));
         assert_eq!((uid_in_use(0), gid_in_use(0)), (Ok(true), Ok(true)));
+    }
+
+    /// A record made here: a build host's groups may have no members at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_record_lists_its_members_and_nobody_else() {
+        // SAFETY: an all-zero `group` is a valid value.
+        let mut grp: libc::group = unsafe { std::mem::zeroed() };
+        // SAFETY: gr_mem is null, then the array below, which outlives the calls.
+        assert!(!unsafe { lists_member(&grp, "ruya-shell") }, "no list");
+        let mut members = [
+            c"ruya-gamedata".as_ptr().cast_mut(),
+            c"ruya-shell".as_ptr().cast_mut(),
+            std::ptr::null_mut(),
+        ];
+        grp.gr_mem = members.as_mut_ptr();
+        for (user, listed) in [
+            ("ruya-gamedata", true),
+            ("ruya-shell", true),
+            ("ruya", false),
+            ("ruya-shell2", false),
+            ("", false),
+        ] {
+            assert_eq!(unsafe { lists_member(&grp, user) }, listed, "{user:?}");
+        }
+    }
+
+    /// root's own group exists everywhere and lists nobody of this name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_without_the_user_has_no_gid_for_them() {
+        assert_eq!(gid_with_member("root", "no such user here"), Ok(None));
+    }
+
+    #[test]
+    fn a_group_that_does_not_exist_has_no_members() {
+        assert_eq!(gid_with_member("no such group here", "root"), Ok(None));
     }
 
     #[test]

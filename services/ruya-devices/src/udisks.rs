@@ -12,8 +12,9 @@ use futures_lite::future;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, DBusError};
 
+use crate::log;
 use crate::smart::{AtaProps, NvmeProps, Raw};
-use crate::storage::{RawVolume, Udisks, UnmountError};
+use crate::storage::{RawVolume, Udisks, UnmountError, MEDIA_GROUP};
 
 pub const UDISKS: &str = "org.freedesktop.UDisks2";
 const ROOT: &str = "/org/freedesktop/UDisks2";
@@ -171,6 +172,7 @@ impl UdisksClient {
                 label: text(block, "IdLabel"),
                 model,
                 id_type: text(block, "IdType"),
+                fs_uuid: text(block, "IdUUID"),
                 size_bytes: size(block, "Size"),
                 free_bytes: free,
                 hint_system: flag(block, "HintSystem"),
@@ -209,6 +211,17 @@ impl UdisksClient {
 impl Udisks for UdisksClient {
     fn volumes(&self) -> Result<Vec<RawVolume>, String> {
         future::block_on(self.read())
+    }
+
+    /// udisks looks the caller's groups up in the user database, so this asks the database too,
+    /// not the process.
+    fn media_gid(&self) -> Option<u32> {
+        ruya_users::gid_with_member(MEDIA_GROUP, ruya_users::SHELL_USER).unwrap_or_else(|errno| {
+            log::warn(&format!(
+                "the group {MEDIA_GROUP} cannot be looked up: errno {errno}"
+            ));
+            None
+        })
     }
 
     fn mount(&self, id: &str, options: &str) -> Result<(), String> {

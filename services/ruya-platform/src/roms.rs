@@ -4450,6 +4450,7 @@ pub(crate) mod tests {
             planted("path", FakeValue::Text("/var/lib/ruyaos/roms/snes".into())),
             planted("mount_point", FakeValue::Text("/run/media/x".into())),
             planted("volume", FakeValue::Text("vol-1".into())),
+            planted("fs_uuid", FakeValue::Text("6257-3969".into())),
             planted("dir", FakeValue::Text("snes".into())),
             planted("region", FakeValue::Other("u")),
         ]
