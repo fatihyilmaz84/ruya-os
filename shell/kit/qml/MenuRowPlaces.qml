@@ -23,7 +23,7 @@ QtObject {
         }
         return tops
     }
-    readonly property real height: tops.length > 0 ? tops[tops.length - 1] + rowHeight : 0
+    readonly property real height: tops.length > 0 ? tops[tops.length - 1] + rowHeight : 0 // lint-ok: not an Item (a QtObject)
 
     // The hairline above row `index`.
     function dividerY(index) {

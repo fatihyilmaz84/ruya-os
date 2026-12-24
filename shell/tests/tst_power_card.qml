@@ -370,8 +370,9 @@ Item {
         // ---- choosing --------------------------------------------------------------------------------------------
 
         function choose(id) {
-            while (card().currentId !== id)
+            for (let i = 0; i < 3 && card().currentId !== id; ++i)
                 keyClick(Qt.Key_Down)
+            compare(card().currentId, id)
             keyClick(Qt.Key_Return)
         }
 
