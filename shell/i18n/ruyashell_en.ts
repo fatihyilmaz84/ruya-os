@@ -7412,75 +7412,92 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RunningWork</name>
     <message>
+        <location filename="../qml/RunningWork.qml" line="+60"/>
         <source>Something may still be running.</source>
-        <translation type="vanished">Something may still be running.</translation>
+        <translation>Something may still be running.</translation>
     </message>
     <message numerus="yes">
+        <location line="+13"/>
         <source>%n apps are open. Unsaved progress may be lost.</source>
-        <translation type="vanished">
+        <translation>
             <numerusform>%n app is open. Unsaved progress may be lost.</numerusform>
             <numerusform>%n apps are open. Unsaved progress may be lost.</numerusform>
         </translation>
     </message>
     <message>
+        <location line="+3"/>
         <source>An app is open. Unsaved progress may be lost.</source>
-        <translation type="vanished">An app is open. Unsaved progress may be lost.</translation>
+        <translation>An app is open. Unsaved progress may be lost.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>Another profile has an app open. Unsaved progress may be lost.</source>
-        <translation type="vanished">Another profile has an app open. Unsaved progress may be lost.</translation>
+        <translation>Another profile has an app open. Unsaved progress may be lost.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>%1 is open. Unsaved progress may be lost.</source>
-        <translation type="vanished">%1 is open. Unsaved progress may be lost.</translation>
+        <translation>%1 is open. Unsaved progress may be lost.</translation>
     </message>
     <message>
+        <location line="+7"/>
         <source>Several tasks are running. They wait until the console wakes.</source>
-        <translation type="vanished">Several tasks are running. They wait until the console wakes.</translation>
+        <translation>Several tasks are running. They wait until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Several tasks are running and have to start again.</source>
-        <translation type="vanished">Several tasks are running and have to start again.</translation>
+        <translation>Several tasks are running and have to start again.</translation>
     </message>
     <message>
+        <location line="+4"/>
         <source>A download is running. It waits until the console wakes.</source>
-        <translation type="vanished">A download is running. It waits until the console wakes.</translation>
+        <translation>A download is running. It waits until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>A download is running and has to start again.</source>
-        <translation type="vanished">A download is running and has to start again.</translation>
+        <translation>A download is running and has to start again.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An installation is running. It waits until the console wakes.</source>
-        <translation type="vanished">An installation is running. It waits until the console wakes.</translation>
+        <translation>An installation is running. It waits until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An installation is running and has to start again.</source>
-        <translation type="vanished">An installation is running and has to start again.</translation>
+        <translation>An installation is running and has to start again.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An import is running. It waits until the console wakes.</source>
-        <translation type="vanished">An import is running. It waits until the console wakes.</translation>
+        <translation>An import is running. It waits until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An import is running and has to start again.</source>
-        <translation type="vanished">An import is running and has to start again.</translation>
+        <translation>An import is running and has to start again.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
-        <translation type="vanished">An update is downloading. It waits until the console wakes.</translation>
+        <translation>An update is downloading. It waits until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An update is downloading. It goes on later.</source>
-        <translation type="vanished">An update is downloading. It goes on later.</translation>
+        <translation>An update is downloading. It goes on later.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>A task is running. It waits until the console wakes.</source>
-        <translation type="vanished">A task is running. It waits until the console wakes.</translation>
+        <translation>A task is running. It waits until the console wakes.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>A task is running and has to start again.</source>
-        <translation type="vanished">A task is running and has to start again.</translation>
+        <translation>A task is running and has to start again.</translation>
     </message>
 </context>
 <context>

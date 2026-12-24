@@ -7364,74 +7364,91 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RunningWork</name>
     <message>
+        <location filename="../qml/RunningWork.qml" line="+60"/>
         <source>Something may still be running.</source>
-        <translation type="vanished">Hâlâ çalışan bir şey olabilir.</translation>
+        <translation>Hâlâ çalışan bir şey olabilir.</translation>
     </message>
     <message numerus="yes">
+        <location line="+13"/>
         <source>%n apps are open. Unsaved progress may be lost.</source>
-        <translation type="vanished">
+        <translation>
             <numerusform>%n uygulama açık. Kaydedilmemiş ilerleme kaybolabilir.</numerusform>
         </translation>
     </message>
     <message>
+        <location line="+3"/>
         <source>An app is open. Unsaved progress may be lost.</source>
-        <translation type="vanished">Açık bir uygulama var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+        <translation>Açık bir uygulama var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>Another profile has an app open. Unsaved progress may be lost.</source>
-        <translation type="vanished">Başka bir profilin açık uygulaması var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+        <translation>Başka bir profilin açık uygulaması var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>%1 is open. Unsaved progress may be lost.</source>
-        <translation type="vanished">%1 açık. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+        <translation>%1 açık. Kaydedilmemiş ilerleme kaybolabilir.</translation>
     </message>
     <message>
+        <location line="+7"/>
         <source>Several tasks are running. They wait until the console wakes.</source>
-        <translation type="vanished">Birkaç iş sürüyor. Konsol uyanana kadar beklerler.</translation>
+        <translation>Birkaç iş sürüyor. Konsol uyanana kadar beklerler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Several tasks are running and have to start again.</source>
-        <translation type="vanished">Süren birkaç işin baştan başlaması gerekecek.</translation>
+        <translation>Süren birkaç işin baştan başlaması gerekecek.</translation>
     </message>
     <message>
+        <location line="+4"/>
         <source>A download is running. It waits until the console wakes.</source>
-        <translation type="vanished">Bir indirme sürüyor. Konsol uyanana kadar bekler.</translation>
+        <translation>Bir indirme sürüyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>A download is running and has to start again.</source>
-        <translation type="vanished">Süren indirmenin baştan başlaması gerekecek.</translation>
+        <translation>Süren indirmenin baştan başlaması gerekecek.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An installation is running. It waits until the console wakes.</source>
-        <translation type="vanished">Bir kurulum sürüyor. Konsol uyanana kadar bekler.</translation>
+        <translation>Bir kurulum sürüyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An installation is running and has to start again.</source>
-        <translation type="vanished">Süren kurulumun baştan başlaması gerekecek.</translation>
+        <translation>Süren kurulumun baştan başlaması gerekecek.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An import is running. It waits until the console wakes.</source>
-        <translation type="vanished">Bir içe aktarma sürüyor. Konsol uyanana kadar bekler.</translation>
+        <translation>Bir içe aktarma sürüyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An import is running and has to start again.</source>
-        <translation type="vanished">Süren içe aktarmanın baştan başlaması gerekecek.</translation>
+        <translation>Süren içe aktarmanın baştan başlaması gerekecek.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
-        <translation type="vanished">Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
+        <translation>Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>An update is downloading. It goes on later.</source>
-        <translation type="vanished">Bir güncelleme indiriliyor. Daha sonra devam eder.</translation>
+        <translation>Bir güncelleme indiriliyor. Daha sonra devam eder.</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>A task is running. It waits until the console wakes.</source>
-        <translation type="vanished">Bir iş sürüyor. Konsol uyanana kadar bekler.</translation>
+        <translation>Bir iş sürüyor. Konsol uyanana kadar bekler.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>A task is running and has to start again.</source>
-        <translation type="vanished">Süren bir işin baştan başlaması gerekecek.</translation>
+        <translation>Süren bir işin baştan başlaması gerekecek.</translation>
     </message>
 </context>
 <context>
