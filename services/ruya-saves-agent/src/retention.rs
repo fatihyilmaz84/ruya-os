@@ -424,6 +424,8 @@ mod tests {
         let lost = [name("a")];
         for round in 0..60 {
             let mut versions: Vec<Entry> = Vec::new();
+            // Any day, or a clock that starts on the same one or two each time.
+            let days = [40_000, 1, 2][round % 3];
             for n in 1..=200 {
                 let reason = match roll(40) {
                     0 => Reason::Deleted,
@@ -431,7 +433,7 @@ mod tests {
                     _ => Reason::Crashed,
                 };
                 let mut one = entry(n, 0, reason);
-                one.time = (reason != Reason::Deleted).then(|| roll(40_000) as i64 * DAY);
+                one.time = (reason != Reason::Deleted).then(|| roll(days) as i64 * DAY);
                 one.game = [None, Some("main".to_owned())][roll(2) as usize].clone();
                 one.kept = roll(40) == 0;
                 one.all = reason == Reason::Deleted && roll(2) == 0;
