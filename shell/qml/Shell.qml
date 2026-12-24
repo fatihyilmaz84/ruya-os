@@ -102,6 +102,7 @@ FocusScope {
         coverMove.open(card, page)
         for (const layer of [slot, below ?? home])
             layer.standing = coverMove.flying
+        slot.withCover = coverMove.flying
         focusCurrent()
     }
 
@@ -3261,7 +3262,7 @@ FocusScope {
         blocked: !root.signedIn || root.appOpen || root.launching || root.closingScreen || root.overlayUp() || IdleClock.covered
     }
     // The first page over Home comes in with a cover: no blurred background is made until it is there.
-    readonly property bool coverComesIn: slots.length === 1 && slots[0].standing && (coverMove.flying || !slots[0].settled)
+    readonly property bool coverComesIn: slots.length === 1 && slots[0].withCover && (coverMove.flying || !slots[0].settled)
 
     // The section nav (04 §5): one instance in the top layer, so it stays put when Home gives way
     // to a section page. Shown on Home and on the section pages (a key of `sectionNav.keys` on top
@@ -3391,6 +3392,8 @@ FocusScope {
             Behavior on slid { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
             // It fades where it stands: a cover flies to it or from it (CoverMove). Until it comes or goes the next time.
             property bool standing: false
+            property bool withCover: false      // a cover brought it in, this time
+            onShownChanged: withCover = false
             transform: Translate { x: slot.standing ? 0 : slot.slid }
             onOpacityChanged: reapIfDone()
             onClosingChanged: reapIfDone()

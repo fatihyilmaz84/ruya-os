@@ -30,7 +30,7 @@ Item {
     property real reveal: 0
     property real from: 0               // the phase and the place this leg started at
     property var start: null
-    property var place: null            // where the cover is drawn: { x, y, width, height, opacity }
+    property var place: null            // where the cover is drawn: { x, y, width, height, opacity, radius }
     property bool setting: false        // `begin` is not through yet
     property var look: ({})             // the card as it was at the start: what is drawn
     property int flightMs: Theme.glideMs     // overridable, for tests
@@ -44,7 +44,7 @@ Item {
         if (!held || !pageCover)
             return ""
         const at = ItemOffset.of(pageCover, page)
-        return at ? [at.x, at.y, pageCover.width, pageCover.height, pageCover.opacity, page.coverHeader.coverShown].join() : ""
+        return at ? [at.x, at.y, pageCover.width, pageCover.height, pageCover.opacity].join() : ""
     }
 
     function cardOf(holder, params) {
@@ -63,7 +63,9 @@ Item {
         begin(card, page, true)
     }
     function back(card, page) {
-        if (!card || !page.coverHeader || !page.coverHeader.coverShown || !mayFly() || page.coverHeader.cover.opacity === 0 || !whole(card.artItem)) {
+        if (!card || !page.coverHeader || !page.coverHeader.coverShown || !mayFly() || page.coverHeader.cover.opacity === 0 || !whole(card)) {
+            if (flying && mover.page === page && phase < 1)
+                toPage = false          // it had not arrived: the page leaves without its words and its cover
             finish()
             return
         }
@@ -131,14 +133,15 @@ Item {
 
     function placeOf(item, opacity) {
         const r = item.mapToItem(mover, Qt.rect(0, 0, item.width, item.height))
-        return { x: r.x, y: r.y, width: r.width, height: r.height, opacity: opacity }
+        return { x: r.x, y: r.y, width: r.width, height: r.height, opacity: opacity, radius: item.radius * r.width / Math.max(1, item.width) }
     }
-    // All of `item` is on the screen, and no view cuts it.
-    function whole(item) {
-        for (let view = item.parent; view; view = view.parent) {
+    // All of the card's art is on the screen, and no view cuts it. Measured at rest: its lift may reach past the screen's edge.
+    function whole(card) {
+        const art = Qt.rect(card.x + card.artItem.x, card.y + card.artItem.y, card.artItem.width, card.artItem.height)
+        for (let view = card.parent; view; view = view.parent) {
             if (!view.clip && view !== mover.parent)
                 continue
-            const r = item.mapToItem(view, Qt.rect(0, 0, item.width, item.height))
+            const r = card.parent.mapToItem(view, art)
             if (r.x < -1 || r.y < -1 || r.x + r.width > view.width + 1 || r.y + r.height > view.height + 1)
                 return false
             if (view === mover.parent)
@@ -157,7 +160,7 @@ Item {
         const goal = toPage ? placeOf(pageCover, pageCover.opacity) : placeOf(card.artItem, card.opacity)
         const share = (phase - from) / ((toPage ? 1 : 0) - from)
         const mix = key => start[key] + (goal[key] - start[key]) * share
-        place = { x: mix("x"), y: mix("y"), width: mix("width"), height: mix("height"), opacity: mix("opacity") }
+        place = { x: mix("x"), y: mix("y"), width: mix("width"), height: mix("height"), opacity: mix("opacity"), radius: mix("radius") }
     }
 
     function opacityOf(page) {
@@ -174,13 +177,19 @@ Item {
         step()
         land()
     }
-    onHeldAtChanged: if (held) step()
+    onHeldAtChanged: if (held && pageCover) place = placeOf(pageCover, pageCover.opacity)
     onCardChanged: step()
     onBlockedChanged: if (blocked) finish()
 
     Connections {
         target: mover.held ? mover.pageCover : null
         function onReadyChanged() { mover.land() }
+    }
+    // The page lost its cover ("Larger UI", a smaller screen). At the end of the turn: `held` and `heldAt` are still being
+    // worked out in this one.
+    Connections {
+        target: mover.flying && mover.toPage ? mover.page?.coverHeader ?? null : null
+        function onCoverShownChanged() { Qt.callLater(mover.step) }
     }
     Connections {
         target: DeviceSettings
@@ -221,7 +230,7 @@ Item {
             GlassShadow {
                 anchors.fill: art
                 u: art.u
-                radius: art.radius
+                radius: mover.look.radius       // not the art's: a new radius makes a new blur
                 kind: "lift"
             }
             AppArt {
@@ -230,7 +239,8 @@ Item {
                 width: mover.look.width
                 height: mover.look.height
                 u: mover.look.u
-                radius: mover.look.radius
+                // As round on the screen as the two covers it goes between: the scale alone would make a small card's corners grow.
+                radius: Math.round((mover.place?.radius ?? 0) * mover.look.width / Math.max(1, mover.place?.width ?? 1) * 10) / 10
                 appId: mover.look.itemId
                 appName: mover.look.title
                 picture: mover.look.picture

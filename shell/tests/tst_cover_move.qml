@@ -22,6 +22,7 @@ Item {
 
         property Shell shell: null
         property real usualMotion: 1
+        property bool guideIsDown: false
 
         function find(name) { return findChild(tc.shell, name) }
         function mover() { return find("coverMove") }
@@ -46,6 +47,10 @@ Item {
             Usage.mockReset()
         }
         function cleanup() {
+            if (guideIsDown)
+                keyRelease(Qt.Key_HomePage)
+            guideIsDown = false
+            IdleClock.reset()
             Theme.motionFactor = tc.usualMotion
             DeviceSettings.reducedMotion = false
             DeviceSettings.theme = "dreamglass"
@@ -135,6 +140,19 @@ Item {
             compare(tc.shell.currentPage, "appDetail")
             verify(mover().flying && mover().toPage, "the cover flies")
             return card
+        }
+        // Accept or Back while the fades and the lift are slow: what they start is still on its way at the next check.
+        function slowly(press) {
+            Theme.motionFactor = 20
+            press()
+            Theme.motionFactor = tc.usualMotion
+        }
+        // Back to where the player came from; the page that leaves, still fading out.
+        function leave() {
+            const gone = page()
+            slowly(() => keyClick(Qt.Key_Escape))
+            verify(gone !== page() && tc.shell.closingSlots.some(s => s.page === gone), "the page is leaving")
+            return gone
         }
         function land() {
             flight(1)
@@ -293,6 +311,43 @@ Item {
             verify(!first.away)
         }
 
+        // The first card stands at the screen's edge and is still shrinking from its lift, which reaches past the edge.
+        function test_a_quick_back_at_the_screens_edge_data() {
+            return [{ tag: "games" }, { tag: "home" }]
+        }
+        function test_a_quick_back_at_the_screens_edge(data) {
+            DeviceSettings.overscan = 0
+            start()
+            const card = cardIn(data.tag)
+            lifted(card)
+            slowly(() => press(data.tag))
+            flight(0.3)
+            tryVerify(() => tc.shell.slots[tc.shell.slots.length - 1].opacity > 0)      // a page that never showed is gone at once
+            verify(rect(card.artItem).x < -1, "the lift reaches past the edge")
+            const now = rect(moving()), gone = leave()
+            verify(mover().flying && !mover().toPage, "it turns round")
+            near(rect(moving()), now, "from where it is")
+            flight(0)
+            nothingHidden(card, "back on the card")
+            compare(gone.opacity, 0)
+        }
+        // The cover cannot go back: a page it had not reached leaves without its words and its cover; one that stood whole fades.
+        function test_a_quick_back_that_cannot_fly_data() {
+            return [{ tag: "early", phase: 0.3, shows: 0 }, { tag: "late", phase: 0.8, shows: 0 }, { tag: "waiting for the page's picture", phase: 1, shows: 1 }]
+        }
+        function test_a_quick_back_that_cannot_fly(data) {
+            start("manygames")
+            const card = takeOff("games"), grid = find("gamesGrid")
+            header().cover.imageStatus = Image.Loading
+            header().cover.loading = true
+            flight(data.phase)
+            verify(mover().flying)
+            grid.contentY += grid.cellHeight / 2
+            const gone = leave()
+            nothingHidden(card, "a fade")
+            compare(gone.opacity, data.shows)
+        }
+
         // ---- where there is no card to go to ----
 
         function test_the_card_has_gone_data() {
@@ -400,7 +455,7 @@ Item {
 
         function test_an_interruption_ends_it_data() {
             const rows = []
-            for (const what of ["play", "hub", "profile", "language", "theme", "motion", "page", "app"])
+            for (const what of ["play", "hub", "hold", "who", "saver", "closing", "profile", "language", "theme", "motion", "page", "app"])
                 for (const back of [false, true])
                     if (!back || what !== "play")
                         rows.push({ tag: what + (back ? ", on the way back" : ""), what: what, back: back })
@@ -409,9 +464,11 @@ Item {
         function test_an_interruption_ends_it(data) {
             start()
             const card = takeOff("games", "flatpak:org.example.Puzzle")
+            let gone = null
             if (data.back) {
                 land()
-                keyClick(Qt.Key_Escape)
+                settled()
+                gone = leave()
             }
             flight(0.5)
             verify(mover().flying)
@@ -423,6 +480,10 @@ Item {
                 tryVerify(() => tc.shell.launching, 2000, "and plays")
                 break
             case "hub": keyClick(Qt.Key_HomePage); keyRelease(Qt.Key_HomePage); break
+            case "hold": guideIsDown = true; keyPress(Qt.Key_HomePage); verify(find("guideHold").active); break
+            case "who": find("whosPlaying").shown = true; break
+            case "saver": IdleClock.enter("saver"); verify(IdleClock.covered); break
+            case "closing": tc.shell.closeState = { instance: "x", appId: "", title: "", picture: "", pixelArt: false, stuck: false, killing: false, own: false }; break
             case "profile": Profiles.lock(); tryCompare(Profiles, "activeProfile", ""); break
             case "language": DeviceSettings.language = "tr"; break
             case "theme": DeviceSettings.theme = "daylight"; break
@@ -432,6 +493,34 @@ Item {
             }
             tryVerify(() => !mover().flying, 2000, "it ends")
             nothingHidden(data.what === "profile" ? null : card, data.what)
+            if (gone && data.what !== "profile")        // a sign-out drops the pages at once
+                compare(gone.opacity, 0, "the page that leaves does not show again")
+        }
+        // A dialog leaves the pages in sight: the cover lands under it, and the dialog keeps the focus.
+        function test_a_dialog_does_not_end_it_data() {
+            return [{ tag: "way in" }, { tag: "way back", back: true }]
+        }
+        function test_a_dialog_does_not_end_it(data) {
+            start()
+            const card = takeOff("games", "flatpak:org.example.Puzzle"), dialog = find("uninstallConfirm")
+            if (data.back) {
+                land()
+                settled()
+                keyClick(Qt.Key_Escape)
+            }
+            flight(0.5)
+            dialog.open("org.example.Puzzle", "Block Puzzle")
+            verify(dialog.shown && dialog.activeFocus)
+            verify(mover().flying)
+            if (data.back)
+                flight(0)
+            else
+                land()
+            nothingHidden(card, "under the dialog")
+            verify(dialog.activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !dialog.shown)
+            verify(data.back ? card.focused : findChild(page(), "detailPrimary").activeFocus, "the focus is back in its place")
         }
         Component {
             id: appComponent
@@ -467,6 +556,37 @@ Item {
             verify(!mover().flying)
             verify(cover.visible)
         }
+        // "Larger UI" while it moves or waits: the page has no cover any more.
+        function test_the_page_loses_its_cover_data() {
+            return [{ tag: "on the way", phase: 0.5 }, { tag: "waiting", phase: 1 }]
+        }
+        function test_the_page_loses_its_cover(data) {
+            start()
+            const card = takeOff("games"), cover = header().cover
+            cover.imageStatus = Image.Loading
+            cover.loading = true
+            flight(data.phase)
+            verify(mover().flying)
+            Display.setUiScale(200)
+            tryVerify(() => !header().coverShown)
+            tryVerify(() => !mover().flying, 2000, "it ends")
+            nothingHidden(card, "no cover")
+        }
+        // A small card grows on its way; its corners do not grow with it.
+        function test_the_corners_do_not_grow() {
+            start("covers:" + artFixtures)
+            const card = takeOff("home"), cover = header().cover
+            const drawn = () => moving().radius * rect(moving()).width / moving().width
+            verify(cover.width > 1.1 * card.artItem.width, "a small card")
+            verify(Math.abs(drawn() - card.artRadius * Theme.focusScale) < 0.2, "the card's at the start: " + drawn())
+            let last = drawn()
+            for (const phase of [0.25, 0.5, 0.75, 0.999]) {
+                flight(phase)
+                verify(drawn() < last + 0.2, phase + ": " + drawn() + " after " + last)
+                last = drawn()
+            }
+            verify(Math.abs(last - cover.radius) < 0.2, "the page's at the end: " + last)
+        }
         // No new blur while it moves: Home's background is blurred for the page when the page stands.
         function test_no_blur_begins_on_the_way() {
             start()
@@ -480,6 +600,30 @@ Item {
             tryVerify(() => backdrop.blurred && !page().moving)
         }
 
+        // Games has its blurred background under the game page too: it stays, all the way there and back.
+        function test_the_blur_behind_games_stays_data() {
+            return [{ tag: "back" }, { tag: "turned round", turned: true }]
+        }
+        function test_the_blur_behind_games_stays(data) {
+            start()
+            cardIn("games")
+            const backdrop = find("backdrop"), changes = createTemporaryObject(spyComponent, host, { target: backdrop, signalName: "blurredChanged" })
+            verify(backdrop.blurred)
+            press("games")
+            flight(0.5)
+            if (!data.turned) {
+                land()
+                settled()
+            }
+            keyClick(Qt.Key_Escape)
+            verify(mover().flying && !mover().toPage && backdrop.blurred)
+            flight(0)
+            settled()
+            verify(backdrop.blurred)
+            compare(changes.count, 0)
+        }
+        Component { id: spyComponent; SignalSpy {} }
+
         // ---- pictures ----
 
         function test_zz_screenshots_data() {
@@ -488,6 +632,8 @@ Item {
                 for (const h of [1080, 720])
                     for (const place of ["games", "home"])
                         rows.push({ tag: place + "-" + theme + "-" + h, place: place, theme: theme, h: h })
+            for (const [shape, title] of [["square", "Game Sixteen"], ["wide", "Counter Strike"]])
+                rows.push({ tag: "games-" + shape, place: "games", theme: "dreamglass", h: 1080, title: title })
             return rows
         }
         function test_zz_screenshots(data) {
@@ -499,7 +645,12 @@ Item {
             Theme.motionFactor = 1.0
             start("covers:" + artFixtures)
             mover().flightMs = Theme.glideMs
-            const card = cardIn(data.place)
+            let card = cardIn(data.place)
+            if (data.title) {
+                const grid = find("gamesGrid")
+                grid.currentIndex = grid.ids.indexOf(Library.items.find(i => i.title === data.title).id)
+                card = grid.currentItem
+            }
             lifted(card)
             const shot = name => grabImage(tc.shell).save(shotsDir + "/cover-move-" + data.tag + "-" + name + ".png")
             // The clock runs, as the pages fade with it; `mover().clock.pause()` holds the cover while the picture is taken.
