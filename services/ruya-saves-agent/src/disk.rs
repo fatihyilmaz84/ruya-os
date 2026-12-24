@@ -18,7 +18,7 @@ use crate::store::Store;
 const APPS: &str = ".var/app";
 /// The stores below it: where `StateDirectory=ruyaos/saves/<app-id>` of the agent's unit is.
 const STORES: &str = ".local/state/ruyaos/saves";
-/// The folders in a store above those of a version's files: `versions/<id>/data`.
+/// The folders in a store above those of a version's files: `versions/<version>/data`.
 const ABOVE_FILES: usize = 3;
 
 /// A folder of apps, that there is none, or why it cannot be opened (a link in its place).
@@ -65,6 +65,10 @@ impl Apps for AppFolders {
         let listing = Dir::list(dir, Path::new(""), MAX_APPS, &|| false)?;
         let all = listing.is_whole();
         Ok((listing.names, all))
+    }
+
+    fn space(&self) -> io::Result<Option<Space>> {
+        self.folder()?.map(Dir::space).transpose()
     }
 
     fn open(&self, app: &str) -> io::Result<Option<Dir>> {

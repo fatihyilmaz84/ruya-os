@@ -106,7 +106,53 @@ fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
     needed
 }
 
-/// The ids to clear of one app's `versions`, `day` giving the local day of a time. With the present `now`:
+/// What becomes of one app's versions.
+pub struct Plan<'a> {
+    /// These go, whatever room there is.
+    gone: BTreeSet<&'a str>,
+    /// These go for room, in this order.
+    clearable: Vec<&'a Entry<'a>>,
+    /// These the console never clears.
+    stays: Vec<&'a Entry<'a>>,
+}
+
+/// The bytes of `versions`.
+pub fn sum<'a>(versions: impl IntoIterator<Item = &'a Entry<'a>>) -> u64 {
+    let bytes = versions.into_iter().map(|v| v.bytes);
+    bytes.fold(0, u64::saturating_add)
+}
+
+impl Plan<'_> {
+    /// The bytes that are never cleared.
+    pub fn stays(&self) -> u64 {
+        sum(self.stays.iter().copied())
+    }
+
+    /// Those of them that also no newer version replaces: kept, deleted or of a newer format.
+    pub fn stays_beside_any(&self) -> u64 {
+        let others = self.stays.iter().filter(|v| !v.is_automatic());
+        sum(others.copied())
+    }
+
+    /// The ids to clear: what goes anyway, then for a room of `room` bytes the oldest automatic versions of all games
+    /// until the rest fits.
+    pub fn clear(&self, room: u64) -> Vec<String> {
+        let mut gone = self.gone.clone();
+        let mut left = self
+            .stays()
+            .saturating_add(sum(self.clearable.iter().copied()));
+        for version in &self.clearable {
+            if left <= room {
+                break;
+            }
+            left -= version.bytes;
+            gone.insert(&version.id);
+        }
+        gone.into_iter().map(str::to_owned).collect()
+    }
+}
+
+/// What becomes of one app's `versions`, `day` giving the local day of a time. With the present `now`:
 ///
 /// - of each game's automatic versions all but five: the [`NEWEST`], the newest of each of the
 ///   [`EARLIER_DAYS`] days before those that have one, and in the place of a day that is missing the
@@ -115,17 +161,18 @@ fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
 ///   delete of all it had, its automatic versions go with it.
 ///
 /// Without it (a clock that is not synchronised) no time and no day counts: of each game's automatic versions
-/// all but the [`NEWEST_WITHOUT_CLOCK`] newest go, and no deleted save. Then, in either case, until `need` bytes in
-/// all are free, the automatic versions of every game, oldest first.
+/// all but the [`NEWEST_WITHOUT_CLOCK`] newest go, and no deleted save. In either case the rest of the
+/// automatic versions may go for room ([`Plan::clear`]).
 ///
-/// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end,
-/// and the newest that holds a slot which a later one left out. They stay beside the counted ones.
-pub fn clear(
-    versions: &[Entry],
+/// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end or
+/// its newest automatic one when it has none, and the newest that holds a slot which a later one left out.
+/// They stay beside the counted ones. Nor does one in `made` go, which this run made.
+pub fn plan<'a>(
+    versions: &'a [Entry<'a>],
     now: Option<i64>,
     day: &dyn Fn(i64) -> i64,
-    need: u64,
-) -> Vec<String> {
+    made: &BTreeSet<String>,
+) -> Plan<'a> {
     let mut games: BTreeMap<&Option<String>, Vec<&Entry>> = BTreeMap::new();
     for version in versions {
         games.entry(&version.game).or_default().push(version);
@@ -150,7 +197,9 @@ pub fn clear(
         }
         let mut stay = needed(game);
         let good = game.iter().find(|v| v.reason == Some(Reason::Played));
+        let good = good.or(automatic.first());
         stay.extend(good.map(|v| v.id.as_str()));
+        stay.extend(made.iter().map(String::as_str));
         let counted = match now {
             Some(_) => counted(&automatic, day),
             None => {
@@ -170,17 +219,17 @@ pub fn clear(
             }
         }
     }
-    let freed = versions.iter().filter(|v| gone.contains(v.id.as_str()));
-    let mut freed = freed.fold(0u64, |sum, v| sum.saturating_add(v.bytes));
     clearable.sort_by(|a, b| (a.n, &a.id).cmp(&(b.n, &b.id)));
-    for version in clearable {
-        if freed >= need {
-            break;
-        }
-        freed = freed.saturating_add(version.bytes);
-        gone.insert(&version.id);
+    let may_go: BTreeSet<&str> = clearable.iter().map(|v| v.id.as_str()).collect();
+    let stays = versions.iter().filter(|v| {
+        let id = v.id.as_str();
+        !gone.contains(id) && !may_go.contains(id)
+    });
+    Plan {
+        stays: stays.collect(),
+        gone,
+        clearable,
     }
-    gone.into_iter().map(str::to_owned).collect()
 }
 
 /// The five of a game's `automatic` versions, newest first, that the count leaves.
@@ -219,6 +268,17 @@ mod tests {
             slots: &[],
             left_out: &[],
         }
+    }
+
+    /// The ids that go when `need` bytes in all have to.
+    fn clear(
+        versions: &[Entry],
+        now: Option<i64>,
+        day: &dyn Fn(i64) -> i64,
+        need: u64,
+    ) -> Vec<String> {
+        let room = sum(versions).saturating_sub(need);
+        plan(versions, now, day, &BTreeSet::new()).clear(room)
     }
 
     /// The numbers of the versions that stay.
@@ -492,6 +552,7 @@ mod tests {
         let reasons = [
             Reason::Played,
             Reason::Crashed,
+            Reason::Found,
             Reason::Kept,
             Reason::BeforeRestore,
             Reason::BeforeFresh,
@@ -500,7 +561,7 @@ mod tests {
         for round in 0..3_000 {
             let mut versions = Vec::new();
             for n in 1..=roll(25) {
-                let mut one = entry(n, roll(45) as i64, reasons[roll(6) as usize]);
+                let mut one = entry(n, roll(45) as i64, reasons[roll(7) as usize]);
                 one.game = [None, Some("main".to_owned())][roll(2) as usize].clone();
                 one.kept = roll(5) == 0;
                 one.all = one.reason == Some(Reason::Deleted) && roll(2) == 0;
@@ -520,6 +581,8 @@ mod tests {
                     .last()
                     .is_some_and(|v| v.all && is_over(&versions, v));
                 let good = before.iter().rfind(|v| v.reason == Some(Reason::Played));
+                // Nobody saw it end well: the newest there is.
+                let good = good.or(before.iter().rfind(|v| v.is_automatic()));
                 if let Some(good) = good {
                     let stays = left.iter().any(|v| v.id == good.id);
                     assert!(stays || deleted_all && !good.kept, "{round}: {before:?}");

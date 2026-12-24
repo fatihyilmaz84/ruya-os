@@ -7,15 +7,17 @@ use std::io;
 use serde::Serialize;
 
 use ruya_flatpak::valid_session_app_id;
+use ruya_fs::Space;
 use ruya_saves_format::files::Files;
+use ruya_saves_format::limits::profile_limit;
 use ruya_saves_format::manifest::Build;
 
-use crate::answer::{App, Done, End, GameLine, Made, Status, Version};
+use crate::answer::{App, Done, End, GameLine, Made, Room, Status, Version};
 use crate::live::{look, look_at, Clock, LeftOut, Live};
-use crate::request::Request;
-use crate::retention;
-use crate::store::{self, NotMarked, Seen, Store, Stored, JOURNAL_JSON};
-use crate::version::{is_changed, keep, make, mark, over, Now, Wanted};
+use crate::request::{Asked, Request};
+use crate::retention::{self, Entry};
+use crate::store::{self, NotMarked, Seen, Store, Stored, FULL, JOURNAL_JSON};
+use crate::version::{is_changed, is_low, keep, make, mark, Now, Wanted};
 
 /// The folder that holds one folder for each app: `~/.var/app`, or all the stores.
 pub trait Apps {
@@ -23,6 +25,8 @@ pub trait Apps {
 
     /// The names in it, and whether that is all of them; none when the folder is not there.
     fn names(&self) -> io::Result<(Vec<String>, bool)>;
+    /// The disk they are on; `None` when the folder is not there.
+    fn space(&self) -> io::Result<Option<Space>>;
     /// The folder of `app`; `None` when it has none. A link in its place is an error.
     fn open(&self, app: &str) -> io::Result<Option<Self::Folder>>;
 }
@@ -37,11 +41,12 @@ fn print(out: Out, line: &impl Serialize) -> io::Result<()> {
 /// Answers with a status alone: there is no store to look at.
 pub fn refuse(status: Status, out: Out) -> io::Result<()> {
     let written = Written::from(status);
-    print(out, &done(written, &[], LeftOut::default()))
+    let nothing = LeftOut::default();
+    print(out, &done(written, &[], Room::default(), nothing))
 }
 
 /// Answers with a status and the versions that are in the store.
-pub fn stop<S: Store>(status: Status, id: &str, store: &S, out: Out) -> io::Result<()> {
+pub fn stop<S: Store>(status: Status, id: &str, store: &S, now: &Now, out: Out) -> io::Result<()> {
     let mut left_out = LeftOut::default();
     let versions = match store::versions(store, id) {
         Ok((versions, seen)) => {
@@ -53,29 +58,58 @@ pub fn stop<S: Store>(status: Status, id: &str, store: &S, out: Out) -> io::Resu
             Vec::new()
         }
     };
-    print(out, &done(status.into(), &versions, left_out))
+    let room = room(store, &versions, now.known(), now.day);
+    print(out, &done(status.into(), &versions, room, left_out))
 }
 
-fn done(written: Written, versions: &[Stored], left_out: LeftOut) -> Done<'_> {
+/// What `versions`, all of the store's, take. Without the present `now` every deleted save stays.
+fn room<F: Files>(
+    store: &F,
+    versions: &[Stored],
+    now: Option<i64>,
+    day: &dyn Fn(i64) -> i64,
+) -> Room {
+    let entries: Vec<Entry> = versions.iter().filter_map(Stored::entry).collect();
+    Room {
+        bytes: retention::sum(&entries),
+        stays: retention::plan(&entries, now, day, &BTreeSet::new()).stays(),
+        full: store::is_full(store),
+    }
+}
+
+fn done(written: Written, versions: &[Stored], room: Room, left_out: LeftOut) -> Done<'_> {
     Done {
         status: written.status,
         made: written.made,
         cleared: written.cleared,
         versions: Version::all(versions),
+        room,
+        full_new: written.full_new,
         left_out,
     }
 }
 
 /// `list`: one line for each app that has saves, versions or a journal, then the end. One app at a time
-/// is looked at and printed, each under its own limits, so none takes the place of another.
-pub fn list(apps: &impl Apps, stores: &impl Apps, clock: Clock, out: Out) -> io::Result<()> {
+/// is looked at and printed, each under its own limits, so none takes the place of another. Nothing of an
+/// app in `skip` is opened.
+pub fn list(
+    apps: &impl Apps,
+    stores: &impl Apps,
+    skip: &[String],
+    clock: Clock,
+    out: Out,
+) -> io::Result<()> {
     let mut left_out = false;
     let mut ids = Vec::new();
     for names in [apps.names(), stores.names()] {
         match names {
             Ok((names, all)) => {
                 left_out |= !all;
-                ids.extend(names.into_iter().filter(|id| valid_session_app_id(id)));
+                ids.extend(
+                    names
+                        .into_iter()
+                        .filter(|id| valid_session_app_id(id) && !skip.contains(id)),
+                );
             }
             Err(e) => {
                 eprintln!("ruya-saves-agent: list: {:?}", e.to_string());
@@ -93,8 +127,20 @@ pub fn list(apps: &impl Apps, stores: &impl Apps, clock: Clock, out: Out) -> io:
         end: true,
         apps: printed,
         left_out,
+        limit: limit(stores).or_else(|| limit(apps)),
     };
     print(out, &end)
+}
+
+/// What all versions of a profile may take on the disk of these folders, when there are any.
+fn limit(folders: &impl Apps) -> Option<u64> {
+    match folders.space() {
+        Ok(space) => space.map(|space| profile_limit(space.size)),
+        Err(e) => {
+            eprintln!("ruya-saves-agent: list: the disk: {:?}", e.to_string());
+            None
+        }
+    }
 }
 
 /// Prints the line of one app; `false` when it has nothing to tell.
@@ -112,6 +158,7 @@ fn list_app(
         _ => Live::default(),
     };
     let (mut versions, mut seen, mut journal) = (Vec::new(), Seen::All, false);
+    let mut its_room = Room::default();
     if let Ok(Some(store)) = store {
         // Anything in the journal's place counts, as for the launch.
         journal = !matches!(store.kind(JOURNAL_JSON), Ok(None));
@@ -119,11 +166,13 @@ fn list_app(
             Ok(found) => (versions, seen) = found,
             Err(_) => unreadable = true,
         }
+        its_room = room(&store, &versions, None, &|time| time);
     }
     let mut left_out = live.left_out;
     left_out.unreadable |= unreadable;
     left_out.of_store(seen);
-    if live.games.is_empty() && versions.is_empty() && !journal && !left_out.any() {
+    if live.games.is_empty() && versions.is_empty() && !journal && !its_room.full && !left_out.any()
+    {
         return Ok(false);
     }
     let games = live.games.iter();
@@ -134,6 +183,7 @@ fn list_app(
             .map(|g| GameLine::new(g, is_changed(&versions, g)))
             .collect(),
         versions: Version::all(&versions),
+        room: its_room,
         left_out,
     };
     print(out, &line)?;
@@ -154,12 +204,13 @@ pub fn write<S: Store>(
     };
     match written(request, id, store, app, now) {
         Ok(Run::Done(written, versions, left_out)) => {
-            print(out, &done(written, &versions, left_out))
+            let room = room(store, &versions, now.known(), now.day);
+            print(out, &done(written, &versions, room, left_out))
         }
-        Ok(Run::Stopped(status)) => stop(status, id, store, out),
+        Ok(Run::Stopped(status)) => stop(status, id, store, now, out),
         Err(e) => {
             eprintln!("ruya-saves-agent: {id}: {:?}", e.to_string());
-            stop(Status::Failed, id, store, out)
+            stop(Status::Failed, id, store, now, out)
         }
     }
 }
@@ -176,6 +227,7 @@ struct Written {
     status: Status,
     made: Vec<Made>,
     cleared: Vec<String>,
+    full_new: bool,
 }
 
 impl From<Status> for Written {
@@ -184,6 +236,7 @@ impl From<Status> for Written {
             status,
             made: Vec::new(),
             cleared: Vec::new(),
+            full_new: false,
         }
     }
 }
@@ -219,12 +272,12 @@ fn written<S: Store>(
     }
     let mut left_out = LeftOut::default();
     let written = match request {
-        Request::List {} => Status::BadRequest.into(),
+        Request::List { .. } => Status::BadRequest.into(),
         Request::Version {
             game,
             block,
             reason,
-            others,
+            room,
             app_version,
             commit,
             maker,
@@ -238,26 +291,29 @@ fn written<S: Store>(
                 commit: commit.clone(),
                 maker: maker.clone(),
             };
-            let wanted = Wanted {
-                app: id,
-                reason: (*reason).into(),
-                build: &build,
-                others: *others,
-            };
             let live = match (game, block) {
                 (None, false) => look(app, id, now.clock),
                 _ => look_at(app, id, game.as_deref(), now.clock),
             };
             left_out = live.left_out;
-            let mut made = Vec::new();
+            let (mut made, mut new) = (Vec::new(), BTreeSet::new());
             for game in live.games {
+                let wanted = Wanted {
+                    app: id,
+                    reason: (*reason).into(),
+                    build: &build,
+                    room: *room,
+                    made: &new,
+                };
                 let one = make(store, app, game, versions, &wanted, now);
                 // The next one counts it: its number, and the room it takes.
-                if let Some(version) = one.version.as_deref().filter(|_| one.status == Status::Ok) {
-                    store::read_again(store, id, versions, version);
+                if let Some(version) = one.version.clone().filter(|_| one.status == Status::Ok) {
+                    store::read_again(store, id, versions, &version);
+                    new.insert(version);
                 }
                 made.push(one);
             }
+            let full_new = *reason != Asked::Kept && remember_full(store, id, &made);
             let status = match made.is_empty() {
                 true => Status::Empty,
                 false => Status::Ok,
@@ -265,7 +321,12 @@ fn written<S: Store>(
             Written {
                 status,
                 made,
-                cleared: clear(store, id, versions, now, None)?,
+                // A disk that cannot be measured may be low.
+                cleared: match is_low(store) {
+                    Ok(false) => clear(store, id, versions, now, *room, &new),
+                    _ => Vec::new(),
+                },
+                full_new,
             }
         }
         Request::SetKept { version, kept, .. } => {
@@ -284,10 +345,15 @@ fn written<S: Store>(
             versions.retain(|v| v.id != *version);
             Status::Ok.into()
         }
-        Request::Trim { others, .. } => Written {
-            cleared: clear(store, id, versions, now, Some(*others))?,
-            ..Status::Ok.into()
-        },
+        Request::Trim { room, .. } => {
+            if is_low(store)? {
+                return Ok(Run::Stopped(Status::NoSpace));
+            }
+            Written {
+                cleared: clear(store, id, versions, now, *room, &BTreeSet::new()),
+                ..Status::Ok.into()
+            }
+        }
     };
     left_out.of_store(seen);
     Ok(Run::Done(written, found, left_out))
@@ -310,16 +376,34 @@ fn date_deletes<S: Store>(store: &S, app: &str, versions: &mut Vec<Stored>, now:
     }
 }
 
-/// The count of §3.3 over the app's `versions`, which lose what it clears. With the bytes of the other
-/// apps' versions (`trim`) also the room that is missing. A version that cannot be removed stays and is
-/// counted no more, so that others make the room.
+/// Keeps in the store whether an automatic run was refused for the app's room; `true` when that is new, so that
+/// the player is told once. A run that the disk stopped says nothing of the room.
+fn remember_full<S: Store>(store: &S, app: &str, made: &[Made]) -> bool {
+    let any = |status| made.iter().any(|one| one.status == status);
+    let was = store::is_full(store);
+    let kept = match (any(Status::SavesFull), was) {
+        (true, false) => store.write(FULL, b""),
+        (false, true) if !any(Status::NoSpace) => store.remove(FULL),
+        _ => return false,
+    };
+    if let Err(e) = kept {
+        eprintln!("ruya-saves-agent: {app}: {FULL}: {:?}", e.to_string());
+        return false;
+    }
+    !was
+}
+
+/// The count of §3.3 over the app's `versions`, which lose what it clears, and then what is above `room`; none
+/// of those the run `made`. A version that cannot be removed stays and is counted no more, so that others
+/// make the room.
 fn clear<S: Store>(
     store: &S,
     app: &str,
     versions: &mut Vec<Stored>,
     now: &Now,
-    others: Option<u64>,
-) -> io::Result<Vec<String>> {
+    room: u64,
+    made: &BTreeSet<String>,
+) -> Vec<String> {
     let mut cleared = Vec::new();
     let mut stuck: BTreeSet<String> = BTreeSet::new();
     loop {
@@ -327,14 +411,8 @@ fn clear<S: Store>(
         for entry in &mut entries {
             entry.kept |= stuck.contains(&entry.id);
         }
-        let need = match others {
-            None => 0,
-            Some(others) => {
-                let bytes = entries.iter().map(|e| e.bytes);
-                over(store, bytes.fold(0, u64::saturating_add), others)?
-            }
-        };
-        let gone = retention::clear(&entries, now.known(), now.day, need);
+        let plan = retention::plan(&entries, now.known(), now.day, made);
+        let gone = plan.clear(room);
         let known = stuck.len();
         for id in gone {
             if let Err(e) = store::remove(store, &id) {
@@ -348,7 +426,7 @@ fn clear<S: Store>(
             }
         }
         if stuck.len() == known {
-            return Ok(cleared);
+            return cleared;
         }
     }
 }

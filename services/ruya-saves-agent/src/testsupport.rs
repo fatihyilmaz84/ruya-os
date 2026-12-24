@@ -13,6 +13,7 @@ use ruya_ids::ENTRY_ID_BYTES;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
 use ruya_saves_format::manifest::{parse, Found, Manifest};
+use ruya_saves_format::names::{version_name, version_number};
 
 use crate::request::Request;
 use crate::run;
@@ -21,6 +22,8 @@ use crate::version::Now;
 
 pub const APP: &str = "org.example.Game";
 pub const GIB: u64 = 1 << 30;
+/// A room no test fills by chance.
+pub const ROOM: u64 = 10 * GIB;
 pub const DAY: i64 = 86_400;
 /// Noon of some day.
 pub const NOON: i64 = 20_000 * DAY + DAY / 2;
@@ -160,7 +163,9 @@ impl FakeStore {
                 let Node::File(file) = node else {
                     panic!("{path} is no file");
                 };
-                let Found::Version(manifest) = parse(&file.bytes, APP) else {
+                let name = folder.strip_prefix("versions/").expect("a version");
+                let n = version_number(name).expect("a version's name");
+                let Found::Version(manifest) = parse(&file.bytes, APP, n) else {
                     panic!("{path} is cut");
                 };
                 for file in &manifest.files {
@@ -297,6 +302,11 @@ impl Store for FakeStore {
         inner.ids = inner.ids.wrapping_add(1);
         Ok([inner.ids; ENTRY_ID_BYTES])
     }
+}
+
+/// The name of a version that no test's store makes, with `c` for its random part.
+pub fn a_version(n: u64, c: &str) -> String {
+    version_name(n, &c.repeat(32 / c.len()))
 }
 
 /// Runs `request` at `time` by a synchronised clock and gives its answer.

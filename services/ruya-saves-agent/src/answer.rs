@@ -28,8 +28,10 @@ pub enum Status {
     Changed,
     /// No slot of the game is whole.
     Damaged,
-    /// A limit of §3.3 is reached, or the disk is full: `trim` first.
+    /// The disk is full or has less than 2 GiB free: no automatic version, and nothing is cleared.
     NoSpace,
+    /// What is never cleared of the app's versions and the new one are more than its room.
+    SavesFull,
     /// The player keeps 10 versions of this game already.
     KeptFull,
     /// No such version, or the app has no folder.
@@ -54,7 +56,20 @@ pub struct App<'a> {
     pub journal: bool,
     pub games: Vec<GameLine<'a>>,
     pub versions: Vec<Version<'a>>,
+    #[serde(flatten)]
+    pub room: Room,
     pub left_out: LeftOut,
+}
+
+/// What an app's versions take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Room {
+    /// All of them, at their full size. The size of a damaged one is not known: 0.
+    pub bytes: u64,
+    /// Those the console never clears by itself.
+    pub stays: u64,
+    /// The app's automatic versions are refused for its room.
+    pub full: bool,
 }
 
 /// The last line of a `list`.
@@ -64,6 +79,9 @@ pub struct End {
     pub apps: usize,
     /// There are more apps than are looked at, or their folder cannot be read.
     pub left_out: bool,
+    /// What all versions of the profile may take on this disk. Absent when there is no folder to measure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
 }
 
 /// The answer of a verb that writes.
@@ -76,6 +94,10 @@ pub struct Done<'a> {
     pub cleared: Vec<String>,
     /// The app's versions as they are now.
     pub versions: Vec<Version<'a>>,
+    #[serde(flatten)]
+    pub room: Room,
+    /// `full` is true since this run: the player is told now, and not again.
+    pub full_new: bool,
     /// What of the app or its store was not looked at; the games left out got no version.
     pub left_out: LeftOut,
 }

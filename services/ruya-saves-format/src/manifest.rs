@@ -33,6 +33,8 @@ pub enum Reason {
     Played,
     /// The game ended in another way.
     Crashed,
+    /// Changed at sign-in: nobody saw how the game ended (a power cut), so it may be torn.
+    Found,
     /// The player asked for a copy.
     Kept,
     /// The present data, before a restore.
@@ -49,7 +51,7 @@ pub enum Reason {
 pub struct Head {
     pub format: u64,
     /// The place in the app's row of versions: one above the highest there was. The order of
-    /// versions is this, never a clock.
+    /// versions is this, never a clock. The version's name has it too ([`crate::names::version_name`]).
     pub n: u64,
     /// The app's `<game>` folder; absent for the app's whole block.
     #[serde(default)]
@@ -291,10 +293,10 @@ impl Head {
     }
 }
 
-/// Reads the bytes of a manifest in the store of `app`.
-pub fn parse(bytes: &[u8], app: &str) -> Found {
+/// Reads the bytes of the manifest of the version number `n` in the store of `app`.
+pub fn parse(bytes: &[u8], app: &str, n: u64) -> Found {
     let head = serde_json::from_slice::<Head>(bytes).ok();
-    let Some(head) = head.filter(Head::is_valid) else {
+    let Some(head) = head.filter(|head| head.is_valid() && head.n == n) else {
         return Found::Damaged;
     };
     if head.format > FORMAT {
@@ -371,7 +373,7 @@ mod tests {
     fn what_is_written_is_read_again() {
         let one = manifest();
         let bytes = one.encode().expect("small");
-        assert_eq!(parse(&bytes, APP), Found::Version(Box::new(one.clone())));
+        assert_eq!(parse(&bytes, APP, 3), Found::Version(Box::new(one.clone())));
         let text = String::from_utf8(bytes.clone()).expect("text");
         assert!(text.contains(r#""reason":"before-restore""#), "{text}");
         // Only a delete may have no time.
@@ -379,12 +381,14 @@ mod tests {
         deleted.reason = Reason::Deleted;
         deleted.time = None;
         let encoded = deleted.encode().expect("small");
-        assert_eq!(parse(&encoded, APP), Found::Version(Box::new(deleted)));
+        assert_eq!(parse(&encoded, APP, 3), Found::Version(Box::new(deleted)));
         // A manifest that was moved to another app's store is not that app's.
-        assert_eq!(parse(&bytes, "org.example.Other"), Found::Damaged);
+        assert_eq!(parse(&bytes, "org.example.Other", 3), Found::Damaged);
+        // Nor is one in the folder of another number that version.
+        assert_eq!(parse(&bytes, APP, 4), Found::Damaged);
         // Written once more, for every length it is cut at: never a version, never a panic.
         for end in 0..bytes.len() {
-            assert_eq!(parse(&bytes[..end], APP), Found::Damaged, "{end}");
+            assert_eq!(parse(&bytes[..end], APP, 3), Found::Damaged, "{end}");
         }
     }
 
@@ -440,7 +444,7 @@ mod tests {
             ("no object", b"[]".to_vec()),
         ];
         for (what, bytes) in cases {
-            assert_eq!(parse(&bytes, APP), Found::Damaged, "{what}");
+            assert_eq!(parse(&bytes, APP, 3), Found::Damaged, "{what}");
         }
     }
 
@@ -451,7 +455,7 @@ mod tests {
             m.insert("format".to_owned(), 2.into());
             m.insert("files".to_owned(), "another shape".into());
         });
-        let Found::Newer(head) = parse(&bytes, APP) else {
+        let Found::Newer(head) = parse(&bytes, APP, 3) else {
             panic!("a newer format");
         };
         assert_eq!((head.format, head.n, head.bytes), (2, 3, 7));

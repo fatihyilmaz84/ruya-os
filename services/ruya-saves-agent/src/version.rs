@@ -9,8 +9,8 @@ use ruya_fs::walk::{join, ScanSource as _};
 use ruya_fs::Kind;
 use ruya_play_format::sha256_hex;
 use ruya_saves_format::files::{is_no_file, Files};
-use ruya_saves_format::limits::{profile_limit, MAX_KEPT, MAX_PICTURE, MAX_VERSION, MIN_FREE};
-use ruya_saves_format::manifest::{Build, FileRecord, Manifest, Reason, SlotRecord, FORMAT};
+use ruya_saves_format::limits::{MAX_KEPT, MAX_PICTURE, MAX_VERSION, MIN_FREE};
+use ruya_saves_format::manifest::{Build, FileRecord, Found, Manifest, Reason, SlotRecord, FORMAT};
 use ruya_saves_format::slot::{self, Generation, Slot, SlotKind};
 
 use crate::answer::{Made, Status};
@@ -41,8 +41,20 @@ pub struct Wanted<'a> {
     pub app: &'a str,
     pub reason: Reason,
     pub build: &'a Build,
-    /// The bytes of the versions of the profile's other apps.
-    pub others: u64,
+    /// The bytes all versions of the app may have.
+    pub room: u64,
+    /// The versions this run made before.
+    pub made: &'a BTreeSet<String>,
+}
+
+impl Wanted<'_> {
+    /// The console makes it by itself: the room and a low disk stop it.
+    fn is_automatic(&self) -> bool {
+        matches!(
+            self.reason,
+            Reason::Played | Reason::Crashed | Reason::Found
+        )
+    }
 }
 
 /// Why no version was made.
@@ -189,11 +201,19 @@ fn attempt<S: Store>(
     if by_the_player && !may_keep(versions, &game.game) {
         return Err(Stop::With(Status::KeptFull));
     }
-    if matches!(wanted.reason, Reason::Played | Reason::Crashed) {
-        has_room(store, game, versions, wanted, now)?;
+    if wanted.is_automatic() {
+        if is_low(store).map_err(Stop::io)? {
+            return Err(Stop::With(Status::NoSpace));
+        }
+        let entries: Vec<Entry> = versions.iter().filter_map(Stored::entry).collect();
+        let plan = retention::plan(&entries, now.known(), now.day, wanted.made);
+        if plan.stays_beside_any() > wanted.room {
+            // Whatever the copies turn out to be: they need not be made.
+            return Err(Stop::With(Status::SavesFull));
+        }
     }
-    let id = store::new_id(store).map_err(Stop::io)?;
-    let made = fill(store, app, game, versions, wanted, now, &id);
+    let (n, id) = store::new_version(store, versions).map_err(Stop::io)?;
+    let made = fill(store, app, game, versions, wanted, now, (n, &id));
     if !matches!(made, Ok(Filled::Whole)) {
         // Best effort: without a manifest it is no version, and the next run sweeps it. A manifest whose
         // write failed late may be there, so it goes first.
@@ -252,44 +272,21 @@ pub fn mark<S: Store>(store: &S, app: &str, id: &str, kept: bool) -> Result<(), 
     })
 }
 
-/// How many bytes are too many on the disk or in the profile's versions, when the app's take `own`.
-pub fn over<S: Store>(store: &S, own: u64, others: u64) -> io::Result<u64> {
-    let space = store.space()?;
-    let above_limit = own
-        .saturating_add(others)
-        .saturating_sub(profile_limit(space.size));
-    Ok(above_limit.max(MIN_FREE.saturating_sub(space.free)))
+/// Whether the disk has too little free for an automatic version. Then nothing is cleared either: the old
+/// versions share their bytes with the app's files, so that may free nothing.
+pub fn is_low<S: Store>(store: &S) -> io::Result<bool> {
+    Ok(store.space()?.free < MIN_FREE)
 }
 
-/// Whether an automatic version of `game` has room, once the count of §3.3 has cleared what it replaces.
-fn has_room<S: Store>(
-    store: &S,
-    game: &Game,
-    versions: &[Stored],
-    wanted: &Wanted,
-    now: &Now,
-) -> Result<(), Stop> {
-    let sizes = game.sources.iter().map(|s| s.size);
-    let mut entries: Vec<Entry> = versions.iter().filter_map(Stored::entry).collect();
-    entries.push(Entry {
-        id: String::new(),
-        game: game.game.clone(),
-        n: store::next_n(versions),
-        time: Some(now.time),
-        reason: Some(wanted.reason),
-        kept: false,
-        all: false,
-        bytes: sizes.fold(0, u64::saturating_add),
-        slots: &[],
-        left_out: &[],
-    });
-    let gone = retention::clear(&entries, now.known(), now.day, 0);
-    let left = entries.iter().filter(|e| !gone.contains(&e.id));
-    let own = left.fold(0u64, |sum, e| sum.saturating_add(e.bytes));
-    match over(store, own, wanted.others).map_err(Stop::io)? {
-        0 => Ok(()),
-        _ => Err(Stop::With(Status::NoSpace)),
-    }
+/// Whether the new version `one` fits in the app's room beside what is never cleared then: as if it were there
+/// already, so that it takes the place of the newest good one before it.
+fn has_room(versions: &[Stored], one: &Stored, wanted: &Wanted, now: &Now) -> bool {
+    let entries: Vec<Entry> = (versions.iter().chain([one]))
+        .filter_map(Stored::entry)
+        .collect();
+    let mut made = wanted.made.clone();
+    made.insert(one.id.clone());
+    retention::plan(&entries, now.known(), now.day, &made).stays() <= wanted.room
 }
 
 /// What became of the copies of a version.
@@ -308,7 +305,7 @@ fn fill<S: Store>(
     versions: &[Stored],
     wanted: &Wanted,
     now: &Now,
-    id: &str,
+    (n, id): (u64, &str),
 ) -> Result<Filled, Stop> {
     let to = store::folder_of(id);
     let mut copies = Copies {
@@ -335,7 +332,7 @@ fn fill<S: Store>(
     }
     let mut manifest = Manifest {
         format: FORMAT,
-        n: store::next_n(versions),
+        n,
         app: wanted.app.to_owned(),
         game: game.game.clone(),
         title: None,
@@ -381,6 +378,14 @@ fn fill<S: Store>(
         return Ok(Filled::Same);
     }
     let bytes = manifest.encode().ok_or(Stop::With(Status::TooLarge))?;
+    let one = Stored {
+        id: id.to_owned(),
+        n,
+        found: Found::Version(Box::new(manifest)),
+    };
+    if wanted.is_automatic() && !has_room(versions, &one, wanted, now) {
+        return Err(Stop::With(Status::SavesFull));
+    }
     store::commit(store, id, &bytes).map_err(Stop::io)?;
     Ok(Filled::Whole)
 }
