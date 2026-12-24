@@ -33,6 +33,11 @@ pub fn run_p(a: &[&str], paths: &[&Path]) -> Outcome {
     ruya_pack::run(&v, &ctx())
 }
 
+/// A stand-in's text: a zip of one-byte files looks like malware to Windows' virus scanner, which
+/// then blocks the package a test builds (os error 225).
+pub const LICENCE: &[u8] = b"A stand-in for a licence text, written by a test of ruya-pack.\n";
+pub const FILE: &[u8] = b"A stand-in for a file of the game, written by a test of ruya-pack.\n";
+
 pub fn put(dir: &Path, rel: &str, bytes: &[u8]) {
     let path = rel.split('/').fold(dir.to_path_buf(), |a, c| a.join(c));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -92,9 +97,21 @@ pub fn wine_with(dir: &Path, edit: impl FnOnce(&mut Value), licence_text: bool, 
         serde_json::to_string_pretty(&m).unwrap().as_bytes(),
     );
     put(dir, "art/icon.png", &icon());
-    put(dir, "payload/StarHopper.exe", b"MZ not really");
-    put(dir, "components/wine/bin/wine", b"\x7fELF not really");
-    put(dir, "components/wine/bin/wineserver", b"\x7fELF server");
+    put(
+        dir,
+        "payload/StarHopper.exe",
+        b"MZ A stand-in for the game: no program.\n",
+    );
+    put(
+        dir,
+        "components/wine/bin/wine",
+        b"\x7fELF A stand-in for Wine: no program.\n",
+    );
+    put(
+        dir,
+        "components/wine/bin/wineserver",
+        b"\x7fELF A stand-in for Wine's server: no program.\n",
+    );
     if licence_text {
         put(
             dir,

@@ -312,16 +312,16 @@ fn licence_files_match_by_whole_words_not_by_substring() {
     // "wine" is inside "swineherd" and "winery" but names neither.
     let a = t.path().join("a");
     wine_with(&a, |_| {}, false, true);
-    put(&a, "licences/swineherd.txt", b"x");
-    put(&a, "licences/winery/readme.txt", b"x");
+    put(&a, "licences/swineherd.txt", LICENCE);
+    put(&a, "licences/winery/readme.txt", LICENCE);
     let (b, _) = build(&a, &[]);
     assert_eq!(problem_codes(&b), ["licence.text_missing"]);
     // A folder named for the component counts, and so does the licence id as a file name.
-    put(&a, "licences/Wine/COPYING.LIB", b"x");
+    put(&a, "licences/Wine/COPYING.LIB", LICENCE);
     assert_ok(&build(&a, &[]).0);
     let c = t.path().join("c");
     wine_with(&c, |_| {}, false, true);
-    put(&c, "licences/LGPL-2.1-or-later.txt", b"x");
+    put(&c, "licences/LGPL-2.1-or-later.txt", LICENCE);
     assert_ok(&build(&c, &[]).0);
 }
 
@@ -333,7 +333,7 @@ fn a_reserved_top_level_name_is_refused_with_its_own_fix_but_a_nested_one_is_not
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("game");
         native(&dir);
-        put(&dir, rel, b"x");
+        put(&dir, rel, FILE);
         let (built, _) = build(&dir, &[]);
         assert_eq!(built.exit, 1, "{rel}: {}", built.text);
         let p = built.json["problems"]
@@ -348,7 +348,7 @@ fn a_reserved_top_level_name_is_refused_with_its_own_fix_but_a_nested_one_is_not
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("game");
     native(&dir);
-    put(&dir, "payload/share/x", b"x");
-    put(&dir, "payload/.ref/x", b"x");
+    put(&dir, "payload/share/x", FILE);
+    put(&dir, "payload/.ref/x", FILE);
     assert_ok(&build(&dir, &[]).0);
 }
