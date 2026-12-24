@@ -182,6 +182,7 @@ qt_add_qml_module(ruyashell
         qml/ModePicker.qml
         qml/Setup.qml
         qml/PerformanceReadout.qml
+        qml/NamedText.qml
         qml/ToastLayer.qml
         qml/VolumeOsd.qml
         qml/PlayTrust.qml
@@ -231,9 +232,11 @@ qt_add_qml_module(ruyashell
         qml/ArtGrid.qml
         qml/LibraryCardState.qml
         qml/HeroBlock.qml
+        qml/HeroShade.qml
         qml/HomeBed.qml
         qml/HomeColumn.qml
         qml/HomeRow.qml
+        qml/RowsShade.qml
         qml/HomeRowModel.qml
         qml/HomeReorder.qml
         qml/HomePane.qml

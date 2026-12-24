@@ -105,7 +105,7 @@ Item {
         }
 
         // Home's words over the sharp artwork and its shade (04 §5.7, RUY-2218), at 1080p. Each box: [what, from x to the bed's
-        // right end, from and to below the place's own line (the title's line box, or 134 above a row title alone), what it lies on, floor]. `lines`: of the reason under the title.
+        // right end, from and to below the place's own line (the title's line box, or 134 above a row title alone), what it lies on, floor, its ink (none: `text`)]. `lines`: of the reason under the title.
         function homeWords(t, lines) {
             const more = lines > 0 ? 8 + 36 * lines : 0
             const reason = lines > 0 ? [["reason", 96, 118, 118 + 36 * lines, null, 4.5]] : []
@@ -119,39 +119,54 @@ Item {
         function homeRowTitle(t) {
             return [["row title alone", 120, 134, 194, null, 4.5], ["focused row title alone", 96, 134, 194, t.focusFill, 4.5]]
         }
+        // The launch splash (RUY-2228): the title on up to two lines, the status line, the detail of a stuck close and its focused
+        // button. The bed's top line is `titleLead` over the block's tallest state, so what stands lower only reads better.
+        function splashWords(t) {
+            return [["title", 96, tc.heroInk, 220, null, 3], ["status line", 96, 98, 260, null, 4.5],
+                    ["detail", 96, 136, 300, null, 4.5, t.textDim], ["focused button", 96, 190, 440, t.focusFill, 4.5]]
+        }
+        // The ground of the lowest contrast of `ink` in a box, `groundAt(x, y)` over all of it. Across, the shades only get weaker to
+        // the right, so its two ends and its middle are enough; down, the ramps are straight: every 24, and both edges.
+        function lowestIn(ink, from, right, top, foot, groundAt) {
+            let least = null
+            let low = 22
+            for (const x of [right, (from + right) / 2, from]) {
+                for (let y = top; ; y = Math.min(y + 24, foot)) {
+                    const ground = groundAt(x, y), ratio = ThemeMath.contrast(ink, ground)
+                    if (ratio < low) {
+                        low = ratio
+                        least = ground
+                    }
+                    if (y >= foot)
+                        break
+                }
+            }
+            return { low: low, ground: least }
+        }
+        function lowest(found) { return found.reduce((a, b) => b.low < a.low ? b : a).ground }
         // The ground of the lowest contrast in one box, whatever the length of the text.
         // `lead`: how far the bed's top line is over the place's own.
         function homeWorst(t, art, top, lead, box) {
-            let least = null
-            let low = 22
             // 1056 is the longest title at 100 %; from 125 % on it ends at 1152, with 10 % overscan at 1248.
-            for (const right of [400, 600, 800, 1056, 1152, 1248]) {
-                for (let x = right; x >= box[1]; x -= 32) {
-                    for (let y = box[2]; y <= box[3]; y += 12) {
-                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, (x - right) / 1920, y + lead)
-                        const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
-                        const ratio = ThemeMath.contrast(t.text, ground)
-                        if (ratio < low) {
-                            low = ratio
-                            least = ground
-                        }
-                    }
-                }
-            }
-            return least
+            return lowest([400, 600, 800, 1056, 1152, 1248].filter(right => right >= box[1]).map(right =>
+                lowestIn(box[6] ?? t.text, box[1], right, box[2], box[3], (x, y) =>
+                    ThemeMath.over(box[4] ?? Qt.rgba(0, 0, 0, 0), ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, right / 1920, y + lead)))))
         }
         function homeRows(rows, t, ends) {
             const lead = ThemeMath.homeArt.titleLead
             const places = [["at rest", 428, homeWords(t, 0), lead], ["at rest with two lines of reason", 348, homeWords(t, 2), lead],
                             ["in the rows", 214, homeWords(t, 0), lead], ["in the rows with a line of reason", 170, homeWords(t, 1), lead],
                             ["in the rows at 125 %", 180, homeRowTitle(t), 0], ["in the rows at 150 %", 94, homeRowTitle(t), 0]]
-            for (let e = 0; e < ends.length; ++e) {
-                for (let p = 0; p < places.length; ++p) {
-                    for (let b = 0; b < places[p][2].length; ++b) {
-                        const box = places[p][2][b]
-                        row(rows, "Home's " + box[0] + " " + places[p][0] + " over " + ends[e][0] + " art", t.text,
-                            homeWorst(t, ends[e][1], places[p][1], places[p][3], box), box[5])
-                    }
+            shadedRows(rows, t, ends, "Home's ", places)
+            // The splash at 100 % and at 200 %, where a title on two lines starts near the top of the screen.
+            shadedRows(rows, t, ends, "The launch splash's ", [["at 100 %", 600, splashWords(t), lead], ["at 200 %", 20, splashWords(t), lead]])
+        }
+        // A row for each box of each place: [where, its line's y, boxes, how far the bed starts over that line].
+        function shadedRows(rows, t, ends, whose, places) {
+            for (const [name, art] of ends) {
+                for (const [where, top, boxes, lead] of places) {
+                    for (const box of boxes)
+                        row(rows, whose + box[0] + " " + where + " over " + name + " art", box[6] ?? t.text, homeWorst(t, art, top, lead, box), box[5])
                 }
             }
         }
@@ -278,30 +293,31 @@ Item {
                 row(rows, "text on focusFill" + where, t.text, ThemeMath.over(t.focusFill, veiled), 4.7)
                 row(rows, "ring" + where, t.focusRing, veiled, 6.9)
             }
-            // The header's text at 100 % UI size over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
-            // right end, short and long texts) and by height, however high its top line starts: 3.7 from a title's highest ink (3.79 on Linux, which draws İÖÅ one row higher than Windows: 3.81), 5.0
-            // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
-            for (let i = 0; i < ends.length; ++i) {
-                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y + tc.headerInk, y + 42, 3.7], [y, y + 42, 702, 5]]))) {
-                    let least = null
-                    let low = 22
-                    for (const right of [600, 900, 1248]) {
-                        for (let x = 408; x <= right; x += 24) {
-                            for (let y = top; y <= foot; y += 6) {
-                                const pixel = ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop)
-                                const ratio = ThemeMath.contrast(t.text, pixel)
-                                if (ratio < low) {
-                                    low = ratio
-                                    least = pixel
-                                }
-                            }
-                        }
-                    }
-                    row(rows, "text on the shaded artwork from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
+            // The header's text over the sharp artwork and its shade, at every point of the text column (its left edge to the text's
+            // right end, short and long texts) and by height, however high its top line starts: from a title's highest ink (one row
+            // higher on Linux than on Windows: 3.79 and 3.81 at 100 %), and
+            // from 42 below its line down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
+            // Then the right ends of a larger UI size or safe area, up to the safe area's edge: the floors of 04 §7 for large and small text.
+            const widths = [["", 408, [600, 900, 1248], 3.7, 5], [" and far right", 96, [1344, 1440, 1536, 1632, 1728, 1776, 1824], 3, 4.5]]
+            for (const [i, textTop, wide] of [].concat(...[0, 1].map(i => [].concat(...[376, 341, 254, 200].map(y => widths.map(w => [i, y, w])))))) {
+                for (const [top, foot, min] of [[textTop + tc.headerInk, textTop + 42, wide[3]], [textTop + 42, 702, wide[4]]]) {
+                    const least = lowest(wide[2].map(right => lowestIn(t.text, wide[1], right, top, foot, (x, y) =>
+                        ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop))))
+                    row(rows, "text on the shaded artwork" + wide[0] + " from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
                 }
             }
 
             homeRows(rows, t, ends)
+            // The names below the cards of Home's rows, right of the scrim and the bed (RUY-2229): their top is between y 650 (200 %,
+            // 10 % safe area) and y 925 (100 %, no safe area). The name of a card that the edge cuts, or that waits while another
+            // is moved, is dimmed as a peek row's label.
+            for (const [name, art] of ends) {
+                for (const y of [650, 710, 775, 830, 868, 925]) {
+                    const ground = ThemeMath.homeShaded(t, art, 1, y / 1080, 0, 0, ThemeMath.homeRowsShade(t.artCaptionFade, y / 1080))
+                    row(rows, "a card's name at y " + y + " over " + name + " art", t.text, ground, 4.5)
+                    row(rows, "a dimmed card's name at y " + y + " over " + name + " art", faded(t.text, Theme.peekOpacity), ground, 3)
+                }
+            }
 
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
@@ -398,6 +414,32 @@ Item {
                     }
                 }
                 verify(least >= floor, data.key + ": " + least.toFixed(2) + " at " + where)
+            }
+        }
+
+        // What it is for names past the screen's foot too (a height that is not known yet): an alpha (RUY-2229).
+        function test_the_rows_shade_is_always_an_alpha() {
+            for (const key of Themes.keys) {
+                const fade = Themes.snapshot(Themes.byKey(key)).artCaptionFade
+                for (const names of [-1, 0, 0.55, 0.8, 1, 1.08, 2, 868]) {
+                    const alpha = ThemeMath.homeRowsShade(fade, names)
+                    verify(alpha >= 0 && alpha <= 1, key + " at " + names + ": " + alpha)
+                }
+                compare(ThemeMath.homeRowsShade(fade, 868), ThemeMath.homeRowsShade(fade, 1), "past the foot as at the foot")
+            }
+        }
+
+        // What `lowestIn` stands on: from left to right the bed and both scrims only get weaker.
+        function test_no_shade_gets_stronger_to_the_right() {
+            const shades = [["Home's scrim", x => ThemeMath.homeScrimAt(Qt.rgba(0, 0, 0, 1), x)],
+                            ["the game page's scrim", x => ThemeMath.pageScrimAt(Qt.rgba(0, 0, 0, 1), x)]]
+            for (const right of [400, 1056, 1248, 1344, 1536, 1824])
+                for (const below of [-60, 0, 120, 400])
+                    shades.push(["the bed to " + right + ", " + below + " under its top", x => ThemeMath.textBedAt(x, right / 1920, below)])
+            for (const [name, at] of shades) {
+                for (let x = 8; x <= 1920; x += 8)
+                    verify(at(x / 1920) <= at((x - 8) / 1920) + 1e-9, name + " at " + x)
+                verify(at(0) > at(1), name + " is a ramp")
             }
         }
 

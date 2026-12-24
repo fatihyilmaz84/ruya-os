@@ -694,7 +694,7 @@ Item {
             verify(under(span.from, span.bottom) > 0.1, "in the rows: " + under(span.from, span.bottom))
             compare(under(find("clockInk").span.from, find("clockInk").span.bottom), 0)
             fuzzyCompare(under(span.from, span.bottom),
-                         ThemeMath.textBedAt(span.from - bed.textRight / tc.shell.width, (span.bottom * tc.shell.height - bed.textTop) / tc.shell.u), 0.0001,
+                         ThemeMath.textBedAt(span.from, bed.textRight / tc.shell.width, (span.bottom * tc.shell.height - bed.textTop) / tc.shell.u), 0.0001,
                          "where it is drawn")
             const raw = ArtPalette.bandOf(path("tealflat"), light.behind.aspect, span.from, span.to, span.top, span.bottom)
             const scrimmed = x => ThemeMath.bandUnder(raw, Theme.heroScrim, light.scrimAt(x))

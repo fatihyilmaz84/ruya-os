@@ -2086,24 +2086,13 @@ FocusScope {
                 showB = !showB
             }
 
-            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1), and the bed
-            // under the words (04 §5.7). ThemeMath.homeShaded is their sum, for the contrast gate.
-            Rectangle {
-                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                width: parent.width * ThemeMath.homeArt.scrimClear
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: Theme.heroScrim }
-                    GradientStop { position: 1.0; color: Theme.heroScrimClear }
-                }
-            }
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: parent.height * (1 - ThemeMath.homeArt.fadeFrom)
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.artCaptionFadeClear }
-                    GradientStop { position: 1.0; color: Theme.artCaptionFade }
-                }
+            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1), the shade
+            // that comes with the rows for the names, and the bed under the words (04 §5.7). ThemeMath.homeShaded is their sum, for the contrast gate.
+            HeroShade { anchors.fill: parent }
+            RowsShade {
+                objectName: "homeRowsShade"
+                anchors.fill: parent
+                column: homeColumn
             }
             HomeBed {
                 id: homeBed
@@ -3834,6 +3823,13 @@ FocusScope {
         enabled: false
     }
 
+    // What the launch splash is about: { launch, close }, a launch before a closing game. It keeps the last one while it fades
+    // out: its picture, its words and the shade under them go with it, not before it (RUY-2228).
+    readonly property var splashNow: launchState || closeState ? { launch: launchState, close: launchState ? null : closeState } : null
+    property var splashLast: null
+    onSplashNowChanged: if (splashNow) splashLast = splashNow
+    readonly property var splashOf: splashNow ?? (launchSplash.visible ? splashLast : null)
+
     // The launch splash (T-147): over home, pages and the app layer until the app's first window.
     LaunchSplash {
         id: launchSplash
@@ -3841,18 +3837,20 @@ FocusScope {
         anchors.fill: parent
         z: 6
         u: root.u
+        readonly property var launch: root.splashOf?.launch ?? null
+        readonly property var close: root.splashOf?.close ?? null
+        readonly property var game: launch ?? close
         shown: root.launching || root.closingScreen
-        closing: !root.launching && root.closingScreen
-        stuck: !root.launching && root.closeOffersForceQuit
-        killing: !root.launching && root.closeState !== null && root.closeState.killing
+        closing: close !== null
+        stuck: close !== null && close.stuck && !close.killing
+        killing: close?.killing ?? false
         // A ROM's splash is the game's, never its app's art (title and picture are the ROM's).
-        appId: root.launchState ? (root.launchState.item !== "" ? "" : root.launchState.appId)
-                                : (root.closeState ? root.closeState.appId : "")
-        title: root.launchState ? root.launchState.title : (root.closeState ? root.closeState.title : "")
-        pixelArt: (root.launchState ?? root.closeState)?.pixelArt ?? false
-        picture: root.launchState ? root.launchState.picture : (root.closeState ? root.closeState.picture : "")
-        started: root.launchState ? root.launchState.ok : false
-        slow: root.launchState ? root.launchState.slow : false
+        appId: launch && launch.item !== "" ? "" : (game?.appId ?? "")
+        title: game?.title ?? ""
+        pixelArt: game?.pixelArt ?? false
+        picture: game?.picture ?? ""
+        started: launch?.ok ?? false
+        slow: launch?.slow ?? false
         guideKey: key => root.isGuideKey(key)
         onCloseRequested: {
             const instance = root.launchState ? root.launchState.instance : ""
