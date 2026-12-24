@@ -1118,6 +1118,18 @@ Item {
             }
         }
 
+        // The summary's lines are 40, whatever the font needs: a platform whose font is a pixel higher moves nothing.
+        function test_the_summary_takes_its_line_box_not_the_fonts_height() {
+            start("admin")
+            openPackage("pongremix")
+            const summary = find("installSummary")
+            tryCompare(summary, "visible", true)
+            summary.font.pixelSize = 44 * page().u
+            summary.text = "Pong"
+            verify(summary.height > 40 * page().u, "a font higher than the line box: " + summary.height)
+            fuzzyCompare(summary.parent.height, 40 * page().u, 0.01)
+        }
+
         // ---- A port that needs the player's own copy of a game (RUY-2009, 04 §5.4 "Your copy") ----
 
         readonly property string shaA: "a".repeat(40)

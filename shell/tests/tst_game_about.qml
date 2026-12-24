@@ -190,6 +190,31 @@ Item {
             compare(tc.shell.currentPage, "appDetail", "Back closed the sheet only")
         }
 
+        // One word in a font that is higher than its line box of 40.
+        function growOverTheBox(names) {
+            for (const name of names) {
+                find(name).font.pixelSize = 44 * page().u
+                find(name).text = "Chess"
+                tryVerify(() => find(name).visible && find(name).height > 40 * page().u, 2000, name)
+            }
+        }
+
+        // A line is 40, whatever the font needs (on Linux it needs a pixel more than on Windows).
+        function test_the_lines_take_their_line_boxes_not_the_fonts_height() {
+            longOpenChess()
+            const u = page().u
+            focusAbout()
+            const sheet = openSheet()
+            growOverTheBox(["textSheetDescription", "textSheetNotesTitle", "textSheetNotes"])
+            tryVerify(() => Math.abs(find("textSheetBody").height - 4 * 40 * sheet.u) < 0.01, 2000, "three lines and the empty one: " + find("textSheetBody").height)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000)
+            growOverTheBox(["aboutDescription", "aboutNotesTitle", "aboutNotes"])
+            tryVerify(() => !find("aboutMore").visible)
+            tryVerify(() => Math.abs(find("detailAbout").height - (3 * 40 + 3 * Theme.spaceM) * u) < 0.01, 2000,
+                      "three lines, the gap and the padding: " + find("detailAbout").height)
+        }
+
         function test_the_fade_mask_is_soft() {
             longOpenChess()
             focusAbout()
