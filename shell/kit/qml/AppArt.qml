@@ -123,7 +123,7 @@ Rectangle {
     // load has started (or the picture came from Qt's pixmap cache) and `status` describes this picture.
     function showPicture() {
         if (image.pixels !== pixelArt) {
-            image.source = ""           // the old picture is not decoded again for the new way
+            image.source = ""           // what the Image has is not decoded again for the new way
             image.pixels = pixelArt
         }
         image.source = CoverArt.urlOf(picture)
@@ -147,11 +147,18 @@ Rectangle {
     onIconGroundChanged: lookup()
     onIconChanged: lookup()
     onPictureReadyChanged: lookup()
+    // At the end of the turn: once for `picture` and `pixelArt` together, so the old picture is never read the new way
+    // (as PageArtwork does). Until then `pictureReady` is false, as the Image does not show `picture` yet. Clearing acts at once.
     onPictureChanged: {
-        showPicture()
-        lookup()
+        if (picture.length === 0) {
+            showPicture()
+            lookup()
+        } else {
+            sample = ({})               // no lookup() here: `pictureReady` may still be the last picture's, and it asks once this one has loaded
+            Qt.callLater(showPicture)
+        }
     }
-    onPixelArtChanged: showPicture()
+    onPixelArtChanged: Qt.callLater(showPicture)
     onGlowingChanged: lookup()
     Component.onCompleted: {
         showPicture()

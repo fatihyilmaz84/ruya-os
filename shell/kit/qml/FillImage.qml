@@ -16,9 +16,10 @@ Image {
     property size decodeSize: Qt.size(0, 0)
     property bool pixels: false         // set it before `source`: a change decodes again
 
-    // Device pixels to one of the picture's; 0 until it has loaded. The 0.001: an area that is a multiple but for rounding.
+    // Device pixels to one of the picture's; 0 until it has loaded. The 0.01 is of a device pixel: an area that is a whole
+    // number of them but for rounding.
     readonly property int multiple: pixels && implicitWidth > 0 && implicitHeight > 0
-        ? Math.max(1, Math.ceil(Math.max(areaWidth * dpr / implicitWidth, areaHeight * dpr / implicitHeight) - 0.001)) : 0
+        ? Math.max(1, Math.ceil(Math.max((areaWidth * dpr - 0.01) / implicitWidth, (areaHeight * dpr - 0.01) / implicitHeight))) : 0
     readonly property int longSide: Math.max(1, Math.ceil(Math.max(areaWidth, areaHeight) * dpr))
 
     // On whole device pixels, or the squares would not be of one size.

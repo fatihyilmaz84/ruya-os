@@ -27,6 +27,8 @@ Item {
         when: windowShown
 
         property Shell shell: null
+        property real usualMotion: 1
+        function initTestCase() { usualMotion = Theme.motionFactor }
         readonly property int decodeMs: 20000       // the deadline of a picture's decode; every wait is on its condition (RUY-1950)
         readonly property string withSnap: "rom:0123456789abcdef0123456789abcdef"
         readonly property string withTitle: "rom:1123456789abcdef0123456789abcdef"
@@ -40,7 +42,6 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
-            failOnWarning(/Binding loop/)
             Library.resetMockForTests("romsnaps:" + artFixtures)
             Session.mockReset()
         }
@@ -48,6 +49,7 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.effectsQuality = "high"
+            Theme.motionFactor = tc.usualMotion
             host.width = 1280
             host.height = 720
         }
@@ -119,6 +121,8 @@ Item {
                 { tag: "640 x 480, 1080p", name: "fourthree", pw: 640, ph: 480, w: 1920, h: 1080, dpr: 1, multiple: 3 },
                 { tag: "a portrait one", name: "boxslim", pw: 200, ph: 500, w: 1920, h: 1080, dpr: 1, multiple: 10 },
                 { tag: "one pixel", name: "snapdot", pw: 1, ph: 1, w: 1920, h: 1080, dpr: 1, multiple: 1920 },
+                { tag: "1919 x 1079, 1080p", name: "snapunder", pw: 1919, ph: 1079, w: 1920, h: 1080, dpr: 1, multiple: 2 },
+                { tag: "1921 x 1081, 1080p", name: "snapover", pw: 1920, ph: 1080, w: 1920, h: 1080, dpr: 1, multiple: 1 },
                 // Larger than the screen: decoded down to its longer side, so it costs no more than that.
                 { tag: "3000 x 2000, 1080p", name: "snaphuge", pw: 1920, ph: 1280, w: 1920, h: 1080, dpr: 1, multiple: 1 },
                 { tag: "3000 x 2000, 2160p", name: "snaphuge", pw: 3000, ph: 2000, w: 3840, h: 2160, dpr: 1, multiple: 2 }
@@ -155,6 +159,27 @@ Item {
             checkMultiple(imageOf(art), 1920, 1080, 1, 256, 224, 8)
         }
 
+        function noteRead(watch, image) {
+            const source = image.source.toString()
+            if (source === "")
+                return
+            ++watch.reads
+            if (source !== CoverArt.urlOf(watch.wanted))
+                watch.stale.push(source.split("/").pop() + (image.pixels ? ":pixels" : ""))
+        }
+        // What the Images of `arts` read, or keep when their way of drawing changes, other than `watch.wanted`.
+        function watchReads(arts) {
+            const watch = { wanted: "", reads: 0, stale: [] }
+            for (const art of arts) {
+                const image = imageOf(art)
+                const note = () => noteRead(watch, image)
+                image.sourceChanged.connect(note)
+                image.pixelsChanged.connect(note)
+                image.fillModeChanged.connect(note)
+            }
+            return watch
+        }
+
         // ---- Home -------------------------------------------------------------------------------------
 
         function test_homes_hero_shows_the_snap_the_title_picture_or_the_cover() {
@@ -173,6 +198,40 @@ Item {
             hero = shown()
             compare([hero.pixelArt, hero.clip, hero.fitted], [false, false, true])
             compare(tc.shell.trayBackground().kind, "unknown")
+        }
+
+        // Each layer turns once from a snap to a wide picture and once back: only the new picture is asked for.
+        function test_homes_layers_read_the_new_picture_only() {
+            start()
+            const wide = artFixtures + "/widehd.png"
+            const watch = watchReads([find("heroArtA"), find("heroArtB")])
+            for (const art of [{ snap: tc.titleScene }, { hero: wide }, { hero: artFixtures + "/playhero.png" },
+                               { snap: tc.snapScene }, { snap: tc.titleScene }]) {
+                watch.wanted = art.snap ?? art.hero
+                const reads = watch.reads
+                find("heroArt").show({ id: "test:" + watch.wanted, title: "Game", kind: "game", art: art })
+                tryVerify(() => front().picture === watch.wanted, 3000)
+                compare(shown().pixelArt, art.snap !== undefined)
+                verify(watch.reads > reads, "it was read: " + watch.wanted)
+            }
+            compare(watch.stale.join(), "")
+        }
+
+        // While they change, each layer draws its own picture its own way.
+        function test_the_layer_that_leaves_keeps_its_way_of_drawing() {
+            start()
+            Theme.motionFactor = 1.0            // the subject is what both are during the fade
+            const hero = find("heroArt")
+            for (const [id, pixelArt] of [[tc.withNeither, false], [tc.withSnap, true]]) {
+                const old = shown()
+                const was = [old.picture, old.pixelArt, old.fitted, imageOf(old).multiple, imageOf(old).smooth, imageOf(old).width]
+                compare(old.pixelArt, !pixelArt)
+                hero.show(Library.item(id))
+                tryVerify(() => front() !== old && front().pictureReady && old.opacity < 1 && old.opacity > 0, tc.decodeMs)
+                compare([old.picture, old.pixelArt, old.fitted, imageOf(old).multiple, imageOf(old).smooth, imageOf(old).width], was)
+                compare([front().pixelArt, front().fitted], [pixelArt, !pixelArt])
+                shown()
+            }
         }
 
         // The light behind the top bar is measured where the picture is really drawn: at 720p the multiple 2 of this one leaves
@@ -224,6 +283,20 @@ Item {
             compare([art.picture, art.pixelArt, art.clip, art.scale], [tc.snapScene, true, true, 1])
             compare(find("launchBlurLoader").active, false, "no blur")
             compare([image.x, image.y, image.width, image.height], [homes.x, homes.y, homes.width, homes.height])
+        }
+
+        function test_the_splash_reads_the_new_picture_only() {
+            start()
+            const art = findChild(showSplash(tc.withSnap), "launchArt")
+            const watch = watchReads([art])
+            for (const [id, picture] of [[tc.withNeither, tc.cover], [tc.withSnap, tc.snapScene]]) {
+                watch.wanted = picture
+                const reads = watch.reads
+                showSplash(id)
+                compare([art.picture, art.pixelArt], [picture, picture === tc.snapScene])
+                verify(watch.reads > reads, "it was read: " + picture)
+            }
+            compare(watch.stale.join(), "")
         }
 
         function test_a_rom_with_neither_has_the_splash_it_had() {

@@ -280,6 +280,8 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     pixels("snapblack", 256, 224, Qt::black, [](QPainter &) {});
     pixels("widewhite", 160, 90, Qt::white, [](QPainter &) {});
     pixels("wideblack", 160, 90, Qt::black, [](QPainter &) {});
+    pixels("snapunder", 1919, 1079, Qt::white, [](QPainter &) {});      // a pixel short of 1080p each way, and one over
+    pixels("snapover", 1921, 1081, Qt::white, [](QPainter &) {});
     pixels("snapdot", 1, 1, QColor(40, 150, 90), [](QPainter &) {});
     pixels("snaphuge", 3000, 2000, QColor(40, 150, 90), [](QPainter &pp) { pp.fillRect(1500, 0, 1500, 2000, QColor(200, 60, 40)); });
     // Black inside a white frame, a sixth of the picture wide: at 1280 x 720 the multiple 2 crops 360 and 202 px of it a side,
