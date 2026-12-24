@@ -27,7 +27,38 @@ public:
     // the newer request was sent for.
     bool acceptLatest(quint64 request) { return request == m_issued && accept(request); }
 
+    // As accept(), for a request that failed: an outcome too, so an answer to an older request is stale after it.
+    bool fail(quint64 request)
+    {
+        if (!accept(request))
+            return false;
+        m_failed = request;
+        return true;
+    }
+
+    // The service went away: an answer to anything asked before is stale.
+    void lose() { fail(begin()); }
+
+    // Whether what was reported is what the service says now: the newest request was answered. False before the first
+    // answer, while a newer request is open, after a failure and after lose().
+    bool known() const { return m_applied > 0 && !open() && !failed(); }
+    // The newest outcome so far is a failure (or a lose()), whatever was asked since.
+    bool failed() const { return m_applied > 0 && m_failed == m_applied; }
+    // The newest request has no outcome yet.
+    bool open() const { return m_applied != m_issued; }
+
+    // True once after each change of known(), for whoever announces it.
+    bool takeKnownChange()
+    {
+        if (known() == m_knownTaken)
+            return false;
+        m_knownTaken = !m_knownTaken;
+        return true;
+    }
+
 private:
     quint64 m_issued = 0;
     quint64 m_applied = 0;
+    quint64 m_failed = 0;
+    bool m_knownTaken = false;
 };

@@ -4,16 +4,39 @@
 
 #include <QHash>
 #include <QList>
+#include <QString>
 #include <QtGlobal>
 
+#include <algorithm>
+#include <functional>
+#include <type_traits>
 #include <utility>
+
+// The job of that id in a book's list, or nullptr. A job's `id` is a member or a method.
+template<typename Jobs>
+auto findJob(Jobs &jobs, const QString &id) -> decltype(&*jobs.begin())
+{
+    using Job = std::remove_cv_t<std::remove_reference_t<decltype(*jobs.begin())>>;
+    const auto it = std::find_if(jobs.begin(), jobs.end(), [&id](const Job &job) { return std::invoke(&Job::id, job) == id; });
+    return it == jobs.end() ? nullptr : &*it;
+}
+
+// A job's newer record takes the place of the one the list has; a job the list lacks is new and comes last.
+template<typename Job>
+void putJob(QList<Job> &jobs, const Job &job)
+{
+    if (Job *known = findJob(jobs, std::invoke(&Job::id, job)))
+        *known = job;
+    else
+        jobs.append(job);
+}
 
 // The ListJobs half of a job book (store/JobBook.h, gamedata/GameDataJobBook.h): a ListJobs reply is
 // a snapshot from before the signals that reached the shell after its request was sent, and replies
 // can arrive out of order or fail. The book tells this log every request it sends (listSent), every
 // job signal it receives (signalled) and every outcome (listFailed, listAnswered); listAnswered says
 // whether the reply is the newest outcome so far and hands back the signals that came after its
-// request, oldest first, which the book applies over the snapshot. Signals are kept only while a list
+// request, oldest first, which the book applies over the snapshot (putJob). Signals are kept only while a list
 // is pending. Header-only; `Signal` is whatever the book needs to replay.
 template<typename Signal>
 class JobListLog
@@ -39,7 +62,7 @@ public:
     // The request failed. A failure is an outcome too: a reply to an older request after it is stale.
     void listFailed(quint64 request)
     {
-        m_seq.accept(request);
+        m_seq.fail(request);
         end(request);
     }
 
@@ -58,6 +81,13 @@ public:
         end(request);
         return fresh;
     }
+
+    // The service went away with its table: an answer still on its way is stale.
+    void lose() { m_seq.lose(); }
+
+    // Whether the newest request was answered (RequestSequence::known), and whether that changed since last asked.
+    bool known() const { return m_seq.known(); }
+    bool takeKnownChange() { return m_seq.takeKnownChange(); }
 
 private:
     struct Logged

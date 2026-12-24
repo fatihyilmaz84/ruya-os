@@ -6418,7 +6418,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+50"/>
         <source>Power</source>
         <translation>Power</translation>
     </message>
@@ -7411,6 +7411,97 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>RunningWork</name>
+    <message>
+        <location filename="../qml/RunningWork.qml" line="+60"/>
+        <source>Something may still be running.</source>
+        <translation>Something may still be running.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+13"/>
+        <source>%n apps are open. Unsaved progress may be lost.</source>
+        <translation>
+            <numerusform>%n app is open. Unsaved progress may be lost.</numerusform>
+            <numerusform>%n apps are open. Unsaved progress may be lost.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>An app is open. Unsaved progress may be lost.</source>
+        <translation>An app is open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Another profile has an app open. Unsaved progress may be lost.</source>
+        <translation>Another profile has an app open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 is open. Unsaved progress may be lost.</source>
+        <translation>%1 is open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Several tasks are running. They wait until the console wakes.</source>
+        <translation>Several tasks are running. They wait until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Several tasks are running and have to start again.</source>
+        <translation>Several tasks are running and have to start again.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>A download is running. It waits until the console wakes.</source>
+        <translation>A download is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A download is running and has to start again.</source>
+        <translation>A download is running and has to start again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An installation is running. It waits until the console wakes.</source>
+        <translation>An installation is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An installation is running and has to start again.</source>
+        <translation>An installation is running and has to start again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An import is running. It waits until the console wakes.</source>
+        <translation>An import is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An import is running and has to start again.</source>
+        <translation>An import is running and has to start again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An update is downloading. It waits until the console wakes.</source>
+        <translation>An update is downloading. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An update is downloading. It goes on later.</source>
+        <translation>An update is downloading. It goes on later.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>A task is running. It waits until the console wakes.</source>
+        <translation>A task is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A task is running and has to start again.</source>
+        <translation>A task is running and has to start again.</translation>
+    </message>
+</context>
+<context>
     <name>ScreenSaver</name>
     <message>
         <location filename="../qml/ScreenSaver.qml" line="+57"/>
@@ -7831,7 +7922,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1068"/>
+        <location filename="../qml/Shell.qml" line="+1086"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8048,7 +8139,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+262"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8058,7 +8149,7 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-325"/>
+        <location line="-326"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -8102,7 +8193,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+248"/>
+        <location line="+249"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>

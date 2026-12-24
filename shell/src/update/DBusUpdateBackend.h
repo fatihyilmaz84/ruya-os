@@ -21,6 +21,7 @@ public:
 
     bool isMock() const override { return false; }
     void refresh() override;
+    void refreshJob() override;
     void check() override;
     void download() override;
     void pauseDownload() override;
@@ -39,7 +40,6 @@ private:
     // Check, Download and Rollback take no argument and answer (status).
     void call(const QString &method, const QString &reportAs, const QVariantList &args = {});
     void refreshStatus();
-    void refreshJob();
     void getRecord(const QString &method, int index, const std::function<void(const QVariantMap &)> &deliver,
                    const std::function<void()> &failed);
 

@@ -189,8 +189,10 @@ public:
         , m_jobs(this)
     {
         connect(&m_jobs, &JobBook::jobChanged, this, &PlayBackend::jobChanged);
+        connect(&m_jobs, &JobBook::recordChanged, this, &PlayBackend::recordChanged);
         connect(&m_jobs, &JobBook::jobFinished, this, &PlayBackend::jobFinished);
         connect(&m_jobs, &JobBook::jobsListed, this, &PlayBackend::jobsListed);
+        connect(&m_jobs, &JobBook::knownChanged, this, &PlayBackend::jobsKnownChanged);
     }
 
     virtual bool isMock() const = 0;
@@ -213,6 +215,8 @@ public:
     // The service's job table; answers with jobsListed. Called at start and when the service's name
     // has a new owner.
     virtual void listJobs() = 0;
+    // Whether the newest listJobs() was answered and the service is still there (JobBook::known).
+    bool jobsKnown() const { return m_jobs.known(); }
 
 signals:
     void sourcesListed(const QList<PlaySource> &sources);
@@ -228,11 +232,15 @@ signals:
     void developerModeChanged(bool on);
     // A job of the caller's that is not finished changed (JobBook::jobChanged); key as for jobFinished.
     void jobChanged(const QString &key, const StoreJob &record);
+    // Every record the service sends, whoever started the job (JobBook::recordChanged).
+    void recordChanged(const StoreJob &record);
     // status: a JobFinished status of the XML. Only jobs the service accepted finish here.
     void jobFinished(const QString &key, const QString &status);
     // The service's bus name lost its owner: every job it ran is gone. jobKeys: job id -> key.
     void serviceLost(const QHash<QString, QString> &jobKeys);
     void jobsListed(const QList<StoreJob> &jobs);
+    // jobsKnown() changed.
+    void jobsKnownChanged();
 
 protected:
     JobBook &jobBook() { return m_jobs; }

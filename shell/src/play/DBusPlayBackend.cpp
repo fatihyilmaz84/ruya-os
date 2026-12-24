@@ -1,6 +1,6 @@
 #include "DBusPlayBackend.h"
-
 #include "PlayInfoRecord.h"
+#include "../common/DBusRead.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -366,18 +366,10 @@ void DBusPlayBackend::requestDeveloperMode(bool on, bool adminApproved)
 void DBusPlayBackend::listJobs()
 {
     const quint64 request = jobBook().listSent();
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListJobs"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Play1 ListJobs failed: %s", qPrintable(reply.errorMessage()));
-            jobBook().listFailed(request);
-            return;
-        }
-        jobBook().listAnswered(request, parseRecords<StoreJob>(reply.arguments().constFirst().value<QDBusArgument>(), toJob));
-    });
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListJobs")), 0,
+        [this, request](const QDBusArgument &list) { jobBook().listAnswered(request, parseRecords<StoreJob>(list, toJob)); },
+        [this, request] { jobBook().listFailed(request); });
 }
 
 void DBusPlayBackend::onJobChanged(const QVariantMap &job)

@@ -912,6 +912,21 @@ void MockGameDataBackend::listLocations(quint64 call)
 
 void MockGameDataBackend::restart()
 {
+    endOwner();
+    QTimer::singleShot(0, this, [this] {
+        emit serviceLost();
+        emit serviceStarted();
+    });
+}
+
+void MockGameDataBackend::loseService()
+{
+    endOwner();
+    emit serviceLost();
+}
+
+void MockGameDataBackend::endOwner()
+{
     m_hasScan = false;
     m_scan = HeldScan();
     m_steps.clear();
@@ -922,8 +937,4 @@ void MockGameDataBackend::restart()
             m_jobProblems.remove(job.id());
         }
     }
-    QTimer::singleShot(0, this, [this] {
-        emit serviceLost();
-        emit serviceStarted();
-    });
 }

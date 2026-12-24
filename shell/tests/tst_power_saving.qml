@@ -91,6 +91,9 @@ Item {
             Bluetooth.mockReset()
             Audio.mockReset()
             Store.mockReset()
+            Play.mockReset()
+            ImportSession.cancel()
+            GameData.mockReset()
             Update.mockReset()
             setTimes(10, 30, 60, 15)
             tc.t = 1000000000000
@@ -362,6 +365,59 @@ Item {
             tryVerify(() => IdleInhibit.reasons.indexOf("job") < 0, 5000, "released when the job ends")
         }
 
+        // RUY-2250: a `.play` install and a ROM import hold it too, a job that waits for its turn as one that runs. They let go
+        // when the job ends and when its service is lost, and not while the list is read again.
+        function test_other_jobs_prevent_idling_data() {
+            const rows = []
+            for (const job of ["install", "queued install", "import"]) {
+                rows.push({ tag: job + " ends", job: job, lost: false })
+                rows.push({ tag: job + ", service lost", job: job, lost: true })
+            }
+            return rows
+        }
+        function test_other_jobs_prevent_idling(data) {
+            const held = () => IdleInhibit.reasons.indexOf("job") >= 0
+            verify(!held())
+            if (data.job === "import") {
+                GameData.mockHoldJob(true)
+                ImportSession.start("vol-usb")
+                tryCompare(ImportSession, "state", "ready")
+                verify(ImportSession.importNow("p2"))
+            } else {
+                if (data.job === "install")
+                    Play.mockPauseAtPercent(20)
+                else
+                    Play.mockPauseJobs(true)
+                Play.install(Play.mockPath("starhopper"), true)
+            }
+            if (data.job === "install")
+                tryVerify(() => Play.queue.length === 1 && Play.queue[0].percent === 20, 2000, "it stands still")
+            tryVerify(held, 2000, "held")
+            minutes(40)
+            compare(IdleClock.stage, "active")
+
+            RunningWork.refresh()
+            verify(held(), "a list that is read again")
+            tryVerify(() => RunningWork.jobsKnown, 2000)
+            verify(held())
+
+            if (data.lost) {
+                if (data.job === "import")
+                    GameData.mockServiceLost()
+                else
+                    Play.mockServiceLost()
+                verify(!held(), "let go with the service")
+                return
+            }
+            if (data.job === "import") {
+                GameData.mockHoldJob(false)
+                GameData.mockStepJob()
+            } else {
+                Play.mockPauseJobs(false)
+            }
+            tryVerify(() => !held(), 5000, "let go when the job ends")
+        }
+
         function test_an_update_being_fetched_prevents_idling() {
             Update.mockSetUpdateExists(true)
             Update.mockPauseDownloadAt(50)
@@ -374,6 +430,24 @@ Item {
             compare(IdleClock.stage, "active")
             Update.mockResumeDownload()
             tryVerify(() => IdleInhibit.reasons.indexOf("update") < 0, 5000)
+        }
+        // ... and lets go when ruya-update is lost, for good: an answer to a question from before the loss does not count.
+        function test_a_lost_update_service_lets_go() {
+            Update.mockSetUpdateExists(true)
+            Update.mockPauseDownloadAt(50)
+            Update.check()
+            tryVerify(() => Update.available !== "", 5000)
+            const offered = Update.available
+            Update.download()
+            tryVerify(() => Update.job.percent === 50 && IdleInhibit.reasons.indexOf("update") >= 0, 3000)
+            Update.mockRefreshDelayed(100)
+            Update.mockServiceLost()
+            compare(Update.state, "idle")
+            compare(Update.available, offered, "what was found stays")
+            verify(IdleInhibit.reasons.indexOf("update") < 0, "let go with the service")
+            tryVerify(() => Update.mockPendingReplies() === 0, 2000)
+            verify(IdleInhibit.reasons.indexOf("update") < 0, "the old answer")
+            compare(Update.state, "idle")
         }
 
         // RUY-562: audio lets the saver start, and holds only the screen-off and sleep steps.

@@ -32,7 +32,8 @@ public:
     using QObject::QObject;
 
     virtual bool isMock() const = 0;
-    virtual void refresh() = 0;                       // reports the status
+    virtual void refresh() = 0;                       // reports the status and the image job
+    virtual void refreshJob() = 0;                    // reports the image job
     virtual void check() = 0;
     virtual void download() = 0;
     // The image job (Update1's Job record, RUY-29): pause keeps the fetched layers, resume goes on
@@ -47,11 +48,19 @@ public:
     // No reply.
     virtual void reportActivity(bool appRunning) = 0;
 
+    // Whether the newest word on the image job (a read of it, or JobChanged) arrived and the service is still there.
+    bool jobKnown() const { return m_jobSeq.known(); }
+
 signals:
     void statusChanged(const UpdateStatus &status);
     // The image job's whole record, keys as the XML's "Job record" (id, state, phase, percent,
     // bytes_done, bytes_total, rate_bps, eta_s, resumable, ...); empty when there has been none.
     void jobChanged(const QVariantMap &job);
+    // jobKnown() changed (after jobChanged).
+    void jobKnownChanged();
+    // The service's bus name lost its owner: a check or a job that ran is cut off, and what became of
+    // it is not known.
+    void serviceLost();
     // method: "check" | "download" | "pauseDownload" | "resumeDownload" | "cancelDownload" |
     // "rollback" | "setChannel" | "setAutoRestart"; status: see the XML header ("ok", "busy",
     // "unavailable", "invalid", "forbidden", "failed", "wrong-state", "unsupported").
@@ -70,15 +79,40 @@ protected:
     }
     // The job the same way: a JobChanged signal is numbered when it arrives, so a GetDownloadJob
     // reply sent before it is stale.
-    quint64 beginJobRequest() { return m_jobSeq.begin(); }
-    bool acceptJob(quint64 request) { return m_jobSeq.accept(request); }
+    quint64 beginJobRequest()
+    {
+        const quint64 request = m_jobSeq.begin();
+        announceJobKnown();
+        return request;
+    }
     void deliverJob(quint64 request, const QVariantMap &job)
     {
-        if (acceptJob(request))
+        if (m_jobSeq.accept(request))
             emit jobChanged(job);
+        announceJobKnown();
+    }
+    // JobChanged: newer than every read sent so far, and an answer itself.
+    void signalJob(const QVariantMap &job) { deliverJob(m_jobSeq.begin(), job); }
+    void failJob(quint64 request)
+    {
+        m_jobSeq.fail(request);
+        announceJobKnown();
+    }
+    void loseService()
+    {
+        m_statusSeq.lose();
+        m_jobSeq.lose();
+        announceJobKnown();
+        emit serviceLost();
     }
 
 private:
+    void announceJobKnown()
+    {
+        if (m_jobSeq.takeKnownChange())
+            emit jobKnownChanged();
+    }
+
     RequestSequence m_statusSeq;
     RequestSequence m_jobSeq;
 };

@@ -95,6 +95,7 @@ public:
         connect(&m_jobs, &JobBook::recordChanged, this, &StoreBackend::recordChanged);
         connect(&m_jobs, &JobBook::jobFinished, this, &StoreBackend::jobFinished);
         connect(&m_jobs, &JobBook::jobsListed, this, &StoreBackend::jobsListed);
+        connect(&m_jobs, &JobBook::knownChanged, this, &StoreBackend::jobsKnownChanged);
     }
 
     virtual bool isMock() const = 0;
@@ -112,6 +113,8 @@ public:
     // first). Called at start and whenever the service's name has a new owner; answers with
     // jobsListed. A reply older than one already reported is dropped.
     virtual void listJobs() = 0;
+    // Whether the newest listJobs() was answered and the service is still there (JobBook::known).
+    bool jobsKnown() const { return m_jobs.known(); }
     // The permissions of an installed app (GetPermissions, RUY-744). Answers with permissionsLoaded; a
     // reply older than one already reported for the same app is dropped.
     virtual void getPermissions(const QString &id) = 0;
@@ -165,6 +168,8 @@ signals:
     // for (JobBook.h). The facade shows its running jobs and nothing else, and corrects the apps
     // whose jobs it had given up on when the service was lost.
     void jobsListed(const QList<StoreJob> &jobs);
+    // jobsKnown() changed.
+    void jobsKnownChanged();
     // status: see the XML ("ok", "unknown-app", "failed", ...; a failed call is "failed"). effective: what
     // the app gets now; withdrawn: what an admin's override takes away; withdrawable: what an admin can
     // withdraw on this console; console: what the console's sandbox floor takes away (RUY-1504, never in
