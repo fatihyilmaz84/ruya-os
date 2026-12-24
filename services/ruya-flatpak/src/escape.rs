@@ -55,7 +55,7 @@
 
 use std::collections::BTreeSet;
 
-use ruya_keyfile::{Keyfile, KeyfileError};
+use ruya_keyfile::{list_items, Keyfile, KeyfileError};
 
 /// The global override's denies, as `flatpak override` options: exactly
 /// `image/security-baseline.json` `flatpak_global_denies` (a test holds them equal) and the
@@ -177,30 +177,6 @@ pub fn split_mode(entry: &str) -> (&str, Mode) {
         }
     }
     (entry, Mode::ReadWrite)
-}
-
-/// The items of a keyfile list value (`a;!b;c;`) as GKeyFile splits it: at each `;` that no `\`
-/// escapes, each item as the file spells it (escapes kept), empty ones left out. The one list
-/// splitter of the services (`ruya-store`'s `overrides.rs` reads its lists with it).
-pub fn list_items(value: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut start = 0;
-    let mut chars = value.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            ';' => {
-                items.push(&value[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(&value[start..]);
-    items.retain(|i| !i.trim().is_empty());
-    items
 }
 
 /// Whether the global override negates `name` with `option` (`--nofilesystem`, ...) itself.
@@ -422,7 +398,7 @@ fn base_folder_escapes(below: &[&str], writable: bool) -> bool {
 /// Whether `[Session Bus Policy] name=policy` reaches a name the global override denies: talk or
 /// own (any policy but `see` and `none`) of a denied name or of a wildcard covering one.
 pub fn bus_escapes(name: &str, policy: &str) -> bool {
-    if matches!(policy.trim(), "see" | "none") {
+    if matches!(policy, "see" | "none") {
         return false;
     }
     denied_names().any(|denied| covers(name, denied))
@@ -447,11 +423,11 @@ pub fn socket_escapes(name: &str) -> bool {
     global("--nosocket", name)
 }
 
-/// The granted entries of a keyfile list value (`a;!b;c;`): `!` ones and empty ones left out.
+/// The granted entries of a keyfile list value (`a;!b;c;`), as Flatpak has them (a blank is a part
+/// of its entry): `!` ones and empty ones left out.
 fn granted(value: Option<&str>) -> impl Iterator<Item = &str> {
     list_items(value.unwrap_or(""))
         .into_iter()
-        .map(str::trim)
         .filter(|e| !e.starts_with('!'))
 }
 
@@ -525,8 +501,11 @@ pub fn inside_a_kept_folder(metadata: &str, path: &str) -> Result<bool, KeyfileE
 }
 
 /// Whether `name` can be a private folder's (amendment (o) point 3): one plain name in the home.
+/// Not one that starts with a blank: as the first of the list, a keyfile would lose it.
 pub fn is_private_folder(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ';'])
+    !name.is_empty()
+        && !name.starts_with(|c: char| c == '.' || c.is_ascii_whitespace())
+        && !name.contains(['/', '\\', ';'])
 }
 
 /// The home folder `path` is (`~/Games`, `xdg-documents`), or the one it lies in.
@@ -717,6 +696,42 @@ mod tests {
             vec!["--nofilesystem=/run/a\\;xdg-download"]
         );
         assert!(list_items("").is_empty());
+    }
+
+    /// A blank is a part of its entry, so the negation names the entry Flatpak has, and a mode
+    /// counts only when it is exact.
+    #[test]
+    fn blanks_belong_to_the_entry_and_to_its_mode() {
+        for (value, want) in [
+            ("~/X/x ;", "~/X/x "),
+            ("~/X/x\t;", "~/X/x\t"),
+            ("~/X/x\u{a0};", "~/X/x\u{a0}"),
+            ("~/X/x\u{3000};", "~/X/x\u{3000}"),
+            ("~/X/x ", "~/X/x "),
+            ("xdg-music; ~/X/x;", " ~/X/x"),
+            ("\u{a0}~/X/x;", "\u{a0}~/X/x"),
+            ("xdg-run/app/a.b.C/x ;", "xdg-run/app/a.b.C/x "),
+            ("~/X/x\\s;", "~/X/x\\s"),
+            ("~/.config/x:ro ;", "~/.config/x"),
+            ("~/.config/x:ro\t;", "~/.config/x"),
+            ("~/.config/x:ro\u{a0};", "~/.config/x"),
+            ("~/.config/x: ro;", "~/.config/x"),
+            ("~/.config/x:ro ", "~/.config/x"),
+            // What the keyfile skips before a value is no part of it.
+            (" \t~/X/x;", "~/X/x"),
+        ] {
+            let floor = negations(&files(value)).unwrap();
+            assert_eq!(floor, vec![format!("--nofilesystem={want}")], "{value:?}");
+            // Read back from an override, it is no grant.
+            let back = files(&format!("!{want};"));
+            assert!(negations(&back).unwrap().is_empty(), "{value:?}");
+        }
+        assert!(negations(&files("~/.config/x:ro;")).unwrap().is_empty());
+        let private = |value: &str| private_folders(&files(value)).unwrap();
+        assert_eq!(private("~/X/x ;"), BTreeSet::from(["X".to_owned()]));
+        assert_eq!(private("~/X /x;"), BTreeSet::from(["X ".to_owned()]));
+        assert!(private("~/ X/x;").is_empty());
+        assert!(bus_escapes("org.freedesktop.Flatpak", "none "));
     }
 
     #[test]

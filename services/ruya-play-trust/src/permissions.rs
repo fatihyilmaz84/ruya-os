@@ -5,6 +5,7 @@
 //! this table cannot be granted. `tests/permissions_spec_sync.rs` holds it to the spec's table.
 
 use crate::tier::{Assessment, Request, Risk};
+use ruya_keyfile::{list_items, Keyfile};
 
 /// A section of the Flatpak metadata key file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -340,61 +341,44 @@ impl From<&Grant> for Granted {
 /// [`metadata_sections`] (`tests/permissions_golden.rs` holds the round trip). `[Context]` list
 /// keys give one grant per entry, `[Session Bus Policy]` and `[System Bus Policy]` one per key;
 /// every other section and every `[Context]` key outside [`CONTEXT_KEYS`] is not a permission this
-/// table can grant and is skipped. `None` when the file says something the generator never writes and the comparison
-/// cannot read safely (fail closed, ADR-038): a `!` entry in a list (Flatpak's removal), or a
-/// permission section or a key in it that appears twice (the key file keeps only the last one, so
-/// a union would invent grants).
+/// table can grant and is skipped. Read with the one keyfile reader, so each entry is the one
+/// Flatpak has. `None` when the file says something the generator never writes and the comparison
+/// cannot read safely (fail closed, ADR-038): a `!` entry in a list (Flatpak's removal), a
+/// permission section or a key in it that appears twice (the key file keeps only the last one, so a union would invent
+/// grants), or a text that reader refuses.
 pub fn parse_sections(text: &str) -> Option<Vec<Granted>> {
+    let file = Keyfile::parse_lenient(text).ok()?;
     let mut out = Vec::new();
-    let mut section = None;
-    let mut seen_sections: Vec<Section> = Vec::new();
-    let mut seen_keys: Vec<(Section, String)> = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = [
-                Section::Context,
-                Section::SessionBusPolicy,
-                Section::SystemBusPolicy,
-            ]
-            .into_iter()
-            .find(|s| s.name() == name);
-            if let Some(s) = section {
-                if seen_sections.contains(&s) {
-                    return None;
-                }
-                seen_sections.push(s);
-            }
-            continue;
-        }
-        let (Some(section), Some((key, value))) = (section, line.split_once('=')) else {
+    for group in file.groups() {
+        let Some(section) = [
+            Section::Context,
+            Section::SessionBusPolicy,
+            Section::SystemBusPolicy,
+        ]
+        .into_iter()
+        .find(|s| s.name() == group.name) else {
             continue;
         };
-        let (key, value) = (key.trim(), value.trim());
-        if section == Section::Context && !CONTEXT_KEYS.contains(&key) {
-            continue;
-        }
-        if seen_keys.iter().any(|(s, k)| *s == section && k == key) {
+        if group.repeated() {
             return None;
         }
-        seen_keys.push((section, key.to_string()));
-        match section {
-            Section::Context => {
-                for v in value.split(';').filter(|v| !v.is_empty()) {
-                    if v.starts_with('!') {
-                        return None;
-                    }
-                    out.push(Granted {
-                        section,
-                        key: key.to_string(),
-                        value: v.to_string(),
-                    });
+        for key in group.keys() {
+            let value = group.get(key).unwrap_or("");
+            let values = match section {
+                Section::Context if !CONTEXT_KEYS.contains(&key) => continue,
+                Section::Context => list_items(value),
+                Section::SessionBusPolicy | Section::SystemBusPolicy => vec![value],
+            };
+            for value in values {
+                if section == Section::Context && value.starts_with('!') {
+                    return None;
                 }
+                out.push(Granted {
+                    section,
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                });
             }
-            Section::SessionBusPolicy | Section::SystemBusPolicy => out.push(Granted {
-                section,
-                key: key.to_string(),
-                value: value.to_string(),
-            }),
         }
     }
     Some(out)

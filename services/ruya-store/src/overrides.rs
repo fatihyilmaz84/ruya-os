@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ruya_flatpak::escape;
+use ruya_keyfile::{list_items, Keyfile};
 
 /// The permission keys of the contract (Store1.xml, App record `permissions`), in its
 /// plain-language order.
@@ -42,50 +43,38 @@ pub struct Context {
 }
 
 impl Context {
-    /// Reads a keyfile. Lines it does not know (other groups and keys, comments, garbage) are
-    /// skipped.
+    /// Reads a keyfile as Flatpak does (`ruya_keyfile`); groups and keys it does not know are
+    /// skipped. A text that reader refuses grants and withdraws nothing here: Flatpak starts no
+    /// app from it, and [`floor`] and [`render`] name the error.
     pub fn parse(keyfile: &str) -> Context {
+        let file = Keyfile::parse_lenient(keyfile).unwrap_or_default();
         let mut context = Context::default();
-        let mut group = "";
-        for line in keyfile.lines() {
-            let line = line.trim();
-            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-                group = name;
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
+        if let Some(group) = file.group("Context") {
+            let list = |key: &str| list_items(group.get(key).unwrap_or("")).into_iter();
+            let entries = |key: &str| -> BTreeMap<String, bool> {
+                list(key)
+                    .map(|item| match item.strip_prefix('!') {
+                        Some(name) => (name.to_owned(), false),
+                        None => (item.to_owned(), true),
+                    })
+                    .collect()
             };
-            let list = match (group, key.trim()) {
-                ("Context", "shared") => &mut context.shared,
-                ("Context", "sockets") => &mut context.sockets,
-                ("Context", "devices") => &mut context.devices,
-                ("Context", "filesystems") => &mut context.filesystems,
-                ("Context", "persistent") => {
-                    let folders = escape::list_items(value).into_iter().map(str::trim);
-                    context.persistent.extend(folders.map(str::to_owned));
-                    continue;
-                }
-                ("Session Bus Policy", name) => {
-                    context
-                        .session_bus
-                        .insert(name.to_owned(), value.trim().to_owned());
-                    continue;
-                }
-                _ => continue,
-            };
-            for item in escape::list_items(value).into_iter().map(str::trim) {
-                let (granted, name) = match item.strip_prefix('!') {
-                    Some(name) => (false, name),
-                    None => (true, item),
-                };
-                let name = if key.trim() == "filesystems" {
-                    filesystem_path(name)
-                } else {
-                    name
-                };
-                list.insert(name.to_owned(), granted);
-            }
+            context.shared = entries("shared");
+            context.sockets = entries("sockets");
+            context.devices = entries("devices");
+            context.filesystems = list("filesystems")
+                .map(|item| match item.strip_prefix('!') {
+                    Some(entry) => (filesystem_path(entry).to_owned(), false),
+                    None => (filesystem_path(item).to_owned(), true),
+                })
+                .collect();
+            context.persistent = list("persistent").map(str::to_owned).collect();
+        }
+        if let Some(group) = file.group("Session Bus Policy") {
+            context.session_bus = group
+                .keys()
+                .map(|name| (name.to_owned(), group.get(name).unwrap_or("").to_owned()))
+                .collect();
         }
         context
     }
@@ -808,6 +797,30 @@ mod tests {
             render("", "", &args(&["--no-talk-name=a.b.*"])),
             Ok("[Session Bus Policy]\na.b.*=none\n".to_owned())
         );
+    }
+
+    /// A blank is a part of its entry: the override names the entry Flatpak has, and says the same
+    /// when it is read back and written again.
+    #[test]
+    fn a_negation_with_a_blank_survives_the_way_back() {
+        let metadata = "[Context]\nfilesystems=~/X/x ;~/Y/y\u{a0};~/.config/z:ro ;xdg-run/a\t";
+        let over = render(metadata, "", &[]).unwrap();
+        assert_eq!(
+            over,
+            "[Context]\nfilesystems=!xdg-run/a\t;!~/.config/z;!~/X/x ;!~/Y/y\u{a0};\n\
+             persistent=X;Y;\n"
+        );
+        let held = Context::parse(&over).withdrawal_args();
+        assert!(
+            held.contains(&"--nofilesystem=~/X/x ".to_owned()),
+            "{held:?}"
+        );
+        // From the override alone, as an update that asks for none of them keeps it.
+        assert_eq!(render("", &over, &held), Ok(over.clone()));
+        assert!(Context::parse(metadata)
+            .merged(&Context::parse(&over))
+            .keys()
+            .is_empty());
     }
 
     #[test]

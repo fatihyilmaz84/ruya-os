@@ -11,6 +11,7 @@ ruya-play-format = { path = "../ruya-play-format" }  # the one parser: strict JS
 ruya-calendar = { path = "../ruya-calendar" }  # day numbers and civil dates (RUY-29)
 # Ed25519 (BSD-3-Clause, pure Rust); verify_strict refuses malleable signatures and weak keys.
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+ruya-keyfile = { path = "../ruya-keyfile" }  # the one keyfile reader: a deployed app's metadata (RUY-2223)
 ruya-flatpak = { path = "../ruya-flatpak" }  # the length of a claim (ADR-064); already here through ruya-play-format
 getrandom = "0.2"  # the seed of a new key and a new claim (already in the tree via rand_core)
 base64ct = { version = "1.8", features = ["alloc"] }  # strict base64 of keys and signatures (already in the tree)
