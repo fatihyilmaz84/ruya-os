@@ -237,9 +237,19 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 
 **Delete** makes a version with the reason `deleted` first: **copied**, checked, its manifest written; only then the slot is removed from the app. It is never a move: the store and the app's folder are two mounts for the agent (`EXDEV`). "Put back" is Restore of that version and its slots.
 
-**Recovery.** Before the app starts, its unit runs `ruya-saves-agent recover <app>` (`ExecStartPre=`, **no `-`**). No journal: one `stat`, done. A journal is finished or undone. One that can be neither **fails the launch** with a new code in `Session1`'s closed `LaunchFailed` list, `launch.saves_damaged` (today only `.play` launchers send one), never a game on half its saves; the shell says "Lanternfall's saves need attention" and opens the Saves app, where restoring any version replaces the journal's folders and ends it. Every writing run starts with the same recovery.
+**Recovery.** A journal means that a restore or delete was cut off. It is written only when all files are staged and checked, so recovery copies and hashes nothing: it exchanges the folders that are left, or changes them back, then removes the journal and the staging folder.
 
-> **Open, to be settled before SV-3b (RUY-136, measured).** `ExecStartPre=` of the app's unit is the wrong place: it runs without the agent's sandbox, so `recover` could write to every app (against ADR-067 point 2), and its failure carries no code. Proposal: `ruya-session app-run`, already the unit's main process and the sender of launch codes, does the one `stat`. Only when there is a journal does it start the agent in its own unit, with the restore row's properties of §4.1, and wait for it. A normal launch then costs nothing, a recovery about 0.1 s more.
+- **At sign-in** the listing run reports journals and `ruya-saves` queues `recover` for each.
+- **At a launch** `ruya-session app-run` does one `stat` of `journal.json`, before it starts an X server or the app. Not there: the launch goes on. Anything else, a link or an error included: it runs the agent (ADR-067 point 7).
+- **Every writing run** starts with the same recovery.
+
+| The agent says | Code | The player sees |
+|---|---|---|
+| done | none | the game starts |
+| neither finished nor undone | `launch.saves_damaged` | "Lanternfall's saves need attention", and the Saves app opens at the game. Restoring any version replaces the journal's folders and ends it |
+| nothing in time, killed, or it did not start | `launch.saves_not_ready` | "Lanternfall's saves aren't ready yet. Try again in a moment." |
+
+**Who can write the journal.** Only the agent, and code that runs unsandboxed as the profile. No sandboxed app has write access to the store. The agent treats it as untrusted: known names inside this app's folder and its staging folder, no links. A forged journal can at worst disturb the app it lies under, because the sandbox shows the agent no other.
 
 ### 3.5 Where
 
@@ -247,7 +257,7 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 
 **systemd makes it** (measured by RUY-136, [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md) §3): `StateDirectory=ruyaos/saves/<app-id>` with `StateDirectoryMode=0700` on the agent's unit makes the folder, sets its mode again on every run, and is the only part of the store that unit can write. That is why the path is under `~/.local/state`. A reading run of all apps names the folder of the stores with `-`, as a new profile has none.
 
-**Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). An app whose manifest asks for `~/.local/state` **read-only** can read it, as one that asks for `~/.var/app` read-only can read the live saves: the floor keeps those grants today.
+**Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). An app whose manifest asks for `~/.local/state` **read-only** can read it, as one that asks for `~/.var/app` read-only can read the live saves: the floor keeps those grants today. RUY-2219 withdraws both (decided by the architect, 2026-12-24).
 
 A manifest names format, app id, commit and maker (ADR-064), app version, reason, time, slots, and each file's root, path, size and SHA-256. The agent does not trust its own store either: code that runs unsandboxed as the profile can change it (the known limit of ADR-022).
 
@@ -272,7 +282,8 @@ A manifest names format, app id, commit and maker (ADR-064), app version, reason
 | list | `BindReadOnlyPaths=-~/.var/app`, `BindReadOnlyPaths=-~/.local/state/ruyaos/saves` |
 | version | `BindReadOnlyPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
 | set-kept, delete-version, trim | `StateDirectory=ruyaos/saves/<id>` |
-| restore, delete | `BindPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
+| pictures | `BindReadOnlyPaths=~/.var/app/<id>`, no store |
+| restore, delete, recover | `BindPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
 
 (`~` stands for the full path.) A bound folder that does not exist and has no `-` ends the run with exit 226 before the agent starts. `ReadOnlyPaths=` of the home does nothing in a user manager, without a word. The agent checks its request as untrusted: closed verbs, ids by their grammar, never a path.
 
@@ -310,7 +321,7 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 | Disk full | A game's write fails with the old save whole; a version, restore or copy stops before it changes anything (`no-space`) |
 | Uninstall | Data and versions stay (today's default). With "Also delete saved data" both go, for every profile, as the switch says today (SV-4a) |
 | An app of another maker takes the id | RUY-2142 decides who gets the data, before SV-3b. Restoring a version made under another maker answers `other-maker` and needs the shell's card |
-| The app was removed, its data stays | Listed as "Not installed"; delete, keep and restore work |
+| The app was removed, its data stays | Listed as "Not installed"; delete, keep and restore work. A restore needs the app's data folder: without `~/.var/app/<id>` the agent does not start (exit 226) |
 | Profile deleted | Its home goes, versions included; `ruya-saves` holds nothing of it on disk |
 | Factory reset | Everything on the console goes; drives keep their copies |
 | Profile switch or lock during a run | A reading run ends; a writing one finishes (bounded), then the switch goes on as today |
