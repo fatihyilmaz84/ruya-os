@@ -33,7 +33,7 @@ pub enum Status {
     NotFound,
     /// The version is of a newer format.
     Unsupported,
-    /// The store has more versions than are read: nothing is written.
+    /// The store has more versions than are read: nothing is written, but `delete-version` works.
     TooMany,
     /// A restore or delete was cut off and must be recovered first.
     Interrupted,

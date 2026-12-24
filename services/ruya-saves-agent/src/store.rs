@@ -149,6 +149,11 @@ fn ids<F: Files>(store: &F) -> io::Result<(Vec<String>, bool)> {
     Ok((names, !listing.truncated))
 }
 
+/// Whether there is a version `id`, read with the others or not.
+pub fn is_there<F: Files>(store: &F, id: &str) -> bool {
+    matches!(store.kind(&manifest_of(id)), Ok(Some(_)))
+}
+
 /// Removes the folders that a cut run left without a manifest. Only one run writes to a store at a time
 /// (ruya-session gives them one unit name), so none of them is being made.
 pub fn sweep<S: Store>(store: &S) -> io::Result<()> {

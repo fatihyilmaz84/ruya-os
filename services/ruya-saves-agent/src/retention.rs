@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ruya_saves_format::limits::{DELETED_SECS, EARLIER_DAYS, NEWEST};
+use ruya_saves_format::limits::{DELETED_SECS, EARLIER_DAYS, NEWEST, NEWEST_WITHOUT_CLOCK};
 use ruya_saves_format::manifest::{Reason, SlotName, SlotRecord};
 use ruya_saves_format::slot::SlotKind;
 
@@ -114,11 +114,12 @@ fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
 /// - deleted saves after 30 days, never one that is [`undated`]; when the game has nothing newer than a
 ///   delete of all it had, its automatic versions go with it.
 ///
-/// Without it (a clock that is not synchronised) none of these. Then, in either case, until `need` bytes in
+/// Without it (a clock that is not synchronised) no time and no day counts: of each game's automatic versions
+/// all but the [`NEWEST_WITHOUT_CLOCK`] newest go, and no deleted save. Then, in either case, until `need` bytes in
 /// all are free, the automatic versions of every game, oldest first.
 ///
 /// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end,
-/// and the newest that holds a slot which a later one left out. They stay beside the five.
+/// and the newest that holds a slot which a later one left out. They stay beside the counted ones.
 pub fn clear(
     versions: &[Entry],
     now: Option<i64>,
@@ -150,13 +151,19 @@ pub fn clear(
         let mut stay = needed(game);
         let good = game.iter().find(|v| v.reason == Some(Reason::Played));
         stay.extend(good.map(|v| v.id.as_str()));
-        let counted = counted(&automatic, day);
+        let counted = match now {
+            Some(_) => counted(&automatic, day),
+            None => {
+                let newest = automatic.iter().take(NEWEST_WITHOUT_CLOCK);
+                newest.map(|v| v.id.as_str()).collect()
+            }
+        };
         for version in automatic {
             let id = version.id.as_str();
             if stay.contains(id) {
                 continue;
             }
-            if now.is_none() || counted.contains(id) {
+            if counted.contains(id) {
                 clearable.push(version);
             } else {
                 gone.insert(id);
@@ -384,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_does_not_know_the_time_clears_for_room_only() {
+    fn a_run_that_does_not_know_the_time_clears_no_age() {
         let mut versions = played(&[90, 80, 70, 60, 50, 45, 44, 43]);
         versions.push(entry(9, 40, Reason::Deleted));
         versions[8].all = true;
@@ -407,6 +414,73 @@ mod tests {
         versions[2].time = Some(NOW);
         versions[1].time = Some(NOW + 400 * DAY);
         assert_eq!(undated(&versions, NOW), Vec::<String>::new());
+    }
+
+    /// A console that is never online: the clock starts anywhere at every run. Then it goes online.
+    #[test]
+    fn without_a_clock_the_newest_fifty_stay_and_then_the_trusted_rules_hold() {
+        let mut roll = dice();
+        let slots = [held("a", false)];
+        let lost = [name("a")];
+        for round in 0..60 {
+            let mut versions: Vec<Entry> = Vec::new();
+            for n in 1..=200 {
+                let reason = match roll(40) {
+                    0 => Reason::Deleted,
+                    1..=9 => Reason::Played,
+                    _ => Reason::Crashed,
+                };
+                let mut one = entry(n, 0, reason);
+                one.time = (reason != Reason::Deleted).then(|| roll(40_000) as i64 * DAY);
+                one.game = [None, Some("main".to_owned())][roll(2) as usize].clone();
+                one.kept = roll(40) == 0;
+                one.all = reason == Reason::Deleted && roll(2) == 0;
+                if one.game.is_some() {
+                    match roll(30) {
+                        0 => one.slots = &slots,
+                        _ => one.left_out = &lost,
+                    }
+                }
+                versions.push(one);
+                let gone = clear(&versions, None, &day, 0);
+                for game in [None, Some("main".to_owned())] {
+                    let of_game = versions.iter().rev().filter(|v| v.game == game);
+                    let of_game: Vec<&Entry> = of_game.collect();
+                    let good = of_game.iter().find(|v| v.reason == Some(Reason::Played));
+                    let holds =
+                        |v: &&&Entry| !v.slots.is_empty() && v.reason != Some(Reason::Deleted);
+                    let holder = of_game.iter().find(holds);
+                    let mut newest = of_game.iter().filter(|v| v.is_automatic()).take(50);
+                    let fifty: Vec<&String> = newest.by_ref().map(|v| &v.id).collect();
+                    for v in &of_game {
+                        let always = !v.is_automatic()
+                            || good.is_some_and(|g| g.id == v.id)
+                            || holder.is_some_and(|h| h.id == v.id);
+                        let stays = always || fifty.contains(&&v.id);
+                        assert_eq!(!gone.contains(&v.id), stays, "{round}: {v:?}");
+                    }
+                }
+                versions.retain(|v| !gone.contains(&v.id));
+            }
+            // Online: the deletes get their time, and no more goes than after any other session.
+            for id in undated(&versions, NOW) {
+                let one = versions.iter_mut().find(|v| v.id == id);
+                one.expect("a version").time = Some(NOW);
+            }
+            let gone = clear(&versions, Some(NOW), &day, 0);
+            for v in versions.iter().filter(|v| gone.contains(&v.id)) {
+                assert!(v.is_automatic(), "{round}: {v:?}");
+                let newer = versions.iter().filter(|o| o.game == v.game && o.n > v.n);
+                assert!(newer.filter(|o| o.is_automatic()).count() >= 3, "{round}");
+            }
+            for game in [None, Some("main".to_owned())] {
+                let automatic = versions
+                    .iter()
+                    .filter(|v| v.game == game && v.is_automatic());
+                let left = automatic.clone().filter(|v| !gone.contains(&v.id)).count();
+                assert!(left >= automatic.count().min(5), "{round}");
+            }
+        }
     }
 
     /// The table's rules on many random stores (a fixed seed, so a failure comes back).

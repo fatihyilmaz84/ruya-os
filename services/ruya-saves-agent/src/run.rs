@@ -201,12 +201,16 @@ fn written<S: Store>(
     }
     store::sweep(store)?;
     let (mut found, all) = store::versions(store, id)?;
-    if !all {
-        // A number could be given twice, and a version cleared for one that was not read.
+    let deletes = matches!(request, Request::DeleteVersion { .. });
+    if !all && !deletes {
+        // A number could be given twice, and a version cleared for one that was not read. What the player
+        // deletes needs neither, and is the way out.
         return Ok(Run::Stopped(Status::TooMany));
     }
     let versions = &mut found;
-    date_deletes(store, id, versions, now)?;
+    if all {
+        date_deletes(store, id, versions, now)?;
+    }
     let mut left_out = LeftOut::default();
     let written = match request {
         Request::List {} => Status::BadRequest.into(),
@@ -267,7 +271,7 @@ fn written<S: Store>(
             marked.err().unwrap_or(Status::Ok).into()
         }
         Request::DeleteVersion { version, .. } => {
-            if !versions.iter().any(|v| v.id == *version) {
+            if !store::is_there(store, version) {
                 return Ok(Run::Stopped(Status::NotFound));
             }
             store::remove(store, version)?;
@@ -279,6 +283,7 @@ fn written<S: Store>(
             ..Status::Ok.into()
         },
     };
+    left_out.versions = !all;
     Ok(Run::Done(written, found, left_out))
 }
 

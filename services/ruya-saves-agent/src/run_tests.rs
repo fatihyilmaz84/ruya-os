@@ -1071,7 +1071,7 @@ fn a_failed_run_says_which_versions_there_are() {
 }
 
 #[test]
-fn nothing_is_written_to_a_store_that_is_not_read_whole() {
+fn a_store_that_is_not_read_whole_takes_a_delete_only() {
     let files = FakeFiles::new();
     for n in 0..=5_000 {
         files.file(&format!("versions/{n:032x}/manifest.json"), b"{");
@@ -1082,7 +1082,6 @@ fn nothing_is_written_to_a_store_that_is_not_read_whole() {
         played(),
         format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
         format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":true}}"#),
-        format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#),
     ] {
         let answer = ask(&store, &one_save(), &request, NOON);
         assert_eq!(answer["status"], "too-many", "{request}");
@@ -1090,4 +1089,23 @@ fn nothing_is_written_to_a_store_that_is_not_read_whole() {
         assert_eq!(answer["versions"].as_array().map(Vec::len), Some(5_000));
     }
     assert_eq!(store.seen.nodes(), files.nodes());
+    // One that was read, the one that was not, and one that is not there.
+    let delete = |n: u64| {
+        let request = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{n:032x}"}}"#);
+        ask(&store, &one_save(), &request, NOON)
+    };
+    let answer = delete(5_000);
+    assert_eq!(answer["status"], "ok");
+    assert_eq!(answer["left_out"]["versions"], true);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#);
+    assert_eq!(
+        ask(&store, &one_save(), &trim, NOON)["status"],
+        "ok",
+        "a way out"
+    );
+    let answer = delete(0);
+    assert_eq!(answer["status"], "ok");
+    assert_eq!(answer["left_out"]["versions"], false);
+    assert_eq!(answer["versions"].as_array().map(Vec::len), Some(4_999));
+    assert_eq!(delete(0)["status"], "not-found");
 }

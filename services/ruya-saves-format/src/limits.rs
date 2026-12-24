@@ -58,6 +58,9 @@ pub const MAX_PATH_BYTES: usize = 4_096;
 pub const NEWEST: usize = 3;
 /// The earlier days of which the newest automatic version stays.
 pub const EARLIER_DAYS: usize = 2;
+/// Automatic versions of one game that stay, the newest, while the console's clock is not trusted: days say
+/// nothing then.
+pub const NEWEST_WITHOUT_CLOCK: usize = 50;
 /// Versions of one game the player keeps.
 pub const MAX_KEPT: usize = 10;
 /// How long a deleted save stays, in seconds: 30 days.
