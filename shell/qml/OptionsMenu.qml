@@ -248,6 +248,19 @@ FocusScope {
                  right: c.x + anchor.width / 2, bottom: c.y + anchor.height / 2, w: anchor.width, h: anchor.height }
     }
 
+    // The sheet's place beside `pillRow`, or null where it does not fit there.
+    function placeBesideRow(w, h, rightEdge) {
+        if (kind !== "pill" || !pillRow)
+            return null
+        const gap = Theme.spaceM * u
+        const end = pillRow.mapToItem(menu, pillRow.width, pillRow.height)
+        const titleEnd = pillTitle ? pillTitle.mapToItem(menu, pillTitle.width, 0).x : 0
+        let x = Math.max(end.x, titleEnd) + gap
+        if (x + w > rightEdge)
+            x = end.x + gap         // a title too long: over its end
+        return x + w <= rightEdge && end.y - h >= contentTop ? Qt.point(x, end.y - h) : null
+    }
+
     function place() {
         const w = sheetWidth
         const h = sheetHeight
@@ -260,13 +273,11 @@ FocusScope {
             const grow = kind === "card" ? (Theme.focusScale - 1) / 2 : 0      // 4 % of the width (1.08 scale)
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * u
             const besideTop = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
-            const rowEnd = kind === "pill" && pillRow ? pillRow.mapToItem(menu, pillRow.width, pillRow.height) : null
-            const titleEnd = rowEnd && pillTitle ? pillTitle.mapToItem(menu, pillTitle.width, 0).x : 0
-            const besideX = [Math.max(rowEnd?.x ?? 0, titleEnd), rowEnd?.x ?? 0].map(end => end + Theme.spaceM * u).find(at => at + w <= rightEdge)
-            if (rowEnd && besideX !== undefined && rowEnd.y - h >= contentTop) {
+            const besideRow = placeBesideRow(w, h, rightEdge)
+            if (besideRow) {
                 side = "right"
-                x = besideX
-                y = rowEnd.y - h
+                x = besideRow.x
+                y = besideRow.y
             } else if (kind === "pill" && r.top - gap - h >= marginY) {
                 side = "above"
                 x = Math.max(marginX, Math.min(r.left, rightEdge - w))
