@@ -344,7 +344,8 @@
         status      s   "" unless state is "finished", then the JobFinished status
         reason      s   "" or "interrupted" (the service died while the job ran; status "failed")
         percent     u   0-100 (100 for an "ok" job, 0 for a queued one)
-        phase       s   see the header, "" while queued
+        phase       s   "staging" | "verifying" | "vetting-art" | "committing" | "installing" | "removing"
+                        (see the header), or "" while queued
         bytes_done  t   payload bytes staged so far (a .play is read from a drive: nothing comes over
                         the network; the installing phase's own transaction is not counted)
         bytes_total t   payload bytes in all, 0 until known

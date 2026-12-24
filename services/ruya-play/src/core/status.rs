@@ -141,6 +141,16 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// Every phase a running job reports (`None`, a queued job's, is not one).
+    pub const ALL: [Phase; 6] = [
+        Phase::Staging,
+        Phase::Verifying,
+        Phase::VettingArt,
+        Phase::Committing,
+        Phase::Installing,
+        Phase::Removing,
+    ];
+
     /// The contract's word (`""` while queued).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -156,17 +166,9 @@ impl Phase {
 
     /// The phase named `word`.
     pub fn parse(word: &str) -> Option<Phase> {
-        [
-            Phase::None,
-            Phase::Staging,
-            Phase::Verifying,
-            Phase::VettingArt,
-            Phase::Committing,
-            Phase::Installing,
-            Phase::Removing,
-        ]
-        .into_iter()
-        .find(|p| p.as_str() == word)
+        std::iter::once(Phase::None)
+            .chain(Phase::ALL)
+            .find(|p| p.as_str() == word)
     }
 }
 
@@ -306,15 +308,8 @@ mod tests {
         for s in JobStatus::ALL {
             assert_eq!(JobStatus::parse(s.as_str()), Some(s));
         }
-        for w in [
-            "",
-            "staging",
-            "verifying",
-            "vetting-art",
-            "committing",
-            "installing",
-        ] {
-            assert_eq!(Phase::parse(w).map(Phase::as_str), Some(w));
+        for p in std::iter::once(Phase::None).chain(Phase::ALL) {
+            assert_eq!(Phase::parse(p.as_str()), Some(p));
         }
         assert_eq!(JobStatus::parse("done"), None);
         assert_eq!(Phase::parse("unpacking"), None);

@@ -13,7 +13,8 @@ Item {
     property Item frame: null
     // What lies behind the bar (Shell.trayBackground()): { kind: "art" | "wallpaper" | "unknown" | "backdrop", source,
     // aspect, `box`: the drawn picture in fractions of the frame (pixel art reaches past it; none: the frame),
-    // `scrimmed`: Home's shade (the left scrim and the bed) lies over it, and for art `ready`: its picture has loaded }.
+    // `scrimmed`: Home's shade (the left scrim and the bed) lies over it, `page`: the PageArtwork that draws it, whose shade or
+    // veil lies over it, and for art `ready`: its picture has loaded }.
     property var behind: ({ kind: "backdrop", source: "", aspect: 0 })
     // The wallpaper's dim layer (the theme's ground at the wallpaper's effective dim).
     property real wallpaperDim: 0
@@ -21,19 +22,23 @@ Item {
     // The bed under Home's words (HomeBed): with the rows up its upper end reaches the bar.
     property HomeBed bed: null
 
+    readonly property color veil: Theme.pageArtVeil     // over a page's artwork while a block has the focus
+
     property int measured: 0          // bumped when ArtPalette has measured the picture behind the bar
 
-    // The strength of the hero's left scrim.
-    function scrimAt(x) { return ThemeMath.homeScrimAt(Theme.heroScrim, x) }
+    // The strength of the left scrim, Home's or a page's.
+    function scrimAt(x) { return behind.page ? ThemeMath.pageScrimAt(Theme.heroScrim, x) : ThemeMath.homeScrimAt(Theme.heroScrim, x) }
 
     // The bed's strength at a place of the frame, where the bed is when nothing moves.
     function bedAt(x, y) {
-        if (!bed || bed.settledRight <= 0)
+        const page = behind.page ?? null
+        const textRight = page ? page.textRight : bed?.settledRight ?? 0
+        if (textRight <= 0)
             return 0
-        const right = bed.settledRight / frame.width
+        const right = textRight / frame.width
         if (x - right >= ThemeMath.pageArt.bedReach)
             return 0            // right of it: an item there does not follow its height, so no scroll measures it again
-        return ThemeMath.textBedAt(x, right, (y * frame.height - bed.settledTop) / bed.u)
+        return ThemeMath.textBedAt(x, right, (y * frame.height - (page ? page.bedTop : bed.settledTop)) / (page ?? bed).u)
     }
 
     // The light under `from`..`to` across and `top`..`bottom` down (fractions of the frame), or null (see above). Read in a binding, it follows
@@ -52,7 +57,9 @@ Item {
         if (b.ok !== true)
             return null
         const drawn = behind.kind === "wallpaper" ? ThemeMath.bandUnder(b, Theme.background, wallpaperDim) : b
-        if (behind.scrimmed !== true)
+        if (behind.page?.blockFocused)
+            return ThemeMath.bandUnder(drawn, veil, veil.a)
+        if (behind.scrimmed !== true && !behind.page)
             return drawn
         const shaded = scrimAt(from) > 0 ? ThemeMath.bandUnderFade(drawn, Theme.heroScrim, scrimAt(from), scrimAt(to)) : drawn
         const most = bedAt(from, bottom)

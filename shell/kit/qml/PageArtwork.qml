@@ -51,6 +51,25 @@ Item {
     readonly property bool covering: presence === 1 && (pictures.covering || copyOf !== "" || ground.visible
                                                         || (!blurs && depth === 1))    // the opaque veil
 
+    // The picture that lies here now or will when the fades end, for an owner that measures its light (the shell's top bar):
+    // { source, aspect, box }, `box` the drawn picture in shares of this item (pixel art reaches past it) and `aspect` its
+    // width / height. null: `has` is false, or it is the Performance tier's plain ground. Over it lies the shade, or the veil while
+    // `blockFocused`.
+    readonly property var drawn: {
+        if (!has || width <= 0 || height <= 0 || (!blurs && (blockFocused || !pictures.has))
+                || (pictures.has && shownPicture === ""))
+            return null
+        if (!pictures.has)
+            return { source: cover, aspect: width / height, box: Qt.rect(0, 0, 1, 1) }
+        const at = pictures.front
+        return { source: shownPicture, aspect: at.width / Math.max(1, at.height),
+                 box: Qt.rect(at.x / width, at.y / height, at.width / width, at.height / height) }
+    }
+    property string shownPicture: ""    // `picture` as it was given when the one that is shown came: ArtPalette keeps what it knows by that name
+    // The text bed's top line: text that starts higher than the bed is drawn for takes the whole bed up with it; lower text
+    // leaves it.
+    readonly property real bedTop: Math.min(textTop, coverBottom - ThemeMath.pageArt.bedText * u)
+
     property real dpr: Screen.devicePixelRatio      // overridable, for tests
 
     readonly property bool blurs: Theme.blurMax > 0
@@ -224,6 +243,7 @@ Item {
                 if (has)
                     artwork.coverTurn = false
             }
+            onShownChanged: artwork.shownPicture = shown === CoverArt.urlOf(artwork.picture) ? artwork.picture : shown
             onFailed: source => {
                 console.warn("ruyakit: cannot load the artwork", source)
                 if (!has)
@@ -271,12 +291,11 @@ Item {
                 GradientStop { position: 1.0; color: shade.solid }
             }
         }
-        // Text that starts higher than the bed is drawn for takes the whole bed up with it; lower text leaves it.
         TextBed {
             objectName: "pageArtBed"
             u: artwork.u
             textRight: artwork.textRight
-            textTop: Math.min(artwork.textTop, artwork.coverBottom - shade.sums.bedText * artwork.u)
+            textTop: artwork.bedTop
         }
     }
 
