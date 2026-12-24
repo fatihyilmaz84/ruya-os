@@ -1098,6 +1098,13 @@ mod tests {
             }
             let file = Keyfile::parse_lenient(&app).unwrap();
             let kept = escape::KeptGrants::of(&file);
+            let needed: Vec<String> = std::iter::once(&app)
+                .chain(&next)
+                .flat_map(|version| escape::negations(version).unwrap())
+                .collect();
+            for left in has.iter().filter(|arg| inside(&kept, arg)) {
+                assert!(needed.contains(left), "{left} hides a part: {name}\n{end}");
+            }
             for taken in Context::parse(&over).withdrawal_args() {
                 assert!(
                     has.contains(&taken)
@@ -1142,6 +1149,8 @@ mod tests {
                     let start = std::time::Instant::now();
                     escape::nested_grants(app).unwrap();
                     bring_up(app, None, over).unwrap();
+                    // An override that grants all of it by hand.
+                    bring_up(app, None, app).unwrap();
                     start.elapsed()
                 })
                 .min()

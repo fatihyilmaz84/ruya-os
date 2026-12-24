@@ -232,6 +232,30 @@ mod tests {
         assert!(Keyfile::parse("").expect("empty").groups().is_empty());
     }
 
+    /// Four times the keys or groups are about four times the work, not sixteen (each time the best
+    /// of several, on the same machine).
+    #[test]
+    fn many_keys_and_groups_are_read_without_walking_them_for_each() {
+        let best = |n: usize| {
+            let keys: String = (0..n).map(|i| format!("k{i:x}=1\n")).collect();
+            let groups: String = (0..n).map(|i| format!("[g{i:x}]\n")).collect();
+            let text = format!("[G]\n{keys}{groups}");
+            (0..7)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let file = Keyfile::parse_lenient(&text).unwrap();
+                    let group = file.group("G").unwrap();
+                    assert!(group.keys().all(|k| group.get(k) == Some("1")));
+                    assert!(file.groups().iter().all(|g| file.group(&g.name).is_some()));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (one, four) = (best(1000), best(4000));
+        assert!(four < one * 9, "{one:?} became {four:?}");
+    }
+
     #[test]
     fn what_cannot_be_read_exactly_is_refused() {
         assert_eq!(
