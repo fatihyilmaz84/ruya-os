@@ -181,12 +181,6 @@ Item {
             tryVerify(() => centreOpen())
             settle()
             grabImage(tc.shell).save(dir + "94-centre-full" + suffix + ".png")
-            keyClick(Qt.Key_Down)                    // the app's item: two actions
-            tryVerify(() => rowFocused(t.match))
-            keyClick(Qt.Key_Right)
-            tryVerify(() => sheet().pick === 1)
-            waitForRendering(tc.shell)
-            grabImage(tc.shell).save(dir + "94b-centre-actions" + suffix + ".png")
             // Quiet mode on, then everything cleared but the pinned item, then the empty centre.
             NotificationCentre.setQuiet(true)
             tryCompare(NotificationCentre, "quiet", true)
@@ -291,10 +285,7 @@ Item {
             post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] }, "STICK")
             openCentre()
             tryVerify(() => rowFocused("Drive inserted"))
-            const row = findChild(rowTitled("Drive inserted"), "notificationRow")
-            verify(row.expanded, "the focused row shows its actions")
-            compare(findChild(row, "notificationAction_0").color, Theme.primaryFill)
-            compare(hintText(), "accept Select, options Clear, back Back, tabPrev_tabNext Sections")
+            compare(hintText(), "accept Open Settings, options Clear, back Back, tabPrev_tabNext Sections")
             const invoked = NotificationCentre.mockCalls("invoke")
             keyClick(Qt.Key_Return)
             tryVerify(() => !centreOpen(), 2000, "an action that leaves closes the centre")
@@ -350,7 +341,7 @@ Item {
                                                  actions: [{ id: "restart", label: "Restart" }, { id: "settings:storage", label: "Storage" }] })
             NotificationCentre.mockSetNow(tc.t0 - 1000)
             NotificationCentre.mockAppNotify({ appId: "org.example.Evil", title: "And me", body: "",
-                                                 actions: [{ id: "restart", label: "Restart" }, { id: "settings:storage", label: "Storage" }] })
+                                                 actions: [{ id: "settings:storage", label: "Storage" }] })
             tryVerify(() => NotificationCentre.count === 2)
             clearToasts()
             const invoked = NotificationCentre.mockCalls("invoke")
@@ -363,9 +354,7 @@ Item {
             compare(Power.actionCount, restarts, "no restart")
             verify(centreOpen(), "the centre stays")
             tryVerify(() => rowFocused("And me"))
-            keyClick(Qt.Key_Right)                           // its "settings:storage"
-            tryCompare(sheet(), "pick", 1)
-            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)                          // its "settings:storage"
             tryVerify(() => itemTitled("And me") === undefined, 2000, "handed back too")
             compare(NotificationCentre.mockCalls("invoke"), invoked + 2)
             compare(tc.shell.currentPage, "notifications", "no Settings page opened")
@@ -394,7 +383,7 @@ Item {
             verify(plainTitle.truncated, "and elides")
         }
 
-        function test_app_item_actions_pick_and_toast() {
+        function test_app_item_action_and_toast() {
             post("Older", tc.t0 - 60000)
             NotificationCentre.mockSetNow(tc.t0)
             NotificationCentre.mockAppNotify({ appId: "org.example.Game", title: "Match found", body: "Ready in 30 s",
@@ -409,15 +398,11 @@ Item {
             clearToasts()
             openCentre()
             tryVerify(() => rowFocused("Match found"))
-            compare(hintText(), "accept Select, left_right Choose, options Clear, back Back, tabPrev_tabNext Sections")
-            const row = findChild(rowTitled("Match found"), "notificationRow")
-            compare(row.pick, 0)
+            compare(hintText(), "accept Join, options Clear, back Back, tabPrev_tabNext Sections", "A is its first action")
             keyClick(Qt.Key_Right)
-            tryCompare(row, "pick", 1)
-            keyClick(Qt.Key_Right)
-            compare(row.pick, 1, "the pick stops at the last action")
+            verify(rowFocused("Match found"), "Left and Right do nothing in the list")
             keyClick(Qt.Key_Return)
-            tryVerify(() => itemTitled("Match found") === undefined, 2000, "Join or Later runs and clears the item")
+            tryVerify(() => itemTitled("Match found") === undefined, 2000, "Join runs and clears the item")
             verify(centreOpen(), "an app's action leaves the centre open")
             tryVerify(() => rowFocused("Older"), 2000, "the focus moves to the next row")
         }
@@ -547,11 +532,9 @@ Item {
                 compare(t.textFormat, Text.PlainText, name)
                 compare(t.text, markup)
             }
-            const pill = findChild(row, "notificationAction_0")
-            verify(pill !== null)
-            compare(pill.Accessible.name, markup)
-            compare(findChild(row, "notificationActionLabel_0").textFormat, Text.PlainText, "the action's label")
-            compare(findChild(row, "notificationActionLabel_0").text, markup)
+            const verb = findChild(find("hint_accept"), "hintVerb")
+            compare(verb.textFormat, Text.PlainText, "the action's label in the hint bar")
+            compare(verb.text, Notifications.named(markup))
         }
 
         // ---- the quiet rules ----

@@ -4336,30 +4336,30 @@ Bu geri alınamaz.</translation>
 <context>
     <name>LaunchSplash</name>
     <message>
-        <location filename="../qml/LaunchSplash.qml" line="+42"/>
-        <location line="+222"/>
+        <location filename="../qml/LaunchSplash.qml" line="+45"/>
+        <location line="+223"/>
         <source>Force quit</source>
         <translation>Zorla kapat</translation>
     </message>
     <message>
-        <location line="-222"/>
+        <location line="-223"/>
         <source>Wait at Home</source>
         <translation>Ana ekranda bekle</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+213"/>
+        <location line="+214"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-160"/>
-        <location line="+112"/>
+        <location line="-161"/>
+        <location line="+113"/>
         <source>%1 is not responding</source>
         <translation>%1 yanıt vermiyor</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-112"/>
         <source>Force quitting %1</source>
         <translation>%1 zorla kapatılıyor</translation>
     </message>
@@ -4379,7 +4379,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kapanıyor</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+112"/>
         <source>Force quitting %1…</source>
         <translation>%1 zorla kapatılıyor…</translation>
     </message>
@@ -5068,30 +5068,20 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+74"/>
-        <location line="+257"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+72"/>
+        <location line="+243"/>
         <source>Clear all</source>
         <translation>Tümünü temizle</translation>
     </message>
     <message>
-        <location line="-255"/>
+        <location line="-241"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+8"/>
         <source>Open</source>
         <translation>Aç</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Choose</source>
-        <translation>Değiştir</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5099,7 +5089,7 @@ Bu geri alınamaz.</translation>
         <translation>Temizle</translation>
     </message>
     <message>
-        <location line="+216"/>
+        <location line="+204"/>
         <location line="+57"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
@@ -5145,7 +5135,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationRow</name>
     <message>
-        <location filename="../qml/NotificationRow.qml" line="+38"/>
+        <location filename="../qml/NotificationRow.qml" line="+62"/>
         <source>Pinned</source>
         <translation>Sabitlendi</translation>
     </message>
@@ -5166,7 +5156,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+199"/>
+        <location filename="../qml/Notifications.qml" line="+204"/>
         <source>Just now</source>
         <translation>Şimdi</translation>
     </message>
@@ -7784,7 +7774,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+505"/>
+        <location line="+510"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7804,7 +7794,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+524"/>
+        <location line="+529"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7827,7 +7817,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2798"/>
+        <location line="-2808"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7847,12 +7837,12 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+338"/>
+        <location line="+343"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1176"/>
+        <location line="+1181"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7985,7 +7975,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+233"/>
+        <location line="+234"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -7995,12 +7985,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-295"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2711"/>
+        <location line="-2721"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8015,13 +8005,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+401"/>
+        <location line="+406"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1301"/>
+        <location line="+1306"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -8039,7 +8029,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+220"/>
+        <location line="+221"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>
@@ -9441,14 +9431,14 @@ Bu geri alınamaz.</translation>
         <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
-        <location line="+377"/>
+        <location line="+374"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-333"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>

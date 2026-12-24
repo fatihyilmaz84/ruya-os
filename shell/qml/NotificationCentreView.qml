@@ -10,8 +10,8 @@ import RuyaShell
 // opened, and those that arrive while it is `active`) and "Earlier", each under a caption. A row is a
 // NotificationRow. `begin()` (the host's opening) marks everything read (the badge empties) and puts the focus on the
 // first row (a pinned one, if any), else on Quiet mode. Up from the first row reaches Quiet mode, then Clear all; Up
-// from there is not taken (a page hands it to the nav). On a row: Left/Right pick an action, A runs it (and the item
-// goes, unless pinned), Start (the options button) clears the item (not a pinned one). Back is the host's. A row
+// from there is not taken (a page hands it to the nav). On a row: A runs its first action (and the item goes, unless
+// pinned), Start (the options button) clears the item (not a pinned one). Back is the host's. A row
 // without actions opens its app on A when it has one; otherwise A does nothing and has no hint. When the focused row
 // goes (cleared here or by its source) the focus moves to the next row, else the previous one, else Quiet mode. A
 // long list scrolls with the focus in rows; on an opaque surface (`opaque`, the sheet) with fades at an edge that
@@ -42,10 +42,8 @@ FocusScope {
     // Where the focus is: "clear" | "quiet" | "row" (then `focusKey` is the row).
     property string stop: "quiet"
     property string focusKey: ""
-    // The picked action of the focused row.
-    property int pick: 0
 
-    // A picked action of an item (Shell.runNotificationAction decides what it does: an app's action goes
+    // An action of an item (Shell.runNotificationAction decides what it does: an app's action goes
     // back to the app; the console's own run in the shell, a restart after a confirmation).
     signal actionRequested(var item, string action)
     // A at a row without actions whose item has an app: open that app.
@@ -79,11 +77,9 @@ FocusScope {
             return [back]
         const out = []
         if (currentActions.length > 0)
-            out.push({ action: "accept", text: qsTr("Select") })
+            out.push({ action: "accept", text: Notifications.named(currentActions[0].label) })   // an app's own words
         else if ((it.appId ?? "") !== "")
             out.push({ action: "accept", text: qsTr("Open") })
-        if (currentActions.length > 1)
-            out.push({ actions: ["left", "right"], text: qsTr("Choose") })
         if (!it.pinned)
             out.push({ action: "options", text: qsTr("Clear") })
         out.push(back)
@@ -133,7 +129,6 @@ FocusScope {
     function focusRow(at) {
         stop = "row"
         focusKey = keys[at]
-        pick = 0
         list.currentIndex = at
         list.focus = true
         list.reveal()
@@ -241,24 +236,13 @@ FocusScope {
         }
     }
 
-    function movePick(step) {
-        if (stop !== "row")
-            return
-        const next = Math.max(0, Math.min(currentActions.length - 1, pick + step))
-        if (next !== pick) {
-            pick = next
-            Sfx.navigate()
-        }
-    }
-
     function activate() {
         const it = currentItem
         if (!it)
             return
         if (currentActions.length > 0) {
-            const action = currentActions[Math.min(pick, currentActions.length - 1)].id
             Sfx.select()
-            view.actionRequested(it, action)
+            view.actionRequested(it, currentActions[0].id)
         } else if ((it.appId ?? "") !== "") {
             Sfx.select()
             view.openRequested(it)
@@ -386,7 +370,7 @@ FocusScope {
                 else if (item.y + item.height - contentY > height - fade)
                     contentY = Math.min(originY + contentHeight - height, item.y + item.height + fade - height)
             }
-            // The focused row grows with its actions: put it clear of the fades again.
+            // The focused row grows with its text: put it clear of the fades again.
             onHeightChanged: reveal()
             onContentHeightChanged: reveal()
 
@@ -444,7 +428,7 @@ FocusScope {
                     item: entry.caption ? ({}) : (view.byId[entry.modelData] ?? ({}))
                     focused: list.activeFocus && entry.modelData === view.focusKey
                     fresh: !entry.caption && view.freshIds.indexOf(item.id) >= 0
-                    pick: focused ? view.pick : 0
+                    onPanel: view.opaque
                     timeText: entry.caption ? "" : view.timeText(item.time ?? 0)
                 }
             }
@@ -518,9 +502,7 @@ FocusScope {
             view.moveDown()
             event.accepted = true
         } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
-            const step = view.LayoutMirroring.enabled ? -1 : 1
-            view.movePick(k === Qt.Key_Right ? step : -step)
-            event.accepted = true
+            event.accepted = true           // nothing to the sides of a list
         } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
             if (!event.isAutoRepeat)
                 view.activate()

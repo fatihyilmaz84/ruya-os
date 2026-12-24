@@ -2,15 +2,18 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// One item of the notification centre (RUY-413, 04 §5 "Notification row"): the toast at rest. A
-// 64 u round badge (the kind's fill and glyph, or the item's icon), the title (`typeBody` DemiBold)
-// and the detail (`typeCaption`), the time on the right (`typeCaption`) and a 14 u unread dot
-// (`text`) for an item that was new when the centre opened. A pinned item has a warning hairline
-// border and the `push_pin` glyph in place of the dot. Unfocused it is the toast's card
-// (`toastBackground` with the lit rim), where `textDim` holds 4.5:1; focused, `focusFill` under the
-// ring, the detail in `text` (`textDim` is under the floor on `focusFill`, 04 §7), and it grows to
-// show at most two action pills (64 u, the first `primaryFill`), the picked one ringed. Display
-// only: the sheet owns the keys.
+// One item of the notification centre (RUY-2137, 04 §5.5 "Notification row"): one row for the bell's page and the Hub's sheet.
+//
+// Left, in a 64 u slot, the cover of the item's game or app (`appId` through the Library), else a round badge with the item's
+// icon or its kind's glyph. Line 1: the title (DemiBold while new) and the time. Line 2: the detail and, at its right end, the
+// dot of a new item or the pin of a pinned one, then the options mark while the row is focused and has a menu; the mark's place
+// is kept free, so the line is cut at the same letter with and without focus. A failure's detail starts with the `error` glyph, in
+// `text`: no red reads on the focus fill over the backdrop's blobs (04 §5.5).
+//
+// 112 u high with one line each. The focused row shows its whole text, up to two lines of the title and three of the detail,
+// and a pinned one is never cut; the row grows by `lineStep` for each line more. The first line stays where it was.
+//
+// Display only: the owner has the keys and says what the item's menu is (`hasOptions`).
 Item {
     id: row
 
@@ -18,20 +21,41 @@ Item {
     property var item: ({})
     property bool focused: false
     property bool fresh: false
-    property int pick: 0
     property string timeText: ""
+    // It lies on an opaque panel (the Hub's rows' look) and not on a page (a Setting row's).
+    property bool onPanel: false
+    // The item has an Options menu, and it is open: the row keeps `selectedFill` without the ring.
+    property bool hasOptions: false
+    property bool anchored: false
 
-    readonly property var actions: item.actions ?? []
+    readonly property string kind: item.kind ?? "info"
     readonly property bool pinned: item.pinned === true
     readonly property bool hasBody: (item.body ?? "") !== ""
-    readonly property bool expanded: focused && actions.length > 0
-    readonly property real pad: Theme.spaceM * u
-    // 112 u with a detail, 96 u without; a pinned item's title may take two lines (a safety notice is
-    // never cut off, like the compact sticky toast, 04 §5 Toast), and then the row grows to fit.
-    readonly property real baseHeight: Math.max((hasBody ? 112 : 96) * u, texts.height + 2 * Theme.spaceS * u)
-    readonly property real pillHeight: 64 * u
+    readonly property bool failed: kind === "error" && hasBody
+    // The Library's item of the game or app, {} for none: any installation of a game (RUY-137).
+    readonly property var entry: (item.appId ?? "") !== "" && Library.items.length > 0 ? Library.itemForApp(item.appId) : ({})
+    readonly property bool hasCover: entry.id !== undefined
 
-    implicitHeight: expanded ? baseHeight + pillHeight + pad : baseHeight
+    readonly property bool ringed: focused && !anchored
+    readonly property real pad: Theme.spaceM * u
+    readonly property real slot: 64 * u             // token-ok: the badge, 04 §5.5
+    readonly property real lineStep: Math.round(Theme.typeBody * Theme.lineFactor * u)
+    readonly property real detailLine: Math.round(Theme.typeCaption * Theme.lineFactor * u)
+    readonly property real restHeight: 112 * u      // token-ok: a row of two lines, 04 §5.5
+    // How many lines there are beyond the two every row has room for.
+    readonly property int moreLines: Math.max(0, titleText.lineCount + (hasBody ? bodyText.lineCount : 0) - 2)
+    readonly property real wholeHeight: restHeight + moreLines * lineStep
+    // Where the first line starts with a detail under it; the title of an item without one stands in the middle.
+    readonly property real textTop: (restHeight - lineStep - Theme.spaceXxs * u - detailLine) / 2
+
+    implicitHeight: wholeHeight
+    // Only the focus makes it grow or shrink before the player's eyes; a row that is new in the list has its height at once.
+    property bool eased: false
+    onFocusedChanged: eased = true
+    Behavior on implicitHeight {
+        enabled: row.eased
+        NumberAnimation { duration: Theme.focusMs }
+    }
 
     Accessible.role: Accessible.ListItem
     Accessible.name: [item.title ?? "", item.body ?? "", timeText,
@@ -42,134 +66,178 @@ Item {
         objectName: "notificationCard"
         anchors.fill: parent
         radius: Theme.radiusL * row.u
-        color: row.focused ? Theme.focusFill : Theme.toastBackground
-        border.width: row.focused ? Theme.focusRingWidth * row.u : (row.pinned ? Theme.hairlineAt(row.u) : 0)
-        border.color: row.focused ? Theme.focusRing : Theme.toastWarning
+        color: row.anchored ? Theme.selectedFill
+               : row.focused ? Theme.focusFill
+               : row.onPanel || Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque     // no blur behind a page: opaque, as a Setting row
+        border.width: row.ringed ? Theme.focusRingWidth * row.u : row.onPanel ? Theme.hairlineAt(row.u) : 0
+        border.color: row.ringed ? Theme.focusRing : Theme.glassBorder
+        Behavior on color { ColorAnimation { duration: Theme.focusMs } }
     }
     GlassLayers {
         anchors.fill: parent
         u: row.u
+        visible: !row.onPanel
         radius: card.radius
         grain: false
-        rim: !row.focused && !row.pinned      // the ring or the warning border stands in for the rim
+        rim: !row.ringed        // the ring stands in for it
     }
 
-    Rectangle {
-        id: badge
-        objectName: "notificationBadge"
+    // The slot: the cover or the badge.
+    Item {
+        id: lead
         x: row.pad
-        y: (row.baseHeight - height) / 2
-        width: 64 * row.u
-        height: width
-        radius: width / 2
-        color: Theme.toastBadgeFill(row.item.kind ?? "info")
-        Icon {
+        anchors.verticalCenter: parent.verticalCenter
+        width: row.slot
+        height: row.slot
+
+        Loader {
             anchors.centerIn: parent
-            u: row.u
-            name: (row.item.icon ?? "") !== "" ? row.item.icon
-                : row.item.kind === "success" ? "check_circle"
-                : row.item.kind === "warning" ? "warning"
-                : row.item.kind === "error" ? "error" : "info"
-            color: Theme.toastColor(row.item.kind ?? "info")
+            active: row.hasCover
+            sourceComponent: AppArt {
+                objectName: "notificationCover"
+                u: row.u
+                width: 56 * row.u               // token-ok: component-local, 04 §5.5
+                height: Theme.cardCoverHeight(width)
+                radius: 12 * row.u              // token-ok: component-local, 04 §5.5
+                appId: row.entry.id ?? ""
+                appName: row.entry.title ?? ""
+                picture: CoverArt.pictureOf(row.entry.art, row.entry.kind === "game")
+                icon: row.entry.art?.icon ?? ""
+                iconShare: CoverArt.iconShare
+                monogramSize: Theme.typeHeadline
+                cropKeep: 0
+                decodeSize: CoverArt.decodeSize(width, height, Screen.devicePixelRatio)
+            }
+        }
+        Rectangle {
+            objectName: "notificationBadge"
+            visible: !row.hasCover
+            anchors.fill: parent
+            radius: width / 2
+            color: Theme.toastBackground        // the toast's ground under the badge's fill: the status colours read on that one only
+            Rectangle {
+                anchors.fill: parent
+                radius: width / 2
+                color: Theme.toastBadgeFill(row.kind)
+            }
+            Icon {
+                objectName: "notificationGlyph"
+                anchors.centerIn: parent
+                u: row.u
+                name: (row.item.icon ?? "") !== "" ? row.item.icon : Notifications.kindGlyph(row.kind)
+                color: Theme.toastColor(row.kind)
+            }
         }
     }
 
-    // The time and the dot (or the pin) on the right.
-    Row {
-        id: side
-        anchors { right: parent.right; rightMargin: row.pad }
-        y: (row.baseHeight - height) / 2
-        spacing: Theme.spaceS * row.u
+    // The texts and the marks. The lines are there at once when the row grows, so they are cut at its edge until it has.
+    Item {
+        id: texts
+        anchors { fill: parent; leftMargin: 2 * row.pad + row.slot; rightMargin: row.pad }
+        clip: row.height < row.wholeHeight
+
+        LineBox {
+            id: titleBox
+            line: titleText
+            y: row.hasBody ? row.textTop : (row.restHeight + row.moreLines * row.lineStep - implicitHeight) / 2
+            width: timeLabel.x - Theme.spaceM * row.u
+            Text {
+                id: titleText
+                objectName: "notificationTitle"
+                width: parent.width
+                text: row.item.title ?? ""
+                textFormat: Text.PlainText          // an app's words: never markup (T-286)
+                color: Theme.text
+                font.pixelSize: Theme.typeBody * row.u
+                font.weight: row.fresh ? Theme.weightDemiBold : Theme.weightRegular
+                lineHeightMode: Text.FixedHeight
+                lineHeight: row.lineStep
+                wrapMode: Text.Wrap
+                elide: row.pinned ? Text.ElideNone : Text.ElideRight
+                maximumLineCount: row.pinned ? undefined : row.focused ? 2 : 1
+            }
+        }
         Text {
+            id: timeLabel
             objectName: "notificationTime"
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            y: row.textTop
+            height: row.lineStep
+            verticalAlignment: Text.AlignVCenter
             text: row.timeText
             color: Theme.text
             font.pixelSize: Theme.typeCaption * row.u
         }
+
         Icon {
-            objectName: "notificationPin"
-            visible: row.pinned
-            anchors.verticalCenter: parent.verticalCenter
+            objectName: "notificationFailure"
+            visible: row.failed
+            y: bodyBox.y + (row.detailLine - height) / 2
             u: row.u
-            size: 32
-            name: "push_pin"
-            filled: true
-            color: Theme.toastWarning
-        }
-        Rectangle {
-            objectName: "notificationDot"
-            visible: !row.pinned && row.fresh
-            anchors.verticalCenter: parent.verticalCenter
-            width: 14 * row.u
-            height: width
-            radius: width / 2
+            size: 28            // token-ok: component-local, 04 §5.5
+            name: "error"
             color: Theme.text
         }
-    }
-
-    Column {
-        id: texts
-        x: badge.x + badge.width + row.pad
-        width: side.x - Theme.spaceM * row.u - x
-        y: (row.baseHeight - height) / 2
-        Text {
-            objectName: "notificationTitle"
-            width: parent.width
-            text: row.item.title ?? ""
-            textFormat: Text.PlainText          // an app's words: never markup (T-286)
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * row.u
-            font.weight: Theme.weightDemiBold
-            elide: Text.ElideRight
-            wrapMode: row.pinned ? Text.Wrap : Text.NoWrap
-            maximumLineCount: row.pinned ? 2 : 1
-        }
-        Text {
-            objectName: "notificationBody"
+        LineBox {
+            id: bodyBox
+            line: bodyText
             visible: row.hasBody
-            width: parent.width
-            text: row.item.body ?? ""
-            textFormat: Text.PlainText
-            color: row.focused ? Theme.text : Theme.textDim
-            font.pixelSize: Theme.typeCaption * row.u
-            elide: Text.ElideRight
-            maximumLineCount: 1
+            x: row.failed ? (28 + Theme.spaceXs) * row.u : 0        // token-ok: the glyph before it
+            y: titleBox.y + titleBox.implicitHeight + Theme.spaceXxs * row.u
+            width: parent.width - x - marks.room
+            Text {
+                id: bodyText
+                objectName: "notificationBody"
+                width: parent.width
+                text: row.item.body ?? ""
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.typeCaption * row.u
+                lineHeightMode: Text.FixedHeight
+                lineHeight: row.detailLine
+                wrapMode: Text.Wrap
+                elide: row.pinned ? Text.ElideNone : Text.ElideRight
+                maximumLineCount: row.pinned ? undefined : row.focused ? 3 : 1
+            }
         }
-    }
 
-    // The actions of the focused row: Left/Right pick, A runs the picked one.
-    Row {
-        objectName: "notificationActions"
-        visible: row.expanded
-        x: texts.x
-        y: row.baseHeight - Theme.spaceXs * row.u
-        spacing: Theme.spaceS * row.u
-        Repeater {
-            model: row.expanded ? row.actions : []
+        // On the last line of the detail, in the same place when there is none.
+        Row {
+            id: marks
+            objectName: "notificationMarks"
+            // What the detail leaves free for them.
+            readonly property real room: width > 0 ? width + Theme.spaceS * row.u : 0
+            readonly property real lineCentre: row.textTop + row.detailLine / 2
+                                               + (row.hasBody ? (bodyText.lineCount - 1) * (row.lineStep - row.detailLine) : 0)
+            anchors { right: parent.right; verticalCenter: parent.bottom; verticalCenterOffset: -lineCentre }
+            spacing: 12 * row.u         // token-ok: component-local, 04 §5.5
+            Icon {
+                objectName: "notificationPin"
+                visible: row.pinned
+                anchors.verticalCenter: parent.verticalCenter
+                u: row.u
+                size: 32                // token-ok: component-local, 04 §5.5
+                name: "push_pin"
+                filled: true
+                color: Theme.toastWarning
+            }
             Rectangle {
-                id: pill
-                required property var modelData
-                required property int index
-                objectName: "notificationAction_" + index
-                readonly property bool picked: index === row.pick
-                height: row.pillHeight
-                width: pillLabel.implicitWidth + 2 * Theme.spaceL * row.u
-                radius: height / 2
-                color: index === 0 ? Theme.primaryFill : Theme.glass
-                border.width: picked ? Theme.focusRingWidth * row.u : (index === 0 ? 0 : Theme.hairlineAt(row.u))
-                border.color: picked ? Theme.focusRing : Theme.glassBorder
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData.label ?? ""
-                Text {
-                    id: pillLabel
-                    objectName: "notificationActionLabel_" + pill.index
-                    anchors.centerIn: parent
-                    text: pill.modelData.label ?? ""
-                    textFormat: Text.PlainText
-                    color: pill.index === 0 ? Theme.onPrimary : Theme.text
-                    font.pixelSize: Theme.typeBody * row.u
-                    font.weight: Theme.weightDemiBold
+                objectName: "notificationDot"
+                visible: !row.pinned && row.fresh
+                anchors.verticalCenter: parent.verticalCenter
+                width: 14 * row.u       // token-ok: component-local, 04 §5.5
+                height: width
+                radius: width / 2
+                color: Theme.text
+            }
+            Item {
+                visible: row.hasOptions
+                width: Theme.iconM * row.u
+                height: width
+                OptionsMark {
+                    objectName: "notificationOptionsMark"
+                    u: row.u
+                    shown: row.ringed
                 }
             }
         }

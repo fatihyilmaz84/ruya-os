@@ -55,6 +55,13 @@ Item {
             rows.push({ label: label, ratio: ThemeMath.contrast(fg, bg), min: min })
         }
 
+        // What a notification draws on its row's `ground` (its badge lies on the toast's own, below). Aurora's text on the
+        // focus fill over its two bright blobs is 4.47 and 4.48, as on every focused row of a page.
+        function notificationRows(rows, t, where, ground) {
+            row(rows, "text of a notification on " + where, t.text, ground, 4.4)
+            row(rows, "pin of a notification on " + where, t.toastWarning, ground, 3)
+        }
+
         // Every measured pair of a theme (a snapshot object: Themes.snapshot(set) or a fixture).
         function rowsOf(t) {
             const rows = []
@@ -103,6 +110,12 @@ Item {
                 if (i < samples.strict.length)
                     row(rows, "warningText on a focused block over backdrop " + i, t.warningText, ThemeMath.over(t.focusFill, all[i]), 3)
                 row(rows, "fact text on the bare backdrop " + i, t.text, all[i], i === all.length - 1 ? 3 : 4.5)
+                // A notification on the bell's page (04 §5.5): its texts and the pin on the row's glass and with the focus.
+                if (i < samples.strict.length) {
+                    for (const [name, ground] of [["glass", ThemeMath.over(t.glass, all[i])], ["focusFill", ThemeMath.over(t.focusFill, all[i])]]) {
+                        notificationRows(rows, t, name + " over backdrop " + i, ground)
+                    }
+                }
             }
             row(rows, "on-switch knob (onPrimary) on primaryFill", t.onPrimary, t.primaryFill, 3)
 
@@ -126,6 +139,10 @@ Item {
                 // The Hub's focused entry (04 section 5, RUY-363) lies on the panel's glassOpaque: its text
                 // on the focus fill. (The retired quick tiles also held `selectedFill` here; no tile is left.)
                 row(rows, "text on focusFill on the Hub panel over " + name, t.text, ThemeMath.over(t.focusFill, opaque), 4.5)
+                // A notification on a panel.
+                for (const [at, ground] of [["glass", ThemeMath.over(t.glass, opaque)], ["focusFill", ThemeMath.over(t.focusFill, opaque)]]) {
+                    notificationRows(rows, t, at + " on a panel over " + name, ground)
+                }
                 row(rows, "text on scrim over " + name, t.text, ThemeMath.over(t.scrim, e), 4.5)
                 row(rows, "ring on scrim over " + name, t.focusRing, ThemeMath.over(t.scrim, e), 3)
                 row(rows, "text on scrimOverlay over " + name, t.text, ThemeMath.over(t.scrimOverlay, e), 4.5)
