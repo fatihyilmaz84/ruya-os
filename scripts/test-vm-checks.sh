@@ -3783,14 +3783,22 @@ check_rt="$(sed -n 's/^scan_runtime=\([0-9]*\)$/\1/p' "$here/vm-library-check.sh
 # RUY-1102: the steam mode's sandbox probe, judged (scanjudge) as the Dell printed it under the reader's
 # properties; a writable home or /run/user, a socket that opens or is only refused, or no python fails.
 sj() { printf '%s\n' "$@" | bash "$here/vm-library-check.sh" scanjudge 2>&1; }
-sj_good=("write home: read-only" "write runuser: read-only" "read home: ok" "python: rc0" "socket AF_UNIX: rc159" "socket AF_INET: rc159" "socket AF_INET6: rc159" "socket AF_NETLINK: rc159")
+sj_good=("write home: read-only" "write runuser: read-only" "read home: ok" "python: rc0" "socket AF_UNIX: rc159" "socket AF_INET: rc159" "socket AF_INET6: rc159" "socket AF_NETLINK: rc159"
+    "signal: no such process" "shm: its own" "freeze unit: read-only" "freeze apps: read-only")
 expect_contains "vm-library-check.sh scanjudge: the sandbox the Dell measured passes" "$(sj "${sj_good[@]}")" "ALL CHECKS PASSED"
 expect_contains "vm-library-check.sh scanjudge: a writable home fails" "$(sj "write home: written" "${sj_good[@]:1}")" "FAIL: a write to the home as the reader's unit"
 expect_contains "vm-library-check.sh scanjudge: a writable /run/user fails" "$(sj "${sj_good[0]}" "write runuser: written" "${sj_good[@]:2}")" "FAIL: a write to the runuser as the reader's unit"
 expect_contains "vm-library-check.sh scanjudge: an unreadable home fails" "$(sj "${sj_good[@]:0:2}" "read home: failed" "${sj_good[@]:3}")" "FAIL: the reader's unit cannot read the home"
-expect_contains "vm-library-check.sh scanjudge: an AF_INET6 socket that opens fails" "$(sj "${sj_good[@]:0:6}" "socket AF_INET6: rc0" "${sj_good[7]}")" "FAIL: socket(AF_INET6) in the reader's unit: socket AF_INET6: rc0"
+expect_contains "vm-library-check.sh scanjudge: an AF_INET6 socket that opens fails" "$(sj "${sj_good[@]:0:6}" "socket AF_INET6: rc0" "${sj_good[@]:7}")" "FAIL: socket(AF_INET6) in the reader's unit: socket AF_INET6: rc0"
 expect_contains "vm-library-check.sh scanjudge: a socket only refused (not the filter's kill) fails" "$(sj "${sj_good[@]:0:4}" "socket AF_UNIX: rc1" "${sj_good[@]:5}")" "FAIL: socket(AF_UNIX)"
 expect_contains "vm-library-check.sh scanjudge: no python3 fails" "$(sj "${sj_good[@]:0:3}" "python: rc127" "${sj_good[@]:4}")" "FAIL: python3 does not run"
+# RUY-2219: what the Dell measured without the three properties.
+sj_open="$(sj "${sj_good[@]:0:8}" "signal: sent" "shm: shared" "freeze unit: open" "freeze apps: open")"
+for want in "can signal another process of the user: signal: sent" "has the host's /dev/shm: shm: shared" "cgroup.freeze (unit) opened for writing as the reader's unit: freeze unit: open" \
+    "cgroup.freeze (apps) opened for writing as the reader's unit: freeze apps: open" "SOME CHECKS FAILED"; do
+    expect_contains "vm-library-check.sh scanjudge: without the three properties: $want" "$sj_open" "$want"
+done
+expect_contains "vm-library-check.sh scanjudge: a probe that never tried the signal fails" "$(sj "${sj_good[@]:0:8}" "${sj_good[@]:9}")" "can signal another process of the user: not tried"
 expect_contains "vm-library-check.sh scanjudge: an empty probe fails" "$(sj "")" "SOME CHECKS FAILED"
 grep -q 'no-gpg-verify' "$here/vm-play-check.sh" && fail "vm-play-check.sh mentions --no-gpg-verify" || pass "vm-play-check.sh never turns signature checks off"
 # RUY-900: the metadata generation in installed.json, read and set as the service writes the file.
