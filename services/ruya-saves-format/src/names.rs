@@ -1,6 +1,8 @@
 //! The names of the saves: a game's and a slot's folder, an id in a slot, a file of a version.
 
-use crate::limits::{MAX_DEPTH, MAX_PATH_BYTES};
+use ruya_ids::valid_entry_id;
+
+use crate::limits::{MAX_DEPTH, MAX_NUMBER, MAX_PATH_BYTES};
 
 fn all(s: &str, max: usize, ok: impl Fn(u8) -> bool) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(ok)
@@ -36,6 +38,21 @@ pub fn valid_compat(s: &str) -> bool {
 /// reserved words; to the format those are ordinary names of a system nobody has.)
 pub fn valid_system(s: &str) -> bool {
     all(s, 32, |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+}
+
+/// The name of a version: its number `n`, then a random entry id. It is the version's id and the name of
+/// its folder, so the order of versions needs no manifest.
+pub fn version_name(n: u64, id: &str) -> String {
+    format!("{n}-{id}")
+}
+
+/// The number in a version's name; `None` when `name` is not what [`version_name`] makes.
+pub fn version_number(name: &str) -> Option<u64> {
+    let (number, id) = name.split_once('-')?;
+    let n = number.parse().ok()?;
+    let valid = (1..=MAX_NUMBER).contains(&n) && valid_entry_id(id);
+    // No sign and no leading zero: one version has one name.
+    (valid && version_name(n, id) == name).then_some(n)
 }
 
 /// The path of a file in a version, below `data` or `config`: names joined by `/`, none empty, `.` or
@@ -75,6 +92,36 @@ mod tests {
             &"x".repeat(65),
         ] {
             assert!(!valid_game(bad) && !valid_slot(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_has_one_name() {
+        let id = "0123456789abcdef".repeat(2);
+        for n in [1, 7, 10, MAX_NUMBER] {
+            assert_eq!(version_number(&version_name(n, &id)), Some(n));
+        }
+        let capitals = id.to_uppercase();
+        for bad in [
+            id.clone(),
+            format!("-{id}"),
+            format!("0-{id}"),
+            format!("07-{id}"),
+            format!("+7-{id}"),
+            format!("-7-{id}"),
+            format!(" 7-{id}"),
+            format!("7-{id}0"),
+            format!("7-{id}/.."),
+            format!("7--{id}"),
+            format!("7-{capitals}"),
+            format!("7-../../{id}"),
+            format!("{}-{id}", MAX_NUMBER + 1),
+            format!("{}0-{id}", u64::MAX),
+            "7-".to_owned(),
+            "7".to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(version_number(&bad), None, "{bad:?}");
         }
     }
 
