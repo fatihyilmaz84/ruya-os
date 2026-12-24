@@ -4,8 +4,8 @@
 
 // What the mock service knows of this process's bus connection, shared by the mock backends of one QML
 // engine (one engine stands for one app instance's connection): whether it called Lifecycle.Register.
-// The service sends RomsManage's signals only to registered connections (Platform1.xml), so
-// MockRomsManageBackend asks here, and a test that never registers sees none, as on a console.
+// The service sends the manager doors' signals only to registered connections (Platform1.xml), so
+// MockManagerDoor asks here, and a test that never registers sees none, as on a console.
 class MockDoorConnection final : public QObject
 {
     Q_OBJECT

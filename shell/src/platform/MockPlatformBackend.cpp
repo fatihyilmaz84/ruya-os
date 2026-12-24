@@ -20,7 +20,8 @@ void MockPlatformBackend::reset()
                       {QStringLiteral("rom.<sha1>"), ask, false},
                       {QStringLiteral("roms.<system>"), ask, false},
                       {QStringLiteral("roms.all"), ask, false},
-                      {QStringLiteral("roms.manage"), allow, true}};
+                      {QStringLiteral("roms.manage"), allow, true},
+                      {QStringLiteral("saves.manage"), allow, false}};
     m_permissions.clear();
     m_openRequests.clear();
     m_answers.clear();

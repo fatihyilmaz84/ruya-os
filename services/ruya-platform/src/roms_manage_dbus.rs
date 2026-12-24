@@ -22,10 +22,13 @@ use serde::de::DeserializeOwned;
 use zbus::message::Header;
 use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::zvariant::{OwnedValue, Type, Value};
-use zbus::{interface, Connection, MatchRule, MessageStream};
+use zbus::{interface, Connection, MatchRule};
 
-use crate::dbus::{after_reply, as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
+use crate::dbus::{
+    after_reply, answered, as_app, for_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH,
+};
 use crate::door::with;
+use crate::follow;
 use crate::gamedata::{
     Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, Setting, SystemCount,
 };
@@ -204,76 +207,29 @@ fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
         .ok()
 }
 
-/// Reads what GameData1 announces off the bus into `to`, for as long as the bus is up: its
+/// Reads what GameData1 announces off the bus into `to`, for as long as the bus is up ([`follow::watch`]): its
 /// EntriesChanged, JobChanged, ImportAvailableChanged and LocationsChanged (the four the bus policy lets this user
-/// receive: `signal_followers`) and a new owner of its name (`Restarted`). Both matches are set up
-/// before anything is read, so nothing between them is missed.
+/// receive: `signal_followers`) and a new owner of its name (`Restarted`).
 pub async fn watch_gamedata(
     connection: Connection,
     to: async_channel::Sender<Announced<OwnedValue>>,
 ) {
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, GAMEDATA_NAME))
-        .map(|b| b.build());
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(GAMEDATA_NAME)
         .and_then(|b| b.path(GAMEDATA_PATH))
         .and_then(|b| b.interface(GAMEDATA_NAME))
         .map(|b| b.build());
-    let owner = match owner {
-        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
-        Err(err) => Err(err),
-    };
-    let signals = match signals {
-        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
-        Err(err) => Err(err),
-    };
-    let new_owner = async {
-        let mut stream = match owner {
-            Ok(stream) => stream,
-            Err(err) => {
-                return eprintln!(
-                    "ruya-platform: cannot follow GameData1's restarts, the manager apps are not told: {err}"
-                )
-            }
-        };
-        while let Some(msg) = futures_lite::StreamExt::next(&mut stream).await {
-            let new = msg.ok().and_then(|m| {
-                m.body()
-                    .deserialize::<(String, String, String)>()
-                    .ok()
-                    .map(|(_, _, new)| new)
-            });
-            if new.is_some_and(|new| !new.is_empty())
-                && to.send(Announced::Restarted).await.is_err()
-            {
-                return;
-            }
-        }
-    };
-    let announced = async {
-        let mut stream = match signals {
-            Ok(stream) => stream,
-            Err(err) => {
-                return eprintln!(
-                    "ruya-platform: cannot follow GameData1's signals, the manager apps are not told: {err}"
-                )
-            }
-        };
-        while let Some(msg) = futures_lite::StreamExt::next(&mut stream).await {
-            let Some(announced) = msg.ok().as_ref().and_then(announced_of) else {
-                continue;
-            };
-            if to.send(announced).await.is_err() {
-                return;
-            }
-        }
-    };
-    futures_lite::future::zip(new_owner, announced).await;
+    let restarted = || Announced::Restarted;
+    follow::watch(
+        &connection,
+        GAMEDATA_NAME,
+        signals,
+        announced_of,
+        restarted,
+        to,
+    )
+    .await;
 }
 
 /// Sends `signals`, each to its connections alone (unicast: the message names its destination).
@@ -310,21 +266,10 @@ pub async fn follow_gamedata<M: BusManage>(
 ) {
     let mut follower = Follower::default();
     loop {
-        let next = follower.next_due();
-        let came = futures_lite::future::or(async { Some(announced.recv().await) }, async {
-            match next {
-                Some(at) => {
-                    async_io::Timer::at(at).await;
-                    None
-                }
-                None => std::future::pending().await,
-            }
-        })
-        .await;
-        let signals = match came {
-            Some(Ok(a)) => follower.take(&core, &*gd, a, Instant::now()).await,
-            Some(Err(_)) => return,
-            None => follower.due(&core, Instant::now()),
+        let signals = match follow::next(&announced, follower.next_due()).await {
+            Ok(Some(a)) => follower.take(&core, &*gd, a, Instant::now()).await,
+            Ok(None) => follower.due(&core, Instant::now()),
+            Err(_) => return,
         };
         send_signals(&conn, signals).await;
     }
@@ -418,30 +363,6 @@ pub struct RomsManageIface<M, L> {
     library: Arc<L>,
     after: Arc<Executor<'static>>,
     opened: async_channel::Sender<()>,
-}
-
-/// Runs the async `$body` for the message's sender (`$caller`, its credentials from the bus),
-/// then settles its name (`AppCall::settle`); `$refused(not-an-app)` without credentials.
-macro_rules! for_app {
-    ($self:ident, $header:expr, $conn:expr, $refused:expr, |$caller:ident| $body:expr) => {{
-        match AppCall::of($header, $conn).await {
-            None => $refused(Status::NotAnApp),
-            Some(app) => {
-                let $caller = app.caller();
-                let answer = $body.await;
-                app.settle(&$self.core, $conn).await;
-                answer
-            }
-        }
-    }};
-}
-
-/// A status and a value, the shape of most members: the value's default unless `ok`.
-fn answered<T: Default>(answer: Result<T, Status>) -> (String, T) {
-    match answer {
-        Ok(value) => (Status::Ok.as_str().to_owned(), value),
-        Err(status) => (status.as_str().to_owned(), T::default()),
-    }
 }
 
 impl<M: BusManage, L: PlayWith + 'static> RomsManageIface<M, L> {

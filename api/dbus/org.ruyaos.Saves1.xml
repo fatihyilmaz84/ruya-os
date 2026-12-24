@@ -10,7 +10,8 @@
   starts it on a call. The bus policy (org.ruyaos.Saves1.conf): root and ruya-shell call it; the
   methods marked org.ruyaos.Caller "root" are root's alone (the service checks the caller's uid as
   well), those marked "shell" are never in a per-method allow-list. ruya-platform, the door of the Saves
-  app (Platform1.SavesManage, RUY-2208), will call the unmarked ones through "method_callers".
+  app (Platform1.SavesManage, RUY-2208), calls the unmarked ones through "method_callers" and receives GamesChanged
+  and JobChanged.
 
   ONE PROFILE. The service holds the catalogue of the signed-in profile alone, in memory; it writes
   nothing to disk. Every method that reads or changes saves names the profile it means and answers

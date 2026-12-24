@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# modes: check unit bus life versions uninstall cut after
-# needs: profile versions uninstall cut after
+# modes: check unit bus life versions uninstall door cut after
+# needs: profile versions uninstall door cut after
 # Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243), and the runs ruya-session makes for it
-# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last four modes need a
+# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last five modes need a
 # signed-in profile and install two test apps of their own, whose data and versions they remove; no other save is
 # written. Modes:
 #   check  (default) unit, bus and life
 #   unit   the unit as systemd reads it: User=ruya-saves, which is in no other group, no capability, NoNewPrivileges,
 #          PrivateNetwork, AF_UNIX alone, ProtectSystem=strict with no ReadWritePaths, MemoryMax=512M; it is not enabled;
 #          its exposure is at most 1.6
-#   bus    ruya-shell reads and may not call what is ruya-session's; ruya-library, ruya-platform and nobody call nothing
+#   bus    ruya-shell reads and may not call what is ruya-session's; ruya-platform (the saves door, RUY-2208) calls the
+#          seven methods it forwards, not DeleteVersion and nothing of ruya-session's; ruya-library and nobody call nothing
 #   life   a call starts it; with another profile it answers `again`, ends, and the call after that finds a new process;
 #          with nobody signed in it ends; 60 switches in a row are no fault and lose no answer. ruya-session is stopped
 #          meanwhile (it would sign the real profile in again); it adopts the apps that run when it starts
@@ -19,6 +20,11 @@
 #   uninstall  "Also delete saved data" (RUY-2244): ruya-store's uninstall without it leaves an app's data and versions; with
 #          it, right after the game ended, they are gone in two homes, one of them without a folder of the app, and none
 #          comes back; another app's versions stay. The second home is a folder that this mode makes and removes
+#   door   who is refused at the saves door, Platform1.SavesManage (RUY-2208): the ROM Manager and a third-party app, both
+#          launched by the console and called on their own connections, get `not-allowed` from every member, whatever the
+#          arguments; when ruya-saves starts again (the door then tells its app to read everything again) neither hears a
+#          signal of it. The admitted side needs the Saves app in the image (RUY-2214): host tests until then. It sources
+#          vm-platform-check.sh, which must be next to it with its helpers, as the queue copies them
 #   cut    a power cut during a game, first half: a game with one version is started again and saves, then THE MACHINE GOES
 #          OFF without a sync (sysrq o), 3 s after the result. QEMU ends; boot the same disk again, without a snapshot,
 #          and run the second half. On any other machine (its DMI vendor is not QEMU) it changes nothing and exits 2:
@@ -56,6 +62,7 @@ proc="${SAVES_PROC:-/proc}"
 sysrq="${SAVES_SYSRQ:-/proc/sysrq-trigger}"
 vendor="${SAVES_VENDOR:-/sys/class/dmi/id/sys_vendor}"
 steam=com.valvesoftware.Steam
+no_id=ffffffffffffffffffffffffffffffff  # of the form of a game's and a version's id, and nobody's
 stores=.local/state/ruyaos/saves
 deploys="${SAVES_DEPLOYS:-/var/lib/flatpak/app}"
 fail=0
@@ -110,7 +117,17 @@ check_bus() {
         # shellcheck disable=SC2086  # the words of one call
         expect "ruya-shell may not call ${what%% *}" "$(call ruya-shell $what)" 'Access denied|AccessDenied|not permitted|not-allowed'
     done
-    for who in ruya-library ruya-platform nobody; do
+    # The saves door (RUY-2208): exactly what it forwards.
+    for what in "ListGames suu x 0 1" "ListSlots ssuu x $no_id 0 1" "ListVersions ssuu x $no_id 0 1" "ListDamaged ssuu x org.example.A 0 1" \
+        "ListJobs s x" "Keep ss x $no_id" "SetKept ssb x $no_id true"; do
+        # shellcheck disable=SC2086  # the words of one call
+        expect "ruya-platform may call ${what%% *}" "$(call ruya-platform $what)" '"no-profile"'
+    done
+    for what in "DeleteVersion ss x $no_id" "SignedIn sasas x 0 0" "Forget s org.example.A"; do
+        # shellcheck disable=SC2086  # the words of one call
+        expect "ruya-platform may not call ${what%% *}" "$(call ruya-platform $what)" 'Access denied|AccessDenied|not permitted'
+    done
+    for who in ruya-library nobody; do
         expect "$who may not call it" "$(call "$who" ListGames suu vm-saves-check 0 1)" 'Access denied|AccessDenied|not permitted'
     done
 }
@@ -486,9 +503,63 @@ check_after() {
     if [ "$(reasons "$game" | head -1)" = "$(head -1 "$work/before")" ]; then pass "the played one is still there"; else bad "the played version is gone: '$(reasons "$game" | tr '\n' ' ')'"; fi
 }
 
+# door: the helpers are vm-platform-check.sh's (its manager door's, `mg_*`, `rm_launch`; its test apps A and B).
+door_refused() { # <label> <its probe's lines>: every member not-allowed, with both kinds of arguments
+    local got others
+    got="$(echo "$2" | grep '^manage ' | grep -v '^manage Register ')"
+    others="$(echo "$got" | grep -v ' not-allowed$')"
+    if [ "$(echo "$got" | grep -c .)" = 14 ] && [ -z "$others" ]; then ok "$1: each of the 7 members is not-allowed, twice"
+    else bad "$1: '$(echo $got)', want 7 members not-allowed, twice"; fi
+}
+door_clean() { stop_all "$image_app"; drop_apps; }
+check_door() {
+    local out mdir adir before stop_ms=2208 listener
+    echo "--- door: the ROM Manager and a third-party app at the saves door"
+    uid="$(id -u "$user")"
+    grep -qxF "$image_app roms.manage" "$manager_apps" && ok "manager-apps lists $image_app for its own door" || bad "$manager_apps does not list '$image_app roms.manage'"
+    setup_apps || return
+    runuser -u "$user" -- sh -c 'mkdir -p "$1" && printf "%s\n" "$2" > "$1/match"' _ "$(dirname "$(log_of "$appb")")" "type='signal',interface='$dest.SavesManage'"
+    rm_launch || return
+    mdir="$dir"
+    before="$(fp_instance_dir "$run_user/$uid" "$appa")"
+    out="$(launch "$appa")"; echo "$out" | grep -q '"ok"' && ok "Launch $appa" || { bad "Launch $appa: $out"; return; }
+    adir="$(mg_instance "$uid" "$appa" "$before")"
+    [ -n "$adir" ] || { bad "no instance of $appa"; return; }
+    out="$(launch "$appb")"; echo "$out" | grep -q '"ok"' && ok "Launch $appb" || bad "Launch $appb: $out"
+    mg_wait_out "$(log_of "$appb")" '^listening' && grep -q '^match ok ' "$(log_of "$appb")" && ok "B has a match rule for the door's signals" \
+        || bad "B does not listen: '$(tr '\n' ' ' < "$(log_of "$appb")" 2>&1)'"
+    mg_admitted "the ROM Manager is admitted at its own door" "$user" "$mdir" ok
+    mg_ask "$user" "$mdir" register "heard=$mg_wait" > "$work/heard.out" & listener=$!
+    mg_wait_out "$work/heard.out" '^manage Register ok$' && ok "the ROM Manager listens" || bad "the ROM Manager's Register: '$(tr '\n' ' ' < "$work/heard.out")'"
+    systemctl restart ruya-saves.service && ok "ruya-saves started again" || bad "cannot restart ruya-saves"
+    # These calls take the door longer than its signal to the apps it admits, so the fence behind them is after that signal.
+    door_refused "the ROM Manager" "$(mg_ask "$user" "$mdir" saves saves-invalid)"
+    door_refused "a third-party app" "$(mg_ask "$user" "$adir" saves saves-invalid)"
+    for out in "$(mg_scope "$mdir")" "$(scope_of "$appb")"; do
+        out="$(notify "$out" resume "$stop_ms")"; [ "$out" = 's "ok"' ] || bad "NotifyLifecycle resume: $out"
+    done
+    wait "$listener"
+    if grep -qx "resume $stop_ms" "$work/heard.out" && ! grep -qF SavesManage "$work/heard.out"; then ok "the ROM Manager heard no signal of the saves door"
+    else bad "the ROM Manager heard '$(tr '\n' ' ' < "$work/heard.out")', want the fence (resume $stop_ms) and no SavesManage"; fi
+    if mg_wait_out "$(log_of "$appb")" "^signal org[.]ruyaos[.]Platform1[.]Lifecycle[.]Resume $stop_ms\$" && ! grep '^signal ' "$(log_of "$appb")" | grep -qF SavesManage; then
+        ok "a third-party app with a match rule heard no signal of the saves door"
+    else bad "B heard '$(grep '^signal ' "$(log_of "$appb")" | tr '\n' ' ')', want the fence and no SavesManage"; fi
+    echo "info: the admitted side needs org.ruyaos.Saves in the image (RUY-2214); until then host tests and the conformance run show it"
+}
+
 case "$mode" in
+door)
+    # shellcheck source=vm-platform-check.sh
+    . "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
+    signed_in || exit 1
+    stop_all "$image_app"; drop_apps
+    trap door_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    check_door
+    door_clean; trap - EXIT TERM INT
+    left="$(mg_left | tr '\n' ' ')"
+    [ -z "$left" ] && ok "the VM is clean: no test app, no remote, no instance runs" || bad "left on the VM after the mode: $left" ;;
 check|unit|bus|life|versions|uninstall|cut|after) ;;
-*) echo "usage: $0 [check|unit|bus|life|versions|uninstall|cut|after]"; exit 2 ;;
+*) echo "usage: $0 [check|unit|bus|life|versions|uninstall|door|cut|after]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = unit ] && check_unit
 [ "$mode" = check ] || [ "$mode" = bus ] && check_bus

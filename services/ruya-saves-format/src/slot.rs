@@ -193,7 +193,7 @@ fn shown(object: &Value, key: &str, max: usize) -> Option<Option<String>> {
 }
 
 /// The rule of a title and a progress text: one plain, visible line of at most `max` characters.
-pub(crate) fn valid_text(s: &str, max: usize) -> bool {
+pub fn valid_text(s: &str, max: usize) -> bool {
     text::check_chars(s, max).is_ok() && text::check_plain(s, false).is_ok()
 }
 

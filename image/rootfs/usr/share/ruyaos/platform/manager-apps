@@ -1,14 +1,17 @@
-# The apps the manager door of Platform1 admits (org.ruyaos.Platform1.RomsManage,
-# docs/specs/00-overview.md ADR-048 A12 and A12.2). One Flatpak app id per line;
-# blank lines and lines starting with # are skipped; any other line fails the
-# whole file and the door admits nobody. First-party apps only (owner
-# 2026-11-29): every id is org.ruyaos.*, and an id is admitted only while its
-# instance is one the console launched (a live launch record of that id for
-# its profile and scope) from the image's own installation,
-# /usr/lib/ruyaos/flatpak/app/<id>/, with the image's runtime and the
-# console's context options only (ADR-048 A15.5 as amended by (l): the
-# [Instance] keys roms_manage::instance_keys_refusal reads). An app cannot
-# add itself: the file ships
-# with the image and updates with the OS. The developer mock reads this same
-# file (services/ruya-platform/src/mock.rs).
-org.ruyaos.RomManager
+# The apps the manager doors of Platform1 admit, and the door of each
+# (docs/specs/00-overview.md ADR-048 A12 and A12.2, ADR-067): one Flatpak app id
+# and its door per line. The doors are roms.manage (org.ruyaos.Platform1.RomsManage)
+# and saves.manage (org.ruyaos.Platform1.SavesManage); an app has one. Blank
+# lines and lines starting with # are skipped; any other line, an unknown door
+# or an id named twice fails the whole file and the doors admit nobody.
+# First-party apps only (owner 2026-11-29): every id is org.ruyaos.*, and an id
+# is admitted only while its instance is one the console launched (a live launch
+# record of that id for its profile and scope) from the image's own
+# installation, /usr/lib/ruyaos/flatpak/app/<id>/, with the image's runtime and
+# the console's context options only (ADR-048 A15.5 as amended by (l): the
+# [Instance] keys manager::instance_keys_refusal reads). An app cannot add
+# itself: the file ships with the image and updates with the OS. The developer
+# mock reads this same file (services/ruya-platform/src/mock.rs).
+org.ruyaos.RomManager roms.manage
+# In the image with RUY-2214; until then build-installation.sh lists it as NOT_BUILT.
+org.ruyaos.Saves saves.manage

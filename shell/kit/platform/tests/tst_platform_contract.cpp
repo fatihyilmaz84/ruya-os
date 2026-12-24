@@ -35,6 +35,7 @@ const QHash<QByteArray, QByteArray> KitOnly = {
 const QList<QPair<QString, QString>> Bound = {
     {QString::fromLatin1(LifecycleInterface), QStringLiteral("Lifecycle")},
     {QString::fromLatin1(RomsManageInterface), QStringLiteral("RomsManage")},
+    {QString::fromLatin1(SavesManageInterface), QStringLiteral("SavesManage")},
 };
 
 struct XmlMember
@@ -235,12 +236,13 @@ private slots:
             QCOMPARE(describe(args(m.out)), describe(x.out));
             if (m.kind == Kind::Method)
                 QVERIFY2(describe(x.out).startsWith(QLatin1String("status:s")), qPrintable(key + QStringLiteral(": status is not the first out-argument")));
-            if (*m.record) {
-                QVERIFY2(record(m.record), qPrintable(key + QStringLiteral(": no record table ") + QString::fromLatin1(m.record)));
-                const QString all = describe(args(m.in)) + QLatin1Char(' ') + describe(args(m.out));
-                QVERIFY2(all.contains(QLatin1String(":a{sv}")) || all.contains(QLatin1String(":aa{sv}")),
-                         qPrintable(key + QStringLiteral(" names a record but carries no a{sv}")));
-            }
+            const QStringList names = recordNames(m);
+            for (const QString &name : names)
+                QVERIFY2(record(name), qPrintable(key + QStringLiteral(": no record table ") + name));
+            // Of a method's answer or a signal, each argument that carries records has its name.
+            const QList<Arg> served = args(m.kind == Kind::Method ? m.out : m.in);
+            const auto carrying = std::count_if(served.cbegin(), served.cend(), [](const Arg &a) { return carriesRecords(a.signature); });
+            QVERIFY2(names.size() == carrying, qPrintable(key + QStringLiteral(" names another number of records than it carries")));
         }
     }
 
@@ -273,6 +275,10 @@ private slots:
             const QString name = QString::fromLatin1(r.name);
             QVERIFY2(m_xml.records.contains(name), qPrintable(QStringLiteral("no \"") + name + QStringLiteral(" record (a{sv}), keys:\" block in the XML")));
             QCOMPARE(describe(args(r.keys)), describe(m_xml.records.value(name)));
+            // A key that carries records names theirs, or they would reach QML unchecked.
+            const QList<Arg> keys = args(r.keys);
+            const bool carries = std::any_of(keys.cbegin(), keys.cend(), [](const Arg &k) { return carriesRecords(k.signature); });
+            QVERIFY2(carries == (record(QString::fromLatin1(r.nested)) != nullptr), qPrintable(name + QStringLiteral(": its nested record")));
         }
     }
 

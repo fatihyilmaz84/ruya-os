@@ -76,13 +76,13 @@ pub struct Identity {
     pub uid: u32,
     pub profile: String,
     /// What the `.flatpak-info` `[Instance]` says of how the instance was run, for the manager
-    /// door's admission (`roms_manage`, ADR-048 A15.5 as amended by l).
+    /// door's admission (`manager`, ADR-048 A15.5 as amended by l).
     pub instance: InstanceKeys,
 }
 
 /// The `[Instance]` keys of a `.flatpak-info` the manager door's admission reads (ADR-048 A15
 /// amendment l.2-4), as strings only, never looked up in the file system. Read here, in the one
-/// read of the file; what they must be is the door's (`roms_manage`). The instance id is not one
+/// read of the file; what they must be is the door's (`manager`). The instance id is not one
 /// of them: [`identify`] ties it to the caller's cgroup scope for every caller (l.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceKeys {

@@ -2,10 +2,10 @@
 //! key, and what each family is while the player has not chosen (unset). A key that is no
 //! family's is not a capability at all (`invalid-argument` at Manage, refused in a permission
 //! file). A family's default is a decision (ADR-022's tier-B list, ADR-046 point 4, ADR-048):
-//! "lifecycle" and "roms.manage" are allowed while unset; the ROM access families ask, so an app
-//! must ask the player and an unset key never turns into a silent no. "roms.manage" allows because
-//! its door admits only the image's manager apps and never a guest (ADR-048 A12.1); an admin may
-//! deny it per profile.
+//! "lifecycle", "roms.manage" and "saves.manage" are allowed while unset; the ROM access families ask, so an app
+//! must ask the player and an unset key never turns into a silent no. The two
+//! "manage" keys allow because their doors admit only the image's own apps (`manager.rs`, ADR-048 A12.1,
+//! ADR-067); "roms.manage" may be denied by an admin only, per profile.
 
 use ruya_ids::{valid_sha1, valid_system_id};
 use ruya_systems::Systems;
@@ -107,6 +107,9 @@ pub const ROMS_SYSTEM: &str = "roms.<system>";
 const ROMS_PREFIX: &str = "roms.";
 /// The ROM Manager's own capability: allowed while unset, only an admin changes it.
 pub const ROMS_MANAGE: &str = "roms.manage";
+/// The Saves app's own capability: allowed while unset. Each profile's saves are its own, so whoever is
+/// signed in may change it.
+pub const SAVES_MANAGE: &str = "saves.manage";
 
 /// Every family, in the order ListCapabilities lists them.
 pub const FAMILIES: &[Family] = &[
@@ -147,6 +150,12 @@ pub const FAMILIES: &[Family] = &[
         form: Form::Exact,
         unset: Unset::Allow,
         admin_only: true,
+    },
+    Family {
+        key: SAVES_MANAGE,
+        form: Form::Exact,
+        unset: Unset::Allow,
+        admin_only: false,
     },
 ];
 
@@ -218,6 +227,7 @@ mod tests {
             ("roms.allx", "roms.<system>"),
             ("roms.all", "roms.all"),
             ("roms.manage", ROMS_MANAGE),
+            ("saves.manage", SAVES_MANAGE),
         ] {
             assert_eq!(family(key).map(|f| f.key), Some(family_key), "{key}");
         }
@@ -253,12 +263,12 @@ mod tests {
 
     #[test]
     fn unset_is_allow_for_lifecycle_and_manage_and_ask_for_the_rom_access_families() {
-        for key in ["lifecycle", ROMS_MANAGE] {
+        for key in ["lifecycle", ROMS_MANAGE, SAVES_MANAGE] {
             assert_eq!(state_of(key, None), State::Allow, "{key}");
             assert_eq!(
                 state_of(key, Some(false)),
                 State::Deny,
-                "{key}: an admin may deny"
+                "{key}: a no counts"
             );
         }
         for key in [format!("rom.{SHA1}"), "roms.snes".into(), "roms.all".into()] {
