@@ -477,8 +477,8 @@
          "ok" when every installed app is in the list; else "failed" with no rows: an installation,
          its app folder or the system installation's repo/config is unreadable. A client that got
          "failed" knows nothing new and forgets nothing.
-         The bus policy lets root, the shell and ruya-platform call it; it is the one method of
-         Library1 that ruya-platform calls, for the permissions it stores. -->
+         The bus policy lets root, the shell, ruya-platform (for the permissions it stores) and
+         ruya-saves (the build and maker a kept version records) call it. -->
     <method name="InstalledApps">
       <arg name="status" type="s" direction="out"/>
       <arg name="apps" type="a(ssss)" direction="out"/>

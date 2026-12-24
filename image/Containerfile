@@ -36,6 +36,7 @@ RUN cd /src/services \
     && install -Dm755 target/release/ruya-devices /out/usr/bin/ruya-devices \
     && install -Dm755 target/release/ruya-library /out/usr/bin/ruya-library \
     && install -Dm755 target/release/ruya-gamedata /out/usr/bin/ruya-gamedata \
+    && install -Dm755 target/release/ruya-saves /out/usr/bin/ruya-saves \
     && install -Dm755 target/release/ruya-session /out/usr/bin/ruya-session \
     && install -Dm755 target/release/ruya-store /out/usr/bin/ruya-store \
     && install -Dm755 target/release/ruya-update /out/usr/bin/ruya-update \

@@ -1,0 +1,6 @@
+# The bus starts ruya-saves.service on a call (08-saves.md section 4.1); systemd runs it, Exec= never.
+[D-BUS Service]
+Name=org.ruyaos.Saves1
+Exec=/bin/false
+User=ruya-saves
+SystemdService=ruya-saves.service
