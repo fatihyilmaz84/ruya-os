@@ -98,6 +98,9 @@ struct State {
     stale: Vec<String>,
     /// The running job's controls (`run_next`).
     run: Option<RunCtl>,
+    /// The app the running job is about to deploy, and the metadata of that version: from the
+    /// ready hook's write to the end of the job. Changed only under the override lock.
+    next: Option<(String, String)>,
     /// Bytes and finished jobs per day (`GetDownloadStats`).
     ledger: Ledger,
     /// Why the kept ledger could not be read ("" when it could): it is then neither counted into
@@ -1003,7 +1006,9 @@ impl<F: Flatpak> Store<F> {
     /// Writes the app's whole override in one write (`overrides::render`): the sandbox floor of
     /// `metadata` and of the grants in `over` (the override there now), and `withdrawals`.
     /// Nothing is written when that is the override there already. The caller holds the override
-    /// lock. The one writer of restore, reset and the floor before a deploy.
+    /// lock. The one writer of restore, reset and the settling. While a job is about to deploy
+    /// another version of the app (`State::next`), what that version needs is written too
+    /// (`overrides::render_both`): the hook that wrote it does not run again before the deploy.
     fn write_whole(
         &self,
         id: &str,
@@ -1011,7 +1016,12 @@ impl<F: Flatpak> Store<F> {
         over: &str,
         withdrawals: &[String],
     ) -> Result<(), String> {
-        self.write_rendered(id, over, overrides::render(metadata, over, withdrawals)?)
+        let next = self.state().next.clone();
+        let keyfile = match next.filter(|(app, _)| app == id) {
+            Some((_, next)) => overrides::render_both(metadata, &next, over, withdrawals),
+            None => overrides::render(metadata, over, withdrawals),
+        }?;
+        self.write_rendered(id, over, keyfile)
     }
 
     /// Writes `keyfile` as the app's override, unless it is the one there already (`over`).
@@ -1054,7 +1064,10 @@ impl<F: Flatpak> Store<F> {
         let kept = Context::parse(&over).withdrawal_args();
         overrides::render_beside(metadata, running, &over, &kept)
             .and_then(|keyfile| self.write_rendered(id, &over, keyfile))
-            .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))
+            .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))?;
+        // Still under the override lock: no change comes between the write and this.
+        self.state().next = Some((id.to_owned(), metadata.to_owned()));
+        Ok(())
     }
 
     /// Settles the override for the version of `id` that is installed now (`overrides::settle_args`):
@@ -1500,6 +1513,7 @@ impl<F: Flatpak> Store<F> {
             | Operation::Update { id }
             | Operation::Rollback { id, .. } => {
                 let _held = self.overrides_held();
+                self.state().next = None;
                 self.settle_floor(id);
             }
         }
@@ -4808,6 +4822,137 @@ directory=launcher
             let job = s.list_jobs().into_iter().find(|j| j.id == end.1).unwrap();
             assert_ne!(job.status, Some(JobStatus::Ok), "{stop}");
             assert_eq!(s.flatpak.override_of(ESCAPER), WHOLE_FLOOR, "{stop}");
+        }
+    }
+
+    /// A restore and a reset, at every point of an update and of a rollback: what the installed and
+    /// the pending version need stays, and the key is given back.
+    #[test]
+    fn a_change_during_a_job_keeps_what_both_versions_need() {
+        const OLD: &str = "[Context]\nshared=network;\nfilesystems=~/Mods/a;\n";
+        const OLD_FLOOR: &str = "[Context]\nfilesystems=!~/Mods/a;\npersistent=Mods;\n";
+        const BOTH: &str = "[Context]\nfilesystems=!~/Mods/a;!xdg-documents/x;!~/Games/Heroic;\n\
+                            persistent=Games;Mods;\n";
+        let held = OLD_FLOOR.replace("[Context]\n", "[Context]\nshared=!network;\n");
+        let change = |s: &Store<FakeFlatpak>, reset: bool| {
+            let status = if reset {
+                s.reset_permissions(ESCAPER, true, &mut none)
+            } else {
+                s.restore_permission(ESCAPER, "network", true, &mut none)
+            };
+            assert_eq!(status, Status::Ok);
+            assert!(s.get_permissions(ESCAPER, &mut none).1.withdrawn.is_empty());
+            s.flatpak.override_of(ESCAPER)
+        };
+        for reset in [false, true] {
+            for rollback in [false, true] {
+                for phase in [
+                    "queued", "download", "before", "deployed", "failing", "over",
+                ] {
+                    let name = format!("reset {reset}, rollback {rollback}, {phase}");
+                    let s = nested_store(OLD, &held, NESTED);
+                    let job = if rollback {
+                        s.rollback(ESCAPER, "abcdef123456", &mut none)
+                    } else {
+                        s.update(ESCAPER, &mut none)
+                    };
+                    assert_eq!(job.0, Status::Ok, "{name}");
+                    if phase == "queued" {
+                        assert_eq!(change(&s, reset), OLD_FLOOR, "{name}");
+                    }
+                    if phase == "failing" {
+                        s.flatpak
+                            .fail_next(FlatpakError::Other("no space left".to_owned()));
+                    }
+                    let (seen, saw) = std::sync::mpsc::channel();
+                    let hook = s.clone();
+                    s.flatpak
+                        .at_step(usize::from(phase != "download"), move || {
+                            if phase == "deployed" {
+                                hook.flatpak.set_installed_metadata(ESCAPER, NESTED);
+                            }
+                            if !["queued", "over"].contains(&phase) {
+                                let _ = seen.send(change(&hook, reset));
+                            }
+                            if phase != "failing" {
+                                hook.flatpak.set_installed_metadata(ESCAPER, NESTED);
+                            }
+                        });
+                    drain(&s);
+                    let during = if phase == "deployed" {
+                        NESTED_FLOOR
+                    } else {
+                        BOTH
+                    };
+                    if let Ok(over) = saw.try_recv() {
+                        assert_eq!(over, during, "{name}");
+                    } else {
+                        assert!(["queued", "over"].contains(&phase), "{name}");
+                    }
+                    if phase == "over" {
+                        // The job is over: the installed version alone counts again.
+                        assert_eq!(change(&s, reset), NESTED_FLOOR, "{name}");
+                    } else {
+                        assert_eq!(s.flatpak.override_of(ESCAPER), during, "{name}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pending version is the running job's: another app's change does not see it, and it is
+    /// forgotten when the job ends without a deploy.
+    #[test]
+    fn a_pending_version_counts_for_its_app_and_its_job_only() {
+        const OTHER: &str = "org.ruya.Puzzle";
+        const OTHER_META: &str = "[Context]\nshared=network;\nfilesystems=~/Mods/a;\n";
+        for stop in ["fail", "cancel", "pause", "refuse"] {
+            let s = std::sync::Arc::new(store(
+                fake()
+                    .with_app("ruyaos", ESCAPER, 1)
+                    .with_installed("ruyaos", ESCAPER, 1)
+                    .with_update(ESCAPER)
+                    .with_installed_metadata(ESCAPER, NEITHER)
+                    .with_metadata(ESCAPER, NESTED)
+                    .with_installed("ruyaos", OTHER, 1)
+                    .with_installed_metadata(OTHER, OTHER_META)
+                    .with_override(OTHER, "[Context]\nshared=!network;\n")
+                    .with_progress(&[50, 100]),
+            ));
+            let end = s.update(ESCAPER, &mut none);
+            let id = end.1.clone();
+            if stop == "refuse" {
+                s.flatpak
+                    .set_metadata(ESCAPER, "[Context]\nfilesystems=~/Games;~/Games/Heroic;\n");
+            } else {
+                let hook = s.clone();
+                s.flatpak.at_step(0, move || {
+                    assert_eq!(
+                        hook.restore_permission(OTHER, "network", true, &mut none),
+                        Status::Ok
+                    );
+                    match stop {
+                        "cancel" => assert_eq!(hook.cancel_job(&id, &mut none), Status::Ok),
+                        "pause" => assert_eq!(hook.pause_job(&id, &mut none), Status::Ok),
+                        _ => {}
+                    }
+                });
+            }
+            if stop == "fail" {
+                s.flatpak
+                    .fail_next(FlatpakError::Other("no space left".to_owned()));
+            }
+            drain(&s);
+            if stop != "refuse" {
+                assert_eq!(
+                    s.flatpak.override_of(OTHER),
+                    "[Context]\nfilesystems=!~/Mods/a;\npersistent=Mods;\n",
+                    "{stop}"
+                );
+            }
+            assert_eq!(s.state().next, None, "{stop}");
+            assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+            assert_eq!(s.flatpak.override_of(ESCAPER), "", "{stop}");
         }
     }
 

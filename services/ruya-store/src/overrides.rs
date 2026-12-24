@@ -416,6 +416,25 @@ pub fn render_beside(
     Ok(out)
 }
 
+/// [`render`] for a change of permissions while a job is about to deploy `next` over the installed
+/// version, whose metadata is `installed`: the override [`render`] writes for the installed version
+/// with `withdrawals`, and what `next` needs beside it ([`render_beside`]), because either of the
+/// two may be the one that runs under it.
+pub fn render_both(
+    installed: &str,
+    next: &str,
+    over: &str,
+    withdrawals: &[String],
+) -> Result<String, String> {
+    let now = render(installed, over, withdrawals)?;
+    render_beside(
+        next,
+        installed,
+        over,
+        &Context::parse(&now).withdrawal_args(),
+    )
+}
+
 /// What is left of the withdrawals of an override (`over`) for the version installed now, whose
 /// metadata reads as `metadata`: without the negations that lie inside a folder it keeps, each an
 /// empty folder that loses what the app writes there (amendment (o) point 6), and without the
