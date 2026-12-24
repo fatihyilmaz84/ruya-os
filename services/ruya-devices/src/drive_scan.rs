@@ -533,7 +533,7 @@ impl ScanSource for FakeTree {
                 let mut listing = Listing {
                     names: Vec::new(),
                     skipped,
-                    truncated: false,
+                    ..Listing::default()
                 };
                 for (i, name) in names.iter().enumerate() {
                     if i >= max || ((i + 1) % CHECK_EVERY == 0 && stop()) {
@@ -1232,8 +1232,7 @@ mod tests {
                 } else {
                     vec![]
                 },
-                skipped: 0,
-                truncated: false,
+                ..Listing::default()
             })
         }
         fn stat(&self, path: &str) -> Result<Meta, String> {

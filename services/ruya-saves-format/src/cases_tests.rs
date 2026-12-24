@@ -79,13 +79,14 @@ fn read_as_a_game(files: &dyn Files, kind: SlotKind, accepts: &[&str]) -> (Strin
     if !fits(&found.current) {
         return says("unsupported");
     }
-    if found.current.is_whole(files, FOLDER, kind) {
+    let whole = |g: &Generation| g.is_whole(files, FOLDER, kind).expect("readable");
+    if whole(&found.current) {
         return ("current".to_owned(), Some(found.current.n));
     }
     match found.previous {
         None => says("damaged"),
         Some(g) if !fits(&g) => says("unsupported"),
-        Some(g) if g.is_whole(files, FOLDER, kind) => ("previous".to_owned(), Some(g.n)),
+        Some(ref g) if whole(g) => ("previous".to_owned(), Some(g.n)),
         Some(_) => says("damaged"),
     }
 }

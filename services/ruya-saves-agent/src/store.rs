@@ -7,8 +7,8 @@ use std::io;
 use ruya_fs::walk::join;
 use ruya_fs::{Kind, Space};
 use ruya_ids::{entry_id_from, valid_entry_id, ENTRY_ID_BYTES};
-use ruya_saves_format::files::Files;
-use ruya_saves_format::limits::{MAX_MANIFEST, MAX_NUMBER, MAX_VERSIONS};
+use ruya_saves_format::files::{is_no_file, Files};
+use ruya_saves_format::limits::{MAX_MANIFEST, MAX_NUMBER, MAX_VERSIONS, NUMBER_GAP};
 use ruya_saves_format::manifest::{self, Found, Manifest, MANIFEST_JSON};
 
 use crate::retention::Entry;
@@ -98,13 +98,23 @@ impl Stored {
     }
 }
 
+/// Whether all versions of a store were seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    All,
+    /// There are more than are read.
+    TooMany,
+    /// The disk gave an error in the place of a name.
+    Unreadable,
+}
+
 /// The versions of `app` in its store, newest first, and whether that is all of them. The files a
 /// manifest lists are checked and then dropped, so that many big ones fit in memory.
-pub fn versions<F: Files>(store: &F, app: &str) -> io::Result<(Vec<Stored>, bool)> {
-    let (ids, all) = ids(store)?;
+pub fn versions<F: Files>(store: &F, app: &str) -> io::Result<(Vec<Stored>, Seen)> {
+    let (ids, seen) = ids(store)?;
     let mut found: Vec<Stored> = ids.iter().filter_map(|id| read(store, app, id)).collect();
     newest_first(&mut found);
-    Ok((found, all))
+    Ok((found, seen))
 }
 
 /// The version `id`; `None` without a manifest: no version, but what a cut run left ([`sweep`]).
@@ -134,25 +144,34 @@ pub fn read_again<F: Files>(store: &F, app: &str, versions: &mut Vec<Stored>, id
 }
 
 /// The folders in `versions` that have a version's name, and whether that is all of them.
-fn ids<F: Files>(store: &F) -> io::Result<(Vec<String>, bool)> {
+fn ids<F: Files>(store: &F) -> io::Result<(Vec<String>, Seen)> {
     match store.kind(VERSIONS)? {
-        None => return Ok((Vec::new(), true)),
+        None => return Ok((Vec::new(), Seen::All)),
         Some(Kind::Dir) => {}
         Some(_) => return Err(ruya_fs::not_a_folder(VERSIONS)),
     }
     let listing = store.list(VERSIONS, MAX_VERSIONS, &|| false);
     let listing = listing.map_err(io::Error::other)?;
+    let seen = match (listing.failed, listing.truncated) {
+        (0, false) => Seen::All,
+        (0, true) => Seen::TooMany,
+        _ => Seen::Unreadable,
+    };
     let mut names = listing.names;
     // A link or a file with such a name is nobody's version: it is neither read nor removed.
     // One that cannot be looked at is there all the same: its manifest will not be read either.
     let may_be = |id: &str| matches!(store.kind(&folder_of(id)), Ok(Some(Kind::Dir)) | Err(_));
     names.retain(|name| valid_entry_id(name) && may_be(name));
-    Ok((names, !listing.truncated))
+    Ok((names, seen))
 }
 
 /// Whether there is a version `id`, read with the others or not.
-pub fn is_there<F: Files>(store: &F, id: &str) -> bool {
-    matches!(store.kind(&manifest_of(id)), Ok(Some(_)))
+pub fn is_there<F: Files>(store: &F, id: &str) -> io::Result<bool> {
+    match store.kind(&manifest_of(id)) {
+        Ok(kind) => Ok(kind.is_some()),
+        Err(e) if is_no_file(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether there is surely no version `id`: its manifest is not there, whatever else is.
@@ -179,10 +198,16 @@ pub fn new_id<S: Store>(store: &S) -> io::Result<String> {
     Ok(entry_id_from(store.random()?))
 }
 
-/// The number of a new version: one above the highest.
+/// The number of a new version: one above the highest. A manifest that cannot be read may hold a higher
+/// one and be read again tomorrow, so each of them leaves a gap: one version may have been numbered above
+/// the gap that another one left. Near the end of the numbers a gap is half of what is left.
 pub fn next_n(versions: &[Stored]) -> u64 {
-    let highest = versions.iter().filter_map(|v| v.entry()).map(|e| e.n).max();
-    highest.map_or(1, |n| (n + 1).min(MAX_NUMBER))
+    let numbers = versions.iter().filter_map(Stored::entry).map(|e| e.n);
+    let highest = numbers.max().unwrap_or(0);
+    let unread = versions.iter().filter(|v| v.found == Found::Damaged);
+    let gap = (unread.count() as u64).saturating_mul(NUMBER_GAP);
+    let left = MAX_NUMBER.saturating_sub(highest);
+    (highest + gap.min(left / 2).max(1)).min(MAX_NUMBER)
 }
 
 /// Makes the folder `id`, whose files are copied, a version. Everything it names is flushed before the

@@ -2,13 +2,13 @@
 //! looked at again, the copies hashed, all of it flushed, the manifest written last. The hash is the
 //! cost (`scripts/spikes/saves-agent/RESULTS.md` §5); the copies take no room until the game writes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, ErrorKind};
 
 use ruya_fs::walk::{join, ScanSource as _};
 use ruya_fs::Kind;
 use ruya_play_format::sha256_hex;
-use ruya_saves_format::files::Files;
+use ruya_saves_format::files::{is_no_file, Files};
 use ruya_saves_format::limits::{profile_limit, MAX_KEPT, MAX_PICTURE, MAX_VERSION, MIN_FREE};
 use ruya_saves_format::manifest::{Build, FileRecord, Manifest, Reason, SlotRecord, FORMAT};
 use ruya_saves_format::slot::{self, Generation, Slot, SlotKind};
@@ -58,12 +58,9 @@ impl Stop {
     /// An error of a copy. The app's folder is the app's: a file that is gone, a link in its place or one
     /// that grew is a change; anything else is the disk's.
     fn copy(e: io::Error) -> Stop {
-        match e.kind() {
-            ErrorKind::NotFound
-            | ErrorKind::InvalidInput
-            | ErrorKind::InvalidData
-            | ErrorKind::NotADirectory => Stop::Changed,
-            _ => Stop::io(e),
+        match is_no_file(&e) {
+            true => Stop::Changed,
+            false => Stop::io(e),
         }
     }
 
@@ -75,9 +72,13 @@ impl Stop {
     }
 }
 
+/// The files that could not be read while a version was made, by their place in the app's folder.
+type Unread = BTreeSet<String>;
+
 /// The fingerprint of what a version would take: equal when nothing differs in path, size, times and
-/// inode.
-pub fn fingerprint(sources: &[Source]) -> String {
+/// inode. With the files that could not be read, so that the same files are looked at again: the next
+/// time they may be.
+fn fingerprint(sources: &[Source], unread: &Unread) -> String {
     let mut text = String::new();
     for s in sources {
         text.push_str(&format!(
@@ -88,6 +89,9 @@ pub fn fingerprint(sources: &[Source]) -> String {
             s.changed,
             s.ino
         ));
+    }
+    for at in unread {
+        text.push_str(&format!("{at}\0unread\n"));
     }
     sha256_hex(text.as_bytes())
 }
@@ -103,7 +107,12 @@ fn newest<'a>(versions: &'a [Stored], game: &Game) -> Option<(&'a str, &'a Manif
 
 /// Whether anything of `game` differs from its newest version.
 pub fn is_changed(versions: &[Stored], game: &Game) -> bool {
-    newest(versions, game).is_none_or(|(_, m)| m.sources != fingerprint(&game.sources))
+    newest(versions, game).is_none_or(|(_, m)| m.sources != seen_now(game))
+}
+
+/// The fingerprint of `game` as it was found, all of it readable for all that is known.
+fn seen_now(game: &Game) -> String {
+    fingerprint(&game.sources, &Unread::new())
 }
 
 /// Makes a version of `game`, as it was found. When its files change meanwhile it is read once more.
@@ -170,15 +179,8 @@ fn attempt<S: Store>(
     if game.too_large {
         return Err(Stop::With(Status::TooLarge));
     }
-    if let Some((id, same)) = newest(versions, game) {
-        if same.sources == fingerprint(&game.sources) {
-            if by_the_player && !same.kept {
-                // The copy the player asks for is there already: it is kept from now on.
-                keep(store, wanted.app, versions, id).map_err(Stop::With)?;
-                return Ok((Status::Ok, id.to_owned()));
-            }
-            return Ok((Status::Unchanged, id.to_owned()));
-        }
+    if !is_changed(versions, game) {
+        return unchanged(store, game, versions, wanted);
     }
     if game.sources.is_empty() {
         // Slots there are, but no `slot.json` among them that can be read.
@@ -192,12 +194,33 @@ fn attempt<S: Store>(
     }
     let id = store::new_id(store).map_err(Stop::io)?;
     let made = fill(store, app, game, versions, wanted, now, &id);
-    if made.is_err() {
+    if !matches!(made, Ok(Filled::Whole)) {
         // Best effort: without a manifest it is no version, and the next run sweeps it. A manifest whose
         // write failed late may be there, so it goes first.
         let _ = store::remove(store, &id);
     }
-    made.map(|()| (Status::Ok, id))
+    match made? {
+        Filled::Whole => Ok((Status::Ok, id)),
+        Filled::Same => unchanged(store, game, versions, wanted),
+    }
+}
+
+/// The newest version of `game` holds what there is. The copy the player asks for is there already: it is
+/// kept from now on.
+fn unchanged<S: Store>(
+    store: &S,
+    game: &Game,
+    versions: &[Stored],
+    wanted: &Wanted,
+) -> Result<(Status, String), Stop> {
+    let Some((id, same)) = newest(versions, game) else {
+        return Err(Stop::Changed);
+    };
+    if wanted.reason != Reason::Kept || same.kept {
+        return Ok((Status::Unchanged, id.to_owned()));
+    }
+    keep(store, wanted.app, versions, id).map_err(Stop::With)?;
+    Ok((Status::Ok, id.to_owned()))
 }
 
 /// Whether the player may keep one more version of `game`.
@@ -269,6 +292,14 @@ fn has_room<S: Store>(
     }
 }
 
+/// What became of the copies of a version.
+enum Filled {
+    /// A version.
+    Whole,
+    /// Nothing: the newest version has all of them, and what could not be read then cannot be now.
+    Same,
+}
+
 /// Copies, checks and commits the version `id`.
 fn fill<S: Store>(
     store: &S,
@@ -278,13 +309,23 @@ fn fill<S: Store>(
     wanted: &Wanted,
     now: &Now,
     id: &str,
-) -> Result<(), Stop> {
+) -> Result<Filled, Stop> {
     let to = store::folder_of(id);
-    let mut modes = Vec::with_capacity(game.sources.len());
+    let mut copies = Copies {
+        store,
+        app,
+        to: &to,
+        unread: Unread::new(),
+    };
+    let mut taken = Taken::new();
     for source in &game.sources {
         let at = source.at();
-        let copied = store.copy(app, &at, &join(&to, &at), source.size);
-        modes.push(copied.map_err(Stop::copy)?);
+        match copies.copy(&at, source.size)? {
+            Some(mode) => taken.insert(at, (source.clone(), mode)),
+            // A block is never copied in part.
+            None if game.game.is_none() => return Err(Stop::With(Status::Unreadable)),
+            None => None,
+        };
     }
     // The second look: the same files, none written, replaced, added or gone since the first. What it
     // sees is no older than every copy, so equal looks mean that the copies are of one moment.
@@ -310,24 +351,19 @@ fn fill<S: Store>(
         bytes: 0,
         states_left_out: game.states_left_out,
         slots_left_out: game.more_slots.clone(),
-        sources: fingerprint(&game.sources),
+        sources: String::new(),
         slots: Vec::new(),
         files: Vec::new(),
     };
-    let copies = Copies {
-        store,
-        app,
-        to: &to,
-    };
     match &game.game {
         None => {
-            for (source, mode) in game.sources.iter().zip(modes) {
-                copies.file(&mut manifest, source, mode)?;
+            for (source, mode) in game.sources.iter().filter_map(|s| taken.get(&s.at())) {
+                if !copies.file(&mut manifest, source, *mode)? {
+                    return Err(Stop::With(Status::Unreadable));
+                }
             }
         }
         Some(name) => {
-            let taken = game.sources.iter().zip(modes);
-            let taken: Taken = taken.map(|(s, mode)| (s.at(), (s.clone(), mode))).collect();
             let kinds = |s: &&LiveSlot| s.kind == SlotKind::Save || !game.states_left_out;
             for slot in &game.slots {
                 match kinds(&slot) {
@@ -340,8 +376,13 @@ fn fill<S: Store>(
             }
         }
     }
+    manifest.sources = fingerprint(&game.sources, &copies.unread);
+    if newest(versions, game).is_some_and(|(_, m)| m.sources == manifest.sources) {
+        return Ok(Filled::Same);
+    }
     let bytes = manifest.encode().ok_or(Stop::With(Status::TooLarge))?;
-    store::commit(store, id, &bytes).map_err(Stop::io)
+    store::commit(store, id, &bytes).map_err(Stop::io)?;
+    Ok(Filled::Whole)
 }
 
 /// A copied file: what its source was, and its permission bits.
@@ -364,9 +405,42 @@ struct Copies<'a, S: Store> {
     app: &'a S::App,
     /// The version's folder.
     to: &'a str,
+    unread: Unread,
 }
 
 impl<S: Store> Copies<'_, S> {
+    /// Copies the file `at` of the app. `None` when it is the app's file that cannot be read, and not the
+    /// store that cannot be written: that costs its slot alone, never the game's others.
+    fn copy(&mut self, at: &str, limit: u64) -> Result<Option<u32>, Stop> {
+        let to = join(self.to, at);
+        let failed = match self.store.copy(self.app, at, &to, limit) {
+            Ok(mode) => return Ok(Some(mode)),
+            Err(e) => match Stop::copy(e) {
+                Stop::Failed(e) => e,
+                stop => return Err(stop),
+            },
+        };
+        // The error does not say whose it is, so the file is read alone.
+        match self.app.hash(at, limit) {
+            Ok(_) => Err(Stop::Failed(failed)),
+            Err(e) if is_no_file(&e) => Err(Stop::Changed),
+            Err(e) => {
+                self.cannot_read(at, &e);
+                // The copy may have ended in the middle.
+                self.store.remove(&to).map_err(Stop::io)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn cannot_read(&mut self, at: &str, e: &dyn std::fmt::Display) {
+        eprintln!(
+            "ruya-saves-agent: {at:?} cannot be read: {:?}",
+            e.to_string()
+        );
+        self.unread.insert(at.to_owned());
+    }
+
     /// Names a copy in the manifest.
     fn record(
         &self,
@@ -390,21 +464,36 @@ impl<S: Store> Copies<'_, S> {
         Ok(())
     }
 
-    /// Hashes the copy of `source` and names it in the manifest.
-    fn file(&self, manifest: &mut Manifest, source: &Source, mode: u32) -> Result<(), Stop> {
-        let copy = join(self.to, &source.at());
-        match self.store.hash(&copy, source.size).map_err(Stop::io)? {
-            Some((sha256, size)) if size == source.size => {
-                self.record(manifest, source, mode, sha256)
+    /// Hashes the copy of `source` and names it in the manifest; `false` when it cannot be read (a reflink
+    /// is the same bytes on the disk as the app's file).
+    fn file(&mut self, manifest: &mut Manifest, source: &Source, mode: u32) -> Result<bool, Stop> {
+        let at = source.at();
+        match self.store.hash(&join(self.to, &at), source.size) {
+            Ok(Some((sha256, size))) if size == source.size => {
+                self.record(manifest, source, mode, sha256)?;
+                Ok(true)
             }
-            _ => Err(Stop::Changed),
+            Ok(_) => Err(Stop::Changed),
+            Err(e) => {
+                self.cannot_read(&at, &e);
+                Ok(false)
+            }
         }
+    }
+
+    /// Whether the copied data of the write `of` in the slot folder `below` is whole.
+    fn is_whole(&mut self, of: &Generation, below: &str, kind: SlotKind) -> bool {
+        let whole = of.is_whole(self.store, &join(self.to, below), kind);
+        whole.unwrap_or_else(|e| {
+            self.cannot_read(&join(below, &of.data_name()), &e);
+            false
+        })
     }
 
     /// One slot: its `slot.json`, and the write in it that is whole, the last one or the one before. A slot
     /// without one is left out and its copies are removed.
     fn slot(
-        &self,
+        &mut self,
         manifest: &mut Manifest,
         game: &str,
         live: &LiveSlot,
@@ -413,35 +502,47 @@ impl<S: Store> Copies<'_, S> {
         let below = slot_folder(live.kind, game, &live.slot);
         let copy = join(self.to, &below);
         let mine = |file: &str| taken.get(&join(&below, file)).cloned();
+        let store = self.store;
         let left_out = |manifest: &mut Manifest| {
             manifest.slots_left_out.push(live.name());
-            self.store.remove(&copy).map_err(Stop::io)
+            store.remove(&copy).map_err(Stop::io)
         };
-        let (Ok(found), Some(json)) = (
-            slot::read(self.store, &copy, live.kind),
-            mine(slot::SLOT_JSON),
-        ) else {
+        let Some(json) = mine(slot::SLOT_JSON) else {
             return left_out(manifest);
+        };
+        let found = match slot::read(store, &copy, live.kind) {
+            Ok(found) => found,
+            Err(fault) => {
+                // The same file was a sound one when the app's folder was looked at.
+                self.cannot_read(&json.0.at(), &format!("{fault:?}"));
+                return left_out(manifest);
+            }
         };
         let last = &found.current;
         let write = match mine(&last.data_name()) {
-            Some(data) if last.is_whole(self.store, &copy, live.kind) => Write {
+            Some(data) if self.is_whole(last, &below, live.kind) => Write {
                 of: last,
                 previous: false,
                 data,
                 picture: mine(&last.picture_name()),
             },
-            _ => match self.before(&found, live.kind, &below, &copy)? {
+            _ => match self.before(&found, live.kind, &below)? {
                 Some(before) => before,
                 None => return left_out(manifest),
             },
         };
-        self.file(manifest, &json.0, json.1)?;
+        if !self.file(manifest, &json.0, json.1)? {
+            return left_out(manifest);
+        }
         // Its hash was compared with the one in slot.json: it is not read twice.
         let (data, mode) = &write.data;
         self.record(manifest, data, *mode, write.of.sha256.clone())?;
         if let Some((source, mode)) = write.picture {
-            self.file(manifest, &source, mode)?;
+            if !self.file(manifest, &source, mode)? {
+                // A save without its picture is a whole save.
+                let picture = join(self.to, &source.at());
+                store.remove(&picture).map_err(Stop::io)?;
+            }
         }
         let record = SlotRecord::new(live.kind, &live.slot, write.of, write.previous);
         manifest.slots.push(record);
@@ -451,26 +552,26 @@ impl<S: Store> Copies<'_, S> {
 
     /// The write before the last one, copied in its place when it is whole.
     fn before<'s>(
-        &self,
+        &mut self,
         found: &'s Slot,
         kind: SlotKind,
         below: &str,
-        copy: &str,
     ) -> Result<Option<Write<'s>>, Stop> {
         let last = &found.current;
         for name in [last.data_name(), last.picture_name()] {
-            self.store.remove(&join(copy, &name)).map_err(Stop::io)?;
+            let copy = join(self.to, &join(below, &name));
+            self.store.remove(&copy).map_err(Stop::io)?;
         }
         let Some(of) = &found.previous else {
             return Ok(None);
         };
         let data = self.one(below, &of.data_name(), of.size)?;
-        let Some(data) = data.filter(|_| of.is_whole(self.store, copy, kind)) else {
+        let Some(data) = data.filter(|_| self.is_whole(of, below, kind)) else {
             return Ok(None);
         };
-        let picture = match of.picture_in(self.app, below) {
-            Some(name) => self.one(below, &name, MAX_PICTURE)?,
-            None => None,
+        let picture = match of.picture {
+            true => self.one(below, &of.picture_name(), MAX_PICTURE)?,
+            false => None,
         };
         Ok(Some(Write {
             of,
@@ -482,16 +583,25 @@ impl<S: Store> Copies<'_, S> {
 
     /// Copies one more file of the slot folder `below`; `None` when it is not a file of at most `limit`
     /// bytes. (Data of a wrong size fails its check.)
-    fn one(&self, below: &str, name: &str, limit: u64) -> Result<Option<Copied>, Stop> {
+    fn one(&mut self, below: &str, name: &str, limit: u64) -> Result<Option<Copied>, Stop> {
         let at = join(below, name);
-        let meta = self.app.stat(&at).ok();
-        let Some(meta) = meta.filter(|m| m.kind == Kind::File && m.size <= limit) else {
-            return Ok(None);
+        let meta = match self.app.stat(&at) {
+            Ok(meta) if meta.kind == Kind::File && meta.size <= limit => meta,
+            Ok(_) => return Ok(None),
+            Err(e) => {
+                if !matches!(self.app.kind(&at), Ok(None)) {
+                    self.cannot_read(&at, &e);
+                }
+                return Ok(None);
+            }
         };
-        let copied = self.store.copy(self.app, &at, &join(self.to, &at), limit);
-        match copied.map_err(Stop::copy) {
-            Ok(mode) => Ok(Source::at_path(&at, &meta).map(|source| (source, mode))),
-            Err(Stop::Changed) => Ok(None),
+        match self.copy(&at, limit) {
+            Ok(mode) => Ok(mode.and_then(|mode| Some((Source::at_path(&at, &meta)?, mode)))),
+            Err(Stop::Changed) => {
+                let copy = join(self.to, &at);
+                self.store.remove(&copy).map_err(Stop::io)?;
+                Ok(None)
+            }
             Err(other) => Err(other),
         }
     }

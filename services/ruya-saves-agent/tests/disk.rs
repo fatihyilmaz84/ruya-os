@@ -340,6 +340,47 @@ mod linux {
         assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
     }
 
+    /// One slot whose data nobody may read, beside a sound one and things that are no slots.
+    #[test]
+    fn a_save_that_cannot_be_read_costs_its_slot_alone() {
+        let home = Home::with_app();
+        for slot in ["one", "two"] {
+            let sha256 = ruya_play_format::sha256_hex(slot.as_bytes());
+            let json = format!(
+                r#"{{"format":1,"current":{{"n":1,"saved_at":5,"size":3,"sha256":"{sha256}"}}}}"#
+            );
+            let at = format!("data/saves/main/{slot}");
+            home.file(&format!("{at}/data-1"), slot.as_bytes());
+            home.file(&format!("{at}/slot.json"), json.as_bytes());
+        }
+        home.file("data/states", b"no folder");
+        let odd = std::os::unix::ffi::OsStrExt::from_bytes(b"\xff");
+        let odd: &OsStr = odd;
+        fs::create_dir(home.app().join("data/saves/main").join(odd)).expect("mkdir");
+        let request = format!(
+            r#"{{"verb":"version","app":"{APP}","reason":"played","others":0,"clock_trusted":true}}"#
+        );
+        let slots = |answer: &Value| {
+            let line = &answer["versions"][0];
+            let slots = line["slots"].as_array().expect("slots").iter();
+            let names: Vec<_> = slots.map(|s| s["slot"].to_string()).collect();
+            (names.join(" "), line["slots_left_out"].clone())
+        };
+        {
+            let _closed = Closed::new(home.app().join("data/saves/main/one/data-1"));
+            let answer = home.ask(&request);
+            assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
+            assert_eq!(answer["left_out"]["unreadable"], false);
+            assert_eq!(slots(&answer), (r#""two""#.to_owned(), 1.into()));
+            assert!(!home.folder(&answer, 0).join("data/saves/main/one").exists());
+            let again = home.ask(&request);
+            assert_eq!(again["made"][0]["status"], "unchanged", "{again}");
+        }
+        let answer = home.ask(&request);
+        assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
+        assert_eq!(slots(&answer), (r#""one" "two""#.to_owned(), 0.into()));
+    }
+
     #[test]
     fn no_link_is_followed_in_the_store() {
         let home = Home::with_app();

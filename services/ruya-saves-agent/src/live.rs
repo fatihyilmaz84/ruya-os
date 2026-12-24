@@ -7,16 +7,18 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ruya_fs::walk::{join, walk_every_name, Limits, Meta};
-use ruya_fs::Kind;
+use ruya_fs::{Kind, NotFollowed};
 use ruya_play_format::runner::{prefix_rel, PROTON_REL};
 use ruya_play_format::state;
-use ruya_saves_format::files::Files;
+use ruya_saves_format::files::{is_no_file, Files};
 use ruya_saves_format::limits::{
     MAX_DEPTH, MAX_FILES, MAX_GAMES, MAX_SLOTS, MAX_VERSION, MAX_WITH_STATES,
 };
 use ruya_saves_format::manifest::{Root, SlotName};
 use ruya_saves_format::names::{valid_game, valid_path, valid_slot};
 use ruya_saves_format::slot::{self, Fault, Slot, SlotKind, SLOT_JSON};
+
+use crate::store::Seen;
 
 /// A walk of one app's block ends after this, whatever it has seen.
 const WALK_TIME: Duration = Duration::from_secs(10);
@@ -116,6 +118,12 @@ pub struct LeftOut {
 }
 
 impl LeftOut {
+    /// What of the store's versions was `seen`.
+    pub fn of_store(&mut self, seen: Seen) {
+        self.versions = seen != Seen::All;
+        self.unreadable |= seen == Seen::Unreadable;
+    }
+
     pub fn any(&self) -> bool {
         self.games || self.slots || self.files || self.versions || self.unreadable
     }
@@ -195,11 +203,14 @@ struct Names {
     truncated: bool,
     /// The folder or an entry of it could not be read, or the folder is a link.
     unreadable: bool,
+    /// Something is there that is no slot and no game, whatever it is, but would be a part of a block that
+    /// a version cannot hold: a name that is not UTF-8, or a file in the place of the folder.
+    odd: bool,
 }
 
 impl Names {
     fn all(&self) -> bool {
-        !self.truncated && !self.unreadable
+        !self.truncated && !self.unreadable && !self.odd
     }
 }
 
@@ -223,10 +234,17 @@ impl<'a, F: Files> Look<'a, F> {
 
     /// The names in `folder`; none when it is not there. A link is not followed.
     fn names(&mut self, folder: &str) -> Names {
+        let no_folder = Names {
+            odd: true,
+            ..Names::default()
+        };
         let listed = match self.files.kind(folder) {
             Ok(None) => return Names::default(),
             Ok(Some(Kind::Dir)) => self.files.list(folder, self.entries, &|| false).ok(),
-            _ => None,
+            Ok(Some(Kind::File | Kind::Other)) => return no_folder,
+            // A folder above it is none.
+            Err(e) if is_no_file(&e) && !NotFollowed::is(&e) => return no_folder,
+            Ok(Some(Kind::Link)) | Err(_) => None,
         };
         let Some(mut listing) = listed else {
             if self.is_gone(folder) {
@@ -239,12 +257,15 @@ impl<'a, F: Files> Look<'a, F> {
             };
         };
         self.left_out.files |= listing.truncated;
-        self.entries = (self.entries).saturating_sub(listing.names.len() + listing.skipped);
+        let seen = listing.names.len() + listing.skipped + listing.failed;
+        self.entries = self.entries.saturating_sub(seen);
+        self.left_out.unreadable |= listing.failed > 0;
         listing.names.sort();
         Names {
             names: listing.names,
             truncated: listing.truncated,
-            unreadable: listing.skipped > 0,
+            unreadable: listing.failed > 0,
+            odd: listing.skipped > 0,
         }
     }
 

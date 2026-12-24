@@ -1,13 +1,15 @@
 //! One save slot as an app leaves it (08 §2.2): a folder with a `slot.json` that names the last write
 //! and, when it was whole, the one before it. The console only reads it.
 
+use std::io;
+
 use serde::{Deserialize, Serialize};
 
 use ruya_fs::walk::join;
 use ruya_fs::Kind;
 use ruya_play_format::text;
 
-use crate::files::Files;
+use crate::files::{is_no_file, Files};
 use crate::json::{self, Value};
 use crate::limits::{MAX_PICTURE, MAX_SAVE, MAX_SLOT_JSON, MAX_STATE, PROGRESS_CHARS, TITLE_CHARS};
 use crate::names::{valid_compat, valid_system};
@@ -91,7 +93,7 @@ pub struct Generation {
 pub fn read<F: Files + ?Sized>(files: &F, folder: &str, kind: SlotKind) -> Result<Slot, Fault> {
     match files.read(&join(folder, SLOT_JSON), MAX_SLOT_JSON) {
         Ok(bytes) => parse(&bytes, kind),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Fault::Missing),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Fault::Missing),
         Err(_) => Err(Fault::Damaged),
     }
 }
@@ -218,13 +220,22 @@ impl Generation {
     }
 
     /// Whether its bytes in the slot folder `folder` have their size and SHA-256. Reads the whole
-    /// file, never more than the size it says.
-    pub fn is_whole<F: Files + ?Sized>(&self, files: &F, folder: &str, kind: SlotKind) -> bool {
-        self.size <= kind.max_bytes()
-            && files
-                .hash(&join(folder, &self.data_name()), self.size)
-                .is_ok_and(|found| {
-                    found.is_some_and(|(sha256, size)| size == self.size && sha256 == self.sha256)
-                })
+    /// file, never more than the size it says. An error: nobody can tell, as they cannot be read.
+    pub fn is_whole<F: Files + ?Sized>(
+        &self,
+        files: &F,
+        folder: &str,
+        kind: SlotKind,
+    ) -> io::Result<bool> {
+        if self.size > kind.max_bytes() {
+            return Ok(false);
+        }
+        match files.hash(&join(folder, &self.data_name()), self.size) {
+            Ok(found) => {
+                Ok(found.is_some_and(|(sha256, size)| size == self.size && sha256 == self.sha256))
+            }
+            Err(e) if is_no_file(&e) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }

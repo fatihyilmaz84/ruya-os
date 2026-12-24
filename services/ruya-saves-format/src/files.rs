@@ -23,6 +23,18 @@ pub trait Files: ScanSource {
     fn hash(&self, path: &str, limit: u64) -> io::Result<Option<(String, u64)>>;
 }
 
+/// Whether `e`, an error of [`Files::read`] or [`Files::hash`], says that there is no such file to give:
+/// nothing, a link, a folder, one that is too big. Any other error says nothing of what is there.
+pub fn is_no_file(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::InvalidInput
+            | io::ErrorKind::InvalidData
+            | io::ErrorKind::NotADirectory
+    )
+}
+
 impl Files for Dir {
     fn kind(&self, path: &str) -> io::Result<Option<Kind>> {
         Dir::kind(self, Path::new(path))

@@ -47,6 +47,9 @@ pub const MAX_APPS: usize = 1_000;
 pub const MAX_VERSION: u64 = GIB;
 /// Saves and states together go into a version up to this; above it the saves alone.
 pub const MAX_WITH_STATES: u64 = 256 * MIB;
+/// How far above the highest number that can be read a new version's is, for each manifest that cannot be:
+/// a number that comes back later is below it.
+pub const NUMBER_GAP: u64 = 1 << 20;
 /// The largest manifest: [`MAX_FILES`] files with paths of some 600 bytes.
 pub const MAX_MANIFEST: u64 = 16 * MIB;
 /// Bytes of one path in a manifest (Linux's `PATH_MAX`).

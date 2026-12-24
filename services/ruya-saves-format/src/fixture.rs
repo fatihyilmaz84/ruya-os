@@ -39,10 +39,14 @@ struct Tree {
     tick: i64,
     /// The path that goes when the folder is listed the next time.
     going: Option<(String, String)>,
-    /// Folders that are known by name only, as with the mode 000.
+    /// Folders and files that nobody may open, as with the mode 000.
     closed: BTreeSet<String>,
     /// What the disk gives an error for, its name aside.
     broken: BTreeSet<String>,
+    /// Folders whose listing ends in an error after so many names.
+    cut_lists: BTreeMap<String, usize>,
+    /// Folders with one more entry, whose name is no text.
+    unnamed: BTreeSet<String>,
 }
 
 /// The folder. Its root is `""`; the folders above an entry are made with it.
@@ -115,7 +119,7 @@ impl FakeFiles {
         self.tree().going = Some((folder.to_owned(), path.to_owned()));
     }
 
-    /// Lets nobody into the folder `path`: its kind is known, nothing in it is.
+    /// Lets nobody into `path`, as with the mode 000: what it is and weighs is known, nothing in it is.
     pub fn close(&self, path: &str) {
         self.tree().closed.insert(path.to_owned());
     }
@@ -123,6 +127,24 @@ impl FakeFiles {
     /// Makes every look at `path` and below it an I/O error; the folder above still names it.
     pub fn break_at(&self, path: &str) {
         self.tree().broken.insert(path.to_owned());
+    }
+
+    /// Undoes [`FakeFiles::close`], [`FakeFiles::break_at`] and [`FakeFiles::cut_list`] of `path`.
+    pub fn mend(&self, path: &str) {
+        let mut tree = self.tree();
+        tree.closed.remove(path);
+        tree.broken.remove(path);
+        tree.cut_lists.remove(path);
+    }
+
+    /// The disk gives an error in the place of the names in `folder` after the first `after`.
+    pub fn cut_list(&self, folder: &str, after: usize) {
+        self.tree().cut_lists.insert(folder.to_owned(), after);
+    }
+
+    /// Puts an entry into `folder` whose name is not UTF-8.
+    pub fn unnamed_entry(&self, folder: &str) {
+        self.tree().unnamed.insert(folder.to_owned());
     }
 
     /// Every entry, by path.
@@ -166,6 +188,9 @@ impl FakeFiles {
     /// The regular file at `path`, or why there is none.
     pub fn regular(&self, path: &str) -> io::Result<FileNode> {
         match self.node(path)? {
+            Some(Node::File(_)) if self.tree().closed.contains(path) => {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
             Some(Node::File(file)) => Ok(file),
             Some(Node::Link) => Err(NotFollowed::error(path)),
             Some(_) => Err(io::Error::new(
@@ -195,6 +220,8 @@ impl ScanSource for FakeFiles {
         let nodes = self.nodes();
         let mut tree = self.tree();
         let going = tree.going.take_if(|(folder, _)| folder == dir);
+        let cut = tree.cut_lists.get(dir).copied();
+        let unnamed = usize::from(tree.unnamed.contains(dir));
         drop(tree);
         if let Some((_, path)) = going {
             self.take_away(&path);
@@ -203,8 +230,12 @@ impl ScanSource for FakeFiles {
             .keys()
             .filter_map(|p| p.strip_prefix(&below))
             .filter(|name| !name.is_empty() && !name.contains('/'))
-            .map(|name| Ok(OsString::from(name)));
-        Ok(list_capped(names, max, stop))
+            .map(|name| Ok(OsString::from(name)))
+            .take(cut.unwrap_or(usize::MAX))
+            .chain(cut.map(|_| Err(io::Error::other("an I/O error"))));
+        let mut listing = list_capped(names, max, stop);
+        listing.skipped += unnamed;
+        Ok(listing)
     }
 
     fn stat(&self, path: &str) -> Result<Meta, String> {

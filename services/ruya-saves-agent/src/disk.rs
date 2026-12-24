@@ -63,7 +63,8 @@ impl Apps for AppFolders {
             return Ok((Vec::new(), true));
         };
         let listing = Dir::list(dir, Path::new(""), MAX_APPS, &|| false)?;
-        Ok((listing.names, !listing.truncated))
+        let all = listing.is_whole();
+        Ok((listing.names, all))
     }
 
     fn open(&self, app: &str) -> io::Result<Option<Dir>> {

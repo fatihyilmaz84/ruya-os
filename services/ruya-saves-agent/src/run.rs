@@ -14,7 +14,7 @@ use crate::answer::{App, Done, End, GameLine, Made, Status, Version};
 use crate::live::{look, look_at, Clock, LeftOut, Live};
 use crate::request::Request;
 use crate::retention;
-use crate::store::{self, NotMarked, Store, Stored, JOURNAL_JSON};
+use crate::store::{self, NotMarked, Seen, Store, Stored, JOURNAL_JSON};
 use crate::version::{is_changed, keep, make, mark, over, Now, Wanted};
 
 /// The folder that holds one folder for each app: `~/.var/app`, or all the stores.
@@ -44,8 +44,8 @@ pub fn refuse(status: Status, out: Out) -> io::Result<()> {
 pub fn stop<S: Store>(status: Status, id: &str, store: &S, out: Out) -> io::Result<()> {
     let mut left_out = LeftOut::default();
     let versions = match store::versions(store, id) {
-        Ok((versions, all)) => {
-            left_out.versions = !all;
+        Ok((versions, seen)) => {
+            left_out.of_store(seen);
             versions
         }
         Err(_) => {
@@ -111,18 +111,18 @@ fn list_app(
         Ok(Some(files)) => look(&files, id, clock),
         _ => Live::default(),
     };
-    let (mut versions, mut all, mut journal) = (Vec::new(), true, false);
+    let (mut versions, mut seen, mut journal) = (Vec::new(), Seen::All, false);
     if let Ok(Some(store)) = store {
         // Anything in the journal's place counts, as for the launch.
         journal = !matches!(store.kind(JOURNAL_JSON), Ok(None));
         match store::versions(&store, id) {
-            Ok(found) => (versions, all) = found,
+            Ok(found) => (versions, seen) = found,
             Err(_) => unreadable = true,
         }
     }
     let mut left_out = live.left_out;
     left_out.unreadable |= unreadable;
-    left_out.versions = !all;
+    left_out.of_store(seen);
     if live.games.is_empty() && versions.is_empty() && !journal && !left_out.any() {
         return Ok(false);
     }
@@ -201,15 +201,20 @@ fn written<S: Store>(
         return Ok(Run::Stopped(Status::Interrupted));
     }
     store::sweep(store)?;
-    let (mut found, all) = store::versions(store, id)?;
+    let (mut found, seen) = store::versions(store, id)?;
+    // Without all of them a number could be given twice, and a version cleared for one that was not read.
+    // What the player deletes needs neither, and is the way out.
+    let not_whole = match seen {
+        Seen::All => None,
+        Seen::TooMany => Some(Status::TooMany),
+        Seen::Unreadable => Some(Status::Unreadable),
+    };
     let deletes = matches!(request, Request::DeleteVersion { .. });
-    if !all && !deletes {
-        // A number could be given twice, and a version cleared for one that was not read. What the player
-        // deletes needs neither, and is the way out.
-        return Ok(Run::Stopped(Status::TooMany));
+    if let Some(status) = not_whole.filter(|_| !deletes) {
+        return Ok(Run::Stopped(status));
     }
     let versions = &mut found;
-    if all {
+    if seen == Seen::All {
         date_deletes(store, id, versions, now);
     }
     let mut left_out = LeftOut::default();
@@ -272,7 +277,7 @@ fn written<S: Store>(
             marked.err().unwrap_or(Status::Ok).into()
         }
         Request::DeleteVersion { version, .. } => {
-            if !store::is_there(store, version) {
+            if !store::is_there(store, version)? {
                 return Ok(Run::Stopped(Status::NotFound));
             }
             store::remove(store, version)?;
@@ -284,7 +289,7 @@ fn written<S: Store>(
             ..Status::Ok.into()
         },
     };
-    left_out.versions = !all;
+    left_out.of_store(seen);
     Ok(Run::Done(written, found, left_out))
 }
 

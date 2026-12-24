@@ -128,16 +128,26 @@ fn times(m: &std::fs::Metadata) -> (i64, i64) {
     (since.unwrap_or(0), 0)
 }
 
-/// The names in a directory. `skipped` counts those that cannot be represented (not UTF-8);
-/// `truncated` is set when the listing stopped early (more entries than the cap, or `stop`).
+/// The names in a directory. `skipped` counts those that cannot be represented (not UTF-8): they are
+/// there. `failed` counts the entries that could not be read: whatever is there may be missing in
+/// `names`. `truncated` is set when the listing stopped early (more entries than the cap, or `stop`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     pub names: Vec<String>,
     pub skipped: usize,
+    pub failed: usize,
     pub truncated: bool,
 }
 
-/// A [`Listing`] of `entries` (not `.` and `..`), at most `max` of them (skipped names count),
+impl Listing {
+    /// Whether every entry of the directory was looked at: a name that is not in it is not there.
+    pub fn is_whole(&self) -> bool {
+        self.failed == 0 && !self.truncated
+    }
+}
+
+/// A [`Listing`] of `entries` (not `.` and `..`), at most `max` of them (skipped and failed ones
+/// count),
 /// looking at `stop` every [`CHECK_EVERY`] entries. The one cap every source uses: a directory
 /// with millions of entries is never read whole.
 pub fn list_capped(
@@ -159,7 +169,8 @@ pub fn list_capped(
         }
         match entry.map(std::ffi::OsString::into_string) {
             Ok(Ok(name)) => listing.names.push(name),
-            _ => listing.skipped += 1,
+            Ok(Err(_)) => listing.skipped += 1,
+            Err(_) => listing.failed += 1,
         }
     }
     listing
@@ -366,7 +377,7 @@ fn walk_links<S: ScanSource>(
                 continue;
             }
         };
-        if listing.skipped > 0 || listing.truncated {
+        if listing.skipped > 0 || !listing.is_whole() {
             out.partial = true;
         }
         // A listing cut short by cancel or the clock ends the walk (one that hit the cap ends at

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
+use ruya_saves_format::limits::{MAX_NUMBER, NUMBER_GAP};
 use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
 
 use crate::run::{list, Apps};
@@ -20,6 +21,10 @@ fn version(more: &str) -> String {
 
 fn played() -> String {
     version(r#""reason":"played""#)
+}
+
+fn trim() -> String {
+    format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#)
 }
 
 /// The statuses of the games of a `version` run.
@@ -1291,4 +1296,310 @@ fn a_version_that_cannot_be_removed_ends_nothing() {
     let versions = answer["versions"].as_array().expect("versions");
     let broken = versions.iter().find(|v| v["version"] == ids[4]);
     assert_eq!(broken.expect("told")["damaged"], true);
+}
+
+/// The disk gives an error in the middle of the versions: what it did not name is still there.
+#[test]
+fn versions_that_nobody_saw_are_not_pushed_out() {
+    let app = one_save();
+    let store = FakeStore::new();
+    for n in 3..8 {
+        save(&app, "save", "main", "slot1", n, "more");
+        ask(&store, &app, &played(), NOON);
+    }
+    let ids: Vec<_> = store.safe_versions().iter().map(|m| m.n).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5]);
+    save(&app, "save", "main", "slot1", 8, "new");
+    let before = store.seen.nodes();
+    let one = "01".repeat(16);
+    for after in 0..=5 {
+        store.seen.cut_list("versions", after);
+        for request in [
+            played(),
+            format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB),
+            format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{one}","kept":true}}"#),
+        ] {
+            let answer = ask(&store, &app, &request, NOON);
+            assert_eq!(answer["status"], "unreadable", "{after}: {request}");
+            assert_eq!(answer["made"], json!([]));
+            assert_eq!(answer["left_out"]["versions"], true);
+            assert_eq!(answer["left_out"]["unreadable"], true);
+            assert_eq!(answer["versions"].as_array().map(Vec::len), Some(after));
+        }
+        let stores = Folders::default().with(APP, &store.seen);
+        let line = &listed(&Folders::default(), &stores)[0];
+        assert_eq!(line["left_out"]["versions"], true, "{after}");
+        assert_eq!(line["left_out"]["unreadable"], true, "{after}");
+    }
+    assert_eq!(store.seen.nodes(), before);
+    store.seen.cut_list("versions", 0);
+    let delete = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{one}"}}"#);
+    let answer = ask(&store, &app, &delete, NOON);
+    assert_eq!(answer["status"], "ok");
+    assert_eq!(answer["left_out"]["versions"], true);
+    store.seen.mend("versions");
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["ok"]);
+    assert_eq!(store.safe_versions().last().map(|m| m.n), Some(6));
+}
+
+/// Manifests that cannot be read for one run, the last `closed` of five; with `bad` one more that never can.
+#[test]
+fn a_number_is_not_given_twice_when_manifests_come_back() {
+    for (closed, bad) in [(1, false), (5, false), (1, true), (5, true)] {
+        let app = one_save();
+        let store = FakeStore::new();
+        if bad {
+            store
+                .seen
+                .file(&format!("versions/{}/manifest.json", "f".repeat(32)), b"{");
+        }
+        for n in 3..8 {
+            save(&app, "save", "main", "slot1", n, "more");
+            ask(&store, &app, &played(), NOON);
+        }
+        let numbers = |store: &FakeStore| {
+            let answer = ask(store, &app, &trim(), NOON);
+            let versions = answer["versions"].as_array().expect("versions");
+            let sound = versions.iter().filter(|v| v["damaged"] != true);
+            let ids = sound.map(|v| v["version"].as_str().expect("id").to_owned());
+            ids.map(|id| (manifest(store, &id).n, id))
+                .collect::<Vec<_>>()
+        };
+        let there = numbers(&store);
+        assert_eq!(there.len(), 5);
+        let hidden: Vec<_> = there[..closed]
+            .iter()
+            .map(|(_, id)| format!("versions/{id}/manifest.json"))
+            .collect();
+        hidden.iter().for_each(|path| store.seen.close(path));
+        save(&app, "save", "main", "slot1", 8, "new");
+        let answer = ask(&store, &app, &played(), NOON);
+        assert_eq!(made(&answer), ["ok"]);
+        assert_eq!(answer["cleared"], json!([]));
+        let new = answer["made"][0]["version"].as_str().expect("id");
+        let highest = there.get(closed).map_or(0, |(n, _)| *n);
+        let gap = NUMBER_GAP * (closed as u64 + u64::from(bad));
+        assert_eq!(manifest(&store, new).n, highest + gap, "{closed} {bad}");
+        hidden.iter().for_each(|path| store.seen.mend(path));
+        // It is the newest, also for the runs that follow.
+        assert_eq!(numbers(&store)[0].1, new, "{closed} {bad}");
+        save(&app, "save", "main", "slot1", 9, "newer");
+        ask(&store, &app, &played(), NOON);
+        let after = numbers(&store);
+        assert_eq!(after[1].1, new, "{closed} {bad}");
+        assert!(after.windows(2).all(|two| two[0].0 > two[1].0), "{after:?}");
+    }
+}
+
+#[test]
+fn a_gap_near_the_end_of_the_numbers_stays_below_it() {
+    let app = one_save();
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    let mut high = manifest(&store, id);
+    high.n = MAX_NUMBER - 100;
+    let path = format!("versions/{id}/manifest.json");
+    store.seen.file(&path, &high.encode().expect("small"));
+    let bad = format!("versions/{}/manifest.json", "f".repeat(32));
+    store.seen.file(&bad, b"{");
+    let mut last = high.n;
+    for n in 3..6 {
+        save(&app, "save", "main", "slot1", n, "more");
+        let answer = ask(&store, &app, &played(), NOON);
+        let id = answer["made"][0]["version"].as_str().expect("id");
+        let n = manifest(&store, id).n;
+        assert!(n > last && n < MAX_NUMBER, "{n}");
+        last = n;
+    }
+}
+
+/// What is no folder has no slot in it, and a name that is no text is none.
+#[test]
+fn what_can_never_be_a_slot_keeps_nothing_from_a_version() {
+    type Put = fn(&FakeFiles);
+    let odd: [(&str, Put); 6] = [
+        ("a file for the saves", |app| {
+            app.file("data/saves", b"x");
+        }),
+        ("a FIFO for the saves", |app| {
+            app.put("data/saves", Node::Fifo)
+        }),
+        ("a file for the game's", |app| {
+            app.file("data/saves/main", b"x");
+        }),
+        ("a name among the games", |app| {
+            app.folder("data/saves").unnamed_entry("data/saves");
+        }),
+        ("a name among the slots", |app| {
+            app.folder("data/saves/main")
+                .unnamed_entry("data/saves/main");
+        }),
+        ("a name in a slot", |app| {
+            app.unnamed_entry("data/states/main/slot1");
+        }),
+    ];
+    for (what, put) in odd {
+        let app = FakeFiles::new();
+        save(&app, "state", "main", "slot1", 1, "one");
+        put(&app);
+        let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+        assert_eq!(made(&answer), ["ok"], "{what}");
+        assert_eq!(answer["left_out"]["unreadable"], false, "{what}");
+        let lines = listed(&Folders::default().with(APP, &app), &Folders::default());
+        assert_eq!(lines[0]["games"][0]["unreadable"], false, "{what}");
+    }
+    // An error in the place of a name may be a slot.
+    let app = FakeFiles::new();
+    save(&app, "state", "main", "slot1", 1, "one");
+    app.folder("data/saves/main").cut_list("data/saves/main", 0);
+    let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+    assert_eq!(made(&answer), ["unreadable"]);
+    // A block has no name for them, so it is not whole.
+    let block: [(&str, Put); 4] = [
+        ("a name", |app| app.unnamed_entry("data")),
+        ("a name below", |app| app.unnamed_entry("data/more")),
+        ("an error", |app| app.cut_list("data/more", 1)),
+        ("a file for the folder", |app| {
+            app.file("config", b"x");
+        }),
+    ];
+    for (what, put) in block {
+        let app = FakeFiles::new();
+        app.file("data/more/a", b"a").file("data/more/b", b"b");
+        put(&app);
+        let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+        assert_eq!(made(&answer), ["too-large"], "{what}");
+    }
+}
+
+/// A game of two slots, the first with two writes and a picture of the last.
+fn two_slots() -> FakeFiles {
+    let app = one_save();
+    let at = "data/saves/main/slot1";
+    let json = app.read(&format!("{at}/slot.json"), 1 << 20).expect("json");
+    let mut json: Value = serde_json::from_slice(&json).expect("JSON");
+    json["current"]["picture"] = true.into();
+    app.file(&format!("{at}/slot.json"), json.to_string().as_bytes());
+    app.file(&format!("{at}/picture-2.png"), b"picture");
+    save(&app, "save", "main", "slot2", 1, "other");
+    app
+}
+
+/// What the manifest of a new version has of `slot1` when `file` of it cannot be read: how many files, and
+/// whether it is named as left out.
+const UNREAD: [(&[&str], usize, bool); 4] = [
+    (&["data-2"], 2, false),
+    (&["data-2", "data-1"], 0, true),
+    (&["slot.json"], 0, true),
+    (&["picture-2.png"], 2, false),
+];
+
+/// Files of a slot that cannot be opened cost that slot and nothing else, for as long as it lasts.
+#[test]
+fn a_file_that_cannot_be_read_costs_its_slot_alone() {
+    let slot1 = "data/saves/main/slot1";
+    for (closed, left, is_left_out) in UNREAD {
+        let app = two_slots();
+        let store = FakeStore::new();
+        assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["ok"]);
+        let paths = closed.iter().map(|file| format!("{slot1}/{file}"));
+        let paths: Vec<_> = paths.collect();
+        paths.iter().for_each(|path| app.close(path));
+        for n in 2..10 {
+            save(&app, "save", "main", "slot2", n, "more");
+            let time = NOON + n as i64 * DAY;
+            let answer = ask(&store, &app, &played(), time);
+            assert_eq!(made(&answer), ["ok"], "{closed:?}");
+            let line = &answer["versions"][0];
+            assert_eq!(line["slots_left_out"], usize::from(is_left_out));
+            let held = files(&store, &line["version"]);
+            let of_slot1 = held.iter().filter(|name| name.starts_with(slot1));
+            assert_eq!(of_slot1.count(), left, "{closed:?}: {held:?}");
+            // The same again gives no second one, and the player can keep this one.
+            let again = ask(&store, &app, &played(), time);
+            assert_eq!(made(&again), ["unchanged"], "{closed:?}");
+            assert_eq!(again["versions"], answer["versions"]);
+        }
+        let last = NOON + 10 * DAY;
+        let keep = version(r#""reason":"kept","game":"main""#);
+        let answer = ask(&store, &app, &keep, last);
+        assert_eq!(made(&answer), ["ok"]);
+        assert_eq!(answer["versions"][0]["kept"], true);
+        let whole = |m: &Manifest| m.slots.len() == 2 && m.files.len() == 5;
+        let there = store.safe_versions();
+        // (A picture is no save: no old version stays for it.)
+        let picture = closed == ["picture-2.png"];
+        let first = there.iter().any(|m| whole(m) && m.n == 1);
+        assert_eq!(first, !picture, "{closed:?}");
+        // Once it can be read it goes into a version, though nothing in the app's folder changed.
+        paths.iter().for_each(|path| app.mend(path));
+        assert_eq!(made(&ask(&store, &app, &played(), last)), ["ok"]);
+        assert!(store.safe_versions().last().is_some_and(whole));
+    }
+}
+
+/// The copy shares its bytes with the app's file, so an error may show only when it is read.
+#[test]
+fn a_copy_that_cannot_be_read_costs_its_slot_alone() {
+    for (closed, left, is_left_out) in UNREAD {
+        let app = two_slots();
+        let store = FakeStore::new();
+        let first = "01".repeat(16);
+        for file in closed {
+            let path = format!("versions/{first}/data/saves/main/slot1/{file}");
+            store.seen.close(&path);
+        }
+        let answer = ask(&store, &app, &played(), NOON);
+        assert_eq!(made(&answer), ["ok"], "{closed:?}");
+        let line = &answer["versions"][0];
+        assert_eq!(line["version"], first);
+        assert_eq!(line["slots_left_out"], usize::from(is_left_out));
+        let held = files(&store, &line["version"]);
+        assert_eq!(held.len(), left + 2, "{closed:?}: {held:?}");
+        // The next run looks again.
+        assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["ok"]);
+        assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["unchanged"]);
+    }
+}
+
+#[test]
+fn a_game_of_which_nothing_can_be_read_gets_no_version() {
+    let app = one_save();
+    app.close("data/saves/main/slot1/data-2");
+    app.close("data/saves/main/slot1/data-1");
+    let store = FakeStore::new();
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["damaged"]);
+    assert_eq!(store.seen.nodes().len(), 1, "only `versions`");
+    // A block is never copied in part.
+    for copy in [false, true] {
+        let app = small_block();
+        let file = app.nodes().into_iter().rev();
+        let mut file = file.filter(|(_, node)| matches!(node, Node::File(_)));
+        let (file, _) = file.next().expect("a file");
+        let store = FakeStore::new();
+        match copy {
+            true => {
+                let first = "01".repeat(16);
+                store.seen.close(&format!("versions/{first}/{file}"));
+            }
+            false => app.close(&file),
+        }
+        assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["unreadable"]);
+        assert_eq!(store.seen.nodes().len(), 1, "only `versions`");
+    }
+}
+
+/// "Not there" is only said of what is surely not there.
+#[test]
+fn a_version_that_cannot_be_looked_at_is_not_told_as_missing() {
+    let app = one_save();
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    store.seen.break_at(&format!("versions/{id}"));
+    let delete = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+    let answer = ask(&store, &app, &delete, NOON);
+    assert_eq!(answer["status"], "failed");
+    assert_eq!(answer["versions"][0]["damaged"], true);
 }

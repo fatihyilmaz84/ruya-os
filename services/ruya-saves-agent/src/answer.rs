@@ -21,7 +21,8 @@ pub enum Status {
     Empty,
     /// Above 1 GiB, or more files than are walked.
     TooLarge,
-    /// A folder of the game cannot be read: what is in it is not known to be gone.
+    /// A folder of the game cannot be read, or a file of a block: what is there is not known to be gone.
+    /// Of a run: the versions in the store cannot, so nothing is written, but `delete-version` works.
     Unreadable,
     /// The files changed twice while they were copied.
     Changed,
