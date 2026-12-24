@@ -1,8 +1,8 @@
 # RuyaPlatform (ADR-015 A3.1, Kit-4, RUY-1407): the Platform1 bindings an app imports, a QML module of
-# its own beside RuyaKit in the runtime extension. Lifecycle and RomsManage, each a singleton with a D-Bus
+# its own beside RuyaKit in the runtime extension. Lifecycle, RomsManage and SavesManage, each a singleton with a D-Bus
 # backend (the system bus) and a mock backend (RUYA_SERVICES, ServicesChoice.h), so an app's QML tests run
 # offscreen. The only kit folder that may use QtDBus (scripts/lint-kit-boundary.ps1 rule d); RuyaKit
-# never imports it and the shell uses neither binding, so only the kit's standalone build makes it.
+# never imports it and the shell uses none of the bindings, so only the kit's standalone build makes it.
 # Every member follows one table, Platform1Members.h; tst_platform_contract compares it with the XML.
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick DBus)
 
@@ -24,9 +24,12 @@ qt_add_qml_module(ruyaplatform
         DBusDoorBackend.h DBusDoorBackend.cpp
         MockDoorConnection.h
         MockLifecycleBackend.h MockLifecycleBackend.cpp
+        MockManagerDoor.h
         MockRomsManageBackend.h MockRomsManageBackend.cpp
+        MockSavesManageBackend.h MockSavesManageBackend.cpp
         Lifecycle.h Lifecycle.cpp
         RomsManage.h RomsManage.cpp
+        SavesManage.h SavesManage.cpp
         BoxArt.h BoxArt.cpp
         BoxArtLoader.h BoxArtLoader.cpp
         BoxArtProvider.h BoxArtProvider.cpp

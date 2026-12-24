@@ -1,6 +1,5 @@
 #include "MockRomsManageBackend.h"
 #include "DoorFile.h"
-#include "MockDoorConnection.h"
 
 #include <QBuffer>
 #include <QImage>
@@ -182,8 +181,7 @@ bool isAdminOnly(const QString &member)
 } // namespace
 
 MockRomsManageBackend::MockRomsManageBackend(MockDoorConnection *connection, QObject *parent)
-    : DoorBackend(parent)
-    , m_connection(connection)
+    : MockManagerDoor(RomsManageInterface, connection, parent)
 {
     reset();
 }
@@ -191,11 +189,8 @@ MockRomsManageBackend::MockRomsManageBackend(MockDoorConnection *connection, QOb
 void MockRomsManageBackend::reset()
 {
     m_role = QStringLiteral("admin");
-    m_admitted = true;
-    m_failures.clear();
-    m_held.clear();
+    resetDoor();
     m_kept.clear();
-    m_heldReplies.clear();
     m_systems = {{QStringLiteral("nes"), QStringLiteral("Nintendo Entertainment System")},
                  {QStringLiteral("megadrive"), QStringLiteral("Mega Drive")},
                  {QStringLiteral("psx"), QStringLiteral("PlayStation")}};
@@ -327,36 +322,10 @@ bool MockRomsManageBackend::setRole(const QString &role)
     return true;
 }
 
-void MockRomsManageBackend::setFailure(const QString &member, const QString &status)
-{
-    if (status.isEmpty())
-        m_failures.remove(member);
-    else
-        m_failures.insert(member, status);
-}
-
-void MockRomsManageBackend::setHeld(const QString &member, bool held)
-{
-    if (held) {
-        m_held.insert(member);
-        return;
-    }
-    m_held.remove(member);
-    auto waiting = std::exchange(m_heldReplies, {});
-    for (auto &[name, send] : waiting) {
-        if (name == member)
-            QTimer::singleShot(0, this, send);
-        else
-            m_heldReplies.append({name, send});
-    }
-}
-
-// The door's gate (roms_manage.rs admits()), in its order; "" when the caller is let in.
+// The door's gate (manager.rs admits()), in its order; "" when the caller is let in.
 QString MockRomsManageBackend::gate(const Member &member) const
 {
-    if (!m_admitted)   // the active profile, the admission list and installation, "roms.manage"
-        return NotAllowed;
-    if (m_role == QLatin1String("guest"))
+    if (!admitted())
         return NotAllowed;
     if (isAdminOnly(QString::fromLatin1(member.name)) && m_role != QLatin1String("admin"))
         return NotAllowed;
@@ -366,12 +335,9 @@ QString MockRomsManageBackend::gate(const Member &member) const
 void MockRomsManageBackend::call(int call, const Member &member, const QVariantList &args)
 {
     const QString name = QString::fromLatin1(member.name);
-    const QString scripted = m_failures.value(name);
     QVariantList values;
-    QString status;
-    if (scripted == QLatin1String("not-an-app") || scripted == QLatin1String("rate-limited"))
-        status = scripted;   // the caller's identity and rate come before the gate
-    else
+    QString status = beforeGate(name);
+    if (status.isEmpty())
         status = gate(member);
     if (status.isEmpty())
         status = handle(name, args, values);
@@ -383,24 +349,20 @@ void MockRomsManageBackend::call(int call, const Member &member, const QVariantL
     if (status != Ok)
         values.clear();
     const Member *m = &member;
-    auto send = [this, call, m, status, values, opened, request] {
+    answerLater(name, [this, call, m, status, values, opened, request] {
         reply(call, *m, status, values);
         if (opened) {
             m_replied.insert(request);
             flushResponses();
         }
-    };
-    if (m_held.contains(name))
-        m_heldReplies.append({name, send});
-    else
-        QTimer::singleShot(0, this, send);
+    });
 }
 
 // One member after the gate: the arguments, then a scripted word in GameData1's place, then the
 // collection. `values` receives the out-arguments after status.
 QString MockRomsManageBackend::handle(const QString &name, const QVariantList &args, QVariantList &values)
 {
-    const QString scripted = m_failures.value(name);
+    const QString scripted = this->scripted(name);
     if (name == QLatin1String("ListEntries")) {
         const QVariantMap filter = args.value(0).toMap();
         for (auto it = filter.cbegin(); it != filter.cend(); ++it) {
@@ -815,15 +777,6 @@ void MockRomsManageBackend::flushResponses()
     }
 }
 
-void MockRomsManageBackend::send(const char *name, const QVariantList &values)
-{
-    // Lifecycle.Register first, and the gate again at send time (roms_manage.rs recipients()).
-    if (!m_connection || !m_connection->registered || !m_admitted || m_role == QLatin1String("guest"))
-        return;
-    const Member *m = member(RomsManageInterface, name);
-    QTimer::singleShot(0, this, [this, m, values] { notify(*m, values); });
-}
-
 void MockRomsManageBackend::sendEntriesChanged(QStringList added, QStringList removed, QStringList changed)
 {
     if (added.size() + removed.size() + changed.size() > MaxPage) {   // too many: all three empty, "list again"
@@ -851,7 +804,7 @@ bool MockRomsManageBackend::fire(const QString &event, const QVariant &value)
         return true;
     }
     if (event == QLatin1String("job-changed")) {
-        const QVariantMap j = servedRecord(*record("ManageJob"), value.toMap());
+        const QVariantMap j = servedRecord(*record(QStringLiteral("ManageJob")), value.toMap());
         if (QVariantMap *known = job(j.value(QStringLiteral("id")).toString()))
             *known = j;
         else

@@ -10,7 +10,7 @@
 #include <cstring>
 
 // The ONE table of what RuyaPlatform binds of api/dbus/org.ruyaos.Platform1.xml (RUY-1407, ADR-015 A3.1):
-// every member and signal of Lifecycle and RomsManage that ruya-platform serves, each argument with its
+// every member and signal of Lifecycle, RomsManage and SavesManage that ruya-platform serves, each argument with its
 // D-Bus name and signature, the QML name the facade gives it, and the records' key tables. The D-Bus
 // backend marshals and unmarshals by it (DBusDoorBackend), the mocks reply through it (DoorBackend::reply)
 // and tst_platform_contract compares it with the XML (QXmlStreamReader) and with the facades'
@@ -21,6 +21,7 @@ inline constexpr char Service[] = "org.ruyaos.Platform1";
 inline constexpr char ObjectPath[] = "/org/ruyaos/Platform1";
 inline constexpr char LifecycleInterface[] = "org.ruyaos.Platform1.Lifecycle";
 inline constexpr char RomsManageInterface[] = "org.ruyaos.Platform1.RomsManage";
+inline constexpr char SavesManageInterface[] = "org.ruyaos.Platform1.SavesManage";
 
 enum class Kind { Method, Signal };
 
@@ -30,7 +31,8 @@ enum class Kind { Method, Signal };
 // signal `<qml>Finished(call, status, <out-arguments after status>)`; a D-Bus signal is the QML signal
 // `<qml>(<arguments>)`. "" when the facade has no member of the name: the binding calls it itself (OpenArt, whose
 // answer RomsManage.artUrl()'s pictures are made of). Argument names become lowerCamel (frozen_ms: frozenMs). `record` names the
-// Records entry each a{sv} value of the member is rebuilt from ("" when it carries none).
+// Records entry each a{sv} value of the member is rebuilt from ("" when it carries none): one name for each argument
+// that carries records, separated by spaces, in their order.
 struct Member
 {
     const char *interface;
@@ -78,15 +80,28 @@ inline constexpr Member Members[] = {
     {RomsManageInterface, "JobChanged", Kind::Signal, "job:a{sv}", "", "jobChanged", "ManageJob"},
     {RomsManageInterface, "LocationsChanged", Kind::Signal, "", "", "locationsChanged", ""},
     {RomsManageInterface, "ImportAvailableChanged", Kind::Signal, "available:b", "", "importAvailableChanged", ""},
+
+    // org.ruyaos.Platform1.SavesManage (public, first-party only, experimental: RUY-2208).
+    {SavesManageInterface, "ListGames", Kind::Method, "offset:u limit:u", "status:s total:u games:aa{sv} apps:aa{sv} summary:a{sv}", "listGames", "SavedGame SavesApp SavesSummary"},
+    {SavesManageInterface, "ListSlots", Kind::Method, "game:s offset:u limit:u", "status:s total:u game_slots:aa{sv}", "listSlots", "SaveSlot"},
+    {SavesManageInterface, "ListVersions", Kind::Method, "game:s offset:u limit:u", "status:s total:u versions:aa{sv}", "listVersions", "SaveVersion"},
+    {SavesManageInterface, "ListDamaged", Kind::Method, "app:s offset:u limit:u", "status:s total:u versions:aa{sv}", "listDamaged", "SaveVersion"},
+    {SavesManageInterface, "ListJobs", Kind::Method, "", "status:s jobs:aa{sv}", "listJobs", "SavesJob"},
+    {SavesManageInterface, "Keep", Kind::Method, "game:s", "status:s job:s", "keep", ""},
+    {SavesManageInterface, "SetKept", Kind::Method, "version:s kept:b", "status:s job:s", "setKept", ""},
+    {SavesManageInterface, "GamesChanged", Kind::Signal, "games:as", "", "gamesChanged", ""},
+    {SavesManageInterface, "JobChanged", Kind::Signal, "job:a{sv}", "", "jobChanged", "SavesJob"},
 };
 
 // A record (a{sv}) of the XML's comment blocks ("<name> record (a{sv}), keys:"): its keys with their
 // signatures. Every record either backend delivers keeps only these keys (servedRecord), as the service
-// rebuilds every record from its own table.
+// rebuilds every record from its own table. `nested` names the record of its one key of the signature aa{sv}, "" without
+// one.
 struct Record
 {
     const char *name;
     const char *keys;
+    const char *nested = "";
 };
 
 inline constexpr Record Records[] = {
@@ -96,6 +111,13 @@ inline constexpr Record Records[] = {
     {"Location", "id:s name:s kind:s present:b read_only:b entries:u needs_system:u bytes:t free:t"},
     {"Settings", "artwork:b"},
     {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u bytes_added:t duplicates:u not_games:u problems:u mine:b"},
+    {"SavedGame", "id:s app:s title:s system:s block:b saves:u states:u bytes:t changed:x versions:u versions_bytes:t deleted:b deleted_until:x running:b installed:b too_large:b unreadable:b states_left_out:b"},
+    {"SavesApp", "app:s app_name:s bytes:t stays:t full:b damaged:u interrupted:b left_out:b versions_unknown:b running:b installed:b"},
+    {"SavesSummary", "known:b listing:b bytes:t limit:t low_disk:b left_out:b"},
+    {"SaveSlot", "kind:s slot:s damaged:b newer:b title:s progress:s saved_at:t size:t play_seconds:t auto:b picture:b"},
+    {"SaveVersion", "id:s damaged:b newer:b reason:s time:x kept:b all:b bytes:t app_version:s states_left_out:b slots_left_out:u slots:aa{sv} slots_not_listed:b", "VersionSlot"},
+    {"VersionSlot", "kind:s slot:s title:s progress:s saved_at:t size:t play_seconds:t auto:b previous:b"},
+    {"SavesJob", "id:s kind:s app:s title:s state:s status:s reason:s percent:u position:u started:x finished:x game:s version:s"},
 };
 
 // A struct the XML names its fields of in prose: the binding hands it to QML as a map with these keys,
@@ -140,13 +162,25 @@ inline const Member *member(const char *interface, const char *name)
     return nullptr;
 }
 
-inline const Record *record(const char *name)
+inline const Record *record(const QString &name)
 {
     for (const Record &r : Records) {
-        if (name && std::strcmp(r.name, name) == 0)
+        if (name == QLatin1String(r.name))
             return &r;
     }
     return nullptr;
+}
+
+// Whether an argument or a key of `signature` carries records: one, or a list of them.
+inline bool carriesRecords(const QString &signature)
+{
+    return signature == QLatin1String("a{sv}") || signature == QLatin1String("aa{sv}");
+}
+
+// The record names of `member`, one for each of its arguments that carry records.
+inline QStringList recordNames(const Member &member)
+{
+    return QString::fromLatin1(member.record).split(QLatin1Char(' '), Qt::SkipEmptyParts);
 }
 
 inline const Struct *structOf(const QString &signature)
@@ -201,8 +235,17 @@ inline QVariantMap servedRecord(const Record &rec, const QVariantMap &value)
     QVariantMap out;
     for (const Arg &key : args(rec.keys)) {
         const auto it = value.constFind(key.name);
-        if (it != value.constEnd())
+        if (it == value.constEnd())
+            continue;
+        const Record *nested = carriesRecords(key.signature) ? record(QString::fromLatin1(rec.nested)) : nullptr;
+        if (!nested) {
             out.insert(key.name, it.value());
+            continue;
+        }
+        QVariantList list;
+        for (const QVariant &item : it.value().toList())
+            list.append(servedRecord(*nested, item.toMap()));
+        out.insert(key.name, list);
     }
     return out;
 }
