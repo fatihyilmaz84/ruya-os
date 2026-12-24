@@ -126,8 +126,9 @@ Item {
         function behindFrom(step) {
             const all = ["hero", "card", "screenshot", "snap", "title", "cover"].slice(step)
             const has = name => all.indexOf(name) >= 0 ? name : ""
-            return ArtRoles.behind({ kind: "game", art: { hero: has("hero"), card: has("card"), cover: has("cover"), tile: "tile" } },
-                                   { screenshot: has("screenshot"), snap: has("snap"), title: has("title") })
+            return ArtRoles.behind({ kind: "game", art: { hero: has("hero"), card: has("card"), cover: has("cover"), tile: "tile",
+                                                                  snap: has("snap"), title: has("title") } },
+                                   { screenshot: has("screenshot") })
         }
         function check(got, picture, kind) {
             compare(got.picture, picture)
@@ -153,8 +154,8 @@ Item {
             check(ArtRoles.behind(null), "", "")
         }
         function test_behind_8_an_app_has_its_hero_only() {
-            const app = { kind: "app", art: { card: "c", cover: "v", tile: "t" }, playScreenshots: ["s"] }
-            check(ArtRoles.behind(app, { screenshot: "s", snap: "n", title: "i" }), "", "")
+            const app = { kind: "app", art: { card: "c", cover: "v", tile: "t", snap: "n", title: "i" }, playScreenshots: ["s"] }
+            check(ArtRoles.behind(app, { screenshot: "s" }), "", "")
             app.art.hero = "h"
             check(ArtRoles.behind(app), "h", "wide")
         }

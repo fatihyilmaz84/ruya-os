@@ -51,7 +51,7 @@ int rank(const LibraryItem &i)
 }
 
 // A ROM entry of the console's collection as Library1 serves it (RUY-144): one item per entry, a set
-// included; no launch spec and no art (the "romart:<dir>" scenario gives one a cover and a snap).
+// included; no launch spec and no art (the "romart:<dir>" and "romsnaps:<dir>" scenarios give some).
 LibraryItem rom(const char *entry, const char *title, const char *system, const char *systemName,
                 int members, int discs)
 {
@@ -616,16 +616,27 @@ void MockLibraryBackend::reset(const QString &scenario)
             m_items.append(cardOnly);
             m_items.append(coverOnly);
         }
-        // "romart:<dir>": the default library and one ROM entry with a portrait cover, 683 x 1024 as <dir>/romcover.png, and
-        // the picture behind it, 256 x 224 as <dir>/snap.png (RUY-1952) (tests and screenshots, RUY-1823): a surface wider
-        // than 0.75 x its aspect draws the cover fitted, not cropped (04 §5.4). Nothing is
-        // played yet, so the ROM is the first of Home's row and its hero.
-        const bool romArt = scenario.startsWith(QLatin1String("romart:"));
+        // "romart:<dir>": the default library and one ROM entry with a portrait cover, 683 x 1024 as <dir>/romcover.png, no
+        // picture behind it (tests and screenshots, RUY-1823): a surface wider than 0.75 x its aspect draws the cover fitted,
+        // not cropped (04 §5.4). Nothing is played yet, so the ROM is the first of Home's row and its hero.
+        // "romsnaps:<dir>" (RUY-1952): that ROM with a snap (<dir>/snapscene.png), one with a title picture only
+        // (<dir>/titlescene.png), and one with neither, in this order in Home's row.
+        const bool romSnaps = scenario.startsWith(QLatin1String("romsnaps:"));
+        const bool romArt = romSnaps || scenario.startsWith(QLatin1String("romart:"));
         if (romArt) {
-            LibraryItem cover = rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2);
-            cover.art = {{QStringLiteral("cover"), scenario.mid(7) + QStringLiteral("/romcover.png")},
-                         {QStringLiteral("snap"), scenario.mid(7) + QStringLiteral("/snap.png")}};
-            m_items.append(cover);
+            const QString dir = scenario.mid(scenario.indexOf(QLatin1Char(':')) + 1);
+            const QString cover = dir + QStringLiteral("/romcover.png");
+            LibraryItem first = rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2);
+            first.art = {{QStringLiteral("cover"), cover}};
+            if (romSnaps) {
+                first.art.insert(QStringLiteral("snap"), dir + QStringLiteral("/snapscene.png"));
+                LibraryItem title = rom("1123456789abcdef0123456789abcdef", "Brass Canyon", "gb", "Game Boy", 1, 1);
+                title.art = {{QStringLiteral("cover"), cover}, {QStringLiteral("title"), dir + QStringLiteral("/titlescene.png")}};
+                LibraryItem neither = rom("2123456789abcdef0123456789abcdef", "Cobalt Drift", "snes", "Super Nintendo", 1, 1);
+                neither.art = {{QStringLiteral("cover"), cover}};
+                m_items.append({title, neither});
+            }
+            m_items.append(first);
         }
         if (withArt) {
             const QString dir = scenario.mid(4);

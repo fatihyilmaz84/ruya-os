@@ -31,8 +31,7 @@ Item {
 
     property real u: 1
     property string picture
-    // The picture is a ROM's own screen: sharp, at a whole multiple. Only for such small files: it is decoded at the file's own
-    // size, 4 bytes a pixel, whatever the screen (a 256 x 224 one is 0.2 MB, an 8K photo would be 130 MB).
+    // The picture is a ROM's own screen: sharp, at a whole multiple (`FillImage`).
     property bool pixelArt: false
     property string cover
     // The right end of the text, the bottom of the cover and the top of the header's highest line, in this item's coordinates;

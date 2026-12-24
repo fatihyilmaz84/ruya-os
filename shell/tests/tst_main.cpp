@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 
 #include <QBuffer>
@@ -215,6 +216,77 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
             snap.setPixelColor(x, y, (x + y) % 2 == 0 ? Qt::white : Qt::black);
     }
     snap.save(dir.filePath(QStringLiteral("snap.png")));
+    // The same as games have them, drawn here (RUY-1952; no picture of a real game is in the repo): a scene in play, 256 x 224
+    // (snapscene), and a title screen, 160 x 144 (titlescene). All in whole pixels, no smoothing.
+    auto pixels = [&](const char *name, int w, int h, const QColor &ground, const std::function<void(QPainter &)> &draw) {
+        QImage image(w, h, QImage::Format_RGB32);
+        image.fill(ground);
+        QPainter pp(&image);
+        draw(pp);
+        pp.end();
+        image.save(dir.filePath(QString::fromLatin1(name) + QStringLiteral(".png")));
+    };
+    pixels("snapscene", 256, 224, QColor(92, 160, 228), [](QPainter &pp) {
+        pp.fillRect(0, 96, 256, 60, QColor(140, 196, 236));
+        for (int x = 0; x < 256; ++x) {                         // two ranges of hills, in steps of 4 and of 2
+            const int far = 118 - std::abs((x / 4 * 4 + 20) % 104 - 52), near = 150 - std::abs((x / 2 * 2) % 72 - 36) / 2;
+            pp.fillRect(x, far, 1, 176 - far, QColor(88, 120, 176));
+            pp.fillRect(x, near, 1, 176 - near, QColor(56, 140, 88));
+        }
+        for (int x : {24, 116, 196}) {                          // clouds
+            pp.fillRect(x + 6, 36, 22, 6, Qt::white);
+            pp.fillRect(x, 42, 36, 7, Qt::white);
+        }
+        for (int x = 0; x < 256; x += 16) {                     // the ground: grass on bricks
+            pp.fillRect(x, 176, 16, 5, QColor(112, 208, 80));
+            for (int y = 181, row = 0; y < 224; y += 8, ++row) {
+                pp.fillRect(x, y, 16, 8, QColor(120, 72, 40));
+                pp.fillRect(x + (row % 2) * 8, y + 1, 14, 6, QColor(176, 108, 56));
+            }
+        }
+        for (int i = 0; i < 4; ++i) {                           // a floating step with gems over it
+            pp.fillRect(148 + i * 16, 120, 15, 15, QColor(216, 168, 72));
+            pp.fillRect(151 + i * 16, 123, 9, 9, QColor(248, 216, 128));
+            pp.fillRect(152 + i * 16, 100, 7, 11, QColor(232, 64, 120));
+            pp.fillRect(154 + i * 16, 102, 2, 5, Qt::white);
+        }
+        pp.fillRect(104, 152, 12, 8, QColor(248, 200, 152));    // the player: head, scarf, coat, boots
+        pp.fillRect(112, 154, 2, 3, Qt::black);
+        pp.fillRect(98, 160, 18, 3, QColor(232, 56, 48));
+        pp.fillRect(103, 163, 13, 8, QColor(64, 72, 168));
+        pp.fillRect(102, 171, 5, 5, QColor(48, 32, 32));
+        pp.fillRect(112, 171, 5, 5, QColor(48, 32, 32));
+        for (int i = 0; i < 5; ++i)                             // the energy bar
+            pp.fillRect(16 + i * 9, 14, 7, 7, i < 4 ? QColor(248, 216, 64) : QColor(40, 48, 72));
+    });
+    pixels("titlescene", 160, 144, QColor(24, 28, 72), [](QPainter &pp) {
+        for (int i = 0; i < 40; ++i)
+            pp.fillRect(i * 37 % 160, i * 53 % 88, 1, 1, QColor(200, 208, 248));
+        pp.fillRect(112, 16, 20, 20, QColor(248, 232, 176));
+        for (int x = 0; x < 160; ++x) {
+            const int top = 100 - (x / 20 % 2 ? 18 : 6) + (x / 4 % 2) * 2;
+            pp.fillRect(x, top, 1, 144 - top, QColor(152, 72, 48));
+            pp.fillRect(x, top + 14, 1, 130 - top, QColor(96, 40, 40));
+        }
+        for (int i = 0; i < 6; ++i) {                           // blocks in place of a name
+            pp.fillRect(20 + i * 20, 48, 17, 22, QColor(248, 176, 56));
+            pp.fillRect(24 + i * 20, 54 + i % 3 * 3, 9, 4, QColor(24, 28, 72));
+        }
+        for (int i = 0; i < 9; ++i)
+            pp.fillRect(48 + i * 7, 122, 5, 5, Qt::white);
+    });
+    // One colour, for the text over it; and sizes no console has: one pixel, and one larger than any screen but 4K.
+    pixels("snapwhite", 256, 224, Qt::white, [](QPainter &) {});
+    pixels("snapblack", 256, 224, Qt::black, [](QPainter &) {});
+    pixels("widewhite", 160, 90, Qt::white, [](QPainter &) {});
+    pixels("wideblack", 160, 90, Qt::black, [](QPainter &) {});
+    pixels("snapunder", 1919, 1079, Qt::white, [](QPainter &) {});      // a pixel short of 1080p each way, and one over
+    pixels("snapover", 1921, 1081, Qt::white, [](QPainter &) {});
+    pixels("snapdot", 1, 1, QColor(40, 150, 90), [](QPainter &) {});
+    pixels("snaphuge", 3000, 2000, QColor(40, 150, 90), [](QPainter &pp) { pp.fillRect(1500, 0, 1500, 2000, QColor(200, 60, 40)); });
+    // Black inside a white frame, a sixth of the picture wide: at 1280 x 720 the multiple 2 crops 360 and 202 px of it a side,
+    // so no white is seen; a crop that just covers the screen shows it left and right.
+    pixels("snapframe", 1000, 562, Qt::white, [](QPainter &pp) { pp.fillRect(160, 90, 680, 382, Qt::black); });
     // A logo (RUY-856): white letters on a transparent ground, as a .play package's logo.webp.
     QImage logo(480, 120, QImage::Format_ARGB32);
     logo.fill(Qt::transparent);

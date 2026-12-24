@@ -116,6 +116,7 @@ qt_add_qml_module(ruyakit
         qml/BarChart.qml
         qml/AppArt.qml
         qml/BlurredCopy.qml
+        qml/FillImage.qml
         qml/PictureFade.qml
         qml/PageArtwork.qml
         qml/CardFacts.qml
