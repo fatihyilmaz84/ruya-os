@@ -515,13 +515,6 @@ FocusScope {
     // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
     function giveBack(target) {
         const usable = target && target.visible && target.enabled
-        if (!signedIn || setupActive) {
-            if (usable)
-                target.forceActiveFocus()
-            else
-                focusSignedOut()
-            return
-        }
         const under = [whosPlaying, modeConfirm, thermalPolicy.notice].find(d => d.shown && hasAncestor(target, d))
         if (under) {                                        // it lay over that dialog
             const back = usable ? target : under
@@ -533,7 +526,11 @@ FocusScope {
             return
         }
         if (powerCard.shown) {                              // it lay over the card, or over the card's question
-            (powerConfirm.shown ? powerConfirm : powerCard).forceActiveFocus()
+            topOverCard().forceActiveFocus()
+            return
+        }
+        if (!signedIn) {
+            focusSignedOut(target)
             return
         }
         if (!systemPanel.open) {
@@ -549,9 +546,15 @@ FocusScope {
             to.forceActiveFocus()
     }
 
-    // The setup's step, or the profile picker.
-    function focusSignedOut() {
-        if (setupActive)
+    // With nobody signed in: `target` if it can take the focus, else the setup's step or the profile picker. Under a notice
+    // nothing takes it; the notice gives it back there when it closes (as `focusCurrent`).
+    function focusSignedOut(target) {
+        const keeper = focusKeeper()
+        if (keeper)
+            keeper.returnTo = target ?? null
+        else if (target && target.visible && target.enabled)
+            target.forceActiveFocus()
+        else if (setupActive)
             setup.focusStep()
         else
             picker.reset()
@@ -564,19 +567,31 @@ FocusScope {
         return place !== null && place.visible && place.enabled && inDialog(place) && !inDialog(next)
     }
 
-    // While the power card is up the keys are its own, its question's or a notice's over them. What lies under it can still take
+    // The heat notice or "Keep this resolution?", the one that opened last when both are up, or null.
+    function topNotice() {
+        const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
+        return up.find(d => !up.some(o => o !== d && hasAncestor(o.returnTo, d))) ?? null
+    }
+    // What has the keys while the power card is up: a notice over it, else its question, else the card.
+    function topOverCard() {
+        return topNotice() ?? (powerConfirm.shown ? powerConfirm : powerCard)
+    }
+
+    // While the power card is up the keys belong to what is on top of it (`topOverCard`), not to what is under that: a question
+    // that closes under a notice hands them to the card, which is no more to be heard than the page below it. What lies under it can still take
     // the focus by itself (a dialog that closes, the PIN pad, the setup's answer): that item is then where the card gives the
     // focus back to, and the card takes it. The one place for this; no dialog has to know the card.
     function keepCardFocus() {
         if (!powerCard.shown)
             return
         const f = Window.activeFocusItem
-        const over = [thermalPolicy.notice, modeConfirm, whosPlaying, powerConfirm, powerCard]      // from the top
-        if (over.some(o => hasAncestor(f, o)))
+        const top = topOverCard()
+        if (hasAncestor(f, top))
             return
-        if (f !== null && f !== root && f !== Window.contentItem && !cardOverDialog(f))
+        const stack = [thermalPolicy.notice, modeConfirm, powerConfirm, powerCard]
+        if (!stack.some(o => hasAncestor(f, o)) && f !== null && f !== root && f !== Window.contentItem && !cardOverDialog(f))
             powerCard.returnTo = f
-        over.find(o => o.shown).forceActiveFocus()
+        top.forceActiveFocus()
     }
 
     // Home: the place the game that was in front was started from, else the item that had focus before a page or the
@@ -616,11 +631,14 @@ FocusScope {
     // The single place that decides where focus goes after a state change.
     function routeFocus() {
         closePowerCard()
+        if (powerConfirm.shown)
+            powerConfirm.close()                // the Hub's question goes with the Hub
         systemPanel.open = false
         if (signedIn && !setupActive)
             focusCurrent()
         else
             focusSignedOut()
+        topNotice()?.forceActiveFocus()         // the question that closed gave the focus back under it
     }
 
     onSetupNeededChanged: {
@@ -4103,6 +4121,7 @@ FocusScope {
         covered: powerConfirm.shown
         overApp: root.appOpen && root.focusedApp !== null && !root.launching && !root.guideOverRomDoor && !root.inDialog(returnTo)
         onChosen: id => root.choosePower(id)
+        onEmptied: root.closePowerCard()
         onClosed: target => root.giveBack(target)
     }
 

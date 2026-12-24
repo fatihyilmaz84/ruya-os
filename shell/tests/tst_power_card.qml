@@ -227,6 +227,17 @@ Item {
             compare(ids().slice(0, 3), ["suspend", "restart", "poweroff"])
             compare(card().currentId, "suspend")
         }
+        // An older question to logind that fails late does not take away what a newer one was answered.
+        function test_a_late_failure_does_not_take_the_rows() {
+            startAtPicker()
+            Power.mockFailOnce(300)
+            Power.refresh()
+            wait(100)
+            holdGuide()
+            wait(300)
+            compare(ids(), ["suspend", "restart", "poweroff"])
+            verify(ready())
+        }
         // Rows that come after the card opened leave the focus on its row.
         function test_rows_that_come_late_leave_the_focus() {
             start()
@@ -778,6 +789,74 @@ Item {
             tryVerify(() => find("thermalNoticeOk").activeFocus, 2000)
             keyClick(Qt.Key_Return)
             tryVerify(() => data.asks ? question().activeFocus : ready(), 2000, "not " + focusItem())
+        }
+
+        // Everything that closes the card, under everything that can lie over it, wherever it was opened: the card and its
+        // question go together, a notice keeps the keys, and when that closes they are where the player is.
+        function test_the_card_closes_under_what_is_on_top_data() {
+            const rows = []
+            for (const top of ["card", "question", "heat", "question, heat", "resolution", "question, resolution", "question, resolution, heat"]) {
+                rows.push({ tag: "picker, nothing left: " + top, ground: "picker", closer: "empty", top: top })
+                for (const ground of ["Home", "game"]) {
+                    rows.push({ tag: ground + ", pad: " + top, ground: ground, closer: "pad", top: top })
+                    rows.push({ tag: ground + ", sign-out: " + top, ground: ground, closer: "sign-out", top: top })
+                }
+            }
+            for (const top of ["question", "question, heat"])
+                rows.push({ tag: "the Hub's choices, sign-out: " + top, ground: "Hub", closer: "sign-out", top: top })
+            return rows
+        }
+        function test_the_card_closes_under_what_is_on_top(data) {
+            const has = what => data.top.split(", ").includes(what)
+            if (data.ground === "picker")
+                startAtPicker()
+            else
+                start()
+            const run = data.ground === "game" ? playRacer() : null
+            Session.mockIgnoreStop(true)                // the heat notice stops the game; it is still there
+            if (data.ground === "Hub") {
+                openHub()
+                tc.shell.choosePower("poweroff")        // as the row of its power choices
+            } else {
+                holdGuide()
+                if (has("question"))
+                    choose("poweroff")
+            }
+            if (has("question"))
+                tryVerify(() => question().activeFocus, 2000)
+            if (has("resolution"))
+                find("modeConfirm").shown = true
+            if (has("heat"))
+                Thermal.mockSet("mock:cpu", "cpu", 96, "critical")
+            const notice = has("heat") ? find("thermalNotice") : has("resolution") ? find("modeConfirm") : null
+            if (notice)
+                tryVerify(() => notice.activeFocus, 2000, "the notice has the keys, not " + focusItem())
+
+            if (data.closer === "empty")
+                Power.mockSetCapabilities("na", "na", "na")
+            else if (data.closer === "pad")
+                Input.mockRemoveDevice(host.xbox)
+            else
+                Profiles.lock()
+            tryVerify(() => !card().shown && !question().shown, 2000, "card " + card().shown + ", question " + question().shown)
+            wait(50)
+            if (notice) {
+                verify(notice.shown && notice.activeFocus, "the notice keeps the keys, not " + focusItem())
+                if (has("heat"))
+                    keyClick(Qt.Key_Return)
+                if (has("resolution")) {
+                    if (has("heat"))
+                        tryVerify(() => find("modeConfirm").activeFocus, 2000, "the notice under it, not " + focusItem())
+                    find("modeConfirm").shown = false
+                }
+            }
+            tryVerify(() => {
+                if (data.closer !== "pad")
+                    return find("profileList").activeFocus
+                if (!run)
+                    return find("homePlay").activeFocus
+                return has("heat") ? run.app.activeFocus : hubReady()       // no Hub over a game the heat is closing
+            }, 2000, "not " + focusItem())
         }
 
         // ---- the pads --------------------------------------------------------------------------------------------

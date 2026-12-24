@@ -34,6 +34,8 @@ FocusScope {
 
     signal chosen(string id)
     signal closed(Item target)
+    // Nothing is left to choose: the Shell closes the card, with the question that may lie over it.
+    signal emptied()
 
     // ---- geometry (pixels) ----
     readonly property MenuRowPlaces places: MenuRowPlaces {
@@ -123,8 +125,8 @@ FocusScope {
     onRowsChanged: {
         if (!shown)
             return
-        if (rows.length === 0) {        // nothing left to choose
-            close()
+        if (rows.length === 0) {
+            emptied()
             return
         }
         const at = rows.findIndex(r => r.id === currentId)

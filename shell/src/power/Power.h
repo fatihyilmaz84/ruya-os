@@ -55,8 +55,8 @@ public:
     Q_INVOKABLE void refresh();
     // Tests only: narrows what the mock backend allows. Does nothing against logind.
     Q_INVOKABLE void mockSetCapabilities(const QString &suspend, const QString &restart, const QString &poweroff);
-    // Tests only: the calls failed, so nothing is allowed until the next refresh().
-    Q_INVOKABLE void mockFailOnce();
+    // Tests only: a refresh() whose calls fail after `ms`, so nothing is allowed until the next one.
+    Q_INVOKABLE void mockFailOnce(int ms = 0);
     Q_INVOKABLE void mockSetSuspendVerified(bool verified);
     Q_INVOKABLE void mockReset();
 
