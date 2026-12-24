@@ -151,7 +151,7 @@ Item {
         if (!flying)
             return
         if (toPage ? !pageCover || !page.coverHeader.coverShown : !card) {
-            finish()
+            finish()                    // the card left with its row, the page lost its cover
             return
         }
         const goal = toPage ? placeOf(pageCover, pageCover.opacity) : placeOf(card.artItem, card.opacity)
@@ -175,9 +175,8 @@ Item {
         land()
     }
     onHeldAtChanged: if (held) step()
+    onCardChanged: step()
     onBlockedChanged: if (blocked) finish()
-    onCardChanged: if (!card && !toPage) finish()       // it left with its row
-    onPageChanged: if (!page && toPage) finish()
 
     Connections {
         target: mover.held ? mover.pageCover : null

@@ -108,8 +108,10 @@ Item {
             const menu = find("optionsMenu")
             keyClick(Qt.Key_Menu)
             verify(menu.shown)
-            while (menu.rows[menu.current].id !== "details")
+            const down = menu.rows.findIndex(r => r.id === "details") - menu.current
+            for (let i = 0; i < down; ++i)
                 keyClick(Qt.Key_Down)
+            compare(menu.rows[menu.current].id, "details")
             keyClick(Qt.Key_Return)
         }
         function flight(phase) {
@@ -369,8 +371,9 @@ Item {
             const card = takeOff("games")
             land()
             settled()
-            while (page().atRest)
+            for (let i = 0; i < 4 && page().atRest; ++i)
                 keyClick(Qt.Key_Down)
+            verify(!page().atRest)
             tryCompare(header().cover, "opacity", 0)
             keyClick(Qt.Key_Escape)
             nothingHidden(card, "back")
@@ -469,9 +472,12 @@ Item {
             start()
             const backdrop = find("backdrop")
             takeOff("home")
-            verify(!backdrop.blurred && !findChild(page().ground, "pageArtCopy"))
-            flight(0.5)
+            verify(!backdrop.blurred)
+            tryCompare(tc.shell.slots[0], "settled", true)      // the page stands before the cover does
+            tryVerify(() => page().artwork.presence === 1 || !page().artwork.has)
+            verify(mover().flying && !backdrop.blurred && page().moving && !findChild(page().ground, "pageArtCopy"))
             land()
+            tryVerify(() => backdrop.blurred && !page().moving)
         }
 
         // ---- pictures ----

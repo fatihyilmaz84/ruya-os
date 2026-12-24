@@ -76,7 +76,7 @@ FocusScope {
         page.marginY = Qt.binding(() => root.marginY)
         page.topBarFoot = Qt.binding(() => sectionNav.y + sectionNav.height)
         page.ground = slot.ground
-        page.moving = Qt.binding(() => !slot.settled)
+        page.moving = Qt.binding(() => !slot.settled || coverMove.flying)
         page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
         page.opacity = Qt.binding(() => coverMove.opacityOf(page))
@@ -3261,7 +3261,7 @@ FocusScope {
         blocked: !root.signedIn || root.appOpen || root.launching || root.closingScreen || root.overlayUp() || IdleClock.covered
     }
     // The first page over Home comes in with a cover: no blurred background is made until it is there.
-    readonly property bool coverComesIn: slots.length === 1 && slots[0].standing && !slots[0].settled
+    readonly property bool coverComesIn: slots.length === 1 && slots[0].standing && (coverMove.flying || !slots[0].settled)
 
     // The section nav (04 §5): one instance in the top layer, so it stays put when Home gives way
     // to a section page. Shown on Home and on the section pages (a key of `sectionNav.keys` on top
