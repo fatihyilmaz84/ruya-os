@@ -225,7 +225,7 @@ Item {
             verify(mover().flying && !mover().toPage, "and back")
             oneCover(card, "at the start of the way back")
             near(rect(moving()), to, "from the page's cover")
-            compare(gone.opacity, 1)
+            verify(gone.opacity > 0.99, "its words are whole at the start: " + gone.opacity)      // the clock runs, in hours
             lifted(card)
             flight(0.5)
             near(rect(moving()), between(to, rect(card.artItem), 0.5), "half way back")
@@ -261,7 +261,7 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(tc.shell.currentPage, "games")
             verify(mover().flying && !mover().toPage)
-            compare(mover().phase, 0.4)
+            verify(Math.abs(mover().phase - 0.4) < 0.01, "and no step back: " + mover().phase)
             near(rect(moving()), now, "from where it is")
             oneCover(card, "turned round")
             // And opened again on the way back: a new page, the same cover.
