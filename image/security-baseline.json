@@ -177,6 +177,14 @@
       "reason": "The manager door follows GameData1.ImportAvailableChanged(available) and sends RomsManage.ImportAvailableChanged to the admitted manager apps alone (ADR-048 A12.2 point 5, RUY-1677): a boolean, no drive named. Same user reason. Follower ruya-platform (signal_followers)."
     },
     {
+      "user": "ruya-gamedata",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/GameData1",
+      "interface": "org.ruyaos.GameData1",
+      "member": "LocationsChanged",
+      "reason": "The manager door follows GameData1.LocationsChanged() and sends RomsManage.LocationsChanged to the admitted manager apps alone (ADR-048 A42.1, RUY-2234): no argument, so no drive, volume or UUID is named. Same user reason. Follower ruya-platform (signal_followers)."
+    },
+    {
       "user": "ruya-library",
       "destination": "org.ruyaos.Platform1",
       "path": "/org/ruyaos/Library1",
@@ -249,6 +257,7 @@
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.EntriesChanged to the admitted manager apps (ADR-048 A12.2 point 5, RUY-1677)" },
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's paced RomsManage.JobChanged (RUY-1677)" },
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.ImportAvailableChanged (RUY-1677)" },
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "LocationsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.LocationsChanged (RUY-2234)" },
       { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "library1::follow_library: the stored permissions go along with an app's update and end with the app (ADR-064 point 6, RUY-2146)" }
     ],
     "not_followers": [

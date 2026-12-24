@@ -128,6 +128,7 @@ pub const LOCATION_KEYS: Table = &[
     ("name", "s"),
     ("kind", "s"),
     ("present", "b"),
+    ("read_only", "b"),
     ("entries", "u"),
     ("needs_system", "u"),
     ("bytes", "t"),
@@ -1066,7 +1067,9 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotFound => Status::NotFound,
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
-        GameDataStatus::Ok | GameDataStatus::Failed => Status::Failed,
+        // `unavailable` is OpenEntry's and Delete's; no call forwarded here answers it (the shell
+        // makes a confirmed Delete itself).
+        GameDataStatus::Ok | GameDataStatus::Unavailable | GameDataStatus::Failed => Status::Failed,
     }
 }
 
@@ -1499,6 +1502,8 @@ pub enum Announced<V> {
         job: Record<V>,
     },
     ImportAvailableChanged(bool),
+    /// A location's drive came or went.
+    LocationsChanged,
     /// GameData1's name has a new owner: whatever the door passed on may be out of date.
     Restarted,
 }
@@ -1511,6 +1516,8 @@ pub enum Change<V> {
     /// `JobChanged(job)`: the record rebuilt for the recipients' profile ([`served_job`]).
     Job(Record<V>),
     ImportAvailable(bool),
+    /// `LocationsChanged()`.
+    Locations,
 }
 
 /// A signal to the connections `names`, each its own unicast copy (a RomsManage signal is never
@@ -1526,6 +1533,7 @@ enum Told<V> {
     Entries([Vec<String>; 3]),
     Job(String, Record<V>),
     ImportAvailable(bool),
+    Locations,
 }
 
 /// `record` with every value copied ([`RecordValue::duplicate`]; a value that cannot be copied is
@@ -1568,6 +1576,10 @@ fn fan_out<V: RecordValue>(door: &mut Platform, told: Vec<Told<V>>) -> Vec<Signa
                 names: all.clone(),
                 change: Change::ImportAvailable(available),
             }),
+            Told::Locations => signals.push(Signal {
+                names: all.clone(),
+                change: Change::Locations,
+            }),
             Told::Job(owner, record) => {
                 for (profile, names) in &by_profile {
                     if let Some(job) = served_job(&owner, copy_of(&record), profile) {
@@ -1588,7 +1600,7 @@ fn fan_out<V: RecordValue>(door: &mut Platform, told: Vec<Told<V>>) -> Vec<Signa
 /// [`recipients`] at that moment: `EntriesChanged` through [`entries_changed`] (ids only, at most
 /// [`MAX_PAGE`], else "list again"), `JobChanged` through the one [`JobPacer`] (the held ones come
 /// out of [`Follower::due`] at [`Follower::next_due`]) and rebuilt per profile, and
-/// `ImportAvailableChanged` as it came. On a new owner of GameData1's name it re-reads: what was
+/// `ImportAvailableChanged` and `LocationsChanged` as they came. On a new owner of GameData1's name it re-reads: what was
 /// held of the old owner's jobs is dropped, one `ImportAvailable` and one `ListJobs` are asked, and
 /// the recipients hear "list again", what `ImportAvailable` answers now and each listed job
 /// through the pacer (a finished one at once). The jobs are GameData1's alone, so the pacer keys
@@ -1636,6 +1648,7 @@ impl<V: RecordValue> Follower<V> {
             Announced::ImportAvailableChanged(available) => {
                 vec![Told::ImportAvailable(available)]
             }
+            Announced::LocationsChanged => vec![Told::Locations],
             Announced::Restarted => {
                 // Nobody to tell (no manager app runs, the usual case): no GameData1 call.
                 self.jobs = JobPacer::default();
@@ -3748,7 +3761,8 @@ pub(crate) mod tests {
                     !(k.contains("path")
                         || k.starts_with("mount")
                         || k.starts_with("volume")
-                        || k.starts_with("dir")),
+                        || k.starts_with("dir")
+                        || k.contains("uuid")),
                     "{record}: {key}"
                 );
             }
@@ -4220,13 +4234,14 @@ pub(crate) mod tests {
             (GameDataStatus::NotFound, Status::NotFound),
             (GameDataStatus::NotAllowed, Status::NotAllowed),
             (GameDataStatus::Busy, Status::Busy),
+            (GameDataStatus::Unavailable, Status::Failed),
             (GameDataStatus::Failed, Status::Failed),
         ] {
             assert_eq!(call(gamedata), [door; 12], "{gamedata:?}");
         }
         assert_eq!(
             GameDataStatus::ALL.len(),
-            6,
+            7,
             "every status of GameData1 is above"
         );
     }
@@ -4372,6 +4387,13 @@ pub(crate) mod tests {
             [Signal {
                 names: vec![apps[0].name.clone()],
                 change: super::Change::ImportAvailable(true),
+            }]
+        );
+        assert_eq!(
+            take(&t, &mut f, Announced::LocationsChanged, t.now),
+            [Signal {
+                names: vec![apps[0].name.clone()],
+                change: super::Change::Locations,
             }]
         );
         t.deny("p1", MANAGER);

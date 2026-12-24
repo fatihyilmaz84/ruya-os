@@ -1,6 +1,9 @@
 //! The calls of GameData1, without the bus: the systems, a page of entries, and the members of an
-//! entry to open. The opening is behind `ruya_fd_door::open::Opener` (`ViewOpener`, a fake in tests), so
-//! the order of the checks and the all-or-nothing answer are tested on any host. The service
+//! entry to open. The opening is behind `locations::Doors` (the read-only view and the drives, a fake
+//! in tests), so the order of the checks and the all-or-nothing answer are tested on any host; it
+//! happens after the lock ([`Collection::to_open`], then [`ToOpen::open`]), so a slow drive holds up
+//! nobody else. Which drives are there (`locations::Presence`, ADR-048 A42) is under the same lock as
+//! the index, and [`Collection::reach`] is what every call asks. The service
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
 //! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
 //! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`),
@@ -20,18 +23,20 @@
 //! fetch). The wake ([`Shared::on_wake`]) is sent with locks held: it only queues work for a thread that
 //! takes its own locks.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 
-use ruya_fd_door::open::Opener;
+use ruya_fd_door::open::Below;
 
+use crate::changes::ChangedIds;
 use crate::fsio::{poisoned, StateStore};
 use crate::index::{
-    Change, Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
+    Change, Entry, Filter, Index, ManageFilter, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
 };
 use crate::layout;
+use crate::locations::{Doors, DriveFault, Mounted, News, Presence, Reach};
 use crate::status::Status;
 use ruya_systems::{System, Systems};
 
@@ -51,6 +56,9 @@ pub struct Shared {
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
     /// until the service sets it ([`Shared::on_wake`]).
     wake: OnceLock<Wake>,
+    /// Asks the thread that looks for the locations' drives to look (`locations::run`); none until
+    /// the service sets it ([`Shared::on_look`]).
+    look: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// The work the identification thread is woken for (ADR-056: one typed channel, one thread).
@@ -92,7 +100,72 @@ impl Shared {
             writer: Mutex::new(()),
             job: Mutex::new(()),
             wake: OnceLock::new(),
+            look: OnceLock::new(),
         }
+    }
+
+    /// From now on [`Self::look_again`] calls `look`, which only asks a thread; set once.
+    pub fn on_look(&self, look: Box<dyn Fn() + Send + Sync>) {
+        if self.look.set(look).is_err() {
+            eprintln!("ruya-gamedata: the locations' look is set already");
+        }
+    }
+
+    /// Ask for a look at the locations' drives (`locations::look`): the volumes changed, or an open
+    /// found another mount than the attached one.
+    pub fn look_again(&self) {
+        if let Some(look) = self.look.get() {
+            look();
+        }
+    }
+
+    /// Make `change` of which locations are there, the one way to: what it changed for the entries and
+    /// the locations, to be announced. In memory alone, so it holds nobody up.
+    pub fn change_presence(&self, change: impl FnOnce(&mut Presence)) -> Result<News, Status> {
+        let mut c = self.collection.write().map_err(poisoned)?;
+        let c = &mut *c;
+        let Ok(index) = &c.index else {
+            change(&mut c.presence);
+            return Ok(News::default());
+        };
+        let on_drives = || index.all().iter().filter(|e| e.place().is_some());
+        let state = |p: &Presence| -> (Vec<bool>, Vec<Option<bool>>) {
+            let read_only = |id| p.at(id).map(|at| at.read_only);
+            (
+                on_drives().map(|e| p.reach(e).is_here()).collect(),
+                index.places().iter().map(|l| read_only(&l.id)).collect(),
+            )
+        };
+        let (entries, places) = state(&c.presence);
+        change(&mut c.presence);
+        let (entries_now, places_now) = state(&c.presence);
+        let changed = on_drives()
+            .zip(entries.iter().zip(&entries_now))
+            .filter(|(_, (was, is))| was != is)
+            .map(|(e, _)| e.id.clone())
+            .collect();
+        Ok(News {
+            entries: ChangedIds {
+                changed,
+                ..ChangedIds::default()
+            },
+            locations: places != places_now,
+        })
+    }
+
+    /// OpenEntry: [`Collection::to_open`] under the read lock, then the opens without it. A drive
+    /// that is not the attached one is looked at again.
+    pub fn open_entry<D: Doors>(
+        &self,
+        doors: &D,
+        id: &str,
+    ) -> Result<Vec<(String, D::Fd)>, Status> {
+        let set = self.read()?.to_open(id)?;
+        let opened = set.open(doors);
+        if matches!(opened, Err(Status::Unavailable)) {
+            self.look_again();
+        }
+        opened
     }
 
     /// From now on the identification thread's work goes to `wake`, which queues it and takes no lock
@@ -270,7 +343,7 @@ pub struct Candidate {
 pub enum LocationKind {
     /// The internal collection, /var/lib/ruyaos/roms.
     Internal,
-    /// An in-place location on a drive (RUY-1420; none in v1).
+    /// The console's folder on a drive (ADR-048 A42, `locations.rs`).
     Drive,
 }
 
@@ -288,10 +361,12 @@ impl LocationKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
     pub id: String,
-    /// A drive's label; "" for the internal one, which the app names itself.
+    /// A drive's label when it was added; "" for the internal one, which the app names itself.
     pub name: String,
     pub kind: LocationKind,
     pub present: bool,
+    /// Nothing can be written there now; false while it is not present.
+    pub read_only: bool,
     /// How many entries there have a system (the games).
     pub entries: u32,
     /// How many more need one (ADR-048 A20 point 8): `entries` plus this is every entry.
@@ -300,22 +375,70 @@ pub struct Location {
     pub free: u64,
 }
 
-/// Where a member file is, until the collection has locations (RUY-1420): every member of every
-/// entry is in the internal collection and nowhere else.
-fn member_on(_member: &Member, volume: &str) -> bool {
-    volume == INTERNAL_VOLUME
+/// The members of an entry [`Collection::to_open`] found, to be opened without the collection's lock.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ToOpen {
+    id: String,
+    /// The drive's mount; `None` in the internal collection.
+    on: Option<Mounted>,
+    names: Vec<String>,
+    /// Their paths below the collection or the location's folder, and their sizes.
+    members: Vec<Below>,
 }
 
-/// The collection as the service holds it: the systems (read once at start) and the index (`Err`
-/// when the file could not be read: every entry call is then `failed`).
+impl ToOpen {
+    /// Each member's name with its opened fd, in the record's order. `Failed` when any cannot be
+    /// opened or may not leave, `Unavailable` when the drive is not there (each logged; no fd is
+    /// returned).
+    pub fn open<D: Doors>(self, doors: &D) -> Result<Vec<(String, D::Fd)>, Status> {
+        let fds = match &self.on {
+            None => {
+                let paths: Vec<PathBuf> = self.members.into_iter().map(|m| m.path).collect();
+                doors.inside(&paths).map_err(DriveFault::Member)
+            }
+            Some(at) => doors.on_drive(at, &self.members),
+        };
+        let fds = fds.map_err(|fault| {
+            let (status, why) = match fault {
+                DriveFault::Away(why) => (Status::Unavailable, why),
+                DriveFault::Member(why) => (Status::Failed, why),
+            };
+            eprintln!(
+                "ruya-gamedata: OpenEntry {}: no fd handed out: {why}",
+                self.id
+            );
+            status
+        })?;
+        Ok(self.names.into_iter().zip(fds).collect())
+    }
+}
+
+/// The collection as the service holds it: the systems (read once at start), the index (`Err`
+/// when the file could not be read: every entry call is then `failed`) and which locations are there.
 pub struct Collection {
     systems: Systems,
     index: Result<Index, String>,
+    presence: Presence,
 }
 
 impl Collection {
     pub fn new(systems: Systems, index: Result<Index, String>) -> Collection {
-        Collection { systems, index }
+        Collection {
+            systems,
+            index,
+            presence: Presence::default(),
+        }
+    }
+
+    /// Which locations are there now.
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
+    /// Whether `e` can be opened now: what `available` is in every record and what every call that
+    /// needs its files asks.
+    pub fn reach(&self, e: &Entry) -> Reach {
+        self.presence.reach(e)
     }
 
     pub fn systems(&self) -> &[System] {
@@ -376,7 +499,8 @@ impl Collection {
         if limit as usize > MAX_PAGE {
             return Err(Status::InvalidArgument);
         }
-        Ok(self.index()?.manage_page(filter, offset, limit))
+        let available = |e: &Entry| self.reach(e).is_here();
+        Ok(self.index()?.manage_page(filter, available, offset, limit))
     }
 
     /// Every system of systems.toml in its order with its entries and their bytes
@@ -412,31 +536,69 @@ impl Collection {
         self.index()?.get(id).cloned().ok_or(Status::NotFound)
     }
 
-    /// The collection's locations (`ListLocations`): in v1 the internal one, with its games, the
-    /// entries that need a system (counted apart, A20 point 8), the bytes of both and `free`, the
-    /// bytes `free_bytes` (statvfs of the collection's file system) says are free above
-    /// `ruya_ids::ROM_RESERVE_BYTES`. `Failed` when the index or the free space cannot be read
-    /// (logged).
-    pub fn locations(&self, free_bytes: io::Result<u64>) -> Result<Vec<Location>, Status> {
-        let held = self.index()?.at_location(INTERNAL_LOCATION);
+    /// The collection's locations (`ListLocations`): the internal one, then every location on a drive
+    /// in the index's order, there or not. Each with its games, the entries that need a system
+    /// (counted apart, A20 point 8) and the bytes of both. `free_bytes` (statvfs of the collection's
+    /// file system) gives the internal one its `free`, what is above `ruya_ids::ROM_RESERVE_BYTES`;
+    /// `on_drives` the drives theirs, by location id (0 for one that is not in it: away, read-only or
+    /// not to be asked). `Failed` when the index or the internal free space cannot be read (logged).
+    pub fn locations(
+        &self,
+        free_bytes: io::Result<u64>,
+        on_drives: &HashMap<String, u64>,
+    ) -> Result<Vec<Location>, Status> {
+        let index = self.index()?;
         let free = free_bytes.map_err(|e| {
             eprintln!("ruya-gamedata: ListLocations: the free space is not known: {e}");
             Status::Failed
         })?;
-        Ok(vec![Location {
-            id: INTERNAL_LOCATION.to_owned(),
-            name: String::new(),
-            kind: LocationKind::Internal,
+        let held = index.by_location();
+        let location = |id: &str, name: &str, kind| {
+            let held = held.get(id).copied().unwrap_or_default();
+            Location {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                kind,
+                present: false,
+                read_only: false,
+                entries: u32::try_from(held.games).unwrap_or(u32::MAX),
+                needs_system: u32::try_from(held.needs_system).unwrap_or(u32::MAX),
+                bytes: held.bytes,
+                free: 0,
+            }
+        };
+        let internal = Location {
             present: true,
-            entries: u32::try_from(held.games).unwrap_or(u32::MAX),
-            needs_system: u32::try_from(held.needs_system).unwrap_or(u32::MAX),
-            bytes: held.bytes,
             free: free.saturating_sub(ruya_ids::ROM_RESERVE_BYTES),
-        }])
+            ..location(INTERNAL_LOCATION, "", LocationKind::Internal)
+        };
+        let drives = index.places().iter().map(|place| {
+            let at = self.presence.at(&place.id);
+            Location {
+                present: at.is_some(),
+                read_only: at.is_some_and(|at| at.read_only),
+                free: on_drives.get(&place.id).copied().unwrap_or(0),
+                ..location(&place.id, &place.name, LocationKind::Drive)
+            }
+        });
+        Ok([internal].into_iter().chain(drives).collect())
     }
 
-    /// The ids of `ids` that name an entry and are on `volume`, each once, in the order asked
-    /// (`Entry::is_on`: every member). `InvalidArgument` for a volume id that is empty, longer than
+    /// The locations on drives that are there and can be written, for their free space.
+    pub fn writable_drives(&self) -> Vec<(String, Mounted)> {
+        let places = self.index.as_ref().map_or(&[][..], |i| i.places());
+        places
+            .iter()
+            .filter_map(|p| Some((p.id.clone(), self.presence.at(&p.id)?)))
+            .filter(|(_, at)| !at.read_only)
+            .map(|(id, at)| (id, at.mounted()))
+            .collect()
+    }
+
+    /// The ids of `ids` that name an entry and are on `volume`, each once, in the order asked: the
+    /// internal collection's on [`INTERNAL_VOLUME`], a drive's on the volume its location is attached
+    /// on, and on none while it is away. An entry is at one location, whole, so all its members are on
+    /// that volume. `InvalidArgument` for a volume id that is empty, longer than
     /// `MAX_VOLUME_ID` or not plain text, for an id that is not an entry id, or for more than
     /// `MAX_PAGE` ids. An id no entry has, or a volume that holds nothing, is not an error.
     pub fn entries_on(&self, volume: &str, ids: &[String]) -> Result<Vec<String>, Status> {
@@ -447,33 +609,38 @@ impl Collection {
             return Err(Status::InvalidArgument);
         }
         let index = self.index()?;
+        let volume_of = |entry: &Entry| match entry.place() {
+            None => Some(INTERNAL_VOLUME),
+            Some(place) => self.presence.at(place).map(|at| at.seen.volume.as_str()),
+        };
         let mut seen = HashSet::new();
         Ok(ids
             .iter()
             .filter(|id| seen.insert(id.as_str()))
-            .filter(|id| {
-                index
-                    .served(id)
-                    .is_some_and(|entry| entry.is_on(volume, member_on))
-            })
+            .filter(|id| index.served(id).and_then(volume_of) == Some(volume))
             .cloned()
             .collect())
     }
 
-    /// The members of entry `id` with their opened fds, in the record's order: `InvalidArgument`
+    /// The members of entry `id`, where they are, in the record's order: `InvalidArgument`
     /// for an id that is not an entry id, `NotFound` when no served entry has it (one that needs a
-    /// system is not served), `Failed` when any member cannot be opened or may not leave (logged;
-    /// no fd is returned).
-    pub fn open<O: Opener>(&self, opener: &O, id: &str) -> Result<Vec<(String, O::Fd)>, Status> {
+    /// system is not served), `Unavailable` when it cannot be opened now ([`Self::reach`]).
+    pub fn to_open(&self, id: &str) -> Result<ToOpen, Status> {
         if !ruya_ids::valid_entry_id(id) {
             return Err(Status::InvalidArgument);
         }
         let entry = self.index()?.served(id).ok_or(Status::NotFound)?;
-        let paths = entry
+        if !self.reach(entry).is_here() {
+            return Err(Status::Unavailable);
+        }
+        let members = entry
             .members
             .iter()
-            .map(|m| layout::member_path(&self.systems, &entry.system, &entry.id, &m.name))
-            .collect::<Result<Vec<PathBuf>, Status>>()
+            .map(|m| {
+                let path = layout::member_path(&self.systems, &entry.system, &entry.id, &m.name)?;
+                Ok(Below { path, size: m.size })
+            })
+            .collect::<Result<Vec<Below>, Status>>()
             .map_err(|_| {
                 // The index checked every part; a path it cannot make is a broken invariant.
                 eprintln!(
@@ -481,23 +648,25 @@ impl Collection {
                 );
                 Status::Failed
             })?;
-        let fds = opener.open_all(&paths).map_err(|why| {
-            eprintln!("ruya-gamedata: OpenEntry {id}: no fd handed out: {why}");
-            Status::Failed
-        })?;
-        Ok(entry
-            .members
-            .iter()
-            .map(|m| m.name.clone())
-            .zip(fds)
-            .collect())
+        Ok(ToOpen {
+            id: id.to_owned(),
+            on: entry
+                .place()
+                .and_then(|place| self.presence.at(place))
+                .map(|at| at.mounted()),
+            names: entry.members.iter().map(|m| m.name.clone()).collect(),
+            members,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index::tests::{doc, entry_json, id, systems};
+    use crate::index::tests::{doc, doc_with, entry_json, id, place_json, placed, systems};
+    use crate::index::Member;
+    use crate::locations::{Attached, Seen};
+    use crate::volume::Volume;
     use std::cell::RefCell;
 
     /// Opens a path by name: the fd is its path; a path named in `refuse` does not open.
@@ -507,11 +676,11 @@ mod tests {
         asked: RefCell<Vec<Vec<PathBuf>>>,
     }
 
-    impl Opener for FakeOpener {
+    impl Doors for FakeOpener {
         type Fd = String;
-        fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<String, String>>, String> {
+        fn inside(&self, paths: &[PathBuf]) -> Result<Vec<String>, String> {
             self.asked.borrow_mut().push(paths.to_vec());
-            Ok(paths
+            paths
                 .iter()
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .map(
@@ -520,7 +689,26 @@ mod tests {
                         false => Ok(n),
                     },
                 )
-                .collect())
+                .collect()
+        }
+        /// The fd is the drive's folder, its mount, the path and the size asked for.
+        fn on_drive(&self, at: &Mounted, members: &[Below]) -> Result<Vec<String>, DriveFault> {
+            if self.refuse.contains(&at.folder) {
+                return Err(DriveFault::Away("another mount".into()));
+            }
+            let shown = |m: &Below| m.path.to_string_lossy().replace('\\', "/");
+            if let Some(m) = members.iter().find(|m| self.refuse.contains(&shown(m))) {
+                return Err(DriveFault::Member(format!("{}: 1 bytes", shown(m))));
+            }
+            let fd = |m: &Below| format!("{}#{}/{} {}", at.folder, at.mount, shown(m), m.size);
+            Ok(members.iter().map(fd).collect())
+        }
+    }
+
+    impl Collection {
+        /// OpenEntry, as `Shared::open_entry` does it.
+        fn open<D: Doors>(&self, doors: &D, id: &str) -> Result<Vec<(String, D::Fd)>, Status> {
+            self.to_open(id)?.open(doors)
         }
     }
 
@@ -645,30 +833,213 @@ mod tests {
         );
     }
 
+    /// The location [`on_drive`]'s entries are at, and the volume of its drive.
+    fn stick() -> (String, Seen) {
+        let seen = Seen {
+            volume: "usb".into(),
+            fs_uuid: "6257-3969".into(),
+            folder: "STICK".into(),
+        };
+        (id(0xa), seen)
+    }
+
+    /// A collection of `inside`, and `on_drive` at the location [`stick`], which is away.
+    fn on_drive(inside: &[String], on_drive: &[String]) -> Collection {
+        let (place, seen) = stick();
+        let on_drive = on_drive.iter().map(|e| placed(e, &place));
+        let entries: Vec<String> = inside.iter().cloned().chain(on_drive).collect();
+        let places = [place_json(&place, "STICK", &seen.fs_uuid)];
+        let (index, left_out) = Index::parse(&doc_with(&places, &entries), &systems()).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        Collection::new(systems(), Ok(index))
+    }
+
+    /// The drive of [`stick`] is attached, without the sets `gone`.
+    fn plug_in(shared: &Shared, read_only: bool, gone: &[String]) -> News {
+        let (place, seen) = stick();
+        let volume = Volume {
+            id: seen.volume.clone(),
+            fs_uuid: seen.fs_uuid.clone(),
+            label: String::new(),
+            removable: true,
+            mounted: true,
+            mount_point: "/m/STICK".into(),
+        };
+        shared
+            .change_presence(|p| {
+                p.see(&[volume], std::path::Path::new("/m"));
+                let at = Attached {
+                    seen,
+                    mount: 7,
+                    read_only,
+                    gone: gone.iter().cloned().collect(),
+                };
+                p.attach(&place, at);
+            })
+            .unwrap()
+    }
+
+    fn unplug(shared: &Shared) -> News {
+        shared
+            .change_presence(|p| p.see(&[], std::path::Path::new("/m")))
+            .unwrap()
+    }
+
     /// ADR-048 A11 point 3, owner 2026-11-29: a set is on a volume only when ALL its members are.
-    /// Nothing places a member elsewhere yet, so the rule is tested where locations will plug in.
+    /// A set is never split (A42): all of it is on its location's volume, and on no other one, for as
+    /// long as the drive is attached.
     #[test]
     fn a_set_is_on_a_volume_only_when_all_its_members_are() {
-        let c = collection(&[entry_json(1, "psx", "Three discs", 3)]);
-        let set = c.index().unwrap().get(&id(1)).unwrap();
-        // Disc 2 (m1.bin) is on the drive "usb", the others on "internal".
-        let place = |m: &Member, volume: &str| match m.name.as_str() {
-            "m1.bin" => volume == "usb",
-            _ => volume == "internal",
+        let inside = [entry_json(1, "psx", "Three discs", 3)];
+        let c = Shared::new(on_drive(
+            &inside,
+            &[entry_json(2, "psx", "On the drive", 3)],
+        ));
+        let on = |volume: &str| c.read().unwrap().entries_on(volume, &[id(1), id(2)]);
+        assert_eq!(on(INTERNAL_VOLUME), Ok(vec![id(1)]));
+        assert_eq!(on("usb"), Ok(vec![]), "the drive is away");
+        plug_in(&c, false, &[]);
+        assert_eq!(on("usb"), Ok(vec![id(2)]));
+        assert_eq!(on(INTERNAL_VOLUME), Ok(vec![id(1)]));
+        assert_eq!(on("other"), Ok(vec![]));
+        assert_eq!(on(&stick().0), Ok(vec![]), "a location's id is no volume");
+        unplug(&c);
+        assert_eq!(on("usb"), Ok(vec![]));
+    }
+
+    /// ADR-048 A42 points 5 to 7: an entry on a drive opens on the mount that was attached, each
+    /// member with the size of the index; while the drive is away, or the set is gone from it, nothing
+    /// is tried and it is `unavailable`; an open that finds another mount too, and asks for a new look.
+    #[test]
+    fn an_entry_on_a_drive_opens_only_while_it_is_there() {
+        let inside = [entry_json(1, "nes", "A", 1)];
+        let c = Shared::new(on_drive(&inside, &[entry_json(2, "psx", "B", 2)]));
+        let looks = std::sync::Arc::new(Mutex::new(0));
+        let look = std::sync::Arc::clone(&looks);
+        c.on_look(Box::new(move || *look.lock().unwrap() += 1));
+        let opener = FakeOpener::default();
+        assert_eq!(c.open_entry(&opener, &id(2)), Err(Status::Unavailable));
+        plug_in(&c, false, &[]);
+        let dir = format!("STICK#7/psx/{}", id(2));
+        assert_eq!(
+            c.open_entry(&opener, &id(2)),
+            Ok(vec![
+                ("m0.cue".into(), format!("{dir}/m0.cue 0")),
+                ("m1.bin".into(), format!("{dir}/m1.bin 10")),
+            ])
+        );
+        assert_eq!(*looks.lock().unwrap(), 0);
+        let swapped = FakeOpener {
+            refuse: vec!["STICK".into()],
+            ..FakeOpener::default()
         };
-        assert!(
-            !set.is_on("usb", place),
-            "one disc on the drive is not the set"
+        assert_eq!(c.open_entry(&swapped, &id(2)), Err(Status::Unavailable));
+        assert_eq!(*looks.lock().unwrap(), 1);
+        assert!(c.open_entry(&swapped, &id(1)).is_ok(), "the internal one");
+        let changed = FakeOpener {
+            refuse: vec![format!("psx/{}/m1.bin", id(2))],
+            ..FakeOpener::default()
+        };
+        assert_eq!(c.open_entry(&changed, &id(2)), Err(Status::Failed));
+        plug_in(&c, false, &[id(2)]);
+        assert_eq!(c.open_entry(&opener, &id(2)), Err(Status::Unavailable));
+        assert_eq!(*looks.lock().unwrap(), 1, "nothing was opened: no new look");
+    }
+
+    /// ADR-048 A42 point 6, RUY-1990: whatever changes `available` names each entry it changed for,
+    /// once, and no other; a change that changes nothing names none.
+    #[test]
+    fn every_change_of_available_is_told() {
+        let drive = [2, 3].map(|n| entry_json(n, "nes", "B", 1));
+        let c = Shared::new(on_drive(&[entry_json(1, "nes", "A", 1)], &drive));
+        let available = || -> Vec<bool> {
+            let c = c.read().unwrap();
+            let at = |n| c.reach(c.index().unwrap().get(&id(n)).unwrap()).is_here();
+            [1, 2, 3].map(at).to_vec()
+        };
+        let news = |ids: &[u8], locations| News {
+            entries: crate::testsupport::changed(&ids.iter().map(|n| id(*n)).collect::<Vec<_>>()),
+            locations,
+        };
+        assert_eq!(available(), [true, false, false]);
+        assert_eq!(plug_in(&c, false, &[id(3)]), news(&[2], true));
+        assert_eq!(available(), [true, true, false]);
+        assert_eq!(plug_in(&c, false, &[id(3)]), News::default());
+        assert_eq!(plug_in(&c, true, &[id(3)]), news(&[], true), "read-only");
+        assert_eq!(plug_in(&c, true, &[id(2)]), news(&[2, 3], false));
+        assert_eq!(unplug(&c), news(&[3], true));
+        assert_eq!(unplug(&c), News::default());
+        assert_eq!(available(), [true, false, false]);
+        let unavailable = ManageFilter::new(
+            None,
+            None,
+            None,
+            Some(crate::index::EntryState::Unavailable),
+        )
+        .unwrap();
+        let c = c.read().unwrap();
+        let page = c.manage_entries(&unavailable, 0, 10).unwrap();
+        assert_eq!(page.len(), 2);
+    }
+
+    /// An entry of a location the index does not have is listed, and not available.
+    #[test]
+    fn an_entry_of_an_unknown_location_is_listed_and_not_available() {
+        let c = collection(&[placed(&entry_json(1, "nes", "A", 1), &id(0xb))]);
+        let page = c.entries(&Filter::default(), 0, 10).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(c.reach(page[0]), Reach::Away);
+        assert_eq!(
+            c.open(&FakeOpener::default(), &id(1)),
+            Err(Status::Unavailable)
         );
-        assert!(
-            !set.is_on("internal", place),
-            "two discs inside is not the set"
-        );
-        // Every member on one volume: the set is on it, and only on it.
-        let all_usb = |_: &Member, volume: &str| volume == "usb";
-        assert!(set.is_on("usb", all_usb));
-        assert!(!set.is_on("internal", all_usb));
-        assert!(set.is_on(INTERNAL_VOLUME, member_on));
+        assert_eq!(c.locations(Ok(0), &HashMap::new()).unwrap().len(), 1);
+    }
+
+    /// ListLocations: a drive's location is listed there or not, with what the index has of it.
+    #[test]
+    fn a_drives_location_is_listed_there_or_not() {
+        let entries = [entry_json(2, "psx", "B", 3), entry_json(3, "", "C", 2)];
+        let c = Shared::new(on_drive(&[entry_json(1, "nes", "A", 2)], &entries));
+        let free = HashMap::from([(id(0xa), 99)]);
+        let list = |free: &HashMap<String, u64>| {
+            let mut all = c.read().unwrap().locations(Ok(0), free).unwrap();
+            assert_eq!((all.len(), all[0].bytes), (2, 10));
+            all.remove(1)
+        };
+        let away = Location {
+            id: id(0xa),
+            name: "STICK".into(),
+            kind: LocationKind::Drive,
+            present: false,
+            read_only: false,
+            entries: 1,
+            needs_system: 1,
+            bytes: 40,
+            free: 0,
+        };
+        assert_eq!(list(&HashMap::new()), away);
+        assert!(c.read().unwrap().writable_drives().is_empty());
+        plug_in(&c, false, &[]);
+        let there = Location {
+            present: true,
+            free: 99,
+            ..away
+        };
+        assert_eq!(list(&free), there);
+        let on = Mounted {
+            folder: "STICK".into(),
+            mount: 7,
+        };
+        assert_eq!(c.read().unwrap().writable_drives(), [(id(0xa), on)]);
+        plug_in(&c, true, &[]);
+        let locked = Location {
+            read_only: true,
+            free: 0,
+            ..there
+        };
+        assert_eq!(list(&HashMap::new()), locked);
+        assert!(c.read().unwrap().writable_drives().is_empty());
     }
 
     /// A11 point 6 (RUY-1310): an entry that needs a system opens for nobody and is on no volume.
@@ -794,7 +1165,10 @@ mod tests {
             c.candidates_for(&id(1), "").map(|e| e.id),
             Err(Status::Failed)
         );
-        assert_eq!(c.locations(Ok(u64::MAX)), Err(Status::Failed));
+        assert_eq!(
+            c.locations(Ok(u64::MAX), &HashMap::new()),
+            Err(Status::Failed)
+        );
         assert_eq!(c.systems().len(), 2);
     }
 
@@ -883,15 +1257,17 @@ mod tests {
             name: String::new(),
             kind: LocationKind::Internal,
             present: true,
+            read_only: false,
             entries: 1,
             needs_system: 2,
             bytes: 30,
             free: 3 * gib,
         };
-        assert_eq!(c.locations(Ok(5 * gib)), Ok(vec![want.clone()]));
-        assert_eq!(c.locations(Ok(gib)), Ok(vec![Location { free: 0, ..want }]));
+        let locations = |free| c.locations(free, &HashMap::new());
+        assert_eq!(locations(Ok(5 * gib)), Ok(vec![want.clone()]));
+        assert_eq!(locations(Ok(gib)), Ok(vec![Location { free: 0, ..want }]));
         assert_eq!(
-            c.locations(Err(io::Error::other("no statvfs"))),
+            locations(Err(io::Error::other("no statvfs"))),
             Err(Status::Failed)
         );
     }

@@ -97,6 +97,17 @@
   calls (ManageList, Candidates, ListLocations, A12) show it, with system "". Its id still arrives
   in EntriesChanged.
 
+  LOCATIONS (ADR-048 A42). An entry is at one location: "internal", the collection on /var, or a
+  folder the console owns on a removable drive (`RuyaOS/ROMs/`, laid out as inside, with the marker
+  `ruyaos-location.json`). The index keeps each drive's location (its id, its name and the UUID of the
+  drive's file system) and which entries are there, whether the drive is plugged in or not. A drive is
+  opened only when its file system's UUID is one the index names, and attached when its marker has that
+  location's id; whether it is attached is in memory alone, by the id of its mount, which every open
+  compares again. Of two drives of one location the first keeps it. The entries of a drive that is not
+  attached stay in every list with `available` false, keep their art, match, title and default app, and
+  count as known: an import of the same game is a duplicate. No location can be added yet (AddLocation
+  below is planned).
+
   System ids are [a-z0-9_]{1,32} ("all" and "manage" are reserved) and come from one data file,
   /usr/share/ruyaos/systems.toml (id, name, libretro database name). Entry ids are 32 lowercase
   hex digits, opaque, stable across moves (ruya_ids::entry_id_from); the Library1 item of an entry
@@ -142,6 +153,9 @@
     "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs
+    "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
+                        its folder is gone from it (its record says `available` false); Delete: one of
+                        the ids is such an entry, and nothing was deleted
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
@@ -210,8 +224,10 @@
                                 its playlist names), 1 for anything else (a single file, a cue or
                                 a gdi set); at least 1 and never more than its members after the
                                 playlist. The import counted them; never derived from the names
-           available  b         the entry can be opened now; always true for the internal
-                                collection (a drive's entries are later, RUY-1420)
+           available  b         the entry can be opened now: always true in the internal
+                                collection; false for an entry on a drive that is not there, or
+                                whose folder is gone from it (LOCATIONS above). Every change of it
+                                goes out in EntriesChanged's `changed`
            identified b         it matched a row of its system's identification table
                                 (IDENTIFICATION above); false: the title is the file's stem and
                                 region is absent
@@ -254,9 +270,9 @@
          answer holds the ids that name an entry and are on that volume, each once, in the order
          asked; an id no entry has is left out, not an error, and so is every id when the volume
          holds nothing (an unknown volume is "ok" and empty). An entry is on a volume only when
-         ALL its members are: a set with one member elsewhere is not on it (the entry cannot
-         open without all of them). Today every entry is on "internal" and on no other
-         volume (an in-place drive is RUY-1420's). No path or volume detail is in the answer.
+         ALL its members are, and a set is never split: all of it is at the entry's one location
+         (LOCATIONS above). A drive's entries are on its volume while the drive is attached, and on
+         none while it is not. No path or volume detail is in the answer.
          Shell and root only (never ruya-platform). Statuses: "ok", "invalid-argument",
          "failed". -->
     <method name="EntriesOn">
@@ -281,8 +297,13 @@
          never a look at the path before the open): a regular file, not group- or other-writable, owned by no uid an app can
          run as (a profile user's 1000-49999 or a guest's 50000-59999). When any member fails the
          open or that check, no fd is returned and the status is "failed" (the journal names the
-         member and why). The service keeps no fd after its reply. Statuses: "ok",
-         "invalid-argument", "not-found", "failed". -->
+         member and why). An entry on a drive (LOCATIONS above) is opened below the drive's own
+         folder by the same walk and rule, each fd on the very mount that was seen when the drive
+         was attached, and each member must have the size the index says ("failed" otherwise); its
+         bytes are not hashed again, so its sha1 is what was true when it was filed. A drive that
+         is not there, or another one mounted under its name, is "unavailable". The service keeps
+         no fd after its reply. Statuses: "ok", "invalid-argument", "not-found", "unavailable",
+         "failed". -->
     <method name="OpenEntry">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -338,10 +359,10 @@
                          does not list takes nothing)
            ids       as  only these entry ids, at most 500
            location  s   only the entries there: "internal", or a location id (32 lowercase hex
-                         digits; none exists in v1, so it takes nothing)
+                         digits; one that names no location takes nothing)
            state     s   "unidentified" (no row of its system's identification table matched
                          it, IDENTIFICATION above), "needs-system" (its system is "")
-                         or "unavailable" (it cannot be opened now: none in v1)
+                         or "unavailable" (its `available` is false)
          `offset` skips that many matching entries; at most `limit` are returned, and a limit above
          500 is "invalid-argument" (the door caps its own at 500). A page past the end is "ok" and
          empty.
@@ -357,16 +378,18 @@
                                   Entry record's `header`
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
            discs       u          how many discs the entry holds, as the Entry record's `discs`
-           available   b          every member can be opened now (always true in v1)
+           available   b          every member can be opened now, as the Entry record's
+                                  `available`
            identified  b          it matched a row of its system's identification table, as the
                                   Entry record's `identified`
            art         s          the version token of its box art, as the Entry record's `art`;
                                   "" when it has none
-           location    s          where it is: "internal" or a location id ("internal" in v1)
+           location    s          where it is: "internal" or a location id (LOCATIONS above)
            match       s          that row's id, its sha1 (40 lowercase hex); "" when unidentified
            added       t          when it was imported, seconds since the epoch (the mover's)
-           missing     as         the names of the members that cannot be found (empty when
-                                  available)
+           missing     as         the names of the members that cannot be found: every member of
+                                  an entry whose folder is gone from its drive; empty when
+                                  available, and when the drive is not there (nothing was looked for)
          Statuses: "ok", "invalid-argument", "failed". -->
     <method name="ManageList">
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -435,8 +458,9 @@
            id          s  the entry
            reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
                           same member sha1s; a disc whose whole set is there is no duplicate and is
-                          filed, ADR-048 A28 point 3), "not-found" (no entry has that id) or
-                          "failed" (its folder could not be moved: it is where it was)
+                          filed, ADR-048 A28 point 3), "not-found" (no entry has that id),
+                          "unavailable" (its `available` is false: its folder cannot be moved
+                          now) or "failed" (its folder could not be moved: it is where it was)
            twin        s  the id of that other entry, the lowest when several; absent unless
                           `reason` is "duplicate"
            twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
@@ -485,20 +509,25 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Where the collection lives: in v1 the one location "internal" (in-place locations are
-         RUY-1420's). No path or volume is in a record.
+    <!-- Where the collection lives: "internal" first, then each location on a drive (LOCATIONS
+         above), whether its drive is there or not. No path, volume or UUID is in a record.
 
          Location record (a{sv}), keys:
            id       s  "internal", or 32 lowercase hex digits
-           name     s  a drive's label; "" for "internal", which the app names itself
+           name     s  a drive's label when it was added; "" for "internal", which the app names
+                       itself
            kind     s  "internal" or "drive"
-           present  b  it can be read now
+           present  b  it can be read now: always true for "internal"
+           read_only b  nothing can be written there (a drive's lock switch, a damaged file
+                       system); its games can be played. False for "internal" and while it is not
+                       present
            entries  u  how many entries there have a system (the games)
            needs_system u  how many entries there need one (ADR-048 A20 point 8); every entry is
                        one or the other
            bytes    t  how many bytes the members of both hold
            free     t  the bytes still usable there ("internal": the free bytes of /var above the
-                       import's 2 GiB reserve, 0 below it)
+                       import's 2 GiB reserve, 0 below it; a drive: its free bytes, 0 while it is
+                       read-only or not present)
 
          Statuses: "ok", "failed". -->
     <method name="ListLocations">
@@ -515,7 +544,8 @@
          names. An app holding an fd of a member keeps reading it (the file goes with its last fd).
          The removed entries' art is removed after their folders (a crash in between: the
          start removes art the index does not name). The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
-         or another change runs it is "busy". Statuses: "ok", "invalid-argument", "busy",
+         or another change runs it is "busy". When the `available` of one of the ids is false nothing
+         is deleted: "unavailable". Statuses: "ok", "invalid-argument", "busy", "unavailable",
          "failed". -->
     <method name="Delete">
       <annotation name="org.ruyaos.Caller" value="shell"/>
@@ -824,8 +854,9 @@
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
          `removed` those a Delete removed, `changed` the one a FixMatch changed, those a SetSystem
-         filed, those the identification matched (IDENTIFICATION above) and those whose box art
-         arrived or was removed by DeleteArtwork. `behind` are those of which only `art_snap` or
+         filed, those the identification matched (IDENTIFICATION above), those whose box art
+         arrived or was removed by DeleteArtwork, and those whose `available` changed as a drive
+         came or went (one signal per drive). `behind` are those of which only `art_snap` or
          `art_title` changed (ADR-048 A40 point 4): the console's own pictures, so ruya-platform
          passes them to no app. An id is in one array only. At most 500 ids
          across the four arrays (ADR-048 A12.2 point 5): a change of more is sent with all four
@@ -834,12 +865,17 @@
          names; ADR-048 A12 point 10). The bus
          policy lets ruya-library and ruya-platform (the manager door, RUY-1677) receive exactly this
          signal (image/security-baseline.json "service_signals" and "signal_followers"); ruya-platform
-         also receives JobChanged and ImportAvailableChanged. -->
+         also receives JobChanged, ImportAvailableChanged and LocationsChanged. -->
     <signal name="EntriesChanged">
       <arg name="added" type="as"/>
       <arg name="removed" type="as"/>
       <arg name="changed" type="as"/>
       <arg name="behind" type="as"/>
     </signal>
+
+    <!-- The `present` or `read_only` of a location changed (its drive came, went or was mounted
+         again): list them again with ListLocations. What the counts, the bytes and the free space
+         say changes with EntriesChanged. No argument, so no drive is named. -->
+    <signal name="LocationsChanged"/>
   </interface>
 </node>

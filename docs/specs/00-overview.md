@@ -1470,13 +1470,15 @@ Context: Move, AddLocation and RemoveLocation were declared without a design. ud
    - Copied to a new drive: same marker, other UUID. AddLocation binds the location to the new drive when the old one is absent.
    - Two drives with one id: the first one attached keeps it. The other is `twin` and is not used.
    - Presence is the unique mount id seen at attach, checked again at every open and every write. It is never a path or a label.
+   - *As built (RUY-2234, `ruya-gamedata/src/locations.rs`):* the id is `STATX_MNT_ID_UNIQUE` (Linux 6.8). There is no fallback: without it no drive is attached, because the older mount ids are given out again. A look runs on a thread of its own, at the start, at every change of Devices1's volumes and when an open meets another mount. A drive that leaves is away at once, on the thread that follows Devices1. No lock is held and no call waits while a drive is read, and no fd stays open on it between calls.
 5. **What is checked.**
    - Attach: `open_drive`'s checks, the UUID, the marker (at most 4 KiB, a regular file, not through a link), and one bounded listing per system folder for sets that are gone.
    - Open: the confined walk on that mount, the fd rule, and the size in the index.
    - Never at open: the hash, because a disc takes minutes. A drive entry's sha1 is what was true when it was filed. It names a game and proves nothing about today's bytes; an app that needs exact bytes checks them itself.
    - Nothing on a drive is ever run.
-6. **The index.** `index.json` stays the only index, on the console, with the one writer. It gains `locations` (id, name, fs_uuid) and per entry `location` (absent: internal). Presence is in memory only. An absent drive's entries stay listed with `available` false; art, match, title and default app stay. They count as known, so an import of the same game is a `duplicate`. Every change of `available` goes out in EntriesChanged `changed`, with the over-500 rule.
-7. **Absent entries.** OpenEntry and Delete answer `unavailable`; Delete changes nothing when one id is absent. SetSystem keeps the entry with reason `unavailable`. FixMatch works, as it changes the index only.
+   - *As built (RUY-2234):* the listings of one drive read at most 100 000 names per system folder and stop after 30 s. A set in a folder that was not read whole counts as there, and its open decides. A changed size or a member that breaks the fd rule is `failed`; a set that is gone, or another mount, is `unavailable`.
+6. **The index.** `index.json` stays the only index, on the console, with the one writer. It gains `locations` (id, name, fs_uuid) and per entry `location` (absent: internal). Presence is in memory only. An absent drive's entries stay listed with `available` false; art, match, title and default app stay. They count as known, so an import of the same game is a `duplicate`. Every change of `available` goes out in EntriesChanged `changed`, with the over-500 rule. *As built (RUY-2234):* one attach or detach is one signal. An entry whose location the index does not have stays, not available. A location that breaks a rule is left out and written back as it was.
+7. **Absent entries.** OpenEntry and Delete answer `unavailable`; Delete changes nothing when one id is absent. SetSystem keeps the entry with reason `unavailable`. FixMatch works, as it changes the index only. *As built (RUY-2234):* until the drive writes of RUY-2236, Delete and SetSystem do nothing to an entry whose drive is there and answer `failed`.
 8. **Move**, per set, whole: write the plan; copy into the target's hidden folder; flush; drop the page cache, read back and compare with the index's hashes; rename; `syncfs`; write the index (the one moment it moves); remove the source.
    - Index writes are grouped: at most 1 GiB or 30 s of sets each.
    - Copying holds no lock. Plan and commit take `Shared::job`. An entry changed or deleted meanwhile is refused as `changed` and its copy removed.
@@ -1503,7 +1505,7 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 - `internal` is a valid target of Move and not of RemoveLocation.
 - Location record: add `read_only` b.
 - Job record: kinds `rom-move` and `rom-check`; add `moved` u and `bytes_moved` t, 0 for other kinds.
-- New signal `LocationsChanged()`, to ruya-platform too.
+- New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed, and passed on to the admitted managers.
 - Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
 - OpenRom starts to return `unavailable`.
 

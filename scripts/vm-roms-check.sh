@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -153,6 +153,14 @@
 #            collection, OpenEntry of a game on it answers its fd (the fd rule), which nobody reopens for writing. The
 #            disk goes at the end, so the service's namespace does not hold it. As `access`, it cannot prove what the
 #            unit's syscall filter does to those calls
+#   drive-attach  a location on a drive (ADR-048 A42 points 1 and 4 to 7, RUY-2234): an exFAT volume of the same kind of
+#            disk with the console's folder, its marker and one game, which a planted index names by the volume's fs_uuid.
+#            The service finds it at its start: ListLocations has it present, with free bytes, the game is available and
+#            OpenEntry answers its fd, which nobody reopens for writing; the service holds nothing open on the drive.
+#            Unplugged, the location and the game stay listed, not there, and OpenEntry and Delete answer unavailable. A
+#            volume formatted again with the same label, folder and marker is not it (another fs_uuid). The first volume
+#            back, found while the service runs, is it again. busctl monitor saw EntriesChanged name the game in `changed`
+#            and LocationsChanged, each time it went and came
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -261,6 +269,7 @@ ram_label=RUYARAMDISK   # (at most 11 characters: FAT's)
 progress_mib="${ROMS_PROGRESS_MIB:-400}"
 scsi_debug_dir="${ROMS_SCSI_DEBUG:-/sys/bus/pseudo/drivers/scsi_debug}"
 drop_caches="${ROMS_DROP_CACHES:-/proc/sys/vm/drop_caches}"
+ram_saved="$work/ram-saved.img"   # the volume ram_save kept
 ram_loaded=0   # a mode loaded scsi_debug: ram_unplug takes it off again
 stage_group=ruya-romstage
 media_group=ruya-media
@@ -278,8 +287,8 @@ seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8=
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
-# drive-access: the entry whose file is on the drive.
-dr_one="$(id_of 35)"
+# drive-access and drive-attach: the entry whose file is on the drive, and the location there.
+dr_one="$(id_of 35)"; dr_place="$(id_of 36)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
@@ -420,6 +429,7 @@ unplant() {
     # The mount over the collection first: drive-access's is the disk's own.
     if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
     ram_unplug || fail=1
+    rm -f "$ram_saved"
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || { artwork_restore || fail=1; return 0; }
@@ -1587,7 +1597,7 @@ with open(sys.argv[1], "r+b") as f:
         f.write(struct.pack("<H", struct.unpack_from("<H", record, at)[0] | 1))
 PY
 }
-# The disk in RAM of the modes ntfs, room, progress and drive-access.
+# The disk in RAM of the modes ntfs, room, progress, drive-access and drive-attach.
 # ram_disk: the device of the scsi_debug disk, found by its model: the only disk these modes write to.
 ram_disk() { lsblk -dnpo NAME,MODEL 2>/dev/null | tr -d '\r' | awk '$2 == "scsi_debug" { print $1; exit }'; }
 ram_disk_there() { [ -n "$(ram_disk)" ]; }
@@ -1608,16 +1618,19 @@ for v in volumes:
 }
 ram_listed() { [ -n "$(ram_volume)" ]; }
 # ram_name <kind>: the volume's file system in words; ram_format <kind> <image>: such a volume is made in the image.
-ram_name() { case "$1" in exfat) echo exFAT ;; vfat) echo FAT ;; *) echo "$1 NTFS" ;; esac; }
+ram_name() { case "$1" in exfat) echo exFAT ;; saved) echo saved ;; vfat) echo FAT ;; *) echo "$1 NTFS" ;; esac; }
 ram_format() {
     case "$1" in
     exfat) mkfs.exfat -L "$ram_label" "$2" ;;
     vfat) mkfs.vfat -n "$ram_label" "$2" ;;
+    saved) cp "$ram_saved" "$2" ;;
     *) mkntfs -F -Q -q -L "$ram_label" "$2" ;;
     esac >/dev/null 2>&1
 }
-# ram_plug <clean|dirty|exfat|vfat> [<MiB>, default 64]: a blank removable disk appears, then a volume on it (NTFS, clean or
-# with its dirty flag set, or the file system named), written whole so that Devices1 sees it for the first time in the
+# ram_save: the volume, unmounted, is kept for a later ram_plug saved: the same drive plugged in again.
+ram_save() { wait_for "$roms_wait" umount "$(ram_disk)" && dd if="$(ram_disk)" of="$ram_saved" bs=1M 2>/dev/null; }
+# ram_plug <clean|dirty|exfat|vfat|saved> [<MiB>, default 64]: a blank removable disk appears, then a volume on it (NTFS, clean or
+# with its dirty flag set, the file system named, or the one ram_save kept), written whole so that Devices1 sees it for the first time in the
 # state it is to have.
 ram_plug() {
     local img="$work/ram-disk.img" disk mib="${2:-64}"
@@ -2287,6 +2300,111 @@ check_drive_access() {
     for kind in exfat clean vfat; do drive_volume "$kind"; done
 }
 
+# drive-attach (RUY-2234, ADR-048 A42).
+# drive_home: the console's folder on the drive as a console lays it out: the marker, and the game $dr_one.
+drive_home() {
+    as ruya-shell sh -c 'umask 022; mkdir -p "$1/$2" && printf ruya-check-drive > "$1/$2/drive.nes" && printf "{\"version\": 1, \"id\": \"%s\"}" "$3" > "$1/ruyaos-location.json"' \
+        sh "$ram_mp/RuyaOS/ROMs" "$sys/$dr_one" "$dr_place" || { bad "ruya-shell cannot write to the volume at $ram_mp"; return 1; }
+}
+# drive_index: every entry of the planted index is at the location $dr_place, on the drive with the UUID $ram_uuid.
+drive_index() {
+    python3 -I - "$index" "$dr_place" "$ram_uuid" <<'PY'
+import json, sys
+path, place, fs_uuid = sys.argv[1:]
+doc = json.load(open(path, encoding="utf-8"))
+doc["locations"] = [{"id": place, "name": "check drive", "fs_uuid": fs_uuid}]
+for e in doc["entries"]:
+    e["location"] = place
+json.dump(doc, open(path, "w", encoding="utf-8"))
+PY
+}
+# $drive_location_of <id>, ListLocations' JSON on stdin: "present=.. read_only=.. entries=.. free=yes|no".
+drive_location_of='
+import json, sys
+try:
+    locations = json.load(sys.stdin)["data"][1]
+except (ValueError, KeyError, IndexError):
+    sys.exit(0)
+for l in locations:
+    get = lambda k: l.get(k, {}).get("data")
+    if get("id") == sys.argv[1]:
+        print("present=%s read_only=%s entries=%s free=%s" % (get("present"), get("read_only"), get("entries"), "yes" if get("free") else "no"))
+'
+drive_location() { busctl --system --json=short call "$dest" "$opath" "$dest" ListLocations 2>/dev/null | bus_json "$drive_location_of" "$dr_place"; }
+drive_game() { call ManageList 'a{sv}uu' 1 ids as 1 "$dr_one" 0 1; }
+drive_game_is() { drive_game | grep -q "^[^w].*\"available\" b $1"; }
+# (or the fake's "withheld: <the answer>", which ends the wait)
+drive_game_said() { drive_game_is "$1" || drive_game | grep -q "^withheld: .*\"available\" b $1"; }
+# $drive_signals_of <entry id>, a monitor's output on stdin: "GAME" for each EntriesChanged with the entry in `changed`,
+# "LOCATIONS" for each LocationsChanged, and at each line "SEEN <games> <locations>" so far.
+drive_signals_of='
+import json, sys
+games = places = 0
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    data = m.get("payload", {}).get("data", [])
+    if m.get("member") == "LocationsChanged":
+        places += 1
+    elif m.get("member") == "EntriesChanged" and len(data) == 4 and sys.argv[1] in data[2]:
+        games += 1
+    print("SEEN %d %d" % (games, places))
+'
+# drive_is_there <when>: the location and its game, with its drive in.
+drive_is_there() {
+    local held
+    wait_for "$roms_wait" drive_game_said true
+    if drive_game_is true; then pass "$1, the game is available"; else bad "$1, the game is not available: '$(drive_game)'"; return 1; fi
+    expect "$1, its location is present, not read-only, with free bytes" "$(drive_location)" '^present=True read_only=False entries=1 free=yes$'
+    out="$(probe gd-open "$dr_one" nobody)"
+    expect "$1, OpenEntry answers the game's fd" "$out" '^OPEN status=ok members=1 fds=1'
+    expect "$1, that fd does not reopen for writing as nobody" "$out" '^REOPEN drive.nes as nobody O_RDWR: EACCES'
+    held="$(find "$proc/$(main_pid)/fd" -lname "$ram_mp*" 2>/dev/null)"
+    if [ -z "$held" ]; then pass "$1, the service holds nothing open on the drive"; else bad "$1, the service holds $(echo "$held" | wc -l) files open on the drive"; fi
+}
+# drive_is_away <when>: they stay listed, and nothing opens or deletes the game.
+drive_is_away() {
+    wait_for "$roms_wait" drive_game_said false
+    if drive_game_is false; then pass "$1, the game is listed, not available"; else bad "$1, the game is '$(drive_game)', want it not available"; fi
+    expect "$1, its location is listed, not present" "$(drive_location)" '^present=False read_only=False entries=1 free=no$'
+    expect "$1, OpenEntry is unavailable" "$(probe gd-open "$dr_one")" '^OPEN status=unavailable members=0 fds=0'
+    expect "$1, Delete is unavailable" "$(shell_call Delete as 1 "$dr_one")" '^sas "unavailable" 0$'
+}
+check_drive_attach() {
+    local signals="$work/drive-signals" mon out
+    echo "--- drive-attach: a location on a drive (ADR-048 A42, RUY-2234)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    ram_ready exfat || return
+    drive_home || { ram_unplug; return; }
+    backup_index
+    { write_index "$ram_mp/RuyaOS/ROMs" "$dr_one:drive.nes" && drive_index && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit; } \
+        || { bad "$unit did not answer after the restart with a location in its index"; unplant; return; }
+    drive_is_there "at the service's start" || { unplant; return; }
+    busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath',member='EntriesChanged'" \
+        --match "type='signal',sender='$dest',path='$opath',member='LocationsChanged'" > "$signals" 2>&1 &
+    mon=$!
+    sleep "$mon_pause"
+    if ram_save && ram_unplug; then
+        drive_is_away "unplugged"
+        if ram_ready exfat; then
+            # Nothing says that a volume was looked at and is no location: the pause is what an attach would have needed.
+            if drive_home; then sleep "$mon_pause"; drive_is_away "with a volume formatted again"; fi
+            ram_unplug
+        fi
+        if ram_ready saved; then drive_is_there "plugged in again"; ram_unplug; fi
+    else bad "the volume was not kept, or stays"; fi
+    # It went, came and went.
+    wait_for "$roms_wait" signals_have "$signals" "$drive_signals_of" "SEEN 3 3" "$dr_one"
+    kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
+    out="$(bus_json "$drive_signals_of" "$dr_one" < "$signals" | tail -1)"
+    if [ "$out" = "SEEN 3 3" ]; then pass "EntriesChanged named the game and LocationsChanged came each time the drive went or came"
+    else bad "the drive went, came and went: EntriesChanged with the game and LocationsChanged were '${out:-SEEN nothing}', want SEEN 3 3"; fi
+    rm -f "$signals"
+    unplant
+}
+
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
 # da_chose: the mode stored its own choice for nes, which the clean-up takes back; without it the player's stays. da_port:
 # the id part of the port the mode installed (vm-play-check.sh romport), "" when there is none to remove.
@@ -2407,8 +2525,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -2424,6 +2542,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = progress ] && check_progress
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = drive-access ] && check_drive_access
+[ "$mode" = check ] || [ "$mode" = drive-attach ] && check_drive_attach
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 [ "$mode" = check ] || [ "$mode" = art ] && check_art

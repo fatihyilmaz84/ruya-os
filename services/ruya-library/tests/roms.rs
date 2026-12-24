@@ -7,6 +7,7 @@ use ruya_gamedata::art_folder::classify;
 use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::entry_record;
 use ruya_gamedata::index::{Filter, Index};
+use ruya_gamedata::locations::Reach;
 use ruya_ids::ArtRole;
 use ruya_library::catalog::Source;
 use ruya_library::dbus::record;
@@ -57,7 +58,9 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
     let files = files.map(|(role, token)| ruya_ids::art_file_name(SET, role, token).unwrap());
     let (art, _) = classify(files.map(|name| (name.into(), 1)), &|_| None);
     (
-        page.into_iter().map(|e| entry_record(e, &art)).collect(),
+        page.into_iter()
+            .map(|e| entry_record(e, &art, Reach::Here))
+            .collect(),
         names,
     )
 }

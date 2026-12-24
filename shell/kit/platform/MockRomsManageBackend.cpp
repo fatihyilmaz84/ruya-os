@@ -619,6 +619,7 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
                                            {QStringLiteral("name"), QString()},
                                            {QStringLiteral("kind"), Internal},
                                            {QStringLiteral("present"), true},
+                                           {QStringLiteral("read_only"), false},
                                            {QStringLiteral("entries"), uint(m_entries.size()) - needsSystem},
                                            {QStringLiteral("needs_system"), needsSystem},
                                            {QStringLiteral("bytes"), bytes},

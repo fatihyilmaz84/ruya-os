@@ -364,6 +364,14 @@ impl Dir {
         })
     }
 
+    /// The unique id of the mount this folder is on (`STATX_MNT_ID_UNIQUE`), which no later mount
+    /// gets again: a drive that was unplugged, or unmounted and mounted again, has another one
+    /// whatever its name and device are. `Unsupported` before Linux 6.8, never a guess.
+    #[cfg(target_os = "linux")]
+    pub fn unique_mount_id(&self) -> io::Result<u64> {
+        self.inner.mount_id()
+    }
+
     /// The path this folder was reached by (for messages).
     pub fn path(&self) -> &Path {
         &self.path

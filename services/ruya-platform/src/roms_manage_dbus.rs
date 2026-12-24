@@ -195,6 +195,9 @@ fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
         "ImportAvailableChanged" => body
             .deserialize::<bool>()
             .map(Announced::ImportAvailableChanged),
+        "LocationsChanged" => body
+            .deserialize::<()>()
+            .map(|()| Announced::LocationsChanged),
         _ => return None,
     };
     read.map_err(|err| eprintln!("ruya-platform: GameData1.{member}: not its shape: {err}"))
@@ -202,7 +205,7 @@ fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
 }
 
 /// Reads what GameData1 announces off the bus into `to`, for as long as the bus is up: its
-/// EntriesChanged, JobChanged and ImportAvailableChanged (the three the bus policy lets this user
+/// EntriesChanged, JobChanged, ImportAvailableChanged and LocationsChanged (the four the bus policy lets this user
 /// receive: `signal_followers`) and a new owner of its name (`Restarted`). Both matches are set up
 /// before anything is read, so nothing between them is missed.
 pub async fn watch_gamedata(
@@ -286,6 +289,7 @@ pub async fn send_signals(conn: &Connection, signals: Vec<Signal<OwnedValue>>) {
                 }
                 Change::Job(job) => to.job_changed(job).await,
                 Change::ImportAvailable(available) => to.import_available_changed(*available).await,
+                Change::Locations => to.locations_changed().await,
             };
             if let Err(err) = sent {
                 eprintln!("ruya-platform: a RomsManage signal not sent to {name}: {err}");
@@ -761,7 +765,8 @@ macro_rules! roms_manage_interface {
                 job: &BTreeMap<String, OwnedValue>,
             ) -> zbus::Result<()>;
 
-            /// Declared; not sent while "internal" is the only location (RUY-1155).
+            /// GameData1's LocationsChanged passed on ([`follow_gamedata`]): never while "internal" is
+            /// the only location.
             #[zbus(signal)]
             pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
@@ -967,6 +972,10 @@ mod tests {
         assert!(matches!(
             announced_of(&message("ImportAvailableChanged", &(true,))),
             Some(Announced::ImportAvailableChanged(true))
+        ));
+        assert!(matches!(
+            announced_of(&message("LocationsChanged", &())),
+            Some(Announced::LocationsChanged)
         ));
         assert!(announced_of(&message("Other", &(true,))).is_none());
         assert!(
