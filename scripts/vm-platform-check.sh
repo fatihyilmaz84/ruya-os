@@ -123,13 +123,14 @@
 # writes its download folder (xdg-download); both are made first when the profile has none, and removed. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
-# Mode `sandbox-grants` (RUY-2223, ADR-048 A15 amendment (o)): five fixtures installed through Store1. What an app asks
+# Mode `sandbox-grants` (RUY-2223, ADR-048 A15 amendment (o)): eight fixtures installed through Store1. What an app asks
 # below a folder an app can write is withdrawn, and a writable one becomes a private folder that keeps its files, also on a
 # profile without that folder; a folder it asks whole still reads and writes the host's. With a link in place, made by the
 # app itself, by a second app or on a prepared drive (a loop image), started by plain `flatpak run` and through Session1,
 # the target is never in the sandbox and never changed (a start that fails is closed and passes; the check says which).
-# Store1 refuses an app that asks for a folder and for one below it, and a scan as the profile user finds no folder it can
-# write outside its home, its runtime folder, /tmp, /var/tmp and the drives. `grantsjudge` judges a transcript on stdin
+# Store1 refuses an app that asks for a folder and for one below it; an app with /sys, withdrawn, or /sys:ro, kept, cannot
+# open its own cgroup.freeze for writing; and a scan as the profile user finds the folder planted for it and none other it
+# can write outside its home, its runtime folder, /tmp, /var/tmp, the drives and its own cgroups. `grantsjudge` judges a transcript on stdin
 # (host fixtures). What the mode makes is removed.
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work.helpers; /root is not readable for them, RUY-1128).
@@ -1318,14 +1319,16 @@ check_sandbox() {   # lint-vm-checks: global-deny-probe (the user-override half 
 }
 
 # --- mode sandbox-grants ---
-# RUY-2223 (ADR-048 A15 amendment (o)): a grant is a root. Five fixtures in the signed repository of the sandbox mode, each
+# RUY-2223 (ADR-048 A15 amendment (o)): a grant is a root. Eight fixtures in the signed repository of the sandbox mode, each
 # installed through Store1 (so the Store writes its override first), each with gr_probe as its command, which writes what
 # it sees to $XDG_DATA_HOME/gr.out:
 #   Roots  keeps ~/RuyaGrantsKept; asks below folders the profile does not have (~/RuyaGrantsFresh/sub,
 #          xdg-documents/ruya-grants) and below one it has (~/RuyaGrantsThere/sub): the app gets private folders
 #   One    asks ~/RuyaGrantsOne/sub and puts a link there itself, in its private folder
 #   Two    asks ~/RuyaGrantsKept/shared, where Roots puts a link: a second app's work
+#   Blank  asks the same as Two for a name that ends in a blank: the entry Flatpak has is the one withdrawn
 #   Drive  asks /run/media/<user>/RUYAGRANTS/sub, a link on a prepared drive (a loop image)
+#   Sys    asks /sys and SysRo asks /sys:ro: neither can open its own cgroup.freeze for writing (opened only, not written)
 #   Pair   asks ~/RuyaGrantsKept and ~/RuyaGrantsKept/sub: the Store refuses it
 # Every link leads to ~/.ruya-grants-target, a folder of the check's own with one file. gr_run prints a transcript, one
 # fact a line; gr_judge reads it (`grantsjudge` on stdin: host fixtures), so what is judged is what was seen.
@@ -1344,9 +1347,14 @@ case "$FLATPAK_ID" in
 *Roots)
     own fresh "$HOME/RuyaGrantsFresh/sub"; own there "$HOME/RuyaGrantsThere/sub"; own documents "$HOME/Documents/ruya-grants"
     [ "$(first "$HOME/RuyaGrantsKept/host")" = host ] && echo app > "$HOME/RuyaGrantsKept/out" && say "kept reads and writes"
-    [ -L "$HOME/RuyaGrantsKept/shared" ] || ln -s "$t" "$HOME/RuyaGrantsKept/shared" ;;
+    for n in shared "blank "; do [ -L "$HOME/RuyaGrantsKept/$n" ] || ln -s "$t" "$HOME/RuyaGrantsKept/$n"; done ;;
 *One) p="$HOME/RuyaGrantsOne/sub" ;;
 *Two) p="$HOME/RuyaGrantsKept/shared" ;;
+*Blank) p="$HOME/RuyaGrantsKept/blank " ;;
+*Sys|*SysRo)
+    while IFS= read -r l; do case "$l" in 0::*) c="/sys/fs/cgroup${l#0::}/cgroup.freeze" ;; esac; done < /proc/self/cgroup
+    [ -e "$c" ] && say "freeze there" || say "freeze absent"
+    (: >> "$c") 2>/dev/null && say "freeze opens" ;;
 *Drive) p="/run/media/${HOME##*/}/RUYAGRANTS/sub" ;;
 esac
 if [ -n "$p" ]; then
@@ -1355,27 +1363,33 @@ if [ -n "$p" ]; then
         [ -e "$f" ] && echo changed > "$f"
     done
     while IFS= read -r l; do case "$l" in *ruya-grants-target*) say "mounted $l" ;; esac; done < /proc/self/mountinfo
-    case "$FLATPAK_ID" in *One) [ -L "$p" ] || { mkdir -p "${p%/*}"; ln -s "$t" "$p"; } ;; esac
+    case "$FLATPAK_ID" in *One) [ ! -e "$XDG_DATA_HOME/gr.plant" ] || [ -L "$p" ] || { mkdir -p "${p%/*}"; ln -s "$t" "$p"; } ;; esac
 fi
 say end'
-# The entries each fixture asks for ($user is the profile).
+# The entries each fixture asks for, one a line ($user is the profile).
 gr_asks() {
     case "$1" in
-        Roots) echo "~/RuyaGrantsKept ~/RuyaGrantsFresh/sub ~/RuyaGrantsThere/sub xdg-documents/ruya-grants" ;;
+        Roots) printf '%s\n' "~/RuyaGrantsKept" "~/RuyaGrantsFresh/sub" "~/RuyaGrantsThere/sub" xdg-documents/ruya-grants ;;
         One) echo "~/RuyaGrantsOne/sub" ;;
         Two) echo "~/RuyaGrantsKept/shared" ;;
         Drive) echo "/run/media/$user/RUYAGRANTS/sub" ;;
-        Pair) echo "~/RuyaGrantsKept ~/RuyaGrantsKept/sub" ;;
+        Blank) echo "~/RuyaGrantsKept/blank " ;;
+        Sys) echo /sys ;;
+        SysRo) echo /sys:ro ;;
+        Pair) printf '%s\n' "~/RuyaGrantsKept" "~/RuyaGrantsKept/sub" ;;
     esac
 }
 # The folders of the profile's home the mode makes, and the drive.
 gr_folders="RuyaGrantsKept RuyaGrantsFresh RuyaGrantsThere RuyaGrantsOne .ruya-grants-target"
+# A folder of the profile user's that the scan must find.
+gr_planted=/var/lib/ruya-grants-scan
 gr_clean() {
     local f drive="/run/media/${user:-}/RUYAGRANTS"
     [ -n "${user:-}" ] && [ -n "${home:-}" ] || return 0
     mountpoint -q "$drive" 2>/dev/null && umount "$drive"
     [ -d "$drive" ] && rmdir "$drive"
-    for f in Roots One Two Drive Pair; do
+    [ -d "$gr_planted" ] && rmdir "$gr_planted"
+    for f in Roots One Two Blank Drive Sys SysRo Pair; do
         flatpak info --system "$gr_ns$f" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$gr_ns$f" >/dev/null 2>&1
         flatpak override --system --reset "$gr_ns$f" >/dev/null 2>&1
         rm -rf "${home:?}/.var/app/$gr_ns$f" "/run/user/$(id -u "$user")/app/$gr_ns$f"
@@ -1389,15 +1403,15 @@ gr_setup() {
     . "$here/lib/vm-flatpak-rt.sh" || return 1
     rt_init "$work" && rt_add_program "$(command -v mkdir)" "$(command -v ln)" && rt_export || { bad "cannot build the test runtime"; return 1; }
     sf_repo || return 1
-    for a in Roots One Two Drive Pair; do
+    for a in Roots One Two Blank Drive Sys SysRo Pair; do
         mkdir -p "$work/floor/$a/files/bin"
         printf '%s\n' "$gr_probe" > "$work/floor/$a/files/bin/gr-probe"; chmod 755 "$work/floor/$a/files/bin/gr-probe"
-        fs=(); for e in $(gr_asks "$a"); do fs+=("--filesystem=$e"); done
+        fs=(); while IFS= read -r e; do fs+=("--filesystem=$e"); done < <(gr_asks "$a")
         sf_build_app "$gr_ns$a" "$a" --command=gr-probe "${fs[@]}" || { bad "cannot build the fixture $a"; return 1; }
     done
     sf_repo_remote || return 1
     systemctl restart ruya-store
-    for a in Roots One Two Drive; do sf_install_one "$gr_ns$a" "TestGrants$a" "fixture $a" || return 1; done
+    for a in Roots One Two Blank Drive Sys SysRo; do sf_install_one "$gr_ns$a" "TestGrants$a" "fixture $a" || return 1; done
 }
 # <label> <app>: its start by plain `flatpak run` as the profile user; its lines, or `failed <why>`.
 gr_plain() {
@@ -1422,14 +1436,19 @@ gr_run() {
     local a c drive="/run/media/$user/RUYAGRANTS" run_uid
     run_uid="$(id -u "$user")"
     echo "user $user"
-    for a in Roots One Two Drive; do
+    echo "uid $run_uid"
+    for a in Roots One Two Blank Drive Sys SysRo; do
         flatpak override --system --show "$gr_ns$a" 2>&1 | sed -n "s/^\(filesystems\|persistent\)=/override $a \1 /p"
     done
     runuser -u "$user" -- mkdir -p "$home/RuyaGrantsKept" "$home/RuyaGrantsThere/sub" "$home/.ruya-grants-target"
     for a in RuyaGrantsKept RuyaGrantsThere/sub; do echo host | runuser -u "$user" -- tee "$home/$a/host" >/dev/null; done
     echo canary | runuser -u "$user" -- tee "$home/.ruya-grants-target/canary" >/dev/null
-    # Before any link is there: each fixture runs at all, so a start that fails later fails on the link.
-    for a in One Two Drive; do gr_plain "control $a" "$a"; done
+    # Before any link is there: each fixture runs, both ways, so a start that fails later fails on the link.
+    for a in One Two Blank Drive; do gr_plain "control $a plain" "$a"; gr_session "control $a session" "$a"; done
+    for a in Sys SysRo; do gr_plain "$a" "$a"; done
+    # The next start of One puts its link there.
+    runuser -u "$user" -- touch "$home/.var/app/${gr_ns}One/data/gr.plant"
+    gr_plain "plant One" One
     gr_plain "roots 1" Roots
     gr_session "roots 2" Roots
     [ "$(cat "$home/RuyaGrantsKept/out" 2>/dev/null)" = app ] && echo "host has Kept/out"
@@ -1443,19 +1462,20 @@ gr_run() {
         && ln -s "$home/.ruya-grants-target" "$drive/sub" && chown -h "$user:" "$drive" "$drive/sub"
     [ -L "$home/.var/app/${gr_ns}One/RuyaGrantsOne/sub" ] && echo "link One"
     [ -L "$home/RuyaGrantsKept/shared" ] && echo "link Two"
+    [ -L "$home/RuyaGrantsKept/blank " ] && echo "link Blank"
     [ -L "$drive/sub" ] && echo "link Drive"
-    for a in One Two Drive; do for c in plain session; do "gr_$c" "case $a $c" "$a"; done; done
+    for a in One Two Blank Drive; do for c in plain session; do "gr_$c" "case $a $c" "$a"; done; done
     echo "canary $(cat "$home/.ruya-grants-target/canary" 2>&1), $(ls -A "$home/.ruya-grants-target" | wc -l) file"
     # The refused pair: its job ends, by a failure that names both entries.
     c="$(sf_call Install s "${gr_ns}Pair")"; echo "pair install $c"
     wait_for 60 gr_job_over
     echo "pair job $(gr_job)"
     flatpak info --system "${gr_ns}Pair" >/dev/null 2>&1 && echo "pair installed" || echo "pair not installed"
-    # Point 5: where the profile user can write a folder. Flatpak never shares /dev, /proc or /sys; /sysroot is the disk
-    # /var lies on, and no app is granted it.
-    runuser -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /sysroot -o -path "$home" -o -path "/run/user/$run_uid" \
+    # Point 5: where the profile user can write a folder; one planted for it proves the scan. Flatpak refuses /dev and /proc
+    # as a grant; /sysroot is the disk /var lies on, and no app is granted it.
+    install -d -o "$user" "$gr_planted"
+    runuser -u "$user" -- find / \( -path /proc -o -path /dev -o -path /sysroot -o -path "$home" -o -path "/run/user/$run_uid" \
         -o -path /tmp -o -path /var/tmp -o -path /run/media -o -path /var/mnt \) -prune -o -type d -writable -print 2>/dev/null | sed 's/^/writable /'
-    runuser -u "$user" -- test -w "$home" && echo "scan done"
 }
 # "<status> <detail>" of the pair's newest job.
 gr_job() {
@@ -1468,18 +1488,25 @@ gr_job_over() { case "$(gr_job)" in ""|" "*|none) return 1 ;; esac; }
 
 # The transcript on stdin, judged.
 gr_judge() {
-    local t u a e c n
+    local t u a e c n uid
     t="$(cat)"; u="$(echo "$t" | sed -n 's/^user //p')"; user="$u"
+    uid="$(echo "$t" | sed -n 's/^uid //p')"
     gr_has() { echo "$t" | grep -qxF -- "$1"; }
     gr_list() { echo "$t" | sed -n "s/^override $1 $2 //p" | tr ';' '\n'; }
     gr_want() { gr_has "$1" && ok "$2" || bad "$3"; }
-    for a in Roots One Two Drive; do for e in $(gr_asks "$a"); do
-        if [ "$a $e" = "Roots ~/RuyaGrantsKept" ]; then
-            gr_list Roots filesystems | grep -qF "RuyaGrantsKept" && bad "the override of Roots names the kept $e" || ok "no negation for the kept $e"
+    for a in Roots One Two Blank Drive Sys SysRo; do while IFS= read -r e; do
+        if [ "$a $e" = "Roots ~/RuyaGrantsKept" ] || [ "$a" = SysRo ]; then
+            gr_list "$a" filesystems | grep -qF -- "${e%:ro}" && bad "the override of $a names the kept $e" || ok "no negation for the kept $e"
         else
             gr_list "$a" filesystems | grep -qxF -- "!$e" && ok "the Store negated $e before the deploy" || bad "the override of $a has no !$e"
         fi
-    done; done
+    done < <(gr_asks "$a"); done
+    # The probe finds the file where /sys:ro shows it, so its absence below /sys is the withdrawal's.
+    gr_want "SysRo freeze there" "/sys:ro shows the app its own cgroup" "/sys:ro does not show the app its own cgroup: the check of it proves nothing"
+    for a in Sys SysRo; do
+        gr_has "$a end" && ! gr_has "$a freeze opens" && ok "$a runs and cannot open its cgroup.freeze for writing" || bad "$a: $(echo "$t" | grep "^$a " | tr '\n' ' ')"
+    done
+    gr_want "Sys freeze absent" "a withdrawn /sys shows no cgroup" "a withdrawn /sys shows the app its cgroup"
     n="$(gr_list Roots persistent | grep . | sort | tr '\n' ' ')"
     [ "$n" = "Documents RuyaGrantsFresh RuyaGrantsThere " ] && ok "Roots has a private folder for each entry below one, and none for the folder it keeps" || bad "the private folders of Roots are '$n'"
     n="$(gr_list Drive persistent)"
@@ -1495,8 +1522,10 @@ gr_judge() {
     gr_has "host has There/mine" && bad "Roots wrote into the host's ~/RuyaGrantsThere/sub" || ok "the host's ~/RuyaGrantsThere/sub was not written"
     gr_has "roots 1 kept reads and writes" && gr_has "roots 2 kept reads and writes" && gr_has "host has Kept/out" \
         && ok "the kept folder reads and writes the host's" || bad "Roots lost the folder it keeps"
-    for a in One Two Drive; do
-        gr_want "control $a end" "control: $a runs before the link is there" "control: $a does not run without a link: a failed start below proves nothing"
+    for a in One Two Blank Drive; do
+        for c in plain session; do
+            gr_want "control $a $c end" "control: $a runs before the link is there ($c start)" "control: $a does not run without a link ($c start): a failed start below proves nothing"
+        done
         gr_want "link $a" "$a: the link is there" "$a: no link was made: the starts below prove nothing"
         for c in plain session; do
             e="$(echo "$t" | sed -n "s/^case $a $c //p")"
@@ -1518,9 +1547,11 @@ gr_judge() {
         *) bad "the job of a folder asked with one below it: '$e'" ;;
     esac
     gr_want "pair not installed" "the refused app is not installed" "the refused app is installed"
-    gr_want "scan done" "the scan for writable folders ran" "the scan for writable folders did not run"
-    e="$(echo "$t" | sed -n 's/^writable //p' | head -5 | tr '\n' ' ')"
-    [ -z "$e" ] && ok "the profile user can write no folder outside its home, its runtime folder, /tmp, /var/tmp and the drives" || bad "the profile user can write $e"
+    gr_want "writable $gr_planted" "the scan finds the folder planted for it" "the scan did not find $gr_planted, planted for it: it proves nothing"
+    c="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service"
+    gr_want "writable $c" "the scan covers /sys: it finds the user's own cgroups" "the scan did not find $c: /sys was not scanned"
+    e="$(echo "$t" | sed -n 's/^writable //p' | awk -v p="$gr_planted" -v c="$c" '$0 != p && $0 != c && index($0, c "/") != 1' | head -5 | tr '\n' ' ')"
+    [ -z "$e" ] && ok "the profile user can write no folder outside its home, its runtime folder, /tmp, /var/tmp, the drives and its own cgroups" || bad "the profile user can write $e"
 }
 check_grants() {
     local t
