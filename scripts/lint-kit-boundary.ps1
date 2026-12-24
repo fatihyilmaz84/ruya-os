@@ -26,7 +26,7 @@
 #       in a kit .h/.cpp outside shell/kit/cues, the one cue player (ADR-015 A4.3 amendment); and a header of
 #       shell/kit/cues included in the kit outside cues, apphost and tests, or in an app or a sample: the player
 #       is the shell's and the app host's own part, the kit stays player-free and an app plays through Sfx.
-#   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, FillImage, GameHeaderButtons, MovingBadge, PictureFade; RUY-2180,
+#   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, FillImage, GameHeaderButtons, LineBox, MovingBadge, PictureFade; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
 #   (i) QtMultimedia's SoundEffect, the QML type or <QSoundEffect>, in the shell (shell/qml, shell/src,
@@ -54,8 +54,8 @@ $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 # (h) The kit's types no app may name.
-$InternalKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|GameHeaderButtons|MovingBadge|PictureFade)\b'
-$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|FocusedName|GameHeaderButtons|MovingBadge|PictureFade|TailText)\b'      # outside apps/rom-manager/
+$InternalKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|GameHeaderButtons|LineBox|MovingBadge|PictureFade)\b'
+$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|FocusedName|GameHeaderButtons|LineBox|MovingBadge|PictureFade|TailText)\b'      # outside apps/rom-manager/
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
