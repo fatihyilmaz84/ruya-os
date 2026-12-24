@@ -28,7 +28,7 @@ FocusScope {
 
     readonly property real sheetWidth: 800 * u
     // What the hint bar says (Shell.modalHintsOf).
-    readonly property var modalHints: centre.hints
+    readonly property var modalHints: options.shown ? options.modalHints : centre.hints
 
     function open(fromKey) {
         if (shown)
@@ -44,6 +44,7 @@ FocusScope {
     function close() {
         if (!shown)
             return
+        options.dismiss()
         shown = false
         const target = returnTo
         const key = returnKey
@@ -111,8 +112,32 @@ FocusScope {
             backText: qsTr("Close")
             onActionRequested: (item, action) => sheet.actionRequested(item, action)
             onOpenRequested: item => sheet.openRequested(item)
+            optionsOpenFor: options.shown ? options.itemId : ""
+            onOptionsRequested: (id, anchor) => options.openFor(id, anchor)
             onProfileLeft: sheet.close()
         }
+    }
+
+    // An item's Options menu: the sheet's own, as the Shell's lies in the modal layer, under the Hub this sheet stands over. It
+    // goes with the sheet (RUY-2035).
+    OptionsMenu {
+        id: options
+        objectName: "centreOptions"
+        property string itemId
+        readonly property bool present: centre.surfaceOptions.exists(itemId)
+        onPresentChanged: if (!present) dismiss()
+        function openFor(id, anchor) {
+            itemId = id
+            Sfx.select()
+            open(anchor, "listRow", centre.surfaceOptions.title(id), centre.surfaceOptions.rows(id), centre.surfaceOptions.note(id))
+        }
+        anchors.fill: parent
+        u: sheet.u
+        marginX: sheet.marginX
+        marginY: sheet.marginY
+        // An item that goes under its menu can take its row away before the menu gives the focus back.
+        onClosed: if (activeFocus) centre.forceActiveFocus()
+        onActivated: action => centre.surfaceOptions.run(itemId, action)
     }
 
     // A modal: every key is taken. B closes; the rest is the centre's.

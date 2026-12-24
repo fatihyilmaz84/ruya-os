@@ -1,7 +1,10 @@
 //! The one reader of the GKeyFile subset RuyaOS files use (RUY-1050, ADR-043): `[Group]` headers,
 //! `key=value` lines, `#` comment lines and blank lines. No locales (`Name[de]` is an ordinary key
-//! name), no escapes, no continuation lines. The reader refuses what it cannot read exactly: a
-//! line that is none of the above, a duplicate group or key, a text over `MAX_BYTES`.
+//! name), no escapes, no continuation lines. Blanks are read as GKeyFile reads them (measured on
+//! GLib 2 of the image): the ASCII ones before a line, around the `=` and after a header's `]` do
+//! not count, every other one, at the end of a value too, belongs to the text. The reader refuses
+//! what it cannot read exactly: a line that is none of the above, one with a NUL (GKeyFile cuts
+//! the value there), a duplicate group or key, a text over `MAX_BYTES`.
 //!
 //! What a key means is the caller's: the app table refuses a key it does not know
 //! (`Group::only_keys`), Flatpak metadata readers just ask for the keys they want.
@@ -41,6 +44,7 @@ impl std::error::Error for KeyfileError {}
 pub struct Group {
     pub name: String,
     entries: Vec<(String, String)>,
+    repeated: bool,
 }
 
 impl Group {
@@ -50,6 +54,11 @@ impl Group {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Whether the text names the group or a key in it more than once ([`Keyfile::parse_lenient`]).
+    pub fn repeated(&self) -> bool {
+        self.repeated
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
@@ -90,23 +99,31 @@ impl Keyfile {
         let mut current: Option<usize> = None;
         for (index, raw) in text.lines().enumerate() {
             let number = index + 1;
-            let line = raw.trim();
+            if raw.contains('\0') {
+                return Err(KeyfileError::Syntax(number));
+            }
+            let line = raw.trim_start_matches(blank);
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             if let Some(rest) = line.strip_prefix('[') {
                 let name = rest
+                    .trim_end_matches([' ', '\t'])
                     .strip_suffix(']')
                     .filter(|n| !n.is_empty() && !n.contains(['[', ']']))
                     .ok_or(KeyfileError::Syntax(number))?;
                 let known = groups.iter().position(|g| g.name == name);
                 current = Some(match known {
                     Some(_) if strict => return Err(KeyfileError::DuplicateGroup(name.to_owned())),
-                    Some(at) => at,
+                    Some(at) => {
+                        groups[at].repeated = true;
+                        at
+                    }
                     None => {
                         groups.push(Group {
                             name: name.to_owned(),
                             entries: Vec::new(),
+                            repeated: false,
                         });
                         groups.len() - 1
                     }
@@ -114,13 +131,13 @@ impl Keyfile {
                 continue;
             }
             let (key, value) = line.split_once('=').ok_or(KeyfileError::Syntax(number))?;
-            let key = key.trim();
+            let key = key.trim_end_matches(blank);
             if key.is_empty() {
                 return Err(KeyfileError::Syntax(number));
             }
             let at = current.ok_or(KeyfileError::KeyOutsideGroup(number))?;
             let group = &mut groups[at];
-            let value = value.trim().to_owned();
+            let value = value.trim_start_matches(blank).to_owned();
             match group.entries.iter_mut().find(|(k, _)| k == key) {
                 Some(_) if strict => {
                     return Err(KeyfileError::DuplicateKey(
@@ -128,7 +145,10 @@ impl Keyfile {
                         key.to_owned(),
                     ))
                 }
-                Some(entry) => entry.1 = value,
+                Some(entry) => {
+                    entry.1 = value;
+                    group.repeated = true;
+                }
                 None => group.entries.push((key.to_owned(), value)),
             }
         }
@@ -149,6 +169,35 @@ impl Keyfile {
     }
 }
 
+/// A blank GKeyFile skips (`g_ascii_isspace`).
+fn blank(c: char) -> bool {
+    c.is_ascii_whitespace()
+}
+
+/// The items of a keyfile list value (`a;!b;c;`) as GKeyFile splits it: at each `;` that no `\`
+/// escapes, each item as the file spells it (escapes and blanks kept), empty ones left out. The one
+/// list splitter of the services.
+pub fn list_items(value: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut chars = value.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            ';' => {
+                items.push(&value[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&value[start..]);
+    items.retain(|i| !i.is_empty());
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,7 +209,8 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(kf.groups().len(), 2);
-        assert_eq!(kf.get("App", "args"), Some("-a -b"));
+        // Blanks at the end of a value are the value's (GKeyFile).
+        assert_eq!(kf.get("App", "args"), Some("-a -b  "));
         // No locales: the bracket is part of the key name.
         assert_eq!(kf.get("App", "name[de]"), Some("Wert"));
         // The first `=` splits.
@@ -210,6 +260,10 @@ mod tests {
         assert_eq!(kf.get("G", "d"), Some("4"));
         assert_eq!(kf.groups().len(), 2);
         assert_eq!(
+            kf.groups().iter().map(Group::repeated).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(
             kf.group("G").expect("group").keys().collect::<Vec<_>>(),
             ["a", "b", "d"]
         );
@@ -227,6 +281,49 @@ mod tests {
         );
         let over = format!("[G]\nk={}\n", "x".repeat(MAX_BYTES));
         assert_eq!(Keyfile::parse_lenient(&over), Err(KeyfileError::TooLarge));
+    }
+
+    /// Each row as GLib read it on the Dell (`g_key_file_get_string_list`).
+    #[test]
+    fn blanks_are_read_as_gkeyfile_reads_them() {
+        let read = |line: &str| -> Vec<String> {
+            let text = format!("[G]\n{line}\n");
+            let kf = Keyfile::parse_lenient(&text).expect("parses");
+            let value = kf.get("G", "k").unwrap_or("");
+            list_items(value).into_iter().map(str::to_owned).collect()
+        };
+        for (line, want) in [
+            (
+                "k=a ;b\t; c;\u{a0}d;e\u{a0};;x",
+                vec!["a ", "b\t", " c", "\u{a0}d", "e\u{a0}", "x"],
+            ),
+            ("k=a;b ", vec!["a", "b "]),
+            ("k=a;b \r", vec!["a", "b "]),
+            ("k=a; ;b;", vec!["a", " ", "b"]),
+            ("k= \ta;", vec!["a"]),
+            ("k=\u{a0}a;", vec!["\u{a0}a"]),
+            (" \tk \t=a;", vec!["a"]),
+            // Another key, so it does not replace the first.
+            ("k=a;\n\u{a0}k=b;", vec!["a"]),
+            ("k\u{a0}=a;", vec![]),
+            // Escapes stay as the file spells them.
+            ("k=a\\s;b\\;c;", vec!["a\\s", "b\\;c"]),
+        ] {
+            assert_eq!(read(line), want, "{line:?}");
+        }
+        for (header, read) in [
+            (" [G]", true),
+            ("[G] \t", true),
+            ("[G]\u{a0}", false),
+            ("[G]x", false),
+        ] {
+            let text = format!("{header}\nk=a;\n");
+            assert_eq!(Keyfile::parse_lenient(&text).is_ok(), read, "{header:?}");
+        }
+        assert_eq!(
+            Keyfile::parse_lenient("[G]\nk=a;b\0c;d;\n"),
+            Err(KeyfileError::Syntax(2))
+        );
     }
 
     #[test]

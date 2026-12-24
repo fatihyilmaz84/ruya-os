@@ -109,13 +109,18 @@ fn without_a_runner_list_the_dry_run_is_skipped_and_says_so() {
 #[test]
 fn emulators_and_proton_ge_have_their_own_flags() {
     let t = tempfile::tempdir().unwrap();
-    let dir = built(t.path(), |m| {
+    let dir = t.path().join("g");
+    let edit = |m: &mut serde_json::Value| {
         m["components"] = json!([
             {"id": "proton", "type": "proton", "source": "system", "min": "9"},
             {"id": "rpcs3", "type": "emulator", "source": "system", "min": "0.0.30"}
         ]);
         m["run"] = json!({"runner": "proton", "component": "proton", "command": ["${payload}/StarHopper.exe"]});
-    });
+    };
+    wine_with(&dir, edit, true, true);
+    // Windows' virus scanner blocks this package with a stand-in that starts like a program.
+    put(&dir, "payload/StarHopper.exe", FILE);
+    assert_ok(&build(&dir, &[]).0);
     let o = resolution(
         &dir,
         &[

@@ -60,7 +60,9 @@ Item {
                     }
                 }
                 Text {
+                    objectName: "hintVerb"
                     anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText      // the verb can be an app's own word (a notification's action)
                     text: hint.verb
                     color: bar.dark ? Theme.inkLight : Theme.text
                     font.pixelSize: Theme.typeCaption * bar.u

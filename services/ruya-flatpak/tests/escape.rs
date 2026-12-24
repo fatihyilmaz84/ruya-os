@@ -1,13 +1,13 @@
 //! The classifier's lists against the baseline, the global override against the classifier, and
 //! the first-party apps against the classifier (ADR-048 A15 amendment (b), (f), (g), (i), (n);
-//! RUY-1482, RUY-1512, RUY-2219).
+//! (o); RUY-1482, RUY-1512, RUY-2219, RUY-2223).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ruya_flatpak::escape::{
-    filesystem_escapes, floor, negations, FlatpakToken, FLATPAK_TOKENS, GLOBAL_DENIES, RUN_DATA_RO,
-    RUN_KEEP,
+    filesystem_escapes, floor, negations, nested_grants, FlatpakToken, FLATPAK_TOKENS,
+    GLOBAL_DENIES, RUN_DATA_RO, RUN_KEEP,
 };
 
 fn baseline() -> serde_json::Value {
@@ -149,7 +149,8 @@ fn metadata_of(finish_args: &[serde_json::Value]) -> String {
 
 /// Every first-party manifest (a `samples/<app>/*.json` or `apps/<app>/*.json` with `finish-args`;
 /// the app template, T-252, lands in samples too; the apps, RUY-1408) asks for nothing the floor
-/// negates, the global's tokens included (amendment (i) point 4).
+/// negates, the global's tokens included (amendment (i) point 4), and for no folder together with
+/// something below it (amendment (o) point 6).
 #[test]
 fn the_first_party_apps_pass_unnegated() {
     let mut seen = Vec::new();
@@ -174,6 +175,8 @@ fn the_first_party_apps_pass_unnegated() {
             };
             let withdrawn = floor(&metadata_of(args)).unwrap();
             assert!(withdrawn.is_empty(), "{}: {withdrawn:?}", file.display());
+            let nested = nested_grants(&metadata_of(args)).unwrap();
+            assert_eq!(nested, None, "{}", file.display());
             seen.push(file);
         }
     }

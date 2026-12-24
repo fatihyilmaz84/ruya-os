@@ -375,9 +375,7 @@ Item {
         if (actions.length > 0) {
             menu.notificationActionRequested(it, actions[0].id)
         } else if ((it.appId ?? "") !== "") {
-            menu.notificationOpenRequested(it)
-            if (!it.pinned)
-                NotificationCentre.dismiss(it.id)
+            menu.notificationOpenRequested(it)          // the shell clears it when the app opens
         } else if (!it.pinned) {
             NotificationCentre.dismiss(it.id)
         }
@@ -1259,10 +1257,7 @@ Item {
                                         if (!action.isItem)
                                             return ""
                                         const it = action.row.item
-                                        return (it.icon ?? "") !== "" ? it.icon
-                                             : it.kind === "success" ? "check_circle"
-                                             : it.kind === "warning" ? "warning"
-                                             : it.kind === "error" ? "error" : "info"
+                                        return (it.icon ?? "") !== "" ? it.icon : Notifications.kindGlyph(it.kind)
                                     }
                                 }
                             }

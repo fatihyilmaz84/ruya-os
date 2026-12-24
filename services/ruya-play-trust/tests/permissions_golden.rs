@@ -264,6 +264,14 @@ filesystems=/run/media:bogus;
     assert!(added(bogus, &[ctx("filesystems", "/run/media:bogus")]).is_empty());
 }
 
+/// An entry is the one Flatpak has, blanks included: `:ro ` is no mode, so read-write there.
+#[test]
+fn a_deployed_entry_with_a_blank_covers_only_itself() {
+    let text = "[Context]\nfilesystems=/run/media:ro ;\nshared=network \n";
+    assert_eq!(added(text, &[ctx("filesystems", "/run/media:ro")]).len(), 1);
+    assert_eq!(added(text, &[ctx("shared", "network")]).len(), 1);
+}
+
 #[test]
 fn a_removal_entry_in_a_deployed_list_is_not_read() {
     let text = "[Context]

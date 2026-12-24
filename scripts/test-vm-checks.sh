@@ -9843,6 +9843,127 @@ for case in "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
     sandbox_case "$case"
 done
 
+#@@ section platform-sandbox-grants
+# RUY-2223 (ADR-048 A15 amendment (o)): the transcript of vm-platform-check.sh sandbox-grants, judged. The good one is
+# what the Dell printed with the overrides the Store writes (Flatpak 1.18.6), the refused pair as ruya-store words it.
+echo "== vm-platform-check.sh sandbox-grants: a grant is a root (RUY-2223) =="
+gr_good="$tmp/grants.txt"
+cat > "$gr_good" <<GREOF
+user ruya-p1
+uid 1000
+override Roots filesystems !xdg-documents/ruya-grants;!~/RuyaGrantsFresh/sub;!~/RuyaGrantsThere/sub;
+override Roots persistent Documents;RuyaGrantsFresh;RuyaGrantsThere;
+override One filesystems !~/RuyaGrantsOne/sub;
+override One persistent RuyaGrantsOne;
+override Two filesystems !~/RuyaGrantsKept/shared;
+override Two persistent RuyaGrantsKept;
+override Blank filesystems !~/RuyaGrantsKept/blank ;
+override Blank persistent RuyaGrantsKept;
+override Drive filesystems !/run/media/ruya-p1/RUYAGRANTS/sub;
+override Sys filesystems !/sys;
+control One plain end
+control One session end
+control Two plain end
+control Two session end
+control Blank plain end
+control Blank session end
+control Drive plain end
+control Drive session end
+Sys freeze absent
+Sys end
+SysRo freeze there
+SysRo end
+plant One end
+roots 1 fresh first
+roots 1 there first
+roots 1 documents first
+roots 1 kept reads and writes
+roots 1 end
+roots 2 fresh again
+roots 2 there again
+roots 2 documents again
+roots 2 kept reads and writes
+roots 2 end
+host has Kept/out
+private RuyaGrantsFresh/sub
+private RuyaGrantsThere/sub
+private Documents/ruya-grants
+link One
+link Two
+link Blank
+link Drive
+case One plain end
+case One session end
+case Two plain end
+case Two session end
+case Blank plain end
+case Blank session end
+case Drive plain end
+case Drive session end
+canary canary, 1 file
+pair install ss "ok" "job-10"
+pair job failed ${fixture_ns}.TestGrantsPair asks for ~/RuyaGrantsKept and for ~/RuyaGrantsKept/sub below it: the console gives an app a whole folder or a private one, not both
+pair not installed
+writable /var/lib/ruya-grants-scan
+writable /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service
+writable /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice
+GREOF
+gj() { bash "$here/vm-platform-check.sh" grantsjudge 2>&1; }
+out="$(gj < "$gr_good")"
+expect_contains "platform grants: what the Dell printed passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "platform grants: no FAIL when all is well" "$out" "FAIL:"
+expect_contains "platform grants: a start that runs without the target is named" "$out" "PASS: Two (session start): it runs, and neither the target nor its mount is there"
+out="$(sed 's|^case Two plain end$|case Two plain failed bwrap: Cannot make symlink|' "$gr_good" | gj)"
+expect_contains "platform grants: a start that fails on the link is closed, and named" "$out" "PASS: Two (plain start): it does not start (bwrap: Cannot make symlink): closed"
+expect_contains "platform grants: ... and passes" "$out" "ALL CHECKS PASSED"
+# <what it is> <sed script that breaks the good transcript> <the FAIL line>: one bad transcript per assertion.
+while IFS='|' read -r what script want; do
+    out="$(sed -e "$script" "$gr_good" | gj)"
+    expect_contains "platform grants: $what: FAIL" "$out" "FAIL: $want"
+    expect_contains "platform grants: $what ends failed" "$out" "SOME CHECKS FAILED"
+done <<'GREOF'
+an entry below a folder is not negated|s,!~/RuyaGrantsFresh/sub;,,|the override of Roots has no !~/RuyaGrantsFresh/sub
+the user folder's entry is not negated|s,!xdg-documents/ruya-grants;,,|the override of Roots has no !xdg-documents/ruya-grants
+the drive's entry is not negated|/^override Drive/d|the override of Drive has no !/run/media/ruya-p1/RUYAGRANTS/sub
+an entry that ends in a blank is negated without it|s,blank ;,blank;,|the override of Blank has no !~/RuyaGrantsKept/blank 
+/sys is not negated|/^override Sys /d|the override of Sys has no !/sys
+the read-only /sys is negated|s,^control One plain end,override SysRo filesystems !/sys;\n&,|the override of SysRo names the kept /sys:ro
+a withdrawn /sys opens the cgroup|s,^Sys freeze absent,&\nSys freeze opens,|Sys: Sys freeze absent Sys freeze opens
+a withdrawn /sys is there|s,^Sys freeze absent,Sys freeze there,|a withdrawn /sys shows the app its cgroup
+the read-only /sys opens the cgroup|s,^SysRo freeze there,&\nSysRo freeze opens,|SysRo: SysRo freeze there SysRo freeze opens
+the app with /sys does not run|/^Sys end/d|Sys: Sys freeze absent
+the read-only /sys shows no cgroup|s,^SysRo freeze there,SysRo freeze absent,|/sys:ro does not show the app its own cgroup
+the kept folder is negated|s,^override Roots filesystems ,&!~/RuyaGrantsKept;,|the override of Roots names the kept ~/RuyaGrantsKept
+a private folder is missing|s,persistent Documents;,persistent ,|the private folders of Roots are 'RuyaGrantsFresh RuyaGrantsThere '
+the kept folder is private too|s,persistent Documents;,&RuyaGrantsKept;,|the private folders of Roots are 'Documents RuyaGrantsFresh RuyaGrantsKept RuyaGrantsThere '
+the drive has a private folder|s,^control One plain end,override Drive persistent sub;\n&,|the override of Drive has the private folder sub
+a file is gone on the next start|s,^roots 2 fresh again,roots 2 fresh first,|Roots lost what it wrote in its fresh folder
+the user folder's file is gone|s,^roots 2 documents again,roots 2 documents first,|Roots lost what it wrote in its documents folder
+the host's folder is seen|s,^roots 1 there first,&\nroots 1 there shows the host,|Roots sees the host's ~/RuyaGrantsThere/sub
+the file lies elsewhere|/^private RuyaGrantsFresh/d|no file in ~/.var/app/<id>/RuyaGrantsFresh/sub
+the folder is made on the host|s,^link One,host has RuyaGrantsFresh\n&,|a start made ~/RuyaGrantsFresh on the host
+the host's folder is written|s,^link One,host has There/mine\n&,|Roots wrote into the host's ~/RuyaGrantsThere/sub
+the kept folder is lost|/^host has Kept/d|Roots lost the folder it keeps
+a fixture never ran|/^control Two plain/d|control: Two does not run without a link (plain start)
+a fixture never ran through Session1|s,^control Drive session end,control Drive session failed no end of its probe,|control: Drive does not run without a link (session start)
+the target is read through the blank|s,^case Blank plain end,case Blank plain saw /x/canary\n&,|Blank (plain start): the link's target is in the sandbox
+no link was made|/^link Drive/d|Drive: no link was made
+the target is read|s,^case Two plain end,case Two plain saw /x/canary\n&,|Two (plain start): the link's target is in the sandbox: saw /x/canary
+the target is mounted|s,^case Drive session end,case Drive session mounted 1 2 8:3 /x\n&,|Drive (session start): the link's target is in the sandbox: mounted 1 2 8:3 /x
+the app reads what it linked itself|s,^case One session end,case One session saw /x/canary\n&,|One (session start): the link's target is in the sandbox
+a start left no lines|/^case One plain/d|One (plain start): nothing was seen
+the target is written|s,^canary canary,canary changed,|the target was changed: canary changed, 1 file
+the target has a new file|s/1 file$/2 file/|the target was changed: canary canary, 2 file
+the pair is installed|s,^pair not installed,pair installed,|the refused app is installed
+the pair's job is fine|s,^pair job .*,pair job ok ,|the job of a folder asked with one below it: 'ok '
+the refusal names one entry only|s, and for ~/RuyaGrantsKept/sub below it,,|the job of a folder asked with one below it: 'failed
+the scan did not run|/^writable/d|the scan did not find /var/lib/ruya-grants-scan
+the scan left /sys out|/^writable .sys/d|the scan did not find /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service
+another user's cgroup is writable|s,^writable .var.lib.*,&\nwritable /sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service,|the profile user can write /sys/fs/cgroup/user.slice/user-1001.slice
+a folder beside the user's cgroups is writable|s,^writable .var.lib.*,&\nwritable /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.servicex,|the profile user can write /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.servicex
+a folder outside is writable|s,^writable .var.lib.*,&\nwritable /var/games,|the profile user can write /var/games
+GREOF
+
 #@@ section platform-sandbox-tokens uses sandbox-fake
 # RUY-1512 (amendment (i)): Flatpak's answers to the baseline's tokens, the global's host-root and the kept entries, several
 # bugs per run (sandbox_bugs); RUY-1549: the /var/run fixture's bugs, and a Flatpak that starts it.
@@ -10087,6 +10208,8 @@ assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo
 assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
 assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
 assert_case "an extension without libruyaapphost.so" "no lib/libruyaapphost.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
+assert_case "an app host that needs QtMultimedia (RUY-2220)" "lib/libruyaapphost.so needs libQt6Multimedia" \
+    "echo 'elf libQt6Core.so.6 libQt6Multimedia.so.6' > \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
 assert_case "an extension without the app host's cues" "no share/sounds/dreamglass/theme.json" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/share/sounds\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
 printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
@@ -12797,29 +12920,6 @@ grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-sess
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
-#@@ section sounds-qt
-# RUY-2200: vm-sounds-check.sh's NOTE when both Qts have the fix that lets QSoundEffect come back (ADR-015's A4.3 amendment).
-echo "== vm-sounds-check.sh: the note about QSoundEffect's return (RUY-2200) =="
-sq="$tmp/sounds-qt"
-sqnote() { # <image's version or -> <runtime's version or ->
-    local d v
-    rm -rf "$sq"; mkdir -p "$sq/image" "$sq/runtime"
-    for d in image runtime; do
-        v="$1"; shift
-        [ "$v" = - ] || touch "$sq/$d/libQt6Multimedia.so.$v" "$sq/$d/libQt6Multimedia.so.6" "$sq/$d/libQt6MultimediaQuick.so.6.99.0"
-    done
-    bash -c "$(sed -n '/^qt_multimedia() /p; /^qt_has_fix() /p; /^qsoundeffect_note() {/,/^}/p' "$here/vm-sounds-check.sh"); qsoundeffect_note \"\$@\"" _ "$sq/image" "$sq/runtime"
-}
-expect_contains "sounds: both 6.12.2: a NOTE names the amendment" "$(sqnote 6.12.2 6.12.2)" "NOTE: the image's Qt 6.12.2 and the app runtime's Qt 6.12.2 both have the fix of QTBUG-151895: ADR-015's A4.3 amendment"
-expect_contains "sounds: both newer (compared as versions): a NOTE" "$(sqnote 6.12.10 7.0.0)" "NOTE:"
-for pair in "6.11.3 6.11.2" "6.12.2 6.12.1" "6.9.9 6.12.2" "6.12.2 -" "- 6.12.2"; do
-    out="$(sqnote $pair)"
-    expect_lacks "sounds: $pair: no NOTE" "$out" "NOTE"
-    expect_contains "sounds: $pair: both versions are named" "$out" "image $(echo "${pair% *}" | sed 's/^-$/not found/'), app runtime $(echo "${pair#* }" | sed 's/^-$/not found/')"
-done
-grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
-    && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
-
 #@@ section sounds-restart
 # RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the
 # level, whether the server was killed (yes or no), the shell's pid; the variant is what goes wrong.
@@ -12827,17 +12927,21 @@ echo "== vm-sounds-check.sh: the bed over a restart of the sound server (RUY-220
 sr="$tmp/sounds-restart"; mkdir -p "$sr/bin"
 cat > "$sr/bin/pw-dump" <<'EOF'
 #!/usr/bin/env bash
-name="Ambient sound"; state=running
+node() { # <state> <media.name>
+    printf '{"type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}, ' "$1" "$2"
+}
+state=running; bed=yes; cues=yes
 [ "$SR_VARIANT" != idle ] || state=idle
-[ "$SR_VARIANT" != cue-only ] || name="QtmPulseStream-7-1"
-if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then echo '[]'; exit; fi
-if [ "$(cat "$SR/killed")" = yes ] && [ "$SR_VARIANT" = silent ]; then echo '[]'; exit; fi
-printf '[{"id": 9, "type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}]' "$state" "$name"
+[ "$SR_VARIANT" != cue-only ] || bed=no
+if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then bed=no; fi
+if [ "$(cat "$SR/killed")" = yes ]; then [ "$SR_VARIANT" != silent ] || bed=no; [ "$SR_VARIANT" != no-cues-after ] || cues=no; fi
+[ "$SR_VARIANT" != no-cues ] || cues=no
+printf '['; [ $bed = no ] || node $state "Ambient sound"; [ $cues = no ] || node running "UI sounds"; printf '{"type": "x"}]'
 EOF
 chmod +x "$sr/bin/pw-dump"
 srun() { # <variant> <function>
     echo no > "$sr/killed"; echo 40 > "$sr/level"; echo 7 > "$sr/pid"
-    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^bed_streams() /p; /^bed_running() /p; /^bed_gone() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
+    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^streams_named() /p; /^bed_running() /p; /^bed_gone() /p; /^cues_there() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; as_shell() { "$@"; }
         wait_for() { shift; "$@"; }
         shell_pid() { cat "$SR/pid"; }
@@ -12850,10 +12954,13 @@ srun() { # <variant> <function>
 out="$(srun good bed_over_a_restart)"
 expect_contains "sounds restart: the bed comes back" "$out" "PASS: the bed sounds again after its sound server was killed"
 expect_contains "sounds restart: the same shell" "$out" "PASS: the shell lived through it (pid 7)"
+expect_contains "sounds restart: the cues have a stream again" "$out" "PASS: the UI cues have their stream again"
 expect_lacks "sounds restart: nothing fails" "$out" "FAIL"
 [ "$(cat "$sr/killed") $(cat "$sr/level")" = "yes 40" ] && pass "sounds restart: the server was killed and the level is back" || fail "sounds restart: no kill, or the level is not back"
 expect_contains "sounds restart: a shell that died" "$(srun dies bed_over_a_restart)" "FAIL: the shell did not live through it: pid 7 is now '8'"
 expect_contains "sounds restart: a bed that stays silent" "$(srun silent bed_over_a_restart)" "FAIL: no running ambient stream 20 s after"
+expect_contains "sounds restart: cues without a stream afterwards" "$(srun no-cues-after bed_over_a_restart)" "FAIL: the UI cues have no stream after the sound server was killed"
+expect_contains "sounds restart: cues without a stream before" "$(srun no-cues bed_over_a_restart)" "FAIL: the UI cues have no stream (is the UI sounds level"
 expect_contains "sounds restart: no server to kill" "$(srun no-server bed_over_a_restart)" "FAIL: there was no pipewire-pulse to kill"
 expect_contains "sounds restart: a level of 0 is no bed" "$(srun level-0 bed_over_a_restart)" "FAIL: the Ambient level is '0'"
 expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_over_a_restart)" "FAIL: the bed still has a stream with its level at 0"
@@ -12861,6 +12968,7 @@ expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_ove
 expect_contains "sounds: the bed is found by its name" "$(srun good 'bed_running && echo yes')" "yes"
 for variant in idle cue-only; do expect_lacks "sounds: $variant is no running bed" "$(srun $variant 'bed_running && echo yes')" "yes"; done
 grep -q 'name: "Ambient sound"' "$here/../shell/qml/AmbientLoop.qml" && pass "sounds: the bed has that name in AmbientLoop.qml" || fail "sounds: AmbientLoop.qml names its stream otherwise"
+grep -q 'QStringLiteral("UI sounds")' "$here/../shell/kit/cues/CueOutput.cpp" && pass "sounds: the cues have that name in CueOutput.cpp" || fail "sounds: CueOutput.cpp names its stream otherwise"
 
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and

@@ -169,7 +169,7 @@ QtObject {
         glassOpaque: "#e60d3b37"
         glassBorder: "#40a6fff0"
         focusRing: "#9ff5e4"
-        focusFill: Qt.rgba(0.45, 1, 0.88, 0.22)
+        focusFill: Qt.rgba(0.45, 1, 0.88, 0.21)
         selectedFill: Qt.rgba(0.45, 1, 0.88, 0.12)
         keyFocusFill: Qt.rgba(0.45, 1, 0.88, 0.24)
         entryKeyFocusFill: Qt.rgba(0.45, 1, 0.88, 0.26)

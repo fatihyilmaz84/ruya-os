@@ -21,10 +21,26 @@ import RuyaShell
 //  - a theme that is light also holds its glass text over pure white and pure black ("any
 //    wallpaper"); a dark theme does not claim that (see test_known_limits).
 Item {
-    width: 400
+    id: host
+    width: 700
     height: 300
 
+    // The two titles that stand on a picture, at 1080p, each with the highest accented capitals.
+    Component {
+        id: titlesComponent
+        Rectangle {
+            property alias hero: heroBlock
+            property alias header: gameHeader
+            width: 700
+            height: 300
+            color: "black"
+            HeroBlock { id: heroBlock; y: 100; width: 960; title: "İÖÅ" }
+            GameHeader { id: gameHeader; y: 100 - textTop; width: 1728; topEdge: 78; shadeTop: 898; title: "İÖÅ" }
+        }
+    }
+
     TestCase {
+        id: tc
         name: "ThemeContrast"
         when: windowShown
 
@@ -53,6 +69,91 @@ Item {
 
         function row(rows, label, fg, bg, min) {
             rows.push({ label: label, ratio: ThemeMath.contrast(fg, bg), min: min })
+        }
+
+        // What a notification draws on its row's `ground` (its badge lies on the toast's own, below).
+        function notificationRows(rows, t, where, ground) {
+            row(rows, "text of a notification on " + where, t.text, ground, 4.5)
+            row(rows, "pin of a notification on " + where, t.toastWarning, ground, 3)
+        }
+
+        // Where the ink of a title can start, from the top of its line box (negative: above it): the first row that İ, Ö and Å
+        // really draw. The one rule for a title on a picture (04 §5.7, §5.16).
+        property real heroInk: 0
+        property real headerInk: 0
+        function initTestCase() {
+            const titles = createTemporaryObject(titlesComponent, host)
+            verify(ThemeMath.luminance(Theme.text) > 0.8, "light on black: " + Theme.text)
+            heroInk = firstInk(titles, titles.hero, 0)
+            headerInk = firstInk(titles, titles.header, titles.header.textX)
+            for (const ink of [heroInk, headerInk])
+                verify(Math.abs(ink) < 20, "about where the line box starts: " + ink)
+        }
+        // `block` draws alone: the header's cover would stand behind the hero's title.
+        function firstInk(titles, block, from) {
+            titles.hero.visible = block === titles.hero
+            titles.header.visible = block === titles.header
+            const image = grabImage(titles)
+            const k = image.width / titles.width        // the grab is in device pixels
+            for (let y = 0; y < image.height; ++y) {
+                for (let x = Math.floor(from * k); x < (from + 300) * k; ++x) {
+                    if (image.red(x, y) > 12)
+                        return y / k - 100              // where both line boxes start
+                }
+            }
+            return -100
+        }
+
+        // Home's words over the sharp artwork and its shade (04 §5.7, RUY-2218), at 1080p. Each box: [what, from x to the bed's
+        // right end, from and to below the place's own line (the title's line box, or 134 above a row title alone), what it lies on, floor]. `lines`: of the reason under the title.
+        function homeWords(t, lines) {
+            const more = lines > 0 ? 8 + 36 * lines : 0
+            const reason = lines > 0 ? [["reason", 96, 118, 118 + 36 * lines, null, 4.5]] : []
+            return [["title", 96, tc.heroInk, 110, null, 3],
+                    ["Details", 250, 134 + more, 218 + more, t.glass, 4.5],
+                    ["focused Details", 96, 134 + more, 218 + more, t.focusFill, 4.5],
+                    ["row title", 120, 242 + more, 302 + more, null, 4.5],
+                    ["focused row title", 96, 242 + more, 302 + more, t.focusFill, 4.5]].concat(reason)
+        }
+        // Where the hero fades out in the rows, the row's title is all there is; the bed keeps its top line 134 above it.
+        function homeRowTitle(t) {
+            return [["row title alone", 120, 134, 194, null, 4.5], ["focused row title alone", 96, 134, 194, t.focusFill, 4.5]]
+        }
+        // The ground of the lowest contrast in one box, whatever the length of the text.
+        // `lead`: how far the bed's top line is over the place's own.
+        function homeWorst(t, art, top, lead, box) {
+            let least = null
+            let low = 22
+            // 1056 is the longest title at 100 %; from 125 % on it ends at 1152, with 10 % overscan at 1248.
+            for (const right of [400, 600, 800, 1056, 1152, 1248]) {
+                for (let x = right; x >= box[1]; x -= 32) {
+                    for (let y = box[2]; y <= box[3]; y += 12) {
+                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, (x - right) / 1920, y + lead)
+                        const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
+                        const ratio = ThemeMath.contrast(t.text, ground)
+                        if (ratio < low) {
+                            low = ratio
+                            least = ground
+                        }
+                    }
+                }
+            }
+            return least
+        }
+        function homeRows(rows, t, ends) {
+            const lead = ThemeMath.homeArt.titleLead
+            const places = [["at rest", 428, homeWords(t, 0), lead], ["at rest with two lines of reason", 348, homeWords(t, 2), lead],
+                            ["in the rows", 214, homeWords(t, 0), lead], ["in the rows with a line of reason", 170, homeWords(t, 1), lead],
+                            ["in the rows at 125 %", 180, homeRowTitle(t), 0], ["in the rows at 150 %", 94, homeRowTitle(t), 0]]
+            for (let e = 0; e < ends.length; ++e) {
+                for (let p = 0; p < places.length; ++p) {
+                    for (let b = 0; b < places[p][2].length; ++b) {
+                        const box = places[p][2][b]
+                        row(rows, "Home's " + box[0] + " " + places[p][0] + " over " + ends[e][0] + " art", t.text,
+                            homeWorst(t, ends[e][1], places[p][1], places[p][3], box), box[5])
+                    }
+                }
+            }
         }
 
         // Every measured pair of a theme (a snapshot object: Themes.snapshot(set) or a fixture).
@@ -103,6 +204,12 @@ Item {
                 if (i < samples.strict.length)
                     row(rows, "warningText on a focused block over backdrop " + i, t.warningText, ThemeMath.over(t.focusFill, all[i]), 3)
                 row(rows, "fact text on the bare backdrop " + i, t.text, all[i], i === all.length - 1 ? 3 : 4.5)
+                // A notification on the bell's page (04 §5.5): its texts and the pin on the row's glass and with the focus.
+                if (i < samples.strict.length) {
+                    for (const [name, ground] of [["glass", ThemeMath.over(t.glass, all[i])], ["focusFill", ThemeMath.over(t.focusFill, all[i])]]) {
+                        notificationRows(rows, t, name + " over backdrop " + i, ground)
+                    }
+                }
             }
             row(rows, "on-switch knob (onPrimary) on primaryFill", t.onPrimary, t.primaryFill, 3)
 
@@ -126,6 +233,10 @@ Item {
                 // The Hub's focused entry (04 section 5, RUY-363) lies on the panel's glassOpaque: its text
                 // on the focus fill. (The retired quick tiles also held `selectedFill` here; no tile is left.)
                 row(rows, "text on focusFill on the Hub panel over " + name, t.text, ThemeMath.over(t.focusFill, opaque), 4.5)
+                // A notification on a panel.
+                for (const [at, ground] of [["glass", ThemeMath.over(t.glass, opaque)], ["focusFill", ThemeMath.over(t.focusFill, opaque)]]) {
+                    notificationRows(rows, t, at + " on a panel over " + name, ground)
+                }
                 row(rows, "text on scrim over " + name, t.text, ThemeMath.over(t.scrim, e), 4.5)
                 row(rows, "ring on scrim over " + name, t.focusRing, ThemeMath.over(t.scrim, e), 3)
                 row(rows, "text on scrimOverlay over " + name, t.text, ThemeMath.over(t.scrimOverlay, e), 4.5)
@@ -167,11 +278,11 @@ Item {
                 row(rows, "text on focusFill" + where, t.text, ThemeMath.over(t.focusFill, veiled), 4.7)
                 row(rows, "ring" + where, t.focusRing, veiled, 6.9)
             }
-            // The header's text over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
-            // right end, short and long texts) and by height, however high its top line starts: 3.9 on that line, 5.0
+            // The header's text at 100 % UI size over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
+            // right end, short and long texts) and by height, however high its top line starts: 3.8 from a title's highest ink, 5.0
             // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
             for (let i = 0; i < ends.length; ++i) {
-                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y, y + 42, 3.9], [y, y + 42, 702, 5]]))) {
+                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y + tc.headerInk, y + 42, 3.8], [y, y + 42, 702, 5]]))) {
                     let least = null
                     let low = 22
                     for (const right of [600, 900, 1248]) {
@@ -189,6 +300,8 @@ Item {
                     row(rows, "text on the shaded artwork from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
                 }
             }
+
+            homeRows(rows, t, ends)
 
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
@@ -324,6 +437,7 @@ Item {
             paleGround.background = Qt.color("#606880")         // a ground too light to veil or shade white artwork
             verify(failures(paleGround).some(f => f.indexOf("artwork's veil") >= 0), "text on a veil that is too light")
             verify(failures(paleGround).some(f => f.indexOf("shaded artwork") >= 0), "text on a bed that is too light")
+            verify(failures(paleGround).some(f => f.indexOf("Home's") >= 0), "Home's words on it")
 
             const lightOnLight = Themes.snapshot(Themes.byKey("daylight"))
             lightOnLight.glass = Qt.color("#08ffffff")      // Daylight with its frosted glass nearly clear

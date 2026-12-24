@@ -82,7 +82,10 @@ Item {
     Behavior on lift {
         NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
     }
-    readonly property real slot: restTop + (rowsTop - restTop) * lift
+    readonly property real slot: slotAt(lift)
+    // Where the slot is, and how much of the owner's hero shows, with the column `lift` of the way up.
+    function slotAt(lift) { return restTop + (rowsTop - restTop) * lift }
+    function heroOpacityAt(lift) { return heroFits ? 1 : 1 - lift }
     // The hero still stands under the top bar while the rows are up; else the owner fades it out with `lift`.
     readonly property bool heroFits: rowsTop - heroRoom >= topLimit - 0.5
 

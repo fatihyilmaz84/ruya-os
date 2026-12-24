@@ -677,6 +677,34 @@ Item {
             compare([light.scrimAt(0.75), light.scrimAt(0.9)], [0, 0])
         }
 
+        // With the rows up the bed under Home's words reaches the bar (RUY-2218): the nav's words are over it too, the clock,
+        // right of it, is not. At rest it lies below the bar. That the pixels are this sum: tst_home_bed, in `dev.ps1 shots`.
+        function test_the_bed_counts_with_the_rows_up() {
+            signIn()
+            showHero(path("tealflat"))
+            settledOn(path("tealflat"))
+            const words = find("navInk"), light = find("barLight"), bed = find("homeBed")
+            const under = (x, y) => light.bedAt(x, y)
+            compare(under(words.span.from, words.span.bottom), 0, "at rest")
+            find("homeColumn").enter()
+            tryVerify(() => find("homeColumn").lift === 1)
+            showHero(path("tealflat"))
+            settledOn(path("tealflat"))
+            const span = words.span
+            verify(under(span.from, span.bottom) > 0.1, "in the rows: " + under(span.from, span.bottom))
+            compare(under(find("clockInk").span.from, find("clockInk").span.bottom), 0)
+            fuzzyCompare(under(span.from, span.bottom),
+                         ThemeMath.textBedAt(span.from - bed.textRight / tc.shell.width, (span.bottom * tc.shell.height - bed.textTop) / tc.shell.u), 0.0001,
+                         "where it is drawn")
+            const raw = ArtPalette.bandOf(path("tealflat"), light.behind.aspect, span.from, span.to, span.top, span.bottom)
+            const scrimmed = x => ThemeMath.bandUnder(raw, Theme.heroScrim, light.scrimAt(x))
+            const drawn = light.bandAt(span.from, span.to, span.top, span.bottom)
+            const last = ThemeMath.bandUnder(scrimmed(span.to), Theme.background, under(span.to, span.top))
+            const first = ThemeMath.bandUnder(scrimmed(span.from), Theme.background, under(span.from, span.bottom))
+            compare(drawn.high.toFixed(4), last.high.toFixed(4), "the bright end where both are weakest")
+            compare(drawn.low.toFixed(4), first.low.toFixed(4), "the dark end where both are strongest")
+        }
+
         // `scrimAt` is the scrim the hero draws: the pixels over white, above the bar.
         function test_the_scrim_measured_is_the_scrim_drawn() {
             signIn()
@@ -709,7 +737,9 @@ Item {
                 find("heroBlock").focusFirst()
                 tryVerify(() => find("homeColumn").lift === 0, 3000, "and down again")
                 compare(front().picture, picture)
-                compare(bandSpy.count, 0, name + ": the scroll measures nothing")
+                // Under the nav's words the bed (RUY-2218) is there in the rows and not at rest: once a way, at its new place.
+                compare(bandSpy.count, name === "navInk" ? 2 : 0, name + ": the scroll measures nothing on its way")
+                bandSpy.clear()
                 showHero(path(name === "navInk" ? "white" : "dark"))
                 tryVerify(() => front().opacity === 1 && find("clockInk").band !== null, 3000)
                 verify(bandSpy.count <= 3, name + ": a new hero is measured once it is known, not per frame: " + bandSpy.count)

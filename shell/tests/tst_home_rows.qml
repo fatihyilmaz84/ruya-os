@@ -1511,6 +1511,7 @@ Item {
             compare([find("homePlay").visible, find("homeDetails").visible], [false, false])
             compare([find("heroArtA").picture, find("heroArtB").picture], ["", ""])
             compare(find("heroArt").covers, false, "the backdrop")
+            tryCompare(find("homeBed"), "visible", false, 3000, "no words, no bed")
             verify(find("heroBlock").activeFocus)
             compare(hintWords(), "Sections")
         }
