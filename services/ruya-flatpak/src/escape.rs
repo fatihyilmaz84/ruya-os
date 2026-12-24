@@ -26,6 +26,8 @@
 //!   folder, below a home folder without a dot (`~/Games/x`), below a drive
 //!   (`/run/media/<user>/<label>`), below `/tmp`, `/var/tmp`, `/media`, `/mnt` and `/var/mnt`, and
 //!   below `xdg-run/app/<id>`. The folders themselves stay: a grant is a root;
+//! - every writable entry at `/sys` or below (amendment (o) point 7): the profile user can write
+//!   its own cgroups there;
 //! - the console's own folders in a home, in any mode: `ruyaos` or `ruya-*` directly under the
 //!   config, data or cache folder, and below;
 //! - the bare config and data folders (`xdg-config`, `~/.config`, `xdg-data`, `~/.local/share`),
@@ -305,6 +307,8 @@ fn absolute_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
         [] | ["var"] => true,
         // Every home, and the disk they lie on (`/ostree` is a link to `/sysroot/ostree`).
         ["home", ..] | ["var", "home", ..] | ["sysroot", ..] | ["ostree", ..] => true,
+        // The kernel's settings: the profile user can write its own cgroups there.
+        ["sys", ..] => writable,
         _ => false,
     }
 }
@@ -1061,6 +1065,31 @@ mod tests {
         ] {
             kept(entry);
         }
+    }
+
+    /// Amendment (o) point 7. `/sysroot` is another folder, an escape in every mode.
+    #[test]
+    fn a_writable_entry_at_sys_or_below_is_an_escape() {
+        for path in [
+            "/sys",
+            "/sys/",
+            "//sys",
+            "/./sys",
+            "/sys/fs",
+            "/sys/fs/cgroup",
+            "/sys/fs//cgroup",
+            "/sys/fs/cgroup/user.slice/x",
+            "/sys/devices",
+        ] {
+            kept(&format!("{path}:ro"));
+            for mode in ["", ":rw", ":create"] {
+                negated(&format!("{path}{mode}"));
+            }
+        }
+        for mode in ["", ":ro", ":rw", ":create"] {
+            assert!(filesystem_escapes(&format!("/sysroot{mode}")), "{mode}");
+        }
+        kept("/system");
     }
 
     fn files(entries: &str) -> String {
