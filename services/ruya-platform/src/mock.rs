@@ -747,6 +747,7 @@ const MOCK_FREE: u64 = 64 << 30;
 /// FinishJob); every other job counts nothing.
 const MOCK_IMPORTED: ImportCounts = ImportCounts {
     added: 3,
+    bytes_added: 5_200_000_000,
     duplicates: 1,
     not_games: 4,
     problems: 2,

@@ -436,7 +436,7 @@ def jobs_line(reply):
     if isinstance(reply, str):
         return "jobs %s" % reply
     status, records = reply
-    want = {"added": "u", "duplicates": "u", "not_games": "u", "problems": "u", "mine": "b"}
+    want = {"added": "u", "bytes_added": "t", "duplicates": "u", "not_games": "u", "problems": "u", "mine": "b"}
     formed = [r for r in records if want.items() <= {key: value[0] for key, value in r}.items()]
     return "jobs %s %d %d" % (status, len(records), len(formed))
 

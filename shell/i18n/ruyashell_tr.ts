@@ -3733,12 +3733,12 @@ Bu geri alınamaz.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+556"/>
+        <location line="+557"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-540"/>
+        <location line="-541"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -3822,14 +3822,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+846"/>
+        <location line="+847"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-839"/>
+        <location line="-840"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -3962,20 +3962,20 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+453"/>
+        <location line="+454"/>
         <location line="+191"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-643"/>
+        <location line="-644"/>
         <location line="+16"/>
-        <location line="+835"/>
+        <location line="+836"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-849"/>
+        <location line="-850"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3993,17 +3993,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+621"/>
+        <location line="+622"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
-        <location line="-489"/>
+        <location line="-491"/>
         <source>Follow it in ROM Manager.</source>
         <translation>ROM Yöneticisi’nde izleyin.</translation>
     </message>
     <message>
-        <location line="+281"/>
+        <location line="+283"/>
         <source>Looking at the drive…</source>
         <translation>Sürücüye bakılıyor…</translation>
     </message>
@@ -4879,7 +4879,7 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Importing from %1</source>
         <comment>An import of games started; %1 is the drive&apos;s label</comment>
-        <translation>İçe aktarım: %1</translation>
+        <translation>İçe aktarma: %1</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -5166,7 +5166,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+177"/>
+        <location filename="../qml/Notifications.qml" line="+199"/>
         <source>Just now</source>
         <translation>Şimdi</translation>
     </message>
@@ -6338,7 +6338,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Importing from %1</source>
-        <translation>İçe aktarım: %1</translation>
+        <translation>İçe aktarma: %1</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -6370,7 +6370,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+2"/>
         <source>That import had no version this game accepts.</source>
-        <translation>Bu içe aktarımda oyunun kabul ettiği bir sürüm yoktu.</translation>
+        <translation>Bu içe aktarmada oyunun kabul ettiği bir sürüm yoktu.</translation>
     </message>
 </context>
 <context>
@@ -7768,7 +7768,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+957"/>
+        <location filename="../qml/Shell.qml" line="+972"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7789,12 +7789,12 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+96"/>
         <source>Could not force quit the game</source>
         <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+302"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
@@ -7827,7 +7827,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2794"/>
+        <location line="-2798"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7852,7 +7852,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1172"/>
+        <location line="+1176"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -8000,7 +8000,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2707"/>
+        <location line="-2711"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8021,7 +8021,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1297"/>
+        <location line="+1301"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -9393,7 +9393,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+102"/>
+        <location filename="../qml/ToastLayer.qml" line="+106"/>
         <source>Controller battery low</source>
         <translation>Kontrolcü pili zayıf</translation>
     </message>

@@ -13,7 +13,8 @@ import RuyaKit
 //
 // The line of a job that runs is the kit's ImportWords ("Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left", "Looking
 // at the drive…" in the phase "scan", "Adding to your library…" in "add"), then " · another profile started it" for a
-// job of another profile. A job that ended: "Done · 3.2 GB · 5 min ago", "Cancelled · yesterday",
+// job of another profile. A job that ended: "Done · 3.2 GB · 5 min ago" (the size of the games it added; none when it
+// added nothing: what was refused or there already is no size of its own), "Cancelled · yesterday",
 // or for one that failed the named problem in one sentence (`problemOf`: the service's `reason`; a word this app
 // does not know reads as the stage that failed, never as the word itself).
 //
@@ -22,7 +23,7 @@ SettingControl {
     id: row
 
     // The entry of the page's row model: jobId, title, state, status, reason, phase, percent, bytesDone, bytesTotal,
-    // rate, eta, started, finished, mine (RomJobs.ofJob).
+    // rate, eta, started, finished, bytesAdded, mine (RomJobs.ofJob).
     required property var model
     // The jobs object, for the clock the ages read against.
     required property RomJobs jobs
@@ -61,9 +62,8 @@ SettingControl {
         if (failed)
             return problemOf(model.reason)
         const parts = [model.status === "ok" ? qsTr("Done") : qsTr("Cancelled")]
-        const size = model.bytesTotal > 0 ? model.bytesTotal : model.bytesDone
-        if (model.status === "ok" && size > 0)
-            parts.push(Format.bytes(size))
+        if (model.status === "ok" && model.bytesAdded > 0)
+            parts.push(Format.bytes(model.bytesAdded))
         if (model.finished > 0)
             parts.push(jobs.ago(model.finished, jobs.now))
         return parts.join(" · ")

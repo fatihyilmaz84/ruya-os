@@ -233,6 +233,7 @@ Item {
             keyClick(Qt.Key_Return)                                      // Import (the button has the focus)
             tryVerify(() => !sheet.shown, 4000, "the sheet closes with the job running")
             tryVerify(() => toastTexts().includes("Importing from Ruya Stick"), 2000, "the sheet's own toast (a local request answers nobody)")
+            compare(Notifications.model.get(0).detail, "Follow it in ROM Manager.", "said where the ROM Manager is not in front")
             tryCompare(page().portCopy, "copyState", "importing")
             verify(primary().dimmed, "Import is dimmed while it runs")
             verify(primary().activeFocus, "and keeps the focus")

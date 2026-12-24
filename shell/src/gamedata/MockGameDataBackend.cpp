@@ -140,6 +140,7 @@ struct ImportCounts
     quint32 duplicates = 0;
     quint32 notGames = 0;
     quint32 problems = 0;
+    quint64 bytesAdded = 0;
 };
 
 // A job's Job record (the XML's keys) at one step.
@@ -168,6 +169,7 @@ QVariantMap jobRecord(const QString &id, const QString &state, const QString &st
             {QStringLiteral("started"), qint64(1765000000)},
             {QStringLiteral("finished"), qint64(ended ? 1765000060 : 0)},
             {QStringLiteral("added"), counts.added},
+            {QStringLiteral("bytes_added"), counts.bytesAdded},
             {QStringLiteral("duplicates"), counts.duplicates},
             {QStringLiteral("not_games"), counts.notGames},
             {QStringLiteral("problems"), counts.problems}};
@@ -734,7 +736,7 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
         quint64 bytes = 0;
         ImportCounts counts{0, m_scan.result.value(QStringLiteral("duplicates")).toUInt(),
                             m_scan.result.value(QStringLiteral("not_games")).toUInt(),
-                            m_scan.result.value(QStringLiteral("problems")).toUInt()};
+                            m_scan.result.value(QStringLiteral("problems")).toUInt(), 0};
         QList<QVariantMap> problems = m_scan.problems;
         for (quint32 n = 1; n <= counts.duplicates && problems.size() < MaxProblems; ++n) {
             const QString duplicate = QStringLiteral("duplicate");
@@ -747,6 +749,7 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
                 counts.added += group.value(QStringLiteral("games")).toUInt();
             }
         }
+        counts.bytesAdded = bytes;
         if (args.contains(QStringLiteral("scan"))) {
             m_hasScan = false;
             m_scan = HeldScan();

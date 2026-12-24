@@ -135,6 +135,56 @@ Item {
             compare(waitingTexts(), ["12 games added", "Could not add 2 games"])
         }
 
+        // From UI size 150 % on a second full card would lie on the app's first row: one at a time, the rest in the chip. A
+        // critical one goes first; with the shell in front there is room for the others again, and none of them was lost.
+        function test_one_card_at_a_time_over_the_own_app_from_150_data() {
+            return [{ tag: "125", size: 125, cards: 3 }, { tag: "150", size: 150, cards: 1 }, { tag: "200", size: 200, cards: 1 }]
+        }
+        function test_one_card_at_a_time_over_the_own_app_from_150(data) {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(data.size)
+            const layer = find("toastLayer")
+            frontApp(tc.manager)
+            for (const title of ["First", "Second", "Third"])
+                Notifications.show(title, "info", "", "", "Its detail")
+            tryCompare(layer, "visibleCount", data.cards)
+            verify(!layer.compact)
+            const chip = find("toastOverflow")
+            compare(chip.visible, data.cards < 3)
+            if (data.cards === 3)
+                return
+            compare(chip.count, 2)
+            compare(shownTexts(), ["First"])
+            Notifications.show("Controller battery low", "warning", "", "", "Pad", { urgency: "critical" })
+            tryVerify(() => shownTexts()[0] === "Controller battery low" && layer.visibleCount === 1)
+            compare(chip.count, 3)
+            Notifications.dismiss(Notifications.model.get(0).toastId)
+            tryCompare(layer, "visibleCount", 1)
+            compare(shownTexts(), ["First"])
+            compare(waitingTexts(), ["Second", "Third"])
+        }
+
+        // Coming into the own app with a stack on screen: the first stays, the others wait again, in their order.
+        function test_a_stack_becomes_one_card_and_a_stack_again() {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(150)
+            for (const title of ["First", "Second"])
+                Notifications.show(title, "info")
+            Notifications.showSticky("state", "Restarting in 2 minutes", "warning", "", "", "", "", { urgency: "critical" })
+            compare(Notifications.model.count, 3)
+            const app = frontApp(tc.manager)
+            tryCompare(find("toastLayer"), "visibleCount", 1)
+            tryVerify(() => shownTexts()[0] === "Restarting in 2 minutes", 2000, "the restart notice goes first")
+            compare(waitingTexts(), ["First", "Second"])
+            Notifications.remove("state")
+            tryVerify(() => shownTexts().length === 1 && shownTexts()[0] === "First")
+            tc.shell.removeApp(app)
+            tryVerify(() => shownTexts().length === 2, 2000, "the shell has room for both")
+            compare(shownTexts(), ["First", "Second"])
+        }
+
         function test_over_every_other_app_a_toast_waits() {
             frontApp(tc.player)
             Notifications.show("Sound moved to TV", "info")
@@ -243,7 +293,8 @@ Item {
                 rows.push({ tag: lang + "-1080", lang: lang, size: 0, over: "import-copy-" + lang + "-1080" })
                 rows.push({ tag: lang + "-1080-150", lang: lang, size: 150, over: "import-copy-" + lang + "-1080-150" })
             }
-            rows.push({ tag: "list-en-1080-150", lang: "en", size: 150, over: "needs-list-en-ui150-1080" })
+            rows.push({ tag: "list-en-1080-150", lang: "en", size: 150, over: "needs-list-en-ui150-1080", more: 2 })
+            rows.push({ tag: "list-tr-1080-150", lang: "tr", size: 150, over: "needs-list-tr-ui150-1080", more: 2 })
             return rows
         }
         function test_zz_shot_toast_over_rom_manager(data) {
@@ -255,8 +306,9 @@ Item {
             DeviceSettings.language = data.lang
             const app = frontApp(tc.manager, { picture: "file:///" + shotsDir.replace(/\\/g, "/") + "/rommanager-" + data.over + ".png" })
             verify(app)
-            Notifications.showNamed(NamedToasts.importingFrom, "SANDISK", "info", "", "usb",
-                                    data.lang === "tr" ? "ROM Yöneticisi’nde izleyin." : "Follow it in ROM Manager.")
+            Notifications.showNamed(NamedToasts.importingFrom, "SANDISK", "info", "", "usb", "")
+            for (let i = 0; i < (data.more ?? 0); ++i)
+                Notifications.show("Another " + i, "info")
             wait(1000)
             grabImage(tc.shell).save(shotsDir + "/own-app-toast-" + data.tag + ".png")
         }

@@ -17,17 +17,20 @@ Item {
     property real shownHeight: 0
     readonly property real cardWidth: 600 * u      // the full card; over an app it is 480 u
 
-    // When not everything fits, a sticky card goes first, so it always shows: the console's one sticky toast says it
-    // is about to restart, which must never be hidden. A card it displaces keeps its time (the centre has it).
-    function stickyFirst(limit, chip) {
+    // When not everything fits, the cards go in the order of their rank (Notifications.rank): the console's one sticky
+    // toast says it is about to restart, which must never be hidden, and a critical one does not wait behind the others.
+    // A card one displaces keeps its time (the centre has it).
+    function urgentFirst(limit, chip) {
         let height = 0
         for (let i = 0; i < list.count; ++i)
             height += (list.itemAtIndex(i)?.height ?? limit) + (i > 0 ? list.spacing : 0)
         if (list.count <= Notifications.maxVisible && height + (!compact && Notifications.pendingCount > 0 ? chip : 0) <= limit)
             return
-        for (let i = 0, front = 0; i < list.count; ++i) {
-            if (Notifications.model.get(i).sticky)
-                Notifications.model.move(i, front++, 1)
+        for (let rank = 0, front = 0; rank < 3; ++rank) {
+            for (let i = front; i < list.count; ++i) {
+                if (Notifications.rank(Notifications.model.get(i)) === rank)
+                    Notifications.model.move(i, front++, 1)
+            }
         }
         list.forceLayout()
         list.positionViewAtBeginning()
@@ -40,7 +43,7 @@ Item {
         list.forceLayout()
         const limit = height - marginY - list.y
         const chip = overflow.height + Theme.spaceS * u
-        stickyFirst(limit, chip)
+        urgentFirst(limit, chip)
         let top = 0
         let bottom = 0
         let shown = 0
@@ -70,6 +73,7 @@ Item {
     Connections {
         target: Notifications
         function onPendingCountChanged() { Qt.callLater(layer.fit) }
+        function onMaxVisibleChanged() { Qt.callLater(layer.fit) }
     }
 
     // A game controller was plugged in, paired or lost (T-260). The Shell tells it about every key

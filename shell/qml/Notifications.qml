@@ -15,7 +15,8 @@ import RuyaShell
 //   - a game or an app in front with "Don't interrupt games" on (the default): only critical items and
 //     answers to the player (`answersPlayer`) show, as the compact toast; with it off, or with the Hub over
 //     the app, warnings, errors and critical ones too;
-//   - one of the console's own apps in front (the ROM Manager, RUY-1877): as over the shell itself;
+//   - one of the console's own apps in front (the ROM Manager, RUY-1877): as over the shell itself, from UI size 150 %
+//     on one at a time (`room`);
 //   - the screen saver (IdleClock.covered): a toast waits until the screen is back; it is never
 //     drawn over the saver and wakes nothing;
 //   - quiet hours (RUY-414, NotificationCentre.quietHours): the same as quiet mode while the console's
@@ -24,8 +25,15 @@ import RuyaShell
 QtObject {
     id: notifications
 
-    // At UI size 200 % the cards are twice as tall: two fit.
-    readonly property int maxVisible: Theme.uiScale >= 2 ? 2 : 3
+    // How many toasts are on screen at most. At UI size 200 % the cards are twice as tall: two fit. Over one of the
+    // console's own apps from 150 % on it is one: a second would lie on the app's first row (04 §5 Toast).
+    readonly property int maxVisible: room()
+    function room() {
+        if (front === "own" && Theme.uiScale >= 1.5)
+            return 1
+        return Theme.uiScale >= 2 ? 2 : 3
+    }
+    onMaxVisibleChanged: reconsider()
     // How long a toast stays: the profile's "Show each for" (NotificationCentre.toastSeconds, RUY-414);
     // tests assign a short one, which replaces the binding.
     property int durationMs: NotificationCentre.toastSeconds * 1000
@@ -38,12 +46,14 @@ QtObject {
     // Toasts quiet mode kept off the screen (their items are in the centre).
     property int quietedCount: 0
 
-    // True while a game or an app that is not the console's own (or its launch splash) has the screen (set by
-    // Shell, `frontHoldsToasts`, T-147, RUY-1877): only some toasts
-    // are drawn then (the rules above); every other toast waits in the queue until the shell is in
+    // What has the screen (set by Shell, `toastFront`, T-147, RUY-1877): "" the shell, "own" one of the console's own
+    // apps, "app" a game or any other app, a launch splash as what it launches. One property, so that a change of what is
+    // in front is one step here.
+    property string front: ""
+    // True while a game or an app that is not the console's own has the screen: only some toasts are drawn then (the rules above); every other toast waits in the queue until the shell is in
     // front again (02-shell 1.5). One that was on screen when the app took over goes back to the
     // head of the queue.
-    property bool appInFront: false
+    readonly property bool appInFront: front === "app"
     // The Hub is open over the app (set by Shell): the player looks at the shell, so "Don't interrupt
     // games" does not hold back its answers.
     property bool overlayOpen: false
@@ -109,7 +119,7 @@ QtObject {
     }
     readonly property bool dontInterrupt: NotificationCentre.dontInterruptGames
 
-    onAppInFrontChanged: reconsider()
+    onFrontChanged: reconsider()
     onOverlayOpenChanged: reconsider()
     onDontInterruptChanged: reconsider()
     onSaverOnChanged: promote()
@@ -142,10 +152,18 @@ QtObject {
         promote()
     }
 
+    // The order when there is no room for every toast (ToastLayer): the critical lasting state (the restart notice), the
+    // other critical ones, the other lasting ones, the rest. All but the rest never wait for a slot.
+    function rank(entry) {
+        if (entry.urgency === "critical")
+            return entry.sticky ? 0 : 1
+        return entry.sticky ? 2 : 3
+    }
+
     function eligible(entry) {
         if (saverOn)
             return false
-        if (!appInFront)
+        if (front !== "app")
             return true
         if (entry.urgency === "critical" || entry.answersPlayer === true)
             return true
@@ -159,11 +177,12 @@ QtObject {
                  footer: t.footer, footerAction: t.footerAction, footerIcon: t.footerIcon, sticky: t.sticky,
                  key: t.key, urgency: t.urgency, subject: t.subject, detailSubject: t.detailSubject, answersPlayer: t.answersPlayer }
     }
+    // The toasts that may not show any more, and the last ones of those there is no room for, wait again.
     function requeue() {
         const back = []
         for (let i = model.count - 1; i >= 0; --i) {
             const t = model.get(i)
-            if (eligible(t))
+            if (eligible(t) && (model.count <= room() || rank(t) < 3))
                 continue
             back.unshift(entryOf(t))
             model.remove(i)
@@ -341,8 +360,8 @@ QtObject {
 
     function promote() {
         while (true) {
-            // A sticky toast does not wait for a slot (the restart notice): ToastLayer puts it first.
-            const at = pending.findIndex(p => eligible(p) && (p.sticky || model.count < maxVisible))
+            // A lasting or a critical toast does not wait for a slot: ToastLayer puts it first (`rank`).
+            const at = pending.findIndex(p => eligible(p) && (rank(p) < 3 || model.count < room()))
             if (at < 0)
                 break
             const next = pending[at]

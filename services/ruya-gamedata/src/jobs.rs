@@ -116,6 +116,8 @@ pub struct RomJob {
     pub finished: i64,
     /// The entries it added.
     pub added: u32,
+    /// The bytes of their files.
+    pub bytes_added: u64,
     /// The files that are not games: the helper's count, and what the mover dropped.
     pub not_games: u32,
     /// What the helper and the mover refused.
@@ -137,6 +139,7 @@ struct Raw {
     started: i64,
     finished: i64,
     added: u32,
+    bytes_added: u64,
     not_games: u32,
     /// How many of each problem code.
     refused: BTreeMap<String, u32>,
@@ -178,6 +181,7 @@ impl RomJob {
             started: now,
             finished: 0,
             added: 0,
+            bytes_added: 0,
             not_games: 0,
             refusals: Refusals::default(),
         }
@@ -194,6 +198,7 @@ impl RomJob {
         }
         ImportCounts {
             added: self.added,
+            bytes_added: self.bytes_added,
             duplicates: self.refusals.duplicates(),
             not_games: self.not_games,
             problems: self.refusals.problems(),
@@ -209,16 +214,17 @@ impl RomJob {
         }
     }
 
-    /// The helper has `bytes` behind it at `now_ms`, `rate` being the job's from its first one on.
-    /// What it says is held to the total (an archive's files beside a set are not in it).
-    pub fn copied(&mut self, bytes: u64, rate: &mut Rate, now_ms: u64) {
+    /// The helper has `bytes` behind it at `now_ms` and has written `copied`, `rate` being the job's
+    /// from its first one on. What is behind it is held to the total (an archive's files beside a set
+    /// are not in it) and is no measure of speed: a refused file is behind it at once, uncopied.
+    pub fn copied(&mut self, bytes: u64, copied: u64, rate: &mut Rate, now_ms: u64) {
         self.phase = PHASE_COPY;
         let most = match self.bytes_total {
             0 => u64::MAX,
             total => total,
         };
         self.bytes_done = self.bytes_done.max(bytes.min(most));
-        rate.sample(now_ms, self.bytes_done);
+        rate.sample(now_ms, copied);
         self.rate_bps = rate.bps(now_ms);
         self.eta_s = eta_s(
             self.bytes_total.saturating_sub(self.bytes_done),
@@ -227,10 +233,11 @@ impl RomJob {
     }
 
     /// The helper is done, its sets have `found` bytes, and the mover starts: whatever became of the
-    /// files, nothing is left to copy.
+    /// files, nothing is left to copy. A total that was not known is now what is behind it, never
+    /// less than the job said before.
     pub fn adding(&mut self, found: u64) {
         self.phase = PHASE_ADD;
-        self.bytes_total = self.bytes_total.max(found);
+        self.bytes_total = self.bytes_total.max(found).max(self.bytes_done);
         self.bytes_done = self.bytes_total;
         (self.rate_bps, self.eta_s) = (0, 0);
     }
@@ -298,6 +305,7 @@ impl RomJob {
             started: self.started,
             finished: self.finished,
             added: self.added,
+            bytes_added: self.bytes_added,
             not_games: self.not_games,
             refused: self
                 .refusals
@@ -354,6 +362,7 @@ impl RomJob {
             started: raw.started,
             finished: raw.finished,
             added: raw.added,
+            bytes_added: raw.bytes_added,
             not_games: raw.not_games,
             refusals,
         })

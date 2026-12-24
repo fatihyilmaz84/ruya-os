@@ -84,6 +84,7 @@ QtObject {
             eta: Number(record.eta_s ?? 0),
             started: Number(record.started ?? 0),
             finished: Number(record.finished ?? 0),
+            bytesAdded: Number(record.bytes_added ?? 0),
             mine: record.mine === true
         }
     }

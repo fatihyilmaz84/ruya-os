@@ -399,8 +399,8 @@ Item {
 
         // ---- importing ----
 
-        // Import answers the request ok with the job, closes, and the info toast waits while the app is in front
-        // ("Don't interrupt games").
+        // Import answers the request ok with the job, closes, and the info toast shows at once over the ROM Manager that
+        // asked, without the line that names it.
         function test_import_answers_ok_with_the_job_and_toasts() {
             const open = openPreview()
             tryVerify(() => find("importSheetImport").activeFocus)
@@ -418,7 +418,8 @@ Item {
             tryVerify(() => !door().shown, 2000, "the sheet closes")
             // The answer to the player's own press: on screen at once over the app (RUY-1877, `answersPlayer`).
             verify(Notifications.dontInterrupt && Notifications.appInFront)
-            verify(toastTexts().includes("Importing from Ruya Stick / Follow it in ROM Manager."), JSON.stringify(toastTexts()))
+            verify(toastTexts().some(t => t.startsWith("Importing from Ruya Stick")), JSON.stringify(toastTexts()))
+            verify(!toastTexts().some(t => t.includes("Follow it")), JSON.stringify(toastTexts()))
             verify(!Notifications.pending.some(t => t.text === "Importing from Ruya Stick"), "not held")
             tryVerify(() => open.run.app.activeFocus, 2000, "the app has the focus back")
             tryVerify(() => calls("cancelScan").length === 0 && ImportSession.state === "idle")

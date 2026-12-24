@@ -53,7 +53,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
-            Notifications.appInFront = false
+            Notifications.front = ""
             Notifications.durationMs = Theme.toastMs
             clearToasts()
             layer.u = 1
@@ -81,7 +81,7 @@ Item {
         function showTitle(format, name, compact, u) {
             clearToasts()
             layer.u = u
-            Notifications.appInFront = compact
+            Notifications.front = compact ? "app" : ""
             // Critical: it shows over an app too, which is the compact card.
             Notifications.showNamed(format, name, "error", "", "", "", { urgency: "critical" })
             tryCompare(Notifications.model, "count", 1)
@@ -288,7 +288,7 @@ Item {
         }
         function test_a_cards_time_survives_a_change_of_form(data) {
             Notifications.durationMs = 3000
-            Notifications.appInFront = data.compact
+            Notifications.front = data.compact ? "app" : ""
             Notifications.show("Wrapped", "error", "", "", wrapping, { urgency: "critical" })
             tryCompare(Notifications.model, "count", 1)
             tryVerify(() => cardAt(0) !== null && cardAt(0).started)
@@ -298,7 +298,7 @@ Item {
             const share = () => line.width / card.width
             tryVerify(() => share() < data.left, 8000)
             const before = share()
-            Notifications.appInFront = !data.compact
+            Notifications.front = !data.compact ? "app" : ""
             tryCompare(layer, "compact", !data.compact)
             compare(cardAt(0), card, "the same card")
             compare(card.lifeMs, 6000)
@@ -403,7 +403,7 @@ Item {
             tryCompare(Theme, "uiScale", data.scale / 100)
             layer.u = data.scale / 100
             layer.marginY = 108
-            Notifications.appInFront = data.compact
+            Notifications.front = data.compact ? "app" : ""
             const three = wrapping + " " + wrapping
             for (let i = 0; i < data.errors; ++i)
                 Notifications.show("Toast " + i, "error", "", "", three,
@@ -509,7 +509,7 @@ Item {
                     { file: "this-time-only", title: qsTranslate("RomDoorHost", "Saved for this time only"), kind: "warning",
                       detail: qsTranslate("RomDoorHost", "%1 can't keep more choices. Remove one in Settings, Privacy.").arg(name30) }
                 ]
-                Notifications.appInFront = false
+                Notifications.front = ""
                 for (const s of wrapping) {
                     for (const scale of [100, 200]) {
                         clearToasts()
@@ -541,7 +541,7 @@ Item {
                     for (const compact of [false, true]) {
                         clearToasts()
                         layer.u = 1
-                        Notifications.appInFront = compact
+                        Notifications.front = compact ? "app" : ""
                         Notifications.showNamed(s.format, name30, s.kind, "", "", s.detail, { urgency: "critical", detailSubject: s.detailSubject ?? "" })
                         tryCompare(Notifications.model, "count", 1)
                         tryCompare(layer, "compact", compact)

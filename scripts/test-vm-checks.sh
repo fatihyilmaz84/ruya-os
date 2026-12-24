@@ -6699,7 +6699,7 @@ cat > "$rt/bin/df" <<SHIMEOF
 echo "a header"
 case ",\$FAKE_BUG,:\$*" in
     *,room_full,*=avail*) echo " 3000M" ;;
-    *,progress_full,*=avail*) echo " 900M" ;;
+    *,progress_full,*=avail*) echo " 2100M" ;;
     *=avail*) echo " 90000M" ;;
     *) if [ ! -d "$rt/coll/nes/.88888888888888888888888888888888" ]; then echo " 100M"
        else case ",\$FAKE_BUG," in *,room_two_copies,*) echo " 2148M" ;; *) echo " 1124M" ;; esac; : > "$rt/room-seen"; fi ;;
@@ -7374,7 +7374,7 @@ if grep -q 'Slow.nes' "$rt/state/index.json"; then fail "roms progress: the game
 for case in "progress_whole:FAIL: its bytes rose 0 times before they were all there, want more than two" \
     "progress_back:FAIL: they fell back" "progress_grows:FAIL: the total was not the game's size" \
     "progress_zero:FAIL: the percent is not the share of the bytes" "progress_no_rate:FAIL: no signal had a rate and a time left" \
-    "job_failed:FAIL: the slow import finished ok" "progress_full:FAIL: less than 1024 MiB free"; do
+    "job_failed:FAIL: the slow import finished ok" "progress_full:FAIL: 2100 MiB free for the collection, 2177 MiB needed"; do
     roms_case progress "$case"
 done
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" "$rt/scsi_debug" "$rt/drop_caches"

@@ -3748,12 +3748,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+556"/>
+        <location line="+557"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-540"/>
+        <location line="-541"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3844,7 +3844,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+846"/>
+        <location line="+847"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3852,7 +3852,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-839"/>
+        <location line="-840"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3986,20 +3986,20 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+453"/>
+        <location line="+454"/>
         <location line="+191"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-643"/>
+        <location line="-644"/>
         <location line="+16"/>
-        <location line="+835"/>
+        <location line="+836"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-849"/>
+        <location line="-850"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -4017,17 +4017,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+621"/>
+        <location line="+622"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-489"/>
+        <location line="-491"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
     <message>
-        <location line="+281"/>
+        <location line="+283"/>
         <source>Looking at the drive…</source>
         <translation>Looking at the drive…</translation>
     </message>
@@ -5202,7 +5202,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+177"/>
+        <location filename="../qml/Notifications.qml" line="+199"/>
         <source>Just now</source>
         <translation>Just now</translation>
     </message>
@@ -7819,7 +7819,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+957"/>
+        <location filename="../qml/Shell.qml" line="+972"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7840,12 +7840,12 @@ This can&apos;t be undone.</translation>
         <translation>Could not close the running app</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+96"/>
         <source>Could not force quit the game</source>
         <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+302"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
@@ -7878,7 +7878,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2794"/>
+        <location line="-2798"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7903,7 +7903,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1172"/>
+        <location line="+1176"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -8051,7 +8051,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2707"/>
+        <location line="-2711"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8072,7 +8072,7 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1297"/>
+        <location line="+1301"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
@@ -9446,7 +9446,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+102"/>
+        <location filename="../qml/ToastLayer.qml" line="+106"/>
         <source>Controller battery low</source>
         <translation>Controller battery low</translation>
     </message>

@@ -779,13 +779,14 @@
            finished     x  when it finished; 0 before
            added        u  the games an import added to the collection, each set once; the ones
                            that still need a system too
+           bytes_added  t  the bytes of the files of those games
            duplicates   u  the games it found there already, or a second time on the drive
            not_games    u  the files it met that are not games; 0 when the drive was not read to
                            its end
            problems     u  everything else it refused
            mine         b  the caller's profile started it
 
-         added, duplicates, not_games and problems are 0 while the job runs and final once it is
+         added, bytes_added, duplicates, not_games and problems are 0 while the job runs and final once it is
          finished, however it ended. When it did not end "ok" they cover only what it reached and are
          a lower bound (it may have added games `added` does not count): list the entries again. An
          "ok" job whose index write could not be confirmed counts those games in `problems`, not in

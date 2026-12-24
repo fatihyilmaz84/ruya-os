@@ -56,6 +56,7 @@ pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     ("started", "x"),
     ("finished", "x"),
     ("added", "u"),
+    ("bytes_added", "t"),
     ("duplicates", "u"),
     ("not_games", "u"),
     ("problems", "u"),
@@ -115,6 +116,8 @@ impl State {
 pub struct ImportCounts {
     /// The entries it added to the collection.
     pub added: u32,
+    /// The bytes of their files.
+    pub bytes_added: u64,
     /// The entries that were there already.
     pub duplicates: u32,
     /// The files that are not games.
@@ -162,7 +165,7 @@ pub struct JobRecord {
     pub detail: Option<String>,
     /// Play: the package path of an install ("" otherwise). Served when `Some`.
     pub path: Option<String>,
-    /// GameData: what an import did. Its four keys are served when `Some`.
+    /// GameData: what an import did. Its keys are served when `Some`.
     pub import: Option<ImportCounts>,
 }
 
@@ -207,6 +210,7 @@ impl JobRecord {
         }
         if let Some(counts) = &self.import {
             put("added", OwnedValue::from(counts.added));
+            put("bytes_added", OwnedValue::from(counts.bytes_added));
             put("duplicates", OwnedValue::from(counts.duplicates));
             put("not_games", OwnedValue::from(counts.not_games));
             put("problems", OwnedValue::from(counts.problems));
@@ -347,12 +351,14 @@ mod tests {
         assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
         r.import = Some(ImportCounts {
             added: 1,
+            bytes_added: 5,
             duplicates: 2,
             not_games: 3,
             problems: 4,
         });
         let d = r.dict();
-        assert_eq!(d.len(), 24);
+        assert_eq!(d.len(), 25);
+        assert_eq!(&*d["bytes_added"], &Value::from(5u64));
         for (key, n) in [
             ("added", 1u32),
             ("duplicates", 2),

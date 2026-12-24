@@ -196,6 +196,8 @@ pub(crate) struct Meter {
     settled: u64,
     /// Bytes written for what is not done with yet: a drive's entry, an archive's files.
     open: u64,
+    /// Bytes written into the staging folder, whatever became of them.
+    copied: u64,
     /// When the last message went out (`None`: none did, so the first goes out at once).
     told: Option<Duration>,
 }
@@ -219,6 +221,7 @@ impl Meter {
         sink.send(&Message::Progress {
             files: self.files,
             bytes: self.settled.saturating_add(self.open),
+            copied: self.copied,
         })
     }
 }
@@ -602,7 +605,7 @@ impl Job<'_> {
         };
         let stage = &*self.stage;
         let (meter, sink, now) = (&mut self.meter, &mut *self.sink, self.now);
-        let before = meter.open;
+        let (before, wrote) = (meter.open, meter.copied);
         let system = self.systems.group(name, name).id().unwrap_or("");
         let hashing = Hashing::new(self.systems, system);
         let copied = copy_hashed(src, &mut out, hashing, &mut |written, next| {
@@ -611,6 +614,7 @@ impl Job<'_> {
             }
             check(written, next)?;
             meter.open = before.saturating_add(written);
+            meter.copied = wrote.saturating_add(written);
             meter.tell(sink, now()).map_err(Halt::Gone)
         });
         drop(out.file);
@@ -625,6 +629,7 @@ impl Job<'_> {
         self.staged.insert(id);
         self.meter.files += 1;
         self.meter.open = before.saturating_add(size);
+        self.meter.copied = wrote.saturating_add(size);
         self.tick().map_err(CopyError::Halt)?;
         let text = out.text.map(|t| {
             let kept = t.len() as u64;

@@ -42,16 +42,24 @@ impl Clock {
 struct Told<'a> {
     clock: &'a Clock,
     progress: Vec<(Duration, u32, u64)>,
+    /// The bytes really copied, one for each.
+    copied: Vec<u64>,
     gone_at: Option<usize>,
 }
 
 impl Sink for Told<'_> {
     fn send(&mut self, msg: &Message) -> io::Result<()> {
-        if let Message::Progress { files, bytes } = msg {
+        if let Message::Progress {
+            files,
+            bytes,
+            copied,
+        } = msg
+        {
             if self.gone_at == Some(self.progress.len()) {
                 return Err(io::ErrorKind::BrokenPipe.into());
             }
             self.progress.push((self.clock.at.get(), *files, *bytes));
+            self.copied.push(*copied);
         }
         Ok(())
     }
@@ -66,10 +74,22 @@ fn told<D: Drive>(
     step: Duration,
     limits: Limits,
 ) -> (Vec<(Duration, u32, u64)>, Ended) {
+    let (progress, _, ended) = told_copied(drive, request, step, limits);
+    (progress, ended)
+}
+
+/// [`told`] with the bytes really copied, one for each message.
+fn told_copied<D: Drive>(
+    drive: &D,
+    request: &Request,
+    step: Duration,
+    limits: Limits,
+) -> (Vec<(Duration, u32, u64)>, Vec<u64>, Ended) {
     let clock = Clock::new(step);
     let mut sink = Told {
         clock: &clock,
         progress: Vec::new(),
+        copied: Vec::new(),
         gone_at: None,
     };
     let mut stage = MemoryStage::new();
@@ -83,7 +103,7 @@ fn told<D: Drive>(
         limits,
     )
     .expect("the connection holds");
-    (sink.progress, ended)
+    (sink.progress, sink.copied, ended)
 }
 
 /// A file of several of the copy's pieces, loose or in an archive: the first message before
@@ -189,6 +209,31 @@ fn the_bytes_come_to_the_scans_sum_whatever_became_of_the_files() {
     }
 }
 
+/// A refused archive between two good files is behind the import whole, and what it copied is what was
+/// written: a rate made of `copied` does not see the jump of `bytes`.
+#[test]
+fn a_refused_archive_moves_the_bytes_and_copies_nothing() {
+    let good = 300 * KIB as u64;
+    let lost = 2 * 1024 * KIB;
+    let mut drive = FakeDrive::new();
+    drive
+        .file("A.nes", bytes("a", 300 * KIB))
+        .file("B.7z", broken_7z(&[("Lost.nes", &bytes("lost", lost))]))
+        .file("C.nes", bytes("c", 300 * KIB));
+    let step = Duration::from_secs(2);
+    let (progress, copied, ended) = told_copied(&drive, &every(), step, Limits::A11);
+    assert!(matches!(ended, Ended::Done(d) if d.entries == 2));
+    let last = progress.last().expect("progress was told").2;
+    assert_eq!(last, 2 * good + lost as u64);
+    assert!(copied.is_sorted(), "{copied:?}");
+    // At most the piece the decoder gave before it met the damage.
+    let copied = *copied.last().expect("one for each");
+    assert!(
+        (2 * good..2 * good + 64 * KIB as u64).contains(&copied),
+        "{copied}"
+    );
+}
+
 /// A 7z whose packed data is damaged (its header is whole): refused when it is unpacked.
 fn broken_7z(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut archive = seven_z(files, true);
@@ -227,6 +272,7 @@ fn a_connection_that_is_gone_ends_the_copy_of_a_file() {
     let mut sink = Told {
         clock: &clock,
         progress: Vec::new(),
+        copied: Vec::new(),
         gone_at: Some(3),
     };
     let stage = MemoryStage::new();

@@ -238,16 +238,19 @@ FocusScope {
         return (own.id !== undefined ? own : itemOfRun(run)).kind === "game"
     }
 
-    // Something is in front that toasts keep away from (02 §5.1): any game or app, and the launch or closing splash of one, but
-    // not the console's own apps (RUY-1877, `Library.consoleApps`: the ROM Manager), where they show as over the shell. An
-    // own app that plays a ROM is that game. One expression, so that no step of a change shows a state in between.
-    readonly property bool frontHoldsToasts: {
+    // What is in front, for the toasts (`Notifications.front`, 02 §5.1): "app" a game or an app, which they keep away from,
+    // and the launch or closing splash of one; "own" one of the console's own apps (RUY-1877, `Library.consoleApps`: the ROM
+    // Manager), where they show as over the shell; "" the shell. An own app that plays a ROM is that game. Until Session1 has
+    // named a window's instance it goes by the app id the window gives itself (`instanceOfWindow`): enough for toasts, no
+    // rule for a permission. One expression, so that no step of a change shows a state in between.
+    readonly property string toastFront: {
+        const kind = own => own ? "own" : "app"
         if (launchState !== null)
-            return launchState.item !== "" || !Library.consoleApps.includes("flatpak:" + launchState.appId)
+            return kind(launchState.item === "" && Library.consoleApps.includes("flatpak:" + launchState.appId))
         if (closeState !== null)
-            return !closeState.own
+            return kind(closeState.own)
         const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
-        return appOpen && !(run && Library.consoleApps.includes(run.item))
+        return appOpen ? kind(run !== undefined && Library.consoleApps.includes(run.item)) : ""
     }
 
     // An app the Hub froze stays frozen until the player resumes it (T-464): it is never the front app
@@ -1823,8 +1826,8 @@ FocusScope {
     // (Notifications.qml).
     Binding {
         target: Notifications
-        property: "appInFront"
-        value: root.frontHoldsToasts
+        property: "front"
+        value: root.toastFront
     }
     // The Hub (or "Who's playing?") over the app: its answers are not held back by "Don't interrupt games".
     Binding {

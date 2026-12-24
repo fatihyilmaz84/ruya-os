@@ -1392,15 +1392,16 @@ Rejected: drawing from the covers only (point 1); set-aside covers before the sn
 Context: a job's bytes moved only when a whole file was staged, its phase said "scan" until then, and its percent was 0 until the end. For the one large file of an owner's drive that was "Looking at the drive…" for minutes, then done.
 
 1. **Three phases.** `scan`: the drive is walked, nothing is copied. `copy`: from the helper's first `progress`, which it sends when it opens the first file. `add`: the helper is done and the mover files the games. A job never goes back.
-2. **The total.** An Import that names a scan (`scan`) knows its bytes before it starts: the sum of the chosen groups' files as the scan counted them. It is `bytes_total` from the first record and never shrinks (`add` raises it when the games found are larger than that). An Import without a scan has `bytes_total` 0 (not known) and `percent` 0 until `add`, where the total is what was read.
+2. **The total.** An Import that names a scan (`scan`) knows its bytes before it starts: the sum of the chosen groups' files as the scan counted them. It is `bytes_total` from the first record and never shrinks (`add` raises it when the games found are larger than that). An Import without a scan has `bytes_total` 0 (not known) and `percent` 0 until `add`, where the total is the bytes of the games found, or `bytes_done` when that is more.
 3. **What counts.** The helper counts in the scan's sizes: a file that is refused, skipped or not chosen from an archive counts whole when it is settled, so the bytes reach the scan's sum whatever became of the files. gamedata caps `bytes_done` at the total. `percent` is their share, at most 99 until the job ended ok.
-4. **The rate.** `rate_bps` and `eta_s` are ruya-jobs' own, over the last seconds as for every other job; 0 until known and outside `copy`.
+4. **The rate.** `rate_bps` and `eta_s` are ruya-jobs' own, over the last seconds as for every other job; 0 until known and outside `copy`. They come from the bytes really written into the staging folder, a second figure of the helper's `progress` (`copied`, wire version 5), not from the bytes behind the job: a refused 7.8 GB file is behind it at once, and would read as a thousand MB/s and a few seconds left.
 5. **Pace.** The helper sends one `progress` a second at most; a phase change goes out at once.
 6. **Cancel.** `CancelJob` stops a job in `scan` and in `copy`: the staged files go and nothing is added. In `add` it is too late and it changes nothing. (Before, a job in `copy` was one the mover worked on.)
+7. **What came in.** A finished job says `bytes_added`, the bytes of the files of the games it `added`: `bytes_total` holds refused files and duplicates too, so "Done · 7.8 GB" would be said of an import that added nothing.
 
 Rejected: a pass over the drive by the job to learn the total (it reads the folders twice, and the sheet has just scanned them); the total growing with what was read (the bar would jump back).
 
-Consequences: no signature changes; `phase` gains the word `add` in GameData1 and in Platform1's ManageJob.
+Consequences: no signature changes; `phase` gains the word `add` and the record the key `bytes_added` in GameData1 and in Platform1's ManageJob.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 

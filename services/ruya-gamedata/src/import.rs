@@ -7,7 +7,7 @@
 //! 2. **The helper** (phase `scan`, then `copy` from its first `progress` on): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request (wire version 4: an import of the groups
+//!    `ruya-romimport`'s socket is made and the request (wire version 5: an import of the groups
 //!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
 //!    6) sent with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
@@ -184,7 +184,7 @@ pub(crate) fn converse(
 /// Read the helper's messages until the job ends (module docs, step 2); `progress` is told the
 /// bytes it has staged so far. A staged file is of one entry: the mover removes an entry's files
 /// when it is done with them, so a helper that names one in two entries breaks the wire.
-pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
+pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64, u64)) -> Heard {
     let mut entries = Vec::new();
     let mut named = HashSet::new();
     let mut refusals = Refusals::default();
@@ -198,8 +198,8 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
             refusals.add(problem, &path, &inner);
             None
         }
-        Message::Progress { bytes, .. } => {
-            progress(bytes);
+        Message::Progress { bytes, copied, .. } => {
+            progress(bytes, copied);
             None
         }
         Message::Entry(entry) => {
@@ -324,12 +324,12 @@ fn steps<I: ImportIo>(
     };
     let mut rate = Rate::default();
     let mut phase = PHASE_SCAN;
-    let mut heard = hear(&mut conn, &mut |bytes| {
+    let mut heard = hear(&mut conn, &mut |bytes, copied| {
         let now = io.millis();
         // The first one starts the copy, which is written to the table as every phase is.
         let first = phase == PHASE_SCAN;
         jobs.update(id, first, |job| {
-            job.copied(bytes, &mut rate, now);
+            job.copied(bytes, copied, &mut rate, now);
             phase = job.phase;
         });
     });
@@ -360,11 +360,14 @@ fn steps<I: ImportIo>(
             return (STATUS_FAILED, REASON_HELPER);
         }
     }
+    let size = |entry: &StagedEntry| {
+        let members = entry.members.iter();
+        members.fold(0u64, |sum, m| sum.saturating_add(m.size))
+    };
     let total = heard
         .entries
         .iter()
-        .flat_map(|e| &e.members)
-        .fold(0u64, |sum, m| sum.saturating_add(m.size));
+        .fold(0u64, |sum, e| sum.saturating_add(size(e)));
     jobs.update(id, true, |job| job.adding(total));
     let added = u64::try_from(clock()).unwrap_or(0);
     let moved = match io.copy_in(shared, &heard.entries, added, wanted) {
@@ -376,7 +379,7 @@ fn steps<I: ImportIo>(
         job.added = u32::try_from(moved.added.len()).unwrap_or(u32::MAX);
         for (entry, outcome) in heard.entries.iter().zip(&moved.outcomes) {
             match outcome {
-                Outcome::Filed(_) => {}
+                Outcome::Filed(_) => job.bytes_added = job.bytes_added.saturating_add(size(entry)),
                 Outcome::Refused(problem) => job.refusals.add(*problem, &entry.path, &entry.inner),
                 Outcome::Dropped => job.not_games = job.not_games.saturating_add(1),
             }
@@ -592,7 +595,7 @@ pub(crate) mod tests {
             msg(&Message::Entry(loose)),
             done(2),
         ]));
-        let heard = hear(&mut conn, &mut |_| {});
+        let heard = hear(&mut conn, &mut |_, _| {});
         assert_eq!(heard.ending, Ending::Done);
         let names: Vec<_> = heard
             .entries
@@ -619,7 +622,7 @@ pub(crate) mod tests {
             msg(&Message::Entry(two)),
             done(2),
         ];
-        let heard = hear(&mut FakeConn(messages.into()), &mut |_| {});
+        let heard = hear(&mut FakeConn(messages.into()), &mut |_, _| {});
         assert!(
             matches!(&heard.ending, Ending::Broken(why) if why.contains("two entries")),
             "{:?}",
@@ -644,6 +647,7 @@ pub(crate) mod tests {
             msg(&Message::Progress {
                 files: 2,
                 bytes: 40,
+                copied: 30,
             }),
             msg(&Message::Entry(entry(
                 EntryKind::Cue,
@@ -677,9 +681,9 @@ pub(crate) mod tests {
             done(3),
         ]));
         let mut told = Vec::new();
-        let heard = hear(&mut conn, &mut |b| told.push(b));
+        let heard = hear(&mut conn, &mut |b, c| told.push((b, c)));
         assert_eq!(heard.ending, Ending::Done);
-        assert_eq!(told, [40]);
+        assert_eq!(told, [(40, 30)]);
         assert_eq!(
             heard.refusals.named(),
             [NamedProblem::new(HelperProblem::LinkOrDevice, "l", "")]
@@ -738,7 +742,7 @@ pub(crate) mod tests {
         ];
         for (messages, want) in cases {
             let mut conn = FakeConn(messages.into());
-            let heard = hear(&mut conn, &mut |_| {});
+            let heard = hear(&mut conn, &mut |_, _| {});
             assert_eq!(heard.ending, want);
         }
     }
@@ -911,6 +915,7 @@ pub(crate) mod tests {
             msg(&Message::Progress {
                 files: 1,
                 bytes: 10,
+                copied: 10,
             }),
             msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
             msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
@@ -923,6 +928,7 @@ pub(crate) mod tests {
         assert_eq!(word(&record, "phase"), PHASE_ADD);
         assert_eq!(&*record["bytes_total"], &Value::from(20u64));
         assert_eq!(&*record["bytes_done"], &Value::from(20u64));
+        assert_eq!(&*record["bytes_added"], &Value::from(10u64), "one is filed");
         let mut phases: Vec<String> = seen.iter().map(|c| word(&c.record, "phase")).collect();
         phases.dedup();
         assert_eq!(phases, [PHASE_SCAN, PHASE_COPY, PHASE_ADD]);
@@ -963,6 +969,7 @@ pub(crate) mod tests {
             msg(&Message::Progress {
                 files: 0,
                 bytes: bytes * MB,
+                copied: bytes * MB,
             })
         };
         let mut messages: Vec<_> = (0..10).map(|n| progress(n * 100)).collect();
@@ -998,6 +1005,62 @@ pub(crate) mod tests {
         assert_eq!(figures(&record), [100, 1000 * MB, 1000 * MB, 0, 0]);
     }
 
+    /// RUY-1877: a file of 780 MB of a job of 2 GB is refused after 100 MB of it: it is behind the job
+    /// at once, the rate stays that of the copy and the time left is what the rest takes.
+    #[test]
+    fn a_refused_large_file_is_no_speed() {
+        const MB: u64 = 1_000_000;
+        const TOTAL: u64 = 2000;
+        // 100 MB a second: the first good file, a part of the bad one, its settling, the second good one.
+        let bytes = [0, 100, 200, 300, 400, 1180, 1280, 1380, 1480];
+        let mut messages: Vec<_> = (0u64..)
+            .zip(bytes)
+            .map(|(n, bytes)| {
+                msg(&Message::Progress {
+                    files: 0,
+                    bytes: bytes * MB,
+                    copied: n * 100 * MB,
+                })
+            })
+            .collect();
+        messages.push(done(0));
+        let mut fake = Fake::new(messages);
+        fake.total = TOTAL * MB;
+        let (_, seen) = run_job(&mut fake);
+        let told: Vec<[u64; 5]> = seen
+            .iter()
+            .filter(|c| word(&c.record, "phase") == PHASE_COPY)
+            .map(|c| figures(&c.record))
+            .collect();
+        assert!(told.len() >= bytes.len());
+        for (figures, bytes) in told.iter().zip(bytes).skip(1) {
+            let [_, done, _, rate, eta] = *figures;
+            assert_eq!(done, bytes * MB);
+            assert_eq!(rate, 100 * MB, "at {bytes} MB");
+            assert_eq!(eta, (TOTAL - bytes).div_ceil(100), "at {bytes} MB");
+        }
+    }
+
+    /// RUY-1877: without a scan the total comes with `add`; what the job said before is not taken
+    /// back when most of it was refused (1000 bytes behind it, 20 of them in its sets).
+    #[test]
+    fn a_job_without_a_scan_never_takes_bytes_back() {
+        let mut fake = Fake::new(vec![
+            msg(&Message::Progress {
+                files: 1,
+                bytes: 1000,
+                copied: 20,
+            }),
+            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
+            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
+            done(2),
+        ]);
+        let (record, seen) = run_job(&mut fake);
+        let done: Vec<u64> = seen.iter().map(|c| figures(&c.record)[1]).collect();
+        assert!(done.is_sorted(), "{done:?}");
+        assert_eq!(figures(&record), [100, 1000, 1000, 0, 0]);
+    }
+
     /// A job cancelled, or whose drive is pulled, while a file is copied ends as it did before it
     /// told its bytes: with what it had reached, no rate and never 100.
     #[test]
@@ -1006,6 +1069,7 @@ pub(crate) mod tests {
             msg(&Message::Progress {
                 files: 0,
                 bytes: 500,
+                copied: 500,
             })
         };
         let failed = msg(&Message::Failed(Failure::DriveUnreadable));

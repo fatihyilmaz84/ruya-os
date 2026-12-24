@@ -707,14 +707,17 @@
            bytes_total  t  the bytes of every game of the chosen `systems` that the scan of `args`
                            found, the ones the collection has already too (they are copied before that
                            is certain), from the job's start on. An Import without a scan: 0 (unknown)
-                           until "add", then the bytes of the games it copied. It never shrinks
-           rate_bps     t  bytes a second in "copy", smoothed over about 5 s; 0 while unknown (the
+                           until "add", then the bytes of the games it copied, or bytes_done when
+                           that is more (refused files count there). It never shrinks
+           rate_bps     t  bytes really copied a second in "copy" (a refused file that is behind the
+                           job at once is no speed), smoothed over about 5 s; 0 while unknown (the
                            first second, 10 s without a byte) and outside "copy"
            eta_s        u  seconds left at that rate; 0 while unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
            added        u  the games it added to the collection, each set once; the ones that still
                            need a system too
+           bytes_added  t  the bytes of the files of those games
            duplicates   u  the games it found there already or a second time on the drive, alone or
                            as a disc of a set
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
@@ -722,11 +725,11 @@
            problems     u  everything else it refused (what JobProblems names, without the
                            duplicates)
 
-         The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
+         The last five are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
          is finished, however it ended. After a job that did not end "ok" they cover only what it
          reached and are a lower bound (a restart can leave games `added` does not count): list the
          entries again. A job that ended "ok" but whose index write could not be confirmed counts
-         those games in `problems`, not in `added`; they may appear after the next restart. The
+         those games in `problems`, not in `added` or `bytes_added`; they may appear after the next restart. The
          record carries counts only: no file name, path, mount, volume, profile id or owner, and
          never `mine`; the names are JobProblems'. Statuses: "ok", "failed". -->
     <method name="ListJobs">

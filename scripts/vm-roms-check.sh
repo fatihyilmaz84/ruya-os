@@ -126,7 +126,8 @@
 #            mode's kind that is slowed after the scan (scsi_debug's ndelay: 30 ms for each command) with the page cache
 #            dropped, imported as the sheet does it. The JobChanged of its `copy` say, from the first, the whole size as
 #            bytes_total; more than two different bytes_done between nothing and all, never a lower one after a higher;
-#            the percent of those bytes; a rate and a time left. The game is deleted again. Needs about 460 MiB of RAM for the disk and 1 GiB free
+#            the percent of those bytes; a rate and a time left. The game is deleted again. Needs about 460 MiB of RAM for the disk and
+#            2.5 GiB free (the game above the 2 GiB the service keeps)
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -1794,9 +1795,13 @@ for line in sys.stdin:
 # is under way, so it is tried until it is taken.
 slow_disk() { { echo 30000000 > "$scsi_debug_dir/ndelay"; } 2>/dev/null; }
 check_progress() {
-    local size=$((progress_mib * 1048576)) dir s out job mon signals rows rising added began took
+    # The service refuses what would leave less than its reserve (ruya_ids::ROM_RESERVE_BYTES, 2 GiB); 128 MiB for the
+    # clone and the index.
+    local reserve=2048 size=$((progress_mib * 1048576)) need=$((2048 + progress_mib + 128)) dir s out job mon signals rows rising added began took free
     echo "--- progress: a $progress_mib MiB game from a slow drive says how far it is (RUY-1877)"
-    if [ "$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')" -lt 1024 ]; then bad "less than 1024 MiB free for the collection"; return; fi
+    free="$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')"
+    if [ "$free" -lt "$need" ]; then
+        bad "$free MiB free for the collection, $need MiB needed: the game's $progress_mib above the $reserve the service keeps free"; return; fi
     ntfs_ready clean $((progress_mib + 48)) || return
     dir="$ntfs_mp/ruya-roms-progress"
     { mkdir -p "$dir" && head -c "$size" /dev/urandom > "$dir/Slow.nes"; } || { bad "cannot write the game onto $ntfs_mp"; ntfs_unplug; return; }

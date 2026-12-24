@@ -795,6 +795,7 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("started"), qlonglong(1764547200)},
                             {QStringLiteral("finished"), qlonglong(0)},
                             {QStringLiteral("added"), 0u},
+                            {QStringLiteral("bytes_added"), qulonglong(0)},
                             {QStringLiteral("duplicates"), 0u},
                             {QStringLiteral("not_games"), 0u},
                             {QStringLiteral("problems"), 0u},

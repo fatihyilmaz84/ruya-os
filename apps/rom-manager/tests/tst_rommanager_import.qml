@@ -88,7 +88,7 @@ Item {
 
         function ended(id, finishedAgo, over) {
             put(Object.assign({ id: id, state: "finished", status: "ok", percent: 100, phase: "add", eta_s: 0, rate_bps: 0,
-                                bytes_done: 3200000000, started: now - finishedAgo - 300, finished: now - finishedAgo }, over))
+                                bytes_done: 3200000000, bytes_added: 3200000000, started: now - finishedAgo - 300, finished: now - finishedAgo }, over))
         }
 
         function makeApp(w, h) {
@@ -388,6 +388,15 @@ Item {
             compare(jobs.ago(now - 7200, now), "2 sa önce")
             compare(jobs.ago(midnight - 3 * 86400 + 60, now), "3 gün önce")
             compare(jobs.ago(now - 20, now), "şimdi")
+        }
+
+        // The size of a job that ended ok is what came in: not the refused files, nothing for nothing (RUY-1877).
+        function test_a_finished_job_says_the_size_that_came_in() {
+            ended("some", 300, { bytes_done: 7800000000, bytes_total: 7800000000, bytes_added: 1200000000, added: 1, problems: 1 })
+            ended("none", 600, { bytes_done: 7800000000, bytes_total: 7800000000, bytes_added: 0, added: 0, problems: 1 })
+            const app = makeApp()
+            openImport(app)
+            compare(jobRows(app).map(lineOf), ["Done · 1.2 GB · 5 min ago", "Done · 10 min ago"])
         }
 
         // A job that ended ok, one that was cancelled, one that failed: the glyph and the line of each.
