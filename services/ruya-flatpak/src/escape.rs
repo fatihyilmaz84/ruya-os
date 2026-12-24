@@ -12,7 +12,7 @@
 //! The classes (each spelling with its mode, a later entry never saving an earlier one):
 //! - every `xdg-run` entry (bare, `xdg-run/`, any subpath), in any mode, except the baseline's
 //!   exact [`RUN_KEEP`] tokens and a clean `xdg-run/app/<x>...`;
-//! - every absolute path under `/run` or `/var/run`, in any mode, except an exact [`RUN_KEEP`]
+//! - every absolute path under `/run` or `/var/run` (`/var/lock` is `/run/lock`), in any mode, except an exact [`RUN_KEEP`]
 //!   token, [`REMOVABLE_MEDIA`] and below in any mode, and [`RUN_DATA_RO`] and below read-only;
 //!   both exceptions only for a clean spelling (no `.`, `..` or empty component) and, on a drive,
 //!   down to its own folder;
@@ -305,6 +305,8 @@ fn absolute_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
         // `/` and `/var` contain `/run` (`/var/run`).
         [] | ["var"] => true,
+        // `/run/lock`, by its link in `/var`.
+        ["var", "lock", ..] => true,
         // Every home, and the disk they lie on (`/ostree` is a link to `/sysroot/ostree`).
         ["home", ..] | ["var", "home", ..] | ["sysroot", ..] | ["ostree", ..] => true,
         // The kernel's settings: the profile user can write its own cgroups there.
@@ -814,6 +816,10 @@ mod tests {
             "/run/",
             "/var/run/",
             "/run/dbus/system_bus_socket:ro",
+            "/var/lock",
+            "/var/lock:ro",
+            "/var/lock/x:ro",
+            "/var//lock/x:create",
             "/run/user/1000/bus",
             "/run/flatpak",
             "/run/host",
