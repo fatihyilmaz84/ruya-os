@@ -8247,7 +8247,8 @@ elif tool == "busctl":
     elif method != "SignedIn":
         print('s "not-found"')
     elif first == "" or state["profile"] not in ("", first):
-        print('s "again"' if first else 's "ok"')
+        cut = "cut" in bugs and first == "vm-saves-0"
+        print("Call failed: Remote peer disconnected" if cut else 's "again"' if first else 's "ok"')
         if "stays" not in bugs:
             state.update(pid=0, profile="")
         elif first:
@@ -8264,7 +8265,7 @@ done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$sv/bin/setpriv"; chmod +x "$sv/bin/setpriv"
 saves() { # <mode>; FAKE_BUG in the environment
     rm -f "$sv/state.json"
-    FAKE_STATE="$sv/state.json" SAVES_WAIT=1 PATH="$sv/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-2243 the fake answers at once; only a process that never ends waits it out
+    FAKE_STATE="$sv/state.json" SAVES_SWITCHES=6 SAVES_WAIT=1 PATH="$sv/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-2243 the fake answers at once; only a process that never ends waits it out
 }
 out="$(saves check)"
 for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit has User=ruya-saves" "PASS: the unit has CapabilityBoundingSet=" \
@@ -8273,7 +8274,7 @@ for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit h
     "PASS: ruya-library may not call it" "PASS: ruya-platform may not call it" "PASS: nobody may not call it" \
     "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
     "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
-    "PASS: six switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "ALL CHECKS PASSED"; do
+    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "ALL CHECKS PASSED"; do
     expect_contains "saves check: $want" "$out" "$want"
 done
 expect_lacks "saves check: no FAIL when all is well" "$out" "FAIL"
@@ -8283,7 +8284,7 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
     "unit:exposed:FAIL: its exposure is over 1.6" "unit:unmeasured:FAIL: its exposure is over 1.6, or not known" \
     "bus:open:FAIL: nobody may not call it" "bus:shell_in:FAIL: ruya-shell may not call TakeRun" \
     "life:stays:FAIL: with nobody signed in it still runs" "life:keeps:FAIL: which knows nothing of the first" \
-    "life:limit:FAIL: switch" "life:crash:FAIL: the unit's result is 'exit-code'"; do
+    "life:limit:FAIL: switch" "life:cut:FAIL: switch 1: Call failed: Remote peer disconnected" "life:crash:FAIL: the unit's result is 'exit-code'"; do
     sv_mode="${case%%:*}"; case="${case#*:}"
     out="$(FAKE_BUG="${case%%:*}" saves "$sv_mode")"
     expect_contains "saves $sv_mode: ${case%%:*} FAILs" "$out" "${case#*:}"

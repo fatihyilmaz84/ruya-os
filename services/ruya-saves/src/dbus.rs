@@ -3,6 +3,7 @@
 //! well, by the caller's uid.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +39,8 @@ pub struct Shared {
     /// Something changed: the timer and Forget look again.
     changed: Event,
     left: Event,
+    /// The process was asked to end.
+    stopped: AtomicBool,
 }
 
 fn now() -> Now {
@@ -149,15 +152,38 @@ impl Shared {
         }
     }
 
-    /// Ends when another profile signed in or nobody is left.
+    /// The process shall end (SIGTERM).
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.left.notify(usize::MAX);
+    }
+
+    /// Ends when another profile signed in, nobody is left, or [`Self::stop`] was called.
     pub async fn wait_to_leave(&self) {
         loop {
             let left = self.left.listen();
-            if self.saves.lock().await.is_leaving() {
+            if self.stopped.load(Ordering::Acquire) || self.saves.lock().await.is_leaving() {
                 return;
             }
             left.await;
         }
+    }
+
+    /// Ends the service in order: nothing is known any more, the name goes, so that the next call starts a new
+    /// process, and every call that came before is answered; then the connection closes. systemd stops a unit of
+    /// Type=dbus as soon as its name is gone: its SIGTERM is one more [`Self::stop`] and cuts nothing off.
+    pub async fn leave(&self, connection: Connection) -> zbus::Result<()> {
+        let emitter = SignalEmitter::new(&connection, OBJECT_PATH)?;
+        self.act(&emitter, |saves, now| {
+            if !saves.is_leaving() {
+                let _ = saves.signed_in("", Vec::new(), Vec::new(), now);
+            }
+        })
+        .await;
+        drop(emitter);
+        connection.release_name(BUS_NAME).await?;
+        connection.graceful_shutdown().await;
+        Ok(())
     }
 }
 
@@ -333,6 +359,7 @@ impl SavesIface {
             saves: Mutex::new(saves),
             changed: Event::new(),
             left: Event::new(),
+            stopped: AtomicBool::new(false),
         };
         SavesIface {
             shared: Arc::new(shared),

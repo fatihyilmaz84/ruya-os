@@ -23,6 +23,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
     let iface = SavesIface::new(Saves::new(entry_id_from(seed)), session);
     let shared = iface.shared();
+    let stopped = iface.shared();
+    // Before the bus starts its threads.
+    ruya_bus::stop::on_stop(move || stopped.stop())?;
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
     block_on(async {
         let leave = async {
@@ -30,9 +33,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         };
         or(leave, shared.keep_time(&connection)).await?;
-        eprintln!("ruya-saves: the profile left");
-        // SignedIn gave the name back; the calls that came before are still answered.
-        connection.graceful_shutdown().await;
+        eprintln!("ruya-saves: ends");
+        shared.leave(connection).await?;
         Ok(())
     })
 }

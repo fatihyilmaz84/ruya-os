@@ -1460,6 +1460,7 @@ name = "ruya-bus"
 version = "0.1.0"
 dependencies = [
  "futures-lite",
+ "libc",
  "zbus",
 ]
 
@@ -1675,6 +1676,7 @@ dependencies = [
  "futures-lite",
  "libc",
  "rustix",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",

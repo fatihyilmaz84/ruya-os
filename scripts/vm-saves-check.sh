@@ -9,7 +9,7 @@
 #          its exposure is at most 1.6
 #   bus    ruya-shell reads and may not call what is ruya-session's; ruya-library, ruya-platform and nobody call nothing
 #   life   a call starts it; with another profile it answers `again`, ends, and the call after that finds a new process;
-#          with nobody signed in it ends; six switches in a row are no fault
+#          with nobody signed in it ends; 60 switches in a row are no fault and lose no answer
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-saves-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-saves-check.sh
@@ -17,6 +17,7 @@ set -u
 mode="${1:-check}"
 # Overridable for the host tests (test-vm-checks.sh).
 wait_s="${SAVES_WAIT:-10}"
+switches="${SAVES_SWITCHES:-60}"
 unit=ruya-saves.service
 user=ruya-saves
 dest=org.ruyaos.Saves1
@@ -98,11 +99,14 @@ check_life() {
     expect "which knows nothing of the first" "$(call ruya-shell ListGames suu vm-saves-a 0 1)" '"no-profile"'
     i=0
     out=ok
-    while [ "$i" -lt 6 ]; do
-        [ "$(sign_in "vm-saves-$i")" = 's "again"' ] && [ "$(sign_in "vm-saves-$i")" = 's "ok"' ] || { out="switch $((i + 1))"; break; }
+    while [ "$i" -lt "$switches" ]; do
+        # An answer cut off by the end of the process is what this looks for (about one in five, before RUY-2243's fix).
+        out="$(sign_in "vm-saves-$i")"
+        [ "$out" = 's "again"' ] && out="$(sign_in "vm-saves-$i")" && [ "$out" = 's "ok"' ] || { out="switch $((i + 1)): $out"; break; }
+        out=ok
         i=$((i + 1))
     done
-    if [ "$out" = ok ]; then pass "six switches in a row are no fault"; else bad "$out was not taken"; fi
+    if [ "$out" = ok ]; then pass "$switches switches in a row are no fault"; else bad "$out was not taken"; fi
     old="$(pid)"
     expect "signing out is taken" "$(sign_in "")" '^s "ok"$'
     if ended "$old"; then pass "and ends it"; else bad "it still runs as $old after signing out"; fi

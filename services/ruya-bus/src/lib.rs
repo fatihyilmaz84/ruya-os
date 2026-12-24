@@ -6,6 +6,7 @@
 //! the connection from [`serve`] (ruya-gamedata's identification, RUY-1418).
 
 pub mod notify;
+pub mod stop;
 
 use std::error::Error;
 
