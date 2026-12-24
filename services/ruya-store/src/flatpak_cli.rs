@@ -209,7 +209,7 @@ impl Flatpak for FlatpakCli {
         if !valid_app_id(id) {
             return Err("refused argument".to_owned());
         }
-        output_of(&ruya_flatpak::show_command(id))
+        crate::service::read_override(&self.overrides_dir, id)
     }
 
     fn overrides(&self) -> Result<BTreeMap<String, String>, String> {

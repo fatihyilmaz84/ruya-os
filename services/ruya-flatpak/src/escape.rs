@@ -55,7 +55,7 @@
 //! its own (`persistent=`) for the writable entries it loses, and [`nested_grants`], a kept folder
 //! asked together with something below it, which the Store refuses.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ruya_keyfile::{list_items, Keyfile, KeyfileError};
 
@@ -476,14 +476,39 @@ fn is_nested(path: &str) -> bool {
         && below_a_writable_folder(&parts, path.starts_with('/'))
 }
 
-/// The entry of `entries` that the floor keeps and that `path`, one point 1 withdraws, lies below.
-fn kept_above<'a>(entries: &[&'a str], path: &str) -> Option<&'a str> {
-    let inner = place(path).filter(|_| is_nested(path))?;
-    entries.iter().copied().find(|entry| {
-        !filesystem_escapes(entry)
-            && place(split_mode(entry).0)
-                .is_some_and(|outer| outer.len() < inner.len() && inner.starts_with(&outer))
-    })
+/// The folders an app keeps a grant on, by the place each leads to ([`place`], its parts joined
+/// with `/`), so what lies below one is found by its path alone, however many entries there are.
+pub struct KeptGrants<'a>(BTreeMap<String, &'a str>);
+
+impl<'a> KeptGrants<'a> {
+    /// Of the granted `filesystems` entries `entries`; the first spelling of a place counts.
+    fn of_entries(entries: &[&'a str]) -> Self {
+        let mut kept = BTreeMap::new();
+        for entry in entries.iter().filter(|entry| !filesystem_escapes(entry)) {
+            if let Some(place) = place(split_mode(entry).0) {
+                kept.entry(place.join("/")).or_insert(*entry);
+            }
+        }
+        KeptGrants(kept)
+    }
+
+    /// Of a parsed metadata file.
+    pub fn of(metadata: &'a Keyfile) -> Self {
+        Self::of_entries(&granted_files(metadata))
+    }
+
+    /// The kept entry that the `filesystems` path `path`, one amendment (o) point 1 withdraws, lies
+    /// below (the outermost one): its negation would lay an empty folder into that one. `None` for
+    /// a path point 1 does not withdraw, and for one below no kept folder.
+    pub fn above(&self, path: &str) -> Option<&'a str> {
+        if self.0.is_empty() || !is_nested(path) {
+            return None;
+        }
+        let inner = place(path)?.join("/");
+        inner
+            .match_indices('/')
+            .find_map(|(end, _)| self.0.get(&inner[..end]).copied())
+    }
 }
 
 /// A folder the app keeps and an entry below it that amendment (o) point 1 withdraws, both as the
@@ -493,17 +518,11 @@ fn kept_above<'a>(entries: &[&'a str], path: &str) -> Option<&'a str> {
 pub fn nested_grants(metadata: &str) -> Result<Option<(String, String)>, KeyfileError> {
     let file = Keyfile::parse_lenient(metadata)?;
     let entries = granted_files(&file);
+    let kept = KeptGrants::of_entries(&entries);
     Ok(entries.iter().find_map(|inner| {
-        kept_above(&entries, split_mode(inner).0)
+        kept.above(split_mode(inner).0)
             .map(|outer| (outer.to_owned(), (*inner).to_owned()))
     }))
-}
-
-/// Whether the `filesystems` path `path` is one amendment (o) point 1 withdraws, below a folder
-/// the app of `metadata` keeps: its negation would lay an empty folder into that one.
-pub fn inside_a_kept_folder(metadata: &str, path: &str) -> Result<bool, KeyfileError> {
-    let file = Keyfile::parse_lenient(metadata)?;
-    Ok(kept_above(&granted_files(&file), path).is_some())
 }
 
 /// Whether `name` can be a private folder's (amendment (o) point 3): one plain name in the home.
@@ -1204,9 +1223,11 @@ mod tests {
         }
         assert!(nested_grants("no keyfile").is_err());
         let whole = files("~/Games;");
-        assert!(inside_a_kept_folder(&whole, "~/Games/Heroic").unwrap());
-        assert!(!inside_a_kept_folder(&whole, "~/Mods/x").unwrap());
-        assert!(!inside_a_kept_folder(&whole, "~/Games").unwrap());
+        let whole = Keyfile::parse_lenient(&whole).unwrap();
+        let kept = KeptGrants::of(&whole);
+        assert_eq!(kept.above("home/Games/Heroic/x"), Some("~/Games"));
+        assert_eq!(kept.above("~/Mods/x"), None);
+        assert_eq!(kept.above("~/Games"), None);
     }
 
     /// An entry inside the app's own folder is negated like any other (amendment (n)). The folder

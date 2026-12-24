@@ -9,6 +9,8 @@
 //! What a key means is the caller's: the app table refuses a key it does not know
 //! (`Group::only_keys`), Flatpak metadata readers just ask for the keys they want.
 
+use std::collections::HashMap;
+
 /// The size cap of a keyfile text. Image tables and Flatpak metadata are far below it.
 pub const MAX_BYTES: usize = 64 * 1024;
 
@@ -39,21 +41,20 @@ impl std::fmt::Display for KeyfileError {
 
 impl std::error::Error for KeyfileError {}
 
-/// One `[Group]`: its keys in file order.
+/// One `[Group]`: its keys in file order, each found by its name through `index` (an app's own
+/// metadata may hold thousands, so no reader walks the list for each).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
     entries: Vec<(String, String)>,
+    index: HashMap<String, usize>,
     repeated: bool,
 }
 
 impl Group {
     /// The value of `key`, if the group has it.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        self.index.get(key).map(|at| self.entries[*at].1.as_str())
     }
 
     /// Whether the text names the group or a key in it more than once ([`Keyfile::parse_lenient`]).
@@ -74,6 +75,7 @@ impl Group {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Keyfile {
     groups: Vec<Group>,
+    index: HashMap<String, usize>,
 }
 
 impl Keyfile {
@@ -95,6 +97,7 @@ impl Keyfile {
             return Err(KeyfileError::TooLarge);
         }
         let mut groups: Vec<Group> = Vec::new();
+        let mut names: HashMap<String, usize> = HashMap::new();
         // The index of the group the next keys belong to.
         let mut current: Option<usize> = None;
         for (index, raw) in text.lines().enumerate() {
@@ -112,7 +115,7 @@ impl Keyfile {
                     .strip_suffix(']')
                     .filter(|n| !n.is_empty() && !n.contains(['[', ']']))
                     .ok_or(KeyfileError::Syntax(number))?;
-                let known = groups.iter().position(|g| g.name == name);
+                let known = names.get(name).copied();
                 current = Some(match known {
                     Some(_) if strict => return Err(KeyfileError::DuplicateGroup(name.to_owned())),
                     Some(at) => {
@@ -120,9 +123,11 @@ impl Keyfile {
                         at
                     }
                     None => {
+                        names.insert(name.to_owned(), groups.len());
                         groups.push(Group {
                             name: name.to_owned(),
                             entries: Vec::new(),
+                            index: HashMap::new(),
                             repeated: false,
                         });
                         groups.len() - 1
@@ -138,25 +143,31 @@ impl Keyfile {
             let at = current.ok_or(KeyfileError::KeyOutsideGroup(number))?;
             let group = &mut groups[at];
             let value = value.trim_start_matches(blank).to_owned();
-            match group.entries.iter_mut().find(|(k, _)| k == key) {
+            match group.index.get(key).copied() {
                 Some(_) if strict => {
                     return Err(KeyfileError::DuplicateKey(
                         group.name.clone(),
                         key.to_owned(),
                     ))
                 }
-                Some(entry) => {
-                    entry.1 = value;
+                Some(at) => {
+                    group.entries[at].1 = value;
                     group.repeated = true;
                 }
-                None => group.entries.push((key.to_owned(), value)),
+                None => {
+                    group.index.insert(key.to_owned(), group.entries.len());
+                    group.entries.push((key.to_owned(), value));
+                }
             }
         }
-        Ok(Keyfile { groups })
+        Ok(Keyfile {
+            groups,
+            index: names,
+        })
     }
 
     pub fn group(&self, name: &str) -> Option<&Group> {
-        self.groups.iter().find(|g| g.name == name)
+        self.index.get(name).map(|at| &self.groups[*at])
     }
 
     /// The value of `key` in `group`.

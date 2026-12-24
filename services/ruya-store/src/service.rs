@@ -199,7 +199,7 @@ struct Sandbox {
     permissions: Permissions,
     /// The installed metadata as Flatpak printed it (what the sandbox floor is computed from).
     metadata: String,
-    /// The override as `flatpak override --show` printed it ("" without one).
+    /// The override as its file holds it ("" without one).
     over_text: String,
 }
 
@@ -819,7 +819,10 @@ impl<F: Flatpak> Store<F> {
             eprintln!("ruya-store: the sandbox floor of {id} cannot be read: {err}");
             Status::Failed
         })?;
-        let parsed = Context::parse(&over);
+        let parsed = overrides::read(&over).map_err(|err| {
+            eprintln!("ruya-store: {id}: {err}");
+            Status::Failed
+        })?;
         let base = app.merged(&floor);
         Ok(Sandbox {
             permissions: overrides::permissions(&app, &floor, &parsed, self.device_input()),
@@ -1680,6 +1683,16 @@ fn send_jobs(state: &State, ids: &[String], emit: &mut dyn FnMut(Event)) {
     }
 }
 
+/// The override of the app `id` in Flatpak's overrides directory `dir`, as its file holds it; ""
+/// without one. The caller has checked `id` (`valid_app_id`).
+pub(crate) fn read_override(dir: &Path, id: &str) -> Result<String, String> {
+    let file = dir.join(id);
+    match std::fs::read_to_string(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        read => read.map_err(|e| format!("{}: {e}", file.display())),
+    }
+}
+
 /// Every app's override keyfile in Flatpak's overrides directory, by app id (`Flatpak::overrides`):
 /// the files `flatpak_cli::write_override` (`ruya_fs::write_atomic_readable`) and `flatpak
 /// override` write, read whole. No directory is no override. A name that is not an app id is not
@@ -1702,7 +1715,7 @@ pub(crate) fn read_overrides(dir: &Path) -> Result<BTreeMap<String, String>, Str
         if !valid_app_id(&id) {
             continue;
         }
-        match std::fs::read_to_string(entry.path()) {
+        match read_override(dir, &id) {
             Ok(keyfile) => {
                 found.insert(id, keyfile);
             }
@@ -3976,11 +3989,7 @@ filesystems=/run/media:ro;
     }
 
     fn writes(s: &Store<FakeFlatpak>) -> Vec<Vec<String>> {
-        s.flatpak
-            .override_runs()
-            .into_iter()
-            .filter(|r| !r.contains(&"--show".to_owned()))
-            .collect()
+        s.flatpak.override_runs()
     }
 
     #[test]
@@ -4097,12 +4106,7 @@ directory=launcher
                 "{key}"
             );
         }
-        let writes: Vec<_> = s
-            .flatpak
-            .override_runs()
-            .into_iter()
-            .filter(|r| !r.contains(&"--show".to_owned()))
-            .collect();
+        let writes = writes(&s);
         assert_eq!(
             writes,
             [
@@ -4136,11 +4140,7 @@ directory=launcher
             s.withdraw_permission(STREAM, "network", true, &mut none),
             Status::Ok
         );
-        let after: Vec<_> = s.flatpak.override_runs()[before..].to_vec();
-        assert!(
-            after.iter().all(|r| r.contains(&"--show".to_owned())),
-            "{after:?}"
-        );
+        assert_eq!(s.flatpak.override_runs().len(), before);
     }
 
     #[test]
@@ -4238,11 +4238,7 @@ directory=launcher
             Status::Forbidden
         );
         assert_eq!(s.flatpak.override_of(STREAM), "");
-        assert!(s
-            .flatpak
-            .override_runs()
-            .iter()
-            .all(|r| r.contains(&"--show".to_owned())));
+        assert!(s.flatpak.override_runs().is_empty());
         assert_eq!(s.get_permissions(STREAM, &mut none).0, Status::Ok);
     }
 
@@ -4438,7 +4434,7 @@ directory=launcher
     fn the_batch_counts_the_withdrawn_keys_of_each_app_by_the_rule_of_get_permissions() {
         let s = counted_store();
         let (shows, lists, metadata) = (
-            s.flatpak.override_runs().len(),
+            s.flatpak.override_reads().len(),
             s.flatpak.installed_reads(),
             s.flatpak.installed_metadata_reads().len(),
         );
@@ -4447,10 +4443,10 @@ directory=launcher
         // Only the app with withdrawn keys; the one whose override withdraws nothing and the one
         // whose metadata cannot be read are left out.
         assert_eq!(counts, BTreeMap::from([(STREAM.to_owned(), 2)]));
-        // The cost of the batch: one `flatpak list`, no `flatpak override --show` for any app,
+        // The cost of the batch: one `flatpak list`, no override read on its own for any app,
         // the metadata of the apps that have an override only (not Racer's).
         assert_eq!(s.flatpak.installed_reads() - lists, 1);
-        assert_eq!(s.flatpak.override_runs().len(), shows);
+        assert_eq!(s.flatpak.override_reads().len(), shows);
         let mut asked = s.flatpak.installed_metadata_reads()[metadata..].to_vec();
         asked.sort();
         assert_eq!(asked, [BROKEN, ROCKET, STREAM]);
@@ -4524,6 +4520,24 @@ directory=launcher
     }
 
     #[test]
+    fn one_override_is_read_from_its_file_and_a_missing_one_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(STREAM), NESTED_FLOOR).unwrap();
+        std::fs::write(dir.path().join(ESCAPER), b"\xff\xfe").unwrap();
+        assert_eq!(read_override(dir.path(), STREAM).unwrap(), NESTED_FLOOR);
+        assert_eq!(read_override(dir.path(), "org.ruya.Gone").unwrap(), "");
+        assert!(read_override(dir.path(), ESCAPER).is_err());
+    }
+
+    /// Flatpak starts no app from an override that is no keyfile, so nothing is claimed about it.
+    #[test]
+    fn an_override_that_is_no_keyfile_fails_the_read_and_is_left_out_of_the_counts() {
+        let s = perm_store(fake().with_override(STREAM, "no keyfile"));
+        assert_eq!(s.get_permissions(STREAM, &mut none).0, Status::Failed);
+        assert_eq!(s.withdrawn_counts(&mut none), (Status::Ok, BTreeMap::new()));
+    }
+
+    #[test]
     fn a_withdrawal_that_saw_the_app_installed_goes_with_its_uninstall() {
         let s = std::sync::Arc::new(perm_store(fake()));
         assert_eq!(s.uninstall(STREAM, false, &mut none).0, Status::Ok);
@@ -4557,10 +4571,8 @@ directory=launcher
         );
         // One write was tried, nothing was reset or added first: no moment without the override.
         assert_eq!(s.flatpak.override_writes().len(), 1);
-        assert_eq!(
-            s.flatpak.override_runs(),
-            vec![ruya_flatpak::show_command(STREAM)]
-        );
+        assert_eq!(s.flatpak.override_reads(), [STREAM]);
+        assert!(s.flatpak.override_runs().is_empty());
         assert_eq!(s.flatpak.override_of(STREAM), before, "nothing is widened");
         assert_eq!(
             s.get_permissions(STREAM, &mut none).1.withdrawn,
@@ -4574,13 +4586,12 @@ directory=launcher
         s.withdraw_permission(STREAM, "network", true, &mut none);
         s.withdraw_permission(STREAM, "home-files", true, &mut none);
         let runs = s.flatpak.override_runs().len();
+        let reads = s.flatpak.override_reads().len();
         assert_eq!(s.reset_permissions(STREAM, true, &mut none), Status::Ok);
         assert_eq!(s.flatpak.override_of(STREAM), "");
         // One read of the override and one write of the whole file (empty: STREAM has no floor).
-        assert_eq!(
-            s.flatpak.override_runs()[runs..],
-            [ruya_flatpak::show_command(STREAM)]
-        );
+        assert_eq!(s.flatpak.override_reads()[reads..], [STREAM]);
+        assert_eq!(s.flatpak.override_runs().len(), runs);
         assert_eq!(
             s.flatpak.override_writes(),
             vec![(STREAM.to_owned(), String::new())]
@@ -5100,6 +5111,7 @@ directory=launcher
             s.floors_at_start();
             assert_eq!(s.flatpak.override_of(ESCAPER), over);
             assert!(s.flatpak.override_writes().is_empty(), "{over}");
+            assert!(s.flatpak.override_reads().is_empty(), "{over}");
             assert!(s.flatpak.override_runs().is_empty(), "{over}");
             assert_eq!(s.flatpak.installed_reads(), lists + 1);
             assert_eq!(s.flatpak.installed_metadata_reads().len(), 2);
@@ -5702,7 +5714,7 @@ directory=launcher
                 assert!(
                     arg.starts_with("--no")
                         || arg.starts_with("--unshare=")
-                        || matches!(arg.as_str(), "--system" | "--show" | "--reset")
+                        || matches!(arg.as_str(), "--system" | "--reset")
                         || matches!(arg.as_str(), "--device=input" | "--device=dri"),
                     "{run:?}"
                 );

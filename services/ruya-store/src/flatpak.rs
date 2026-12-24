@@ -501,10 +501,10 @@ pub trait Flatpak: Send + Sync {
     fn update_appstream(&self, remote: &str) -> Result<(), String>;
     /// What `flatpak --version` prints ("Flatpak 1.18.4"); `None` when it cannot be run.
     fn version(&self) -> Option<String>;
-    /// The app's system-wide override as a keyfile (`flatpak override --show`); "" without one.
+    /// The app's system-wide override as its file holds it (no process); "" without one.
     fn show_override(&self, id: &str) -> Result<String, String>;
     /// Every app's system-wide override keyfile by app id, read in one pass (the files of Flatpak's
-    /// overrides directory, no process); an app without one is absent. What `show_override` prints
+    /// overrides directory, no process); an app without one is absent. What `show_override` reads
     /// for each of them. A file that cannot be read is left out and logged.
     fn overrides(&self) -> Result<BTreeMap<String, String>, String>;
     /// Adds `args` (`overrides::withdraw_args`) to the app's override.
@@ -706,6 +706,8 @@ struct FakeState {
     overrides: HashMap<String, String>,
     /// Every `flatpak override` command line, in order (`ruya_flatpak::override_command`, ...).
     override_runs: Vec<Vec<String>>,
+    /// The apps `show_override` was asked for, in order.
+    override_reads: Vec<String>,
     override_fails: bool,
     /// The next `write_override` fails (once), the reads before it work.
     write_override_fails_once: bool,
@@ -1019,6 +1021,11 @@ impl FakeFlatpak {
     /// The `flatpak override` command lines run so far.
     pub fn override_runs(&self) -> Vec<Vec<String>> {
         self.state().override_runs.clone()
+    }
+
+    /// The apps `show_override` was asked for, in order (one file read each).
+    pub fn override_reads(&self) -> Vec<String> {
+        self.state().override_reads.clone()
     }
 
     /// Whether `flatpak override` fails from now on.
@@ -1409,7 +1416,7 @@ impl Flatpak for FakeFlatpak {
     fn show_override(&self, id: &str) -> Result<String, String> {
         let (shown, hook, meeting) = {
             let mut state = self.state();
-            state.override_runs.push(ruya_flatpak::show_command(id));
+            state.override_reads.push(id.to_owned());
             if state.override_fails {
                 return Err("flatpak override failed".to_owned());
             }
