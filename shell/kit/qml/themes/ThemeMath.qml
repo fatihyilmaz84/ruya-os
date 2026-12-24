@@ -145,16 +145,29 @@ QtObject {
         fadeClear: 112, fadeSolid: -88,             // the bottom fade
         bedReach: 0.27,                             // the text bed: whole up to the text's right end, then clear over this share
         bedClear: 502, bedSolid: 142,
-        bedText: 326                                // the text's top these two are for; they move up with a higher one
+        bedText: 326,                               // the text's top these two are for; they move up with a higher one
+        bedLiftFrom: 0.7, bedLift: 40               // and with a text or a row of buttons that ends right of this share
     })
-    // The text bed's strength (TextBed, on a page and on Home): `past` how far right of the text's right end, as a share of the
-    // width, `below` how far under the text's top line, in design px.
-    function textBedAt(past, below) {
+    // How far the text bed stands higher, in design px, under a text whose right end is at `right` (a share of the width): the
+    // left-to-right scrim helps it less and less there, and from `scrimClear` on not at all.
+    function textBedLift(right) {
+        const s = pageArt
+        return s.bedLift * Math.max(0, Math.min(1, (right - s.bedLiftFrom) / (s.scrimClear - s.bedLiftFrom)))
+    }
+    // The text bed's strength (TextBed, on a page and on Home) at `x`, under a text that ends at `right`, both as shares of
+    // the width; `below`: how far under the text's top line, in design px.
+    function textBedAt(x, right, below) {
         const part = v => Math.max(0, Math.min(1, v))
         const s = pageArt
-        return s.shadeAlpha * part(1 - past / s.bedReach) * part((below + s.bedClear - s.bedText) / (s.bedClear - s.bedSolid))
+        return s.shadeAlpha * part(1 - (x - right) / s.bedReach)
+               * part((below + textBedLift(right) + s.bedClear - s.bedText) / (s.bedClear - s.bedSolid))
     }
     function pageArtVeil(background) { return Qt.rgba(background.r, background.g, background.b, 0.8) }
+    // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`, a share of the width.
+    function pageScrimAt(scrim, x) {
+        const s = pageArt
+        return scrim.a * Math.max(0, Math.min(1, (s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
+    }
     // The colour of an artwork's pixel under that shade: `x` its place as a share of the width, `above` its height over the
     // cover's bottom, `textRight` the text's right end as a share of the width, `rise` how far the text's top is over
     // `bedText`. `t` is a theme snapshot.
@@ -162,10 +175,9 @@ QtObject {
         const part = v => Math.max(0, Math.min(1, v))
         const s = pageArt
         const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
-        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b,
-                              t.heroScrim.a * part((s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
+        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, pageScrimAt(t.heroScrim, x))
         const fade = ground(s.shadeAlpha * part((s.fadeClear - above) / (s.fadeClear - s.fadeSolid)))
-        const bed = ground(textBedAt(x - textRight, s.bedText + rise - above))
+        const bed = ground(textBedAt(x, textRight, s.bedText + rise - above))
         return over(bed, over(fade, over(scrim, art)))
     }
 
@@ -175,18 +187,29 @@ QtObject {
     readonly property var homeArt: ({
         scrimClear: 0.75,       // the left-to-right `heroScrim`: clear from here on
         fadeFrom: 0.55,         // the bottom fade, `artCaptionFade` at the foot, starts here
+        namesGround: 0.69,      // how much of the art the bottom fade and the rows' shade cover together under the names
         titleLead: 16           // the bed's top line stands so far over the title's line box, in design px: accents rise out of it
     })
     // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`.
     function homeScrimAt(scrim, x) { return scrim.a * Math.max(0, 1 - x / homeArt.scrimClear) }
-    // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `past` and `below` as
-    // textBedAt. `t` is a theme snapshot.
-    function homeShaded(t, art, x, y, past, below) {
-        const layer = (c, share) => Qt.rgba(c.r, c.g, c.b, c.a * Math.max(0, share))
+    // The alpha of the bottom fade (`fade`: a theme's `artCaptionFade`) at `y`: whole at the foot of the screen and past it.
+    function homeFadeAt(fade, y) { return fade.a * Math.max(0, Math.min(1, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))) }
+    // The alpha of the shade that comes with the rows (`background`, RowsShade), from the names below the cards down: what the
+    // bottom fade leaves to do for names whose top is at `names`, a share of the screen.
+    function homeRowsShade(fade, names) {
+        return Math.max(0, 1 - (1 - homeArt.namesGround) / (1 - homeFadeAt(fade, names)))
+    }
+    // The same at `y`: it is clear at `title`, the top of the row's title, and whole from `names` on.
+    function homeRowsShadeAt(fade, y, title, names) {
+        return homeRowsShade(fade, names) * Math.max(0, Math.min(1, (y - title) / (names - title)))
+    }
+    // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `right` and `below` as
+    // textBedAt, `rows` the alpha of the rows' shade there (homeRowsShadeAt; 0 at rest). `t` is a theme snapshot.
+    function homeShaded(t, art, x, y, right, below, rows) {
         const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, homeScrimAt(t.heroScrim, x))
-        const fade = layer(t.artCaptionFade, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
-        const bed = Qt.rgba(t.background.r, t.background.g, t.background.b, textBedAt(past, below))
-        return over(bed, over(fade, over(scrim, art)))
+        const fade = Qt.rgba(t.artCaptionFade.r, t.artCaptionFade.g, t.artCaptionFade.b, homeFadeAt(t.artCaptionFade, y))
+        const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
+        return over(ground(textBedAt(x, right, below)), over(ground(rows ?? 0), over(fade, over(scrim, art))))
     }
 
     // The edge of a ring that lies on a picture (04 §4 "The ring on art"): of the two inks, the one further from the ring.

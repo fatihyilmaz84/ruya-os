@@ -1,5 +1,7 @@
-//! `sd_notify` without libsystemd: `READY=1` once the navigation keyboard exists, `WATCHDOG=1`
-//! from the event loop (06-input.md §8.1: `WatchdogSec=5s`, so a hung loop is restarted).
+//! `sd_notify` without libsystemd, for a service whose unit is `Type=notify`: `READY=1` once what
+//! the units ordered after it need is there (ruya-inputd: the navigation keyboard; ruya-store: the
+//! installed apps' sandbox floors), and `WATCHDOG=1` from an event loop (ruya-inputd, 06-input.md
+//! §8.1: `WatchdogSec=5s`, so a hung loop is restarted).
 
 use std::time::Duration;
 
@@ -41,7 +43,7 @@ impl Notifier {
         #[cfg(target_os = "linux")]
         if let Some((socket, addr)) = &self.target {
             if let Err(err) = socket.send_to_addr(state.as_bytes(), addr) {
-                eprintln!("ruya-inputd: sd_notify {state} failed: {err}");
+                eprintln!("sd_notify {state} failed: {err}");
             }
         }
         #[cfg(not(target_os = "linux"))]

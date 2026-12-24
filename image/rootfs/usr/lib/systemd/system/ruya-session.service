@@ -5,6 +5,9 @@ Description=RuyaOS session service (org.ruyaos.Session1)
 # user manager has no unit to order after: the service asks again for a minute (`adopt_late`).
 Wants=ruya-profiles.service
 After=ruya-profiles.service
+# No app starts before ruya-store has brought the installed apps' sandbox floors up to date (ADR-048
+# A15 amendment (p)). Ordered only: a store that does not start keeps no app from starting.
+After=ruya-store.service
 Before=ruya-compositor@tty1.service
 
 [Service]

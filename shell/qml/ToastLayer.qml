@@ -143,38 +143,6 @@ Item {
     readonly property bool compact: Notifications.appInFront
     property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software   // overridable, so tests reach the GPU path offscreen
 
-    // One line of words with a name from outside in it (`subject`, "" for none): the name gives way, never the words around
-    // it (04 section 5, Toast: the title budget). The line is measured with the name left out, and the name's end is cut to
-    // what is left, with no space before the ellipsis. When that leaves fewer than `minName` characters, the name does not
-    // shrink to an ellipsis: the line stays whole and the Text cuts its own end, as for a line with no name.
-    component NamedText: Text {
-        id: line
-        property string words
-        property string subject
-        readonly property int minName: 4
-        readonly property int nameAt: subject === "" ? -1 : words.indexOf(subject)
-        readonly property string shownName: nameMetrics.elidedText.replace(/\s+…$/, "…")
-        readonly property bool nameKept: nameAt >= 0 && (shownName === subject || (shownName.indexOf("…") >= 0 && shownName.length - 1 >= minName))
-
-        text: nameKept ? words.slice(0, nameAt) + shownName + words.slice(nameAt + subject.length) : words
-        textFormat: Text.PlainText      // a toast may carry a name a device gave itself: never markup (T-260)
-        elide: Text.ElideRight
-
-        TextMetrics {
-            id: frameMetrics
-            font: line.font
-            text: line.nameAt < 0 ? "" : line.words.slice(0, line.nameAt) + line.words.slice(line.nameAt + line.subject.length)
-        }
-        TextMetrics {
-            id: nameMetrics
-            font: line.font
-            elide: Text.ElideRight
-            // One pixel less: the Text rounds the width of the whole line up, and the two parts are measured apart.
-            elideWidth: Math.max(0, line.width - Math.ceil(frameMetrics.advanceWidth) - 1)
-            text: line.nameAt < 0 ? "" : line.subject
-        }
-    }
-
     ListView {
         id: list
         objectName: "toastList"
