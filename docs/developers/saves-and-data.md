@@ -89,7 +89,7 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 
 **Your load screen.** `ruya_saves_list` gives the slots, newest first, without reading their data. Show one with `fits` 0 dimmed, "Made by another version", and one with `damaged` 1 as damaged. `picture_path` is good until that slot is written again.
 
-**Deleting.** `ruya_saves_remove` is final for a save made since your game started: the console will keep older versions only from after a run (**planned**). So ask the player first, with Cancel focused.
+**Deleting.** `ruya_saves_remove` is final for a save made since your game started: the console keeps older versions only from after a run (the Saves app that shows them is **planned**). So ask the player first, with Cancel focused.
 
 **Errors.** Every call returns a negative errno and then leaves the pointer it was to fill NULL.
 

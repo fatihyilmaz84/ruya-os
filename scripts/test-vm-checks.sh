@@ -8274,7 +8274,7 @@ for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit h
     "PASS: ruya-library may not call it" "PASS: ruya-platform may not call it" "PASS: nobody may not call it" \
     "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
     "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
-    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "ALL CHECKS PASSED"; do
+    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "PASS: ruya-session runs again" "ALL CHECKS PASSED"; do
     expect_contains "saves check: $want" "$out" "$want"
 done
 expect_lacks "saves check: no FAIL when all is well" "$out" "FAIL"

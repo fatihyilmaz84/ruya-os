@@ -2406,7 +2406,11 @@ mod tests {
         };
         let runs = || lock(&shared).running_apps("p1").iter().any(|a| a == APP);
         let version = gate.begin(place.clone(), runs).expect("nothing runs");
-        futures_lite::future::block_on(async {
+        let late = async {
+            async_io::Timer::after(Duration::from_secs(60)).await;
+            panic!("it waits for ever");
+        };
+        let test = async {
             let (here, there) = Channel::pair();
             let guid = zbus::Guid::generate();
             let end = |socket| {
@@ -2435,7 +2439,8 @@ mod tests {
             };
             let (answer, ()) = futures_lite::future::zip(call, agent).await;
             assert_eq!(answer.0, "ok");
-        });
+        };
+        futures_lite::future::block_on(futures_lite::future::or(test, late));
         assert!(runs());
         assert_eq!(gate.begin(place, runs).err(), Some(Ended::Running));
         let app = || (("p1".to_owned()), APP.to_owned());

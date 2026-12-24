@@ -538,7 +538,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// The apps of `profile` that run, are paused or start: each has an instance here, frozen or still ending too.
     pub fn running_apps(&self, profile: &str) -> Vec<String> {
         let own = self.instances.iter();
-        let own = own.filter(|i| i.profile == profile && i.parent.is_empty() && !i.hidden);
+        let own = own.filter(|i| i.profile == profile && !i.hidden);
         let apps: BTreeSet<&str> = own.map(|i| i.app_id.as_str()).collect();
         apps.into_iter().map(str::to_owned).collect()
     }
@@ -556,12 +556,11 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         });
     }
 
-    /// `inst` was removed, for `reason`: the saves feed hears of it when it was the app's last one. A Steam game is not:
-    /// its files are Steam's.
+    /// `inst` was removed, for `reason`: the saves feed hears of it when it was the app's last one. A Steam game never
+    /// is: it carries Steam's app id, and Steam is removed after its games.
     fn tell_saves_ended(&self, inst: &Instance, reason: ExitReason) {
         let app = &inst.app_id;
-        if inst.hidden || !inst.parent.is_empty() || self.running_apps(&inst.profile).contains(app)
-        {
+        if self.running_apps(&inst.profile).contains(app) {
             return;
         }
         self.tell_saves(SavesTrigger::Ended {
