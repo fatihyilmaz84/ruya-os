@@ -29,6 +29,7 @@ Item {
     property bool wantsPlay: true
     property bool barShown: true
     readonly property alias player: player
+    readonly property alias sound: sound
     readonly property bool shouldPlay: active && wantsPlay && !covered && !failed
     readonly property bool failed: (trailer !== null && (trailer.video ?? "") === "")
                                    || player.error !== MediaPlayer.NoError
@@ -86,10 +87,16 @@ Item {
     MediaPlayer {
         id: player
         source: root.active && root.trailer ? CoverArt.urlOf(root.trailer.video ?? "") : ""
-        audioOutput: AudioOutput { muted: SoundThemes.dry }   // silent in test runs
         videoOutput: video
         onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia) root.apply()
         onSourceChanged: if (source.toString() === "") position = 0
+    }
+
+    PlayerSound {
+        id: sound
+        player: player
+        name: "Trailer"                 // for a mixer, not for the player: untranslated
+        muted: SoundThemes.dry          // silent in test runs
     }
 
     // The box: rounded on a GPU (the software renderer draws no mask), the poster under the video.
