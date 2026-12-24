@@ -900,8 +900,23 @@ mod tests {
         let kept = open_attached(&drives, &at).unwrap();
         assert_eq!(held(), 1, "the count sees an open one");
         drop(kept);
-        drives.mounts.borrow_mut().insert("STICK".into(), 8);
-        assert!(open_attached(&drives, &at).is_err());
+        // OpenEntry's own door, on a file that was changed elsewhere (0 bytes, not the 5 known) and
+        // on another mount.
+        let doors = EntryDoors {
+            view: Arc::new(ViewOpener::new(&root)),
+            drives,
+        };
+        let member = Below {
+            path: layout::member_path(&systems(), "nes", &id(2), "m0.nes").unwrap(),
+            size: 5,
+        };
+        let opened = |fault: Result<Vec<ViewFd>, DriveFault>| fault.map(|_| ()).unwrap_err();
+        let changed = opened(doors.on_drive(&at, std::slice::from_ref(&member)));
+        assert!(matches!(changed, DriveFault::Member(_)), "{changed:?}");
+        assert_eq!(held(), 0, "after a member that is not the one known");
+        doors.drives.mounts.borrow_mut().insert("STICK".into(), 8);
+        let away = opened(doors.on_drive(&at, &[member]));
+        assert!(matches!(away, DriveFault::Away(_)), "{away:?}");
         assert_eq!(held(), 0, "after a refused open");
     }
 }

@@ -6,7 +6,7 @@
 //! time, and a new `Scan` replaces it. It is dropped by `CancelScan`, by an `Import` that names it
 //! ([`Scans::take`]), when Devices1 no longer lists its volume removable and mounted in the media
 //! folder ([`Scans::volumes`], the rule `Import` resolves a volume by, `volume::find`; Devices1
-//! without an owner lists nothing), [`KEEP`] after it ended (looked at on every call, so a scan
+//! without an owner lists nothing), or lists another drive as it (another file system UUID), [`KEEP`] after it ended (looked at on every call, so a scan
 //! nobody asks about again costs nothing), and when the service stops (memory only). A dropped
 //! scan is `not-found` to `ScanResult`, `CancelScan` and `Import`'s `scan`. A running scan that is
 //! dropped or replaced is cancelled: its helper connection is shut down ([`Control`], CancelJob's).

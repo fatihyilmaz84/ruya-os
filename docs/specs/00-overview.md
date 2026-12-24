@@ -1009,7 +1009,7 @@ XML, inserted before `Import` in `api/dbus/org.ruyaos.GameData1.xml`:
      archive headers only; nothing is copied, hashed or staged and /var is not written. Answers at once
      with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
      is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
-     removable and mounted, 15 minutes after it ended, and when the service stops.
+     removable and mounted or has another drive as it (another UUID, RUY-2234), 15 minutes after it ended, and when the service stops.
      Statuses: "ok", "invalid-argument" (the volume as Import), "not-found", "busy" (an import job
      runs), "failed" (the helper's user does not exist, the scan's thread did not start). -->
 <method name="Scan">
