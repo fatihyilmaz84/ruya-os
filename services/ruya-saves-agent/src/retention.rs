@@ -76,8 +76,7 @@ enum Search {
 
 /// Of the versions of one game, newest first, the ones that hold a slot which a later version left out: for
 /// each such slot the newest that holds it, and the newest that has its last write of then. What the version
-/// with the number `unread` left out nobody knows: it may be any slot of those before it. The game's newest
-/// is needed as well when it misses the last write of a slot: without it nothing would say so.
+/// with the number `unread` left out nobody knows: it may be any slot of those before it.
 fn needed<'a>(game: &[&'a Entry], unread: Option<u64>) -> BTreeSet<&'a str> {
     let of_newer_format = game.iter().find(|v| v.reason.is_none()).map(|v| v.n);
     let unread = unread.max(of_newer_format);
@@ -85,9 +84,6 @@ fn needed<'a>(game: &[&'a Entry], unread: Option<u64>) -> BTreeSet<&'a str> {
     let mut needed = BTreeSet::new();
     // A deleted version goes after 30 days, so it stands in for no other.
     let versions = game.iter().filter(|v| v.reason != Some(Reason::Deleted));
-    let newest = versions.clone().next();
-    let says_so = newest.filter(|v| !v.left_out.is_empty() || v.slots.iter().any(|s| s.previous));
-    needed.extend(says_so.map(|v| v.id.as_str()));
     for version in versions {
         for held in version.slots {
             let search = slots.get(&(held.kind, held.slot.as_str())).copied();
@@ -179,10 +175,9 @@ impl Plan<'_> {
 /// all but the [`NEWEST_WITHOUT_CLOCK`] newest go, and no deleted save. In either case the rest of the
 /// automatic versions may go for room ([`Plan::clear`]).
 ///
-/// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end or
-/// its newest automatic one when it has none, and the newest that holds a slot which a later one left out,
-/// with the game's newest when that one left out a slot.
-/// They stay beside the counted ones. Nor does one in `made` go, which this run made.
+/// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end, its
+/// newest automatic one (it alone may hold a slot that is damaged since, or say that one is), and the newest
+/// that holds a slot which a later one left out. They stay beside the counted ones. Nor does one in `made` go, which this run made.
 ///
 /// `unread` is the highest number of a version whose manifest cannot be read, of whichever game. It counts as
 /// if it had left out every slot that a version before it holds, and as played after a delete of all before
@@ -219,8 +214,8 @@ pub fn plan<'a>(
         }
         let mut stay = needed(game, unread);
         let good = game.iter().find(|v| v.reason == Some(Reason::Played));
-        let good = good.or(automatic.first());
         stay.extend(good.map(|v| v.id.as_str()));
+        stay.extend(automatic.first().map(|v| v.id.as_str()));
         stay.extend(made.iter().map(String::as_str));
         let counted = match now {
             Some(_) => counted(&automatic, day),
@@ -268,6 +263,7 @@ fn counted<'a>(automatic: &[&'a Entry], day: &dyn Fn(i64) -> i64) -> BTreeSet<&'
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testsupport::dice;
 
     const DAY: i64 = 86_400;
     const NOW: i64 = 20_000 * DAY + 80_000;
@@ -309,17 +305,6 @@ mod tests {
         stays.map(|v| v.n).collect()
     }
 
-    /// A fixed row of random numbers.
-    fn dice() -> impl FnMut(u64) -> u64 {
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        move |below| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed % below
-        }
-    }
-
     fn played(days_ago: &[i64]) -> Vec<Entry<'static>> {
         let numbered = (1..).zip(days_ago);
         numbered
@@ -346,7 +331,7 @@ mod tests {
         versions.extend((3..12).map(|n| entry(n, 11 - n as i64, Reason::Crashed)));
         assert_eq!(stay(&versions, 0), [2, 7, 8, 9, 10, 11]);
         // Nor does a limit that is reached.
-        assert_eq!(stay(&versions, u64::MAX), [2]);
+        assert_eq!(stay(&versions, u64::MAX), [2, 11]);
     }
 
     #[test]
@@ -404,11 +389,12 @@ mod tests {
         versions[1].game = None;
         versions[2].game = Some("other".to_owned());
         versions.push(entry(5, 0, Reason::Crashed));
-        // 2 and 3 are the only good ones of their games, 4 of `main`.
-        assert_eq!(stay(&versions, 1), [2, 3, 4, 5]);
-        assert_eq!(stay(&versions, 10), [2, 3, 4, 5]);
-        assert_eq!(stay(&versions, 11), [2, 3, 4]);
-        assert_eq!(stay(&versions, u64::MAX), [2, 3, 4]);
+        versions.push(entry(6, 0, Reason::Crashed));
+        // 2 and 3 are the only ones of their games, 4 the last good one of `main` and 6 its newest.
+        assert_eq!(stay(&versions, 1), [2, 3, 4, 5, 6]);
+        assert_eq!(stay(&versions, 10), [2, 3, 4, 5, 6]);
+        assert_eq!(stay(&versions, 11), [2, 3, 4, 6]);
+        assert_eq!(stay(&versions, u64::MAX), [2, 3, 4, 6]);
     }
 
     #[test]
@@ -471,59 +457,56 @@ mod tests {
         assert_eq!(stay(&versions, u64::MAX), [9]);
     }
 
-    /// The first has slot a, the second a and b, the third left b out: with a third that cannot be read
-    /// nobody knows that, nor of which game it is.
+    /// The second has slots a and b, the fourth left b out: with a fourth that cannot be read nobody knows
+    /// that, nor of which game it is.
     #[test]
     fn what_cannot_be_read_may_have_left_out_any_slot() {
         let (a, both) = ([held("a", false)], [held("a", false), held("b", false)]);
         let lost = [name("b")];
         let mut versions = vec![
-            entry(1, 2, Reason::Played),
-            entry(2, 1, Reason::Crashed),
-            entry(3, 0, Reason::Played),
+            entry(1, 3, Reason::Played),
+            entry(2, 2, Reason::Crashed),
+            entry(3, 1, Reason::Crashed),
+            entry(4, 0, Reason::Played),
         ];
-        versions[0].slots = &a;
-        versions[1].slots = &both;
-        (versions[2].slots, versions[2].left_out) = (&a, &lost);
+        versions.iter_mut().for_each(|v| v.slots = &a);
+        (versions[1].slots, versions[3].left_out) = (&both, &lost);
         let gone = |versions: &[Entry], unread| {
             plan(versions, unread, Some(NOW), &day, &BTreeSet::new()).clear(Some(0))
         };
-        assert_eq!(gone(&versions, None), ["v001"]);
-        assert_eq!(gone(&versions[..2], None), ["v002"], "the good one stays");
-        assert_eq!(gone(&versions[..2], Some(3)), Vec::<String>::new());
+        assert_eq!(gone(&versions, None), ["v001", "v003"]);
+        assert_eq!(gone(&versions[..3], None), ["v002"]);
+        assert_eq!(gone(&versions[..3], Some(4)), Vec::<String>::new());
         // One before it says nothing of it.
-        assert_eq!(gone(&versions[..2], Some(1)), ["v002"]);
+        assert_eq!(gone(&versions[..3], Some(1)), ["v002"]);
         // One of a newer format is of a game that is known.
         let mut newer = versions.clone();
-        (newer[2].reason, newer[2].slots, newer[2].left_out) = (None, &[], &[]);
+        (newer[3].reason, newer[3].slots, newer[3].left_out) = (None, &[], &[]);
         assert_eq!(gone(&newer, None), Vec::<String>::new());
-        newer[2].game = Some("other".to_owned());
+        newer[3].game = Some("other".to_owned());
         assert_eq!(gone(&newer, None), ["v002"]);
     }
 
-    /// The newest version says that slot b is damaged, and nothing else does: were it cleared for room, the next
-    /// run would clear the only copy of b.
+    /// A version after a crash is the newest there is. It alone may hold a slot that is damaged since, which
+    /// no version says yet, or it alone says that an older one holds the only copy.
     #[test]
-    fn the_version_that_says_a_slot_is_damaged_stays_with_its_copy() {
-        let (a, b) = ([held("a", false)], [held("b", false)]);
+    fn the_newest_version_stays_beside_the_last_good_one() {
+        let (a, both) = ([held("a", false)], [held("a", false), held("b", false)]);
         let (before, lost) = ([held("b", true)], [name("b")]);
+        let mut versions = vec![entry(1, 2, Reason::Played), entry(2, 1, Reason::Crashed)];
+        (versions[0].slots, versions[1].slots) = (&a, &both);
+        assert_eq!(stay(&versions, u64::MAX), [1, 2]);
+        versions.push(entry(3, 0, Reason::Crashed));
         for (slots, left_out) in [(&a, &lost[..]), (&before, &[])] {
-            let mut versions = vec![
-                entry(1, 2, Reason::Played),
-                entry(2, 1, Reason::Crashed),
-                entry(3, 0, Reason::Crashed),
-            ];
-            versions[0].slots = &a;
-            versions[1].slots = &b;
             (versions[2].slots, versions[2].left_out) = (slots, left_out);
             assert_eq!(stay(&versions, u64::MAX), [1, 2, 3]);
-            // What the player deleted since says nothing of what is there.
-            versions.push(entry(4, 0, Reason::Deleted));
-            assert_eq!(stay(&versions, u64::MAX), [1, 2, 3, 4]);
-            // With all of its slots whole it is one of many.
-            (versions[2].slots, versions[2].left_out) = (&b, &[]);
-            assert_eq!(stay(&versions, u64::MAX), [1, 4]);
         }
+        // With all of its slots whole the one before it is one of many.
+        (versions[2].slots, versions[2].left_out) = (&both, &[]);
+        assert_eq!(stay(&versions, u64::MAX), [1, 3]);
+        // What the player deleted since does not take its place.
+        versions.push(entry(4, 0, Reason::Deleted));
+        assert_eq!(stay(&versions, u64::MAX), [1, 3, 4]);
     }
 
     /// Played again after a delete of all, by a version that cannot be read: what would stay then waits.
@@ -697,9 +680,9 @@ mod tests {
                     .last()
                     .is_some_and(|v| v.all && is_over(&versions, v));
                 let good = before.iter().rfind(|v| v.reason == Some(Reason::Played));
-                // Nobody saw it end well: the newest there is.
-                let good = good.or(before.iter().rfind(|v| v.is_automatic()));
-                if let Some(good) = good {
+                // However that ended: the newest there is.
+                let last = before.iter().rfind(|v| v.is_automatic());
+                for good in good.into_iter().chain(last) {
                     let stays = left.iter().any(|v| v.id == good.id);
                     assert!(stays || deleted_all && !good.kept, "{round}: {before:?}");
                 }

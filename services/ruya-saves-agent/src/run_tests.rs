@@ -15,7 +15,9 @@ use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
 use ruya_saves_format::names::version_number;
 
 use crate::run::{list, Apps};
-use crate::testsupport::{a_version, ask, ask_by, save, FakeStore, APP, DAY, GIB, NOON, ROOM};
+use crate::testsupport::{
+    a_version, ask, ask_by, dice, save, FakeStore, APP, DAY, GIB, NOON, ROOM,
+};
 
 fn version(more: &str) -> String {
     format!(r#"{{"verb":"version","app":"{APP}","room":{ROOM},{more}}}"#)
@@ -745,9 +747,9 @@ fn a_version_found_at_sign_in_is_not_a_good_one() {
     }
     let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
     let answer = ask(&store, &app, &trim, NOON + 20 * DAY);
-    assert_eq!(numbers(&answer), [1]);
+    assert_eq!(numbers(&answer), [13, 1]);
     assert_eq!(
-        answer["versions"][0]["version"],
+        answer["versions"][1]["version"],
         first["versions"][0]["version"]
     );
     // A game nobody ever saw end keeps its newest.
@@ -1412,6 +1414,176 @@ fn the_only_whole_copy_stays_when_a_manifest_cannot_be_read() {
         let answer = ask(&store, &app, &request, NOON);
         assert!(numbers(&answer).ends_with(&[3, 2]), "{request}: {answer}");
     }
+}
+
+/// The version after a crash alone has slot1, which is damaged then. No version says so yet: a run that is
+/// refused for the room, one that finds nothing whole and a `trim` must leave it.
+#[test]
+fn a_slot_damaged_since_the_newest_version_stays_in_it() {
+    let filled = |app: &FakeFiles| {
+        save(app, "save", "main", "slot2", 1, "two");
+        let store = FakeStore::new();
+        ask(&store, app, &in_room("played", ROOM), NOON);
+        save(app, "save", "main", "slot1", 1, "one");
+        let answer = ask(&store, app, &in_room("crashed", ROOM), NOON);
+        assert_eq!(numbers(&answer), [2, 1]);
+        app.file("data/saves/main/slot1/data-1", b"ONE");
+        (store, answer["bytes"].as_u64().expect("bytes"))
+    };
+    let app = FakeFiles::new();
+    let (store, bytes) = filled(&app);
+    let answer = ask(&store, &app, &in_room("crashed", bytes - 1), NOON);
+    assert_eq!(made(&answer), ["saves-full"]);
+    assert_eq!(numbers(&answer), [2, 1]);
+    assert_eq!(answer["stays"], json!(bytes));
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    assert_eq!(numbers(&ask(&store, &app, &trim, NOON)), [2, 1]);
+    app.file("data/saves/main/slot2/data-1", b"TWO");
+    let answer = ask(&store, &app, &in_room("played", 0), NOON);
+    assert_eq!(
+        (made(&answer), numbers(&answer)),
+        (vec!["damaged"], vec![2, 1])
+    );
+}
+
+/// The numbers of the writes of a slot that the versions hold, as their manifests say. (`save` calls the
+/// write `n` "Part n".)
+fn writes_held(store: &FakeStore, game: &str, slot: &str) -> Vec<u64> {
+    let mut found = Vec::new();
+    for (path, node) in store.seen.nodes() {
+        let Node::File(file) = node else { continue };
+        let Some(id) = path.strip_suffix("/manifest.json") else {
+            continue;
+        };
+        let n = version_number(id.trim_start_matches("versions/")).expect("n");
+        let Found::Version(manifest) = parse(&file.bytes, APP, n) else {
+            panic!("{path} is damaged");
+        };
+        let of_game = manifest.game.as_deref() == Some(game);
+        for held in manifest.slots.iter().filter(|s| of_game && s.slot == slot) {
+            let title = held.title.as_deref().and_then(|t| t.strip_prefix("Part "));
+            found.push(title.expect("a title").parse().expect("a number"));
+        }
+    }
+    found
+}
+
+/// How many histories the next test plays: enough for each case, in a few seconds. `SAVES_HISTORIES` asks for
+/// more by hand.
+const HISTORIES: u64 = 300;
+
+/// An app over many runs: its slots are played, damaged and removed between them, the room is often a few
+/// bytes too small, the disk may be low, and some manifests cannot be read or are of a newer format for one
+/// run. The last write of a damaged slot that any version held whole is still held whole.
+#[test]
+fn the_last_whole_write_of_a_damaged_slot_is_never_lost() {
+    const SLOTS: [(&str, &str); 4] = [("main", "a"), ("main", "b"), ("main", "c"), ("other", "a")];
+    #[derive(Clone, Copy, Default)]
+    struct Truth {
+        /// The number of its last write, and of its first since it was there.
+        last: u64,
+        first: u64,
+        there: bool,
+        damaged: bool,
+        /// The last write any version held.
+        held: Option<u64>,
+    }
+    let asked = std::env::var("SAVES_HISTORIES").ok();
+    let histories = asked.map_or(HISTORIES, |n| n.parse().expect("a number"));
+    let mut roll = dice();
+    let (mut checked, mut refused, mut cleared) = (0, 0, 0);
+    for round in 0..histories {
+        let app = FakeFiles::new();
+        let store = FakeStore::new();
+        let mut slots = [Truth::default(); SLOTS.len()];
+        let (mut bytes, mut time) = (0, NOON);
+        for run in 0..28 {
+            for _ in 0..roll(3) {
+                let i = roll(SLOTS.len() as u64) as usize;
+                let ((game, slot), truth) = (SLOTS[i], &mut slots[i]);
+                let at = format!("data/saves/{game}/{slot}");
+                match roll(8) {
+                    0 => {
+                        app.take_away(&at);
+                        (truth.there, truth.damaged, truth.held) = (false, false, None);
+                    }
+                    1..=3 if truth.there => {
+                        app.file(&format!("{at}/data-{}", truth.last), b"damaged");
+                        if roll(2) == 0 {
+                            app.take_away(&format!("{at}/data-{}", truth.last - 1));
+                        }
+                        truth.damaged = true;
+                    }
+                    _ => {
+                        truth.last += 1;
+                        if !truth.there {
+                            truth.first = truth.last;
+                        }
+                        (truth.there, truth.damaged) = (true, false);
+                        save(&app, "save", game, slot, truth.last, "123");
+                    }
+                }
+            }
+            // For this run only.
+            let mut hidden = Vec::new();
+            let manifests: Vec<(String, Node)> = (store.seen.nodes().into_iter())
+                .filter(|(path, _)| path.ends_with("/manifest.json"))
+                .collect();
+            for (path, node) in &manifests {
+                let Node::File(file) = node else {
+                    panic!("{path} is no file");
+                };
+                match roll(12) {
+                    0 => store.seen.close(path),
+                    1 => {
+                        let mut json: Value = serde_json::from_slice(&file.bytes).expect("JSON");
+                        json["format"] = 2.into();
+                        store.seen.file(path, json.to_string().as_bytes());
+                    }
+                    _ => continue,
+                }
+                hidden.push((path, &file.bytes));
+            }
+            let room = match roll(6) {
+                0 => 0,
+                1 => ROOM,
+                2 => bytes + roll(400),
+                _ => bytes.saturating_sub(1 + roll(40)),
+            };
+            let request = match roll(4) {
+                0 => format!(r#"{{"verb":"trim","app":"{APP}","room":{room}}}"#),
+                n => in_room(["played", "crashed", "found"][n as usize - 1], room),
+            };
+            time += roll(3) as i64 * DAY / 2;
+            let answer = ask_by(&store, &app, &request, time, roll(4) > 0);
+            for (path, bytes) in hidden {
+                store.seen.mend(path);
+                store.seen.file(path, bytes);
+            }
+            bytes = answer["bytes"].as_u64().expect("bytes");
+            refused += u32::from(answer["made"].to_string().contains("saves-full"));
+            cleared += answer["cleared"].as_array().map_or(0, Vec::len);
+            for ((game, slot), truth) in SLOTS.iter().zip(&mut slots) {
+                if !truth.there {
+                    continue;
+                }
+                let held = writes_held(&store, game, slot);
+                let now = held.into_iter().filter(|n| *n >= truth.first).max();
+                if truth.damaged {
+                    let what = format!("history {round}, run {run}: {game}/{slot}: {request}");
+                    assert!(now >= truth.held, "{what}: {now:?}, not {:?}", truth.held);
+                    checked += u32::from(truth.held.is_some());
+                }
+                truth.held = truth.held.max(now);
+            }
+        }
+    }
+    let least = histories as u32;
+    assert!(
+        checked > 5 * least && refused > least,
+        "{checked} {refused}"
+    );
+    assert!(cleared > 3 * least as usize, "{cleared}");
 }
 
 #[test]

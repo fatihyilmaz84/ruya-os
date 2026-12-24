@@ -363,3 +363,14 @@ pub fn save(app: &FakeFiles, kind: &str, game: &str, slot: &str, n: u64, data: &
     app.file(&format!("{at}/data-{n}"), data.as_bytes());
     app.file(&format!("{at}/slot.json"), json.to_string().as_bytes());
 }
+
+/// A fixed row of random numbers.
+pub fn dice() -> impl FnMut(u64) -> u64 {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    move |below| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    }
+}
