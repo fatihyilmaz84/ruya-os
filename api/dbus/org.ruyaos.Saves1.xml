@@ -1,0 +1,380 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  org.ruyaos.Saves1: the saves of the signed-in profile and their older versions
+  (docs/specs/08-saves.md sections 3 and 4.1, ADR-067; RUY-2243).
+
+  INTERNAL (tier A of ADR-022): no element is tagged org.ruyaos.Stability and the name is not in
+  image/security-baseline.json "public_bus_doors"; no sandbox reaches it. Served by ruya-saves (its own
+  system user, no capability, no network, no home) on the system bus at /org/ruyaos/Saves1. The bus
+  starts it on a call. The bus policy (org.ruyaos.Saves1.conf): root and ruya-shell call it; the
+  methods marked org.ruyaos.Caller "root" are root's alone (the service checks the caller's uid as
+  well), those marked "shell" are never in a per-method allow-list. ruya-platform, the door of the Saves
+  app (Platform1.SavesManage, RUY-2208), will call the unmarked ones through "method_callers".
+
+  ONE PROFILE. The service holds the catalogue of the signed-in profile alone, in memory; it writes
+  nothing to disk. Every method that reads or changes saves names the profile it means and answers
+  "no-profile" when that is not the one signed in, so a reply never crosses a switch of profile. When
+  another profile signs in, or nobody is left, it exits, so that nothing of the last one stays in its
+  memory.
+
+  RUNS. The service opens no file of a profile. ruya-saves-agent does, as the profile's user, one verb a
+  run, and root ruya-session starts it: RunWanted(run) says that there is a run to take, TakeRun hands
+  it out once, PutResult brings what came of it. One run at a time. What the agent printed is what
+  code of the profile's user printed: it is bounded, read strictly, and dropped whole when anything in
+  it breaks a rule. A run that gets no PutResult within its time and 30 s more is lost. After a lost,
+  cancelled or refused answer the service lists again before anything else is written.
+
+  Ids of games and versions are opaque: 32 lowercase hex digits, the same for as long as the game or the version
+  is there. No reply carries a path. Titles and progress texts are the app's own words, checked as
+  plain text (one line without control or invisible characters, 80 and 120 characters at most). Times are Unix seconds; those of
+  a save are the app's word and may be anything.
+
+  Not here yet, added with their tickets: Restore and Delete with the run kind "change" (RUY-2211), OpenPictures with
+  the run kind "pictures" (RUY-2214).
+
+  Status strings are stable API:
+    "ok"                success
+    "invalid-argument"  an argument is not of its form: a profile, app, game, version or run id, a limit
+                        above 500, an outcome outside its list
+    "not-allowed"       a method marked "root" was called by somebody else
+    "no-profile"        the profile named is not the one signed in, or nobody is
+    "again"             SignedIn: the service held another profile and now exits; call it once more, the
+                        bus starts it anew
+    "not-found"         no game, app or version has that id; TakeRun, PutResult: that run is not the
+                        one offered, or the one taken
+    "running"           Keep: the app runs, is paused or starts; its files may change
+    "too-large"         Keep: the game is above the size of one version
+    "unreadable"        Keep: a folder of the game cannot be read
+    "interrupted"       Keep, SetKept, DeleteVersion: a restore or delete of the app was cut off and is
+                        not mended yet
+    "busy"              Keep, SetKept, DeleteVersion: 32 jobs wait already; Forget: the running run of the
+                        app did not end within 10 s
+    "failed"            internal error
+-->
+<node name="/org/ruyaos/Saves1">
+  <interface name="org.ruyaos.Saves1">
+
+    <!-- One page of the games `profile` has saves or versions of, the newest `changed` first, then by id. A game is
+         one folder of an app's saves and states, or the app's whole data (`block`). At most `limit`
+         games (up to 500) from `offset` on; `total` counts all of them. `apps` and `summary` are whole on
+         every page, so opening the Saves app is one call. When an app ended since the last
+         list this answers what is known and asks for a new list; GamesChanged follows.
+
+         Game record (a{sv}), keys:
+           id               s   the game
+           app              s   its app id; its name is Library1's to say
+           title            s   what the app calls it; absent when it says nothing
+           system           s   the console system it is of; absent when the app names none
+           block            b   it is the app's whole data: there are no slots to list
+           saves            u   its saves now
+           states           u   its save states now
+           bytes            t   what they take
+           changed          x   when they last changed; of a game that has only versions, the newest one's
+                                time; 0 when not known
+           versions         u   its older versions, the damaged ones not counted (App record)
+           versions_bytes   t   what those take, each at its full size
+           deleted          b   the player deleted it: there is nothing now and its newest version is a deleted save
+           deleted_until    x   when that one goes for good; absent unless `deleted`, and while the
+                                console's clock was never right since
+           running          b   the app runs, is paused or starts
+           installed        b   the app is installed; true as well while Library1 cannot say
+           too_large        b   it is above the size of one version, so it gets none
+           unreadable       b   a folder of it cannot be read, so it gets none
+           states_left_out  b   its states are too large to go into its versions
+
+         App record (a{sv}), one for each app of any game or version, keys:
+           app              s   the app id
+           bytes            t   what all its versions take, each at its full size; a damaged one counts 0
+           stays            t   what of that the console never clears by itself
+           full             b   there is no room for another older version: the last automatic one was refused, and
+                                nothing went since that would make it fit
+           damaged          u   its versions whose record cannot be read (ListDamaged)
+           interrupted      b   a restore or delete was cut off and is not mended yet
+           left_out         b   it has more games, slots or files than are looked at, or something in its folder cannot
+                                be read
+           versions_unknown b   not all its versions could be read, or there are more than 5000: it gets no new one until some
+                                are deleted
+           running          b   as in the Game record
+           installed        b   as in the Game record
+
+         Summary record (a{sv}), keys:
+           known            b   the saves were read since the profile signed in; false: an empty list says nothing
+           listing          b   they are being read, or will be: GamesChanged follows
+           bytes            t   what the versions of all apps take
+           limit            t   what they may take together; absent when it is not known
+           low_disk         b   the last automatic version was refused because the disk is nearly full
+           left_out         b   there are more apps than are looked at, or their folder cannot be read
+         Statuses: "ok", "invalid-argument", "no-profile". -->
+    <method name="ListGames">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="games" type="aa{sv}" direction="out"/>
+      <arg name="apps" type="aa{sv}" direction="out"/>
+      <arg name="summary" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the saves and states `game` has now, the newest `saved_at` first; none for a block.
+
+         Slot record (a{sv}), keys:
+           kind             s   "save" or "state"
+           slot             s   its name in the app, [a-z0-9][a-z0-9._-]{0,31}
+           damaged          b   its record cannot be read: nothing more is known. The bytes of a save are
+                                checked only when a version is made
+           newer            b   a newer format wrote it: nothing more is known
+           title            s   absent when it has none
+           progress         s   absent when it has none
+           saved_at         t   when it was written, by the app's word; absent when nothing is known
+           size             t   its bytes; absent when nothing is known
+           play_seconds     t   the time played; absent when nothing is known
+           auto             b   the game wrote it by itself; absent when nothing is known
+           picture          b   it has a picture
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found". -->
+    <method name="ListSlots">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="slots" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the older versions of `game`, newest first.
+
+         Version record (a{sv}), keys:
+           id               s   the version
+           damaged          b   its record cannot be read: nothing more is known, and it can only be
+                                deleted (ListDamaged)
+           newer            b   a newer console made it: it can be deleted here, not restored
+           reason           s   "played", "crashed", "found" (at sign-in: nobody saw how the game ended), "kept",
+                                "before-restore", "before-fresh" or "deleted"; absent when damaged or newer
+           time             x   when it was made; absent when not known
+           kept             b   the player keeps it: the console never clears it
+           all              b   of a deleted save: everything the game had was deleted
+           bytes            t   its full size; 0 when damaged
+           app_version      s   the app's version that wrote it; absent when not known
+           states_left_out  b   the game's states were too large to go into it
+           slots_left_out   u   how many damaged or surplus slots of the game are not in it
+           slots            aa{sv}  what is in it, each a VersionSlot record
+           slots_not_listed b   it has slots and they are not told here: the app's versions have more than 1000
+
+         VersionSlot record (a{sv}), keys:
+           kind             s   "save" or "state"
+           slot             s   its name in the app
+           title            s   absent when it has none
+           progress         s   absent when it has none
+           saved_at         t   when it was written, by the app's word
+           size             t   its bytes
+           play_seconds     t   the time played
+           auto             b   the game wrote it by itself
+           previous         b   its last write was damaged: this is the one before
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found". -->
+    <method name="ListVersions">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="versions" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the damaged versions of `app`, newest first, as Version records: which game they are of is
+         not known, so no game lists them. The console never clears one, and a deleted game
+         may wait for it, so the player can delete it.
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found". -->
+    <method name="ListDamaged">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="versions" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- "Keep a copy now": a version of `game` that the console never clears. When nothing changed since its
+         newest version, that one is kept instead. A job; its record names the version, and SetKept(version, false)
+         undoes it.
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found", "running", "too-large",
+         "unreadable", "interrupted", "busy". `job` is "" unless "ok". -->
+    <method name="Keep">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The console keeps `version` for good, or no longer does. A job.
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found", "interrupted", "busy". `job` is "" unless
+         "ok". -->
+    <method name="SetKept">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="version" type="s" direction="in"/>
+      <arg name="kept" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- `version` goes for good, a damaged one too. It cannot be undone, so the shell asks the player first. A job;
+         it ends "failed" with the reason "failed" when the disk cannot even look at the version: it is still
+         there, and the player is told that it could not be deleted.
+         Statuses: "ok", "invalid-argument", "no-profile", "not-found", "interrupted", "busy". `job` is "" unless
+         "ok". -->
+    <method name="DeleteVersion">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="version" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The jobs of `profile` that wait or run, and the last 16 finished ones, oldest first. They are gone when the
+         profile signs out.
+
+         Job record (a{sv}), keys (as Store1's, ADR-026; the counts of bytes are always 0 here):
+           id               s   "job-<n>"
+           source           s   "saves"
+           kind             s   "keep", "set-kept" or "delete-version"
+           app              s   the app id
+           title            s   the game's title, "" when it has none
+           state            s   "queued", "running" or "finished"
+           status           s   "" until finished, then "ok" or "failed"
+           reason           s   why it failed, "" otherwise: "running", "too-large", "unreadable",
+                                "changed" (the files changed while they were copied), "damaged" (no slot is
+                                whole), "no-space", "kept-full" (10 are kept already), "not-found",
+                                "unsupported" (a newer console made it), "too-many", "interrupted" or
+                                "failed"
+           phase            s   ""
+           percent          u   0, or 100 when it ended "ok"
+           bytes_done       t   0
+           bytes_total      t   0
+           rate_bps         t   0
+           eta_s            u   0
+           position         u   its place among the waiting jobs from 1 on, 0 otherwise
+           resumable        b   false
+           started          x   when it began; 0 while it waits
+           finished         x   when it ended; 0 until then
+           game             s   the game; absent when the version is damaged
+           version          s   the version it is about, or the one Keep made or kept; absent while not known
+         Statuses: "ok", "invalid-argument", "no-profile". -->
+    <method name="ListJobs">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="jobs" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session). `profile` is signed in and its user's manager is up; "" when nobody is. `running` are its
+         apps that run, are paused or start; `skip` those whose saves the console leaves alone (Steam). Called at each sign-in,
+         when the last profile leaves, and again when this service gets a new owner. The same profile
+         again replaces both lists. The first list follows. "again": the service held another profile;
+         call again.
+         Statuses: "ok", "invalid-argument" (a `skip` that does not fit in the agent's request too), "not-allowed",
+         "again". -->
+    <method name="SignedIn">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="running" type="as" direction="in"/>
+      <arg name="skip" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session). The first instance of `app` in `profile` is about to start: what waits for its
+         files is dropped. ruya-session itself stops a "version" run of that app and answers it "cancelled".
+         Statuses: "ok", "invalid-argument", "not-allowed", "no-profile". -->
+    <method name="AppStarted">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session). The last instance of `app` in `profile` ended; `clean`: by itself or by Stop.
+         A version of each of its games that changed follows.
+         Statuses: "ok", "invalid-argument", "not-allowed", "no-profile". -->
+    <method name="AppEnded">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="clean" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session). Takes the run RunWanted named; a run is handed out once. `kind` names the
+         sandbox it gets (08 section 4.1): "list" (reads every app and store), "version" (reads one app, writes
+         its store) or "store" (writes one app's store). `app` is "" for "list". `request` goes to
+         the agent's standard input as it is.
+         Statuses: "ok", "invalid-argument", "not-allowed", "not-found"; all others "" unless "ok". -->
+    <method name="TakeRun">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="run" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="profile" type="s" direction="out"/>
+      <arg name="app" type="s" direction="out"/>
+      <arg name="kind" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session). What came of a run that was taken. `outcome`: "done" (the agent ended by itself;
+         `data` is all it printed), "no-data" (a folder of the run's sandbox is not there, exit 226), "running" (the app runs or starts;
+         the agent was not started), "cancelled" (it was stopped), "busy" (another run of the app is still there; the agent
+         was not started) or "failed". `data` is empty unless "done". Time and size: "list" 60 s and
+         32 MiB, "version" 120 s and 8 MiB, "store" 30 s and 8 MiB; more is "failed".
+         Statuses: "ok" (also for data that was refused), "invalid-argument", "not-allowed", "not-found". -->
+    <method name="PutResult">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="run" type="s" direction="in"/>
+      <arg name="outcome" type="s" direction="in"/>
+      <arg name="data" type="ay" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-store, ruya-play). The saves of `app` are about to be removed: its waiting runs go, a
+         running one is stopped (RunUnwanted) and waited for, at most 10 s, and the app leaves the catalogue.
+         The caller removes them whatever this answers.
+         Statuses: "ok" (also when nobody is signed in), "invalid-argument", "not-allowed", "busy". -->
+    <method name="Forget">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- There is a run to take. A hint to ruya-session, which calls TakeRun; it says nothing else. Sent again
+         after 30 s while nobody takes it, 3 times at most. -->
+    <signal name="RunWanted">
+      <arg name="run" type="s"/>
+    </signal>
+
+    <!-- The run that was taken is to be stopped: ruya-session stops its unit and puts "cancelled". A run it does not
+         know is ignored. -->
+    <signal name="RunUnwanted">
+      <arg name="run" type="s"/>
+    </signal>
+
+    <!-- What ListGames, ListSlots or ListVersions says of these games of `profile` is another now, or they are new or
+         gone. No ids: read everything again (more than 500 games, or something of an app or the summary changed). -->
+    <signal name="GamesChanged">
+      <arg name="profile" type="s"/>
+      <arg name="games" type="as"/>
+    </signal>
+
+    <!-- A job of `profile` was added, began or ended; its Job record. -->
+    <signal name="JobChanged">
+      <arg name="profile" type="s"/>
+      <arg name="job" type="a{sv}"/>
+    </signal>
+
+    <!-- An automatic version of `app` was refused because there is no room (`full` true): the shell tells the player,
+         once an episode, as this is sent once. False: there is room again (a version was made, or the player made room), and
+         the notice goes. Never sent for what the first list after a sign-in says. -->
+    <signal name="FullChanged">
+      <arg name="profile" type="s"/>
+      <arg name="app" type="s"/>
+      <arg name="full" type="b"/>
+    </signal>
+  </interface>
+</node>
