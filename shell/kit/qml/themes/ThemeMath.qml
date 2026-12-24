@@ -163,6 +163,11 @@ QtObject {
                * part((below + textBedLift(right) + s.bedClear - s.bedText) / (s.bedClear - s.bedSolid))
     }
     function pageArtVeil(background) { return Qt.rgba(background.r, background.g, background.b, 0.8) }
+    // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`, a share of the width.
+    function pageScrimAt(scrim, x) {
+        const s = pageArt
+        return scrim.a * Math.max(0, Math.min(1, (s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
+    }
     // The colour of an artwork's pixel under that shade: `x` its place as a share of the width, `above` its height over the
     // cover's bottom, `textRight` the text's right end as a share of the width, `rise` how far the text's top is over
     // `bedText`. `t` is a theme snapshot.
@@ -170,8 +175,7 @@ QtObject {
         const part = v => Math.max(0, Math.min(1, v))
         const s = pageArt
         const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
-        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b,
-                              t.heroScrim.a * part((s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
+        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, pageScrimAt(t.heroScrim, x))
         const fade = ground(s.shadeAlpha * part((s.fadeClear - above) / (s.fadeClear - s.fadeSolid)))
         const bed = ground(textBedAt(x, textRight, s.bedText + rise - above))
         return over(bed, over(fade, over(scrim, art)))

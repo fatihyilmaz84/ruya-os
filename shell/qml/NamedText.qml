@@ -2,8 +2,8 @@ import QtQuick
 
 // One line of words with a name from outside in it (`subject`, "" for none): the name gives way, never the words around it
 // (04 section 5, Toast: the title budget; Launch splash: the status line). The line is measured with the name left out, and
-// the name's end is cut to what is left, with no space before the ellipsis, and one ellipsis where the words go on with
-// theirs ("Closing %1…"). When that leaves fewer than `minName` characters, the name does not shrink to an ellipsis: the
+// the name's end is cut to what is left, with no space before the ellipsis, and one ellipsis where the words go on right
+// after a cut name with theirs ("Closing %1…"). When that leaves fewer than `minName` characters, the name does not shrink to an ellipsis: the
 // line stays whole and the Text cuts its own end, as for a line with no name.
 Text {
     id: line
@@ -15,7 +15,9 @@ Text {
     readonly property string shownName: nameMetrics.elidedText.replace(/\s+…$/, "…")
     readonly property bool nameKept: nameAt >= 0 && (shownName === subject || (shownName.indexOf("…") >= 0 && shownName.length - 1 >= minName))
 
-    text: nameKept ? (words.slice(0, nameAt) + shownName + words.slice(nameAt + subject.length)).replace("……", "…") : words
+    readonly property string wordsAfter: words.slice(nameAt + subject.length)
+
+    text: nameKept ? words.slice(0, nameAt) + shownName + (shownName !== subject && wordsAfter.startsWith("…") ? wordsAfter.slice(1) : wordsAfter) : words
     textFormat: Text.PlainText      // it may carry a name a device gave itself: never markup (T-260)
     elide: Text.ElideRight
 

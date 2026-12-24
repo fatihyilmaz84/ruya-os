@@ -429,6 +429,20 @@ Item {
             }
         }
 
+        // What `lowestIn` stands on: from left to right the bed and both scrims only get weaker.
+        function test_no_shade_gets_stronger_to_the_right() {
+            const shades = [["Home's scrim", x => ThemeMath.homeScrimAt(Qt.rgba(0, 0, 0, 1), x)],
+                            ["the game page's scrim", x => ThemeMath.pageScrimAt(Qt.rgba(0, 0, 0, 1), x)]]
+            for (const right of [400, 1056, 1248, 1344, 1536, 1824])
+                for (const below of [-60, 0, 120, 400])
+                    shades.push(["the bed to " + right + ", " + below + " under its top", x => ThemeMath.textBedAt(x, right / 1920, below)])
+            for (const [name, at] of shades) {
+                for (let x = 8; x <= 1920; x += 8)
+                    verify(at(x / 1920) <= at((x - 8) / 1920) + 1e-9, name + " at " + x)
+                verify(at(0) > at(1), name + " is a ramp")
+            }
+        }
+
         function test_the_gate_measures_a_lot() {
             const rows = rowsOf(Themes.snapshot(Themes.byKey("dreamglass")))
             verify(rows.length >= 60, "rows: " + rows.length)

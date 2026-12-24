@@ -149,6 +149,13 @@ Item {
             }
         }
 
+        // A name that fits is written as it is, its own ellipses too.
+        function test_a_names_own_ellipses_stay() {
+            const splash = createTemporaryObject(splashComponent, host, { u: 1, title: "Wait…… What" })
+            enter(splash, tc.splashStates.find(s => s.name === "closing"))
+            compare(findChild(splash, "launchStatus").text, "Closing Wait…… What…")
+        }
+
         // The title gives way only where what shows has no room: a launch has its two lines at 200 % too, until Close comes.
         function test_what_gives_way_and_in_which_order_data() {
             return [{ tag: "100 %, stuck", u: 1, state: "stuck", step: 0 }, { tag: "125 %, stuck", u: 1.25, state: "stuck", step: 0 },
