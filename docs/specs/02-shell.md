@@ -484,7 +484,7 @@ Compared with today a short press costs the time the button is down (about 100 m
 **Acting, and when it asks.** The card asks **only when something would be lost or stopped**; the question is the `PowerConfirm` dialog, Cancel focused, and Cancel or B returns to the card on the same row.
 - **Sleep** acts at once, also over a game: the game sleeps frozen and the console wakes under the Hub (ADR-051); put to sleep from the picker, it wakes on the picker. It asks only while a job runs.
 - **Restart** and **Turn off** ask while an app is open (of any profile, frozen ones too) or a job runs, and act at once otherwise.
-- **A job** is a running Store or `.play` job, a ROM import, a ROM move, or an OS update being downloaded. A paused or queued job does not count. An update that is ready to install does not ask.
+- **A job** is a running Store or `.play` job, a ROM import, a ROM move, or an OS update being downloaded. A paused job does not count. An update that is ready to install does not ask.
 - **Switch profile** never asks: the apps stay, frozen, and jobs go on.
 - The question has at most two sentences of facts, one for apps, one for jobs (more than one job, of any kind, is one sentence). An app of another profile is not named; with nobody signed in no app is.
 - **A service that does not answer** counts as something that runs: the card asks, with the title and "Something may still be running."

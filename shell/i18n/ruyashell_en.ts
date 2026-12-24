@@ -7410,6 +7410,80 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>RunningWork</name>
+    <message>
+        <source>Something may still be running.</source>
+        <translation type="vanished">Something may still be running.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n apps are open. Unsaved progress may be lost.</source>
+        <translation type="vanished">
+            <numerusform>%n app is open. Unsaved progress may be lost.</numerusform>
+            <numerusform>%n apps are open. Unsaved progress may be lost.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>An app is open. Unsaved progress may be lost.</source>
+        <translation type="vanished">An app is open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <source>Another profile has an app open. Unsaved progress may be lost.</source>
+        <translation type="vanished">Another profile has an app open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <source>%1 is open. Unsaved progress may be lost.</source>
+        <translation type="vanished">%1 is open. Unsaved progress may be lost.</translation>
+    </message>
+    <message>
+        <source>Several tasks are running. They wait until the console wakes.</source>
+        <translation type="vanished">Several tasks are running. They wait until the console wakes.</translation>
+    </message>
+    <message>
+        <source>Several tasks are running and have to start again.</source>
+        <translation type="vanished">Several tasks are running and have to start again.</translation>
+    </message>
+    <message>
+        <source>A download is running. It waits until the console wakes.</source>
+        <translation type="vanished">A download is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <source>A download is running and has to start again.</source>
+        <translation type="vanished">A download is running and has to start again.</translation>
+    </message>
+    <message>
+        <source>An installation is running. It waits until the console wakes.</source>
+        <translation type="vanished">An installation is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <source>An installation is running and has to start again.</source>
+        <translation type="vanished">An installation is running and has to start again.</translation>
+    </message>
+    <message>
+        <source>An import is running. It waits until the console wakes.</source>
+        <translation type="vanished">An import is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <source>An import is running and has to start again.</source>
+        <translation type="vanished">An import is running and has to start again.</translation>
+    </message>
+    <message>
+        <source>An update is downloading. It waits until the console wakes.</source>
+        <translation type="vanished">An update is downloading. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <source>An update is downloading. It goes on later.</source>
+        <translation type="vanished">An update is downloading. It goes on later.</translation>
+    </message>
+    <message>
+        <source>A task is running. It waits until the console wakes.</source>
+        <translation type="vanished">A task is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <source>A task is running and has to start again.</source>
+        <translation type="vanished">A task is running and has to start again.</translation>
+    </message>
+</context>
+<context>
     <name>ScreenSaver</name>
     <message>
         <location filename="../qml/ScreenSaver.qml" line="+57"/>

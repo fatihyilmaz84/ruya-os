@@ -93,6 +93,8 @@ public:
     // The service restarts as ruya-gamedata does: its scan is dropped and a running job ends
     // "failed", reason "interrupted", both without a signal; then serviceLost and serviceStarted.
     void restart();
+    // The first half of it, at once: serviceLost only.
+    void loseService();
 
 private:
     struct HeldScan
@@ -107,6 +109,8 @@ private:
     };
 
     template<typename F> void later(F &&reply);
+    // What the old owner of the name leaves behind: no scan, and its running job interrupted.
+    void endOwner();
     // Does `filter` hold for every key it gives (false when the service would refuse the filter)?
     // `taken` gets the records it takes.
     // `managed`: the entries that need a system (system "") are taken too, as ManageList does; the plain calls never take them.

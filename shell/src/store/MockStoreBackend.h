@@ -7,6 +7,8 @@
 #include <QSet>
 #include <QTimer>
 
+#include <functional>
+
 // In-memory store: a catalogue of 12 apps (all sources and controller levels), three installed
 // from the start, two of them with an update: Open Chess adds "all-devices" (reported by getApp
 // only, as the service does), Text Editor adds nothing. An install runs download (0-49) then install
@@ -51,9 +53,11 @@ public:
     // how they ended: status. The app records stay as they are.
     void endJobsUnheard(const QString &status);
     // Tests only: the job table has one more finished job (another client ran it), after the others.
-    void recordFinishedJob(const QString &appId, const QString &kind, const QString &status);
+    void recordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard);
     // Tests only: ask for the job table, but deliver the reply after ms (a slow service).
     void listJobsDelayed(int ms);
+    // One answered (the table as it is now) between the next ending job's last record and its JobFinished.
+    void listJobsAsAJobEnds();
     // Tests only: ask for the job table, and the call fails.
     void listJobsFailing();
     // Tests only: ask for the installed list / the whole catalogue, but deliver the reply (a
@@ -180,6 +184,7 @@ private:
     QList<Job> m_pausedJobs; // paused: in the table, not in the queue
     QMap<QString, DayStat> m_stats; // "YYYY-MM-DD" -> that day's download stats
     QList<StoreJob> m_finishedJobs; // the service's record of jobs that ended
+    std::function<void()> m_answerAsAJobEnds;
     int m_jobCounter = 0;
     int m_pendingJobLists = 0;
     int m_pendingReplies = 0; // installed list and search replies not delivered yet

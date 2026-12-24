@@ -7362,6 +7362,79 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>RunningWork</name>
+    <message>
+        <source>Something may still be running.</source>
+        <translation type="vanished">Hâlâ çalışan bir şey olabilir.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n apps are open. Unsaved progress may be lost.</source>
+        <translation type="vanished">
+            <numerusform>%n uygulama açık. Kaydedilmemiş ilerleme kaybolabilir.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>An app is open. Unsaved progress may be lost.</source>
+        <translation type="vanished">Açık bir uygulama var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <source>Another profile has an app open. Unsaved progress may be lost.</source>
+        <translation type="vanished">Başka bir profilin açık uygulaması var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <source>%1 is open. Unsaved progress may be lost.</source>
+        <translation type="vanished">%1 açık. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <source>Several tasks are running. They wait until the console wakes.</source>
+        <translation type="vanished">Birkaç iş sürüyor. Konsol uyanana kadar beklerler.</translation>
+    </message>
+    <message>
+        <source>Several tasks are running and have to start again.</source>
+        <translation type="vanished">Süren birkaç işin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <source>A download is running. It waits until the console wakes.</source>
+        <translation type="vanished">Bir indirme sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <source>A download is running and has to start again.</source>
+        <translation type="vanished">Süren indirmenin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <source>An installation is running. It waits until the console wakes.</source>
+        <translation type="vanished">Bir kurulum sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <source>An installation is running and has to start again.</source>
+        <translation type="vanished">Süren kurulumun baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <source>An import is running. It waits until the console wakes.</source>
+        <translation type="vanished">Bir içe aktarma sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <source>An import is running and has to start again.</source>
+        <translation type="vanished">Süren içe aktarmanın baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <source>An update is downloading. It waits until the console wakes.</source>
+        <translation type="vanished">Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <source>An update is downloading. It goes on later.</source>
+        <translation type="vanished">Bir güncelleme indiriliyor. Daha sonra devam eder.</translation>
+    </message>
+    <message>
+        <source>A task is running. It waits until the console wakes.</source>
+        <translation type="vanished">Bir iş sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <source>A task is running and has to start again.</source>
+        <translation type="vanished">Süren bir işin baştan başlaması gerekecek.</translation>
+    </message>
+</context>
+<context>
     <name>ScreenSaver</name>
     <message>
         <location filename="../qml/ScreenSaver.qml" line="+57"/>

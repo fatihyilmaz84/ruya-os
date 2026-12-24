@@ -42,6 +42,14 @@ public:
     quint64 listSent();
     void listFailed(quint64 request);
     bool listAnswered(quint64 request, const QList<GameDataJob> &jobs);
+    // Whether the newest ListJobs was answered (false before the first answer, while one is open, after a failure and
+    // after lose()), and whether that changed since last asked.
+    bool known() const { return m_list.known(); }
+    bool takeKnownChange() { return m_list.takeKnownChange(); }
+
+    // The service's name lost its owner: a job that ran is over, "failed" and "interrupted", as its next start will say
+    // (it sends no JobChanged for it).
+    void lose();
 
     // JobChanged: the job's latest record (its final one when `state` is "finished").
     void changed(const GameDataJob &job);

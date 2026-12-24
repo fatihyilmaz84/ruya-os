@@ -1,4 +1,5 @@
 #include "DBusSessionBackend.h"
+#include "../common/DBusRead.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -61,9 +62,15 @@ QList<RunningApp> parseRunning(const QDBusArgument &arg)
 DBusSessionBackend::DBusSessionBackend(QObject *parent)
     : SessionBackend(parent)
     , m_bus(chooseBus())
-    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
+    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this)
 {
-    connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refresh(); });
+    connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &oldOwner, const QString &newOwner) {
+        if (!oldOwner.isEmpty())
+            loseListing();
+        if (!newOwner.isEmpty())
+            refresh();
+    });
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppStarted"), this, SIGNAL(appStarted(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppStopping"), this, SIGNAL(appStopping(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("LaunchFailed"), this,
@@ -76,17 +83,11 @@ DBusSessionBackend::DBusSessionBackend(QObject *parent)
 
 void DBusSessionBackend::refresh()
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListRunning"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Session1 ListRunning failed: %s", qPrintable(reply.errorMessage()));
-            return;
-        }
-        emit runningListed(parseRunning(reply.arguments().constFirst().value<QDBusArgument>()));
-    });
+    const quint64 request = beginListing();
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListRunning")), 0,
+        [this, request](const QDBusArgument &list) { deliverListing(request, parseRunning(list)); },
+        [this, request] { failListing(request); });
 }
 
 void DBusSessionBackend::launch(const QString &appId, const QString &profile)

@@ -41,6 +41,10 @@ class Update : public QObject
     Q_PROPERTY(QVariantMap job READ job NOTIFY jobChanged)
     // True once the service has answered (always, for the mock).
     Q_PROPERTY(bool ready READ isReady NOTIFY statusChanged)
+    // Whether `job` is what the service says: true when the newest word on it arrived (a read of it, or its signal);
+    // false before the first answer, while a read is open, after a failed one and when the service is lost (`job` is
+    // empty then). `ready` never turns false again.
+    Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
 public:
@@ -62,9 +66,12 @@ public:
     bool rollbackAvailable() const { return m_status.rollbackAvailable; }
     QString error() const { return m_status.error; }
     QVariantMap job() const { return m_job; }
-    bool isReady() const { return m_known; }
+    bool isReady() const { return m_ready; }
+    bool isKnown() const { return m_backend->jobKnown(); }
     bool isMock() const { return m_backend->isMock(); }
 
+    // Reads the image job again (GetDownloadJob); `known` says when it is answered.
+    Q_INVOKABLE void refreshJob();
     // Results arrive with requestFinished; the state changes arrive with statusChanged.
     Q_INVOKABLE void check();
     Q_INVOKABLE void download();
@@ -86,6 +93,12 @@ public:
     // still due.
     Q_INVOKABLE void mockRefreshDelayed(int ms);
     Q_INVOKABLE int mockPendingReplies() const;
+    // A read of the image job whose answer comes after ms, one that fails, and the service going (a running download is
+    // cut off: it comes back paused) and coming back.
+    Q_INVOKABLE void mockRefreshJobDelayed(int ms);
+    Q_INVOKABLE void mockRefreshJobFailing();
+    Q_INVOKABLE void mockServiceLost();
+    Q_INVOKABLE void mockServiceRegained();
     Q_INVOKABLE void mockSetUpdateExists(bool exists);
     Q_INVOKABLE void mockSetRollbackAvailable(bool available);
     Q_INVOKABLE void mockFailNextCheck();
@@ -102,6 +115,7 @@ public:
 signals:
     void statusChanged();
     void jobChanged();
+    void knownChanged();
     // restartPending changed: show or remove the notice.
     void restartPendingChanged();
     // method: "check" | "download" | "pauseDownload" | "resumeDownload" | "cancelDownload" |
@@ -111,10 +125,12 @@ signals:
     void stagedReady(const QString &version);
 
 private:
+    void setJob(const QVariantMap &job);
+
     std::unique_ptr<UpdateBackend> m_backend;
     UpdateStatus m_status;
     QVariantMap m_job;
-    bool m_known = false;
+    bool m_ready = false;
     QElapsedTimer m_lastReport;
     bool m_lastAppRunning = false;
 };

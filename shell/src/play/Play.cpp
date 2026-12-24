@@ -55,6 +55,11 @@ Play::Play(std::unique_ptr<PlayBackend> backend, QObject *parent)
         m_jobs.insert(key, QVariantMap{{QStringLiteral("percent"), int(record.percent)}, {QStringLiteral("phase"), record.phase}});
         emit jobsChanged();
     });
+    connect(m_backend.get(), &PlayBackend::recordChanged, this, [this](const StoreJob &record) {
+        m_queue.changed(record);
+        emit queueChanged();
+    });
+    connect(m_backend.get(), &PlayBackend::jobsKnownChanged, this, &Play::knownChanged);
     connect(m_backend.get(), &PlayBackend::jobFinished, this, [this](const QString &key, const QString &status) {
         m_lost.remove(key);
         if (m_jobs.remove(key))
@@ -74,6 +79,8 @@ Play::Play(std::unique_ptr<PlayBackend> backend, QObject *parent)
             m_jobs.clear();
             emit jobsChanged();
         }
+        if (m_queue.clear())
+            emit queueChanged();
         for (const QString &key : keys)
             m_lost.insert(key, jobKeys.key(key));
         for (const QString &key : keys)
@@ -82,6 +89,8 @@ Play::Play(std::unique_ptr<PlayBackend> backend, QObject *parent)
     connect(m_backend.get(), &PlayBackend::jobsListed, this, [this](const QList<StoreJob> &jobs) {
         setAvailable(true);
         // The table is the truth: it replaces what was shown, which may be stale.
+        m_queue.listed(jobs);
+        emit queueChanged();
         QVariantMap running;
         m_listed.clear();
         for (const StoreJob &j : jobs) {
@@ -217,6 +226,11 @@ void Play::refreshSources()
     m_backend->listSources();
 }
 
+void Play::refreshJobs()
+{
+    m_backend->listJobs();
+}
+
 void Play::mockReset()
 {
     if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get())) {
@@ -227,6 +241,8 @@ void Play::mockReset()
         m_requested.clear();
         m_listed.clear();
         emit jobsChanged();
+        if (m_queue.clear())
+            emit queueChanged();
         emit inFlightChanged();
         if (m_developerMode) {
             m_developerMode = false;
@@ -302,6 +318,24 @@ void Play::mockServiceRegained()
         mock->regainService();
 }
 
+void Play::mockListJobsDelayed(int ms)
+{
+    if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))
+        mock->listJobsDelayed(ms);
+}
+
+void Play::mockListJobsAsAJobEnds()
+{
+    if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))
+        mock->listJobsAsAJobEnds();
+}
+
+void Play::mockListJobsFailing()
+{
+    if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))
+        mock->listJobsFailing();
+}
+
 void Play::mockRestartShell()
 {
     if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get())) {
@@ -314,6 +348,8 @@ void Play::mockRestartShell()
             m_jobs.clear();
             emit jobsChanged();
         }
+        if (m_queue.clear())
+            emit queueChanged();
         mock->restartShell();
     }
 }
