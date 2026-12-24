@@ -8287,7 +8287,7 @@ for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit h
     "PASS: ruya-library may not call it" "PASS: ruya-platform may not call it" "PASS: nobody may not call it" \
     "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
     "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
-    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "ALL CHECKS PASSED"; do
+    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "PASS: ruya-session runs again" "ALL CHECKS PASSED"; do
     expect_contains "saves check: $want" "$out" "$want"
 done
 expect_lacks "saves check: no FAIL when all is well" "$out" "FAIL"
@@ -8304,6 +8304,213 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
     expect_contains "saves $sv_mode: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 expect_contains "saves: an unknown mode prints the usage" "$(saves other)" "usage:"
+#@@ section saves-runs
+# RUY-146: vm-saves-check.sh versions, cut and after against a fake of ruya-session, ruya-saves and the agent: one Python
+# file over every tool the check calls, which keeps the home, the cgroups and /proc in a temp folder. FAKE_BUG breaks one
+# fact. The manifests are real files and the inotify watch is the check's own.
+echo "== vm-saves-check.sh versions, cut, after: the runs of the saves agent (RUY-146) =="
+sr="$tmp/saves-runs"; mkdir -p "$sr/bin"
+cat > "$sr/fake.py" <<'PYEOF'
+import json, os, shutil, sys
+sys.stdout.reconfigure(newline="\n")
+world = os.environ["FAKE_WORLD"]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+tool, args = sys.argv[1], sys.argv[2:]
+home = world + "/homes/ruya-p1"
+apps, stores = home + "/.var/app/", home + "/.local/state/ruyaos/saves/"
+units = world + "/cgroup/user.slice/user-1500.slice/user@1500.service/app.slice/"
+state_file = world + "/state.json"
+try:
+    with open(state_file, encoding="utf-8") as f:
+        state = json.load(f)
+except FileNotFoundError:
+    state = {"runs": {}, "n": 0, "service": True, "held": False}
+
+def version(app, reason):
+    state["n"] += 1
+    folder = "%s%s/versions/%d-x" % (stores, app, state["n"])
+    os.makedirs(folder)
+    with open(folder + "/manifest.json", "w", encoding="utf-8") as f:
+        json.dump({"n": state["n"], "reason": reason}, f)
+def write_save(app):
+    os.makedirs(apps + app + "/data", exist_ok=True)
+    state["n"] += 1
+    with open(apps + app + "/data/save.dat", "w", encoding="utf-8") as f:
+        f.write("%d\n" % state["n"])
+def held_unit(app):
+    return units + "ruya-saves-app-" + app + ".service"
+def ended(app, reason):
+    if "none" not in bugs:
+        version(app, "found" if "reason" in bugs else reason)
+
+def session(method, rest):
+    if method == "ListRunning":
+        print("aa{sv} %d %s" % (len(state["runs"]), " ".join('"ruya-app-%s.service"' % a for a in state["runs"])))
+        return
+    if method == "Launch":
+        app = rest[0]
+        if os.path.isdir(held_unit(app)) and "beside" not in bugs:
+            shutil.rmtree(held_unit(app))
+            shutil.rmtree(world + "/proc/77")
+            if "half" in bugs:
+                version(app, "played")
+        write_save(app)
+        state["runs"][app] = "runs"
+        os.makedirs(units + "ruya-app-" + app + ".service", exist_ok=True)
+        print('ss "ok" "ruya-app-%s.service"' % app)
+        return
+    app = rest[0][len("ruya-app-"):-len(".service")]
+    if method in ("Freeze", "Thaw"):
+        state["runs"][app] = "paused" if method == "Freeze" else "runs"
+    elif method == "Kill":
+        state["runs"].pop(app, None)
+        ended(app, "played" if "clean" in bugs else "crashed")
+    elif method == "Stop":
+        state["runs"].pop(app, None)
+        write_save(app)
+        if os.path.exists(apps + app + "/data/big.dat") and not state["held"]:
+            state["held"] = True
+            if "unseen" not in bugs:
+                os.makedirs(held_unit(app))
+                os.makedirs(world + "/proc/77")
+                for path, text in ((held_unit(app) + "/cgroup.procs", "77\n"), (world + "/proc/77/comm", "ruya-saves-agen\n")):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(text)
+        elif not ("lazy" in bugs and state["held"]):
+            ended(app, "played")
+    print('s "ok"')
+
+if tool == "busctl":
+    if "get-property" in args:
+        print('s "%s"' % ("" if "nobody" in bugs else "p1"))
+    elif "org.ruyaos.Session1" in args:
+        at = args.index("call") + 4
+        session(args[at], args[at + 2:])
+    else:  # ListGames, which starts the service: it is told who is signed in, and lists
+        if not state["service"]:
+            state["service"] = True
+            for app, how in state["runs"].items():
+                if how in bugs:
+                    version(app, "played")
+            for app in os.listdir(apps):
+                if app != "com.valvesoftware.Steam" or "walks" in bugs:
+                    os.listdir(apps + app + "/data")
+        print('suaa{sv}aa{sv}a{sv} "ok" 0 0 0 1 "known" b %s' % ("false" if "untold" in bugs else "true"))
+elif tool == "systemctl":
+    if "stop" in args:
+        state["service"] = False
+    elif "show" in args:
+        print("/user.slice/user-1500.slice/user@1500.service/app.slice/" + args[-1])
+    elif "list-units" in args and os.path.isdir(units + args[-1]):
+        print(args[-1] + " loaded active running")
+elif tool == "id":
+    print(1500)
+elif tool == "nsenter":
+    # A run writes its own store, and with a bug one place more.
+    path = args[-1]
+    kinds = {"app": "/.var/app/@FIXTURE_NS@.TestSavesGame", "app2": "/.var/app/@FIXTURE_NS@.TestSavesOther",
+             "store2": "/saves/@FIXTURE_NS@.TestSavesOther", "shm": "/shm/", "cgroup": "/cgroup/"}
+    own = "/saves/@FIXTURE_NS@.TestSavesGame" in path and "blind" not in bugs
+    if own or any(bug in bugs and part in path for bug, part in kinds.items()):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("0")
+    elif "/shm/" not in path:  # its own /dev/shm takes the write, and nobody sees it
+        sys.exit(1)
+elif tool == "flatpak":
+    if args[0] == "install" and "noinstall" in bugs:
+        sys.exit("error: no space")
+elif tool == "sync":  # how many versions there are, and what is flushed
+    made = os.path.join(stores, "@FIXTURE_NS@.TestSavesGame", "versions")
+    with open(world + "/syncs", "a", encoding="utf-8", newline="\n") as f:
+        f.write("%d:%s\n" % (len(os.listdir(made)) if os.path.isdir(made) else 0, " ".join(os.path.basename(a) for a in args)))
+elif tool == "signin":  # what the boot after the cut and its sign-in do
+    app = "@FIXTURE_NS@.TestSavesGame"
+    state["runs"] = {}
+    if "lost" in bugs:
+        shutil.rmtree(stores + app + "/versions")
+    if "nofound" not in bugs:
+        version(app, "found")
+    if "sameboot" not in bugs:
+        with open(world + "/proc/sys/kernel/random/boot_id", "w", encoding="utf-8") as f:
+            f.write("second\n")
+    if "oldsave" in bugs:
+        write_save(app)
+with open(state_file, "w", encoding="utf-8") as f:
+    json.dump(state, f)
+PYEOF
+sed -i "s/@FIXTURE_NS@/$fixture_ns/g" "$sr/fake.py"
+for t in busctl systemctl id nsenter flatpak sync; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sr/fake.py" "$t" > "$sr/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$sr/bin/chown"
+# setpriv <options> [--] <command> and runuser -u <user> -- <command>: the command
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in --) shift; break ;; -u) shift 2 ;; -*) shift ;; *) break ;; esac; done\nexec "$@"\n' > "$sr/bin/setpriv"
+cp "$sr/bin/setpriv" "$sr/bin/runuser"
+chmod +x "$sr/bin/"*
+saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
+    FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
+}
+fresh_world() {
+    rm -rf "${sr:?}/world"
+    mkdir -p "$sr/world/homes/ruya-p1/.var/app" "$sr/world/homes/ruya-p1/.local/state/ruyaos/saves" "$sr/world/shm" "$sr/world/proc/sys/kernel/random"
+    echo first > "$sr/world/proc/sys/kernel/random/boot_id"
+    echo QEMU > "$sr/world/vendor"
+}
+fresh_world
+out="$(saves_runs versions)"
+for want in "PASS: the test apps are installed" "PASS: the game runs and saved" "PASS: its end made a version" "PASS: a played one" \
+    "PASS: a restarted ruya-saves knows the profile while the game runs" "PASS: no version while the game runs" "PASS: no version while the game is paused" \
+    "PASS: an end by a kill makes a crashed one" "PASS: the version run is held at work" "PASS: the run cannot write the app's own folder" \
+    "PASS: the run cannot write another app's folder" "PASS: the run cannot write another app's store" "PASS: the run cannot write the profile's /dev/shm" \
+    "PASS: the run cannot write the cgroup of an app that runs" "PASS: it can write its own store" "PASS: a launch in the middle of it is taken" \
+    "PASS: the run's unit and its agent are gone" "PASS: it left no version" "PASS: the next end makes the version" \
+    "PASS: a list opens the game's folder" "PASS: Steam's folder is not opened" "ALL CHECKS PASSED"; do
+    expect_contains "saves versions: $want" "$out" "$want"
+done
+expect_lacks "saves versions: no FAIL when all is well" "$out" "FAIL"
+left="$(find "$sr/world/homes" "$sr/world/shm" "$sr/world/work" -mindepth 1 2>/dev/null | grep -E 'TestSaves|Steam|probe|/work')"
+expect_contains "saves versions: it leaves nothing behind" "left:$left." "left:."
+for case in "noinstall:FAIL: cannot install the test apps" "none:FAIL: no version after the end" "reason:FAIL: the version is" \
+    "untold:FAIL: a restarted ruya-saves was not told who is signed in while the game runs" "runs:FAIL: a version was made while the game runs" \
+    "paused:FAIL: a version was made while the game is paused" "clean:FAIL: after a kill" "unseen:FAIL: no version run was seen" \
+    "app:FAIL: the run can write the app's own folder" "app2:FAIL: the run can write another app's folder" \
+    "store2:FAIL: the run can write another app's store" "shm:FAIL: the run can write the profile's /dev/shm" \
+    "cgroup:FAIL: the run can write the cgroup of an app that runs" "blind:FAIL: the run cannot write its own store" \
+    "beside:FAIL: the run is still there after the launch" "half:FAIL: the stopped run left a version" "lazy:FAIL: no version after the next end" \
+    "walks:FAIL: Steam's folder was opened"; do
+    fresh_world
+    out="$(FAKE_BUG="${case%%:*}" saves_runs versions)"
+    expect_contains "saves versions: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "saves versions: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+fresh_world
+expect_contains "saves versions: nobody signed in is not run" "$(FAKE_BUG=nobody saves_runs versions)" "SAVES CHECK NOT RUN: nobody is signed in"
+expect_contains "saves after: without a cut it is not run" "$(saves_runs after)" "SAVES CHECK NOT RUN: run 'cut' first"
+# The power cut is for the VM alone: another machine, or one that does not say what it is, is left as it was.
+for maker in "Dell Inc." ""; do
+    fresh_world
+    if [ -n "$maker" ]; then echo "$maker" > "$sr/world/vendor"; else rm "$sr/world/vendor"; fi
+    was="$(cd "$sr/world" && find . | sort)"
+    out="$(saves_runs cut)"; rc=$?
+    expect_contains "saves cut (vendor '$maker'): it is not run" "rc$rc $out" "rc2 SAVES CHECK NOT RUN: 'cut' powers the machine off, and this one is not the QEMU VM (its vendor is '$maker')"
+    [ "$(cd "$sr/world" && find . | sort)" = "$was" ] && pass "saves cut (vendor '$maker'): nothing is installed or written, no power cut" || fail "saves cut (vendor '$maker'): it changed the machine: $(cd "$sr/world" && find . | sort | tr '\n' ' ')"
+done
+for case in ":ALL CHECKS PASSED" "lost:FAIL: the played version is gone" "nofound:FAIL: no found version" "sameboot:FAIL: it is still the same boot" \
+    "oldsave:FAIL: the game's save is not the one before the cut"; do
+    fresh_world
+    out="$(saves_runs cut)"
+    expect_contains "saves cut (${case%%:*}): it says that the machine goes off" "$out" "THE MACHINE GOES OFF"
+    expect_contains "saves cut (${case%%:*}): it passes" "$out" "ALL CHECKS PASSED"
+    # Its power cut comes 3 s after the result: into this world, not into the next one.
+    end=$((SECONDS + 30)); until [ -s "$sr/world/sysrq" ] || [ "$SECONDS" -gt "$end" ]; do sleep 0.2; done
+    expect_contains "saves cut (${case%%:*}): the power goes, without a sync" "sysrq:$(cat "$sr/world/sysrq")" "sysrq:o"
+    expect_contains "saves cut (${case%%:*}): the whole disk is flushed only before there is a version" "$(tr '\n' '|' < "$sr/world/syncs")." "0:|1:save.dat saved before|."
+    FAKE_WORLD="$sr/world" FAKE_BUG="${case%%:*}" "$realpy" "$sr/fake.py" signin
+    out="$(FAKE_BUG="${case%%:*}" saves_runs after)"
+    expect_contains "saves after (${case%%:*}): ${case#*:}" "$out" "${case#*:}"
+done
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"

@@ -1,7 +1,7 @@
 //! A child process with a time limit and its stdout captured (used by `systemd`, which is
 //! Linux-only; kept here so its tests run on every host).
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -9,11 +9,18 @@ use std::time::{Duration, Instant};
 /// most): more is refused, so no child makes this root service buffer without limit.
 pub(crate) const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
-/// How a bounded child ended: its exit code (`None` when a signal ended it) and its stdout.
+/// How a bounded child ended: its exit code (`None` when a signal ended it) and its stdout, byte for byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ran {
     pub code: Option<i32>,
-    pub out: String,
+    pub out: Vec<u8>,
+}
+
+impl Ran {
+    /// Its stdout as text; what is not UTF-8 is replaced.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.out).into_owned()
+    }
 }
 
 /// Runs `args` with its stdout captured, for at most `limit` (then it is killed). The output on
@@ -33,7 +40,7 @@ pub(crate) fn run_bounded(args: &[String], limit: Duration) -> Option<String> {
 /// stdout)`. `None` only when it could not be run or did not exit in time (both logged). A
 /// non-zero exit is not logged: the caller decides what it means.
 pub(crate) fn run_bounded_status(args: &[String], limit: Duration) -> Option<(bool, String)> {
-    run_capped(args, limit, MAX_OUTPUT).map(|ran| (ran.code == Some(0), ran.out))
+    run_capped(args, limit, MAX_OUTPUT).map(|ran| (ran.code == Some(0), ran.text()))
 }
 
 /// The child of `run_bounded_status` with its exit code, and with at most `cap` bytes of stdout:
@@ -41,10 +48,24 @@ pub(crate) fn run_bounded_status(args: &[String], limit: Duration) -> Option<(bo
 /// the cap, so a child that goes on writing ends on the closed pipe or at `limit`. A helper that
 /// runs as a profile user (`steam-probe`) is read with a small cap.
 pub(crate) fn run_capped(args: &[String], limit: Duration, cap: usize) -> Option<Ran> {
+    run_watched(args, None, limit, cap, || ())
+}
+
+/// `run_capped` for a child that is asked on its standard input: it reads `input`, then the end of it. `input` must
+/// fit in a pipe (4 KiB always do), as it is written before anything is read. `watch` is called about every 20 ms
+/// while the child runs, and may take its time: the output is read meanwhile.
+pub(crate) fn run_watched(
+    args: &[String],
+    input: Option<&[u8]>,
+    limit: Duration,
+    cap: usize,
+    mut watch: impl FnMut(),
+) -> Option<Ran> {
     let what = args.join(" ");
+    let stdin = input.map_or_else(Stdio::null, |_| Stdio::piped());
     let mut child = match Command::new(&args[0])
         .args(&args[1..])
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -55,6 +76,12 @@ pub(crate) fn run_capped(args: &[String], limit: Duration, cap: usize) -> Option
             return None;
         }
     };
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        // A child that ended already says so by its exit. Dropped here: the child reads the end.
+        if let Err(err) = stdin.write_all(input) {
+            eprintln!("ruya-session: {what}: its input: {err}");
+        }
+    }
     let reader = child.stdout.take().map(|stdout| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -77,7 +104,7 @@ pub(crate) fn run_capped(args: &[String], limit: Duration, cap: usize) -> Option
                 }
                 return Some(Ran {
                     code: status.code(),
-                    out: String::from_utf8_lossy(&bytes).into_owned(),
+                    out: bytes,
                 });
             }
             Ok(None) if Instant::now() >= deadline => {
@@ -89,7 +116,10 @@ pub(crate) fn run_capped(args: &[String], limit: Duration, cap: usize) -> Option
                 eprintln!("ruya-session: {what}: no answer in {} s", limit.as_secs());
                 return None;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                watch();
+                std::thread::sleep(Duration::from_millis(20));
+            }
             Err(err) => {
                 eprintln!("ruya-session: {what}: {err}");
                 let _ = child.kill();
@@ -115,7 +145,6 @@ mod tests {
         }
         match std::env::var("RUYA_BOUNDED_CHILD").as_deref() {
             Ok("big") => {
-                use std::io::Write;
                 let chunk = vec![b'x'; 1024];
                 let mut out = std::io::stdout().lock();
                 for _ in 0..300 {
@@ -127,6 +156,15 @@ mod tests {
                     }
                 }
                 let _ = out.flush();
+            }
+            Ok("echo") => {
+                // Ends only when its input does.
+                let mut asked = Vec::new();
+                std::io::stdin().read_to_end(&mut asked).expect("stdin");
+                let mut out = std::io::stdout().lock();
+                out.write_all(b"<").expect("stdout");
+                out.write_all(&asked).expect("stdout");
+                out.write_all(b">").expect("stdout");
             }
             Ok("hang") => std::thread::sleep(Duration::from_secs(60)),
             Ok("fail") => {
@@ -184,9 +222,32 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(15), "took too long");
         let ran = run_capped(&child("big"), Duration::from_secs(20), 1024 * 1024).unwrap();
         assert_eq!(
-            ran.out.matches('x').count(),
+            ran.text().matches('x').count(),
             300 * 1024,
             "under the cap is whole"
         );
+
+        // A child is asked on its standard input, whose end it sees; its answer comes back byte for byte.
+        let asked = [&[0xff, 0x00][..], &[b'a'; 4096]].concat();
+        let mut looks = 0;
+        let ran = run_watched(
+            &child("echo"),
+            Some(&asked),
+            Duration::from_secs(20),
+            1024 * 1024,
+            || looks += 1,
+        )
+        .unwrap();
+        assert_eq!(ran.code, Some(0));
+        let want = [&b"<"[..], &asked, &b">"[..]].concat();
+        assert!(
+            ran.out.windows(want.len()).any(|w| w == want),
+            "{} bytes",
+            ran.out.len()
+        );
+        assert!(looks > 0, "nobody watched");
+        // Without one the child reads nothing.
+        let ran = run_capped(&child("echo"), Duration::from_secs(20), 1024 * 1024).unwrap();
+        assert!(ran.text().contains("<>"));
     }
 }
