@@ -1,8 +1,9 @@
 //! The system's user database as the services ask it (NSS: `getpwnam_r`, `getpwuid_r`,
-//! `getgrgid_r`): the passwd record of a user name, the uid of a name, the name of a uid, and
-//! whether a uid or a gid is taken. The one copy of these calls (RUY-1098): `ruya-session`,
-//! `ruya-notifications`, `ruya-platform`, `ruya-profiles` and `ruya-accounts` use it (RUY-1264:
-//! ruya-profiles runs no `getent`). Off Linux there are no Unix users: every lookup answers "no
+//! `getgrgid_r`, `getgrnam_r`): the passwd record of a user name, the uid of a name, the name of a
+//! uid, whether a uid or a gid is taken, and the gid of a group a user is a member of. The one copy
+//! of these calls (RUY-1098): `ruya-session`, `ruya-notifications`, `ruya-platform`,
+//! `ruya-profiles`, `ruya-accounts` and `ruya-devices` use it (RUY-1264: ruya-profiles runs no
+//! `getent`). Off Linux there are no Unix users: every lookup answers "no
 //! such user".
 
 /// The fields of a passwd record that the services read (`struct passwd`, password and shell
@@ -196,6 +197,51 @@ pub fn gid_in_use(_gid: u32) -> Result<bool, i32> {
     Ok(false)
 }
 
+/// The gid of the group `group` when it lists `user` as a member; `Ok(None)` when there is no such
+/// group or it does not (a user's own primary group lists nobody), `Err` (the errno) when the
+/// database could not be asked.
+#[cfg(target_os = "linux")]
+pub fn gid_with_member(group: &str, user: &str) -> Result<Option<u32>, i32> {
+    let Ok(cname) = std::ffi::CString::new(group) else {
+        return Err(libc::EINVAL);
+    };
+    let mut gid = None;
+    nss_lookup(|buf| {
+        // SAFETY: an all-zero `group` is a valid value for getgrnam_r to fill in.
+        let mut grp: libc::group = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call and `buf.len()` is the buffer's real size.
+        let rc = unsafe {
+            libc::getgrnam_r(
+                cname.as_ptr(),
+                &mut grp,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == 0 && !result.is_null() && !grp.gr_mem.is_null() {
+            let mut member = grp.gr_mem;
+            // SAFETY: gr_mem is an array of C strings in `buf` that ends with a null pointer;
+            // `c_field` answers `None` there, which ends the walk.
+            while let Some(name) = c_field(unsafe { *member }) {
+                if name.to_bytes() == user.as_bytes() {
+                    gid = Some(grp.gr_gid);
+                }
+                member = unsafe { member.add(1) };
+            }
+        }
+        (rc, !result.is_null())
+    })?;
+    Ok(gid)
+}
+
+/// Off Linux: no such group.
+#[cfg(not(target_os = "linux"))]
+pub fn gid_with_member(_group: &str, _user: &str) -> Result<Option<u32>, i32> {
+    Ok(None)
+}
+
 /// The shell's Unix user. Its uid is looked up by name (`uid_of`), never assumed.
 pub const SHELL_USER: &str = "ruya-shell";
 
@@ -218,6 +264,32 @@ mod tests {
         let root = passwd_of("root").unwrap().unwrap();
         assert_eq!((root.uid, root.gid, root.home.as_str()), (0, 0, "/root"));
         assert_eq!((uid_in_use(0), gid_in_use(0)), (Ok(true), Ok(true)));
+    }
+
+    /// Against the host's own group file, whatever groups it has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_has_a_gid_for_its_members_only() {
+        let groups = std::fs::read_to_string("/etc/group").unwrap();
+        for line in groups.lines() {
+            let fields: Vec<&str> = line.split(':').collect();
+            let [name, _, gid, members] = fields[..] else {
+                continue;
+            };
+            for member in members.split(',').filter(|m| !m.is_empty()) {
+                assert_eq!(
+                    gid_with_member(name, member),
+                    Ok(gid.parse().ok()),
+                    "{line}"
+                );
+            }
+            assert_eq!(gid_with_member(name, "no such user here"), Ok(None));
+        }
+    }
+
+    #[test]
+    fn a_group_that_does_not_exist_has_no_members() {
+        assert_eq!(gid_with_member("no such group here", "root"), Ok(None));
     }
 
     #[test]

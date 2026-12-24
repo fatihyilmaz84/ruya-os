@@ -677,13 +677,21 @@
       Removable volumes (one per partition or filesystem) and internal volumes that are mounted
       outside the system paths (the OS itself is not listed), internal first, then in a stable
       order. Only removable volumes with a supported filesystem are mounted, by the service, once
-      per plug-in, nosuid,nodev,noexec. One dictionary per volume:
+      per plug-in, nosuid,nodev,noexec; vfat, exfat and ntfs also with folders 0775 and files 0644
+      of ruya-shell and the group ruya-media, so ruya-gamedata may change their folders (ADR-048
+      A42.3). A volume that is already mounted keeps the options it has until it is plugged in again.
+
+      Volume record (a{sv}), keys:
         id           s   stable id, opaque to the shell (e.g. the udisks object name)
         drive        s   the drive this volume lives on (the udisks drive object), opaque to the shell;
                          partitions of one stick share it, so the shell can show one "Drive inserted"
                          for a stick with several partitions
         label        s   display name; the service falls back to the model or "USB drive"
         filesystem   s   "ext4" | "btrfs" | "exfat" | "vfat" | "ntfs" | "unknown" (not supported)
+        fs_uuid      s   the filesystem's own UUID as udisks reads it, "" when unknown. A copy of the
+                         drive has the same one and anyone can set it: it says which drive this
+                         looks like and is no proof of anything. For the console's services; it
+                         never crosses Platform1
         size_bytes   x   total size
         free_bytes   x   free space; 0 when not mounted
         removable    b   true for USB sticks and cards

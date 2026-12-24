@@ -7,15 +7,71 @@
 //! filesystem we know is mounted once, when it first shows up, with `nosuid,nodev,noexec` and
 //! read-write. Read-only was not chosen because people copy saves and screenshots onto a stick;
 //! those three options already make sure nothing on it runs, gets privileges or acts as a device.
-//! A filesystem we do not know is listed but never mounted.
+//! A filesystem without owners of its own (FAT, exFAT, NTFS) is mounted for the group
+//! [`MEDIA_GROUP`], whose members may change its folders (ADR-048 A42.3). A filesystem we do not
+//! know is listed but never mounted.
 
 use crate::log;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 
-/// Mount options for every volume this service mounts (udisks accepts exactly these from an
-/// unprivileged caller).
-pub const MOUNT_OPTIONS: &str = "nosuid,nodev,noexec";
+/// The options of every volume this service mounts.
+const SAFE_OPTIONS: &str = "nosuid,nodev,noexec";
+
+/// The modes of a filesystem without owners: folders 0775, files 0644. The files are ruya-shell's
+/// and only its to write, so ruya-gamedata's fd rule (ADR-048 A10.2) holds on a drive too. `fmask`
+/// also takes the execute bits, which exFAT and NTFS otherwise set on every file (RUY-2233).
+const SHARED_MASKS: &str = "dmask=0002,fmask=0133";
+
+/// The group whose members may change the folders of a drive without owners: ruya-shell, which
+/// mounts it, and ruya-gamedata (`sysusers.d/ruyaos.conf`). udisks takes a `gid=` only from a
+/// caller who is in that group.
+pub const MEDIA_GROUP: &str = "ruya-media";
+
+/// A filesystem this service mounts.
+struct Filesystem {
+    /// udisks' `IdType` and the contract's `filesystem`.
+    name: &'static str,
+    /// It stores an owner and a mode for each file; the mount options cannot set them.
+    owners: bool,
+}
+
+const FILESYSTEMS: &[Filesystem] = &[
+    Filesystem {
+        name: "ext4",
+        owners: true,
+    },
+    Filesystem {
+        name: "btrfs",
+        owners: true,
+    },
+    Filesystem {
+        name: "exfat",
+        owners: false,
+    },
+    Filesystem {
+        name: "vfat",
+        owners: false,
+    },
+    Filesystem {
+        name: "ntfs",
+        owners: false,
+    },
+];
+
+fn known_filesystem(id_type: &str) -> Option<&'static Filesystem> {
+    FILESYSTEMS.iter().find(|f| f.name == id_type)
+}
+
+/// The mount options of a filesystem, `media_gid` being [`MEDIA_GROUP`]'s. Without the group the
+/// player still gets the drive; only ruya-gamedata cannot write to it.
+fn mount_options(filesystem: &Filesystem, media_gid: Option<u32>) -> String {
+    match (filesystem.owners, media_gid) {
+        (true, _) => SAFE_OPTIONS.to_owned(),
+        (false, Some(gid)) => format!("{SAFE_OPTIONS},gid={gid},{SHARED_MASKS}"),
+        (false, None) => format!("{SAFE_OPTIONS},{SHARED_MASKS}"),
+    }
+}
 
 /// Mount points of the running system itself. An internal volume mounted only there is the OS,
 /// not something to show in Settings.
@@ -45,6 +101,8 @@ pub struct RawVolume {
     pub model: String,
     /// `IdType`: "ext4", "vfat", "exfat", "ntfs", "btrfs", ...
     pub id_type: String,
+    /// `IdUUID`; empty when udisks knows none.
+    pub fs_uuid: String,
     pub size_bytes: u64,
     /// Free bytes at the mount point; 0 when not mounted or unreadable.
     pub free_bytes: u64,
@@ -68,6 +126,9 @@ pub struct Volume {
     pub drive: String,
     pub label: String,
     pub filesystem: &'static str,
+    /// The filesystem's own UUID, "" when unknown. It is copied with the drive: no proof of
+    /// anything.
+    pub fs_uuid: String,
     pub size_bytes: i64,
     pub free_bytes: i64,
     pub removable: bool,
@@ -78,14 +139,7 @@ pub struct Volume {
 
 /// The filesystem names of the contract; "unknown" is one we do not mount.
 fn filesystem_of(id_type: &str) -> &'static str {
-    match id_type {
-        "ext4" => "ext4",
-        "btrfs" => "btrfs",
-        "exfat" => "exfat",
-        "vfat" => "vfat",
-        "ntfs" => "ntfs",
-        _ => "unknown",
-    }
+    known_filesystem(id_type).map_or("unknown", |f| f.name)
 }
 
 /// USB sticks, SD cards (an SDIO bus) and drives whose media can be taken out, unless udisks
@@ -130,6 +184,7 @@ pub fn classify(raw: &RawVolume) -> Option<Volume> {
         drive: raw.drive.clone(),
         label: label.to_owned(),
         filesystem,
+        fs_uuid: raw.fs_uuid.clone(),
         size_bytes: i64::try_from(raw.size_bytes).unwrap_or(i64::MAX),
         free_bytes: if mounted {
             i64::try_from(raw.free_bytes).unwrap_or(i64::MAX)
@@ -162,6 +217,8 @@ pub enum UnmountError {
 pub trait Udisks: Send + Sync {
     /// Every block device with a filesystem.
     fn volumes(&self) -> Result<Vec<RawVolume>, String>;
+    /// The gid of [`MEDIA_GROUP`], when the group exists and udisks takes it from this service.
+    fn media_gid(&self) -> Option<u32>;
     /// Mounts with the given comma-separated options. Already mounted counts as success.
     fn mount(&self, id: &str, options: &str) -> Result<(), String>;
     fn unmount(&self, id: &str) -> Result<(), UnmountError>;
@@ -246,6 +303,25 @@ impl<U: Udisks> Storage<U> {
         self.state_lock().list.clone()
     }
 
+    /// Mounts a volume with the options of its filesystem; one we do not know is not mounted.
+    fn mount(&self, id: &str, id_type: &str) -> Result<(), String> {
+        let filesystem = known_filesystem(id_type)
+            .ok_or_else(|| format!("the filesystem {id_type:?} is not supported"))?;
+        let media_gid = if filesystem.owners {
+            None
+        } else {
+            let gid = self.udisks.media_gid();
+            if gid.is_none() {
+                log::warn(&format!(
+                    "no group {MEDIA_GROUP} with this service's user in it: {id} is mounted \
+                     without it, and the ROM collection cannot be kept on it"
+                ));
+            }
+            gid
+        };
+        self.udisks.mount(id, &mount_options(filesystem, media_gid))
+    }
+
     /// Reads udisks again, mounts the removable volumes seen for the first time and returns what
     /// changed. The mounting happens before the list is published, so a volume is announced
     /// already mounted.
@@ -254,18 +330,18 @@ impl<U: Udisks> Storage<U> {
         let mut raws = self.udisks.volumes()?;
         // Decide under the lock, mount after releasing it: a mount is a blocking D-Bus call and
         // ListVolumes must keep answering meanwhile.
-        let to_mount: Vec<String> = {
+        let to_mount: Vec<(String, &str)> = {
             let mut state = self.state_lock();
             raws.iter()
                 .filter_map(classify)
                 .filter(|v| v.removable && v.filesystem != "unknown")
                 .filter(|v| state.seen.insert(v.id.clone()) && !v.mounted)
-                .map(|v| v.id)
+                .map(|v| (v.id, v.filesystem))
                 .collect()
         };
         let mut mounted_any = false;
-        for id in &to_mount {
-            match self.udisks.mount(id, MOUNT_OPTIONS) {
+        for (id, filesystem) in &to_mount {
+            match self.mount(id, filesystem) {
                 Ok(()) => mounted_any = true,
                 Err(err) => log::warn(&format!("mounting {id} failed: {err}")),
             }
@@ -327,15 +403,15 @@ impl<U: Udisks> Storage<U> {
                 state.seen.insert(r.id.clone());
             }
         }
-        let mut done: Vec<&str> = Vec::new();
+        let mut done: Vec<&RawVolume> = Vec::new();
         for r in &mounted {
             match self.udisks.unmount(&r.id) {
-                Ok(()) => done.push(&r.id),
+                Ok(()) => done.push(r),
                 Err(err) => {
                     // Back to how it was: what we unmounted comes back.
-                    for id in done {
-                        if let Err(e) = self.udisks.mount(id, MOUNT_OPTIONS) {
-                            log::warn(&format!("mounting {id} again failed: {e}"));
+                    for back in done {
+                        if let Err(e) = self.mount(&back.id, &back.id_type) {
+                            log::warn(&format!("mounting {} again failed: {e}", back.id));
                         }
                     }
                     return match err {
@@ -372,14 +448,20 @@ struct FakeInner {
     busy: HashSet<String>,
     /// Ids that refuse to mount.
     unmountable: HashSet<String>,
+    /// The gid of [`MEDIA_GROUP`].
+    media_gid: Option<u32>,
     /// Calls, in order: "mount:id:options", "unmount:id", "power-off:id".
     calls: Vec<String>,
 }
+
+/// [`FakeUdisks`]' gid of [`MEDIA_GROUP`].
+const FAKE_MEDIA_GID: u32 = 960;
 
 impl FakeUdisks {
     pub fn new(volumes: Vec<RawVolume>) -> Self {
         let fake = FakeUdisks::default();
         fake.set(volumes);
+        fake.set_media_gid(Some(FAKE_MEDIA_GID));
         fake
     }
 
@@ -404,6 +486,10 @@ impl FakeUdisks {
         }
     }
 
+    pub fn set_media_gid(&self, gid: Option<u32>) {
+        self.inner().media_gid = gid;
+    }
+
     pub fn refuse_mount(&self, id: &str) {
         self.inner().unmountable.insert(id.to_owned());
     }
@@ -416,6 +502,10 @@ impl FakeUdisks {
 impl Udisks for FakeUdisks {
     fn volumes(&self) -> Result<Vec<RawVolume>, String> {
         Ok(self.inner().volumes.clone())
+    }
+
+    fn media_gid(&self) -> Option<u32> {
+        self.inner().media_gid
     }
 
     fn mount(&self, id: &str, options: &str) -> Result<(), String> {
@@ -475,6 +565,7 @@ mod tests {
             label: String::new(),
             model: String::new(),
             id_type: fs.to_owned(),
+            fs_uuid: String::new(),
             size_bytes: 8_000_000_000,
             free_bytes: 0,
             hint_system: false,
@@ -558,8 +649,17 @@ mod tests {
         for fs in ["ext4", "btrfs", "exfat", "vfat", "ntfs"] {
             assert_eq!(filesystem_of(fs), fs);
         }
+        assert_eq!(FILESYSTEMS.len(), 5);
         assert_eq!(filesystem_of("xfs"), "unknown");
         assert_eq!(filesystem_of("ext3"), "unknown");
+    }
+
+    #[test]
+    fn the_filesystems_own_uuid_is_passed_on_and_empty_when_unknown() {
+        let mut r = stick("/b/sdb1", "/d/sdb");
+        assert_eq!(classify(&r).expect("listed").fs_uuid, "");
+        r.fs_uuid = "6257-3969".to_owned();
+        assert_eq!(classify(&r).expect("listed").fs_uuid, "6257-3969");
     }
 
     #[test]
@@ -654,14 +754,51 @@ mod tests {
         assert!(!again.any(), "nothing new: {again:?}");
     }
 
+    /// The options each filesystem of the contract is mounted with (ADR-048 A42.3).
     #[test]
-    fn removable_volumes_are_mounted_nosuid_nodev_noexec() {
+    fn each_filesystem_is_mounted_with_its_options() {
+        let shared = "nosuid,nodev,noexec,gid=960,dmask=0002,fmask=0133";
+        for (fs, want) in [
+            ("ext4", "nosuid,nodev,noexec"),
+            ("btrfs", "nosuid,nodev,noexec"),
+            ("exfat", shared),
+            ("vfat", shared),
+            ("ntfs", shared),
+        ] {
+            let s = storage(vec![raw("/b/sdb1", "/d/sdb", fs)]);
+            s.refresh().expect("refresh");
+            assert_eq!(s.udisks.calls(), [format!("mount:/b/sdb1:{want}")], "{fs}");
+        }
+    }
+
+    /// A filesystem without owners takes its modes from the mount options alone, so one added to
+    /// the table without both masks would open its files or close its folders.
+    #[test]
+    fn every_filesystem_without_owners_sets_both_masks_with_and_without_the_group() {
+        for fs in FILESYSTEMS {
+            for gid in [Some(960), None] {
+                let options = mount_options(fs, gid);
+                let has = |key: &str| options.split(',').any(|o| o.starts_with(key));
+                let owners = matches!(fs.name, "ext4" | "btrfs");
+                assert_eq!(fs.owners, owners, "{}", fs.name);
+                assert_eq!(has("dmask="), !owners, "{} {options}", fs.name);
+                assert_eq!(has("fmask="), !owners, "{} {options}", fs.name);
+                assert_eq!(has("gid="), !owners && gid.is_some(), "{options}");
+                assert!(options.starts_with(SAFE_OPTIONS), "{options}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_media_group_the_drive_is_still_mounted() {
         let s = storage(vec![stick("/b/sdb1", "/d/sdb")]);
+        s.udisks.set_media_gid(None);
         s.refresh().expect("refresh");
         assert_eq!(
             s.udisks.calls(),
-            ["mount:/b/sdb1:nosuid,nodev,noexec".to_owned()]
+            ["mount:/b/sdb1:nosuid,nodev,noexec,dmask=0002,fmask=0133"]
         );
+        assert!(s.list()[0].mounted);
     }
 
     #[test]
@@ -740,6 +877,9 @@ mod tests {
             fn volumes(&self) -> Result<Vec<RawVolume>, String> {
                 self.fake.volumes()
             }
+            fn media_gid(&self) -> Option<u32> {
+                self.fake.media_gid()
+            }
             fn mount(&self, id: &str, options: &str) -> Result<(), String> {
                 let storage = self.storage.lock().expect("lock").upgrade().expect("alive");
                 let (tx, rx) = mpsc::channel();
@@ -808,7 +948,14 @@ mod tests {
         assert_eq!(s.eject("/b/sdb1"), Status::Busy);
         s.refresh().expect("after");
         assert!(s.list().iter().all(|v| v.mounted), "{:?}", s.list());
-        assert!(!s.udisks.calls().iter().any(|c| c.starts_with("power-off")));
+        let calls = s.udisks.calls();
+        assert!(!calls.iter().any(|c| c.starts_with("power-off")));
+        let first: Vec<&String> = calls
+            .iter()
+            .filter(|c| c.starts_with("mount:/b/sdb1:"))
+            .collect();
+        assert_eq!(first.len(), 2, "{calls:?}");
+        assert_eq!(first[0], first[1], "back with the options it had");
     }
 
     #[test]

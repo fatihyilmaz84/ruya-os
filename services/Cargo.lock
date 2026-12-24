@@ -1496,6 +1496,7 @@ dependencies = [
  "ruya-ids",
  "ruya-pads",
  "ruya-sysinfo",
+ "ruya-users",
  "serde",
  "serde_json",
  "tempfile",

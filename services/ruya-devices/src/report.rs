@@ -173,6 +173,7 @@ mod tests {
             label: "STICK".to_owned(),
             model: "Stick".to_owned(),
             id_type: "vfat".to_owned(),
+            fs_uuid: String::new(),
             size_bytes: 1_000_000,
             free_bytes: 500_000,
             hint_system: false,
