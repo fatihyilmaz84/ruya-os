@@ -22,7 +22,7 @@ use libflatpak::{gio, glib};
 
 use crate::app::{valid_branch, valid_commit, valid_remote_name};
 use crate::flatpak::{
-    classify_error, installed_ref_of, metadata_to_check, reserved_refusal, Cancel, FlatpakError,
+    classify_error, deploys_of, installed_ref_of, reserved_refusal, Cancel, Deploy, FlatpakError,
     InstalledRef, Operation, Phase, Progress, Ready, ResolvedOp, Tally,
 };
 use ruya_flatpak::reserved::{ReservedRefs, RESERVED_REFS};
@@ -35,9 +35,9 @@ const UPDATE_MS: u32 = 500;
 /// What the transaction's thread sends to the caller's.
 enum Report {
     Progress(Progress),
-    /// The `ready` signal's metadata texts (`metadata_to_check`) and where the caller's answer
+    /// The `ready` signal's versions (`deploys_of`) and where the caller's answer
     /// goes; the signal handler waits for it.
-    Ready(Vec<String>, Sender<Result<(), String>>),
+    Ready(Vec<Deploy>, Sender<Result<(), FlatpakError>>),
 }
 
 /// Runs `op` to its end. `cancel` stops it (`FlatpakError::Cancelled`): libflatpak leaves the
@@ -67,8 +67,8 @@ pub fn run(
     for report in rx {
         match report {
             Report::Progress(report) => progress(report),
-            Report::Ready(metadata, answer) => {
-                let _ = answer.send(metadata.iter().try_for_each(|m| ready(m)));
+            Report::Ready(deploys, answer) => {
+                let _ = answer.send(deploys.iter().try_for_each(&mut *ready));
             }
         }
     }
@@ -134,6 +134,10 @@ fn resolved(operation: &libflatpak::TransactionOperation) -> ResolvedOp {
         deploys: !matches!(operation.operation_type(), Type::Uninstall),
         skipped: operation.is_skipped(),
         metadata: operation.metadata().map(|k| k.to_data().to_string()),
+        commit: operation
+            .commit()
+            .map(|c| c.to_string())
+            .unwrap_or_default(),
     }
 }
 
@@ -172,7 +176,7 @@ fn transact(
     // The first fatal error an operation reported (run() then only says it was aborted).
     let first_error: Rc<RefCell<Option<glib::Error>>> = Rc::default();
     // Why the ready hook stopped the transaction (run() then only says it was aborted).
-    let ready_error: Rc<RefCell<Option<String>>> = Rc::default();
+    let ready_error: Rc<RefCell<Option<FlatpakError>>> = Rc::default();
     // The image's reserved refs, read once per transaction; a file that cannot be read refuses
     // every deploy (`reserved_refusal`).
     let reserved = ReservedRefs::read(std::path::Path::new(RESERVED_REFS));
@@ -185,14 +189,16 @@ fn transact(
             let operations = t.operations();
             let ops: Vec<ResolvedOp> = operations.iter().map(resolved).collect();
             let answer = reserved_refusal(reserved.as_ref().map_err(String::as_str), &ops)
-                .and_then(|()| metadata_to_check(&app, &ops))
-                .and_then(|metadata| {
+                .and_then(|()| deploys_of(&app, &ops))
+                .map_err(FlatpakError::Other)
+                .and_then(|deploys| {
+                    let gone = |what: &str| {
+                        FlatpakError::Other(format!("the transaction's caller {what}"))
+                    };
                     let (answer_tx, answer_rx) = mpsc::channel();
-                    tx.send(Report::Ready(metadata, answer_tx))
-                        .map_err(|_| "the transaction's caller is gone".to_owned())?;
-                    answer_rx
-                        .recv()
-                        .map_err(|_| "the transaction's caller did not answer".to_owned())?
+                    tx.send(Report::Ready(deploys, answer_tx))
+                        .map_err(|_| gone("is gone"))?;
+                    answer_rx.recv().map_err(|_| gone("did not answer"))?
                 });
             if let Err(reason) = answer {
                 *ready_error.borrow_mut() = Some(reason);
@@ -260,11 +266,11 @@ fn transact(
         Err(err) if err.matches(gio::IOErrorEnum::Cancelled) || cancellable.is_cancelled() => {
             Err(FlatpakError::Cancelled)
         }
-        // The hook's own reason, not libflatpak's "Aborted by user".
-        Err(_) if ready_error.borrow().is_some() => Err(FlatpakError::Other(
-            ready_error.borrow_mut().take().unwrap_or_default(),
-        )),
         Err(err) => {
+            // The hook's own reason, not libflatpak's "Aborted by user".
+            if let Some(reason) = ready_error.borrow_mut().take() {
+                return Err(reason);
+            }
             let first = first_error.borrow_mut().take();
             Err(mapped(first.as_ref().unwrap_or(&err)))
         }

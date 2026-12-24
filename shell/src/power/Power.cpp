@@ -77,6 +77,12 @@ void Power::mockSetCapabilities(const QString &suspend, const QString &restart, 
         mock->setCapabilities(suspend, restart, poweroff);
 }
 
+void Power::mockFailOnce(int ms)
+{
+    if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get()))
+        mock->failOnce(ms);
+}
+
 void Power::mockReset()
 {
     if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get()))

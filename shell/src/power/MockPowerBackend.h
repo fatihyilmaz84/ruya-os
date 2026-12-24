@@ -17,6 +17,8 @@ public:
 
     // Test hook (reached through Power.mockSetCapabilities).
     void setCapabilities(const QString &suspend, const QString &restart, const QString &poweroff);
+    // A refresh() whose calls fail after `ms` (logind not there yet, or a timeout): "na" for all three, until the next one.
+    void failOnce(int ms);
 
 private:
     QString m_suspend = QStringLiteral("yes");

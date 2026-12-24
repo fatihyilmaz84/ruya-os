@@ -8,7 +8,7 @@ import RuyaShell
 // it, and a message line. Opened with params { id }.
 //
 // Leaving: Back pressed twice (the second press within 1000 ms of the first) or held 1000 ms. Nothing
-// else leaves: every other key is taken here, except Guide, which opens the Hub as usual (the
+// else leaves: every other key is taken here; Guide never comes here and opens the Hub as usual (the
 // service ends the test on the route change; it starts again when the route is "shell" or "overlay" again). One
 // Back press only says "Press [back] again to leave." and shows on the drawing like any button. When
 // the service ends the test after 2 minutes without input the page closes with the toast "Button
@@ -154,19 +154,12 @@ Page {
         onTriggered: page.leave()
     }
 
-    // The Guide keys of KeyRouter::isGuideKey (C++, not reachable from a page): they bubble to the shell.
-    function isGuide(key) {
-        return key === Qt.Key_HomePage || key === Qt.Key_Super_L || key === Qt.Key_Super_R || key === Qt.Key_Meta
-    }
-
     FocusScope {
         id: catcher
         objectName: "buttonTestKeys"
         anchors.fill: parent
         focus: true
         Keys.onPressed: event => {
-            if (page.isGuide(event.key))
-                return                          // the Hub opens as usual
             event.accepted = true
             if (!BackKey.isBack(event.key) || event.isAutoRepeat)
                 return
@@ -178,8 +171,6 @@ Page {
             holdTimer.restart()
         }
         Keys.onReleased: event => {
-            if (page.isGuide(event.key))
-                return
             event.accepted = true
             if (BackKey.isBack(event.key) && !event.isAutoRepeat)
                 holdTimer.stop()

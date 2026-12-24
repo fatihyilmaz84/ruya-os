@@ -179,6 +179,7 @@ You answer a request as the player would, without a shell: `$mock answer once 00
 | The game does not see the controller | Not built for profile games yet (B-006): [Controller input](controller-input.md) |
 | No sound | Not built for profile games yet (B-007): [Audio and video](audio-and-video.md) |
 | Install fails with `missing-runtime` | The machine is offline or cannot reach Flathub; the runtime is fetched on install |
+| Install or update ends `refused` | Your app asks for a folder and one below it, or for more than an app's override may hold; the journal of `ruya-store` names it. See [Permissions and sandbox](permissions-and-sandbox.md) |
 | Install fails with `signature` | The remote is unsigned or its key is wrong; see [Publishing](publishing.md) |
 | `AppExited` says `killed` | The game ignored `SIGTERM` for 30 seconds, the player chose Force quit (offered from 5 s on), or something else killed it; fix the save and exit path so it is done within 5 s |
 | Saves are gone after reinstalling | The data was deleted ("also delete my data" on uninstall), or the game wrote saves in the cache directory; [Saves and data](saves-and-data.md) |

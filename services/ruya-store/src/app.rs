@@ -62,6 +62,9 @@ pub enum JobStatus {
     Signature,
     MissingRuntime,
     DiskFull,
+    /// The app asks for something this console does not give (`refused::RefusedFor`): trying
+    /// again changes nothing.
+    Refused,
     /// CancelJob reached the job before Flatpak deployed anything.
     Cancelled,
 }
@@ -75,6 +78,7 @@ impl JobStatus {
             JobStatus::Signature => "signature",
             JobStatus::MissingRuntime => "missing-runtime",
             JobStatus::DiskFull => "disk-full",
+            JobStatus::Refused => "refused",
             JobStatus::Cancelled => "cancelled",
         }
     }
@@ -87,6 +91,7 @@ impl JobStatus {
             "signature" => JobStatus::Signature,
             "missing-runtime" => JobStatus::MissingRuntime,
             "disk-full" => JobStatus::DiskFull,
+            "refused" => JobStatus::Refused,
             "cancelled" => JobStatus::Cancelled,
             _ => return None,
         })

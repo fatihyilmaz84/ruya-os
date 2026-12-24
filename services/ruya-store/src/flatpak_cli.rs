@@ -12,8 +12,9 @@ use std::process::{Command, Stdio};
 
 use crate::app::valid_remote_name;
 use crate::flatpak::{
-    classify_error, parse_ids, parse_installed, parse_remote_ls, parse_remotes, Appstream, Cancel,
-    Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready, RemoteApp, RemoteInfo, NO_KEY,
+    classify_error, parse_installed, parse_remote_ls, parse_remotes, parse_updates, Appstream,
+    AvailableUpdate, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready,
+    RemoteApp, RemoteInfo, NO_KEY,
 };
 use ruya_flatpak::valid_app_id;
 
@@ -124,15 +125,15 @@ impl Flatpak for FlatpakCli {
         .map(|text| parse_installed(&text))
     }
 
-    fn updates(&self) -> Result<Vec<String>, String> {
+    fn updates(&self) -> Result<Vec<AvailableUpdate>, String> {
         output(&[
             "remote-ls",
             "--system",
             "--app",
             "--updates",
-            "--columns=application",
+            "--columns=application,commit",
         ])
-        .map(|text| parse_ids(&text))
+        .map(|text| parse_updates(&text))
     }
 
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {

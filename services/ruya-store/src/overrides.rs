@@ -494,16 +494,39 @@ pub fn render_beside(
 /// ([`render_beside`]): every withdrawal of `over`, the override there now, stays. One over
 /// [`DEPLOY_MAX`] is an error: each version leaves its own negations behind, and there must stay
 /// room for a later floor.
-pub fn render_for_deploy(metadata: &str, running: &str, over: &str) -> Result<String, String> {
-    let keyfile = render_beside(metadata, running, over, &read(over)?.withdrawal_args())?;
+pub fn render_for_deploy(metadata: &str, running: &str, over: &str) -> Result<String, DeployError> {
+    let kept = read(over)
+        .map_err(DeployError::Unreadable)?
+        .withdrawal_args();
+    let keyfile = render_beside(metadata, running, over, &kept).map_err(DeployError::Unreadable)?;
     if keyfile.len() > DEPLOY_MAX {
-        return Err(format!(
-            "it would be {} bytes, more than the {DEPLOY_MAX} an override may have before a deploy \
-             (resetting the app's permissions drops what earlier versions left)",
-            keyfile.len()
-        ));
+        return Err(DeployError::TooLong(keyfile.len()));
     }
     Ok(keyfile)
+}
+
+/// Why [`render_for_deploy`] has no override for a version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeployError {
+    /// Its length in bytes, over [`DEPLOY_MAX`].
+    TooLong(usize),
+    /// The metadata or the override cannot be read, in words.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for DeployError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // A restore writes the override anew from the floor and the keys that stay withdrawn.
+            DeployError::TooLong(bytes) => write!(
+                f,
+                "it would be {bytes} bytes, more than the {DEPLOY_MAX} an override may have before \
+                 a deploy (restoring one withdrawn permission drops what earlier versions left and \
+                 keeps the others withdrawn; a reset gives all of them back)"
+            ),
+            DeployError::Unreadable(why) => f.write_str(why),
+        }
+    }
 }
 
 /// [`render`] for an installed app, whose metadata is `installed`. While a job is about to deploy
@@ -1289,7 +1312,10 @@ mod tests {
         for item in LONGEST {
             let app = at_the_cap(item);
             let err = render_for_deploy(&app, "", &full).unwrap_err();
-            assert!(err.contains("before a deploy"), "{err}");
+            assert!(
+                matches!(err, DeployError::TooLong(n) if n > DEPLOY_MAX),
+                "{err}"
+            );
             let up = bring_up(&app, None, &full)
                 .unwrap()
                 .expect("a floor to add");

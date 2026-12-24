@@ -358,7 +358,7 @@ Item {
             tryVerify(() => find("systemActions").activeFocus)
             compare(find("systemPanel").powerMode, false)
             wait(Theme.guideHoldMs + 400)
-            compare(find("systemPanel").powerMode, false, "released before the hold time")
+            verify(!find("powerCard").shown, "released before the hold time")
             verify(find("systemActions").activeFocus)
         }
 
@@ -373,30 +373,27 @@ Item {
         function test_super_long_press(data) {
             keyPress(data.key)
             verify(!find("systemPanel").open, "the press opens nothing")
-            tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
+            tryVerify(() => find("powerCard").activeFocus, Theme.guideHoldMs + 2000)
             keyRelease(data.key)
             wait(100)
-            verify(find("systemPanel").open, "releasing after the hold does not close it")
-            compare(find("systemActions").count, 5)    // Sleep, Restart, Turn off, Switch profile, Back (T-471)
+            verify(find("powerCard").activeFocus, "releasing after the hold does not close it")
         }
 
-        function test_super_short_press_does_not_open_power_choices() {
+        function test_super_short_press_does_not_open_the_power_card() {
             keyPress(Qt.Key_Super_L)
             keyRelease(Qt.Key_Super_L)
             tryVerify(() => find("systemActions").activeFocus)
             wait(Theme.guideHoldMs + 400)
-            compare(find("systemPanel").powerMode, false, "released before the hold time")
+            verify(!find("powerCard").shown, "released before the hold time")
         }
 
         function test_guide_long_press() {
             keyPress(Qt.Key_HomePage)
             verify(!find("systemPanel").open, "the press opens nothing")
-            tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
-            tryVerify(() => find("systemActions").activeFocus, 2000, "the overlay opens with the focus")
+            tryVerify(() => find("powerCard").activeFocus, Theme.guideHoldMs + 2000, "the card opens with the focus")
             keyRelease(Qt.Key_HomePage)
             wait(100)
-            verify(find("systemPanel").open, "releasing after the hold does not close it")
-            compare(find("systemActions").count, 5)    // Sleep, Restart, Turn off, Switch profile, Back (T-471)
+            verify(find("powerCard").activeFocus, "releasing after the hold does not close it")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Restart
             tryVerify(() => find("overlayPowerConfirm").shown)
@@ -405,7 +402,7 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Power, "lastAction", "restart")
-            tryVerify(() => !find("systemPanel").open, 2000, "the overlay closes after Confirm")
+            tryVerify(() => !find("powerCard").shown, 2000, "the card closes after Confirm")
             tryVerify(() => find("homePlay").activeFocus, 2000, "focus returns to the shelf")
         }
 

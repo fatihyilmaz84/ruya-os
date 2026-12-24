@@ -39,12 +39,13 @@ void DBusPowerBackend::refresh()
         int left = 3;
     };
     auto state = std::make_shared<Pending>();
+    const quint64 request = beginRefresh();
     const QStringList methods{QStringLiteral("CanSuspend"), QStringLiteral("CanReboot"),
                               QStringLiteral("CanPowerOff")};
     for (int i = 0; i < methods.size(); ++i) {
         auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, methods.at(i));
         auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, state, i](QDBusPendingCallWatcher *w) {
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, state, request, i](QDBusPendingCallWatcher *w) {
             w->deleteLater();
             QDBusPendingReply<QString> reply = *w;
             if (reply.isValid())
@@ -52,7 +53,7 @@ void DBusPowerBackend::refresh()
             else
                 qWarning("ruya-shell: login1 Can* failed: %s", qPrintable(reply.error().message()));
             if (--state->left == 0)
-                emit capabilities(state->answers.at(0), state->answers.at(1), state->answers.at(2));
+                deliverCapabilities(request, state->answers.at(0), state->answers.at(1), state->answers.at(2));
         });
     }
 }

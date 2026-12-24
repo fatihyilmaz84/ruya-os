@@ -96,15 +96,15 @@ QtObject {
     property int endKey: 0
 
     // A key press, before the view's own keys. While an element is lifted it moves, drops or cancels, and every other key is
-    // taken, so nothing under it acts. Only Guide is left to the Shell; the Hub then takes the focus, which cancels. False:
-    // the view's to handle (nothing is lifted), or Guide.
+    // taken, so nothing under it acts. Guide never comes here; the Hub or the power card then takes the focus, which cancels.
+    // False: the view's to handle (nothing is lifted).
     function press(event) {
         if (event.isAutoRepeat && event.key === endKey) {
             event.accepted = true
             return true
         }
         endKey = 0
-        if (lifted === "" || guide.isGuideKey(event.key))
+        if (lifted === "")
             return false
         if (event.key === previousKey || event.key === nextKey) {
             if (step(event.key === nextKey ? 1 : -1))
@@ -128,9 +128,6 @@ QtObject {
                           : qsTr("%5, moving, %1 of %2. Up and down to move, %3 to drop, %4 to cancel", "%5: a row of Home, at place %1 of %2; %3 and %4: buttons")
         return text.arg(place).arg(count).arg(button("accept")).arg(button("back")).arg(name)     // the name last: it may hold a "%1"
     }
-
-    // For its table of the Guide keys only.
-    property KeyRouter guide: KeyRouter {}
 
     function change(next) {
         gliding = true

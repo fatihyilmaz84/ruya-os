@@ -41,6 +41,14 @@ void KeyRouter::setSwallowInput(bool swallow)
     emit swallowInputChanged();
 }
 
+void KeyRouter::setTakeGuide(bool take)
+{
+    if (m_takeGuide == take)
+        return;
+    m_takeGuide = take;
+    emit takeGuideChanged();
+}
+
 void KeyRouter::setCaptureKeys(bool capture)
 {
     if (m_captureKeys == capture)
@@ -142,7 +150,7 @@ bool KeyRouter::eventFilter(QObject *watched, QEvent *event)
     }
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
-    if (!m_captureKeys && !appHasFocus())
+    if (!m_captureKeys && !m_takeGuide && !appHasFocus())
         return false;
     auto *key = static_cast<QKeyEvent *>(event);
     if (isGuideKey(key->key())) {

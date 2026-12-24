@@ -24,14 +24,13 @@ import RuyaShell
 // The host's side: request, requestId, seq, appId, pending, ready, allowed, appName, shown, present(), modalHints, as
 // AccessCard's.
 //
-// Modal: every key is taken, but Guide (`guideKey`), which answers `cancel` and goes on to the Shell (the Hub opens).
+// Modal: every key is taken. Guide never comes here: when it opens the Hub, the host answers `cancel` (RomDoorHost.hubOpened).
 FocusScope {
     id: picker
 
     property real u: 1
     property bool shown: false
     property string appName: ""
-    property var guideKey: null      // function (key) -> bool
     // The current hash request that several entries match, with what the access card read for it (the host's):
     // { request, matches, systems }, or null.
     property var severalHash: null
@@ -659,14 +658,9 @@ FocusScope {
         cancel()
     }
 
-    // Every key but Guide stops here (Guide answers `cancel` first). Back is `cancel`, once per press; Up/Down move
+    // Every key stops here. Back is `cancel`, once per press; Up/Down move
     // between Search, the rows and Share; Left/Right between a message's buttons; Start shares (several).
     Keys.onPressed: event => {
-        if (picker.guideKey && picker.guideKey(event.key)) {
-            ControlState.once(event, picker.cancel)
-            event.accepted = false          // on to the Shell: the Hub opens
-            return
-        }
         if (BackKey.isBackOrBackspace(event.key)) {
             ControlState.once(event, picker.back)
             return
