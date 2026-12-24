@@ -3,6 +3,7 @@
 #include "PowerBackend.h"
 
 #include <QDBusConnection>
+#include <QDBusServiceWatcher>
 
 // Client of org.freedesktop.login1.Manager on the system bus. Actions are called with
 // interactive=false: the polkit rule shipped in the image (50-ruyaos-power.rules) lets the
@@ -20,4 +21,5 @@ public:
 
 private:
     QDBusConnection m_bus;
+    QDBusServiceWatcher m_watcher;
 };

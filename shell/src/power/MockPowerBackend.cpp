@@ -26,7 +26,18 @@ void MockPowerBackend::failOnce(int ms)
 // Asynchronous like the real service, so QML behaves the same with either backend.
 void MockPowerBackend::perform(const QString &action)
 {
-    QTimer::singleShot(0, this, [this, action] { emit finished(action, true, QString()); });
+    QTimer::singleShot(0, this, [this, action] {
+        if (m_goesDown)
+            emit preparing(true);
+        emit finished(action, true, QString());
+    });
+}
+
+void MockPowerBackend::setGoesDown(bool on)
+{
+    m_goesDown = on;
+    if (!on)
+        emit preparing(false);
 }
 
 void MockPowerBackend::setCapabilities(const QString &suspend, const QString &restart, const QString &poweroff)

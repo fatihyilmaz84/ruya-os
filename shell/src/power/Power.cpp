@@ -26,7 +26,11 @@ Power::Power(std::unique_ptr<PowerBackend> backend, QObject *parent)
                     emit capabilitiesChanged();
                 }
             });
-    connect(m_backend.get(), &PowerBackend::finished, this, &Power::done);
+    connect(m_backend.get(), &PowerBackend::finished, this, [this](const QString &action, bool ok, const QString &error) {
+        setUnderWay(m_unanswered - 1, m_preparing);
+        emit done(action, ok, error);
+    });
+    connect(m_backend.get(), &PowerBackend::preparing, this, [this](bool under) { setUnderWay(m_unanswered, under); });
     m_backend->refresh();
 }
 
@@ -68,7 +72,17 @@ void Power::perform(const QString &action)
     m_lastAction = action;
     ++m_actionCount;
     emit lastActionChanged();
+    setUnderWay(m_unanswered + 1, m_preparing);
     m_backend->perform(action);
+}
+
+void Power::setUnderWay(int unanswered, bool preparing)
+{
+    const bool was = busy();
+    m_unanswered = unanswered;
+    m_preparing = preparing;
+    if (busy() != was)
+        emit busyChanged();
 }
 
 void Power::mockSetCapabilities(const QString &suspend, const QString &restart, const QString &poweroff)
@@ -83,10 +97,18 @@ void Power::mockFailOnce(int ms)
         mock->failOnce(ms);
 }
 
-void Power::mockReset()
+void Power::mockGoesDown(bool on)
 {
     if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get()))
+        mock->setGoesDown(on);
+}
+
+void Power::mockReset()
+{
+    if (auto *mock = qobject_cast<MockPowerBackend *>(m_backend.get())) {
         mock->setCapabilities(QStringLiteral("yes"), QStringLiteral("yes"), QStringLiteral("yes"));
+        mock->setGoesDown(false);
+    }
     if (!m_mockVerified) {
         m_mockVerified = true;
         emit capabilitiesChanged();

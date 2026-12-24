@@ -21,8 +21,11 @@
 # `vm-session-check.sh display` first (it installs test.ruyaos.fixture.TestWaylandClient) and do NOT run `display-clean` after
 # it (that removes the app); the script asks the guest for the app before it does anything and stops with that message
 # when it is not installed. Not with -Shutdown, which locks the console (a Lock takes the pads).
+# -Jobs (RUY-2118): before the reboot `vm-store-check.sh reboot-jobs` (a paused, a running and a queued install from a slow
+# local remote), after it `vm-store-check.sh reboot-jobs-verify` (the running and the queued one ended "interrupted", the
+# paused one is still paused, nothing is installed, `ostree fsck` is clean). Needs no profile.
 # Exits with smoke-test.ps1's result (0 = the shell became ready on the new boot); with
-# -SavedOutput also 1 when the saved output is not the default again, with -Shutdown or -PadShutdown
+# -SavedOutput also 1 when the saved output is not the default again, with -Shutdown, -PadShutdown or -Jobs
 # also 1 when either half printed a FAIL line.
 param(
     [string]$Disk = "output\qcow2\drill.qcow2",
@@ -30,11 +33,12 @@ param(
     [switch]$SavedOutput,
     [switch]$Shutdown,
     [switch]$PadShutdown,
+    [switch]$Jobs,
     [switch]$Audio,
     [string]$Key = (Join-Path $env:USERPROFILE ".ssh\ruyaos_dev")
 )
 $ErrorActionPreference = "Continue"
-if ($Shutdown -and $PadShutdown) { throw "-Shutdown and -PadShutdown each need their own reboot: run them one after the other" }
+if (@($Shutdown, $PadShutdown, $Jobs | Where-Object { $_ }).Count -gt 1) { throw "-Shutdown, -PadShutdown and -Jobs each need their own reboot: run them one after the other" }
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 # A scratch known_hosts: every fresh disk has a new host key, and the ssh on PATH here may be
@@ -47,12 +51,13 @@ if ($SavedOutput) {
     scp @scp (Join-Path $PSScriptRoot "vm-saved-output-check.sh") root@127.0.0.1:/root/ 2>$null | Out-Null
     ssh @o root@127.0.0.1 "bash /root/vm-saved-output-check.sh choose" 2>$null
 }
-# The two halves around the reboot: `shutdown` before it, `shutdown-verify` after it, of this script, which
-# needs these files in /root.
+# The two halves around the reboot: the mode before it and `<mode>-verify` after it, of this script, which needs these
+# files in /root.
 $halves = $null
-if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; files = @("vm-session-check.sh"); lib = $true } }   # its shutdown can build the test repository (RUY-1515)
+if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; mode = "shutdown"; files = @("vm-session-check.sh"); lib = $true } }   # its shutdown can build the test repository (RUY-1515)
+if ($Jobs) { $halves = @{ script = "vm-store-check.sh"; mode = "reboot-jobs"; files = @("vm-store-check.sh") } }
 if ($PadShutdown) {
-    $halves = @{ script = "vm-input-check.sh"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm-inject-key.py") }
+    $halves = @{ script = "vm-input-check.sh"; mode = "shutdown"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm-inject-key.py") }
 }
 $shutdownFailed = $false
 if ($PadShutdown) {
@@ -74,7 +79,7 @@ if ($halves) {
         ssh @o root@127.0.0.1 "mkdir -p /root/lib" 2>$null | Out-Null
         scp @scp (Join-Path $PSScriptRoot "lib\vm-flatpak-rt.sh") root@127.0.0.1:/root/lib/ 2>$null | Out-Null
     }
-    $before = ssh @o root@127.0.0.1 "bash /root/$($halves.script) shutdown" 2>$null
+    $before = ssh @o root@127.0.0.1 "bash /root/$($halves.script) $($halves.mode)" 2>$null
     $before
     if (($before | Out-String) -match "(?m)^FAIL:") { $shutdownFailed = $true }
 }
@@ -97,7 +102,7 @@ if ($SavedOutput) {
     if (($saved | Out-String) -notmatch "AUDIO_REBOOT_SAVED_OUTPUT_OK") { $code = 1 }
 }
 if ($halves) {
-    $after = ssh @o root@127.0.0.1 "bash /root/$($halves.script) shutdown-verify" 2>$null
+    $after = ssh @o root@127.0.0.1 "bash /root/$($halves.script) $($halves.mode)-verify" 2>$null
     $after
     if ($shutdownFailed -or (($after | Out-String) -match "(?m)^FAIL:") -or (($after | Out-String) -notmatch "PASS:")) { $code = 1 }
 }

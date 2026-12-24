@@ -1,12 +1,13 @@
 import QtQuick
 import RuyaShell
 
-// Power: Sleep, Restart, Turn off. Accept opens the confirmation (PowerConfirm, parented
-// to the shell's modal layer); only Confirm reaches systemd-logind through Power.
+// Power: Sleep, Restart, Turn off. Accept goes to PowerConfirm (parented to the shell's modal layer), which asks first when
+// something would be lost.
 Page {
     id: page
 
     title: qsTr("Power")
+    Component.onCompleted: RunningWork.refresh()
 
     // What logind allows; a row stays focusable either way, so focus never gets stuck.
     function allowed(action) {
@@ -15,7 +16,7 @@ Page {
 
     function request(action, name) {
         if (allowed(action))
-            confirm.open(action)
+            confirm.request(action)
         else
             Notifications.show(qsTr("%1: %2").arg(name).arg(qsTr("Not available")), "warning")   // toast-ok: the power action's label and its value
     }

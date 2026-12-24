@@ -31,6 +31,10 @@ class Power : public QObject
     // The mock never powers anything off, so tests read this.
     Q_PROPERTY(QString lastAction READ lastAction NOTIFY lastActionChanged)
     Q_PROPERTY(int actionCount READ actionCount NOTIFY lastActionChanged)
+    // A sleep, restart or power-off is under way: asked for and not answered, or logind prepares it (from before its answer
+    // until the console is awake again). logind refuses another one meanwhile; what a player presses does not ask for it
+    // (PowerConfirm).
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
 public:
@@ -47,6 +51,7 @@ public:
     bool canPowerOff() const { return m_poweroff; }
     QString lastAction() const { return m_lastAction; }
     int actionCount() const { return m_actionCount; }
+    bool busy() const { return m_unanswered > 0 || m_preparing; }
     bool isMock() const { return m_backend->isMock(); }
 
     Q_INVOKABLE void suspend();
@@ -57,17 +62,21 @@ public:
     Q_INVOKABLE void mockSetCapabilities(const QString &suspend, const QString &restart, const QString &poweroff);
     // Tests only: a refresh() whose calls fail after `ms`, so nothing is allowed until the next one.
     Q_INVOKABLE void mockFailOnce(int ms = 0);
+    // Tests only: an action that is asked for from now on is under way (`busy`) until this is called with false.
+    Q_INVOKABLE void mockGoesDown(bool on);
     Q_INVOKABLE void mockSetSuspendVerified(bool verified);
     Q_INVOKABLE void mockReset();
 
 signals:
     void capabilitiesChanged();
     void lastActionChanged();
+    void busyChanged();
     // The backend finished an action. `ok` is false when logind refused (polkit, no support).
     void done(const QString &action, bool ok, const QString &error);
 
 private:
     void perform(const QString &action);
+    void setUnderWay(int unanswered, bool preparing);
 
     std::unique_ptr<PowerBackend> m_backend;
     bool m_suspend = false;
@@ -75,5 +84,7 @@ private:
     bool m_poweroff = false;
     QString m_lastAction;
     int m_actionCount = 0;
+    int m_unanswered = 0;       // calls without an answer yet
+    bool m_preparing = false;   // logind's PrepareForSleep / PrepareForShutdown
     bool m_mockVerified = true;
 };

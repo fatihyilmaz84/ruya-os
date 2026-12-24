@@ -47,6 +47,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             DeviceSettings.language = "en"
             Power.mockReset()
+            Store.mockReset()
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -59,6 +60,13 @@ Item {
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
             tryVerify(() => Power.canPowerOff, 2000, "the mock allows everything")
+        }
+
+        // A download that does not end: with it Sleep, Restart and Turn off all ask (RUY-2118; tst_power_asks: when they do not).
+        function downloads() {
+            Store.install("org.example.Racer")
+            tryVerify(() => Store.queue.some(j => j.state === "running"), 3000, "a download runs")
+            Store.mockPauseJobs(true)
         }
 
         // Power is not in the section nav (it is in the Guide overlay): open the page directly.
@@ -84,6 +92,7 @@ Item {
         }
 
         function test_default_focus_is_cancel() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Restart
@@ -96,6 +105,7 @@ Item {
         }
 
         function test_confirm_and_cancel() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Restart
@@ -286,6 +296,7 @@ Item {
 
         // T-179: Backspace is Back, like Esc.
         function test_backspace_is_back() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Restart
@@ -302,6 +313,7 @@ Item {
         }
 
         function test_each_action_is_requested() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Return)                    // Sleep
             compare(find("powerConfirmTitle").text, "Sleep now?")
@@ -337,6 +349,7 @@ Item {
         }
 
         function test_dialog_is_modal() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Return)
             tryVerify(() => find("powerCancel").activeFocus)
@@ -388,6 +401,7 @@ Item {
         }
 
         function test_guide_long_press() {
+            downloads()
             keyPress(Qt.Key_HomePage)
             verify(!find("systemPanel").open, "the press opens nothing")
             tryVerify(() => find("powerCard").activeFocus, Theme.guideHoldMs + 2000, "the card opens with the focus")
@@ -409,6 +423,7 @@ Item {
         // RUY-1548: a confirmed Sleep keeps the Hub open (its close would resume a game as the system
         // sleeps; ADR-051), back on its first row, so the player wakes to the Hub and not to the power choices.
         function test_overlay_suspend_keeps_the_hub_open_on_its_first_row() {
+            downloads()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             hubGoTo("panel:power")
@@ -428,6 +443,7 @@ Item {
         }
 
         function test_overlay_power_choices_by_menu() {
+            downloads()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             // Power is the last of the panel icons, the Hub's last row (T-471)
@@ -485,6 +501,7 @@ Item {
         }
 
         function test_overlay_power_choices_over_page() {
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
@@ -506,6 +523,7 @@ Item {
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            downloads()
             openPowerPage()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)

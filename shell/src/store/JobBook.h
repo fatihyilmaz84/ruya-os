@@ -1,6 +1,6 @@
 #pragma once
 
-#include "JobListLog.h"
+#include "ListLog.h"
 
 #include <QHash>
 #include <QList>
@@ -156,5 +156,5 @@ private:
     QHash<QString, QString> m_apps;             // tracked job id -> app id
     QHash<QString, QList<Signal>> m_early;      // signals of unknown jobs while a call is unanswered
     int m_calls = 0;
-    JobListLog<Signal> m_list;                  // ListJobs outcomes and the signals since each request
+    ListLog<Signal> m_list;                     // ListJobs outcomes and the signals since each request
 };

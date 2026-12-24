@@ -1,6 +1,6 @@
 #pragma once
 
-#include "JobListLog.h"
+#include "ListLog.h"
 
 #include <QHash>
 #include <QList>
@@ -33,7 +33,7 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile);
 // from before the signals that reached the shell after the request was sent: while a list is
 // pending every JobChanged is logged, and the snapshot is brought up to date with those that came
 // after its request. Replies of ListJobs can arrive out of order or fail: only the newest outcome
-// so far is applied (JobListLog, the Store's JobBook's helper too).
+// so far is applied (ListLog, the Store's JobBook's helper too).
 class GameDataJobBook
 {
 public:
@@ -64,5 +64,5 @@ private:
     void apply(const GameDataJob &job);
 
     QList<GameDataJob> m_jobs;
-    JobListLog<GameDataJob> m_list;
+    ListLog<GameDataJob> m_list;
 };

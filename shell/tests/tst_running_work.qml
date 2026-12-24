@@ -119,6 +119,21 @@ Item {
             tryVerify(() => RunningWork.appsKnown && RunningWork.jobsKnown, 2000)
         }
 
+        // Every press of Guide reads the lists: an answer that says nothing new builds nothing again.
+        function test_an_answer_without_news_changes_nothing() {
+            make("app and import")
+            let changes = 0
+            const count = () => changes += 1
+            Session.runningChanged.connect(count)
+            GameData.jobsChanged.connect(count)
+            RunningWork.refresh()
+            tryVerify(() => RunningWork.appsKnown && RunningWork.jobsKnown, 2000)
+            Session.runningChanged.disconnect(count)
+            GameData.jobsChanged.disconnect(count)
+            compare(changes, 0)
+            compare(RunningWork.apps.length + RunningWork.jobs.length, 2)
+        }
+
         // ---- what runs, what it asks, and its words --------------------------------------------------------------
 
         function open(appId, profile) {
@@ -435,6 +450,45 @@ Item {
                 readonly property string words: RunningWork.sentences("restart").join(" ")
                 onWordsChanged: said.push(words)
             }
+        }
+
+        // ---- an app that is frozen or stops while the list is read ------------------------------------------------
+
+        // A press of Guide reads the list just as the Hub freezes the game: the answer can be from before the freeze, and come
+        // after FrozenChanged or AppStopping. What the signal said is newer (the RUY-1238 race).
+        function test_a_read_that_crosses_a_change_data() {
+            return [{ tag: "FrozenChanged", state: "running", frozen: true, by: "pause", change: run => Session.freeze(run) },
+                    { tag: "FrozenChanged, thawed", first: run => Session.freeze(run), state: "running", frozen: false, by: "", change: run => Session.thaw(run) },
+                    { tag: "AppStopping", state: "stopping", frozen: false, by: "", change: run => Session.stop(run) },
+                    { tag: "AppStopping of a frozen app", first: run => Session.freeze(run), state: "stopping", frozen: false, by: "", change: run => Session.mockStopAll() }]
+        }
+        function test_a_read_that_crosses_a_change(data) {
+            Session.mockIgnoreStop(true)
+            const other = open("org.example.Puzzle", "p1")
+            const run = open(racer, "p2")
+            const is = (state, frozen, by) => {
+                const r = Session.running.find(a => a.instance === run)
+                return r.state === state && r.frozen === frozen && r.frozenBy === by
+            }
+            if (data.first) {
+                data.first(run)
+                tryVerify(() => is("running", true, "pause"), 2000)
+            }
+            const seen = []
+            const note = () => seen.push(is(data.state, data.frozen, data.by))
+            Session.mockListRunningLate(200)            // as it is now
+            data.change(run)
+            tryVerify(() => is(data.state, data.frozen, data.by), 150, "the signal is first")
+            verify(!Session.known)
+            Session.runningChanged.connect(note)
+            tryVerify(() => Session.known, 2000, "the older answer comes")
+            Session.runningChanged.disconnect(note)
+            verify(is(data.state, data.frozen, data.by), "and changes nothing")
+            verify(!seen.includes(false), "not for a moment")
+            verify(Session.running.some(a => a.instance === other), "the other app is as the answer says")
+            Session.refresh()
+            tryVerify(() => Session.known, 2000)
+            verify(is(data.state, data.frozen, data.by), "as the next answer says too")
         }
 
         // ---- a job that starts or ends while the table is read ----------------------------------------------------

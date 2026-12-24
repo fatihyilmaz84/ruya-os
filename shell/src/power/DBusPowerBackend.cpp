@@ -28,7 +28,12 @@ QString methodFor(const QString &action)
 DBusPowerBackend::DBusPowerBackend(QObject *parent)
     : PowerBackend(parent)
     , m_bus(QDBusConnection::systemBus())
+    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForUnregistration, this)
 {
+    for (const QString &signal : {QStringLiteral("PrepareForSleep"), QStringLiteral("PrepareForShutdown")})
+        m_bus.connect(Service, Path, Interface, signal, this, SIGNAL(preparing(bool)));
+    // A logind that ends while it prepares never says that it is over.
+    connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] { emit preparing(false); });
 }
 
 void DBusPowerBackend::refresh()

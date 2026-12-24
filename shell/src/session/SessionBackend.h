@@ -1,11 +1,14 @@
 #pragma once
 
-#include "RequestSequence.h"
+#include "ListLog.h"
 #include "SessionSignals.h"
 
 #include <QList>
 #include <QString>
 #include <QVariantMap>
+
+#include <functional>
+#include <utility>
 
 // One running-app record of org.ruyaos.Session1 (api/dbus/org.ruyaos.Session1.xml, "Running record").
 struct RunningApp
@@ -45,7 +48,20 @@ class SessionBackend : public SessionSignals
     Q_OBJECT
 
 public:
-    using SessionSignals::SessionSignals;
+    // Connected before anyone else can be: a change is noted before its handlers run.
+    explicit SessionBackend(QObject *parent = nullptr)
+        : SessionSignals(parent)
+    {
+        connect(this, &SessionSignals::frozenChanged, this, [this](const QString &instance, bool frozen, const QString &frozenBy) {
+            m_list.signalled({instance, [frozen, frozenBy](RunningApp &app) {
+                app.frozen = frozen;
+                app.frozenBy = frozenBy;
+            }});
+        });
+        connect(this, &SessionSignals::appStopping, this, [this](const QString &instance) {
+            m_list.signalled({instance, [](RunningApp &app) { app.state = QStringLiteral("stopping"); }});
+        });
+    }
 
     virtual bool isMock() const = 0;
     virtual void refresh() = 0; // reports the running list
@@ -63,9 +79,9 @@ public:
     virtual void instanceOfPid(int pid) = 0;
 
     // Whether the newest refresh() was answered and the service is still there.
-    bool runningKnown() const { return m_listSeq.known(); }
+    bool runningKnown() const { return m_list.known(); }
     // Whether a refresh() has no answer yet, with none failed since the last answer.
-    bool runningAwaited() const { return m_listSeq.open() && !m_listSeq.failed(); }
+    bool runningAwaited() const { return m_list.awaited(); }
 
 signals:
     // The list of running apps (the Session1 signals are SessionSignals').
@@ -75,32 +91,48 @@ signals:
     void listingChanged();
 
 protected:
-    // ListRunning's replies can arrive out of order: each request is numbered when it is sent, and only the newest
-    // outcome so far counts (RequestSequence.h).
+    // ListRunning's replies can arrive out of order, and cross the signals: each request is numbered when it is sent, only
+    // the newest outcome so far counts, and what FrozenChanged and AppStopping said since it was sent is newer than the
+    // reply (ListLog.h).
     quint64 beginListing()
     {
-        const quint64 request = m_listSeq.begin();
+        const quint64 request = m_list.listSent();
         emit listingChanged();
         return request;
     }
     void deliverListing(quint64 request, const QList<RunningApp> &apps)
     {
-        if (m_listSeq.accept(request))
-            emit runningListed(apps);
+        QList<Change> newer;
+        if (m_list.listAnswered(request, &newer)) {
+            QList<RunningApp> now = apps;
+            for (const Change &change : std::as_const(newer)) {
+                for (RunningApp &app : now) {
+                    if (app.instance == change.instance)
+                        change.apply(app);
+                }
+            }
+            emit runningListed(now);
+        }
         emit listingChanged();
     }
     void failListing(quint64 request)
     {
-        m_listSeq.fail(request);
+        m_list.listFailed(request);
         emit listingChanged();
     }
     // The service's bus name lost its owner: what it said is no longer known. The apps may well run on.
     void loseListing()
     {
-        m_listSeq.lose();
+        m_list.lose();
         emit listingChanged();
     }
 
 private:
-    RequestSequence m_listSeq;
+    // What a signal said about one running app.
+    struct Change
+    {
+        QString instance;
+        std::function<void(RunningApp &)> apply;
+    };
+    ListLog<Change> m_list;
 };

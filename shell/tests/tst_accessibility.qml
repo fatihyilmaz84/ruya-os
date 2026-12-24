@@ -100,6 +100,7 @@ Item {
 
         // The walks above reset the mocks to empty; leave them seeded for whoever runs next.
         function cleanup() {
+            Store.mockReset()
             Profiles.resetMockForTests("seeded")
             Library.resetMockForTests("")
         }
@@ -260,8 +261,16 @@ Item {
             tryCompare(tc.shell, "currentPage", "store")
         }
 
+        // A download that does not end: with it Sleep, Restart and Turn off all ask (RUY-2118; tst_power_asks: when they do not).
+        function downloads() {
+            Store.install("org.example.Racer")
+            tryVerify(() => Store.queue.some(j => j.state === "running"), 3000, "a download runs")
+            Store.mockPauseJobs(true)
+        }
+
         function test_power_confirm_buttons() {
             signInAsAda()
+            downloads()
             tc.shell.openPage("power")
             tryCompare(tc.shell, "currentPage", "power")
             tryVerify(() => find("powerSuspend") && find("powerSuspend").activeFocus, 2000)
@@ -357,6 +366,7 @@ Item {
         // The Confirm button is named after the action, never the bare word "Confirm" (T-186).
         function test_power_confirm_names_follow_the_action() {
             signInAsAda()
+            downloads()
             tc.shell.openPage("power")
             tryCompare(tc.shell, "currentPage", "power")
             tryVerify(() => find("powerSuspend") && find("powerSuspend").activeFocus, 2000)
