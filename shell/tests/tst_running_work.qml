@@ -462,14 +462,15 @@ Item {
                     { tag: "AppStopping", state: "stopping", frozen: false, by: "", change: run => Session.stop(run) },
                     { tag: "AppStopping of a frozen app", first: run => Session.freeze(run), state: "stopping", frozen: false, by: "", change: run => Session.mockStopAll() }]
         }
+        function isNow(run, state, frozen, by) {
+            const app = Session.running.find(a => a.instance === run)
+            return app.state === state && app.frozen === frozen && app.frozenBy === by
+        }
         function test_a_read_that_crosses_a_change(data) {
             Session.mockIgnoreStop(true)
             const other = open("org.example.Puzzle", "p1")
             const run = open(racer, "p2")
-            const is = (state, frozen, by) => {
-                const r = Session.running.find(a => a.instance === run)
-                return r.state === state && r.frozen === frozen && r.frozenBy === by
-            }
+            const is = (state, frozen, by) => isNow(run, state, frozen, by)
             if (data.first) {
                 data.first(run)
                 tryVerify(() => is("running", true, "pause"), 2000)
