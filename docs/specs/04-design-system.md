@@ -1003,7 +1003,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | Height | four rows 369 (y 356); three rows without Switch profile 276 (y 402); without Sleep 285 (y 398) |
 | Layer | above dialogs, the PIN pad and the keyboard; under toasts, the heat notice, the closing screen and the saver. The dim lies under the hint shade and bar; the page's own hints are not shown during the ring |
 | Question | `PowerConfirm` as built (Dialog card on `scrim`); the card and the dim give way to the question's `scrim`. Title, then each sentence as its own line of `PowerConfirm.detail` (apps first, then jobs), Cancel (focus), the action; Restart now and Turn off now `danger`, Sleep now `neutral` |
-| Hints | the shell's `HintBar`; `A` Select, `B` Resume over an app, else Back; Cancel in the question |
+| Hints | the shell's `HintBar`; `A` Select, `B` Resume over an app, else Back (also over a dialog that lies over the app: B returns to the dialog; the Dialog board says Resume); Cancel in the question |
 
 **Motion.** At `guideHoldMs` the ring's disc is the left end of the focused row: the sheet and the rows grow from the ring's rect to their own over `overlayMs` with `easeSnap`; the ring's glyph cross-fades to the first row's glyph. (As built: the glyph and the label of every row come with the growth; without Sleep the first row is Restart, and the focus ring is on Turn off as it grows into place.) Keys act on the card from `guideHoldMs`, not from the end of the animation. Closing fades over `overlayMs`. Reduced motion: cuts; the ring still follows the held time.
 

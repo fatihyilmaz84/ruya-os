@@ -259,19 +259,23 @@ Item {
             tryVerify(() => find("guideHoldRing").visible, 2000)
             const ring = find("guideHoldRing")
             const at = Qt.point(ring.x, ring.y)
-            tryVerify(() => card().shown, 2000)
-            compare(card().opacity, 1, "it is there at once")
-            verify(card().grown < 1, "and still small")
             const sheet = find("powerCardSheet")
             const row = find("powerCard_suspend")
-            verify(sheet.width < card().sheetWidth)
-            compare(row.mapToItem(tc.shell, 0, 0), at, "the first row's left end is the ring")
+            let first = null                  // the card in the moment it opens
+            card().shownChanged.connect(() => {
+                if (first === null)
+                    first = { grown: card().grown, width: sheet.width, at: row.mapToItem(tc.shell, 0, 0) }
+            })
+            tryVerify(() => card().shown, 2000)
+            compare(card().opacity, 1, "it is there at once")
+            compare(first.grown, 0)
+            fuzzyCompare(first.width, ring.width, 0.01, "as small as the ring")
+            compare(first.at, at, "the first row's left end is the ring")
             tryVerify(() => find("powerCardGlide").active)
-            fuzzyCompare(find("powerCardGlide").width, row.width, 0.01, "the highlight keeps to its row meanwhile")
-            tryCompare(card(), "grown", 1)
+            tryCompare(sheet, "width", card().sheetWidth)
             compare(row.mapToItem(tc.shell, 0, 0), at)
-            compare(sheet.width, card().sheetWidth)
-            verify(!find("powerCardRingGlyph").visible)
+            fuzzyCompare(find("powerCardGlide").width, row.width, 0.01, "the highlight kept to its row")
+            tryVerify(() => !find("powerCardRingGlyph").visible)
         }
         function test_reduced_motion_cuts() {
             DeviceSettings.reducedMotion = true
