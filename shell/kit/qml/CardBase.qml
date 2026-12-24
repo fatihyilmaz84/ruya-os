@@ -64,9 +64,13 @@ Item {
     // name keeps the state.
     property bool pillOffered: true
 
+    // Its art is drawn somewhere else for the moment (the shell's CoverMove): the art, its shadow and its ring are not drawn here.
+    property bool away: false
+
     // The art is the card's top `artHeight` px, as wide as the card: all of it unless the card has a caption under the art.
     property real artHeight: height
     readonly property alias artRadius: art.radius      // one radius for the picture, the shadow's cut-out and the ring (T-314)
+    readonly property alias artItem: art               // for the shell's CoverMove, which takes its place on the screen
     // What a card draws on its art: above the focus layers, under the state pill.
     property alias artContent: onArt.data
     property alias monogramTop: art.monogramTop
@@ -115,6 +119,7 @@ Item {
         radius: art.radius
         kind: card.lifted ? "move" : "lift"
         active: card.lit
+        visible: opacity > 0 && !card.away
         glow: art.glowColor       // the colour of the picture (T-281): the lift shadow takes it, and a halo on High
         glowStrength: art.glowStrength
         halo: true
@@ -125,6 +130,7 @@ Item {
         id: art
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: card.artHeight
+        visible: !card.away
         u: card.u
         appId: card.itemId
         appName: card.title
@@ -200,6 +206,6 @@ Item {
         scale: art.scale
         radius: art.radius
         u: card.u
-        shown: (card.focused || card.lifted) && !card.anchored
+        shown: (card.focused || card.lifted) && !card.anchored && !card.away
     }
 }

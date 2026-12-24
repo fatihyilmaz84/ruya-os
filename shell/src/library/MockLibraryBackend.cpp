@@ -373,7 +373,7 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "manygames": eight more games, sixteen with the default eight: rows of 6, 6 and 4 covers at 1080p (the Games
         // grid that scrolls by rows, RUY-1336).
         // "covers:<dir>": the same games with one art role each from <dir>, the shapes a cover card gets (04 §5.9, RUY-1954):
-        // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; one title takes two lines.
+        // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; the last has a square one; one title takes two lines.
         // "home:<dir>": those, the last four never played and new (1, 2, 4 and 13 days): Home with a Recently added row (RUY-1881).
         const bool home = scenario.startsWith(QLatin1String("home:"));
         const bool covers = home || scenario.startsWith(QLatin1String("covers:"));
@@ -412,6 +412,7 @@ void MockLibraryBackend::reset(const QString &scenario)
                 if (*role)
                     m_items[i].art.insert(QString::fromLatin1(role), dir + QLatin1Char('/') + QLatin1String(file) + QStringLiteral(".png"));
             }
+            m_items.last().art = {{QStringLiteral("cover"), dir + QStringLiteral("/boxsquare.png")}};
             // Two are unavailable, one with a picture and one without.
             m_unavailable.insert(m_items[5].id);
             m_unavailable.insert(m_items[6].id);
