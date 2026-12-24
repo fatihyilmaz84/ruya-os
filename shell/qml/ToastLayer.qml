@@ -316,10 +316,7 @@ Item {
                     // A device icon wins over the kind's default; a text character (iconText) replaces both.
                     visible: name !== ""
                     name: toast.iconName !== "" ? toast.iconName
-                        : toast.iconText !== "" ? ""
-                        : toast.kind === "success" ? "check_circle"
-                        : toast.kind === "warning" ? "warning"
-                        : toast.kind === "error" ? "error" : "info"
+                        : toast.iconText !== "" ? "" : Notifications.kindGlyph(toast.kind)
                     color: toast.accent
                 }
                 Text {

@@ -280,6 +280,7 @@ qt_add_qml_module(ruyashell
         qml/NotificationRow.qml
         qml/NotificationCentreView.qml
         qml/NotificationSheet.qml
+        qml/SideCover.qml
         qml/NotificationsPage.qml
         qml/NotificationsPane.qml
         qml/PrivacyPane.qml

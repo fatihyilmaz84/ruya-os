@@ -1165,12 +1165,13 @@ FocusScope {
     // `art`: the splash's picture, as splashArt() gives it, or nothing.
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
     // omitted otherwise.
+    // True when it starts or comes to the front; false when it may not now (another launch, an app that is closing).
     function launchApp(appId, title, art, item) {
         if (!signedIn || launchState)
-            return
+            return false
         if (appId !== "" && closingAppIds.includes(appId)) {    // T-458: nothing to resume or start until it has ended
             sayStillClosing(title)
-            return
+            return false
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
@@ -1183,7 +1184,7 @@ FocusScope {
         const open = windowOf(appId)
         if (open) {
             focusApp(open.item)
-            return
+            return true
         }
         launchState = { appId: appId, item: rom, title: title, picture: art?.picture ?? "", pixelArt: art?.pixelArt ?? false,
                         profile: Profiles.activeProfile,
@@ -1198,6 +1199,7 @@ FocusScope {
         else
             Input.preparePads(appId, Profiles.activeProfile)
         focusCurrent()
+        return true
     }
 
     Connections {
@@ -1883,13 +1885,15 @@ FocusScope {
             NotificationCentre.invoke(item.id, action)
         }
     }
-    // A at a row without actions: its app comes to the front, or starts.
+    // A at an item without actions, on the page, in the sheet or in the Hub's panel: its app comes to the front, or starts,
+    // and the item is cleared, as by any action (a pinned one stays). An app that may not open now leaves it.
     function openNotificationSource(item) {
         if ((item.appId ?? "") === "")
             return
         notificationSheet.close()
         systemPanel.open = false            // an app opens: the Hub leaves too (RUY-414), as its own launches do
-        launchApp(item.appId, titleOfApp(item.appId), null)
+        if (launchApp(item.appId, titleOfApp(item.appId), null) && !item.pinned)
+            NotificationCentre.dismiss(item.id)
     }
 
     // A screen mode waiting for the owner (T-198): after the restart on a new mode the shell finds
@@ -2891,7 +2895,7 @@ FocusScope {
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
         optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : null
-        optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || isGridSurface(surface)
+        optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || surface === "notification" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
     }

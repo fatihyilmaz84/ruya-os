@@ -6,11 +6,12 @@ import RuyaShell
 // The Options menu (04 §5, 02 §1.7, designed RUY-4): the context menu of the one focused item. A glass
 // sheet 560 u wide in the Shell's modal layer (it takes every key but Guide), placed beside the item
 // that opened it (a card or a pill), or at the right screen edge for a row or when neither side has
-// room. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
+// room. A "listRow" is a row of a list page (Notifications): beside it when a side has room, else at the right screen edge,
+// with its top on the row's. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
 // hairline divider before that row, for a destructive one); at most 8. The sheet never passes the room between the top
 // safe-area edge and the hint bar: at a large UI size the rows that do not fit scroll, whole rows at a time.
 //
-//   open(anchor, kind, name, rows, note)   kind: "card" | "pill" | "row"; `name`: the title, a string, or
+//   open(anchor, kind, name, rows, note)   kind: "card" | "pill" | "row" | "listRow"; `name`: the title, a string, or
 //   { name, tail } for a device's name whose address tail stays whole when the line is cut (TailText, RUY-1176)
 //   rows / note can be set again while it is open (a row's condition changed): the focus stays on the
 //   same action if it is still there, else on the row now at that place.
@@ -36,7 +37,7 @@ FocusScope {
     // The most rows a menu has (02 §1.7); the owner leaves rows out to stay within it.
     readonly property int maxRows: 8
     property string note
-    property string kind: "card"
+    property string kind: "card"          // "listRow" too: see above
     property Item anchor: null
 
     // True from open() to the moment it closes (the fade-out is still on screen after that).
@@ -274,7 +275,9 @@ FocusScope {
             if (side === "right" || side === "left")
                 y = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
         }
-        if (side === "edge")
+        if (kind === "listRow" && anchor)
+            y = Math.max(marginY, Math.min(anchorRect().top, bottomLimit - Theme.spaceS * u - h))
+        else if (side === "edge")
             y = Math.max(marginY, (marginY + bottomLimit) / 2 - h / 2)
         placedSide = side
         placedX = x
@@ -296,7 +299,8 @@ FocusScope {
         const card = anchor as CardBase
         const outlineHeight = card ? card.artHeight : anchor.height
         hole = anchor.mapToItem(menu, Qt.rect(0, 0, anchor.width, outlineHeight))
-        holeRadius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius ?? outlineHeight / 2)
+        holeRadius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius
+                      ?? (anchor as NotificationRow)?.cornerRadius ?? outlineHeight / 2)
                      * hole.height / Math.max(1, outlineHeight)
     }
     // The item's view is gone, so the item left its list: no menu without its item.

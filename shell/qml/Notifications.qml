@@ -190,6 +190,11 @@ QtObject {
         pending = back.concat(pending)
     }
 
+    // The glyph of a kind, for an item or a toast that names none of its own.
+    function kindGlyph(kind) {
+        return kind === "success" ? "check_circle" : kind === "warning" ? "warning" : kind === "error" ? "error" : "info"
+    }
+
     // How long ago an item came: "Just now", "2 min ago", the local time today (T-213), "Yesterday",
     // "3 days ago". `nowMs` is the clock it is read against (NotificationCentre.nowMs()). The centre sheet
     // and the Hub's Notifications panel both say it this way.
