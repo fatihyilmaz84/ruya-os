@@ -6,6 +6,7 @@
 #include <QDateTime>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 const QString Broken = QStringLiteral("org.example.Broken");
@@ -697,6 +698,8 @@ void MockStoreBackend::finish(const Job &job, const QString &status, const QStri
         ++day.failed;
     // As the service: the job's last record, then InstalledChanged, then JobFinished.
     jobBook().onChanged(r);
+    if (const auto answer = std::exchange(m_answerAsAJobEnds, nullptr))
+        answer();
     if (installedChanged)
         emit this->installedChanged();
     jobBook().onFinished(job.jobId, status);
@@ -854,6 +857,12 @@ void MockStoreBackend::listJobsDelayed(int ms)
     });
 }
 
+void MockStoreBackend::listJobsAsAJobEnds()
+{
+    const quint64 request = jobBook().listSent();
+    m_answerAsAJobEnds = [this, request, table = jobTable()] { jobBook().listAnswered(request, table); };
+}
+
 void MockStoreBackend::listJobsFailing()
 {
     const quint64 request = jobBook().listSent();
@@ -902,7 +911,7 @@ void MockStoreBackend::endJobsUnheard(const QString &status)
     m_jobs.clear();
 }
 
-void MockStoreBackend::recordFinishedJob(const QString &appId, const QString &kind, const QString &status)
+void MockStoreBackend::recordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard)
 {
     StoreJob r;
     r.id = QStringLiteral("mock-other-%1").arg(++m_jobCounter);
@@ -912,6 +921,10 @@ void MockStoreBackend::recordFinishedJob(const QString &appId, const QString &ki
     r.status = status;
     r.source = QStringLiteral("store");
     m_finishedJobs.append(r);
+    if (heard) {
+        jobBook().onChanged(r);
+        jobBook().onFinished(r.id, status);
+    }
 }
 
 void MockStoreBackend::regainService(const QStringList &finishedApps)

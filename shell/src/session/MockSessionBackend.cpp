@@ -103,6 +103,7 @@ void MockSessionBackend::reset()
     m_failThaw = false;
     m_pidDelayMs = 0;
     m_stopDelayMs = -1;
+    m_listTimeoutMs = -1;
     m_stubbornStop = false;
     m_ignoreStop = false;
     m_killAnswer.clear();
@@ -111,18 +112,24 @@ void MockSessionBackend::reset()
     m_endingAs.clear();
     m_sleeping = false;
     m_lastActive = m_activeProfile ? m_activeProfile().value_or(QString()) : QString();
-    emit runningListed(m_running);
-}
-
-void MockSessionBackend::refresh()
-{
-    QTimer::singleShot(0, this, [this] { emit runningListed(m_running); });
+    deliverListing(beginListing(), m_running);
 }
 
 void MockSessionBackend::listRunningLate(int ms)
 {
     const QList<RunningApp> asked = m_running;   // computed when asked, as ruya-session answers
-    QTimer::singleShot(ms, this, [this, asked] { emit runningListed(asked); });
+    const quint64 request = beginListing();
+    QTimer::singleShot(ms, this, [this, request, asked] { deliverListing(request, asked); });
+}
+
+void MockSessionBackend::refresh()
+{
+    if (m_listTimeoutMs < 0) {
+        listRunningLate(0);
+        return;
+    }
+    const quint64 request = beginListing();
+    QTimer::singleShot(m_listTimeoutMs, this, [this, request] { failListing(request); });
 }
 
 void MockSessionBackend::launch(const QString &appId, const QString &profile)

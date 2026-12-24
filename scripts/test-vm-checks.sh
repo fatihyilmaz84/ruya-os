@@ -5963,7 +5963,14 @@ if tool == "busctl":
             open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
             vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", True),
                          "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else disk_uuid() or "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
-        if disk[3:7] == b"NTFS":
+        # ntfs_lingers: the volume that went is listed, unmounted, for a few looks more, until Devices1 has heard of it.
+        old_p = os.path.join(rt, "ntfs-old")
+        looks = int(open(old_p).read()) if os.path.exists(old_p) else 0
+        if looks > 0:
+            open(old_p, "w").write(str(looks - 1))
+            vols.append({"id": var("s", "ntfs-1"), "fs_uuid": var("s", "6257-3969"), "label": var("s", ram_label), "removable": var("b", True),
+                         "mounted": var("b", False), "mount_point": var("s", "")})
+        elif disk[3:7] == b"NTFS":
             dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
             open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
             up = not (dirty and "ntfs_dirty_unmounted" in bugs)
@@ -6813,6 +6820,7 @@ case ",\$FAKE_BUG,:\$1" in
     *,ntfs_stuck,*:-r) echo "withheld: Module scsi_debug is in use." >&2; exit 1 ;;
     *,ntfs_busy,*:-r) if [ "\$(grep -c '^-r' "$rt/modprobe-log")" -le 2 ]; then echo "modprobe: FATAL: Module scsi_debug is in use." >&2; exit 1; fi
         rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
+    *,ntfs_lingers,*:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"; echo 4 > "$rt/ntfs-old" ;;
     *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
 esac
@@ -7444,6 +7452,11 @@ expect_contains "roms ntfs: a module in use at first goes a moment later, and th
 expect_contains "roms ntfs: a module in use at first is no failure" "$out" "ALL CHECKS PASSED"
 expect_lacks "roms ntfs: the first tries are not shown" "$out" "in use"
 [ "$(grep -c '^-r' "$rt/modprobe-log")" = 4 ] && pass "roms ntfs: the module was tried again until it went" || fail "roms ntfs: modprobe -r ran $(grep -c '^-r' "$rt/modprobe-log") times, want 4"
+# The clean volume that went stays listed a moment: it is not taken for the dirty one (it was on 0.0.132, one run in two).
+out="$(FAKE_BUG=ntfs_lingers roms ntfs)"
+expect_contains "roms ntfs: a volume that went is waited out" "$out" "PASS: the dirty volume's game is in the index under nes"
+expect_contains "roms ntfs: a volume that is listed a moment longer is no failure" "$out" "ALL CHECKS PASSED"
+rm -f "$rt/ntfs-old"
 # Who keeps the module: one process with the disk open.
 mkdir -p "$rt/proc/4242/fd"; echo mount.ntfs-3g > "$rt/proc/4242/comm"; ln -sfn "$rt/ntfs-disk" "$rt/proc/4242/fd/3"
 for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
@@ -10383,7 +10396,7 @@ case Drive plain end
 case Drive session end
 canary canary, 1 file
 pair install ss "ok" "job-10"
-pair job failed ${fixture_ns}.TestGrantsPair asks for ~/RuyaGrantsKept and for ~/RuyaGrantsKept/sub below it: the console gives an app a whole folder or a private one, not both
+pair job refused ${fixture_ns}.TestGrantsPair asks for ~/RuyaGrantsKept and for ~/RuyaGrantsKept/sub below it: the console gives an app a whole folder or a private one, not both
 pair not installed
 writable /var/lib/ruya-grants-scan
 writable /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service
@@ -10441,7 +10454,7 @@ the target is written|s,^canary canary,canary changed,|the target was changed: c
 the target has a new file|s/1 file$/2 file/|the target was changed: canary canary, 2 file
 the pair is installed|s,^pair not installed,pair installed,|the refused app is installed
 the pair's job is fine|s,^pair job .*,pair job ok ,|the job of a folder asked with one below it: 'ok '
-the refusal names one entry only|s, and for ~/RuyaGrantsKept/sub below it,,|the job of a folder asked with one below it: 'failed
+the refusal names one entry only|s, and for ~/RuyaGrantsKept/sub below it,,|the job of a folder asked with one below it: 'refused
 the scan did not run|/^writable/d|the scan did not find /var/lib/ruya-grants-scan
 the scan left /sys out|/^writable .sys/d|the scan did not find /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service
 another user's cgroup is writable|s,^writable .var.lib.*,&\nwritable /sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service,|the profile user can write /sys/fs/cgroup/user.slice/user-1001.slice

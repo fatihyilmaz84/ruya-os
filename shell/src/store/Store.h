@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JobQueue.h"
 #include "StoreBackend.h"
 
 #include <QHash>
@@ -52,6 +53,10 @@ class Store : public QObject
     // True once the service has answered a list, false again when it is lost (until it answers once
     // more); the mock answers at start.
     Q_PROPERTY(bool available READ isAvailable NOTIFY availableChanged)
+    // Whether `jobs` and `queue` are what the service says: true when the newest read of its job table was answered;
+    // false before the first answer, while a read is open, after a failed one and when the service is lost.
+    // (`available` follows the installed list.)
+    Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
 public:
@@ -69,8 +74,9 @@ public:
     QVariantList installed() const { return m_installed; }
     QVariantList results() const { return m_results; }
     QVariantMap jobs() const { return m_jobs; }
-    QVariantList queue() const;
+    QVariantList queue() const { return m_queue.toVariant(); }
     bool isAvailable() const { return m_available; }
+    bool isKnown() const { return m_backend->jobsKnown(); }
     bool isMock() const { return m_backend->isMock(); }
     QString controllerFilter() const { return m_gamepadOnly ? QStringLiteral("gamepad") : QStringLiteral("any"); }
     void setControllerFilter(const QString &filter);
@@ -85,8 +91,8 @@ public:
     // Reads one app's permissions (and what its update adds) from the service and merges them into
     // the records held; answers with appLoaded or appLoadFailed. The app page calls it when it opens.
     Q_INVOKABLE void loadApp(const QString &appId);
-    // Why the app's last job ended as it did, in the job record's words (Store1 `reason`), "" for most; known when
-    // jobFinished arrives.
+    // Why the app's last job ended as it did, in the job record's words (Store1 `reason`: "interrupted", "override-full"),
+    // "" for most; known when jobFinished arrives.
     Q_INVOKABLE QString endReason(const QString &appId) const { return m_endReasons.value(appId); }
     // The record of an app from the catalogue, or an empty object. A hash lookup, cheap enough for
     // every card of a page (T-377).
@@ -102,6 +108,9 @@ public:
     // call; the controller filter does not apply (an emulator need not name its controller support), the
     // API level does (an incompatible app is not listed, as in rowIds).
     Q_INVOKABLE QStringList idsForSystem(const QString &system) const;
+
+    // Reads the job table again (ListJobs); `known` says when it is answered.
+    Q_INVOKABLE void refreshJobs();
 
     // ---- Job actions (RUY-28), by the service's job id (`queue[i].id`) ----
     // Each ends with jobActionDone(action, jobId, status): action "pause" | "resume" | "cancel" | "move",
@@ -154,9 +163,13 @@ public:
     // The same, but the shell tracks the jobs (it started them): the job table says how they ended.
     Q_INVOKABLE void mockEndJobsUnheard(const QString &status);
     // The job table has one more finished job of an app, run by another client (after the others).
-    Q_INVOKABLE void mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status);
+    // `heard`: the shell hears how it ends, and never heard of its start.
+    Q_INVOKABLE void mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard = false);
     // A job-table read whose reply arrives after ms, and how many such replies are still due.
     Q_INVOKABLE void mockListJobsDelayed(int ms);
+    // A job-table read (the table as it is now) whose reply arrives as the next job ends: after its last record, before its
+    // JobFinished.
+    Q_INVOKABLE void mockListJobsAsAJobEnds();
     Q_INVOKABLE int mockPendingJobLists() const;
     // A job-table read whose call fails.
     Q_INVOKABLE void mockListJobsFailing();
@@ -221,6 +234,7 @@ signals:
     void resultsChanged();
     void jobsChanged();
     void queueChanged();
+    void knownChanged();
     void jobActionDone(const QString &action, const QString &jobId, const QString &status);
     // days: [{ day "YYYY-MM-DD", bytes, jobs, failed }], newest first, empty unless status is "ok".
     void downloadStatsLoaded(const QString &status, const QVariantList &days);
@@ -257,7 +271,7 @@ private:
     QVariantList m_installed;
     QVariantList m_results;
     QVariantMap m_jobs;
-    QHash<QString, StoreJob> m_queue; // job id -> record, every job not finished (`queue`)
+    JobQueue m_queue; // every job not finished (`queue`)
     // Apps whose job was given up as failed when the service was lost -> the service's name for
     // that job ("" if unknown). An app leaves it once a later job of it is reported.
     QHash<QString, QString> m_lost;

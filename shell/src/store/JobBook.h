@@ -17,7 +17,7 @@ struct StoreJob
     QString kind;   // "install" | "remove" | "update" | "rollback" (Play: "install" | "verify" | "remove")
     QString state;  // "queued" | "running" | "paused" | "finished"
     QString status; // "" unless finished: "ok", "failed", "cancelled", ...
-    QString reason; // "" | "interrupted" | "playing" | "restarted"
+    QString reason; // "" | "interrupted" | "playing" | "restarted" | "override-full"
     uint percent = 0;
     QString phase;
     QString title;  // the app's name ("" = not known)
@@ -90,7 +90,8 @@ struct StoreJob
 //    once the reply maps the id.
 //  - A ListJobs reply is a snapshot from before some signals that reached the shell first: while a
 //    list is pending every signal is logged, and the reply is brought up to date with the ones
-//    that arrived after the request was sent (a job that finished meanwhile is not "running").
+//    that arrived after the request was sent (a job that finished meanwhile is not "running", one
+//    that started meanwhile is in it).
 //  - A job the table lists as running becomes tracked (its later signals map to its app); a
 //    tracked job the table lists as finished, whose JobFinished never reached the shell, is
 //    reported finished instead of being forgotten silently.
@@ -125,6 +126,9 @@ public:
     quint64 listSent();
     void listFailed(quint64 request);
     void listAnswered(quint64 request, QList<StoreJob> jobs);
+    // Whether the newest ListJobs was answered: false before the first answer, while one is open, after a failure and
+    // after lose().
+    bool known() const { return m_list.known(); }
 
 signals:
     // A tracked job that is not finished changed (queued, running, paused; its numbers moved).
@@ -133,6 +137,8 @@ signals:
     void recordChanged(const StoreJob &record);
     void jobFinished(const QString &appId, const QString &status);
     void jobsListed(const QList<StoreJob> &jobs);
+    // known() changed; after a list, once its jobs are announced.
+    void knownChanged();
 
 private:
     struct Signal
@@ -145,6 +151,7 @@ private:
 
     void replay(const QString &job, const QString &app);
     void endCall();
+    void announceKnown();
 
     QHash<QString, QString> m_apps;             // tracked job id -> app id
     QHash<QString, QList<Signal>> m_early;      // signals of unknown jobs while a call is unanswered

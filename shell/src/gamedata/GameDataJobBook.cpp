@@ -52,6 +52,18 @@ bool GameDataJobBook::listAnswered(quint64 request, const QList<GameDataJob> &jo
     return true;
 }
 
+void GameDataJobBook::lose()
+{
+    m_list.lose();
+    for (GameDataJob &job : m_jobs) {
+        if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("finished"))
+            continue;
+        job.record.insert(QStringLiteral("state"), QStringLiteral("finished"));
+        job.record.insert(QStringLiteral("status"), QStringLiteral("failed"));
+        job.record.insert(QStringLiteral("reason"), QStringLiteral("interrupted"));
+    }
+}
+
 void GameDataJobBook::changed(const GameDataJob &job)
 {
     m_list.signalled(job);
@@ -60,11 +72,7 @@ void GameDataJobBook::changed(const GameDataJob &job)
 
 const GameDataJob *GameDataJobBook::find(const QString &id) const
 {
-    for (const GameDataJob &job : m_jobs) {
-        if (job.id() == id)
-            return &job;
-    }
-    return nullptr;
+    return findJob(m_jobs, id);
 }
 
 void GameDataJobBook::clear()
@@ -74,14 +82,6 @@ void GameDataJobBook::clear()
 
 void GameDataJobBook::apply(const GameDataJob &job)
 {
-    const QString id = job.id();
-    if (id.isEmpty())
-        return;
-    for (GameDataJob &known : m_jobs) {
-        if (known.id() == id) {
-            known = job;
-            return;
-        }
-    }
-    m_jobs.append(job); // a new job is the newest
+    if (!job.id().isEmpty())
+        putJob(m_jobs, job);
 }

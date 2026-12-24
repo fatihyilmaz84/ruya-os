@@ -35,6 +35,10 @@ class GameData : public QObject
     // first, each gameDataJobRecord(): the Job record in camelCase with `service` "gamedata" and
     // `mine` (started for the active profile; recomputed when it changes).
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
+    // Whether `jobs` is what the service says: true when the newest read of its job table was answered; false before the
+    // first answer, while a read is open, after a failed one and when the service is lost (a job that ran is then
+    // "failed", "interrupted" in `jobs`).
+    Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
     // ImportAvailable (read once when the singleton is made, then ImportAvailableChanged): a
     // removable volume Import would take is mounted. False until the first answer.
     Q_PROPERTY(bool importAvailable READ importAvailable NOTIFY importAvailableChanged)
@@ -47,6 +51,7 @@ public:
 
     bool isMock() const { return m_backend->isMock(); }
     QVariantList jobs() const { return m_jobsView; }
+    bool isKnown() const { return m_book.known(); }
     bool importAvailable() const { return m_importAvailable; }
 
     // Deletes the entries `ids` (the player confirmed). Answered by deleteFinished.
@@ -132,6 +137,9 @@ public:
     Q_INVOKABLE void mockJobOvertakes(bool overtakes);
     // The service restarts (MockGameDataBackend::restart): no ScanFinished, no JobChanged.
     Q_INVOKABLE void mockRestart();
+    // The two halves of it: the service's name goes, and comes back.
+    Q_INVOKABLE void mockServiceLost();
+    Q_INVOKABLE void mockServiceRegained();
 
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
@@ -154,6 +162,7 @@ signals:
     void cancelJobFinished(quint64 call, const QString &status);
     void locationsFinished(quint64 call, const QString &status, const QVariantList &locations);
     void jobsChanged();
+    void knownChanged();
     void importAvailableChanged();
     // GameData1 stopped or restarted: its scan is gone without a ScanFinished (ImportSession ends
     // it). The jobs and ImportAvailable are read again when it has an owner again.
@@ -164,6 +173,7 @@ private:
     QString activeProfile() const;
     // `jobs` from the book and the active profile.
     void rebuildJobs();
+    void announceKnown();
     void onJobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs);
     void setImportAvailable(bool available);
     void readImportAvailable();

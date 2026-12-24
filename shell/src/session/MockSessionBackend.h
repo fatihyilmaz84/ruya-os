@@ -100,6 +100,11 @@ public:
     void stopAll();
     // A ListRunning reply of the list as it is now, delivered after `ms` (a reply that crosses a later stop).
     void listRunningLate(int ms);
+    // refresh() fails after `ms` instead of being answered (negative: it is answered).
+    void setListTimeout(int ms) { m_listTimeoutMs = ms; }
+    // ruya-session's name goes (the apps run on) and comes back (the list is read again).
+    void loseService() { loseListing(); }
+    void regainService() { refresh(); }
     // The signed-in profile changed (T-165): the apps of the one before are frozen.
     void activeProfileChanged();
     // logind's PrepareForSleep(true) / (false) as ruya-session follows them (ADR-051): sleep() freezes every
@@ -190,6 +195,7 @@ private:
     int m_startMs = 300;
     int m_pidDelayMs = 0;
     int m_stopDelayMs = -1;
+    int m_listTimeoutMs = -1;
     bool m_stubbornStop = false;
     bool m_ignoreStop = false;
     QString m_killAnswer;

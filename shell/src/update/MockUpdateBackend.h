@@ -23,8 +23,15 @@ public:
 
     bool isMock() const override { return true; }
     void refresh() override;
+    void refreshJob() override { refreshJobDelayed(0); }
     // Tests only: ask for the status, but deliver the reply (a snapshot of now) after ms.
     void refreshDelayed(int ms) { publishAfter(ms); }
+    // The same for the image job, a read of it that fails, and the service's name going (a running download is cut off
+    // and comes back paused, as ruya-update's) and coming back.
+    void refreshJobDelayed(int ms);
+    void refreshJobFailing();
+    void loseService();
+    void regainService() { refresh(); }
     int pendingReplies() const { return m_pending; }
     void check() override;
     void download() override;
@@ -62,7 +69,7 @@ private:
     void step();
     // The image job.
     QVariantMap jobRecord() const;
-    void publishJob();
+    void publishJob(); // JobChanged
     void startDownload();
     void endJob(const QString &status);
     void cancelPausedJob();

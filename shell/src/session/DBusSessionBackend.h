@@ -8,7 +8,7 @@
 // Client of org.ruyaos.Session1 (api/dbus/org.ruyaos.Session1.xml) on the system bus, or the
 // session bus when RUYA_DBUS=session. Unverified until ruya-session exists (T-139): it only
 // compiles here. The service may start after the shell, so the list is read again whenever the
-// name appears.
+// name appears; while the name has no owner the list is not known.
 class DBusSessionBackend final : public SessionBackend
 {
     Q_OBJECT

@@ -66,7 +66,12 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
         if (status == QLatin1String("ok"))
             setImportAvailable(available);
     });
-    connect(m_backend.get(), &GameDataBackend::serviceLost, this, &GameData::serviceLost);
+    connect(m_backend.get(), &GameDataBackend::serviceLost, this, [this] {
+        m_book.lose();
+        announceKnown();
+        rebuildJobs();
+        emit serviceLost();
+    });
     // A new owner of the name: what the old one said may be stale (a running job it left is now
     // "interrupted", with no JobChanged), so both reads are made again.
     connect(m_backend.get(), &GameDataBackend::serviceStarted, this, [this] {
@@ -135,10 +140,18 @@ void GameData::onJobsListed(quint64 call, const QString &status, const QList<Gam
     m_listRequests.erase(request);
     if (status != QLatin1String("ok")) {
         m_book.listFailed(bookRequest);
+        announceKnown();
         return;
     }
     if (m_book.listAnswered(bookRequest, jobs))
         rebuildJobs();
+    announceKnown();
+}
+
+void GameData::announceKnown()
+{
+    if (m_book.takeKnownChange())
+        emit knownChanged();
 }
 
 void GameData::setImportAvailable(bool available)
@@ -217,6 +230,7 @@ quint64 GameData::refreshJobs()
 {
     const quint64 call = ++m_calls;
     m_listRequests.insert(call, m_book.listSent());
+    announceKnown();
     m_backend->listJobs(call);
     return call;
 }
@@ -325,6 +339,18 @@ void GameData::mockRestart()
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->restart();
+}
+
+void GameData::mockServiceLost()
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->loseService();
+}
+
+void GameData::mockServiceRegained()
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        emit mock->serviceStarted();
 }
 
 void GameData::mockJobOvertakes(bool overtakes)

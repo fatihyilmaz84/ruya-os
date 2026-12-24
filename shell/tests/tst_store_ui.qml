@@ -342,6 +342,16 @@ Item {
             tryVerify(() => find("detailError").text.includes("Only its maker"), 5000)
         }
 
+        // Nor does a job whose start the shell missed.
+        function test_an_end_without_a_reason_has_none() {
+            const id = "org.example.Racer"
+            Store.mockSetRefused(id, "override-full")
+            Store.install(id)
+            tryVerify(() => Store.endReason(id) === "override-full", 5000)
+            Store.mockRecordFinishedJob(id, "install", "failed", true)
+            compare(Store.endReason(id), "")
+        }
+
         // A refused update leaves the installed version as it is, and the update goes from the page and the list.
         function test_refused_update_is_not_offered_again() {
             Store.mockSetRefused("org.example.Editor")
