@@ -4,7 +4,7 @@ import QtQuick.Shapes
 import RuyaShell
 
 // The Options menu (04 §5, 02 §1.7, designed RUY-4): the context menu of the one focused item. A glass
-// sheet 560 u wide in the Shell's modal layer (it takes every key but Guide), placed beside the item
+// sheet 560 u wide in the Shell's modal layer (it takes every key; the Shell takes Guide before it), placed beside the item
 // that opened it (a card or a pill), or at the right screen edge for a row or when neither side has
 // room. A "listRow" is a row of a list page (Notifications): beside it when a side has room, else at the right screen edge,
 // with its top on the row's. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
@@ -28,7 +28,6 @@ FocusScope {
     property real u: 1
     property real marginX: 0         // the safe area, in pixels
     property real marginY: 0
-    property var guideKey: null      // function (key) -> bool: the Guide keys are not taken, the Shell opens the Hub
 
     property string title
     // The end of a device's address that follows `title` and stays whole when the title is cut (" (00:05)").
@@ -72,28 +71,18 @@ FocusScope {
     // ---- geometry (pixels; every token is in design pixels times u) ----
     readonly property real sheetWidth: 560 * u              // a literal of this component (04 §5)
     readonly property real innerWidth: sheetWidth - 2 * Theme.spaceS * u
-    readonly property real rowHeight: Theme.buttonHeight * u
-    readonly property real rowGap: Theme.spaceXs * u
-    // What a divider adds to the column: the gap before its row becomes `2 x spaceXs + hairline`
-    // instead of `spaceXs` (9 u today). Computed, never written as 9.
-    readonly property real dividerDelta: 2 * Theme.spaceXs * u - Theme.spaceXs * u + Theme.hairlineAt(u)
+    readonly property MenuRowPlaces places: MenuRowPlaces {
+        rows: menu.rows
+        u: menu.u
+    }
+    readonly property real rowHeight: places.rowHeight
     readonly property int rowCount: rows.length
     // A fixed line box (typeHeadline x 1.2, 41 u at 1080p), not the font's metrics: Windows and Fedora's fonts differ by 1 px.
     readonly property real titleHeight: Math.round(Theme.typeHeadline * Theme.lineFactor * u)
     readonly property real bodyTop: Theme.spaceL * u + titleHeight + Theme.spaceS * u     // where the rows (or the note) start
 
     // y of every row inside the rows layer, from the first row's top, dividers included.
-    readonly property var rowTops: {
-        const tops = []
-        let y = 0
-        for (let i = 0; i < rows.length; ++i) {
-            if (i > 0)
-                y += rowHeight + rowGap + (rows[i].divider ? dividerDelta : 0)
-            tops.push(y)
-        }
-        return tops
-    }
-    readonly property real rowsHeight: rowCount > 0 ? rowTops[rowCount - 1] + rowHeight : 0
+    readonly property var rowTops: places.tops
     // The body lines have fixed line boxes too (lines x box), whatever the font's ascent and descent.
     readonly property real bodyLineBox: Math.round(Theme.typeBody * Theme.lineFactor * u)
     readonly property real noteLineBox: Math.round(Theme.typeCaption * Theme.lineFactor * u)
@@ -486,7 +475,7 @@ FocusScope {
                 objectName: "optionsRows"
                 y: -(menu.rowTops[menu.firstRow] ?? 0)
                 width: menu.innerWidth
-                height: menu.rowsHeight
+                height: menu.places.height
 
                 FocusGlide {
                     id: glide
@@ -500,12 +489,11 @@ FocusScope {
                     id: rowRepeater
                     model: menu.rows
 
-                    delegate: Item {
+                    delegate: MenuRow {
                         id: row
 
                         required property int index
                         required property var modelData
-                        readonly property bool focused: menu.current === index && menu.shown
                         // The scroll cue of every scrolling list: the first or last row in view while more lie beyond it.
                         readonly property bool peek: !focused && ((index === menu.firstRow && index > 0)
                                                                   || (index === menu.lastRow && index < menu.rowCount - 1))
@@ -513,54 +501,16 @@ FocusScope {
                         objectName: "optionsRow_" + modelData.id
                         y: menu.rowTops[index] ?? 0
                         width: menu.innerWidth
-                        height: menu.rowHeight
+                        u: menu.u
+                        label: modelData.label
+                        icon: modelData.icon ?? ""
+                        focused: menu.current === index && menu.shown
+                        glided: glide.active
                         opacity: peek ? Theme.peekOpacity : 1
                         Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
 
-                        Accessible.role: Accessible.MenuItem
-                        Accessible.name: modelData.label
-                        Accessible.focusable: true
-                        Accessible.focused: focused
-
                         onFocusedChanged: if (focused) glide.target = row
                         Component.onCompleted: if (focused) glide.target = row
-
-                        // The fill of the focused row: the glide's, else this one (the glide cannot show).
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: height / 2
-                            color: row.focused && !glide.active ? Theme.focusFill : "transparent"
-                        }
-                        // The ring is on the row at once; the fill glides.
-                        Rectangle {
-                            objectName: "optionsRing"
-                            anchors.fill: parent
-                            radius: height / 2
-                            color: "transparent"
-                            border.width: row.focused ? Theme.focusRingWidth * menu.u : 0
-                            border.color: Theme.focusRing
-                        }
-                        Icon {
-                            id: rowIcon
-                            x: Theme.spaceL * menu.u
-                            anchors.verticalCenter: parent.verticalCenter
-                            u: menu.u
-                            name: row.modelData.icon ?? ""
-                            filled: row.focused
-                            color: Theme.text
-                        }
-                        Text {
-                            objectName: "optionsLabel"
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: rowIcon.x + Theme.iconM * menu.u + Theme.spaceS * menu.u
-                            width: parent.width - x - Theme.spaceL * menu.u
-                            textFormat: Text.PlainText
-                            maximumLineCount: 1
-                            elide: Text.ElideRight
-                            text: row.modelData.label
-                            color: Theme.text
-                            font.pixelSize: Theme.typeBody * menu.u
-                        }
                     }
                 }
 
@@ -577,7 +527,7 @@ FocusScope {
                         x: Theme.spaceL * menu.u
                         width: menu.innerWidth - 2 * Theme.spaceL * menu.u
                         height: Theme.hairlineAt(menu.u)
-                        y: (menu.rowTops[index] ?? 0) - menu.rowGap - menu.dividerDelta + Theme.spaceXs * menu.u
+                        y: menu.places.dividerY(index)
                         color: Theme.glassBorder
                     }
                 }
@@ -585,11 +535,9 @@ FocusScope {
         }
     }
 
-    // A modal: every key is taken, but Guide, which the Shell turns into the Hub (closing this).
+    // A modal: every key is taken.
     Keys.onPressed: event => {
         const k = event.key
-        if (menu.guideKey && menu.guideKey(k))
-            return
         if (BackKey.isBackOrBackspace(k) || k === Qt.Key_Menu) {
             if (!event.isAutoRepeat) {
                 Sfx.back()
@@ -605,8 +553,5 @@ FocusScope {
         }
         event.accepted = true
     }
-    Keys.onReleased: event => {
-        if (!(menu.guideKey && menu.guideKey(event.key)))
-            event.accepted = true
-    }
+    Keys.onReleased: event => { event.accepted = true }
 }

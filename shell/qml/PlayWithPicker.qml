@@ -36,7 +36,6 @@ FocusScope {
     property bool shown: false
     property Item returnTo: null
     property int visibleRows: 6
-    property var guideKey: null      // function (key) -> bool: the Guide keys are not taken, the Shell opens the Hub
     // The ROM system of the game (a systems.toml id): the "Find more apps in the Store" row shows for it.
     property string storeSystem: ""
     readonly property bool storeShown: storeSystem !== ""
@@ -362,8 +361,6 @@ FocusScope {
     // Modal: every key stops here. Up/Down move between the rows, the Store row and the toggle by hand and stop at the
     // ends.
     Keys.onPressed: event => {
-        if (picker.guideKey && picker.guideKey(event.key))
-            return                          // on to the Shell: the Hub opens
         if (BackKey.isBackOrBackspace(event.key)) {
             if (!event.isAutoRepeat) {
                 Sfx.back()

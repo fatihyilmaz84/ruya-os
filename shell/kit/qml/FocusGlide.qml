@@ -17,12 +17,14 @@ import RuyaKit
 // and let each item hide its own focus fill while `active` is true (that fill is the fallback
 // when the highlight cannot be shown). `targetX/Y/Width/Height` are the goal; `x/y/width/height`
 // are the animated position. The glide retargets from where it is (no jump, no restart from
-// zero), and snaps when `Theme.motionScale` is 0 (reduced motion).
+// zero), and snaps when `Theme.motionScale` is 0 (reduced motion). `following: true` keeps it on the target exactly, for
+// an owner whose items move or grow by themselves (the power card as it opens).
 Item {
     id: glide
 
     property Item target
     property bool shown: true
+    property bool following: false
     property int orientation: Qt.Horizontal      // the axis the stretch follows
     property real u: 1
     property real radius: -1                     // < 0: a full pill (half the shorter side)
@@ -55,7 +57,7 @@ Item {
     // visibly, and shows at the right place).
     property bool primed: false
     onGoalChanged: if (goal && !primed) Qt.callLater(() => { glide.primed = true })
-    readonly property bool animated: active && primed && Theme.motionScale > 0
+    readonly property bool animated: active && primed && !following && Theme.motionScale > 0
 
     // Speed stretch: 0..1, smoothed. `stepStretch` is the whole rule; the frame loop feeds it the
     // measured speed and a test feeds it a scripted one.

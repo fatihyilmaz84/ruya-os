@@ -32,7 +32,7 @@ import RuyaShell
 //   appName     the app's name for "Asked by %1." (the host sets it when it shows the card)
 //   present()   gives the focus to Cancel (the host calls it each time the card shows)
 //
-// Modal: every key is taken, but Guide (`guideKey`), which the Shell turns into the Hub; the card is held then.
+// Modal: every key is taken. Guide never comes here: under the Hub or the power card this card is held.
 RomDoorDialog {
     id: card
 
@@ -42,7 +42,7 @@ RomDoorDialog {
     // The entries of the request's ids ({ id, title, fileName, size, discs }, GameData's records), or null: the list failed.
     property var entries: null
 
-    // ---- the host's side (request, requestId, seq, appId, appName, guideKey, modalHints: RomDoorDialog's) ----
+    // ---- the host's side (request, requestId, seq, appId, appName, modalHints: RomDoorDialog's) ----
     readonly property bool pending: requestId !== ""
     // The request whose entries are listed.
     property string readyId: ""
@@ -159,7 +159,7 @@ RomDoorDialog {
         Platform.cancelManage(card.requestId)
     }
 
-    modal: false                            // the keys are taken below, all but Guide
+    modal: false                            // the keys are taken below
     panel.objectName: "manageConfirmPanel"
     column.objectName: "manageConfirmCard"
     column.width: card.contentWidth
@@ -304,10 +304,8 @@ RomDoorDialog {
         }
     }
 
-    // Every key but Guide stops here; Back is Cancel, once per press.
+    // Every key stops here; Back is Cancel, once per press.
     Keys.onPressed: event => {
-        if (card.guideKey && card.guideKey(event.key))
-            return
         if (BackKey.isBackOrBackspace(event.key))
             ControlState.once(event, card.cancel)
         event.accepted = true

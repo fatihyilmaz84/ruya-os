@@ -30,7 +30,6 @@ FocusScope {
     property real u: 1
     property bool shown: false
     property string appName: ""
-    property var guideKey: null      // function (key) -> bool
     // The active profile is a temporary guest or a guest-role one (the door asks for neither).
     property bool guest: false
 
@@ -146,7 +145,6 @@ FocusScope {
         u: card.u
         source: playWith
         storeSystem: card.system
-        guideKey: card.guideKey
         subtitle: qsTr("Default app for %1 games").arg(playWith.systemName)
         askedBy: qsTr("Asked by %1.").arg(card.appName)
         onClosed: card.leave()

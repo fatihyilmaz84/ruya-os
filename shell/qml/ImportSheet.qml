@@ -36,14 +36,13 @@ import RuyaShell
 // waiting for an answer: no Platform.answerImport is sent, and `ended(status, job)` says how it ended (the words of the
 // answer: "ok" with the job, "cancelled", Import's refusal), so the page closes the sheet and takes its toast from here too.
 //
-// Modal: every key is taken, but Guide (`guideKey`).
+// Modal: every key is taken.
 FocusScope {
     id: sheet
 
     property real u: 1
     property bool shown: false
     property string appName: ""
-    property var guideKey: null      // function (key) -> bool
 
     // A local request is over (leave()): how it ended, for the page that opened it.
     signal ended(string status, string job)
@@ -1118,11 +1117,9 @@ FocusScope {
         }
     }
 
-    // Every key but Guide stops here. Back is Cancel or Close, once per press; Up/Down move in a column, Left/Right
+    // Every key stops here. Back is Cancel or Close, once per press; Up/Down move in a column, Left/Right
     // between the columns (the preview) or a message's buttons.
     Keys.onPressed: event => {
-        if (sheet.guideKey && sheet.guideKey(event.key))
-            return
         if (BackKey.isBackOrBackspace(event.key)) {
             ControlState.once(event, sheet.back)
             return

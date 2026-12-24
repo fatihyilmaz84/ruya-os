@@ -16,6 +16,8 @@ Item {
     property var hints: []
     property real u: 1
     property bool shown: true
+    // Over a game's picture: light words and discs on the dark HintShade, whatever the theme (04 §5.14).
+    property bool dark: false
 
     readonly property int maxHints: 4
 
@@ -53,6 +55,8 @@ Item {
                         family: modelData.family !== "" ? modelData.family : InputSource.activeFamily
                         confirmMode: modelData.confirmMode !== "" ? modelData.confirmMode : InputSource.confirmButton
                         u: bar.u
+                        color: bar.dark ? Theme.inkLight : Theme.primaryFill
+                        ink: bar.dark ? Theme.hintShadeDark : Theme.onPrimary
                     }
                 }
                 Text {
@@ -60,7 +64,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText      // the verb can be an app's own word (a notification's action)
                     text: hint.verb
-                    color: Theme.text
+                    color: bar.dark ? Theme.inkLight : Theme.text
                     font.pixelSize: Theme.typeCaption * bar.u
                 }
             }

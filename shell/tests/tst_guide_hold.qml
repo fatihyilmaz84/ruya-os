@@ -4,7 +4,7 @@ import RuyaShell
 import "support"
 
 // The Guide button's press, release and hold (RUY-2116, 02 §1.4b): the press pauses the game and opens nothing, the
-// release opens or closes the Hub, Theme.guideHoldMs opens its power choices, and no other key reaches the game or the
+// release opens or closes the Hub, Theme.guideHoldMs opens the power card (tst_power_card), and no other key reaches the game or the
 // page meanwhile. Real keys: a press and its release go through the window, KeyRouter and the item with the focus.
 // Player 1's Xbox pad signs in Ada (p2); keys stand for what ruya-inputd sends for it.
 Item {
@@ -34,7 +34,6 @@ Item {
 
     Component { id: holdComponent; GuideHold {} }
     Component { id: otherWindowComponent; Window { transientParent: null; width: 200; height: 100; visible: true } }
-    Component { id: layerComponent; GuideHoldLayer {} }
     Component { id: probeComponent; PointerProbe {} }
     // A game's picture, light and dark, for the screenshots.
     Component {
@@ -64,6 +63,8 @@ Item {
         function find(name) { return findChild(tc.shell, name) }
         function hub() { return find("systemPanel") }
         function hold() { return find("guideHold") }
+        function card() { return find("powerCard") }
+        function cardReady() { return card().shown && card().activeFocus }
         function hubReady() { return hub().open && find("systemActions").activeFocus }
 
         function init() {
@@ -93,6 +94,7 @@ Item {
             DeviceSettings.reducedMotion = false
             Thermal.mockReset()
             Input.mockResetDevices()
+            Power.mockReset()
         }
 
         function guideDown() { guideIsDown = true; keyPress(Qt.Key_HomePage) }
@@ -158,14 +160,13 @@ Item {
             guideUp()
             verify(hub().open, "the release opens the Hub")
             tryVerify(() => hubReady(), 2000)
-            compare(hub().powerMode, false)
             wait(Theme.guideHoldMs + 100)
-            compare(hub().powerMode, false, "let go in time: no power choices later")
+            verify(!card().shown && hub().open, "let go in time: no power card later")
             compare(Session.mockCalls(), ["freeze " + run.instance], "one Freeze and no Thaw between")
             compare(run.app.log, "", "the game never saw the Guide key")
         }
 
-        function test_a_hold_opens_the_power_choices_and_its_release_does_nothing() {
+        function test_a_hold_opens_the_power_card_and_its_release_does_nothing() {
             start()
             const run = playRacer()
             keySender.press(tc.shell.Window.window, Qt.Key_HomePage)
@@ -174,13 +175,13 @@ Item {
             keySender.press(tc.shell.Window.window, Qt.Key_HomePage, true)      // a held key repeats
             const before = hold().clock.heldMs
             verify(before >= Theme.holdRingDelayMs, "a repeat starts nothing again")
-            tryCompare(hub(), "powerMode", true, 2000, "the power choices")
-            verify(hub().open && !hold().active)
+            tryVerify(() => cardReady(), 2000, "the power card")
+            verify(!hub().open && !hold().active)
             keySender.press(tc.shell.Window.window, Qt.Key_HomePage, true)
             keySender.release(tc.shell.Window.window, Qt.Key_HomePage)
             wait(50)
-            verify(hub().open && hub().powerMode, "the release does nothing")
-            compare(openSpy.count, 1)
+            verify(cardReady(), "the release does nothing")
+            compare(openSpy.count, 0, "the Hub never opened")
             compare(Session.mockCalls(), ["freeze " + run.instance])
         }
 
@@ -189,12 +190,12 @@ Item {
             start()
             const run = playRacer()
             guideDown()
-            tryCompare(hub(), "powerMode", true, 2000)
+            tryVerify(() => cardReady(), 2000)
             verify(!hold().active)
             guideDown()
-            verify(hold().active && hub().open)
+            verify(hold().active && card().shown)
             guideUp()
-            tryVerify(() => !hub().open && run.app.activeFocus, 2000, "a tap closes the Hub")
+            tryVerify(() => !card().shown && run.app.activeFocus, 2000, "a tap closes the card")
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance])
         }
 
@@ -286,18 +287,18 @@ Item {
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance])
         }
 
-        function test_a_hold_over_the_hub_shows_the_power_choices_with_no_thaw_between() {
+        function test_a_hold_over_the_hub_shows_the_power_card_with_no_thaw_between() {
             start()
             const run = playRacer()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => hubReady() && frozen(run), 2000)
             openSpy.clear()
             guideDown()
-            tryCompare(hub(), "powerMode", true, 2000)
+            tryVerify(() => cardReady(), 2000)
             guideUp()
             wait(50)
-            verify(hubReady() && hub().powerMode)
-            compare(openSpy.count, 0, "the Hub stayed open")
+            verify(cardReady() && !hub().open, "the card stands in place of the Hub")
+            compare(openSpy.count, 1, "which closed once")
             compare(Session.mockCalls(), ["freeze " + run.instance])
         }
 
@@ -347,7 +348,7 @@ Item {
                 guideUp()
             verify(!hold().active && !ring().visible, "no ring left")
             wait(Theme.guideHoldMs)
-            verify(hub().open && !hub().powerMode, "and it stays, without the power choices")
+            verify(hub().open && !card().shown, "and it stays, without the power card")
             if (run)
                 verify(frozen(run), "over the paused game")
         }
@@ -402,7 +403,7 @@ Item {
             verify(hub().open && !hold().active)
             Session.mockWake()
             wait(Theme.guideHoldMs)
-            verify(!hub().powerMode && frozen(run))
+            verify(!card().shown && frozen(run))
             compare(Session.mockCalls(), ["freeze " + run.instance])
         }
 
@@ -456,7 +457,7 @@ Item {
             verify(!ring().visible, "the ring does not come after the release")
         }
 
-        function test_the_ring_fills_where_the_first_row_will_be() {
+        function test_the_ring_fills_where_the_focused_row_will_be() {
             start()
             const u = tc.shell.height / 1080
             verify(find("hintBar").hints.length > 0)
@@ -475,20 +476,21 @@ Item {
             tryVerify(() => hubReady() && find("hintBar").hints.length > 0, 2000)
         }
 
-        // Without Sleep the card is a row shorter (04 §5.14 "Height": y 398).
+        // Without Sleep the card is a row shorter (04 §5.14 "Height": y 398) and the focus is on its second row, Turn off.
         function test_the_ring_follows_the_number_of_rows() {
-            const layer = createTemporaryObject(layerComponent, host, { width: 1920, height: 1080, u: 1, marginX: 96 })
-            compare(findChild(layer, "guideHoldRing").x, 112)
-            compare(layer.cardHeight, 369)
-            fuzzyCompare(findChild(layer, "guideHoldRing").y, 372, 1)
-            layer.powerRows = 2
-            compare(layer.cardHeight, 285)
-            fuzzyCompare(findChild(layer, "guideHoldRing").y, 414, 1)
+            host.width = 1920
+            host.height = 1080
+            start()
+            compare(ring().x, 112)
+            compare(ring().y, 372)
+            Power.mockSetCapabilities("no", "yes", "yes")
+            tryVerify(() => !Power.canSuspend)
+            compare(ring().y, 398 + 16 + 76 + 8)
         }
 
         function test_there_is_never_a_second_dim_data() {
             return [{ tag: "Hub", ring: true }, { tag: "options menu", ring: true }, { tag: "closing screen", ring: false },
-                    { tag: "power choices", ring: false }]
+                    { tag: "Hub's power choices", ring: true }, { tag: "card", ring: false }]
         }
         function test_there_is_never_a_second_dim(data) {
             start()
@@ -502,9 +504,15 @@ Item {
                 keyClick(Qt.Key_HomePage)
                 tryVerify(() => hubReady() && gone(), 2000)
             }
-            if (data.tag === "power choices") {
-                hub().showPower()           // a hold leads nowhere from here
-                tryVerify(() => hubReady(), 2000)
+            if (data.tag === "Hub's power choices") {
+                hub().activate("panel:power")
+                tryVerify(() => hubReady() && hub().powerMode, 2000)
+            }
+            if (data.tag === "card") {
+                guideDown()
+                tryVerify(() => cardReady(), 2000)
+                guideUp()
+                tryCompare(dim(), "opacity", 1)
             }
             if (data.tag === "closing screen") {
                 Session.mockIgnoreStop(true)
@@ -513,7 +521,7 @@ Item {
             }
             guideDown()
             holdFor(400)
-            verify(!dim().visible)
+            compare(dim().visible, data.tag === "card", "one dim, the card's own")
             compare(ring().visible, data.ring)
             guideUp()
             verify(!ring().visible)
@@ -647,7 +655,7 @@ Item {
             compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
         }
 
-        // The Hub opens over the closing screen; the power choices do not (02 §1.4b).
+        // The Hub opens over the closing screen; the power card does not (02 §1.4b).
         function test_a_hold_over_the_closing_screen_opens_only_the_hub() {
             start()
             playRacer()
@@ -659,7 +667,7 @@ Item {
             guideDown()
             tryVerify(() => hub().open, 2000)
             verify(tc.shell.closingScreen)
-            compare(hub().powerMode, false)
+            verify(!card().shown)
         }
 
         // ---- the time ----------------------------------------------------------------------------------------

@@ -134,6 +134,47 @@ Item {
 
         // ---- acceptance criteria ----
 
+        // The service's answer comes while the power card is up (RUY-2117): the card keeps the keys, and Back is on the step
+        // the answer led to.
+        function test_the_answer_comes_under_the_power_card_data() { return [{ tag: "ok", ok: true }, { tag: "refused", ok: false }] }
+        function test_the_answer_comes_under_the_power_card(data) {
+            startShell()
+            setup().step = setup().stepAdmin
+            setup().adminName = "Fay"
+            setup().focusStep()
+            keyPress(Qt.Key_HomePage)
+            const card = find("powerCard")
+            tryVerify(() => card.shown && card.activeFocus, 3000)
+            keyRelease(Qt.Key_HomePage)
+            setup().busy = true
+            Profiles.createProfile("", "", "Fay", "admin", data.ok ? "1234" : "1")
+            tryCompare(createSpy, "count", 1)
+            wait(50)
+            verify(card.shown && card.activeFocus, "the card keeps the keys")
+            compare(setup().step, data.ok ? setup().stepDone : setup().stepAdmin)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !card.shown && setup().activeFocus, 2000)
+            if (data.ok) {
+                keyClick(Qt.Key_Return)             // the last step has the keys: it ends the setup
+                tryVerify(() => !tc.shell.setupActive, 2000)
+            }
+        }
+        // The PIN pad went away under the card and left nothing to go back to.
+        function test_the_power_card_goes_back_to_the_step() {
+            startShell()
+            setup().step = setup().stepAdmin
+            const pad = find("setupPinPad")
+            pad.collect("Choose a PIN", "")
+            tryVerify(() => pad.shown && pad.activeFocus, 2000)
+            keyPress(Qt.Key_HomePage)
+            tryVerify(() => find("powerCard").activeFocus, 3000)
+            keyRelease(Qt.Key_HomePage)
+            pad.shown = false
+            tryVerify(() => !pad.visible, 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => setup().activeFocus && !pad.activeFocus, 2000)
+        }
+
         function test_setup_shown_when_no_profiles() {
             startShell()
             tryVerify(() => setup().visible, 2000, "the wizard is shown")

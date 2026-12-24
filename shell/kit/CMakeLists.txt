@@ -104,6 +104,8 @@ qt_add_qml_module(ruyakit
         qml/HoldRing.qml
         qml/ArtRing.qml
         qml/OptionsMark.qml
+        qml/MenuRow.qml
+        qml/MenuRowPlaces.qml
         qml/HoldClock.qml
         qml/AcceptHold.qml
         qml/ButtonGlyph.qml
