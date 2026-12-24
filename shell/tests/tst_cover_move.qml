@@ -335,6 +335,18 @@ Item {
             nothingHidden(card, "landed")
             verify(card.focused)
         }
+        // The card is there and has the focus, but its view cuts it.
+        function test_a_card_that_is_not_whole_fades() {
+            start("manygames")
+            const card = takeOff("games"), grid = find("gamesGrid")
+            land()
+            settled()
+            grid.contentY += grid.cellHeight / 2
+            keyClick(Qt.Key_Escape)
+            compare(tc.shell.currentPage, "games")
+            nothingHidden(card, "a fade")
+            verify(card.focused)
+        }
         function test_a_place_without_a_card_fades_data() {
             return [{ tag: "Home's Details" }, { tag: "a page that no card asked for", other: true }]
         }
