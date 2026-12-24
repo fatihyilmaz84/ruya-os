@@ -121,6 +121,8 @@ Item {
         }
         function flight(phase) {
             mover().clock.stop()
+            if (phase === 1)
+                mover().reveal = 1          // the clock brings both to their end together
             mover().phase = phase
         }
         // A card that rests in its lift, and its art's place.
@@ -142,15 +144,16 @@ Item {
             return card
         }
         // Accept or Back while the fades and the lift are slow: what they start is still on its way at the next check.
-        function slowly(press) {
-            Theme.motionFactor = 20
+        function slowly(press, factor) {
+            Theme.motionFactor = factor ?? 20
             press()
             Theme.motionFactor = tc.usualMotion
         }
         // Back to where the player came from; the page that leaves, still fading out.
-        function leave() {
-            const gone = page()
-            slowly(() => keyClick(Qt.Key_Escape))
+        function leave(factor) {
+            const gone = page(), slot = tc.shell.slots[tc.shell.slots.length - 1]
+            tryVerify(() => slot.opacity > 0, 2000, "a page that never showed is gone at once")
+            slowly(() => keyClick(Qt.Key_Escape), factor)
             verify(gone !== page() && tc.shell.closingSlots.some(s => s.page === gone), "the page is leaving")
             return gone
         }
@@ -173,7 +176,8 @@ Item {
                 verify(!card.away, what + ": the card has its art")
             for (const slot of tc.shell.slots) {
                 const page = slot.page
-                compare(page.opacity, 1, what + ": the page shows")
+                if (slot.shown)
+                    compare(page.opacity, 1, what + ": the page shows")
                 if (page.coverHeader)
                     verify(!page.coverHeader.coverAway, what + ": the page has its cover")
             }
@@ -216,8 +220,7 @@ Item {
             tryVerify(() => findChild(page(), "detailPrimary")?.activeFocus ?? false, 2000)
 
             settled()
-            const gone = page()
-            keyClick(Qt.Key_Escape)
+            const gone = leave(5)
             compare(tc.shell.topPage, below)
             verify(mover().flying && !mover().toPage, "and back")
             oneCover(card, "at the start of the way back")
@@ -322,7 +325,6 @@ Item {
             lifted(card)
             slowly(() => press(data.tag))
             flight(0.3)
-            tryVerify(() => tc.shell.slots[tc.shell.slots.length - 1].opacity > 0)      // a page that never showed is gone at once
             verify(rect(card.artItem).x < -1, "the lift reaches past the edge")
             const now = rect(moving()), gone = leave()
             verify(mover().flying && !mover().toPage, "it turns round")
@@ -455,7 +457,7 @@ Item {
 
         function test_an_interruption_ends_it_data() {
             const rows = []
-            for (const what of ["play", "hub", "hold", "who", "saver", "closing", "profile", "language", "theme", "motion", "page", "app"])
+            for (const what of ["play", "hub", "hold", "power card", "who", "saver", "closing", "profile", "language", "theme", "motion", "page", "app"])
                 for (const back of [false, true])
                     if (!back || what !== "play")
                         rows.push({ tag: what + (back ? ", on the way back" : ""), what: what, back: back })
@@ -481,6 +483,13 @@ Item {
                 break
             case "hub": keyClick(Qt.Key_HomePage); keyRelease(Qt.Key_HomePage); break
             case "hold": guideIsDown = true; keyPress(Qt.Key_HomePage); verify(find("guideHold").active); break
+            case "power card":
+                guideIsDown = true
+                keyPress(Qt.Key_HomePage)
+                tryVerify(() => find("powerCard").shown, 5000, "the hold opens it")
+                keyRelease(Qt.Key_HomePage)
+                guideIsDown = false
+                break
             case "who": find("whosPlaying").shown = true; break
             case "saver": IdleClock.enter("saver"); verify(IdleClock.covered); break
             case "closing": tc.shell.closeState = { instance: "x", appId: "", title: "", picture: "", pixelArt: false, stuck: false, killing: false, own: false }; break
@@ -495,6 +504,37 @@ Item {
             nothingHidden(data.what === "profile" ? null : card, data.what)
             if (gone && data.what !== "profile")        // a sign-out drops the pages at once
                 compare(gone.opacity, 0, "the page that leaves does not show again")
+        }
+        // Another page opens while the words come in: they stay as they are while the page fades out, and are whole when it is back.
+        function test_a_page_covered_on_the_way() {
+            start()
+            takeOff("games")
+            flight(0.7)
+            mover().reveal = 0.4
+            const covered = page()
+            slowly(() => tc.shell.openPage("settings", {}))
+            verify(!mover().flying)
+            compare(covered.opacity, 0.4)
+            tc.shell.closePage()
+            compare(tc.shell.topPage, covered)
+            compare(covered.opacity, 1)
+            verify(!covered.coverHeader.coverAway)
+        }
+        // The focused card's name, over the hint bar: not over the page that leaves.
+        function test_the_name_line_is_back_at_the_landing() {
+            start()
+            const card = cardIn("games"), name = find("focusedName")
+            tryVerify(() => name.visible)
+            press("games")
+            verify(mover().flying && !name.visible)
+            land()
+            settled()
+            keyClick(Qt.Key_Escape)
+            verify(mover().flying && card.focused)
+            verify(!name.visible, "not while the cover flies")
+            flight(0)
+            verify(name.visible)
+            compare(name.fullName, card.fullName)
         }
         // A dialog leaves the pages in sight: the cover lands under it, and the dialog keeps the focus.
         function test_a_dialog_does_not_end_it_data() {

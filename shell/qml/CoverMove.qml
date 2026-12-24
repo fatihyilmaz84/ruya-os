@@ -163,8 +163,9 @@ Item {
         place = { x: mix("x"), y: mix("y"), width: mix("width"), height: mix("height"), opacity: mix("opacity"), radius: mix("radius") }
     }
 
-    function opacityOf(page) {
-        return flying && page === mover.page ? reveal : 1
+    // `rest`: what a page shows that no cover flies to or from.
+    function opacityOf(page, rest) {
+        return flying && page === mover.page ? reveal : rest
     }
 
     // It has landed: on the card, or on the page with the page's own picture there to take over.

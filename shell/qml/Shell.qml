@@ -79,7 +79,7 @@ FocusScope {
         page.moving = Qt.binding(() => !slot.settled || coverMove.flying)
         page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
-        page.opacity = Qt.binding(() => coverMove.opacityOf(page))
+        page.opacity = Qt.binding(() => coverMove.opacityOf(page, slot.kept))
         page.backRequested.connect(root.closePage)
         page.openRequested.connect(root.openPage)
         page.optionRows = root.optionRows
@@ -3518,7 +3518,11 @@ FocusScope {
             // It fades where it stands: a cover flies to it or from it (CoverMove). Until it comes or goes the next time.
             property bool standing: false
             property bool withCover: false      // a cover brought it in, this time
-            onShownChanged: withCover = false
+            property real kept: 1               // how much of its page showed when another page covered it in the middle of a flight
+            onShownChanged: {
+                withCover = false
+                kept = shown ? 1 : coverMove.opacityOf(page, 1)
+            }
             transform: Translate { x: slot.standing ? 0 : slot.slid }
             onOpacityChanged: reapIfDone()
             onClosingChanged: reapIfDone()
@@ -3962,7 +3966,8 @@ FocusScope {
         u: root.u
         marginX: root.marginX
         hintBar: hintBar
-        fullName: root.slots.length > 0 ? root.slots[root.slots.length - 1].page?.focusedName ?? "" : ""
+        // Not while a cover flies back: the page that leaves still shows there. It is back at the landing, like the card's ring.
+        fullName: root.slots.length > 0 && !coverMove.flying ? root.slots[root.slots.length - 1].page?.focusedName ?? "" : ""
     }
 
     HintBar {
