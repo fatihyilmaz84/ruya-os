@@ -1459,6 +1459,7 @@ dependencies = [
 name = "ruya-bus"
 version = "0.1.0"
 dependencies = [
+ "async-io",
  "futures-lite",
  "libc",
  "zbus",
@@ -1951,6 +1952,7 @@ dependencies = [
  "async-lock",
  "futures-lite",
  "libc",
+ "ruya-bus",
  "ruya-calendar",
  "ruya-contract-test",
  "ruya-flatpak",
@@ -1986,6 +1988,8 @@ dependencies = [
  "ruya-fs",
  "ruya-jobs",
  "ruya-keyfile",
+ "ruya-saves",
+ "ruya-saves-format",
  "ruya-systems",
  "serde",
  "serde_json",

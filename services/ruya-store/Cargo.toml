@@ -18,8 +18,9 @@ blocking = "1"  # runs the blocking AddRemote off the executor; already in the t
 async-channel = "2"  # job events from the runner thread to the signal emitter; already in the tree through zbus
 ruya-jobs = { path = "../ruya-jobs" }  # the job record's rate, ETA and the download stats ledger (ADR-026, shared with ruya-update)
 ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset: the ledger's local day
-ruya-bus = { path = "../ruya-bus" }  # sd_notify: READY once the installed apps have today's floor (RUY-2225)
+ruya-bus = { path = "../ruya-bus" }  # sd_notify: READY once the installed apps have today's floor (RUY-2225); the limit of the Forget call
 ruya-fs = { path = "../ruya-fs" }  # the atomic write of the state files and overrides (RUY-1356)
+ruya-saves-format = { path = "../ruya-saves-format" }  # where an app's folder and its versions are in a home (RUY-2244)
 ruya-systems = { path = "../ruya-systems" }  # the App record's systems: the one reader of systems.toml and the x-ruya-systems validator (RUY-1685)
 serde = { version = "1", features = ["derive"] }  # the job table's lines (already in the tree)
 serde_json = "1"
@@ -28,5 +29,6 @@ serde_json = "1"
 libflatpak = "0.7"  # transactions with bytes and a cancel (RUY-28: the CLI prints no bytes); MIT, over Fedora's flatpak-libs
 
 [dev-dependencies]
+ruya-saves = { path = "../ruya-saves" }  # the real Saves1 behind the test of the uninstall that deletes data (RUY-2244)
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"

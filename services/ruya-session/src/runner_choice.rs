@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use zbus::Connection;
 
+use ruya_bus::call::ask_within;
 use ruya_play_format::resolve::Override;
 use ruya_play_launch::{parse_choice, runner_arg};
 
@@ -85,22 +86,6 @@ pub async fn ask_library(
         .await?
         .body()
         .deserialize()
-}
-
-/// The answer of `call`, or an error sentence when it fails or takes longer than `limit` (every
-/// call this service makes to Library1: GetRunnerChoice here, the Steam reader's calls in
-/// `library_feed.rs`).
-pub async fn ask_within<T>(
-    limit: Duration,
-    call: impl Future<Output = zbus::Result<T>>,
-) -> Result<T, String> {
-    futures_lite::future::or(async { Some(call.await) }, async {
-        async_io::Timer::after(limit).await;
-        None
-    })
-    .await
-    .ok_or_else(|| format!("no answer in {} s", limit.as_secs_f32()))?
-    .map_err(|err| err.to_string())
 }
 
 /// The launch arguments the player's choice adds for `app_id` of `profile`: none for an app that
@@ -248,22 +233,6 @@ mod tests {
                 .expect("valid");
             assert_eq!(argv[argv.len() - 2..], [app, "--runner=bundled"]);
         }
-    }
-
-    #[test]
-    fn a_fake_library_answers_inside_the_limit() {
-        let got = block_on(ask_within(Duration::from_secs(5), async {
-            reply("ok", "bundled")
-        }));
-        assert_eq!(got, answer("ok", "bundled"));
-    }
-
-    #[test]
-    fn a_bus_error_is_a_sentence() {
-        let got = block_on(ask_within(Duration::from_secs(5), async {
-            Err::<(String, String), _>(zbus::Error::Failure("ServiceUnknown".to_owned()))
-        }));
-        assert!(got.unwrap_err().contains("ServiceUnknown"));
     }
 
     /// Runs `future` on a thread and waits at most 10 s for it: a wait that is never given up

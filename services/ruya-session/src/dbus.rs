@@ -13,7 +13,7 @@ use zbus::{interface, Connection, MatchRule, MessageStream};
 use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
 use crate::profile_scan::Trigger;
 use crate::rom_play::{ask_play_with, RomLauncher};
-use crate::runner_choice::{ask_within, runner_args_from_library, ASK_LIMIT};
+use crate::runner_choice::{runner_args_from_library, ASK_LIMIT};
 use crate::saves_runs::{Gate, Launching, STOP_WAIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
@@ -23,6 +23,7 @@ use crate::steam_tool::STEAM_APP_ID;
 use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
 use crate::usage_tracker::{clear_route, may_read, Attention, ClearRoute, LiveApp, Tracker};
+use ruya_bus::call::ask_within;
 use ruya_flatpak::installation_for;
 use ruya_ids::{parse_item, valid_profile_id, ItemId};
 

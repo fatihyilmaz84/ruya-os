@@ -28,9 +28,8 @@ crc32fast = "1.5"  # the databases' crc32 (already in the tree for flate2)
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the one copy of the NSS calls
-# fstatvfs of the staging folder and the non-dumpable process: a safe API (linux_raw), already in
-# the tree, the features add no crate.
-rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# The non-dumpable process: a safe API (linux_raw), already in the tree, the features add no crate.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 ruya-systems = { path = "../ruya-systems", features = ["image-copy", "fixtures"] }  # the image's systems file built in: the tests judge games as the image does (RUY-1744); the xiso fixture (RUY-1899)
