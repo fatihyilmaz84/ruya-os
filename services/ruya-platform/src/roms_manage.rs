@@ -1662,9 +1662,11 @@ impl<V: RecordValue> Follower<V> {
     }
 
     /// GameData1 started again (the old owner's held changes are gone): one `ImportAvailable`
-    /// and one `ListJobs` (a read that fails tells nothing of its kind; "list again" goes anyway).
+    /// and one `ListJobs` (a read that fails tells nothing of its kind; "list again" goes anyway, for the entries and
+    /// the locations).
     async fn reread<G: GameDataManage<Value = V>>(&mut self, gd: &G, now: Instant) -> Vec<Told<V>> {
-        let mut told = vec![Told::Entries(Default::default())];
+        // A drive that left while nobody served the name is no change to the new owner: it says nothing.
+        let mut told = vec![Told::Entries(Default::default()), Told::Locations];
         if let Ok(available) = gd.import_available().await {
             told.push(Told::ImportAvailable(available));
         }
@@ -4470,7 +4472,7 @@ pub(crate) mod tests {
 
     /// A new owner of GameData1's name makes the follower re-read: what it held of the old
     /// owner's jobs goes, one ImportAvailable and one ListJobs are asked, and the recipients hear
-    /// "list again", the drive's state and every listed job; with no recipient nothing is asked.
+    /// "list again" (entries and locations), the drive's state and every listed job; with no recipient nothing is asked.
     #[test]
     fn a_new_owner_of_gamedata1_makes_the_follower_reread() {
         let (t, apps) = setup(&[(1, MANAGER, "1")]);
@@ -4492,13 +4494,14 @@ pub(crate) mod tests {
         let signals = take(&t, &mut f, Announced::Restarted, ms(200));
         assert_eq!(t.gd.calls(), ["ImportAvailable", "ListJobs"]);
         let changes: Vec<&super::Change<FakeValue>> = signals.iter().map(|s| &s.change).collect();
-        assert_eq!(changes.len(), 3, "{signals:?}");
+        assert_eq!(changes.len(), 4, "{signals:?}");
         assert_eq!(
             *changes[0],
             super::Change::Entries(Default::default()),
             "list again"
         );
-        assert_eq!(*changes[1], super::Change::ImportAvailable(true));
+        assert_eq!(*changes[1], super::Change::Locations);
+        assert_eq!(*changes[2], super::Change::ImportAvailable(true));
         assert_eq!(
             sent_job(&signals),
             [("queued".to_owned(), FakeValue::Bool(true))]

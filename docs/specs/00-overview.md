@@ -1479,7 +1479,7 @@ Context: Move, AddLocation and RemoveLocation were declared without a design. ud
    - Copied to a new drive: same marker, other UUID. AddLocation binds the location to the new drive when the old one is absent.
    - Two drives with one id: the first one attached keeps it. The other is `twin` and is not used.
    - Presence is the unique mount id seen at attach, checked again at every open and every write. It is never a path or a label.
-   - *As built (RUY-2234, `ruya-gamedata/src/locations.rs`):* the id is `STATX_MNT_ID_UNIQUE` (Linux 6.8). There is no fallback: without it no drive is attached, because the older mount ids are given out again. A look runs on a thread of its own, at the start, at every change of Devices1's volumes and when an open meets another mount. A drive that leaves is away at once, on the thread that follows Devices1. No lock is held and no call waits while a drive is read, and no fd stays open on it between calls.
+   - *As built (RUY-2234, `ruya-gamedata/src/locations.rs`):* the id is `STATX_MNT_ID_UNIQUE` (Linux 6.8). There is no fallback: without it no drive is attached, because the older mount ids are given out again. A look runs on a thread of its own, at the start, at every change of Devices1's volumes and when an open meets another mount. A drive that Devices1 lists and that does not open or read is looked at again after 1, 5 and 30 s, then not until something asks. `RuyaOS` and `RuyaOS/ROMs` are on the drive's own mount or refused. A drive that leaves is away at once, on the thread that follows Devices1. No lock is held and no call waits while a drive is read, and no fd stays open on it between calls.
 5. **What is checked.**
    - Attach: `open_drive`'s checks, the UUID, the marker (at most 4 KiB, a regular file, not through a link), and one bounded listing per system folder for sets that are gone.
    - Open: the confined walk on that mount, the fd rule, and the size in the index.
@@ -1514,7 +1514,7 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 - `internal` is a valid target of Move and not of RemoveLocation.
 - Location record: add `read_only` b.
 - Job record: kinds `rom-move` and `rom-check`; add `moved` u and `bytes_moved` t, 0 for other kinds.
-- New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed, and passed on to the admitted managers.
+- New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed, and passed on to the admitted managers, who also hear it when GameData1 started again (a drive that left meanwhile is no change to it).
 - Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
 - OpenRom starts to return `unavailable`.
 

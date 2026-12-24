@@ -128,7 +128,7 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.EntriesChanged`: entry ids added, removed or changed (all three empty: list again).
 - `org.ruyaos.Platform1.RomsManage.JobChanged`: a job's record, at most twice a second, its final state always, with the counts of what an import did.
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
-- `org.ruyaos.Platform1.RomsManage.LocationsChanged` (experimental): the `present` or `read_only` of a location changed: call `ListLocations` again. The games whose `available` changed with it come in `EntriesChanged`. Never sent while `internal` is the only location.
+- `org.ruyaos.Platform1.RomsManage.LocationsChanged` (experimental): call `ListLocations` again, because the `present` or `read_only` of a location changed or the console's collection service started again. The games whose `available` changed come in `EntriesChanged`. While `internal` is the only location only such a start sends it.
 
 Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (locations on drives, RUY-1420).
 

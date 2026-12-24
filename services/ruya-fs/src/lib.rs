@@ -27,6 +27,7 @@
 //!   with every descriptor held to the folder's own mount by its unique mount id ([`OtherMount`]),
 //!   and the last name opened whatever it is, for the caller's rule on the handle. No service uses
 //!   `openat2` (`services/clippy.toml`): `RestrictSUIDSGID` answers it with ENOSYS;
+//! - [`Dir::walk_on_mount`]: the walk alone, held to the folder's own mount in the same way;
 //! - [`walk::walk`]: one bounded walk (depth, entries, wall clock, cancel; never over a link or a
 //!   mount, hard links once) over a [`walk::ScanSource`], [`walk::DirSource`] being the one that
 //!   reads below a [`Dir`] (RUY-1305);
@@ -208,6 +209,16 @@ impl OtherMount {
     pub fn of(err: &io::Error) -> Option<&OtherMount> {
         err.get_ref().and_then(|e| e.downcast_ref::<OtherMount>())
     }
+}
+
+/// `mount`, which `rel` is on, is `root`, the mount of the folder it was reached from.
+#[cfg(target_os = "linux")]
+fn same_mount(rel: &Path, mount: u64, root: u64) -> io::Result<()> {
+    if mount == root {
+        return Ok(());
+    }
+    let rel = rel.to_path_buf();
+    Err(OtherMount { rel, mount, root }.error())
 }
 
 /// The error of a path where a folder should be but something else is.
@@ -424,6 +435,32 @@ impl Dir {
         self.walk_names(&names(rel)?)
     }
 
+    /// [`Self::walk`], every folder on this folder's mount by its unique mount id: else
+    /// [`OtherMount`], and `Unsupported` on a kernel without such ids. Off Linux [`Self::walk`].
+    pub fn walk_on_mount(&self, rel: &Path) -> io::Result<Dir> {
+        #[cfg(target_os = "linux")]
+        return self.walk_names_on_mount(&names(rel)?, &mut |_| {});
+        #[cfg(not(target_os = "linux"))]
+        self.walk(rel)
+    }
+
+    /// The walk of [`Self::walk_on_mount`], `between` told the names walked so far after each
+    /// folder passed.
+    #[cfg(target_os = "linux")]
+    fn walk_names_on_mount(
+        &self,
+        names: &[&OsStr],
+        between: &mut dyn FnMut(&Path),
+    ) -> io::Result<Dir> {
+        let root = self.inner.mount_id()?;
+        self.walk_names_with(names, &mut |dir| {
+            let at = dir.path.strip_prefix(&self.path).unwrap_or(&dir.path);
+            same_mount(at, dir.inner.mount_id()?, root)?;
+            between(at);
+            Ok(())
+        })
+    }
+
     fn make_names(&self, names: &[&OsStr]) -> io::Result<Dir> {
         let mut cur = self.try_clone()?;
         for name in names {
@@ -543,29 +580,11 @@ impl Dir {
         let Some((last, parents)) = names.split_last() else {
             return Err(refuse(rel, "names nothing below the folder"));
         };
-        let root = self.inner.mount_id()?;
-        let same_mount = |at: &Path, mount: u64| {
-            if mount == root {
-                Ok(())
-            } else {
-                Err(OtherMount {
-                    rel: at.to_path_buf(),
-                    mount,
-                    root,
-                }
-                .error())
-            }
-        };
-        let dir = self.walk_names_with(parents, &mut |dir| {
-            let at = dir.path.strip_prefix(&self.path).unwrap_or(&dir.path);
-            same_mount(at, dir.inner.mount_id()?)?;
-            between(at);
-            Ok(())
-        })?;
+        let dir = self.walk_names_on_mount(parents, between)?;
         let Some(file) = dir.inner.open_entry(last)? else {
             return Err(NotFollowed::error(&dir.shown(last)));
         };
-        same_mount(rel, imp::mount_id(&file)?)?;
+        same_mount(rel, imp::mount_id(&file)?, self.inner.mount_id()?)?;
         Ok(file)
     }
 

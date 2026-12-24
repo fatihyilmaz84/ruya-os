@@ -153,14 +153,22 @@ impl Shared {
         })
     }
 
-    /// OpenEntry: [`Collection::to_open`] under the read lock, then the opens without it. A drive
-    /// that is not the attached one is looked at again.
+    /// OpenEntry. An internal entry is opened under the read lock, so nothing the index still names is
+    /// moved or deleted while it opens. An entry on a drive is opened without it, as a slow drive must
+    /// not hold up the index: a change of the entry in between can make the open fail, and never opens
+    /// anything but the members the index named, on the mount that was attached. A drive that is not
+    /// the attached one is looked at again.
     pub fn open_entry<D: Doors>(
         &self,
         doors: &D,
         id: &str,
     ) -> Result<Vec<(String, D::Fd)>, Status> {
-        let set = self.read()?.to_open(id)?;
+        let collection = self.read()?;
+        let set = collection.to_open(id)?;
+        if set.on.is_none() {
+            return set.open(doors);
+        }
+        drop(collection);
         let opened = set.open(doors);
         if matches!(opened, Err(Status::Unavailable)) {
             self.look_again();
@@ -944,6 +952,31 @@ mod tests {
         plug_in(&c, false, &[id(2)]);
         assert_eq!(c.open_entry(&opener, &id(2)), Err(Status::Unavailable));
         assert_eq!(*looks.lock().unwrap(), 1, "nothing was opened: no new look");
+    }
+
+    /// Says for each open whether the index can be written meanwhile.
+    struct LockSeen<'a>(&'a Shared);
+
+    impl Doors for LockSeen<'_> {
+        type Fd = bool;
+        fn inside(&self, paths: &[PathBuf]) -> Result<Vec<bool>, String> {
+            Ok(vec![self.0.collection.try_write().is_ok(); paths.len()])
+        }
+        fn on_drive(&self, _: &Mounted, members: &[Below]) -> Result<Vec<bool>, DriveFault> {
+            Ok(vec![self.0.collection.try_write().is_ok(); members.len()])
+        }
+    }
+
+    /// An internal entry opens under the read lock, which a Delete's index write waits for; one on a
+    /// drive, which can be slow, without it.
+    #[test]
+    fn only_an_open_on_a_drive_lets_the_index_change() {
+        let inside = [entry_json(1, "nes", "A", 1)];
+        let c = Shared::new(on_drive(&inside, &[entry_json(2, "nes", "B", 1)]));
+        plug_in(&c, false, &[]);
+        let writable = |n| c.open_entry(&LockSeen(&c), &id(n)).unwrap()[0].1;
+        assert!(!writable(1), "internal");
+        assert!(writable(2), "on a drive");
     }
 
     /// ADR-048 A42 point 6, RUY-1990: whatever changes `available` names each entry it changed for,

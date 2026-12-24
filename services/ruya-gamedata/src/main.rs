@@ -169,7 +169,7 @@ fn look_for_locations(
     std::thread::Builder::new()
         .name("locations".into())
         .spawn(move || {
-            locations::run(&asked, &shared, &drives, &|news| {
+            locations::run(&asked, &shared, &drives, &locations::RETRY_AFTER, &|news| {
                 announce_locations(&connection, news)
             });
         })?;

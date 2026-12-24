@@ -765,8 +765,8 @@ macro_rules! roms_manage_interface {
                 job: &BTreeMap<String, OwnedValue>,
             ) -> zbus::Result<()>;
 
-            /// GameData1's LocationsChanged passed on ([`follow_gamedata`]): never while "internal" is
-            /// the only location.
+            /// GameData1's LocationsChanged passed on ([`follow_gamedata`]), and sent once when GameData1
+            /// started again.
             #[zbus(signal)]
             pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
