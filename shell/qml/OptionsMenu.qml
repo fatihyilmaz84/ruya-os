@@ -53,10 +53,11 @@ FocusScope {
     // What a pill belongs to and the sheet keeps clear of when it fits neither above nor below the pill (Home's hero: its
     // title and both pills); null: the pill alone. Set it before open().
     property Item besideItem: null
-    // The row the pill stands in, when the sheet has its place beside that row (Home's hero): right of its last pill, its
-    // bottom on theirs, no higher than `contentTop`. Where that does not fit, or null: above, below or beside the pill.
-    // Set it before open().
+    // The row the pill stands in, when the sheet has its place beside that row (Home's hero): right of its last pill and of
+    // `pillTitle`, the title over them, its bottom on the pills', no higher than `contentTop`. A title too long for that is
+    // left out. Where it does not fit even then, or with no row: above, below or beside the pill. Set them before open().
     property Item pillRow: null
+    property Item pillTitle: null
     property real contentTop: 0
 
     // The hint bar (Shell.modalHintsOf): Select only when there is a row to select.
@@ -260,9 +261,11 @@ FocusScope {
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * u
             const besideTop = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
             const rowEnd = kind === "pill" && pillRow ? pillRow.mapToItem(menu, pillRow.width, pillRow.height) : null
-            if (rowEnd && rowEnd.x + Theme.spaceM * u + w <= rightEdge && rowEnd.y - h >= contentTop) {
+            const titleEnd = rowEnd && pillTitle ? pillTitle.mapToItem(menu, pillTitle.width, 0).x : 0
+            const besideX = [Math.max(rowEnd?.x ?? 0, titleEnd), rowEnd?.x ?? 0].map(end => end + Theme.spaceM * u).find(at => at + w <= rightEdge)
+            if (rowEnd && besideX !== undefined && rowEnd.y - h >= contentTop) {
                 side = "right"
-                x = rowEnd.x + Theme.spaceM * u
+                x = besideX
                 y = rowEnd.y - h
             } else if (kind === "pill" && r.top - gap - h >= marginY) {
                 side = "above"

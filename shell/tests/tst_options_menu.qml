@@ -399,6 +399,23 @@ Item {
             fuzzyCompare(menu.placedY + height, (562 - 7 - 4 - 24) * u, 0.01)
         }
 
+        // The title over the pills: the sheet keeps clear of it too, unless that would push it past the safe area.
+        function test_beside_the_title_over_the_pills_data() {
+            const last = 1920 - 96 - 560 - Theme.spaceM - 96         // the longest title it fits beside
+            return [{ tag: "short", title: 120, clear: 398 }, { tag: "longer than the pills", title: 700, clear: 700 },
+                    { tag: "it just fits", title: last, clear: last }, { tag: "too long", title: last + 1, clear: 398 }]
+        }
+        function test_beside_the_title_over_the_pills(data) {
+            const menu = menuOf(1)
+            menu.contentTop = 170
+            menu.pillRow = anchorAt(96, 562, 398, 84)
+            menu.pillTitle = anchorAt(96, 428, data.title, 110)
+            menu.open(anchorAt(96, 562, 166, 84), "pill", "Turbo Racer", rowsOf(3, false), "")
+            compare(menu.placedSide, "right")
+            compare(menu.placedX, 96 + data.clear + Theme.spaceM)
+            compare(menu.placedY + sheetOf(menu).height, 646)
+        }
+
         function test_not_beside_the_row_of_pills_past_the_safe_area() {
             const menu = menuOf(1)
             const pill = anchorAt(96, 700, 220, 84)

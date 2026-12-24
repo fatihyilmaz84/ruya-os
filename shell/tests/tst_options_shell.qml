@@ -243,11 +243,11 @@ Item {
             }
         }
 
-        // A short menu (Guest's) stands beside the pills, clear of the top bar (RUY-2112), at rest and when it is opened while
+        // A short menu (Guest's) stands beside the pills and the title, clear of the top bar (RUY-2112), at rest and when it is opened while
         // Home still comes back from the rows. One pill: a game that Play cannot start. At 125 % it would reach into the bar:
         // the order of any pill applies, which ends right of all the hero draws.
         function test_a_short_menu_stands_beside_the_pills_data() {
-            return [{ tag: "1080p", w: 1920, h: 1080, scale: 100 }, { tag: "720p", w: 1280, h: 720, scale: 100 }, { tag: "125 %", w: 1920, h: 1080, scale: 125, noRoom: true },
+            return [{ tag: "1080p", w: 1920, h: 1080, scale: 100 }, { tag: "short title", w: 1920, h: 1080, scale: 100, title: "Go" }, { tag: "720p", w: 1280, h: 720, scale: 100 }, { tag: "125 %", w: 1920, h: 1080, scale: 125, noRoom: true },
                     { tag: "from Details", w: 1920, h: 1080, scale: 100, details: true }, { tag: "one pill", w: 1920, h: 1080, scale: 100, one: true },
                     { tag: "from the rows", w: 1920, h: 1080, scale: 100, rows: true }]
         }
@@ -258,6 +258,8 @@ Item {
             start(2, "p3")
             if (data.one)
                 find("heroBlock").primaryShown = false
+            if (data.title)
+                find("heroBlock").title = data.title
             if (data.details)
                 keyClick(Qt.Key_Right)
             if (data.rows) {
@@ -277,7 +279,9 @@ Item {
                 verify(menu().placedY >= tc.shell.homeTop)
                 return
             }
-            tryVerify(() => Math.abs(menu().placedX - end().x - 24 * u) < 0.01)
+            const title = find("heroTitle"), titleEnd = () => title.mapToItem(menu(), title.contentWidth, 0).x
+            compare(titleEnd() > end().x, !data.title, "which one lies further right")
+            tryVerify(() => Math.abs(menu().placedX - Math.max(end().x, titleEnd()) - 24 * u) < 0.01)
             tryVerify(() => Math.abs(menu().placedY + sheet.height - end().y) < 0.01, 2000, "its bottom on the pills' bottom")
             verify(menu().placedY >= tc.shell.homeTop, "under the top bar")
             compare(find("homePlay").visible, !data.one)

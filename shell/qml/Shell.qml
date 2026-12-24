@@ -2901,6 +2901,7 @@ FocusScope {
         Sfx.select()
         optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : null
         optionsMenu.pillRow = surface === "hero" ? heroBlock.pills : null
+        optionsMenu.pillTitle = surface === "hero" ? heroBlock.titleDrawn : null
         optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
