@@ -93,7 +93,7 @@ inline constexpr Record Records[] = {
     {"ManageEntry", "id:s title:s system:s region:s hashes:a{ss} header:u members:a(sta{ss}) discs:u available:b identified:b art:s location:s match:s added:t missing:as"},
     {"Candidate", "match:s title:s system:s region:s"},
     {"KeptEntry", "id:s reason:s twin:s twin_title:s"},
-    {"Location", "id:s name:s kind:s present:b entries:u needs_system:u bytes:t free:t"},
+    {"Location", "id:s name:s kind:s present:b read_only:b entries:u needs_system:u bytes:t free:t"},
     {"Settings", "artwork:b"},
     {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u bytes_added:t duplicates:u not_games:u problems:u mine:b"},
 };

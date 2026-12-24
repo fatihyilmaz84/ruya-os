@@ -532,7 +532,8 @@ TestCase {
         compare(l[0].id, "internal")
         compare(l[0].entries, 4, "the games: the entries that have a system")
         compare(l[0].needs_system, 1, "the entry that needs one is counted apart (A20 point 8)")
-        compare(Object.keys(l[0]).sort(), ["bytes", "entries", "free", "id", "kind", "name", "needs_system", "present"])
+        compare(Object.keys(l[0]).sort(), ["bytes", "entries", "free", "id", "kind", "name", "needs_system", "present", "read_only"])
+        compare(l[0].read_only, false, "the console's own collection can be written")
         ignoreWarning(/mockFire: no RomsManage event "drive"/)
         verify(!RomsManage.mockFire("drive", true))
     }
