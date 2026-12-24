@@ -263,6 +263,7 @@
                                member of SavesManage is "failed"
            "listing"           the saves are still being read: `known` false and `listing` true in the summary, no
                                game, no app and no `limit`
+           "unread"            the saves could not be read: as "listing", with `listing` false too
            "low-disk"          `low_disk` in the summary
            "interrupted"       `interrupted` of org.example.Racer: Keep and SetKept of it are "interrupted"
            "versions-unknown"  `versions_unknown` of org.example.Racer: a job of it fails with "too-many"

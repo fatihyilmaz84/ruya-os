@@ -54,6 +54,8 @@ pub const DAMAGED: &str = "5b000000000000000000000000000006";
 const STARTING: &str = "starting";
 /// The saves were not read yet since the sign-in, and are being read: there is no game.
 const LISTING: &str = "listing";
+/// They could not be read, and nothing reads them now: there is no game either.
+const UNREAD: &str = "unread";
 /// The disk is nearly full.
 const LOW_DISK: &str = "low-disk";
 /// A restore or delete of [`RACER_APP`] was cut off: Keep and SetKept of it are `interrupted`.
@@ -63,9 +65,10 @@ const VERSIONS_UNKNOWN: &str = "versions-unknown";
 /// The versions of [`RACER_APP`] have too many slots to be told.
 const SLOTS_NOT_LISTED: &str = "slots-not-listed";
 /// What [`MockSaves::set_state`] switches; everything is off at the start.
-const STATES: [&str; 6] = [
+const STATES: [&str; 7] = [
     STARTING,
     LISTING,
+    UNREAD,
     LOW_DISK,
     INTERRUPTED,
     VERSIONS_UNKNOWN,
@@ -373,7 +376,7 @@ impl State {
         apps.dedup();
         let whole = self.versions.iter().filter(|v| !v.damaged());
         let bytes = whole.map(|v| v.bytes).sum::<u64>();
-        if self.on.contains(LISTING) {
+        if !self.known() {
             return Games {
                 summary: self.summary(0),
                 ..Games::default()
@@ -387,17 +390,22 @@ impl State {
         }
     }
 
+    /// The saves were read.
+    fn known(&self) -> bool {
+        !self.on.contains(LISTING) && !self.on.contains(UNREAD)
+    }
+
     /// The summary of versions that take `bytes`.
     fn summary(&self, bytes: u64) -> SavesRecord {
-        let listing = self.on.contains(LISTING);
+        let known = self.known();
         let mut keys = vec![
-            ("known", Value::from(!listing)),
-            ("listing", listing.into()),
+            ("known", Value::from(known)),
+            ("listing", self.on.contains(LISTING).into()),
             ("bytes", bytes.into()),
             ("low_disk", self.on.contains(LOW_DISK).into()),
             ("left_out", false.into()),
         ];
-        if !listing {
+        if known {
             keys.push(("limit", LIMIT.into()));
         }
         record(keys)
@@ -602,7 +610,7 @@ impl MockSaves {
     /// As [`Self::of`], of a game or a version, which a profile without saves has not, nor one whose saves were not
     /// read yet.
     fn having(&self, profile: &str) -> Result<MutexGuard<'_, State>, SavesStatus> {
-        let state = self.of(profile)?.filter(|s| !s.on.contains(LISTING));
+        let state = self.of(profile)?.filter(|s| s.known());
         state.ok_or(SavesStatus::NotFound)
     }
 
@@ -933,13 +941,15 @@ mod tests {
         assert_eq!(keep(), Err(SavesStatus::NoProfile));
         switch(STARTING, false);
 
-        switch(LISTING, true);
-        let all = games().expect("listed");
-        assert_eq!((all.total, all.games.len(), all.apps.len()), (0, 0, 0));
-        assert_whole(door::SUMMARY_KEYS, &all.summary, &["limit"]);
-        assert_eq!((summary("known"), summary("listing")), (false, true));
-        assert_eq!(keep(), Err(SavesStatus::NotFound));
-        switch(LISTING, false);
+        for (state, listing) in [(LISTING, true), (UNREAD, false)] {
+            switch(state, true);
+            let all = games().expect("listed");
+            assert_eq!((all.total, all.games.len(), all.apps.len()), (0, 0, 0));
+            assert_whole(door::SUMMARY_KEYS, &all.summary, &["limit"]);
+            assert_eq!((summary("known"), summary("listing")), (false, listing));
+            assert_eq!(keep(), Err(SavesStatus::NotFound));
+            switch(state, false);
+        }
 
         switch(LOW_DISK, true);
         assert!(summary("low_disk") && summary("known"));

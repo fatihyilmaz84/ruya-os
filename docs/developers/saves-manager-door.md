@@ -40,7 +40,7 @@ A `limit` above 500 is `invalid-argument`. The records' keys are in the XML. How
 - **`saved_at`, `play_seconds` and a slot's `size` may be anything.** They are numbers the app that saved wrote: a save may claim to be from next year or to be a thousand years long. Do not sort versions by them, and format them so that no value breaks a layout. `ListSlots`' `size` is what the slot's record says; only in a version (`slots`) did the console measure it. The `bytes` of a game and a version are the console's, and so is the `time` of a version. A game's `changed` is the newest time of its files, which its app can set.
 - **An absent key says something.** `app_name` is absent when the library does not know the app (it was removed) or did not answer; `deleted_until` while the time is not known; of a damaged slot or version nearly everything is.
 - **A word you do not know is a general one.** A later console may send a `kind`, `reason`, `status` or `state` that the XML of today does not list. Show "a job", "a version" or "it failed" for it, and drop nothing.
-- **A list may still be coming.** `known` false in the summary means that the saves were not read yet: show that they are being read, not that there are none. `GamesChanged` follows.
+- **An empty list with `known` false says nothing.** Never show it as "no saves". While `listing` is true the saves are being read: say so, and `GamesChanged` follows. With `listing` false too they could not be read, and nothing follows by itself: say that, offer to try again, and call `ListGames` for it. The console starts a new read at the earliest a minute after the last one failed; until then the answer stays the same.
 
 Restoring, deleting, closing a game that runs, deleting a version and the pictures are *planned* (RUY-2211, RUY-2214); the members come into the contract with them. The rule for them is settled: what can be undone and stays in the profile the app does at once; what cannot goes through a card of the shell.
 
@@ -53,7 +53,7 @@ Restoring, deleting, closing a game that runs, deleting a version and the pictur
 | `rate-limited` | Too many calls, of any interface of Platform1: a burst of 10, then 2 a second. There is one count for each connection and one for each running app; it is asked first and the call did nothing |
 | `not-allowed` | The gate above did not let the app in, also because another profile is signed in, or none |
 | `invalid-argument` | An id is not of its form, or `limit` is above 500 |
-| `not-found` | `ListSlots`, `ListVersions`, `ListDamaged`, `Keep`, `SetKept`: there is no such game, app or version, or not any more, or the saves were not read yet (`known` false) |
+| `not-found` | `ListSlots`, `ListVersions`, `ListDamaged`, `Keep`, `SetKept`: there is no such game, app or version, or not any more, or the saves are not read (`known` false). `Keep` of a deleted game, which `ListGames` still lists, is `not-found` too |
 | `running`, `too-large`, `unreadable` | `Keep`: the app of the game runs, is paused or starts; the game is above the size of one version; a folder of it cannot be read |
 | `interrupted` | `Keep`, `SetKept`: a restore or delete of the app was cut off and is not mended yet |
 | `busy` | `Keep`, `SetKept`: 32 jobs wait already |
@@ -66,7 +66,7 @@ A call whose arguments are not of the member's types gets a D-Bus error and no s
 - **After `failed` from `Keep` or `SetKept` the job may have been made.** Call `ListJobs` first, and ask the player again only when it is not there.
 - **A job's id holds until the profile signs out or the saves service starts again.** Then the jobs are gone, also one whose end you did not hear, and an id may name another job. A `GamesChanged` with no ids comes after such a start, and for other reasons too: call `ListJobs` after each and go by what it lists. It has the last 16 that finished.
 - **`JobChanged` may come before the reply that names the job.** Keep the records of ids you do not know yet until your own call has answered.
-- **Known limit (RUY-2262):** when Platform1 itself starts again, your registration is gone and nothing tells you: you hear no signal until you call `Register` again.
+- **Known limit (RUY-2262):** when Platform1 itself starts again, your registration is gone and nothing tells you: you hear no signal until you call `Register` again. For a moment every call may be `not-allowed`, until the console has told Platform1 again which apps run.
 
 ### Signals
 
@@ -80,7 +80,7 @@ One message and its decoded arguments. An app that is not admitted gets `not-all
 
 ## In QML (experimental)
 
-RuyaPlatform's `SavesManage` binds the door one to one: each method returns a call number and answers with `<name>Finished(call, status, ...)`; a D-Bus error, also that of a console without the service, is `failed`. With `RUYA_SERVICES=mock` it answers from saves that have one of everything the app must show (a damaged slot and a damaged version, a deleted game, an app whose data is one block, an app that runs, one with no room left, one that was removed). `mockState(state, on)` shows what passes or is rare: `listing` (the saves are still being read), `low-disk`, `interrupted`, `versions-unknown` and `slots-not-listed`. `mockFire`, `mockAdmit`, `mockFail`, `mockHold`, `mockClear` and `mockReset` script the rest.
+RuyaPlatform's `SavesManage` binds the door one to one: each method returns a call number and answers with `<name>Finished(call, status, ...)`; a D-Bus error, also that of a console without the service, is `failed`. With `RUYA_SERVICES=mock` it answers from saves that have one of everything the app must show (a damaged slot and a damaged version, a deleted game, an app whose data is one block, an app that runs, one with no room left, one that was removed). `mockState(state, on)` shows what passes or is rare: `listing` (the saves are still being read), `unread` (they could not be read), `low-disk`, `interrupted`, `versions-unknown` and `slots-not-listed`. `mockFire`, `mockAdmit`, `mockFail`, `mockHold`, `mockClear` and `mockReset` script the rest.
 
 ## Residual risk
 

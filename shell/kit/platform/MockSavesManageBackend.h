@@ -30,9 +30,9 @@ public:
     bool fire(const QString &event, const QVariant &value);
     // Switches what passes, or is rare, on or off; a change sends gamesChanged([]). The developer mock's SetSavesState has the
     // same words (api/dbus/org.ruyaos.Platform1Mock.xml):
-    // "listing": the saves are still being read, so there is none yet; "low-disk"; and of Turbo Racer's app "interrupted"
-    // (Keep and SetKept say so too), "versions-unknown" (a job fails with "too-many") and "slots-not-listed".
-    // Its "starting" is setFailure(member, "failed") here. False for an unknown state.
+    // "listing": the saves are still being read, so there is none yet; "unread": they could not be read; "low-disk"; and of
+    // Turbo Racer's app "interrupted" (Keep and SetKept say so too), "versions-unknown" (a job fails with
+    // "too-many") and "slots-not-listed". Its "starting" is setFailure(member, "failed") here. False for an unknown state.
     bool setState(const QString &state, bool on);
     // No saves and no versions, and no state: a first run.
     void clear();

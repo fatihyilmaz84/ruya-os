@@ -174,15 +174,18 @@ TestCase {
         const last = () => ask("listJobs")[2].pop().reason
         const start = open()
 
-        verify(SavesManage.mockState("listing", true))
-        const [, status, total, games, apps, summary] = open()
-        compare([status, total, games, apps], ["ok", 0, [], []])
-        compare([summary.known, summary.listing, "limit" in summary], [false, true, false])
-        compare(ask("keep", racer)[1], "not-found")
-        verify(SavesManage.mockState("listing", false))
-        verify(SavesManage.mockState("listing", false))
-        tryCompare(gamesSpy, "count", 2)
-        compare(gamesSpy.signalArguments.map(a => a[0]), [[], []])
+        for (const [state, listing] of [["listing", true], ["unread", false]]) {
+            gamesSpy.clear()
+            verify(SavesManage.mockState(state, true))
+            const [, status, total, games, apps, summary] = open()
+            compare([status, total, games, apps], ["ok", 0, [], []], state)
+            compare([summary.known, summary.listing, "limit" in summary], [false, listing, false], state)
+            compare(ask("keep", racer)[1], "not-found", state)
+            verify(SavesManage.mockState(state, false))
+            verify(SavesManage.mockState(state, false))
+            tryCompare(gamesSpy, "count", 2)
+            compare(gamesSpy.signalArguments.map(a => a[0]), [[], []], state)
+        }
 
         SavesManage.mockState("low-disk", true)
         verify(open()[5].low_disk && open()[5].known)

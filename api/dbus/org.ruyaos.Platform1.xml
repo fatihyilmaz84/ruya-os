@@ -1112,7 +1112,8 @@
 
          SavesSummary record (a{sv}), keys:
            known            b  the saves were read since the profile signed in; false: an empty list says nothing
-           listing          b  they are being read, or will be: GamesChanged follows
+           listing          b  they are being read, or will be: GamesChanged follows. With `known` false too the
+                               saves could not be read: ListGames a minute later tries again
            bytes            t  what the versions of all apps take
            limit            t  what they may take together; absent when it is not known
            low_disk         b  the last automatic version was refused because the disk is nearly full

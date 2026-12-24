@@ -54,9 +54,9 @@ public:
     // SavesJob record); false for an unknown event. mockAdmit(false): the gate shuts the caller out (another profile is
     // active, a temporary guest, no listed app, "saves.manage" is denied). mockFail(member, status): a member answers
     // `status` until mockFail(member, ""). mockHold(member, true): its replies wait, in order, until
-    // mockHold(member, false). mockState(state, on): "listing" (the saves are still being read), "low-disk", and of Turbo
-    // Racer's app "interrupted", "versions-unknown" and "slots-not-listed"; false for an unknown state. mockClear(): no
-    // saves at all. mockReset(): all of it back to the start.
+    // mockHold(member, false). mockState(state, on): "listing" (the saves are still being read), "unread" (they could not be
+    // read), "low-disk", and of Turbo Racer's app "interrupted", "versions-unknown" and "slots-not-listed"; false for an
+    // unknown state. mockClear(): no saves at all. mockReset(): all of it back to the start.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE void mockAdmit(bool admitted);
     Q_INVOKABLE void mockFail(const QString &member, const QString &status);
