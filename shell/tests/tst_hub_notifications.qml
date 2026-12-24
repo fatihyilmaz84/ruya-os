@@ -391,6 +391,96 @@ Item {
             tryCompare(NotificationCentre, "count", 0)
         }
 
+        // The launch the splash is for fails in its launcher (Session1 LaunchFailed, then the app's end).
+        function failLaunch() {
+            tryVerify(() => (tc.shell.launchState?.instance ?? "") !== "", 5000, "a launch is under way")
+            Session.mockLaunchFailed(tc.shell.launchState.instance, "launch.failed")
+            tryVerify(() => tc.shell.launchState === null, 5000, "and it failed")
+        }
+
+        // The Hub's panel asks; the shell clears the item, and not when the app may not open now.
+        function test_a_refused_open_from_the_hub_keeps_the_item() {
+            start()
+            NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
+            tryCompare(NotificationCentre, "count", 1)
+            dropToasts()
+            openHub()
+            openPanel()
+            verify(tc.shell.launchApp("org.example.Other", "Other", null))
+            menu().runItem(NotificationCentre.items[0])
+            failLaunch()
+            compare(NotificationCentre.count, 1)
+        }
+
+        // The sheet over the Hub, on its first item.
+        function openSheet() {
+            openHub()
+            openPanel()
+            goTo("notifications:all")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
+        }
+
+        function test_open_from_the_sheet_clears_the_item() {
+            start()
+            NotificationCentre.mockAppNotify({ appId: "org.example.Racer", title: "Race starts", kind: "info" })
+            tryCompare(NotificationCentre, "count", 1)
+            dropToasts()
+            openSheet()
+            compare(hintText(), "accept Open, options Options, back Close")
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            verify(!sheet().shown && !menu().open)
+            tryCompare(NotificationCentre, "count", 0)
+        }
+
+        // The list changes under the sheet's own menu: an arrival leaves it on its row, and it goes with its item.
+        function test_the_list_changes_under_the_sheets_menu() {
+            start()
+            post("One", tc.t0 - 60000)
+            post("Two", tc.t0)
+            dropToasts()
+            openSheet()
+            const options = find("centreOptions"), view = findChild(sheet(), "centreList")
+            const idOf = title => String(NotificationCentre.items.find(i => i.title === title).id)
+            const row = id => findChild(sheet(), "centreRow_" + id)
+            const two = idOf("Two"), one = idOf("One")
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => options.shown && options.activeFocus, 2000)
+            post("Three", tc.t0 + 1000)
+            dropToasts()
+            tryCompare(view, "count", 3)
+            verify(options.shown && options.activeFocus, "an arrival leaves the menu open")
+            verify(row(two).anchored && options.anchor === row(two), "on its row")
+            NotificationCentre.dismiss(Number(two))
+            tryVerify(() => !options.shown, 2000, "the item went, and its menu with it")
+            tryVerify(() => view.activeFocus && row(one).focused, 2000, "the focus is on the next item")
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // In the sheet too a pinned item taller than the list is read through with Down.
+        function test_a_row_taller_than_the_sheet() {
+            start()
+            post("One", tc.t0)
+            Notifications.keep("tall", "Tall", "warning", "", Array(260).fill("notice").join(" "), { pinned: true })
+            tryCompare(NotificationCentre, "count", 2)
+            dropToasts()
+            openSheet()
+            const list = findChild(sheet(), "centreList"), row = list.itemAtIndex(0)
+            tryVerify(() => row.height > list.height, 2000)
+            tryVerify(() => row.y >= list.contentY && row.y < list.contentY + list.height / 2, 2000, "its first line is in view")
+            let stops = 0
+            while (row.focused && stops < 20) {
+                keyClick(Qt.Key_Down)
+                ++stops
+                if (row.focused && row.y + row.height <= list.contentY + list.height - Theme.spaceL * tc.shell.u + 1)
+                    break
+            }
+            verify(row.focused && stops > 0 && stops < 20, "its end is in view, clear of the fade, before Down leaves it")
+            keyClick(Qt.Key_Down)
+            verify(!row.focused)
+        }
+
         function test_a_settings_action_from_the_hub_leaves_the_hub_for_settings() {
             start()
             post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] }, "STICK")

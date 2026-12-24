@@ -241,6 +241,7 @@ Item {
                         out.push({ tag: theme + "-" + height + "-" + lang, theme: theme, height: height, tr: lang === "tr" })
                 }
             }
+            out.push({ tag: "aurora-1080-tr", theme: "aurora", height: 1080, tr: true })
             return out
         }
         function test_zz_rows(data) {

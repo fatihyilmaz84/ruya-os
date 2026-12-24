@@ -55,10 +55,9 @@ Item {
             rows.push({ label: label, ratio: ThemeMath.contrast(fg, bg), min: min })
         }
 
-        // What a notification draws on its row's `ground` (its badge lies on the toast's own, below). Aurora's text on the
-        // focus fill over its two bright blobs is 4.47 and 4.48, as on every focused row of a page.
+        // What a notification draws on its row's `ground` (its badge lies on the toast's own, below).
         function notificationRows(rows, t, where, ground) {
-            row(rows, "text of a notification on " + where, t.text, ground, 4.4)
+            row(rows, "text of a notification on " + where, t.text, ground, 4.5)
             row(rows, "pin of a notification on " + where, t.toastWarning, ground, 3)
         }
 

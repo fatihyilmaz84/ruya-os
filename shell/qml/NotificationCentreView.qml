@@ -17,7 +17,8 @@ import RuyaShell
 //
 // On an opaque panel (`opaque`, the sheet) the list has fades at an edge that hides rows. On a page it scrolls by whole rows:
 // one that does not fit is not drawn, and while more lies beyond the first or last row in view, that row (never the focused
-// one) is drawn at `peekOpacity`. The focus moves inside with `focus = true` only, so a covered page never pulls it
+// one) is drawn at `peekOpacity`. The focused row is always drawn; one taller than the list is read with Down and Up, which
+// scroll through it before they leave it. The focus moves inside with `focus = true` only, so a covered page never pulls it
 // (PATTERNS.md, T-356).
 FocusScope {
     id: view
@@ -200,8 +201,12 @@ FocusScope {
     }
     onActiveChanged: rebuild()
 
-    // One row up or down, Quiet mode above the first item. False when there is none.
+    // One row up or down, Quiet mode above the first item; through a row taller than the list first. False when there is none.
     function move(step) {
+        if (list.readOn(step)) {
+            Sfx.navigate()
+            return true
+        }
         const at = (focusId === "" ? -1 : list.currentIndex) + step
         if (at < -1 || at >= ids.length)
             return false
@@ -309,6 +314,31 @@ FocusScope {
                 return view.opaque || (top >= contentY - 0.5 && top + height <= contentY + list.height + 0.5)
             }
 
+            // A row taller than the list (a pinned item is never cut, 04 §5.5) starts at the list's top and is read by
+            // `readOn`: `lead` and `tail` keep its two ends clear of the sheet's fades and of the page's shade over the hint bar.
+            readonly property real lead: view.opaque ? Theme.spaceL * view.u : 0
+            readonly property real tail: (view.opaque ? Theme.spaceL : Theme.spaceXxl) * view.u
+            readonly property real readRoom: height - lead - tail
+            // Where such a row is read from and to, as `contentY`; null for a row that fits.
+            function readSpan(row) {
+                if (!row || row.height <= readRoom)
+                    return null
+                const end = row.y + row.height + tail
+                return { from: row.y - lead, to: (view.opaque ? Math.min(end, foot) : end) - height }   // no fade at the foot
+            }
+            // One step through it, a line less than the room so that none is cut at both stops. False at its end.
+            function readOn(step) {
+                const row = itemAtIndex(currentIndex) as NotificationRow
+                const span = readSpan(row)
+                if (!span)
+                    return false
+                const next = Math.max(span.from, Math.min(span.to, contentY + step * (readRoom - row.lineStep)))
+                if (Math.abs(next - contentY) < 1)
+                    return false
+                contentY = next
+                return true
+            }
+
             // Brings the focused row into view: on the sheet clear of the fade at the edge that hides rows (`spaceL` high,
             // the Hub's reveal, T-450); on a page with a row's top at the list's top. The first item brings Quiet mode along.
             function reveal() {
@@ -318,6 +348,9 @@ FocusScope {
                     contentY = originY
                     return
                 }
+                const span = readSpan(itemAtIndex(currentIndex))
+                if (span && contentY >= span.from - 0.5 && contentY <= span.to + 0.5)
+                    return              // it is being read
                 positionViewAtIndex(currentIndex, ListView.Contain)
                 forceLayout()           // the rows that came into view with it
                 const row = itemAtIndex(currentIndex)
@@ -326,6 +359,8 @@ FocusScope {
                 const end = row.y + row.height
                 if (currentIndex === 0 && end - originY <= height + 0.5) {
                     contentY = originY
+                } else if (readSpan(row)) {
+                    contentY = readSpan(row).from
                 } else if (view.opaque) {
                     const fade = Theme.spaceL * view.u
                     if (row.y - contentY < fade)
@@ -362,7 +397,7 @@ FocusScope {
                 objectName: "centreRow_" + itemId
                 width: ListView.view.width
                 height: implicitHeight
-                visible: list.opaqueOrWhole(y, height)
+                visible: itemId === view.focusId || list.opaqueOrWhole(y, height)
                 u: view.u
                 item: view.byId[itemId] ?? ({})
                 anchored: view.optionsOpenFor === itemId

@@ -58,6 +58,7 @@ Item {
             Notifications.overlayOpen = false
             IdleClock.stage = "active"
             DeviceSettings.language = "en"
+            Session.mockReset()
             clearToasts()
             NotificationCentre.mockReset()
             NotificationCentre.mockSetNow(-1)
@@ -506,6 +507,55 @@ Item {
             verify(centreOpen() && rowFocused("Wallpaper added") && !menu().shown)
             openMenu()
             compare(menuIds(), "clear,clearAll")
+        }
+
+        // The launch the splash is for fails in its launcher (Session1 LaunchFailed, then the app's end).
+        function failLaunch() {
+            tryVerify(() => (tc.shell.launchState?.instance ?? "") !== "", 5000, "a launch is under way")
+            Session.mockLaunchFailed(tc.shell.launchState.instance, "launch.failed")
+            tryVerify(() => tc.shell.launchState === null, 5000, "and it failed")
+        }
+
+        // Open, on an item with an app and no action, clears it as any action does; one that is pinned stays. When the launch
+        // fails the focus is in the list, on the next item.
+        function test_open_clears_the_item() {
+            post("Older", tc.t0 - 60000)
+            post("Gone app", tc.t0, { appId: "org.example.Other" })
+            openCentre()
+            tryVerify(() => rowFocused("Gone app"))
+            compare(hintText(), "accept Open, options Options, back Back, tabPrev_tabNext Sections")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => itemTitled("Gone app") === undefined, 2000, "cleared")
+            failLaunch()
+            tryVerify(() => rowFocused("Older"), 2000, "the focus is on the next item")
+            compare(tc.shell.focusRepairs, 0)
+        }
+        function test_open_keeps_a_pinned_item() {
+            Notifications.keep("pinned", "Pinned app", "warning", "", "", { pinned: true, appId: "org.example.Other" })
+            tryVerify(() => itemTitled("Pinned app") !== undefined)
+            openCentre()
+            tryVerify(() => rowFocused("Pinned app"))
+            const asked = []
+            const record = (op, id, answer) => asked.push(op)
+            NotificationCentre.finished.connect(record)
+            keyClick(Qt.Key_Return)
+            failLaunch()
+            NotificationCentre.finished.disconnect(record)
+            verify(itemTitled("Pinned app") !== undefined)
+            compare(asked.indexOf("dismiss"), -1, "it was not even asked")
+            tryVerify(() => rowFocused("Pinned app"), 2000)
+        }
+        // The app may not open now (another one starts): the item stays.
+        function test_an_open_that_is_refused_keeps_the_item() {
+            post("Race starts", tc.t0, { appId: "org.example.Racer" })
+            openCentre()
+            tryVerify(() => rowFocused("Race starts"))
+            verify(tc.shell.launchApp("org.example.Other", "Other", null), "a launch that starts")
+            verify(!tc.shell.launchApp("org.example.Racer", "Racer", null), "a second one is refused")
+            tc.shell.openNotificationSource(itemTitled("Race starts"))
+            failLaunch()
+            verify(itemTitled("Race starts") !== undefined)
+            tryVerify(() => rowFocused("Race starts"), 2000)
         }
 
         // Every action of an item is in its menu, the one A does not reach too.

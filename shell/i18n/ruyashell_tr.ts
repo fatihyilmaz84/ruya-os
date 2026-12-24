@@ -5068,7 +5068,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+96"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+97"/>
         <source>Clear all</source>
         <translation>Tümünü temizle</translation>
     </message>
@@ -5093,7 +5093,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+121"/>
+        <location line="+125"/>
         <location line="+17"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
@@ -5104,7 +5104,7 @@ Bu geri alınamaz.</translation>
         <translation>Sessiz mod</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+165"/>
         <source>No notifications</source>
         <translation>Bildirim yok</translation>
     </message>
@@ -6753,18 +6753,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+462"/>
+        <location filename="../qml/QuickMenu.qml" line="+460"/>
         <source>Bluetooth</source>
         <translation>Bluetooth</translation>
     </message>
     <message>
-        <location line="-171"/>
-        <location line="+261"/>
+        <location line="-169"/>
+        <location line="+259"/>
         <source>Mute</source>
         <translation>Sessiz</translation>
     </message>
     <message>
-        <location line="-260"/>
+        <location line="-258"/>
         <location line="+13"/>
         <location line="+22"/>
         <location line="+23"/>
@@ -6772,12 +6772,12 @@ Bu geri alınamaz.</translation>
         <translation>Kapalı</translation>
     </message>
     <message>
-        <location line="+479"/>
+        <location line="+477"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="-537"/>
+        <location line="-535"/>
         <location line="+13"/>
         <location line="+22"/>
         <location line="+23"/>
@@ -6863,7 +6863,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+90"/>
+        <location line="+88"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -6976,7 +6976,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-298"/>
+        <location line="-296"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
@@ -6991,7 +6991,7 @@ Bu geri alınamaz.</translation>
         <translation>Mikrofonu sustur</translation>
     </message>
     <message>
-        <location line="+269"/>
+        <location line="+267"/>
         <source>Switch</source>
         <translation>Geç</translation>
     </message>
@@ -7756,7 +7756,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+510"/>
+        <location line="+512"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7766,7 +7766,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="+302"/>
+        <location line="+304"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
@@ -7799,7 +7799,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2808"/>
+        <location line="-2812"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7819,12 +7819,12 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+343"/>
+        <location line="+345"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1181"/>
+        <location line="+1183"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7972,7 +7972,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2721"/>
+        <location line="-2725"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7987,13 +7987,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+406"/>
+        <location line="+408"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1306"/>
+        <location line="+1308"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -9428,7 +9428,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>TrailerPlayer</name>
     <message>
-        <location filename="../qml/TrailerPlayer.qml" line="+154"/>
+        <location filename="../qml/TrailerPlayer.qml" line="+161"/>
         <source>The trailer can&apos;t play.</source>
         <translation>Fragman oynatılamıyor.</translation>
     </message>

@@ -382,9 +382,7 @@ Item {
         if (actions.length > 0) {
             menu.notificationActionRequested(it, actions[0].id)
         } else if ((it.appId ?? "") !== "") {
-            menu.notificationOpenRequested(it)
-            if (!it.pinned)
-                NotificationCentre.dismiss(it.id)
+            menu.notificationOpenRequested(it)          // the shell clears it when the app opens
         } else if (!it.pinned) {
             NotificationCentre.dismiss(it.id)
         }

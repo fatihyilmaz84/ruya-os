@@ -214,6 +214,56 @@ Item {
             compare(view().focusId, focused, "the focus stays on its item")
         }
 
+        // Notes in `seen` the lines of `text` that are whole in the list now, clear of the hint shade.
+        function noteLines(text, list, seen) {
+            const line = text.height / text.lineCount
+            const top = text.mapToItem(list, 0, 0).y
+            const foot = list.height - Theme.spaceXxl * tc.shell.u
+            for (let i = 0; i < text.lineCount; ++i) {
+                if (top + i * line >= -0.5 && top + (i + 1) * line <= foot + 0.5)
+                    seen[text.objectName + i] = true
+            }
+        }
+
+        // A pinned item is never cut, so at 200 % it can be taller than the list: it is drawn from its top, Down and Up scroll
+        // through it before they leave it, and every line of it is whole and clear of the hint shade at one of the stops.
+        function test_a_row_taller_than_the_list_is_read_whole() {
+            const words = n => Array(n).fill("notice").join(" ")
+            start(plain(2).concat([{ title: words(19), body: words(40), kind: "warning", pinned: true }]))
+            scaleTo(200)
+            openPage()
+            const list = part("centreList"), row = view().currentRow, tall = view().focusId
+            tryVerify(() => row.height > list.height, 2000, row.height + " in " + list.height)
+            verify(row.visible && row.focused, "the focused row is drawn")
+            tryVerify(() => Math.abs(row.y - list.contentY) <= 0.5, 2000, "from its top")
+            const body = findChild(row, "notificationBody"), title = findChild(row, "notificationTitle")
+            verify(!body.truncated && !title.truncated)
+            const seen = {}
+            noteLines(title, list, seen)
+            noteLines(body, list, seen)
+            for (let i = 0; i < 9; ++i) {
+                keyClick(Qt.Key_Down)
+                if (view().focusId !== tall)
+                    break
+                verify(row.visible)
+                noteLines(title, list, seen)
+                noteLines(body, list, seen)
+            }
+            compare(Object.keys(seen).length, title.lineCount + body.lineCount, "every line was whole on the screen")
+            verify(view().focusId !== tall, "then Down goes on to the next item")
+            // Back up: it starts at its top again, and Up from there is Quiet mode.
+            keyClick(Qt.Key_Up)
+            compare(view().focusId, tall)
+            fuzzyCompare(list.contentY, row.y, 0.5)
+            keyClick(Qt.Key_Down)
+            verify(list.contentY > row.y + 1)
+            keyClick(Qt.Key_Up)
+            compare(view().focusId, tall)
+            fuzzyCompare(list.contentY, row.y, 0.5, "Up reads back first")
+            keyClick(Qt.Key_Up)
+            compare(view().focusId, "")
+        }
+
         // Rows that go from a list scrolled to its end leave no empty place while more lie above.
         function test_a_scrolled_list_follows_when_rows_go() {
             start(plain(8))
@@ -258,6 +308,7 @@ Item {
                 }
                 out.push({ tag: "dreamglass-1080-200-" + lang, theme: "dreamglass", height: 1080, tr: lang === "tr", percent: 200 })
             }
+            out.push({ tag: "aurora-1080-en", theme: "aurora", height: 1080, tr: false, percent: 100 })
             return out
         }
         function test_zz_page(data) {
@@ -299,6 +350,25 @@ Item {
             Notifications.remove("pinned5")
             tryCompare(NotificationCentre, "count", 0)
             save("4-empty")
+        }
+
+        // A pinned item taller than the list at 200 %: its first stop and its last.
+        function test_zz_tall_data() { return [{ tag: "en", tr: false }, { tag: "tr", tr: true }] }
+        function test_zz_tall(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = data.tr ? "tr" : "en"
+            const once = data.tr ? "Konsol çok ısındı. Havalandırma deliklerini açın ve konsolu serin bir yere koyun."
+                                 : "The console is too hot. Clear its vents and move it to a cooler place."
+            start(plain(2).concat([{ title: data.tr ? "Konsol çok sıcak" : "The console is too hot", body: Array(6).fill(once).join(" "), kind: "error", icon: "device_thermostat", pinned: true }]))
+            scaleTo(200)
+            openPage()
+            wait(900)
+            grabImage(tc.shell).save(shotsDir + "/" + "notifications-page-5-tall-top-" + data.tag + ".png")
+            for (let i = 0; i < 8 && part("centreList").readOn(1); ++i)
+                wait(50)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/" + "notifications-page-5-tall-end-" + data.tag + ".png")
         }
     }
 }

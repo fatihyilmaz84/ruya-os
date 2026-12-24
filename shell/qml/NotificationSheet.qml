@@ -135,6 +135,8 @@ FocusScope {
         u: sheet.u
         marginX: sheet.marginX
         marginY: sheet.marginY
+        // An item that goes under its menu can take its row away before the menu gives the focus back.
+        onClosed: if (activeFocus) centre.forceActiveFocus()
         onActivated: action => centre.surfaceOptions.run(itemId, action)
     }
 
