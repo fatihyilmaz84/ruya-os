@@ -271,6 +271,37 @@ impl Bench {
         self.settle();
     }
 
+    /// Another `ruya-session` takes the place of this one, while the process of ruya-saves and the apps live on.
+    fn restart(&mut self) {
+        let world = self.world.clone();
+        let (gate, heard) = Gate::new();
+        {
+            let mut world = world.borrow_mut();
+            world.triggers = gate.triggers();
+            world.out.clear();
+        }
+        let fake = Fake(world.clone());
+        *self = Bench {
+            feed: Feed::new(gate.clone(), fake.clone(), fake),
+            world,
+            gate,
+            heard,
+        };
+    }
+
+    /// The process of ruya-saves offers again what nobody took in its time.
+    fn offer_again(&mut self) {
+        let mut world = self.world.borrow_mut();
+        let to = world.process.as_ref().expect("a process").0.clone();
+        let mut now = World::now();
+        now.at += Duration::from_secs(31);
+        world.call(&to, |s| s.tick(None, now)).unwrap();
+        drop(world);
+        let waits = self.heard.len();
+        assert_eq!(waits, 1, "it is offered again");
+        self.settle();
+    }
+
     /// Takes every trigger that waits, and those they make.
     fn settle(&mut self) {
         while let Ok(trigger) = self.heard.try_recv() {
@@ -374,6 +405,38 @@ fn a_process_started_by_somebody_else_is_told_who_is_signed_in() {
     let told = format!(r#"SignedIn p1 ["{B}"] ["{STEAM}"]: ok"#);
     assert_eq!(bench.calls(), [told]);
     assert_eq!(bench.outs(), ["list"]);
+}
+
+#[test]
+fn a_version_on_offer_outlives_a_restart_and_is_taken_after_the_sign_in() {
+    for known in [false, true] {
+        let mut bench = Bench::signed_in();
+        bench.start(A);
+        // It ended, and ruya-session restarts before it takes the version.
+        let ended = |s: &mut Saves| s.app_ended("p1", A, true, World::now());
+        let told = bench.world.borrow_mut().call(":1.1", ended);
+        told.unwrap().expect("taken");
+        bench.world.borrow_mut().running.clear();
+        bench.restart();
+        bench.calls();
+        if known {
+            bench.gate.signed_in("p1");
+            bench.settle();
+        }
+        bench.offer_again();
+        assert_eq!(bench.calls(), Vec::<String>::new(), "known: {known}");
+        assert_eq!(bench.outs(), Vec::<String>::new(), "known: {known}");
+
+        if !known {
+            bench.gate.signed_in("p1");
+        }
+        bench.send(Trigger::Adopted);
+        assert_eq!(bench.calls(), [SIGNED_IN], "known: {known}");
+        assert_eq!(bench.outs(), [format!("version {A}")], "known: {known}");
+        let request = bench.finish(Ended::Done, unchanged());
+        assert!(request.contains(r#""reason":"played""#), "{request}");
+        assert_eq!(bench.calls(), ["PutResult done at :1.1: ok"]);
+    }
 }
 
 #[test]

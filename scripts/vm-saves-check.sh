@@ -2,7 +2,7 @@
 # modes: check unit bus life versions cut after
 # needs: profile versions cut after
 # Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243), and the runs ruya-session makes for it
-# (RUY-146) inside a running VM or on the Dell, as root. The last three modes need a signed-in profile and install
+# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last three modes need a signed-in profile and install
 # two test apps of their own, whose data and versions they remove; no other save is written. Modes:
 #   check  (default) unit, bus and life
 #   unit   the unit as systemd reads it: User=ruya-saves, which is in no other group, no capability, NoNewPrivileges,
@@ -17,7 +17,7 @@
 #          signed in; Steam's folder is not opened
 #   cut    a power cut during a game, first half: a game with one version is started again and saves, then THE MACHINE GOES
 #          OFF without a sync (sysrq o), 3 s after the result. QEMU ends; boot the same disk again, without a snapshot,
-#          and run the second half:
+#          and run the second half. On any other machine (its DMI vendor is not QEMU) it changes nothing and exits 2:
 #              .\scripts\vm-queue.ps1 -Checks "vm-saves-check.sh cut"
 #              .\scripts\vm-queue.ps1 -NoFresh -Checks "vm-saves-check.sh after"
 #   after  the second half: the sign-in made a `found` version of what the game saved, and the `played` one is still there
@@ -48,6 +48,7 @@ cgroups="${SAVES_CGROUPS:-/sys/fs/cgroup}"
 shm="${SAVES_SHM:-/dev/shm}"
 proc="${SAVES_PROC:-/proc}"
 sysrq="${SAVES_SYSRQ:-/proc/sysrq-trigger}"
+vendor="${SAVES_VENDOR:-/sys/class/dmi/id/sys_vendor}"
 steam=com.valvesoftware.Steam
 fail=0
 pass() { echo "PASS: $*"; }
@@ -378,17 +379,22 @@ EOF
 }
 
 check_cut() {
+    local maker
+    maker="$(cat "$vendor" 2>/dev/null)"
+    [ "$maker" = QEMU ] || { echo "SAVES CHECK NOT RUN: 'cut' powers the machine off, and this one is not the QEMU VM (its vendor is '$maker')"; exit 2; }
     echo "--- cut: a game with a version is started again and saves; then the power goes"
     prepare || return
+    cat "$proc/sys/kernel/random/boot_id" > "$work/boot"
+    # The apps and the boot, before there is a version: from here on nothing but the agent's own flush may keep that.
+    sync
     start_game "$game" || { bad "the game did not start"; return; }
     stop_game
     if wait_for "$run_s" has_versions "$game" 1 && [ "$(last_reason "$game")" = played ]; then pass "its end made a played version"; else bad "no played version: '$(reasons "$game")'"; return; fi
     start_game "$game" || { bad "the game did not start again"; return; }
-    # What a game that saves as the chapter says has done by itself: its save, and the versions, are on the disk.
     cp "$home/.var/app/$game/data/save.dat" "$work/saved"
     reasons "$game" > "$work/before"
-    cat "$proc/sys/kernel/random/boot_id" > "$work/boot"
-    sync
+    # What a game that saves as the chapter says has done by itself, and this check's notes. Never a plain sync.
+    sync "$home/.var/app/$game/data/save.dat" "$work/saved" "$work/before"
     pass "it saved '$(cat "$work/saved")' and runs"
     trap - EXIT
     echo "    THE MACHINE GOES OFF in 3 s; boot the same disk again and run: $0 after"

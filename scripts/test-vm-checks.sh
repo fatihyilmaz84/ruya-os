@@ -8419,6 +8419,10 @@ elif tool == "nsenter":
 elif tool == "flatpak":
     if args[0] == "install" and "noinstall" in bugs:
         sys.exit("error: no space")
+elif tool == "sync":  # how many versions there are, and what is flushed
+    made = os.path.join(stores, "@FIXTURE_NS@.TestSavesGame", "versions")
+    with open(world + "/syncs", "a", encoding="utf-8", newline="\n") as f:
+        f.write("%d:%s\n" % (len(os.listdir(made)) if os.path.isdir(made) else 0, " ".join(os.path.basename(a) for a in args)))
 elif tool == "signin":  # what the boot after the cut and its sign-in do
     app = "@FIXTURE_NS@.TestSavesGame"
     state["runs"] = {}
@@ -8435,7 +8439,7 @@ with open(state_file, "w", encoding="utf-8") as f:
     json.dump(state, f)
 PYEOF
 sed -i "s/@FIXTURE_NS@/$fixture_ns/g" "$sr/fake.py"
-for t in busctl systemctl id nsenter flatpak; do
+for t in busctl systemctl id nsenter flatpak sync; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sr/fake.py" "$t" > "$sr/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$sr/bin/chown"
@@ -8445,13 +8449,14 @@ cp "$sr/bin/setpriv" "$sr/bin/runuser"
 chmod +x "$sr/bin/"*
 saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
     FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
-        SAVES_SYSRQ="$sr/world/sysrq" SAVES_WORK="$sr/world/work" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
         SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
 }
 fresh_world() {
     rm -rf "${sr:?}/world"
     mkdir -p "$sr/world/homes/ruya-p1/.var/app" "$sr/world/homes/ruya-p1/.local/state/ruyaos/saves" "$sr/world/shm" "$sr/world/proc/sys/kernel/random"
     echo first > "$sr/world/proc/sys/kernel/random/boot_id"
+    echo QEMU > "$sr/world/vendor"
 }
 fresh_world
 out="$(saves_runs versions)"
@@ -8483,6 +8488,15 @@ done
 fresh_world
 expect_contains "saves versions: nobody signed in is not run" "$(FAKE_BUG=nobody saves_runs versions)" "SAVES CHECK NOT RUN: nobody is signed in"
 expect_contains "saves after: without a cut it is not run" "$(saves_runs after)" "SAVES CHECK NOT RUN: run 'cut' first"
+# The power cut is for the VM alone: another machine, or one that does not say what it is, is left as it was.
+for maker in "Dell Inc." ""; do
+    fresh_world
+    if [ -n "$maker" ]; then echo "$maker" > "$sr/world/vendor"; else rm "$sr/world/vendor"; fi
+    was="$(cd "$sr/world" && find . | sort)"
+    out="$(saves_runs cut)"; rc=$?
+    expect_contains "saves cut (vendor '$maker'): it is not run" "rc$rc $out" "rc2 SAVES CHECK NOT RUN: 'cut' powers the machine off, and this one is not the QEMU VM (its vendor is '$maker')"
+    [ "$(cd "$sr/world" && find . | sort)" = "$was" ] && pass "saves cut (vendor '$maker'): nothing is installed or written, no power cut" || fail "saves cut (vendor '$maker'): it changed the machine: $(cd "$sr/world" && find . | sort | tr '\n' ' ')"
+done
 for case in ":ALL CHECKS PASSED" "lost:FAIL: the played version is gone" "nofound:FAIL: no found version" "sameboot:FAIL: it is still the same boot" \
     "oldsave:FAIL: the game's save is not the one before the cut"; do
     fresh_world
@@ -8492,6 +8506,7 @@ for case in ":ALL CHECKS PASSED" "lost:FAIL: the played version is gone" "nofoun
     # Its power cut comes 3 s after the result: into this world, not into the next one.
     end=$((SECONDS + 30)); until [ -s "$sr/world/sysrq" ] || [ "$SECONDS" -gt "$end" ]; do sleep 0.2; done
     expect_contains "saves cut (${case%%:*}): the power goes, without a sync" "sysrq:$(cat "$sr/world/sysrq")" "sysrq:o"
+    expect_contains "saves cut (${case%%:*}): the whole disk is flushed only before there is a version" "$(tr '\n' '|' < "$sr/world/syncs")." "0:|1:save.dat saved before|."
     FAKE_WORLD="$sr/world" FAKE_BUG="${case%%:*}" "$realpy" "$sr/fake.py" signin
     out="$(FAKE_BUG="${case%%:*}" saves_runs after)"
     expect_contains "saves after (${case%%:*}): ${case#*:}" "$out" "${case#*:}"

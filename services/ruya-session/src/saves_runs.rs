@@ -615,6 +615,11 @@ impl<S: Service, H: Host> Feed<S, H> {
     }
 
     async fn take(&mut self, run: String, from: String) {
+        if self.told.as_ref() != Some(&from) {
+            // It holds what a ruya-session before this one told it. `SignedIn` counts every taken run as lost, and offers
+            // one that nobody took again: that is the one to take.
+            return;
+        }
         let taken = match self.service.take_run(&from, &run).await {
             Ok(taken) if taken.status == "ok" => taken,
             // It is offered no more, which is no fault.

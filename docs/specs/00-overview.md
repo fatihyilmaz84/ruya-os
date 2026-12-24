@@ -1859,7 +1859,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24); the agent's list, versions and count (SV-3a, RUY-2207) `ruya-saves` with `Saves1` (RUY-2243) and the runs by `ruya-session` (RUY-146) are built, the uninstall of SV-4a (RUY-2244) and SV-5 of `08-saves.md` follow*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24); the agent's list, versions and count (SV-3a, RUY-2207), `ruya-saves` with `Saves1` (RUY-2243) and the runs by `ruya-session` (RUY-146) are built, the uninstall of SV-4a (RUY-2244) and SV-5 of `08-saves.md` follow*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
