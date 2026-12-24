@@ -49,6 +49,7 @@ import RuyaKit
 //   textTop       the top of the highest line: a y of the screen, as all of the header's
 //   textWidth     how wide a line may be
 //
+//   coverAway     the cover is drawn somewhere else for the moment (the shell's CoverMove): its place stays, nothing is drawn
 //   glideParts    what fades out one by one at the top of a scrolled GlideColumn
 //
 //   actionAccepted(key)   Accept on a button that is not dimmed
@@ -78,6 +79,7 @@ Item {
     property var status: []
 
     default property alias extras: extrasSlot.data
+    property bool coverAway: false
     readonly property string coverPicture: coverArt.picture
     readonly property alias cover: coverArt
     readonly property alias titleLabel: titleText
@@ -187,7 +189,7 @@ Item {
     AppArt {
         id: coverArt
         objectName: "gameHeaderCover"
-        visible: header.coverShown
+        visible: header.coverShown && !header.coverAway
         y: header.coverBottom - height
         width: header.coverWidth
         height: header.coverHeight

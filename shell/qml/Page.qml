@@ -32,6 +32,8 @@ FocusScope {
     property Item ground: null
     property PageArtwork artwork: null
     property bool moving: false
+    // The header with the cover that a card's cover moves to (04 §5.16 "Way in", CoverMove); null for a page without.
+    property GameHeader coverHeader: null
     // Another page lies over this one, or something over the pages has the focus for a moment: a menu, a dialog, the Hub, an
     // app (set by the shell). The cards of the page stay as they are then.
     property bool covered: false

@@ -14,6 +14,7 @@ Page {
 
     title: game.title
     ownScreen: true
+    coverHeader: header
 
     GamePageItem {
         id: game
