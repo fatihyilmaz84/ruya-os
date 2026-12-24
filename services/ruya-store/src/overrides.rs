@@ -35,6 +35,8 @@ pub struct Context {
     devices: BTreeMap<String, bool>,
     /// Filesystem entries by path, the `:ro`/`:rw`/`:create` mode cut off.
     filesystems: BTreeMap<String, bool>,
+    /// The app's private folders (`persistent`), as the file spells them. They grant nothing.
+    persistent: BTreeSet<String>,
     /// `[Session Bus Policy]`: bus name -> `talk` | `own` | `see` | `none`.
     session_bus: BTreeMap<String, String>,
 }
@@ -59,6 +61,11 @@ impl Context {
                 ("Context", "sockets") => &mut context.sockets,
                 ("Context", "devices") => &mut context.devices,
                 ("Context", "filesystems") => &mut context.filesystems,
+                ("Context", "persistent") => {
+                    let folders = escape::list_items(value).into_iter().map(str::trim);
+                    context.persistent.extend(folders.map(str::to_owned));
+                    continue;
+                }
                 ("Session Bus Policy", name) => {
                     context
                         .session_bus
@@ -91,6 +98,7 @@ impl Context {
         out.sockets.extend(over.sockets.clone());
         out.devices.extend(over.devices.clone());
         out.filesystems.extend(over.filesystems.clone());
+        out.persistent.extend(over.persistent.clone());
         out.session_bus.extend(over.session_bus.clone());
         out
     }
@@ -130,8 +138,9 @@ impl Context {
     }
 
     /// What this override withdraws, as the arguments that write it again ([`render`]): each
-    /// negated entry, each bus name set to `none`, and the controllers and GPU kept beside a
-    /// withdrawal of all devices (`withdraw_args`). Every other grant is left out.
+    /// negated entry, each bus name set to `none`, the controllers and GPU kept beside a
+    /// withdrawal of all devices (`withdraw_args`), and the private folders the console may write
+    /// (`escape::is_private_folder`). Every other entry is left out.
     pub fn withdrawal_args(&self) -> Vec<String> {
         let negated = |list: &BTreeMap<String, bool>, option: &str| -> Vec<String> {
             list.iter()
@@ -151,6 +160,12 @@ impl Context {
             );
         }
         args.extend(negated(&self.filesystems, "--nofilesystem"));
+        args.extend(
+            self.persistent
+                .iter()
+                .filter(|folder| escape::is_private_folder(folder))
+                .map(|folder| format!("--persist={folder}")),
+        );
         args.extend(
             self.session_bus
                 .iter()
@@ -190,9 +205,13 @@ const KEPT_DEVICES: [&str; 2] = ["input", "dri"];
 /// app keeps at most `app.merged(&floor)`. Built with [`render`], the one mapping of negation
 /// arguments to keyfile entries. A text the keyfile reader cannot read is an error.
 pub fn floor(metadata: &str) -> Result<Context, String> {
-    let negations =
-        escape::floor(metadata).map_err(|e| format!("the metadata cannot be read: {e}"))?;
+    let negations = escape::floor(metadata).map_err(unreadable("metadata"))?;
     render("", "", &negations).map(|text| Context::parse(&text))
+}
+
+/// The error of a text (`what`) the keyfile reader cannot read.
+fn unreadable<E: std::fmt::Display>(what: &str) -> impl Fn(E) -> String + '_ {
+    move |e| format!("the {what} cannot be read: {e}")
 }
 
 /// Why a key cannot be withdrawn or restored.
@@ -316,17 +335,39 @@ pub fn rewithdraw_args(base: &Context, keys: &[String], device_input: bool) -> V
 /// `Context::withdrawal_args`), then its sandbox floor, the negations `escape::negations` finds in
 /// the `metadata` about to run and in the grants of the override there now (`over`), so an escape
 /// written into it by hand is negated too. A later argument of the same entry replaces an earlier
-/// one. Only negations and the kept devices are taken (anything else is an error), so the result
-/// never grants an escape; "" when there is nothing to write. A text the keyfile reader cannot
-/// read is an error: the caller writes nothing and fails.
+/// one. The app's private folders (`persistent`, amendment (o) point 3) are those `metadata`
+/// needs (`escape::private_folders`) and those of `withdrawals`, except a folder on which
+/// `metadata` keeps a grant. Only negations, the kept devices and such folders are taken (anything
+/// else is an error), so the result never grants an escape; "" when there is nothing to write. A
+/// text the keyfile reader cannot read is an error: the caller writes nothing and fails.
 pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<String, String> {
-    let floor_of = |text: &str, what: &str| {
-        escape::negations(text).map_err(|e| format!("the {what} cannot be read: {e}"))
-    };
+    render_beside(metadata, "", over, withdrawals)
+}
+
+/// [`render`] for the moment before `metadata` is deployed over the version whose metadata is
+/// `running` ("" for none): a private folder that version needs stays, though `metadata` keeps a
+/// grant on it, because a deploy that fails leaves that version running under this override.
+/// Beside the grant it does no harm meanwhile: Flatpak mounts the host's folder over it.
+/// [`settle_args`] drops it afterwards.
+pub fn render_beside(
+    metadata: &str,
+    running: &str,
+    over: &str,
+    withdrawals: &[String],
+) -> Result<String, String> {
+    let floor_of = |text: &str, what: &str| escape::negations(text).map_err(unreadable(what));
     // Sorted, each once: the same inputs always render the same text.
     let floor: BTreeSet<String> = floor_of(metadata, "metadata")?
         .into_iter()
         .chain(floor_of(over, "override")?)
+        .collect();
+    let mut private = escape::private_folders(metadata).map_err(unreadable("metadata"))?;
+    // An installed version that cannot be read has no say: its update may be the repair.
+    let needed = escape::private_folders(running).unwrap_or_default();
+    let kept: BTreeSet<String> = escape::kept_folders(metadata)
+        .map_err(unreadable("metadata"))?
+        .difference(&needed)
+        .cloned()
         .collect();
     // `[Context]` lists in Flatpak's order of keys, then the bus names.
     let mut lists: [(&str, Vec<String>); 4] = [
@@ -347,6 +388,10 @@ pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<Stri
             "--nodevice" => ("devices", format!("!{name}")),
             "--device" if KEPT_DEVICES.contains(&name) => ("devices", name.to_owned()),
             "--nofilesystem" => ("filesystems", format!("!{name}")),
+            "--persist" if escape::is_private_folder(name) => {
+                private.insert(name.to_owned());
+                continue;
+            }
             "--no-talk-name" => {
                 bus.retain(|n| n != name);
                 bus.push(name.to_owned());
@@ -359,6 +404,9 @@ pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<Stri
             list.push(entry);
         }
     }
+    let private: Vec<String> = private.difference(&kept).cloned().collect();
+    let lists: Vec<(&str, Vec<String>)> =
+        lists.into_iter().chain([("persistent", private)]).collect();
     let mut out = String::new();
     if lists.iter().any(|(_, list)| !list.is_empty()) {
         out.push_str("[Context]\n");
@@ -377,6 +425,34 @@ pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<Stri
         }
     }
     Ok(out)
+}
+
+/// What is left of the withdrawals of an override (`over`) once the version of `metadata` is
+/// deployed over the one of `replaced`: without the negations `replaced` needed that would lay an
+/// empty folder into one the app now keeps (amendment (o) point 6), and without the private
+/// folders `metadata` keeps a grant on. `None` when there is neither, so nothing is written.
+pub fn settle_args(
+    metadata: &str,
+    replaced: &str,
+    over: &str,
+) -> Result<Option<Vec<String>>, String> {
+    let mut stale: BTreeSet<String> = escape::kept_folders(metadata)
+        .map_err(unreadable("metadata"))?
+        .into_iter()
+        .map(|folder| format!("--persist={folder}"))
+        .collect();
+    for negation in escape::negations(replaced).map_err(unreadable("metadata"))? {
+        if let Some(path) = negation.strip_prefix("--nofilesystem=") {
+            if escape::inside_a_kept_folder(metadata, path).map_err(unreadable("metadata"))? {
+                stale.insert(negation);
+            }
+        }
+    }
+    let (gone, left): (Vec<String>, Vec<String>) = Context::parse(over)
+        .withdrawal_args()
+        .into_iter()
+        .partition(|arg| stale.contains(arg));
+    Ok((!gone.is_empty()).then_some(left))
 }
 
 /// Whether the Flatpak that printed `version` (`flatpak --version`: "Flatpak 1.18.4") has
@@ -760,9 +836,75 @@ mod tests {
             "--device=all",
             "--nofilesystem=",
             "network",
+            "--persist=",
+            "--persist=.",
+            "--persist=..",
+            "--persist=.config",
+            "--persist=Games/Heroic",
+            "--persist=/",
+            "--persist=a\\b",
         ] {
             assert!(render("", "", &args(&[grant])).is_err(), "{grant}");
         }
+    }
+
+    /// Amendment (o) point 3: a private folder for each withdrawn writable entry, once.
+    #[test]
+    fn render_writes_the_private_folders() {
+        let metadata = "[Context]\nfilesystems=~/Games/Heroic;home/Games/x:create;xdg-documents/a;\
+                        ~/Documents/b;~/Mods/x:ro;xdg-music;~/.config/x;\n";
+        assert_eq!(
+            render(metadata, "", &[]),
+            Ok(
+                "[Context]\nfilesystems=!home/Games/x;!xdg-documents/a;!~/.config/x;\
+                !~/Documents/b;!~/Games/Heroic;!~/Mods/x;\npersistent=Documents;Games;\n"
+                    .to_owned()
+            )
+        );
+        // One the override holds stays, unless the app keeps a grant on that folder.
+        let held = args(&["--persist=Old", "--persist=Music"]);
+        assert_eq!(
+            render("[Context]\nfilesystems=xdg-music:ro;\n", "", &held),
+            Ok("[Context]\npersistent=Old;\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_private_folder_the_running_version_needs_stays_until_the_deploy_is_over() {
+        let v1 = "[Context]\nfilesystems=~/Games/Heroic;\n";
+        let v2 = "[Context]\nfilesystems=~/Games;\n";
+        let over = render(v1, "", &[]).unwrap();
+        let held = Context::parse(&over).withdrawal_args();
+        assert_eq!(
+            held,
+            args(&["--nofilesystem=~/Games/Heroic", "--persist=Games"])
+        );
+        assert_eq!(render_beside(v2, v1, &over, &held), Ok(over.clone()));
+        assert_eq!(
+            render_beside(v2, "no keyfile", "", &[]),
+            Ok(String::new()),
+            "an unreadable installed version does not stop its update"
+        );
+        // Deployed: neither is left, and nothing lies over a part of the folder it keeps.
+        assert_eq!(settle_args(v2, v1, &over), Ok(Some(vec![])));
+        // Not deployed: nothing to settle.
+        assert_eq!(settle_args(v1, v1, &over), Ok(None));
+        // An admin's withdrawal and the negations that harm nothing stay.
+        let more = "[Context]\nshared=!network;\nfilesystems=!~/Games/Heroic;!~/Mods/x;\n\
+                    persistent=Games;Mods;\n";
+        let was = "[Context]\nfilesystems=~/Games/Heroic;~/Mods/x;\n";
+        assert_eq!(
+            settle_args(v2, was, more),
+            Ok(Some(args(&[
+                "--unshare=network",
+                "--nofilesystem=~/Mods/x",
+                "--persist=Mods"
+            ])))
+        );
+        // A negation no earlier version needed is someone's own: it stays.
+        let own = "[Context]\nfilesystems=!~/Games/mine;\n";
+        assert_eq!(settle_args(v2, v1, own), Ok(None));
+        assert!(settle_args("no keyfile", "", "").is_err());
     }
 
     #[test]
@@ -790,6 +932,13 @@ mod tests {
                 "--no-talk-name=a.b",
             ])
         );
+        // Only a private folder the console could have written is taken over.
+        let private = Context::parse("[Context]\npersistent=Games;.;.config;a/b;My Mods;\n");
+        assert_eq!(
+            private.withdrawal_args(),
+            args(&["--persist=Games", "--persist=My Mods"])
+        );
+        assert!(private.keys().is_empty(), "it grants nothing");
         // Without `!all`, a device grant is no withdrawal.
         let plain = Context::parse("[Context]\ndevices=input;dri;\n");
         assert!(plain.withdrawal_args().is_empty());

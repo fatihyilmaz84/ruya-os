@@ -9843,6 +9843,95 @@ for case in "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
     sandbox_case "$case"
 done
 
+#@@ section platform-sandbox-grants
+# RUY-2223 (ADR-048 A15 amendment (o)): the transcript of vm-platform-check.sh sandbox-grants, judged. The good one is
+# what the Dell printed with the overrides the Store writes (Flatpak 1.18.6), the refused pair as ruya-store words it.
+echo "== vm-platform-check.sh sandbox-grants: a grant is a root (RUY-2223) =="
+gr_good="$tmp/grants.txt"
+cat > "$gr_good" <<GREOF
+user ruya-p1
+override Roots filesystems !xdg-documents/ruya-grants;!~/RuyaGrantsFresh/sub;!~/RuyaGrantsThere/sub;
+override Roots persistent Documents;RuyaGrantsFresh;RuyaGrantsThere;
+override One filesystems !~/RuyaGrantsOne/sub;
+override One persistent RuyaGrantsOne;
+override Two filesystems !~/RuyaGrantsKept/shared;
+override Two persistent RuyaGrantsKept;
+override Drive filesystems !/run/media/ruya-p1/RUYAGRANTS/sub;
+control One end
+control Two end
+control Drive end
+roots 1 fresh first
+roots 1 there first
+roots 1 documents first
+roots 1 kept reads and writes
+roots 1 end
+roots 2 fresh again
+roots 2 there again
+roots 2 documents again
+roots 2 kept reads and writes
+roots 2 end
+host has Kept/out
+private RuyaGrantsFresh/sub
+private RuyaGrantsThere/sub
+private Documents/ruya-grants
+link One
+link Two
+link Drive
+case One plain end
+case One session end
+case Two plain end
+case Two session end
+case Drive plain end
+case Drive session end
+canary canary, 1 file
+pair install ss "ok" "job-10"
+pair job failed ${fixture_ns}.TestGrantsPair asks for ~/RuyaGrantsKept and for ~/RuyaGrantsKept/sub below it: the console gives an app a whole folder or a private one, not both
+pair not installed
+scan done
+GREOF
+gj() { bash "$here/vm-platform-check.sh" grantsjudge 2>&1; }
+out="$(gj < "$gr_good")"
+expect_contains "platform grants: what the Dell printed passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "platform grants: no FAIL when all is well" "$out" "FAIL:"
+expect_contains "platform grants: a start that runs without the target is named" "$out" "PASS: Two (session start): it runs, and neither the target nor its mount is there"
+out="$(sed 's|^case Two plain end$|case Two plain failed bwrap: Cannot make symlink|' "$gr_good" | gj)"
+expect_contains "platform grants: a start that fails on the link is closed, and named" "$out" "PASS: Two (plain start): it does not start (bwrap: Cannot make symlink): closed"
+expect_contains "platform grants: ... and passes" "$out" "ALL CHECKS PASSED"
+# <what it is> <sed script that breaks the good transcript> <the FAIL line>: one bad transcript per assertion.
+while IFS='|' read -r what script want; do
+    out="$(sed -e "$script" "$gr_good" | gj)"
+    expect_contains "platform grants: $what: FAIL" "$out" "FAIL: $want"
+    expect_contains "platform grants: $what ends failed" "$out" "SOME CHECKS FAILED"
+done <<'GREOF'
+an entry below a folder is not negated|s,!~/RuyaGrantsFresh/sub;,,|the override of Roots has no !~/RuyaGrantsFresh/sub
+the user folder's entry is not negated|s,!xdg-documents/ruya-grants;,,|the override of Roots has no !xdg-documents/ruya-grants
+the drive's entry is not negated|/^override Drive/d|the override of Drive has no !/run/media/ruya-p1/RUYAGRANTS/sub
+the kept folder is negated|s,^override Roots filesystems ,&!~/RuyaGrantsKept;,|the override of Roots names the kept ~/RuyaGrantsKept
+a private folder is missing|s,persistent Documents;,persistent ,|the private folders of Roots are 'RuyaGrantsFresh RuyaGrantsThere '
+the kept folder is private too|s,persistent Documents;,&RuyaGrantsKept;,|the private folders of Roots are 'Documents RuyaGrantsFresh RuyaGrantsKept RuyaGrantsThere '
+the drive has a private folder|s,^control One end,override Drive persistent sub;\n&,|the override of Drive has the private folder sub
+a file is gone on the next start|s,^roots 2 fresh again,roots 2 fresh first,|Roots lost what it wrote in its fresh folder
+the user folder's file is gone|s,^roots 2 documents again,roots 2 documents first,|Roots lost what it wrote in its documents folder
+the host's folder is seen|s,^roots 1 there first,&\nroots 1 there shows the host,|Roots sees the host's ~/RuyaGrantsThere/sub
+the file lies elsewhere|/^private RuyaGrantsFresh/d|no file in ~/.var/app/<id>/RuyaGrantsFresh/sub
+the folder is made on the host|s,^link One,host has RuyaGrantsFresh\n&,|a start made ~/RuyaGrantsFresh on the host
+the host's folder is written|s,^link One,host has There/mine\n&,|Roots wrote into the host's ~/RuyaGrantsThere/sub
+the kept folder is lost|/^host has Kept/d|Roots lost the folder it keeps
+a fixture never ran|/^control Two/d|control: Two does not run without a link
+no link was made|/^link Drive/d|Drive: no link was made
+the target is read|s,^case Two plain end,case Two plain saw /x/canary\n&,|Two (plain start): the link's target is in the sandbox: saw /x/canary
+the target is mounted|s,^case Drive session end,case Drive session mounted 1 2 8:3 /x\n&,|Drive (session start): the link's target is in the sandbox: mounted 1 2 8:3 /x
+the app reads what it linked itself|s,^case One session end,case One session saw /x/canary\n&,|One (session start): the link's target is in the sandbox
+a start left no lines|/^case One plain/d|One (plain start): nothing was seen
+the target is written|s,^canary canary,canary changed,|the target was changed: canary changed, 1 file
+the target has a new file|s/1 file$/2 file/|the target was changed: canary canary, 2 file
+the pair is installed|s,^pair not installed,pair installed,|the refused app is installed
+the pair's job is fine|s,^pair job .*,pair job ok ,|the job of a folder asked with one below it: 'ok '
+the refusal names one entry only|s, and for ~/RuyaGrantsKept/sub below it,,|the job of a folder asked with one below it: 'failed
+the scan did not run|/^scan done/d|the scan for writable folders did not run
+a folder outside is writable|s,^scan done,writable /var/games\n&,|the profile user can write /var/games
+GREOF
+
 #@@ section platform-sandbox-tokens uses sandbox-fake
 # RUY-1512 (amendment (i)): Flatpak's answers to the baseline's tokens, the global's host-root and the kept entries, several
 # bugs per run (sandbox_bugs); RUY-1549: the /var/run fixture's bugs, and a Flatpak that starts it.

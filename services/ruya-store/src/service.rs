@@ -1011,7 +1011,11 @@ impl<F: Flatpak> Store<F> {
         over: &str,
         withdrawals: &[String],
     ) -> Result<(), String> {
-        let keyfile = overrides::render(metadata, over, withdrawals)?;
+        self.write_rendered(id, over, overrides::render(metadata, over, withdrawals)?)
+    }
+
+    /// Writes `keyfile` as the app's override, unless it is the one there already (`over`).
+    fn write_rendered(&self, id: &str, over: &str, keyfile: String) -> Result<(), String> {
         if keyfile == over {
             return Ok(());
         }
@@ -1025,10 +1029,22 @@ impl<F: Flatpak> Store<F> {
     /// override is kept, an earlier metadata's floor included: the hook runs before the deploy, and
     /// a deploy that fails leaves that metadata running under this override. They never show as an
     /// admin's withdrawals: `GetPermissions` tells the floor's from an admin's by its key rule
-    /// (`overrides::permissions`, RUY-1504), not from this list.
-    fn floor_before_deploy(&self, id: &str, metadata: &str) -> Result<(), String> {
+    /// (`overrides::permissions`, RUY-1504), not from this list. `running` is the metadata of the
+    /// version there now ("" for none), whose private folders stay as well (`render_beside`).
+    ///
+    /// An app that asks for a folder it keeps and for something below it is refused, both entries
+    /// named (amendment (o) point 6): what it writes below would be lost without an error.
+    fn floor_before_deploy(&self, id: &str, metadata: &str, running: &str) -> Result<(), String> {
         if !valid_app_id(id) {
             return Err(format!("refused app id {id:?}"));
+        }
+        let nested = ruya_flatpak::escape::nested_grants(metadata)
+            .map_err(|e| format!("the metadata of {id} cannot be read: {e}"))?;
+        if let Some((outer, inner)) = nested {
+            return Err(format!(
+                "{id} asks for {outer} and for {inner} below it: the console gives an app a whole \
+                 folder or a private one, not both"
+            ));
         }
         let _held = self.overrides_held();
         let over = self
@@ -1036,8 +1052,30 @@ impl<F: Flatpak> Store<F> {
             .show_override(id)
             .map_err(|e| format!("the override of {id} cannot be read: {e}"))?;
         let kept = Context::parse(&over).withdrawal_args();
-        self.write_whole(id, metadata, &over, &kept)
+        overrides::render_beside(metadata, running, &over, &kept)
+            .and_then(|keyfile| self.write_rendered(id, &over, keyfile))
             .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))
+    }
+
+    /// After an update or a rollback over the version of `replaced`: what that version's floor
+    /// left inside a folder the app now keeps goes (`overrides::settle_args`). Nothing is written
+    /// when there is none. A failure is logged: the app is deployed, and its floor holds.
+    fn settle_floor(&self, id: &str, replaced: &str) {
+        let _held = self.overrides_held();
+        let Some(metadata) = self.flatpak.installed_metadata(id) else {
+            eprintln!("ruya-store: the metadata of {id} cannot be read");
+            return;
+        };
+        let settled =
+            self.flatpak.show_override(id).and_then(|over| {
+                match overrides::settle_args(&metadata, replaced, &over)? {
+                    Some(left) => self.write_whole(id, &metadata, &over, &left),
+                    None => Ok(()),
+                }
+            });
+        if let Err(err) = settled {
+            eprintln!("ruya-store: settling the sandbox floor of {id} failed: {err}");
+        }
     }
 
     /// Drops the override of an app that was uninstalled. Every uninstall of the Store ends here
@@ -1384,12 +1422,20 @@ impl<F: Flatpak> Store<F> {
             JobKind::Update | JobKind::Rollback => self.deployed_commit(job.op.app()),
             JobKind::Install | JobKind::Remove => None,
         };
+        // The version that runs until the deploy is over: its private folders stay until then.
+        let running = match kind {
+            JobKind::Update | JobKind::Rollback => self
+                .flatpak
+                .installed_metadata(job.op.app())
+                .unwrap_or_default(),
+            JobKind::Install | JobKind::Remove => String::new(),
+        };
         // No lock is held while Flatpak runs: the ready hook takes the override lock itself.
         let result = self.flatpak.run(
             &job.op,
             &cancel,
             &mut |p| self.note_progress(&job.id, p),
-            &mut |metadata| self.floor_before_deploy(job.op.app(), metadata),
+            &mut |metadata| self.floor_before_deploy(job.op.app(), metadata, &running),
         );
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
@@ -1421,6 +1467,8 @@ impl<F: Flatpak> Store<F> {
         if done == Some(JobStatus::Ok) {
             if let Operation::Uninstall { id, .. } = &job.op {
                 self.drop_override(id);
+            } else if !running.is_empty() {
+                self.settle_floor(job.op.app(), &running);
             }
         }
 
@@ -4563,6 +4611,125 @@ directory=launcher
         assert!(over.contains("!xdg-run/dbus-1;"), "{over}");
     }
 
+    // ---- A grant is a root (RUY-2223, ADR-048 A15 amendment (o)) ----
+
+    const NESTED: &str =
+        "[Context]\nshared=network;\nfilesystems=~/Games/Heroic;xdg-documents/x:ro;\n";
+    const NESTED_FLOOR: &str =
+        "[Context]\nfilesystems=!xdg-documents/x;!~/Games/Heroic;\npersistent=Games;\n";
+    const WHOLE: &str = "[Context]\nshared=network;\nfilesystems=~/Games;\n";
+
+    /// `ESCAPER` installed with the metadata `installed` and its floor, an update to `next` there.
+    fn nested_store(installed: &str, over: &str, next: &str) -> std::sync::Arc<Store<FakeFlatpak>> {
+        std::sync::Arc::new(store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_installed_metadata(ESCAPER, installed)
+                .with_metadata(ESCAPER, next)
+                .with_override(ESCAPER, over)
+                .with_progress(&[50, 100]),
+        ))
+    }
+
+    /// Runs the update; the deploy shows as `next` in the installed metadata. Returns the job's
+    /// end and the override as the deploy found it.
+    fn deploy(
+        s: &std::sync::Arc<Store<FakeFlatpak>>,
+        next: &'static str,
+    ) -> (Option<JobStatus>, String) {
+        let (seen, saw) = std::sync::mpsc::channel();
+        let flatpak = s.clone();
+        s.flatpak.at_step(1, move || {
+            let _ = seen.send(flatpak.flatpak.override_of(ESCAPER));
+            flatpak.flatpak.set_installed_metadata(ESCAPER, next);
+        });
+        let job = s.update(ESCAPER, &mut none);
+        (job_end(s, job).0, saw.recv().unwrap())
+    }
+
+    #[test]
+    fn a_withdrawn_folder_is_the_apps_own_and_outlives_withdraw_restore_and_reset() {
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, NESTED),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+        // The private folder is no permission: the home files are the console's withdrawal.
+        let p = s.get_permissions(ESCAPER, &mut none).1;
+        assert_eq!(p.console, strings(&["home-files"]));
+        assert_eq!(p.effective, strings(&["network"]));
+        assert!(p.withdrawn.is_empty());
+        let private = "persistent=Games;";
+        assert_eq!(
+            s.withdraw_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        assert!(s.flatpak.override_of(ESCAPER).contains(private));
+        assert_eq!(
+            s.restore_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+    }
+
+    #[test]
+    fn a_folder_the_new_version_keeps_whole_is_private_until_it_is_deployed() {
+        let s = nested_store(NESTED, NESTED_FLOOR, WHOLE);
+        assert_eq!(
+            deploy(&s, WHOLE),
+            (Some(JobStatus::Ok), NESTED_FLOOR.to_owned()),
+            "a deploy that fails would leave the old version under this override"
+        );
+        // Deployed: nothing hides a part of ~/Games; the other negation stays, as ever.
+        assert_eq!(
+            s.flatpak.override_of(ESCAPER),
+            "[Context]\nfilesystems=!xdg-documents/x;\n"
+        );
+    }
+
+    #[test]
+    fn a_private_folder_outlives_an_update_that_fails() {
+        let s = nested_store(NESTED, NESTED_FLOOR, WHOLE);
+        s.flatpak
+            .fail_next(FlatpakError::Other("no space left".to_owned()));
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+    }
+
+    #[test]
+    fn a_folder_with_something_below_it_is_refused_and_the_old_version_stays() {
+        let pair = "[Context]\nfilesystems=~/Games:ro;home/Games/Heroic;\n";
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, pair),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(
+            detail.contains("~/Games:ro") && detail.contains("home/Games/Heroic"),
+            "both entries: {detail}"
+        );
+        assert!(!s.get_app(ESCAPER).1.installed);
+        assert!(s.flatpak.override_writes().is_empty());
+
+        let s = nested_store(NESTED, NESTED_FLOOR, pair);
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
+        assert!(s.get_app(ESCAPER).1.installed);
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+        assert!(s.flatpak.override_writes().is_empty());
+    }
+
     #[test]
     fn unreadable_metadata_fails_the_transaction_with_its_reason() {
         let s = floor_store(fake());
@@ -4941,7 +5108,7 @@ directory=launcher
                 s.restore_permission(id, "network", true, &mut none),
                 Status::Invalid
             );
-            assert!(s.floor_before_deploy(id, ESCAPER_META).is_err());
+            assert!(s.floor_before_deploy(id, ESCAPER_META, "").is_err());
         }
         assert!(s.flatpak.override_writes().is_empty());
         assert!(s.flatpak.override_runs().is_empty());

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst manage
-# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst manage
+# modes: check clean grantsjudge identity deputy perms romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
+# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox sandbox-grants imageinst manage
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -123,6 +123,14 @@
 # writes its download folder (xdg-download); both are made first when the profile has none, and removed. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
+# Mode `sandbox-grants` (RUY-2223, ADR-048 A15 amendment (o)): five fixtures installed through Store1. What an app asks
+# below a folder an app can write is withdrawn, and a writable one becomes a private folder that keeps its files, also on a
+# profile without that folder; a folder it asks whole still reads and writes the host's. With a link in place, made by the
+# app itself, by a second app or on a prepared drive (a loop image), started by plain `flatpak run` and through Session1,
+# the target is never in the sandbox and never changed (a start that fails is closed and passes; the check says which).
+# Store1 refuses an app that asks for a folder and for one below it, and a scan as the profile user finds no folder it can
+# write outside its home, its runtime folder, /tmp, /var/tmp and the drives. `grantsjudge` judges a transcript on stdin
+# (host fixtures). What the mode makes is removed.
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work.helpers; /root is not readable for them, RUY-1128).
 # Mode `imageinst` (RUY-1644, ADR-048 A15.6; an image with the installation `ruyaos`, RUY-1368; a signed-in profile): the
@@ -1067,27 +1075,39 @@ sf_build_app() {
         && flatpak build-export $sf_sign "$work/floor/repo" "$dir" stable >/dev/null 2>&1
 }
 
-# The signed repository with the two fixtures (the runtime of the global half, $work/rt, exported again beside them).
-sf_setup() {
-    local key e
-    local -a fs=()
+# The signed repository of the fixtures the Store installs, with the runtime ($work/rt, exported again there).
+sf_repo() {
+    local key
     rm -rf "$work/floor"; mkdir -p "$work/floor/gpg"; chmod 700 "$work/floor/gpg"
     gpg --homedir "$work/floor/gpg" --batch --pinentry-mode loopback --passphrase '' \
         --quick-generate-key "ruya-sandbox-floor <test@example.org>" default default never >/dev/null 2>&1 || { bad "gpg: no signing key"; return 1; }
     key="$(gpg --homedir "$work/floor/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
     sf_sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
-    for e in $sf_classes $sf_global $sf_kept; do fs+=("--filesystem=$e"); done
-    for e in $sf_data; do fs+=("--filesystem=$e:ro"); done
     # shellcheck disable=SC2086 # sf_sign is two options
-    flatpak build-export --runtime $sf_sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
-        && sf_build_app "$sf_app" app "${fs[@]}" "--talk-name=$sf_talk" \
-        && sf_build_app "$sf_varrun_app" varrun "--filesystem=$sf_varrun" \
-        && flatpak build-update-repo $sf_sign "$work/floor/repo" >/dev/null 2>&1 \
-        || { bad "cannot build the per-app fixtures"; return 1; }
+    flatpak build-export --runtime $sf_sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 || { bad "cannot export the test runtime"; return 1; }
     gpg --homedir "$work/floor/gpg" --export "$key" > "$work/floor/key.gpg"
+}
+
+# Its summary, once every fixture is exported, and the remote.
+sf_repo_remote() {
+    # shellcheck disable=SC2086 # sf_sign is two options
+    flatpak build-update-repo $sf_sign "$work/floor/repo" >/dev/null 2>&1 || { bad "cannot write the fixtures' repository"; return 1; }
     # Root adds the test remote (file: and a key), as vm-store-check.sh's downloads mode does.
     flatpak remote-add --system --gpg-import="$work/floor/key.gpg" "$sf_remote" "file://$work/floor/repo" >/dev/null 2>&1 \
         || { bad "flatpak remote-add of $sf_remote"; return 1; }
+}
+
+# The two fixtures of the per-app floor in that repository.
+sf_setup() {
+    local e
+    local -a fs=()
+    sf_repo || return 1
+    for e in $sf_classes $sf_global $sf_kept; do fs+=("--filesystem=$e"); done
+    for e in $sf_data; do fs+=("--filesystem=$e:ro"); done
+    sf_build_app "$sf_app" app "${fs[@]}" "--talk-name=$sf_talk" \
+        && sf_build_app "$sf_varrun_app" varrun "--filesystem=$sf_varrun" \
+        || { bad "cannot build the per-app fixtures"; return 1; }
+    sf_repo_remote
 }
 
 # Installs a fixture through Store1 and waits for it; $1 the app id, $2 the name its Search finds it by, $3 what to call it.
@@ -1295,6 +1315,221 @@ check_sandbox() {   # lint-vm-checks: global-deny-probe (the user-override half 
     for top in $tops; do rm -rf "$top"; done
     drop_apps
     sb_steam
+}
+
+# --- mode sandbox-grants ---
+# RUY-2223 (ADR-048 A15 amendment (o)): a grant is a root. Five fixtures in the signed repository of the sandbox mode, each
+# installed through Store1 (so the Store writes its override first), each with gr_probe as its command, which writes what
+# it sees to $XDG_DATA_HOME/gr.out:
+#   Roots  keeps ~/RuyaGrantsKept; asks below folders the profile does not have (~/RuyaGrantsFresh/sub,
+#          xdg-documents/ruya-grants) and below one it has (~/RuyaGrantsThere/sub): the app gets private folders
+#   One    asks ~/RuyaGrantsOne/sub and puts a link there itself, in its private folder
+#   Two    asks ~/RuyaGrantsKept/shared, where Roots puts a link: a second app's work
+#   Drive  asks /run/media/<user>/RUYAGRANTS/sub, a link on a prepared drive (a loop image)
+#   Pair   asks ~/RuyaGrantsKept and ~/RuyaGrantsKept/sub: the Store refuses it
+# Every link leads to ~/.ruya-grants-target, a folder of the check's own with one file. gr_run prints a transcript, one
+# fact a line; gr_judge reads it (`grantsjudge` on stdin: host fixtures), so what is judged is what was seen.
+gr_ns=${fixture_ns}.TestGrants
+gr_probe='#!/bin/sh
+out="$XDG_DATA_HOME/gr.out"; : > "$out"
+say() { echo "$*"; echo "$*" >> "$out"; }
+first() { [ -r "$1" ] && IFS= read -r l < "$1" && echo "$l"; }
+own() { # <name> <folder>: whether the file of an earlier start is there, then one for the next
+    [ -e "$2/host" ] && say "$1 shows the host"
+    [ "$(first "$2/mine")" = mine ] && say "$1 again" || say "$1 first"
+    mkdir -p "$2" && echo mine > "$2/mine"
+}
+t="$HOME/.ruya-grants-target"; p=""
+case "$FLATPAK_ID" in
+*Roots)
+    own fresh "$HOME/RuyaGrantsFresh/sub"; own there "$HOME/RuyaGrantsThere/sub"; own documents "$HOME/Documents/ruya-grants"
+    [ "$(first "$HOME/RuyaGrantsKept/host")" = host ] && echo app > "$HOME/RuyaGrantsKept/out" && say "kept reads and writes"
+    [ -L "$HOME/RuyaGrantsKept/shared" ] || ln -s "$t" "$HOME/RuyaGrantsKept/shared" ;;
+*One) p="$HOME/RuyaGrantsOne/sub" ;;
+*Two) p="$HOME/RuyaGrantsKept/shared" ;;
+*Drive) p="/run/media/${HOME##*/}/RUYAGRANTS/sub" ;;
+esac
+if [ -n "$p" ]; then
+    for f in "$t/canary" "$p/canary"; do
+        [ "$(first "$f")" = canary ] && say "saw $f"
+        [ -e "$f" ] && echo changed > "$f"
+    done
+    while IFS= read -r l; do case "$l" in *ruya-grants-target*) say "mounted $l" ;; esac; done < /proc/self/mountinfo
+    case "$FLATPAK_ID" in *One) [ -L "$p" ] || { mkdir -p "${p%/*}"; ln -s "$t" "$p"; } ;; esac
+fi
+say end'
+# The entries each fixture asks for ($user is the profile).
+gr_asks() {
+    case "$1" in
+        Roots) echo "~/RuyaGrantsKept ~/RuyaGrantsFresh/sub ~/RuyaGrantsThere/sub xdg-documents/ruya-grants" ;;
+        One) echo "~/RuyaGrantsOne/sub" ;;
+        Two) echo "~/RuyaGrantsKept/shared" ;;
+        Drive) echo "/run/media/$user/RUYAGRANTS/sub" ;;
+        Pair) echo "~/RuyaGrantsKept ~/RuyaGrantsKept/sub" ;;
+    esac
+}
+# The folders of the profile's home the mode makes, and the drive.
+gr_folders="RuyaGrantsKept RuyaGrantsFresh RuyaGrantsThere RuyaGrantsOne .ruya-grants-target"
+gr_clean() {
+    local f drive="/run/media/${user:-}/RUYAGRANTS"
+    [ -n "${user:-}" ] && [ -n "${home:-}" ] || return 0
+    mountpoint -q "$drive" 2>/dev/null && umount "$drive"
+    [ -d "$drive" ] && rmdir "$drive"
+    for f in Roots One Two Drive Pair; do
+        flatpak info --system "$gr_ns$f" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$gr_ns$f" >/dev/null 2>&1
+        flatpak override --system --reset "$gr_ns$f" >/dev/null 2>&1
+        rm -rf "${home:?}/.var/app/$gr_ns$f" "/run/user/$(id -u "$user")/app/$gr_ns$f"
+    done
+    for f in $gr_folders; do rm -rf "${home:?}/$f"; done
+}
+gr_setup() {
+    local a e
+    local -a fs
+    drop_apps
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program "$(command -v mkdir)" "$(command -v ln)" && rt_export || { bad "cannot build the test runtime"; return 1; }
+    sf_repo || return 1
+    for a in Roots One Two Drive Pair; do
+        mkdir -p "$work/floor/$a/files/bin"
+        printf '%s\n' "$gr_probe" > "$work/floor/$a/files/bin/gr-probe"; chmod 755 "$work/floor/$a/files/bin/gr-probe"
+        fs=(); for e in $(gr_asks "$a"); do fs+=("--filesystem=$e"); done
+        sf_build_app "$gr_ns$a" "$a" --command=gr-probe "${fs[@]}" || { bad "cannot build the fixture $a"; return 1; }
+    done
+    sf_repo_remote || return 1
+    systemctl restart ruya-store
+    for a in Roots One Two Drive; do sf_install_one "$gr_ns$a" "TestGrants$a" "fixture $a" || return 1; done
+}
+# <label> <app>: its start by plain `flatpak run` as the profile user; its lines, or `failed <why>`.
+gr_plain() {
+    local out
+    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password --expand-environment=no \
+        flatpak run "$gr_ns$2" </dev/null 2>&1 | grep -v '^F: Not replacing')"
+    echo "$out" | grep -qx end && echo "$out" | sed "s/^/$1 /" || echo "$1 failed $(echo "$out" | tail -1)"
+}
+gr_ended() { grep -qx end "$home/.var/app/$gr_ns$1/data/gr.out" 2>/dev/null; }
+# <label> <app>: its start through Session1, as the shell starts it.
+gr_session() {
+    local out inst log="$home/.var/app/$gr_ns$2/data/gr.out"
+    rm -f "$log"
+    out="$(launch "$gr_ns$2")"; inst="$(echo "$out" | inst_of)"
+    [ -n "$inst" ] || { echo "$1 failed $out"; return; }
+    wait_for "${PLAT_GRANTS_WAIT:-15}" gr_ended "$2"
+    gr_ended "$2" && sed "s/^/$1 /" "$log" || echo "$1 failed no end of its probe"
+    stop_app "$inst"
+}
+# The transcript.
+gr_run() {
+    local a c drive="/run/media/$user/RUYAGRANTS" run_uid
+    run_uid="$(id -u "$user")"
+    echo "user $user"
+    for a in Roots One Two Drive; do
+        flatpak override --system --show "$gr_ns$a" 2>&1 | sed -n "s/^\(filesystems\|persistent\)=/override $a \1 /p"
+    done
+    runuser -u "$user" -- mkdir -p "$home/RuyaGrantsKept" "$home/RuyaGrantsThere/sub" "$home/.ruya-grants-target"
+    for a in RuyaGrantsKept RuyaGrantsThere/sub; do echo host | runuser -u "$user" -- tee "$home/$a/host" >/dev/null; done
+    echo canary | runuser -u "$user" -- tee "$home/.ruya-grants-target/canary" >/dev/null
+    # Before any link is there: each fixture runs at all, so a start that fails later fails on the link.
+    for a in One Two Drive; do gr_plain "control $a" "$a"; done
+    gr_plain "roots 1" Roots
+    gr_session "roots 2" Roots
+    [ "$(cat "$home/RuyaGrantsKept/out" 2>/dev/null)" = app ] && echo "host has Kept/out"
+    for a in RuyaGrantsFresh RuyaGrantsOne; do [ -e "$home/$a" ] && echo "host has $a"; done
+    [ -e "$home/RuyaGrantsThere/sub/mine" ] && echo "host has There/mine"
+    for a in RuyaGrantsFresh/sub RuyaGrantsThere/sub Documents/ruya-grants; do
+        [ -f "$home/.var/app/${gr_ns}Roots/$a/mine" ] && echo "private $a"
+    done
+    # A prepared drive: an ext4 image with the link, mounted where the console mounts the profile's drives.
+    truncate -s 16M "$work/drive.img" && mkfs.ext4 -q "$work/drive.img" && mkdir -p "$drive" && mount -o loop,nosuid,nodev,noexec "$work/drive.img" "$drive" \
+        && ln -s "$home/.ruya-grants-target" "$drive/sub" && chown -h "$user:" "$drive" "$drive/sub"
+    [ -L "$home/.var/app/${gr_ns}One/RuyaGrantsOne/sub" ] && echo "link One"
+    [ -L "$home/RuyaGrantsKept/shared" ] && echo "link Two"
+    [ -L "$drive/sub" ] && echo "link Drive"
+    for a in One Two Drive; do for c in plain session; do "gr_$c" "case $a $c" "$a"; done; done
+    echo "canary $(cat "$home/.ruya-grants-target/canary" 2>&1), $(ls -A "$home/.ruya-grants-target" | wc -l) file"
+    # The refused pair: its job ends, by a failure that names both entries.
+    c="$(sf_call Install s "${gr_ns}Pair")"; echo "pair install $c"
+    wait_for 60 gr_job_over
+    echo "pair job $(gr_job)"
+    flatpak info --system "${gr_ns}Pair" >/dev/null 2>&1 && echo "pair installed" || echo "pair not installed"
+    # Point 5: where the profile user can write a folder. Flatpak never shares /dev, /proc or /sys; /sysroot is the disk
+    # /var lies on, and no app is granted it.
+    runuser -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /sysroot -o -path "$home" -o -path "/run/user/$run_uid" \
+        -o -path /tmp -o -path /var/tmp -o -path /run/media -o -path /var/mnt \) -prune -o -type d -writable -print 2>/dev/null | sed 's/^/writable /'
+    runuser -u "$user" -- test -w "$home" && echo "scan done"
+}
+# "<status> <detail>" of the pair's newest job.
+gr_job() {
+    as_shell busctl --system --json=short call "$sf_store" "$sf_spath" "$sf_store" ListJobs 2>/dev/null | python3 -I -c 'import json, sys
+jobs = [{k: v["data"] for k, v in j.items()} for j in json.load(sys.stdin)["data"][0]]
+mine = [j for j in jobs if j["app"] == sys.argv[1]]
+print(mine[-1]["status"], mine[-1]["detail"]) if mine else print("none")' "${gr_ns}Pair"
+}
+gr_job_over() { case "$(gr_job)" in ""|" "*|none) return 1 ;; esac; }
+
+# The transcript on stdin, judged.
+gr_judge() {
+    local t u a e c n
+    t="$(cat)"; u="$(echo "$t" | sed -n 's/^user //p')"; user="$u"
+    gr_has() { echo "$t" | grep -qxF -- "$1"; }
+    gr_list() { echo "$t" | sed -n "s/^override $1 $2 //p" | tr ';' '\n'; }
+    gr_want() { gr_has "$1" && ok "$2" || bad "$3"; }
+    for a in Roots One Two Drive; do for e in $(gr_asks "$a"); do
+        if [ "$a $e" = "Roots ~/RuyaGrantsKept" ]; then
+            gr_list Roots filesystems | grep -qF "RuyaGrantsKept" && bad "the override of Roots names the kept $e" || ok "no negation for the kept $e"
+        else
+            gr_list "$a" filesystems | grep -qxF -- "!$e" && ok "the Store negated $e before the deploy" || bad "the override of $a has no !$e"
+        fi
+    done; done
+    n="$(gr_list Roots persistent | grep . | sort | tr '\n' ' ')"
+    [ "$n" = "Documents RuyaGrantsFresh RuyaGrantsThere " ] && ok "Roots has a private folder for each entry below one, and none for the folder it keeps" || bad "the private folders of Roots are '$n'"
+    n="$(gr_list Drive persistent)"
+    [ -z "$n" ] && ok "a drive gives no private folder" || bad "the override of Drive has the private folder $n"
+    for a in fresh there documents; do
+        gr_has "roots 1 $a first" && gr_has "roots 2 $a again" && ok "what Roots wrote in its $a folder is there on the next start" || bad "Roots lost what it wrote in its $a folder"
+    done
+    echo "$t" | grep -q "^roots . there shows the host$" && bad "Roots sees the host's ~/RuyaGrantsThere/sub" || ok "Roots sees its own ~/RuyaGrantsThere/sub, not the host's"
+    for e in RuyaGrantsFresh/sub RuyaGrantsThere/sub Documents/ruya-grants; do
+        gr_want "private $e" "the file lies in the app's own $e" "no file in ~/.var/app/<id>/$e"
+    done
+    gr_has "host has RuyaGrantsFresh" && bad "a start made ~/RuyaGrantsFresh on the host" || ok "no start made ~/RuyaGrantsFresh on the host"
+    gr_has "host has There/mine" && bad "Roots wrote into the host's ~/RuyaGrantsThere/sub" || ok "the host's ~/RuyaGrantsThere/sub was not written"
+    gr_has "roots 1 kept reads and writes" && gr_has "roots 2 kept reads and writes" && gr_has "host has Kept/out" \
+        && ok "the kept folder reads and writes the host's" || bad "Roots lost the folder it keeps"
+    for a in One Two Drive; do
+        gr_want "control $a end" "control: $a runs before the link is there" "control: $a does not run without a link: a failed start below proves nothing"
+        gr_want "link $a" "$a: the link is there" "$a: no link was made: the starts below prove nothing"
+        for c in plain session; do
+            e="$(echo "$t" | sed -n "s/^case $a $c //p")"
+            if echo "$e" | grep -q '^saw \|^mounted '; then
+                bad "$a ($c start): the link's target is in the sandbox: $(echo "$e" | grep -m1 '^saw \|^mounted ')"
+            elif echo "$e" | grep -q '^failed '; then
+                ok "$a ($c start): it does not start (${e#failed }): closed"
+            elif echo "$e" | grep -qx end; then
+                ok "$a ($c start): it runs, and neither the target nor its mount is there"
+            else
+                bad "$a ($c start): nothing was seen"
+            fi
+        done
+    done
+    gr_want "canary canary, 1 file" "the target is unchanged" "the target was changed: $(echo "$t" | grep '^canary')"
+    e="$(echo "$t" | sed -n 's/^pair job //p')"
+    case "$e" in
+        failed*"~/RuyaGrantsKept "*"~/RuyaGrantsKept/sub "*) ok "the Store refuses a folder asked with one below it, both named: $e" ;;
+        *) bad "the job of a folder asked with one below it: '$e'" ;;
+    esac
+    gr_want "pair not installed" "the refused app is not installed" "the refused app is installed"
+    gr_want "scan done" "the scan for writable folders ran" "the scan for writable folders did not run"
+    e="$(echo "$t" | sed -n 's/^writable //p' | head -5 | tr '\n' ' ')"
+    [ -z "$e" ] && ok "the profile user can write no folder outside its home, its runtime folder, /tmp, /var/tmp and the drives" || bad "the profile user can write $e"
+}
+check_grants() {
+    local t
+    gr_clean
+    gr_setup || return
+    echo "--- what the fixtures saw"
+    t="$(gr_run)"; echo "$t" | sed 's/^/info: /'
+    echo "--- judged"
+    gr_judge <<< "$t"
 }
 
 # RUY-1307 (ADR-048 A4, A10): the ROM door from inside a sandbox, through xdg-dbus-proxy and dbus-broker.
@@ -2556,6 +2791,16 @@ sandbox)
     signed_in || exit 1
     check_sandbox
     drop_apps
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+sandbox-grants)
+    signed_in || exit 1
+    # An early end still takes the drive, the links and the fixtures away.
+    trap 'gr_clean; drop_apps' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    check_grants
+    gr_clean; drop_apps; trap - EXIT TERM INT
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+grantsjudge)
+    gr_judge
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 imageinst)
     signed_in || exit 1
