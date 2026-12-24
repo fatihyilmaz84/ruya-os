@@ -185,6 +185,22 @@ Item {
             compare(shownTexts(), ["First", "Second"])
         }
 
+        // A critical card on screen is not taken off and shown again when the own app leaves room for one: only the others wait.
+        function test_a_critical_card_stays_when_the_own_app_comes_in_front() {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(150)
+            Notifications.show("First", "info")
+            Notifications.show("Controller battery low", "warning", "", "", "Pad", { urgency: "critical" })
+            Notifications.show("Another critical one", "error", "", "", "", { urgency: "critical" })
+            const ids = [1, 2].map(i => Notifications.model.get(i).toastId)
+            frontApp(tc.manager)
+            tryCompare(find("toastLayer"), "visibleCount", 1)
+            compare(shownTexts(), ["Controller battery low", "Another critical one"])
+            compare([0, 1].map(i => Notifications.model.get(i).toastId), ids, "the same cards")
+            compare(waitingTexts(), ["First"])
+        }
+
         function test_over_every_other_app_a_toast_waits() {
             frontApp(tc.player)
             Notifications.show("Sound moved to TV", "info")

@@ -361,19 +361,19 @@
 <context>
     <name>RomJobRow</name>
     <message>
-        <location filename="../qml/RomJobRow.qml" line="+35"/>
+        <location filename="../qml/RomJobRow.qml" line="+36"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+57"/>
+        <location line="+56"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
         <translation>%1 %</translation>
     </message>
     <message>
-        <location line="-48"/>
+        <location line="-47"/>
         <source>The import was interrupted. Start it again.</source>
         <translation>The import was interrupted. Start it again.</translation>
     </message>
@@ -421,7 +421,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+114"/>
+        <location filename="../qml/RomJobs.qml" line="+115"/>
         <source>just now</source>
         <translation>just now</translation>
     </message>

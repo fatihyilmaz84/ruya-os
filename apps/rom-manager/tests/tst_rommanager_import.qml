@@ -343,6 +343,10 @@ Item {
             compare(findChild(row, "jobPercent").text, "99 %")
             fuzzyCompare(findChild(row, "jobBar").value, 0.99, 0.001)
 
+            put({ phase: "verify", percent: 50 })
+            tryCompare(row, "line", "Working…", 5000, "a phase of a later version: it runs, no word says at what")
+            compare(findChild(row, "jobPercent").text, "50 %")
+
             put({ mine: false, percent: 38 })
             tryCompare(row, "line", "Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left · another profile started it")
 

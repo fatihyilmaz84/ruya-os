@@ -790,7 +790,11 @@
          finished, however it ended. When it did not end "ok" they cover only what it reached and are
          a lower bound (it may have added games `added` does not count): list the entries again. An
          "ok" job whose index write could not be confirmed counts those games in `problems`, not in
-         `added`; they may appear after the next restart.
+         `added` or `bytes_added`; they may appear after the next restart.
+         `bytes_total` is every game the job reads from the drive, those already in the collection
+         included, and `bytes_done` how much of that is behind it (copied or refused); `bytes_added`
+         is only what ended up in the collection, so it can be much smaller, and it is 0 until the
+         job is finished.
          They are counts: which files they are is not told to an app.
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->

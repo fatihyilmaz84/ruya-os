@@ -2674,7 +2674,7 @@ Bu geri alınamaz.</translation>
         <translation>Yenilikler</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+115"/>
         <source>More</source>
         <translation>Devamı</translation>
     </message>
@@ -4182,12 +4182,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+204"/>
+        <location line="+210"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-204"/>
+        <location line="-210"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -4203,7 +4203,7 @@ Bu geri alınamaz.</translation>
         <translation>Yükleniyor…</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+101"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>

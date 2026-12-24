@@ -5,7 +5,8 @@ import QtQuick
 // the ROM Manager's job row and the shell's page of a port that waits for it (04 §5.6 "Import").
 //
 //   line(phase, done, total, rate, eta)      "Copying · 1.2 GB of 7.8 GB · 24 MB/s · 5 min left", "Looking at the drive…"
-//                                            (phase "scan") or "Adding to your library…" (phase "add")
+//                                            (phase "scan") or "Adding to your library…" (phase "add"); a phase not
+//                                            known here is "Working…"
 //   figures(done, total, rate, eta)          the part after "Copying": the sizes, the rate and the time left, each only
 //                                            when the service knows it (0: not known)
 QtObject {
@@ -14,6 +15,8 @@ QtObject {
             return qsTr("Looking at the drive…")
         if (phase === "add")
             return qsTr("Adding to your library…", "An import's last step: the copied games are put into the player's library")
+        if (phase !== "copy")
+            return qsTr("Working…", "An import is at a step this version has no words for")
         return [qsTr("Copying")].concat(figures(done, total, rate, eta)).join(" · ")
     }
 

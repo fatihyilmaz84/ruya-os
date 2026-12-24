@@ -306,7 +306,7 @@
 <context>
     <name>ImportWords</name>
     <message>
-        <location filename="../qml/ImportWords.qml" line="+14"/>
+        <location filename="../qml/ImportWords.qml" line="+15"/>
         <source>Looking at the drive…</source>
         <translation>Looking at the drive…</translation>
     </message>
@@ -315,6 +315,12 @@
         <source>Adding to your library…</source>
         <comment>An import&apos;s last step: the copied games are put into the player&apos;s library</comment>
         <translation>Adding to your library…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Working…</source>
+        <comment>An import is at a step this version has no words for</comment>
+        <translation>Working…</translation>
     </message>
     <message>
         <location line="+1"/>

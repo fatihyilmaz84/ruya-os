@@ -2686,7 +2686,7 @@ This can&apos;t be undone.</translation>
         <translation>What&apos;s new</translation>
     </message>
     <message>
-        <location line="+99"/>
+        <location line="+115"/>
         <source>More</source>
         <translation>More</translation>
     </message>
@@ -4207,12 +4207,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+204"/>
+        <location line="+210"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-204"/>
+        <location line="-210"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4228,7 +4228,7 @@ This can&apos;t be undone.</translation>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+101"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
