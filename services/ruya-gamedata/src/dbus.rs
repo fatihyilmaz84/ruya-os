@@ -30,6 +30,7 @@ use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
+use crate::location_changes::{self, DriveRow};
 #[cfg(target_os = "linux")]
 use crate::locations::EntryDoors;
 use crate::locations::{self, DriveSource, MediaDrives, News, Reach};
@@ -226,12 +227,7 @@ impl GameDataIface {
         owner: &str,
         args: &HashMap<String, OwnedValue>,
     ) -> Result<ImportArgs, Status> {
-        if owner.is_empty() {
-            return Err(Status::NotAllowed);
-        }
-        if !ruya_ids::valid_profile_id(owner) || !collection::valid_volume_id(volume) {
-            return Err(Status::InvalidArgument);
-        }
+        check_owned_volume(volume, owner)?;
         let args = import_args_of(args, self.read()?.systems_file())?;
         if let Some(scan) = &args.scan {
             self.scans.claim(scan, volume, Instant::now())?;
@@ -241,6 +237,64 @@ impl GameDataIface {
             return Err(Status::Busy);
         }
         Ok(args)
+    }
+
+    /// AddLocation's checks before Devices1 is asked: the volume id and the owner as Import's, `args`
+    /// without a key, an index that could not be read (`Failed`), a job that runs (`Busy`).
+    pub fn add_location_check(
+        &self,
+        volume: &str,
+        owner: &str,
+        args: &HashMap<String, OwnedValue>,
+    ) -> Result<(), Status> {
+        check_owned_volume(volume, owner)?;
+        no_args_yet(args)?;
+        self.read()?.index()?;
+        if self.jobs.busy()? {
+            return Err(Status::Busy);
+        }
+        Ok(())
+    }
+
+    /// AddLocation on `volumes`, after its checks: the status, the location's id, and what to
+    /// announce. Blocking, for as long as the drive takes.
+    fn add_location_on(&self) -> impl FnOnce(&[Volume], &str) -> (String, String, News) + Send {
+        let (shared, jobs) = (self.shared(), self.jobs());
+        let (drives, state) = (self.drives(), self.folders.state.clone());
+        move |volumes, volume| {
+            let added = location_changes::candidate(volumes, &drives.media, volume).and_then(|v| {
+                let mut store = open_state("AddLocation", &state)?;
+                location_changes::add(&shared, &jobs, &drives, &mut store, &v)
+            });
+            match added {
+                Ok(added) => (Status::Ok.as_str().to_owned(), added.location, added.news),
+                Err(status) => (status.as_str().to_owned(), String::new(), News::default()),
+            }
+        }
+    }
+
+    /// RemoveLocation: the status and what to announce. Blocking, as `delete_reply`.
+    pub fn remove_location_reply(
+        &self,
+        location: &str,
+        args: &HashMap<String, OwnedValue>,
+    ) -> (String, News) {
+        remove_location_in(
+            &self.collection,
+            &self.jobs,
+            &self.art,
+            &self.folders,
+            location,
+            args,
+        )
+    }
+
+    /// LocationDrives of Devices1's `volumes`.
+    pub fn location_drives_reply(&self, volumes: &[Volume]) -> (String, Vec<Dict>) {
+        reply(self.read().and_then(|c| {
+            let rows = location_changes::drives(&c, volumes, &self.places.media)?;
+            Ok(rows.iter().map(location_drive_record).collect())
+        }))
     }
 
     /// Scan's checks before Devices1 is asked: a volume id as Import's (`InvalidArgument`), an
@@ -337,8 +391,8 @@ impl GameDataIface {
         }
     }
 
-    /// What a change of the drives changed: `LocationsChanged` when a location is there now or not,
-    /// and one `EntriesChanged` with every entry whose `available` changed.
+    /// What a change of the drives or of the locations changed: `LocationsChanged` when one is there
+    /// now or not, was added or removed, and one `EntriesChanged` with every entry it changed.
     pub async fn announce_locations(emitter: &SignalEmitter<'_>, news: News) {
         if news.locations {
             if let Err(e) = Self::locations_changed(emitter).await {
@@ -555,6 +609,49 @@ fn locations_in(
         Ok(locations.iter().map(location_record).collect())
     };
     reply(located())
+}
+
+fn remove_location_in(
+    shared: &Shared,
+    jobs: &Jobs,
+    art: &ArtStore,
+    folders: &Folders,
+    location: &str,
+    args: &HashMap<String, OwnedValue>,
+) -> (String, News) {
+    let removed = no_args_yet(args).and_then(|()| {
+        let mut store = open_state("RemoveLocation", &folders.state)?;
+        location_changes::remove(shared, jobs, &mut store, art, location)
+    });
+    reply(removed)
+}
+
+/// The service's state folder, opened for `what`; `Failed` (logged) when it does not open.
+fn open_state(what: &str, state: &std::path::Path) -> Result<StateDir, Status> {
+    StateDir::open(state).map_err(|e| {
+        eprintln!("ruya-gamedata: {what}: the state does not open: {e}");
+        Status::Failed
+    })
+}
+
+/// A call for the profile `owner` on the volume `volume`: an empty owner is `NotAllowed`, one that is
+/// not a profile id and a volume id that is not of its form `InvalidArgument`.
+fn check_owned_volume(volume: &str, owner: &str) -> Result<(), Status> {
+    if owner.is_empty() {
+        return Err(Status::NotAllowed);
+    }
+    if !ruya_ids::valid_profile_id(owner) || !collection::valid_volume_id(volume) {
+        return Err(Status::InvalidArgument);
+    }
+    Ok(())
+}
+
+/// The `args` of a call that knows no key yet (ADR-048 A42.1): any is `InvalidArgument`.
+fn no_args_yet(args: &HashMap<String, OwnedValue>) -> Result<(), Status> {
+    match args.is_empty() {
+        true => Ok(()),
+        false => Err(Status::InvalidArgument),
+    }
 }
 
 fn delete_in(
@@ -977,6 +1074,15 @@ pub fn location_record(l: &Location) -> Dict {
     ])
 }
 
+/// The `LocationDrive` record `LocationDrives` serves (public for the contract test).
+pub fn location_drive_record(d: &DriveRow) -> Dict {
+    dict([
+        ("volume", Value::from(d.volume.clone())),
+        ("location", Value::from(d.location.clone())),
+        ("state", Value::from(d.state.as_str())),
+    ])
+}
+
 /// The Scan record `ScanResult` serves (public for the contract test): while the scan runs its
 /// state, an empty status and reason and every count 0.
 pub fn scan_record(view: &View) -> Dict {
@@ -1151,6 +1257,65 @@ macro_rules! gamedata_interface {
                 let (shared, free, drives) =
                     (self.shared(), Arc::clone(&self.free_bytes), self.drives());
                 blocking::unblock(move || locations_in(&shared, &free, &drives)).await
+            }
+
+            /// From Devices1's records, asked once: no drive is opened.
+            async fn location_drives(
+                &self,
+                #[zbus(connection)] connection: &zbus::Connection,
+            ) -> (String, Vec<Dict>) {
+                match crate::devices::list_volumes(connection).await {
+                    Ok(volumes) => self.location_drives_reply(&volumes),
+                    Err(e) => {
+                        eprintln!("ruya-gamedata: LocationDrives: Devices1's volumes are not read: {e}");
+                        (Status::Failed.as_str().to_owned(), Vec::new())
+                    }
+                }
+            }
+
+            /// Off the executor after its checks and one `ListVolumes` of Devices1; announced, then
+            /// answered. There is nothing to check yet, so no job (RUY-2238).
+            async fn add_location(
+                &self,
+                #[zbus(connection)] connection: &zbus::Connection,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+                volume: String,
+                owner: String,
+                args: HashMap<String, OwnedValue>,
+            ) -> (String, String, String) {
+                let refused = |status: Status| (status.as_str().to_owned(), String::new(), String::new());
+                if let Err(status) = self.add_location_check(&volume, &owner, &args) {
+                    return refused(status);
+                }
+                let volumes = match crate::devices::list_volumes(connection).await {
+                    Ok(volumes) => volumes,
+                    Err(e) => {
+                        eprintln!("ruya-gamedata: AddLocation: Devices1's volumes are not read: {e}");
+                        return refused(Status::NotFound);
+                    }
+                };
+                let add = self.add_location_on();
+                let (status, location, news) =
+                    blocking::unblock(move || add(&volumes, &volume)).await;
+                Self::announce_locations(&emitter, news).await;
+                (status, location, String::new())
+            }
+
+            /// As `fix_match`.
+            async fn remove_location(
+                &self,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+                location: String,
+                args: HashMap<String, OwnedValue>,
+            ) -> String {
+                let (shared, jobs, art) = (self.shared(), self.jobs(), self.art());
+                let folders = self.folders.clone();
+                let (status, news) = blocking::unblock(move || {
+                    remove_location_in(&shared, &jobs, &art, &folders, &location, &args)
+                })
+                .await;
+                Self::announce_locations(&emitter, news).await;
+                status
             }
 
             /// Writes the collection off the executor (`blocking::unblock`), then announces what it

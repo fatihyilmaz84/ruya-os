@@ -244,3 +244,24 @@ fn a_walk_does_not_cross_into_another_mount() {
         assert_eq!(other.rel, Path::new(at), "{err}");
     }
 }
+
+/// [`Dir::make_dirs_on_mount`]: the missing folders are made, and none is asked for in a folder that
+/// is another mount (`/proc` takes none: its own error would be another one).
+#[test]
+fn folders_are_not_made_on_another_mount() {
+    let (_tmp, dir) = view();
+    if !unique_mount_ids() {
+        return;
+    }
+    let made = dir.make_dirs_on_mount(Path::new("a/new/er")).expect("made");
+    made.write(Path::new("f"), b"x").expect("written");
+    let read = dir.read(Path::new("a/new/er/f"), 9).expect("read");
+    assert_eq!(read, b"x");
+    let root = Dir::open(Path::new("/")).expect("open");
+    let err = root
+        .make_dirs_on_mount(Path::new("proc/ruya-none"))
+        .map(drop)
+        .expect_err("another mount");
+    let other = OtherMount::of(&err).expect("another mount");
+    assert_eq!(other.rel, Path::new("proc"), "{err}");
+}

@@ -37,11 +37,13 @@ QtObject {
     // A call only an admin may make has answered "not-allowed" (see above): this profile is no admin.
     property bool notAdmin: false
 
-    // ListLocations' `internal` record ({ entries, needs_system, bytes, free }), null while it has not answered "ok" with it.
+    // ListLocations' records ({ id, entries, needs_system, bytes, free, ... }), none while it has not answered "ok".
     // `entries` counts the games (the entries that have a system); `needs_system` the others.
-    property var internal: null
-    // How many entries need a system, 0 while the record is not there.
-    readonly property int needsSystem: internal ? (internal.needs_system ?? 0) : 0
+    property var locations: []
+    // The console's own storage, null while no answer has it: the storage figures.
+    readonly property var internal: locations.find(l => l.id === "internal") ?? null
+    // How many entries need a system, on the console and on every drive: the pile RomNeedsPage and Remove all list.
+    readonly property int needsSystem: locations.reduce((sum, l) => sum + (l.needs_system ?? 0), 0)
 
     property int getCall: 0
     property int setCall: 0
@@ -125,10 +127,6 @@ QtObject {
         }
     }
 
-    function internalOf(locations) {
-        return locations.find(l => l.id === "internal") ?? null
-    }
-
     property Connections door: Connections {
         target: RomsManage
 
@@ -187,7 +185,7 @@ QtObject {
             if (call !== settings.locationsCall)
                 return
             settings.locationsCall = 0
-            settings.internal = status === "ok" ? settings.internalOf(locations) : null
+            settings.locations = status === "ok" ? locations : []
         }
 
         // The figures follow the collection and its locations while a page shows them.

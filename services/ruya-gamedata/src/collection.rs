@@ -7,12 +7,13 @@
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
 //! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
 //! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`),
-//! SetSystem's filed entries (`set_system.rs`) and the
+//! SetSystem's filed entries (`set_system.rs`), the locations that are added and removed
+//! (`location_changes.rs`) and the
 //! identification's matches (`ident.rs`) are each an `index::Change` (the index file written first,
 //! then the index in memory swapped, so the two never differ).
 //!
 //! **Lock order** (ADR-056; the service's one order, every thread takes its locks in it):
-//! `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
+//! `Shared::placing` -> `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
 //! `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the collection's lock by
 //! the record replies, written after the writer's listing). A Delete holds the job lock and takes the
 //! others in turn; a FixMatch of `match` and a SetSystem hold it and the art writer while they write
@@ -51,6 +52,10 @@ pub struct Shared {
     /// `set_system.rs`, which never wait for it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
     /// Readers never take it.
     job: Mutex<()>,
+    /// One AddLocation or RemoveLocation at a time (`location_changes.rs`). An AddLocation holds it
+    /// while it reads and writes the drive, however slow that is, so nobody ever waits for it: the
+    /// other one is `busy`, and nothing else takes it.
+    placing: Mutex<()>,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -99,6 +104,7 @@ impl Shared {
             collection: RwLock::new(collection),
             writer: Mutex::new(()),
             job: Mutex::new(()),
+            placing: Mutex::new(()),
             wake: OnceLock::new(),
             look: OnceLock::new(),
         }
@@ -138,6 +144,8 @@ impl Shared {
         };
         let (entries, places) = state(&c.presence);
         change(&mut c.presence);
+        // A look that began before a location was removed must not attach it.
+        c.presence.keep(index.places());
         let (entries_now, places_now) = state(&c.presence);
         let changed = on_drives()
             .zip(entries.iter().zip(&entries_now))
@@ -249,11 +257,12 @@ impl Shared {
     /// The changes' lock for a Delete, a FixMatch or a SetSystem, which never wait: `Busy` while an import job
     /// or another change holds it.
     pub fn try_job(&self) -> Result<MutexGuard<'_, ()>, Status> {
-        match self.job.try_lock() {
-            Ok(guard) => Ok(guard),
-            Err(TryLockError::WouldBlock) => Err(Status::Busy),
-            Err(TryLockError::Poisoned(e)) => Err(poisoned(e)),
-        }
+        try_lock(&self.job)
+    }
+
+    /// The lock of an AddLocation or a RemoveLocation: `Busy` while another one is at work.
+    pub fn try_placing(&self) -> Result<MutexGuard<'_, ()>, Status> {
+        try_lock(&self.placing)
     }
 
     /// Make `change` (`Index::with_change`): the new index is made under the read lock, written
@@ -309,6 +318,15 @@ impl Shared {
                 IndexWrite::Unknown("the collection's lock is poisoned after the write".to_owned())
             }
         }
+    }
+}
+
+/// `lock`, never waited for: `Busy` while somebody has it.
+fn try_lock(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, Status> {
+    match lock.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::WouldBlock) => Err(Status::Busy),
+        Err(TryLockError::Poisoned(e)) => Err(poisoned(e)),
     }
 }
 
@@ -713,6 +731,13 @@ mod tests {
         }
     }
 
+    impl Shared {
+        /// Nobody has the collection's lock or the index writer's.
+        pub(crate) fn is_unlocked(&self) -> bool {
+            self.collection.try_write().is_ok() && self.writer.try_lock().is_ok()
+        }
+    }
+
     impl Collection {
         /// OpenEntry, as `Shared::open_entry` does it.
         fn open<D: Doors>(&self, doors: &D, id: &str) -> Result<Vec<(String, D::Fd)>, Status> {
@@ -869,8 +894,10 @@ mod tests {
             id: seen.volume.clone(),
             fs_uuid: seen.fs_uuid.clone(),
             label: String::new(),
+            filesystem: "exfat".into(),
             removable: true,
             mounted: true,
+            read_only: false,
             mount_point: "/m/STICK".into(),
         };
         shared

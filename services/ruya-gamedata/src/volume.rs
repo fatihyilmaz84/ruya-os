@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path};
 
+use crate::index::Place;
 use ruya_fs::mountinfo::parse_mountinfo;
 use zbus::zvariant::OwnedValue;
 
@@ -52,13 +53,17 @@ pub const FUSE_MAGIC: u64 = 0x6573_5546;
 /// The longest job title taken from a volume's label.
 pub const MAX_LABEL: usize = crate::jobs::MAX_TITLE;
 
-/// Whether a drive with this `fstatfs` magic, which [`drive_ok`] passed, may hold a location (ADR-048
-/// A42 point 2): exFAT, vfat and NTFS. ext4 and btrfs carry the owners and modes of another system.
+/// The file systems that may hold a location, by Devices1's names (ADR-048 A42 point 2): ext4 and
+/// btrfs carry the owners and modes of another system.
+const KEEPS_LOCATIONS: [&str; 3] = ["exfat", "vfat", "ntfs"];
+
+/// Whether a drive with this `fstatfs` magic, which [`drive_ok`] passed, may hold a location
+/// ([`KEEPS_LOCATIONS`]).
 pub fn keeps_locations(magic: u64) -> bool {
     magic == FUSE_MAGIC
         || SUPPORTED
             .iter()
-            .any(|(m, name)| *m == magic && matches!(*name, "exfat" | "vfat" | "ntfs"))
+            .any(|(m, name)| *m == magic && KEEPS_LOCATIONS.contains(name))
 }
 
 /// What the service reads of one `ListVolumes` record (Devices1.xml): the shell's word for it,
@@ -70,8 +75,11 @@ pub struct Volume {
     /// a drive that takes another's place gets the same id.
     pub fs_uuid: String,
     pub label: String,
+    /// Its file system by Devices1's name; "" when it is not known.
+    pub filesystem: String,
     pub removable: bool,
     pub mounted: bool,
+    pub read_only: bool,
     pub mount_point: String,
 }
 
@@ -94,8 +102,10 @@ impl Volume {
             id: text(record, "id")?,
             fs_uuid: text(record, "fs_uuid").unwrap_or_default(),
             label: text(record, "label").unwrap_or_default(),
+            filesystem: text(record, "filesystem").unwrap_or_default(),
             removable: flag(record, "removable")?,
             mounted: flag(record, "mounted")?,
+            read_only: flag(record, "read_only").unwrap_or_default(),
             mount_point: text(record, "mount_point")?,
         })
     }
@@ -120,9 +130,15 @@ impl Volume {
         }
     }
 
-    /// The job's title: the label when it is plain text of at most [`MAX_LABEL`] bytes, else "".
+    /// Whether a location can be kept on it, by its record: the file system ([`KEEPS_LOCATIONS`])
+    /// and a UUID the index can hold, which says that it is this drive.
+    pub fn keeps_locations(&self) -> bool {
+        KEEPS_LOCATIONS.contains(&self.filesystem.as_str()) && Place::valid_uuid(&self.fs_uuid)
+    }
+
+    /// The title of its job and the name of its location: the label when it is plain text of at most [`MAX_LABEL`] bytes, else "".
     pub fn title(&self) -> String {
-        if self.label.len() <= MAX_LABEL && ruya_ids::plain_text(&self.label) {
+        if ruya_systems::display_text(&self.label, MAX_LABEL) {
             self.label.clone()
         } else {
             String::new()

@@ -113,11 +113,13 @@ limited "${mounts[@]}" "$image" bash -c '
     could_not 4 "the work folder could not be prepared"
 }
 
-# Runs one cargo command in services/ as uid 1000; its output goes to the log after a line that names it.
+# Runs one cargo command in services/ as uid 1000, with every test that needs a mount namespace made to run
+# (ruya-gamedata/tests/drive_mounts.rs); its output goes to the log after a line that names it.
 in_services() {
     echo "== $*" >>"$log"
     limited --user 1000:1000 \
         -e HOME=/work/home -e CARGO_HOME=/work/ch -e CARGO_TARGET_DIR=/work/target -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_INCREMENTAL=0 \
+        -e RUYA_REQUIRE_MOUNT_TESTS=1 \
         -v "$work":/work:Z -w /work/src/services "$image" "$@" >>"$log" 2>&1
 }
 red() {
