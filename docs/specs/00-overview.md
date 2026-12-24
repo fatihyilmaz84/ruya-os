@@ -1728,7 +1728,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24), to be built by SV-3a to SV-5 of `08-saves.md`*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
@@ -1741,13 +1741,15 @@ Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 4. The Saves app is a manager app with a door of its own, `Platform1.SavesManage`. `manager-apps` names the door per id; no manager app opens another's door. This is the second entry of ADR-022's first-party exception (the lead's default, told to the owner 2026-12-23; `08-saves.md` §11, O-1).
 5. What can be undone inside the profile acts at once; the rest goes through the shell's card.
 6. `ruya-artvet` gets a second peer: one socket, 0660 with a group for its two clients; the helper maps the peer's uid to its roles.
-7. An interrupted change is finished or undone before the app starts again. When it can be neither, the launch fails with a status of its own; a game never starts on half its saves.
+7. An interrupted change is finished or undone before the app starts again; a game never starts on half its saves. *Accepted (architect, 2026-12-24), RUY-136:* (a) The listing run at sign-in reports each app that has a journal, and `ruya-saves` queues `recover` for it before anything else, so a launch rarely meets one. (b) `ruya-session app-run` looks for the journal with one `stat` before it starts anything. Only "not there" lets the launch go on by itself. Any other answer starts `ruya-saves-agent recover` in a unit of its own, with the sandbox of a restore. `ExecStartPre=` is not used: it has no sandbox and carries no code. (c) That unit may run 20 s, and app-run waits at most 25 s, then stops it by name. (d) The app starts only when the agent says that the journal is gone. "Can be neither finished nor undone" ends the launch with `launch.saves_damaged`; every other failure ends it with `launch.saves_not_ready`, and the journal stays for the next try. (e) All writing runs of one app use one unit name, so systemd refuses a second. An app that is starting counts as running for `TakeRun`.
 
 **Why a new service.** `ruya-gamedata` owns the shared collection and holds no private data (ADR-056); `ruya-session` is root and parses nothing; `ruya-platform` is reachable by every sandbox; ADR-028 already counts a saves manager.
 
 **Rejected.** The work in `ruya-store` as root (the old RUY-75). A daemon per profile: a process for each profile for work that happens when a game ends. Watching files: a run at the end of a game and at sign-in finds every change.
 
-**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate. The spike measures what a home property of a user manager really does (RUY-1102), reflink between the two mounts and the exchange inside one.
+**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and two launch failure codes. The fd rule moves to a shared crate.
+
+**Measured (RUY-136, Dell, 2026-12-24; [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md)): points 2 and 3 are confirmed.** Point 2 holds with `ProtectHome=tmpfs`, the app's folder bound and `StateDirectory=` for its store, which moves the store to `~/.local/state/ruyaos/saves/<app-id>`; `ReadOnlyPaths=` of the home does nothing. Reflink works between the two mounts, rename and exchange do not (`EXDEV`), and the exchange works inside the app's folder. A version of 1000 MiB takes 2.7 to 6.0 s, most of it SHA-256, and at most about 1 MiB of space. A waiting launch held up no other call. `ExecStartPre=` proved unfit for point 7, which now says how. The other points were not the spike's.
 
 ### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by RUY-148*
 
