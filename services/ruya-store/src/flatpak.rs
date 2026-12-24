@@ -713,6 +713,7 @@ struct FakeState {
     write_override_fails_once: bool,
     /// Runs once, right after the next `show_override` read, with the state unlocked.
     after_show_override: Option<Box<dyn FnOnce() + Send>>,
+    at_reset_override: Option<Box<dyn FnOnce() + Send>>,
     /// Every `show_override` waits here for the other readers.
     show_meeting: Option<Arc<Meeting>>,
     /// The apps `installed_metadata` was asked for, in order.
@@ -1043,6 +1044,11 @@ impl FakeFlatpak {
     /// comes in between a change's read of the override and its write.
     pub fn after_next_show_override(&self, hook: impl FnOnce() + Send + 'static) {
         self.state().after_show_override = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` once when the next `reset_override` begins.
+    pub fn at_next_reset_override(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().at_reset_override = Some(Box::new(hook));
     }
 
     /// What a transaction that went through leaves in the installation.
@@ -1462,6 +1468,10 @@ impl Flatpak for FakeFlatpak {
     }
 
     fn reset_override(&self, id: &str) -> Result<(), String> {
+        let hook = self.state().at_reset_override.take();
+        if let Some(hook) = hook {
+            hook();
+        }
         let mut state = self.state();
         state.override_runs.push(ruya_flatpak::reset_command(id));
         if state.override_fails {

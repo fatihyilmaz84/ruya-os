@@ -13,7 +13,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ruya_flatpak::escape;
-use ruya_keyfile::{list_items, Keyfile};
+use ruya_keyfile::{list_items, Keyfile, KeyfileError, MAX_BYTES};
+
+/// The caps of an override file, in bytes. The app's author chooses the metadata, which has the
+/// keyfile reader's cap ([`MAX_BYTES`]); the override is the console's own file, and what it takes
+/// away must never be out of reach for being long. So there are two: the most an install, update or
+/// rollback may leave behind ([`render_for_deploy`]), and the most every reader and writer takes.
+/// Between them there is room for one more whole floor, whatever a later version of the console
+/// takes away and whatever an admin withdraws.
+pub const DEPLOY_MAX: usize = 256 * 1024;
+pub const OVERRIDE_MAX: usize = 512 * 1024;
+
+/// How many times as long as its metadata an app's floor is at most, with every other permission
+/// withdrawn too: an entry `~/x/y;` becomes `!~/x/y;` and the private folder `x;`, less than twice
+/// its length; the rest is room for the group headers and the fixed names.
+const FLOOR_GROWTH: usize = 3;
+
+// Any app that can be read can be installed, and an override at the first cap takes a whole floor.
+const _: () = assert!(FLOOR_GROWTH * MAX_BYTES <= DEPLOY_MAX);
+const _: () = assert!(DEPLOY_MAX + FLOOR_GROWTH * MAX_BYTES <= OVERRIDE_MAX);
 
 /// The permission keys of the contract (Store1.xml, App record `permissions`), in its
 /// plain-language order.
@@ -43,11 +61,15 @@ pub struct Context {
 }
 
 impl Context {
-    /// Reads a keyfile as Flatpak does (`ruya_keyfile`); groups and keys it does not know are
-    /// skipped. A text that reader refuses grants and withdraws nothing here: Flatpak starts no
-    /// app from it, and [`floor`] and [`render`] name the error.
-    pub fn parse(keyfile: &str) -> Context {
-        let file = Keyfile::parse_lenient(keyfile).unwrap_or_default();
+    /// Reads an app's metadata as Flatpak does (`ruya_keyfile`); groups and keys it does not know
+    /// are skipped. A text that reader refuses grants nothing here: Flatpak starts no app from it,
+    /// and [`floor`] and [`render`] name the error. An override is read with [`read`].
+    pub fn parse(metadata: &str) -> Context {
+        Self::of(&Keyfile::parse_lenient(metadata).unwrap_or_default())
+    }
+
+    /// Of a parsed metadata or override file.
+    fn of(file: &Keyfile) -> Context {
         let mut context = Context::default();
         if let Some(group) = file.group("Context") {
             let list = |key: &str| list_items(group.get(key).unwrap_or("")).into_iter();
@@ -170,11 +192,17 @@ fn filesystem_path(entry: &str) -> &str {
     escape::split_mode(entry).0
 }
 
-/// The override `over` ([`Context::parse`]), or why it cannot be read: Flatpak starts no app from
-/// such a file, so a caller must not take it for an empty one.
+/// An override's text as a keyfile, within its own cap ([`OVERRIDE_MAX`]).
+fn parse_override(over: &str) -> Result<Keyfile, KeyfileError> {
+    Keyfile::parse_lenient_within(over, OVERRIDE_MAX)
+}
+
+/// The override `over`, or why it cannot be read: a caller must not take such a file for an empty
+/// one.
 pub fn read(over: &str) -> Result<Context, String> {
-    Keyfile::parse_lenient(over).map_err(unreadable("override"))?;
-    Ok(Context::parse(over))
+    parse_override(over)
+        .map(|file| Context::of(&file))
+        .map_err(unreadable("override"))
 }
 
 /// Which key a filesystem path belongs to: the whole system (`host`, `host-os`, `host-etc`, an
@@ -202,7 +230,7 @@ const KEPT_DEVICES: [&str; 2] = ["input", "dri"];
 /// arguments to keyfile entries. A text the keyfile reader cannot read is an error.
 pub fn floor(metadata: &str) -> Result<Context, String> {
     let negations = escape::floor(metadata).map_err(unreadable("metadata"))?;
-    render("", "", &negations).map(|text| Context::parse(&text))
+    read(&render("", "", &negations)?)
 }
 
 /// The error of a text (`what`) the keyfile reader cannot read.
@@ -382,15 +410,15 @@ pub fn render_beside(
     over: &str,
     withdrawals: &[String],
 ) -> Result<String, String> {
-    let floor_of = |text: &str, what: &str| escape::negations(text).map_err(unreadable(what));
+    let hand = parse_override(over).map_err(unreadable("override"))?;
     let file = Keyfile::parse_lenient(metadata).map_err(unreadable("metadata"))?;
     let kept_grants = escape::KeptGrants::of(&file);
     // Sorted, each once: the same inputs always render the same text. A grant of `over` goes with
     // or without its negation; one inside a folder `metadata` keeps would be point 6's empty folder.
-    let floor: BTreeSet<String> = floor_of(over, "override")?
+    let floor: BTreeSet<String> = escape::negations_in(&hand)
         .into_iter()
         .filter(|negation| !inside(&kept_grants, negation))
-        .chain(floor_of(metadata, "metadata")?)
+        .chain(escape::negations_in(&file))
         .collect();
     let mut private = escape::private_folders(metadata).map_err(unreadable("metadata"))?;
     // An installed version that cannot be read has no say: its update may be the repair.
@@ -457,10 +485,25 @@ pub fn render_beside(
             out.push_str(&format!("{policy}\n"));
         }
     }
-    // Our reader has a cap, and a negation is longer than its entry: what it could not read back
-    // would count as an override that takes nothing away.
-    Keyfile::parse_lenient(&out).map_err(unreadable("new override"))?;
+    // Nothing is written that could not be read back: no later floor would reach it.
+    parse_override(&out).map_err(unreadable("new override"))?;
     Ok(out)
+}
+
+/// The override an install, update or rollback leaves before `metadata` is deployed over `running`
+/// ([`render_beside`]): every withdrawal of `over`, the override there now, stays. One over
+/// [`DEPLOY_MAX`] is an error: each version leaves its own negations behind, and there must stay
+/// room for a later floor.
+pub fn render_for_deploy(metadata: &str, running: &str, over: &str) -> Result<String, String> {
+    let keyfile = render_beside(metadata, running, over, &read(over)?.withdrawal_args())?;
+    if keyfile.len() > DEPLOY_MAX {
+        return Err(format!(
+            "it would be {} bytes, more than the {DEPLOY_MAX} an override may have before a deploy \
+             (resetting the app's permissions drops what earlier versions left)",
+            keyfile.len()
+        ));
+    }
+    Ok(keyfile)
 }
 
 /// [`render`] for an installed app, whose metadata is `installed`. While a job is about to deploy
@@ -477,7 +520,7 @@ pub fn render_installed(
         return Ok(now);
     };
     // `now` has negated the grants of `over` already.
-    render_beside(next, installed, "", &Context::parse(&now).withdrawal_args())
+    render_beside(next, installed, "", &read(&now)?.withdrawal_args())
 }
 
 /// What is left of the withdrawals of an override (`over`) for the version installed now, whose
@@ -491,7 +534,7 @@ pub fn settle_args(metadata: &str, over: &str) -> Result<Option<Vec<String>>, St
     let kept_grants = escape::KeptGrants::of(&file);
     let mut left = Vec::new();
     let mut gone = false;
-    for arg in Context::parse(over).withdrawal_args() {
+    for arg in read(over)?.withdrawal_args() {
         let stale = match arg.split_once('=') {
             Some(("--persist", folder)) => kept.contains(folder),
             _ => inside(&kept_grants, &arg),
@@ -513,13 +556,13 @@ pub fn settle_args(metadata: &str, over: &str) -> Result<Option<Vec<String>>, St
 /// escape. An override that is written is the renderer's whole, so other hand-written entries go
 /// with it, as at an update. A text that cannot be read is an error: nothing is written.
 pub fn bring_up(installed: &str, next: Option<&str>, over: &str) -> Result<Option<String>, String> {
-    let taken = |text: &str| Context::parse(text).withdrawal_args();
-    let left = settle_args(installed, over)?.unwrap_or_else(|| taken(over));
+    let hand = parse_override(over).map_err(unreadable("override"))?;
+    let taken = Context::of(&hand).withdrawal_args();
+    let left = settle_args(installed, over)?.unwrap_or_else(|| taken.clone());
     let keyfile = render_installed(installed, next, over, &left)?;
-    let grants_an_escape = !escape::floor(over)
-        .map_err(unreadable("override"))?
-        .is_empty();
-    Ok((grants_an_escape || taken(&keyfile) != taken(over)).then_some(keyfile))
+    let grants_an_escape = !escape::floor_in(&hand).is_empty();
+    let right = !grants_an_escape && read(&keyfile)?.withdrawal_args() == taken;
+    Ok((!right).then_some(keyfile))
 }
 
 /// Whether the Flatpak that printed `version` (`flatpak --version`: "Flatpak 1.18.4") has
@@ -1185,12 +1228,77 @@ mod tests {
                 };
                 (text, over)
             };
-            // An override is up to 1.7 times as long as the entries it takes away, and the renderer
-            // refuses one over the cap (64 KB).
-            let (small, large) = (of_size(9 * 1024), of_size(36 * 1024));
+            let (small, large) = (of_size(MAX_BYTES / 4), of_size(MAX_BYTES));
             let (one, four) = (best(&small.0, &small.1), best(&large.0, &large.1));
             println!("{name}: {one:?}, {four:?}");
             assert!(four < one * 9, "{name}: {one:?} became {four:?}");
+        }
+    }
+
+    /// Metadata at its cap, every entry of it one the floor negates.
+    fn at_the_cap(item: fn(usize) -> String) -> String {
+        let mut text = "[Context]\nfilesystems=".to_owned();
+        for i in 0.. {
+            let item = item(i);
+            if text.len() + item.len() > MAX_BYTES {
+                break;
+            }
+            text += &item;
+        }
+        text
+    }
+
+    /// The entries whose negations are the longest for their length: with a private folder of its
+    /// own each, and the shortest there are.
+    const LONGEST: [fn(usize) -> String; 3] = [
+        |i| format!("~/{i:x}/a;"),
+        |i| format!("{i:x};"),
+        |i| format!("\\{i:x};"),
+    ];
+
+    #[test]
+    fn metadata_at_its_cap_with_every_entry_negated_renders_and_reads_back() {
+        for item in LONGEST {
+            let app = at_the_cap(item);
+            let needed = escape::negations(&app).unwrap();
+            assert_eq!(needed.len(), list_items(&app).len(), "every entry");
+            let over = render_for_deploy(&app, "", "").unwrap();
+            assert!(over.len() <= FLOOR_GROWTH * app.len(), "{}", over.len());
+            let has: BTreeSet<String> =
+                read(&over).unwrap().withdrawal_args().into_iter().collect();
+            assert!(needed.iter().all(|negation| has.contains(negation)));
+            assert_eq!(bring_up(&app, None, &over), Ok(None));
+        }
+    }
+
+    /// The largest override a deploy may leave, made of what earlier versions needed.
+    #[test]
+    fn an_override_at_the_deploy_cap_takes_a_whole_floor() {
+        let mut full = "[Context]\nfilesystems=".to_owned();
+        for i in 0.. {
+            let item = format!("!~/.old{i:x};");
+            if full.len() + item.len() + 1 > DEPLOY_MAX {
+                break;
+            }
+            full += &item;
+        }
+        full += "\n";
+        let old = read(&full).unwrap().withdrawal_args();
+        // It passes the deploy itself, for an app that needs nothing.
+        assert!(render_for_deploy("", "", &full).is_ok());
+        for item in LONGEST {
+            let app = at_the_cap(item);
+            let err = render_for_deploy(&app, "", &full).unwrap_err();
+            assert!(err.contains("before a deploy"), "{err}");
+            let up = bring_up(&app, None, &full)
+                .unwrap()
+                .expect("a floor to add");
+            assert!(up.len() > DEPLOY_MAX);
+            let has: BTreeSet<String> = read(&up).unwrap().withdrawal_args().into_iter().collect();
+            for needed in escape::negations(&app).unwrap().iter().chain(&old) {
+                assert!(has.contains(needed), "{needed}");
+            }
+            assert_eq!(bring_up(&app, None, &up), Ok(None));
         }
     }
 

@@ -4,7 +4,8 @@
 //! GLib 2 of the image): the ASCII ones before a line, around the `=` and after a header's `]` do
 //! not count, every other one, at the end of a value too, belongs to the text. The reader refuses
 //! what it cannot read exactly: a line that is none of the above, one with a NUL (GKeyFile cuts
-//! the value there), a duplicate group or key, a text over `MAX_BYTES`.
+//! the value there), a duplicate group or key, a text over its cap
+//! (`MAX_BYTES`, unless the caller names another: [`Keyfile::parse_lenient_within`]).
 //!
 //! What a key means is the caller's: the app table refuses a key it does not know
 //! (`Group::only_keys`), Flatpak metadata readers just ask for the keys they want.
@@ -16,7 +17,8 @@ pub const MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyfileError {
-    TooLarge,
+    /// Larger than the cap it was read with, in bytes.
+    TooLarge(usize),
     /// A line that is not a group, a `key=value`, a comment or blank (1-based line number).
     Syntax(usize),
     /// A `key=value` before any group header.
@@ -28,7 +30,7 @@ pub enum KeyfileError {
 impl std::fmt::Display for KeyfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeyfileError::TooLarge => write!(f, "larger than {MAX_BYTES} bytes"),
+            KeyfileError::TooLarge(cap) => write!(f, "larger than {cap} bytes"),
             KeyfileError::Syntax(n) => {
                 write!(f, "line {n} is not a group, a key=value or a comment")
             }
@@ -82,19 +84,24 @@ impl Keyfile {
     /// The strict reader, for files RuyaOS owns (the image's tables): a duplicate group or key is
     /// an error.
     pub fn parse(text: &str) -> Result<Keyfile, KeyfileError> {
-        Self::read(text, true)
+        Self::read(text, true, MAX_BYTES)
     }
 
     /// GKeyFile's own reading, for files others write (Flatpak metadata, which `flatpak run`
     /// reads the same way): a repeated group merges into the first and the last value of a key
     /// wins. Lines that are no group, key or comment, and the size cap, are still errors.
     pub fn parse_lenient(text: &str) -> Result<Keyfile, KeyfileError> {
-        Self::read(text, false)
+        Self::parse_lenient_within(text, MAX_BYTES)
     }
 
-    fn read(text: &str, strict: bool) -> Result<Keyfile, KeyfileError> {
-        if text.len() > MAX_BYTES {
-            return Err(KeyfileError::TooLarge);
+    /// [`Keyfile::parse_lenient`] for a file whose own cap is `cap` bytes.
+    pub fn parse_lenient_within(text: &str, cap: usize) -> Result<Keyfile, KeyfileError> {
+        Self::read(text, false, cap)
+    }
+
+    fn read(text: &str, strict: bool, cap: usize) -> Result<Keyfile, KeyfileError> {
+        if text.len() > cap {
+            return Err(KeyfileError::TooLarge(cap));
         }
         let mut groups: Vec<Group> = Vec::new();
         let mut names: HashMap<String, usize> = HashMap::new();
@@ -315,7 +322,15 @@ mod tests {
             Err(KeyfileError::KeyOutsideGroup(1))
         );
         let over = format!("[G]\nk={}\n", "x".repeat(MAX_BYTES));
-        assert_eq!(Keyfile::parse_lenient(&over), Err(KeyfileError::TooLarge));
+        assert_eq!(
+            Keyfile::parse_lenient(&over),
+            Err(KeyfileError::TooLarge(MAX_BYTES))
+        );
+        assert!(Keyfile::parse_lenient_within(&over, over.len()).is_ok());
+        assert_eq!(
+            Keyfile::parse_lenient_within(&over, over.len() - 1),
+            Err(KeyfileError::TooLarge(over.len() - 1))
+        );
     }
 
     /// Each row as GLib read it on the Dell (`g_key_file_get_string_list`).
@@ -367,7 +382,10 @@ mod tests {
         assert_eq!(at_cap.len(), MAX_BYTES);
         assert!(Keyfile::parse(&at_cap).is_ok());
         let over = format!("{at_cap}#\n");
-        assert_eq!(Keyfile::parse(&over), Err(KeyfileError::TooLarge));
+        assert_eq!(
+            Keyfile::parse(&over),
+            Err(KeyfileError::TooLarge(MAX_BYTES))
+        );
     }
 
     #[test]

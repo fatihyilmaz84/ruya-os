@@ -1060,7 +1060,8 @@ impl<F: Flatpak> Store<F> {
     /// a deploy that fails leaves that metadata running under this override. They never show as an
     /// admin's withdrawals: `GetPermissions` tells the floor's from an admin's by its key rule
     /// (`overrides::permissions`, RUY-1504), not from this list. `running` is the metadata of the
-    /// version there now ("" for none), whose private folders stay as well (`render_beside`).
+    /// version there now ("" for none), whose private folders stay as well (`render_beside`). An
+    /// override that would grow over its cap stops it too (`overrides::DEPLOY_MAX`).
     ///
     /// An app that asks for a folder it keeps and for something below it is refused, both entries
     /// named (amendment (o) point 6): what it writes below would be lost without an error.
@@ -1076,8 +1077,7 @@ impl<F: Flatpak> Store<F> {
             .flatpak
             .show_override(id)
             .map_err(|e| format!("the override of {id} cannot be read: {e}"))?;
-        let kept = Context::parse(&over).withdrawal_args();
-        overrides::render_beside(metadata, running, &over, &kept)
+        overrides::render_for_deploy(metadata, running, &over)
             .and_then(|keyfile| self.write_rendered(id, &over, keyfile))
             .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))?;
         // Still under the override lock: no change comes between the write and this.
@@ -1187,17 +1187,28 @@ impl<F: Flatpak> Store<F> {
             return;
         }
         let installed = self.flatpak.installed().ok();
+        let done = |job: &JobInfo| {
+            job.state == JobState::Running
+                && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None)
+        };
+        // Before the jobs are stored as finished: a service cut off in between finds them again. The
+        // override lock is never taken while `state` is held.
+        let removed: Vec<String> = {
+            let state = self.state();
+            let stale = state.jobs.iter().filter(|j| state.stale.contains(&j.id));
+            stale
+                .filter(|j| j.kind == JobKind::Remove && done(j))
+                .map(|j| j.app.clone())
+                .collect()
+        };
+        for id in &removed {
+            self.drop_override(id);
+        }
         let now = self.clock.unix();
         let mut state = self.state();
         let stale = std::mem::take(&mut state.stale);
-        let mut removed = Vec::new();
         for job in state.jobs.iter_mut().filter(|j| stale.contains(&j.id)) {
-            let done = job.state == JobState::Running
-                && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None);
-            if done {
-                if job.kind == JobKind::Remove {
-                    removed.push(job.app.clone());
-                }
+            if done(job) {
                 job.finish(JobStatus::Ok, now);
             } else {
                 job.reason = Reason::Interrupted;
@@ -1205,11 +1216,6 @@ impl<F: Flatpak> Store<F> {
             }
         }
         self.changed_jobs(&mut state);
-        // The override lock is never taken while `state` is held.
-        drop(state);
-        for id in &removed {
-            self.drop_override(id);
-        }
     }
 
     /// PauseJob: a queued job is paused at once; a running one is asked to stop and becomes
@@ -5338,34 +5344,70 @@ directory=launcher
         assert!(!s.get_app(ESCAPER).1.installed);
     }
 
-    /// A floor longer than the keyfile reader's cap could not be read back, so it could never be
-    /// checked: the app is not deployed, and one that is installed is named, never taken as right.
+    /// The app's author chooses how long the metadata is; the permissions stay in the admin's hands
+    /// and the floor in the console's.
     #[test]
-    fn an_app_whose_floor_is_too_long_to_read_back_is_not_deployed() {
-        let mut long = "[Context]\nfilesystems=".to_owned();
+    fn an_app_with_metadata_at_its_cap_has_its_permissions_managed_like_any_other() {
+        let mut long = "[Context]\nshared=network;\nfilesystems=xdg-music;".to_owned();
         for i in 0.. {
-            if long.len() > 63 * 1024 {
+            let item = format!("~/{i:x}/a;");
+            if long.len() + item.len() > ruya_keyfile::MAX_BYTES {
                 break;
             }
-            long += &format!("~/{i:x}/a;");
+            long += &item;
         }
-        assert!(
-            ruya_flatpak::escape::negations(&long).is_ok(),
-            "the metadata can be read"
-        );
-        let err = overrides::bring_up(&long, None, "").unwrap_err();
-        assert!(err.contains("new override"), "{err}");
         let s = store(
             fake()
                 .with_app("ruyaos", ESCAPER, 1)
                 .with_metadata(ESCAPER, &long),
         );
         let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        let floor = s.flatpak.override_of(ESCAPER);
+        assert!(floor.len() > ruya_keyfile::MAX_BYTES, "{}", floor.len());
+
+        for key in ["network", "home-files"] {
+            let withdrawn = s.withdraw_permission(ESCAPER, key, true, &mut none);
+            assert_eq!(withdrawn, Status::Ok, "{key}");
+        }
+        let (status, p) = s.get_permissions(ESCAPER, &mut none);
+        assert_eq!(status, Status::Ok);
+        assert_eq!(p.withdrawn, strings(&["network", "home-files"]));
+        s.floors_at_start();
+        assert_eq!(s.get_permissions(ESCAPER, &mut none).1.withdrawn.len(), 2);
+        assert_eq!(
+            s.restore_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        let (_, p) = s.get_permissions(ESCAPER, &mut none);
+        assert_eq!(p.withdrawn, strings(&["home-files"]));
+        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        assert_eq!(s.flatpak.override_of(ESCAPER), floor);
+    }
+
+    /// What earlier versions left behind has grown up to the deploy's cap: the update is refused,
+    /// the installed version keeps running under its floor, and a reset makes room.
+    #[test]
+    fn an_update_whose_override_would_grow_over_its_cap_is_refused_until_a_reset() {
+        let old: String = (0..overrides::DEPLOY_MAX / 12)
+            .map(|i| format!("!~/.old{i:06};"))
+            .collect();
+        let over = format!("[Context]\nfilesystems={old}\n");
+        assert!(over.len() > overrides::DEPLOY_MAX && over.len() < overrides::OVERRIDE_MAX);
+        let s = nested_store(NESTED, &over, NESTED);
+        let job = s.update(ESCAPER, &mut none);
         let (status, detail) = job_end(&s, job);
         assert_eq!(status, Some(JobStatus::Failed));
-        assert!(detail.contains("sandbox floor"), "{detail}");
-        assert!(!s.get_app(ESCAPER).1.installed);
-        assert!(s.flatpak.override_writes().is_empty());
+        assert!(detail.contains("before a deploy"), "{detail}");
+        assert!(s.get_app(ESCAPER).1.installed);
+        let kept = s.flatpak.override_of(ESCAPER);
+        assert!(kept.contains("!~/.old000000;"), "nothing is taken back");
+        assert_eq!(overrides::bring_up(NESTED, None, &kept), Ok(None));
+
+        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
     }
 
     #[test]
@@ -5881,6 +5923,34 @@ directory=launcher
             s.recover();
             assert_eq!(s.flatpak.override_of(ESCAPER), want, "{state:?}, {there}");
         }
+    }
+
+    /// The service is cut off a second time while it drops the override: the job is not stored as
+    /// finished yet, so the start after that drops it.
+    #[test]
+    fn a_second_cut_while_the_override_is_dropped_leaves_the_job_to_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, cut) = (dir.path().join("jobs"), dir.path().join("cut"));
+        left_behind(&file, JobKind::Remove, JobState::Running, ESCAPER);
+        let fake = || {
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, NESTED)
+                .with_override(ESCAPER, NESTED_FLOOR)
+        };
+        let s = file_store(fake(), &file);
+        let (from, to) = (file.clone(), cut.clone());
+        // The job table as it is on disk at that moment is what the next start finds.
+        s.flatpak.at_next_reset_override(move || {
+            std::fs::copy(from, to).unwrap();
+        });
+        s.recover();
+        assert_eq!(s.list_jobs()[0].status, Some(JobStatus::Ok));
+
+        let s = file_store(fake(), &cut);
+        s.recover();
+        assert_eq!(s.flatpak.override_of(ESCAPER), "");
+        assert_eq!(s.list_jobs()[0].status, Some(JobStatus::Ok));
     }
 
     /// The app is being installed again when the uninstall of the last run is settled: the floor its

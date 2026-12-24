@@ -578,7 +578,11 @@ pub fn private_folders(metadata: &str) -> Result<BTreeSet<String>, KeyfileError>
 /// top of it: `ruya-store` reads the console's withdrawals (`GetPermissions` `console`) from it. A
 /// text the keyfile reader cannot read is an error: the caller fails rather than guess the floor.
 pub fn floor(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
-    let file = Keyfile::parse_lenient(keyfile)?;
+    Ok(floor_in(&Keyfile::parse_lenient(keyfile)?))
+}
+
+/// The [`floor`] of a parsed file: an override has a cap of its own, so its reader parses it.
+pub fn floor_in(file: &Keyfile) -> Vec<String> {
     let mut out = BTreeSet::new();
     if let Some(context) = file.group("Context") {
         for entry in granted(context.get("filesystems")) {
@@ -599,7 +603,7 @@ pub fn floor(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
             }
         }
     }
-    Ok(out.into_iter().collect())
+    out.into_iter().collect()
 }
 
 /// The per-app floor of a metadata or override keyfile: the [`floor`] minus what the global
@@ -610,10 +614,15 @@ pub fn floor(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
 /// reader cannot read is an error: the caller fails rather than deploy an app whose floor it does
 /// not know.
 pub fn negations(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
-    Ok(floor(keyfile)?
+    Ok(negations_in(&Keyfile::parse_lenient(keyfile)?))
+}
+
+/// The [`negations`] of a parsed file ([`floor_in`]).
+pub fn negations_in(file: &Keyfile) -> Vec<String> {
+    floor_in(file)
         .into_iter()
         .filter(|negation| !left_out_per_app(negation))
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
