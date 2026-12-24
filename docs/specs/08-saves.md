@@ -1,6 +1,6 @@
 # RuyaOS — Saves: save games, save states and the Saves app
 
-Status: **Draft v2 (RUY-135, 2026-12-23); built: SV-1, the slot format and the C library (§2.2 to §2.5, RUY-2205). Nothing else is** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
+Status: **Draft v2 (RUY-135, 2026-12-23); built: SV-1, the slot format and the C library (§2.2 to §2.5, RUY-2205); SV-3a, the agent's list, versions and count (§3.1 to §3.3, §3.5, §4.1 "The agent's request and answer", RUY-2207), which no unit runs yet. Nothing else is** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
 
 Two surfaces: a **Saves app** (`org.ruyaos.Saves`, first-party, on RuyaKit, in the Apps section) and a **developer SDK** (a file format, a small library, a kit slot picker). Each part names the ticket that builds it (`SV-…`, §9).
 
@@ -196,7 +196,9 @@ Only what a library cannot do. Statuses are Platform1's own.
 
 ### 3.1 The unit
 
-A **game** here is one app and one `<game>` folder (its saves and states), or one app's whole block. A block is `data/` and `config/` of the app (`03` §4.5a), later what `saves.json` or `play.json` names; never `cache/`. Until RUY-138, a Windows `.play` leaves out its prefix.
+A **game** here is one app and one `<game>` folder (its saves and states), or one app's whole block. A block is `data/` and `config/` of the app (`03` §4.5a), later what `saves.json` or `play.json` names; never `cache/`. Until RUY-138, a `.play` (an id that starts with `play.`) leaves out `data/prefix`, `data/proton` and `data/.ruya-play`, the launcher's record of them.
+
+An app with at least one slot folder that has a `slot.json` is its games; what else it has in `data` and `config` is then in no version. Any other app is one block. A block's links, FIFOs, sockets and empty folders are in no version. A folder of it that cannot be read, or that is a link in the place of `data` or `config`, makes the block "too large": it is never copied in part.
 
 ### 3.2 When a version is made (SV-3a, SV-4a)
 
@@ -209,6 +211,14 @@ A **game** here is one app and one `<game>` folder (its saves and states), or on
 | The player chooses "Keep a copy now" | `kept` |
 
 A version is a **plain folder**: the files, copied by reflink where the disk can (XFS), and a `manifest.json` written last after size and SHA-256 were checked. Without a manifest there is no version; there is no second store and no shared object folder. It holds the saves, and the states too while the whole is at most 256 MiB; above that the saves only, and its row says so. From a slot only the committed generation is taken. A block's file that changed while it was read is read once more, then the version is dropped. When nothing differs from the newest version in size, mtime, ctime and inode, no version is made.
+
+**As built (RUY-2207).** The order is: a folder below `versions/`, every file reflinked into it, the app's files looked at again (names, size, mtime, ctime, inode), then the **copies** checked and hashed, `syncfs`, and the manifest last. The second look comes after the last copy, so equal looks mean one moment. This holds for slots as for blocks.
+
+- **A damaged slot.** When the copied last write does not have its size and SHA-256, the write before it (`previous`) is taken; the version's record of the slot then names that write, while the copied `slot.json` stays as the game wrote it. A slot with neither, or with a `slot.json` that cannot be read or is newer, is left out and counted (`slots_left_out`). No whole slot at all: no version (`damaged`).
+- **"Nothing differs"** is one fingerprint of all of that, kept in the manifest (`sources`) and compared with the newest version that is not a `deleted` one.
+- **"Keep a copy now"** with nothing changed marks the newest version as kept instead of making a second one.
+- **States above 256 MiB** are left out together; a game that has only such states is too large.
+- **A cut run** leaves a folder without a manifest. Every writing run removes those first.
 
 ### 3.3 How many, how much (O4; the numbers are a default, §11)
 
@@ -223,7 +233,16 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 | Never cleared by the console | a kept version; a game's newest version from a normal end. These may pass the limit; the app then says how much they use |
 | Exception | the player deleted all of a game: its automatic versions go together with the deleted one after 30 days |
 
-**Limits per app, never shared between apps**, so one app cannot push another out of the list: 200 games, 1,000 slots, 20,000 files walked. What is left out is said.
+**Limits per app, never shared between apps**, so one app cannot push another out of the list: 200 games, 1,000 slots, 20,000 files walked. What is left out is said. A game that does not fit in what the app has left is left out whole, never told by half.
+
+**How the rules are read (RUY-2207).**
+
+- Versions are ordered by their number `n`, one above the highest there; no clock and no time an app wrote decides. The day of a version is the console's local day.
+- "Automatic" is every version that is neither kept nor `deleted`: `before-restore` and `before-fresh` count too, and so does one the player no longer keeps, from the next version on.
+- The two earlier days are the first two that have a version and are not a day of the three newest.
+- The newest version from a normal end (`played`) stays beside the five when it is not one of them.
+- The limit of the profile and the 2 GiB stop **automatic** versions only (`no-space`); what the player asks for is made while the disk has room. `ruya-saves` gives the agent the bytes of the profile's other apps (`others`), as a run sees one app.
+- A damaged version and one of a newer format are never cleared by the console: the player can delete them.
 
 ### 3.4 Restore and delete (SV-3b)
 
@@ -259,6 +278,8 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 
 **Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). No app can read it either: the floor withdraws `~/.local/state`, `~/.var/app` and every other spelling of them read-only too (ADR-048 A15 amendment (n), RUY-2219; the check on an image is pending).
 
+**The manifest (format 1).** At most 16 MiB of JSON: `format`, `n`, `app`, `game` (absent for a block), `title`, `system`, `time` (seconds since 1970), `reason`, `kept`, `all` (everything the game had was deleted), `app_version`, `commit`, `maker`, `bytes`, `states_left_out`, `slots_left_out`, `sources`, `slots` (kind, slot and what its write says) and `files` (`root` data or config, `path`, `size`, `sha256`, `mode`, `modified`). An unknown key is ignored. `format`, `n`, `game`, `time`, `kept` and `bytes` keep their name and meaning in every later format, so that an older console can still list the version, count it and delete it. A manifest that breaks a rule makes the version `damaged`: listed, never restored. `services/ruya-saves-format` is the only reader and writer.
+
 A manifest names format, app id, commit and maker (ADR-064), app version, reason, time, slots, and each file's root, path, size and SHA-256. The agent does not trust its own store either: code that runs unsandboxed as the profile can change it (the known limit of ADR-022).
 
 ## 4. The console's side
@@ -286,6 +307,20 @@ A manifest names format, app id, commit and maker (ADR-064), app version, reason
 | restore, delete, recover | `BindPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
 
 (`~` stands for the full path.) A bound folder that does not exist and has no `-` ends the run with exit 226 before the agent starts. `ReadOnlyPaths=` of the home does nothing in a user manager, without a word. The agent checks its request as untrusted: closed verbs, ids by their grammar, never a path.
+
+**The agent's request and answer (RUY-2207).** `/usr/libexec/ruya-saves-agent` reads one JSON object of at most 4096 bytes on standard input; an unknown verb, key or id is `bad-request`. The store is `STATE_DIRECTORY`, whose last component must be the app of the request; the agent never makes it and writes nothing without it (`no-store`). `HOME` names the profile's home.
+
+| Request (`verb`) | Members |
+|---|---|
+| `list` | none |
+| `version` | `app`, `reason` (`played`, `crashed`, `kept`), `others`, `game` or `block` (neither: every game of the app; `kept` names one), `app_version`, `commit`, `maker` |
+| `set-kept` | `app`, `version`, `kept` |
+| `delete-version` | `app`, `version` |
+| `trim` | `app`, `others` |
+
+`list` prints one line for each app that has something: `app`, `journal`, `games` (their slots, `bytes`, `changed`, `too_large`), `versions` (newest first) and `left_out`; then `{"end":true,...}`, so that a cut output shows. It works without a store and without `~/.var/app`. Any other verb prints one line: `status`, `made` (each game with its own status and version), `cleared`, and the app's `versions` as they are now. The slots of an app's versions are told up to 1,000, newest first; an older version then says `slots_not_listed`. Names and texts come from the app and are checked again by `ruya-saves`.
+
+Statuses: `ok`, `unchanged`, `empty`, `too-large`, `changed`, `damaged`, `no-space`, `kept-full`, `not-found`, `unsupported` (a newer format), `interrupted`, `no-store`, `bad-request`, `failed`. While a `journal.json` is there every writing verb answers `interrupted` and changes nothing, until SV-3b puts the recovery in its place. Exit 0 whenever there is an answer.
 
 **A run.** `ruya-saves` emits `RunWanted(run)` (a declared service signal to `Session1`, a hint). `ruya-session` calls the root-only `TakeRun(run) -> (status, profile, app, writes, request)`, checks that the profile is the signed-in one and, for `writes`, that no instance of the app exists, runs the agent with the request on its standard input and gives the bounded output to `PutResult(run, data)`. `ruya-saves` checks every byte again. `ruya-session` reports ends with `AppEnded(profile, app, clean)`.
 

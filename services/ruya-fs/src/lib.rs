@@ -42,8 +42,12 @@
 //!   link as a link;
 //! - [`Dir::set_mode`] and [`Dir::read_link`]: a folder's or file's mode set, a link's target
 //!   read, neither through a link;
+//! - [`Dir::copy_file`]: one regular file into a new one of another folder, by reflink where the file
+//!   system can, else at most a number of bytes;
 //! - [`Dir::sync`] and [`set_file_mode`]: a folder flushed after a create or a rename in it, an
 //!   open file's mode set on its handle (the umask does not apply);
+//! - [`Dir::sync_file_system`] and [`Dir::space`]: everything on the folder's file system flushed at
+//!   once (many new files), its size and what is free;
 //! - [`mountinfo`]: the one parser of the kernel's mount table;
 //! - [`open_file`]: [`Dir::open_file`] for a file whose folder is itself trusted;
 //! - [`write_atomic`]: [`Dir::write`] for a file whose folder is itself trusted.
@@ -116,6 +120,14 @@ fn inode(file: &File, _meta: &fs::Metadata) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
+}
+
+/// The file system a folder is on ([`Dir::space`]), in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub size: u64,
+    /// What this user may still write.
+    pub free: u64,
 }
 
 /// What an open of one entry found.
@@ -749,17 +761,27 @@ impl Dir {
             }
             Some(Kind::Dir) => self.child(name)?.copy_dir_into(dst, dst_name, depth, max),
             Some(Kind::File) => {
-                let mut from = self.open_name(name)?;
+                let from = self.open_name(name)?;
                 let mode = imp::file_mode(&from)? & 0o777;
                 dst.remove_name(dst_name, 0, max)?;
-                let mut to = dst.inner.create(dst_name, mode)?;
-                if !share_bytes(&from, &to)? {
-                    io::copy(&mut from, &mut to)?;
-                }
-                Ok(())
+                fill(&from, &dst.inner.create(dst_name, mode)?, u64::MAX)
             }
             Some(Kind::Other) => Ok(()),
         }
+    }
+
+    /// Copy the regular file `rel` ([`Self::open_file`]: never through a link) to a new file `to_rel`
+    /// below `to`, 0600, whose folders are made when missing (0700); something already there is
+    /// `AlreadyExists`. The bytes are shared where the file system can ([`share_bytes`]: all of them
+    /// as they are at one moment, whatever their number), else copied, and more than `limit` of
+    /// them are `InvalidData`; what was made then stays, the caller's to remove. Nothing is
+    /// flushed. The answer is the source's permission bits, read from its handle.
+    pub fn copy_file(&self, rel: &Path, to: &Dir, to_rel: &Path, limit: u64) -> io::Result<u32> {
+        let from = self.open_file(rel)?;
+        let mode = imp::file_mode(&from)? & 0o777;
+        let (dst, dst_name) = to.parent_of(to_rel, true)?;
+        fill(&from, &dst.inner.create(dst_name, PRIVATE_FILE)?, limit)?;
+        Ok(mode)
     }
 
     /// This folder's content into `dst/dst_name` (a folder there is kept, anything else replaced).
@@ -828,6 +850,18 @@ impl Dir {
         self.inner.sync()
     }
 
+    /// Flush everything on the file system this folder is on (`syncfs`): cheaper than an `fsync` of
+    /// each after many new files (a version of a game's data, RUY-2207). Nothing off Linux.
+    pub fn sync_file_system(&self) -> io::Result<()> {
+        self.inner.sync_file_system()
+    }
+
+    /// The size of the file system this folder is on and what is free there for this user
+    /// (`fstatvfs`). Off Linux there is none: an error (`Unsupported`), never a guess.
+    pub fn space(&self) -> io::Result<Space> {
+        self.inner.space()
+    }
+
     /// The target of the link `rel`, as written (never followed). A link among its folders is
     /// [`NotFollowed`]; something that is not a link is refused.
     pub fn read_link(&self, rel: &Path) -> io::Result<PathBuf> {
@@ -874,6 +908,21 @@ pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
 /// file system cannot (the caller then copies); any other error is the caller's.
 pub fn share_bytes(from: &File, to: &File) -> io::Result<bool> {
     imp::share_bytes(from, to)
+}
+
+/// All of `from`'s bytes into the new, empty `to`: shared ([`share_bytes`]), else copied, where more
+/// than `limit` bytes are an error (`InvalidData`).
+fn fill(from: &File, mut to: &File, limit: u64) -> io::Result<()> {
+    if share_bytes(from, to)? {
+        return Ok(());
+    }
+    if io::copy(&mut from.take(limit.saturating_add(1)), &mut to)? > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the file is bigger than {limit} bytes"),
+        ));
+    }
+    Ok(())
 }
 
 /// [`Dir::write`] for `path` in a folder that is itself trusted (a service's own state folder):

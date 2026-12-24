@@ -1754,7 +1754,7 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 - The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
 - `PutProfileItems` stays root only, by policy and by uid check.
 
-### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); built (SV-1 of `08-saves.md`, RUY-2205), the console's reader follows with SV-3a*
+### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); built (SV-1 of `08-saves.md`, RUY-2205), the console's reader with SV-3a (`ruya-saves-format`, RUY-2207)*
 
 Amends ADR-020 (1): `Paths` is not built for saves and states.
 
@@ -1774,7 +1774,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24), to be built by SV-3a to SV-5 of `08-saves.md`*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24); the agent's list, versions and count are built (SV-3a, RUY-2207), SV-4a to SV-5 of `08-saves.md` follow*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 

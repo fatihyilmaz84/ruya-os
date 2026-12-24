@@ -20,6 +20,8 @@ fn meta(kind: Kind, dev: u64, ino: u64, links: u64) -> Meta {
         dev,
         ino,
         links,
+        modified: 0,
+        changed: 0,
     }
 }
 
@@ -50,6 +52,8 @@ impl Tree {
                 dev: 1,
                 ino,
                 links: 1,
+                modified: 0,
+                changed: 0,
             });
             above = parent_of(above);
         }
@@ -569,6 +573,19 @@ mod linux {
         let (_, seen) = walk_real(&real(tmp.path()), &LIMITS);
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].1.links, 2);
+        // For a copy of the tree each name is a file (RUY-2207).
+        let mut names = Vec::new();
+        walk_every_name(
+            &real(tmp.path()),
+            &|| Duration::ZERO,
+            DirSource::ROOT,
+            &LIMITS,
+            &AtomicBool::new(false),
+            &mut |rel, _| names.push(rel.join("/")),
+        )
+        .expect("walk");
+        names.sort();
+        assert_eq!(names, ["a.bin", "b.bin"]);
     }
 
     #[test]
@@ -583,4 +600,29 @@ mod linux {
         let names: Vec<&str> = seen.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["d", "d/f"]);
     }
+}
+
+/// Size, times and inode tell a file that was written or replaced from one that was not
+/// (RUY-2207).
+#[test]
+fn a_written_file_has_another_time_or_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let path = tmp.path().join("f");
+    fs::write(&path, "one").expect("file");
+    let dir = Dir::open(tmp.path()).expect("open");
+    let look = || ScanSource::stat(&dir, "f").expect("stat");
+    let first = look();
+    assert!(first.modified > 1_700_000_000_000_000_000, "{first:?}");
+    assert_eq!(first, look());
+    let back = fs::File::options().write(true).open(&path).expect("open");
+    back.set_modified(std::time::UNIX_EPOCH + Duration::new(5, 7))
+        .expect("set");
+    let second = look();
+    assert_eq!(
+        second.modified,
+        5_000_000_000 + if cfg!(unix) { 7 } else { 0 }
+    );
+    // The owner can set the first time back, never the second.
+    #[cfg(unix)]
+    assert!(second.changed >= first.changed && second.changed > second.modified);
 }

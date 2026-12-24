@@ -366,6 +366,8 @@ impl FakeTree {
             dev,
             ino,
             links: 1,
+            modified: 0,
+            changed: 0,
         }
     }
 
@@ -1247,6 +1249,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }
@@ -1516,6 +1520,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }
@@ -1667,6 +1673,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }

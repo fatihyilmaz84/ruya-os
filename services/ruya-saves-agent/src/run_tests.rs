@@ -1,0 +1,868 @@
+//! The verbs on folders in memory: what a version holds, what a change, a cut, a damaged or a hostile
+//! folder does to it, and what `list` tells.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use ruya_saves_format::files::Files;
+use ruya_saves_format::fixture::{FakeFiles, Node};
+use ruya_saves_format::manifest::{Reason, Root};
+
+use crate::run::{list, Apps};
+use crate::testsupport::{ask, save, FakeStore, APP, DAY, GIB, NOON};
+
+fn version(more: &str) -> String {
+    format!(r#"{{"verb":"version","app":"{APP}","others":0,{more}}}"#)
+}
+
+fn played() -> String {
+    version(r#""reason":"played""#)
+}
+
+/// The statuses of the games of a `version` run.
+fn made(answer: &Value) -> Vec<&str> {
+    let made = answer["made"].as_array().expect("made");
+    let status = made.iter().map(|m| m["status"].as_str().expect("status"));
+    status.collect()
+}
+
+/// An app with one game of a save, played to its second write.
+fn one_save() -> FakeFiles {
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot1", 1, "one");
+    save(&app, "save", "main", "slot1", 2, "two");
+    app
+}
+
+/// The files below the version's folder, without the manifest.
+fn files(store: &FakeStore, id: &Value) -> Vec<String> {
+    let below = format!("versions/{}/", id.as_str().expect("id"));
+    let nodes = store.seen.nodes();
+    let files = nodes.iter().filter(|(_, n)| matches!(n, Node::File(_)));
+    let names = files.filter_map(|(path, _)| path.strip_prefix(&below));
+    let names = names.filter(|name| *name != "manifest.json");
+    names.map(str::to_owned).collect()
+}
+
+#[test]
+fn a_version_holds_the_committed_write_of_each_slot() {
+    let app = one_save();
+    save(&app, "state", "main", "quick", 5, "state");
+    app.file("data/saves/main/slot1/data-3", b"cut");
+    app.file("data/saves/main/slot1/notes.txt", b"the app's own");
+    app.file("data/options.ini", b"beside the slots");
+    let store = FakeStore::new();
+    let request = version(r#""reason":"played","app_version":"1.2","maker":"image""#);
+    let answer = ask(&store, &app, &request, NOON);
+    assert_eq!(
+        (&answer["status"], made(&answer)),
+        (&json!("ok"), vec!["ok"])
+    );
+    assert_eq!(
+        files(&store, &answer["made"][0]["version"]),
+        [
+            "data/saves/main/slot1/data-2",
+            "data/saves/main/slot1/slot.json",
+            "data/states/main/quick/data-5",
+            "data/states/main/quick/slot.json",
+        ]
+    );
+    let line = &answer["versions"][0];
+    assert_eq!(line["version"], answer["made"][0]["version"]);
+    assert_eq!(
+        (&line["game"], &line["title"]),
+        (&json!("main"), &json!("Lanternfall"))
+    );
+    assert_eq!(
+        (&line["reason"], &line["time"]),
+        (&json!("played"), &json!(NOON))
+    );
+    assert_eq!(
+        (&line["app_version"], &line["maker"]),
+        (&json!("1.2"), &json!("image"))
+    );
+    assert_eq!(line["slots"][0]["title"], "Part 2");
+    let versions = store.safe_versions();
+    assert_eq!(versions.len(), 1);
+    let paths: Vec<_> = versions[0].files.iter().map(|f| (f.root, f.mode)).collect();
+    assert_eq!(paths, vec![(Root::Data, 0o644); 4]);
+
+    // Nothing differs: no second one, and nothing is read but names and `slot.json`.
+    let copies = store.copies();
+    let again = ask(&store, &app, &played(), NOON + DAY);
+    assert_eq!(made(&again), ["unchanged"]);
+    assert_eq!(again["made"][0]["version"], line["version"]);
+    assert_eq!(
+        (again["versions"].as_array().map(Vec::len), store.copies()),
+        (Some(1), copies)
+    );
+    // The same bytes written again are another file.
+    save(&app, "save", "main", "slot1", 2, "two");
+    assert_eq!(made(&ask(&store, &app, &played(), NOON + DAY)), ["ok"]);
+}
+
+#[test]
+fn an_app_without_slots_is_one_block() {
+    let app = FakeFiles::new();
+    app.file("data/saves/slot.sav", b"progress")
+        .file("data/.hidden/deep/file", b"more")
+        .file("config/game.ini", b"volume=3")
+        .file("cache/shader", b"not a save")
+        .link("data/elsewhere")
+        .folder("data/empty");
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    assert_eq!(answer["made"][0].get("game"), None);
+    assert_eq!(
+        files(&store, &answer["made"][0]["version"]),
+        [
+            "config/game.ini",
+            "data/.hidden/deep/file",
+            "data/saves/slot.sav"
+        ]
+    );
+    assert_eq!(answer["versions"][0]["bytes"], 20);
+    store.safe_versions();
+    let block = version(r#""reason":"kept","block":true"#);
+    assert_eq!(ask(&store, &app, &block, NOON)["versions"][0]["kept"], true);
+    // Nothing at all, or no folder of the app.
+    let none = ask(&FakeStore::new(), &FakeFiles::new(), &played(), NOON);
+    assert_eq!(none["status"], "empty");
+}
+
+/// Until RUY-138: the prefix of a Windows package and what its launcher notes of it.
+#[test]
+fn the_block_of_a_package_leaves_its_prefix_out() {
+    let app = FakeFiles::new();
+    app.file("data/prefix/system.reg", b"wine")
+        .file("data/proton/pfx/system.reg", b"proton")
+        .file("data/.ruya-play/state.json", b"{}")
+        .file("data/save.dat", b"save");
+    let look = |id: &str| {
+        let live = crate::live::look(&app, id, &|| Duration::ZERO);
+        let paths = live.games[0].sources.iter().map(|s| s.path.clone());
+        paths.collect::<Vec<_>>()
+    };
+    assert_eq!(look("play.org.example.game"), ["save.dat"]);
+    assert_eq!(look(APP).len(), 4);
+}
+
+/// Each kind of run, cut after each of its steps, on a store that has versions already: what a manifest
+/// names is always whole, no version is lost that the run was not to clear, and the next run finishes.
+#[test]
+fn a_cut_at_every_step_leaves_whole_versions_only() {
+    let app = one_save();
+    app.file("data/saves/main/slot1/picture-2.png", b"png");
+    let filled = FakeStore::new();
+    for day in 0..5 {
+        save(
+            &app,
+            "save",
+            "main",
+            "slot1",
+            3 + day,
+            &format!("day {day}"),
+        );
+        let answer = ask(&filled, &app, &played(), NOON + day as i64 * DAY);
+        assert_eq!(made(&answer), ["ok"]);
+    }
+    save(&app, "save", "main", "slot1", 8, "the newest");
+    save(&app, "save", "other", "slot1", 1, "another game");
+    let before = filled.safe_versions();
+    assert_eq!(before.len(), 5);
+    let versions = filled.seen.snapshot();
+    let ids: Vec<String> = ask(&filled, &app, &played(), NOON)["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|v| v["version"].as_str().expect("id").to_owned())
+        .collect();
+    let oldest = &ids[ids.len() - 1];
+    let requests = [
+        (played(), 1),
+        (
+            format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB),
+            4,
+        ),
+        (
+            format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{oldest}"}}"#),
+            1,
+        ),
+        (
+            format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{oldest}","kept":true}}"#),
+            0,
+        ),
+    ];
+    for (request, may_go) in requests {
+        for steps in 0.. {
+            let store = FakeStore::on(&versions).cut_after(steps);
+            let answer = ask(&store, &app, &request, NOON + 5 * DAY);
+            let left = store.safe_versions();
+            let lost = before.iter().filter(|m| !left.iter().any(|l| l.n == m.n));
+            assert!(lost.count() <= may_go, "{request} cut after {steps}");
+            assert!(
+                left.iter().any(|m| m.n == 5),
+                "{request}: the newest good one"
+            );
+            if !store.was_cut() {
+                assert_eq!(answer["status"], "ok", "{request}");
+                assert!(steps > 1, "{request} has no step");
+                break;
+            }
+            for view in [store.seen.snapshot(), store.disk()] {
+                let store = FakeStore::on(&view);
+                let answer = ask(&store, &app, &request, NOON + 5 * DAY);
+                let status = answer["status"].as_str().expect("status");
+                assert!(["ok", "not-found"].contains(&status), "{request}: {status}");
+                store.safe_versions();
+                for (path, node) in store.seen.nodes() {
+                    let folder = path.starts_with("versions/") && path.matches('/').count() == 1;
+                    let manifest = store.seen.kind(&format!("{path}/manifest.json"));
+                    assert!(
+                        !folder || node != Node::Folder || manifest.expect("kind").is_some(),
+                        "{request} cut after {steps}: {path} is left"
+                    );
+                }
+            }
+        }
+    }
+}
+
+type Change = fn(&FakeFiles);
+
+/// What an app may do to its folder between the first look at it and the second.
+fn changes() -> Vec<(&'static str, Change)> {
+    vec![
+        ("written", |app| {
+            app.file("data/a", b"other");
+        }),
+        ("written, same size", |app| {
+            app.file("data/a", b"ONE");
+        }),
+        ("a new file", |app| {
+            app.file("data/new", b"new");
+        }),
+        ("a file gone", |app| app.take_away("data/b")),
+        ("a link in its place", |app| {
+            app.link("data/b");
+        }),
+        ("a folder in its place", |app| {
+            app.take_away("data/b");
+            app.folder("data/b");
+        }),
+        ("a FIFO in its place", |app| app.put("data/b", Node::Fifo)),
+        ("its folder a link", |app| {
+            app.take_away("data/deep");
+            app.link("data/deep");
+        }),
+        ("moved", |app| {
+            app.take_away("data/b");
+            app.file("data/c", b"two");
+        }),
+    ]
+}
+
+fn small_block() -> FakeFiles {
+    let app = FakeFiles::new();
+    app.file("data/a", b"one")
+        .file("data/b", b"two")
+        .file("data/deep/file", b"three");
+    app
+}
+
+#[test]
+fn a_change_after_any_copy_is_seen_and_read_once_more() {
+    for (what, change) in changes() {
+        for at in 1..=3 {
+            let app = small_block();
+            let its = app.clone();
+            let store = FakeStore::new().after_copy(move |copies| {
+                if copies == at {
+                    change(&its);
+                }
+            });
+            let answer = ask(&store, &app, &played(), NOON);
+            assert_eq!(made(&answer), ["ok"], "{what} after copy {at}");
+            // The version is what the app has now, all of one moment.
+            let versions = store.safe_versions();
+            let mut now = BTreeMap::new();
+            for (path, node) in app.nodes() {
+                if let Node::File(file) = node {
+                    now.insert(path, ruya_play_format::sha256_hex(&file.bytes));
+                }
+            }
+            let kept = versions[0].files.iter();
+            let kept = kept.map(|f| (format!("data/{}", f.path), f.sha256.clone()));
+            assert_eq!(
+                kept.collect::<BTreeMap<_, _>>(),
+                now,
+                "{what} after copy {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_folder_that_changes_twice_gives_no_version() {
+    for (what, change) in changes() {
+        let app = small_block();
+        let its = app.clone();
+        let store = FakeStore::new().after_copy(move |copies| {
+            its.file("data/a", format!("write {copies}").as_bytes());
+            change(&its);
+        });
+        let answer = ask(&store, &app, &played(), NOON);
+        assert_eq!(made(&answer), ["changed"], "{what}");
+        assert_eq!(answer["made"][0].get("version"), None);
+        assert_eq!(answer["versions"], json!([]));
+        let left: Vec<String> = store.seen.nodes().into_keys().collect();
+        assert_eq!(left, ["versions"], "{what}");
+    }
+}
+
+#[test]
+fn a_save_written_during_the_copy_is_the_one_kept() {
+    let app = one_save();
+    let its = app.clone();
+    let store = FakeStore::new().after_copy(move |copies| {
+        if copies == 2 {
+            save(&its, "save", "main", "slot1", 3, "three");
+            its.take_away("data/saves/main/slot1/data-1");
+        }
+    });
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    assert_eq!(answer["versions"][0]["slots"][0]["title"], "Part 3");
+}
+
+#[test]
+fn a_damaged_save_gives_the_one_before_and_never_another_slot_harm() {
+    let app = one_save();
+    app.file("data/saves/main/slot1/data-2", b"TWO");
+    save(&app, "save", "main", "slot2", 1, "whole");
+    save(&app, "save", "main", "slot3", 1, "gone");
+    app.file("data/saves/main/slot3/data-1", b"GONE");
+    app.file("data/saves/main/slot4/slot.json", b"{");
+    app.file("data/saves/main/slot5/slot.json", br#"{"format":2}"#);
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    let line = &answer["versions"][0];
+    let slots = line["slots"].as_array().expect("slots");
+    let titles: Vec<_> = slots.iter().map(|s| (&s["slot"], &s["title"])).collect();
+    let part_1 = json!("Part 1");
+    assert_eq!(
+        titles,
+        [(&json!("slot1"), &part_1), (&json!("slot2"), &part_1)]
+    );
+    assert_eq!(line["slots_left_out"], 3);
+    let mut names = files(&store, &line["version"]);
+    names.retain(|name| name.contains("/data-"));
+    assert_eq!(
+        names,
+        [
+            "data/saves/main/slot1/data-1",
+            "data/saves/main/slot2/data-1"
+        ]
+    );
+    store.safe_versions();
+    // It is not made again and again.
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["unchanged"]);
+    // Data of another size, as a cut disk leaves it, is not even copied.
+    let app = one_save();
+    app.big_file("data/saves/main/slot1/data-2", b"tw", 90 * GIB);
+    let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+    assert_eq!(answer["versions"][0]["slots"][0]["title"], "Part 1");
+
+    for json in [&b"{"[..], br#"{"format":2}"#] {
+        let app = FakeFiles::new();
+        app.file("data/saves/main/slot1/slot.json", json);
+        let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+        assert_eq!(made(&answer), ["damaged"]);
+    }
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot1", 1, "one");
+    app.file("data/saves/main/slot1/data-1", b"ONE");
+    let store = FakeStore::new();
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["damaged"]);
+    assert_eq!(store.seen.nodes().len(), 1, "only `versions`");
+}
+
+#[test]
+fn a_block_above_the_limits_gets_none_and_says_so() {
+    let app = FakeFiles::new();
+    app.big_file("data/a", b"a", GIB / 2);
+    app.big_file("data/b", b"b", GIB / 2);
+    assert_eq!(made(&ask(&FakeStore::new(), &app, &played(), NOON)), ["ok"]);
+    app.file("data/c", b"c");
+    let store = FakeStore::new();
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["too-large"]);
+    assert_eq!(store.copies(), 0);
+
+    let app = FakeFiles::new();
+    for i in 0..20_000 {
+        app.file(&format!("data/d/{i}"), b"");
+    }
+    let store = FakeStore::new();
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["too-large"]);
+    let app = FakeFiles::new();
+    app.file(&format!("data/{}f", "d/".repeat(40)), b"deep");
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["too-large"]);
+}
+
+#[test]
+fn states_go_with_the_saves_up_to_256_mib() {
+    let big = |kind: &str, size: u64| {
+        let app = one_save();
+        save(&app, kind, "main", "big", 1, "big");
+        let slot = format!("data/{kind}s/main/big/slot.json");
+        let json = String::from_utf8(app.read(&slot, 1 << 20).expect("json")).expect("text");
+        let json = json.replace(r#""size":3"#, &format!(r#""size":{size}"#));
+        app.file(&slot, json.as_bytes());
+        app.big_file(&format!("data/{kind}s/main/big/data-1"), b"big", size);
+        ask(&FakeStore::new(), &app, &played(), NOON)["versions"][0].take()
+    };
+    let small = big("state", 255 << 20);
+    assert_eq!(
+        (
+            &small["states_left_out"],
+            small["slots"].as_array().map(Vec::len)
+        ),
+        (&json!(false), Some(2))
+    );
+    let large = big("state", 256 << 20);
+    assert_eq!(
+        (
+            &large["states_left_out"],
+            large["slots"].as_array().map(Vec::len)
+        ),
+        (&json!(true), Some(1))
+    );
+    assert_eq!(large["slots_left_out"], 0);
+    assert_eq!(
+        big("save", 256 << 20)["slots"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
+#[test]
+fn a_limit_stops_automatic_versions_and_never_the_players_own() {
+    let app = one_save();
+    let kept = version(r#""reason":"kept","game":"main""#);
+    let others = |bytes: u64| {
+        format!(r#"{{"verb":"version","app":"{APP}","reason":"played","others":{bytes}}}"#)
+    };
+    // 10 GiB, or 5 % of a small disk; 2 GiB free.
+    let full = [
+        (1_000 * GIB, 500 * GIB, 10 * GIB),
+        (100 * GIB, 50 * GIB, 5 * GIB),
+        (1_000 * GIB, 2 * GIB - 1, 0),
+    ];
+    for (size, free, bytes) in full {
+        let store = FakeStore::new().with_space(size, free);
+        assert_eq!(made(&ask(&store, &app, &others(bytes), NOON)), ["no-space"]);
+        assert_eq!(store.copies(), 0);
+        assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["ok"]);
+    }
+    let store = FakeStore::new().with_space(100 * GIB, 50 * GIB);
+    assert_eq!(made(&ask(&store, &app, &others(4 * GIB), NOON)), ["ok"]);
+    // A disk that fills during the copy: nothing of it stays.
+    let store = FakeStore::new().copies_fail(ErrorKind::StorageFull);
+    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["no-space"]);
+    assert_eq!(files(&store, &json!("")), Vec::<String>::new());
+    let store = FakeStore::new().copies_fail(ErrorKind::PermissionDenied);
+    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["failed"]);
+}
+
+#[test]
+fn trim_clears_only_what_is_missing() {
+    let app = one_save();
+    let store = FakeStore::new();
+    for day in 0..5 {
+        save(&app, "save", "main", "slot1", 3 + day, "123");
+        ask(&store, &app, &played(), NOON + day as i64 * DAY);
+    }
+    let bytes = ask(&store, &app, &played(), NOON)["versions"][0]["bytes"].as_u64();
+    let bytes = bytes.expect("bytes");
+    let trim = |others: u64| format!(r#"{{"verb":"trim","app":"{APP}","others":{others}}}"#);
+    let cleared = |others: u64| {
+        let answer = ask(&store, &app, &trim(others), NOON + 4 * DAY);
+        answer["cleared"].as_array().map(Vec::len).expect("cleared")
+    };
+    assert_eq!(cleared(10 * GIB - 5 * bytes), 0);
+    assert_eq!(cleared(10 * GIB - 5 * bytes + 1), 1);
+    assert_eq!(cleared(10 * GIB), 3, "the newest good one stays");
+    assert_eq!(cleared(0), 0);
+}
+
+#[test]
+fn the_count_is_applied_after_each_version() {
+    let app = one_save();
+    let store = FakeStore::new();
+    let mut last = Value::Null;
+    for n in 3..12 {
+        save(&app, "save", "main", "slot1", n, "tonight");
+        last = ask(&store, &app, &played(), NOON + n as i64);
+    }
+    assert_eq!(last["versions"].as_array().map(Vec::len), Some(3));
+    assert_eq!(last["cleared"].as_array().map(Vec::len), Some(1));
+    let numbers: Vec<u64> = store.safe_versions().iter().map(|m| m.n).collect();
+    assert_eq!(numbers, [7, 8, 9], "a number is not given twice");
+}
+
+#[test]
+fn the_player_keeps_ten_and_can_undo() {
+    let app = one_save();
+    let store = FakeStore::new();
+    let kept = version(r#""reason":"kept","game":"main""#);
+    ask(&store, &app, &played(), NOON);
+    // The present data has a version already: that one is kept.
+    let answer = ask(&store, &app, &kept, NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    let versions = answer["versions"].as_array().expect("versions");
+    assert_eq!((versions.len(), &versions[0]["kept"]), (1, &json!(true)));
+    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["unchanged"]);
+    for n in 3..12 {
+        save(&app, "save", "main", "slot1", n, "again");
+        assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["ok"]);
+    }
+    save(&app, "save", "main", "slot1", 12, "too many");
+    assert_eq!(made(&ask(&store, &app, &kept, NOON)), ["kept-full"]);
+    let answer = ask(&store, &app, &played(), NOON);
+    let newest = answer["made"][0]["version"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let set = |id: &str, kept: bool| {
+        let request =
+            format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":{kept}}}"#);
+        ask(&store, &app, &request, NOON)
+    };
+    assert_eq!(set(&newest, true)["status"], "kept-full");
+    let oldest = answer["versions"][10]["version"].as_str().expect("id");
+    let answer = set(oldest, false);
+    assert_eq!(answer["status"], "ok");
+    assert_eq!(
+        answer["versions"].as_array().map(Vec::len),
+        Some(11),
+        "nothing is cleared"
+    );
+    assert_eq!(set(&newest, true)["status"], "ok");
+    assert_eq!(set(&newest, true)["status"], "ok", "kept already");
+    assert_eq!(set(oldest, true)["status"], "kept-full");
+    assert_eq!(set(&"f".repeat(32), true)["status"], "not-found");
+    // The other games have their own ten.
+    save(&app, "save", "other", "slot1", 1, "other");
+    let other = version(r#""reason":"kept","game":"other""#);
+    assert_eq!(made(&ask(&store, &app, &other, NOON)), ["ok"]);
+}
+
+#[test]
+fn only_the_games_that_changed_get_a_version() {
+    let app = one_save();
+    save(&app, "save", "other", "slot1", 1, "other");
+    let store = FakeStore::new();
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["ok", "ok"]);
+    let numbers: Vec<u64> = store.safe_versions().iter().map(|m| m.n).collect();
+    assert_eq!(numbers, [1, 2]);
+    save(&app, "save", "other", "slot1", 2, "more");
+    let answer = ask(&store, &app, &version(r#""reason":"crashed""#), NOON);
+    assert_eq!(made(&answer), ["unchanged", "ok"]);
+    assert_eq!(answer["versions"][0]["reason"], "crashed");
+    let one = version(r#""reason":"played","game":"main""#);
+    assert_eq!(made(&ask(&store, &app, &one, NOON)), ["unchanged"]);
+    let none = version(r#""reason":"played","game":"nobody""#);
+    assert_eq!(ask(&store, &app, &none, NOON)["status"], "empty");
+    // What the player deleted is no copy of what the game has.
+    let mut deleted = store.safe_versions().remove(2);
+    assert_eq!(deleted.reason, Reason::Crashed);
+    deleted.reason = Reason::Deleted;
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    let bytes = deleted.encode().expect("small");
+    store
+        .seen
+        .file(&format!("versions/{id}/manifest.json"), &bytes);
+    assert_eq!(
+        made(&ask(&store, &app, &played(), NOON)),
+        ["unchanged", "ok"]
+    );
+}
+
+#[test]
+fn the_other_verbs_need_no_folder_of_the_app() {
+    let store = FakeStore::new();
+    ask(&store, &one_save(), &played(), NOON);
+    let gone = FakeFiles::new();
+    let versions = ask(
+        &store,
+        &gone,
+        &format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+        NOON,
+    );
+    let id = versions["versions"][0]["version"].as_str().expect("id");
+    for (verb, status) in [
+        (r#""set-kept","kept":true"#, "ok"),
+        (r#""set-kept","kept":false"#, "ok"),
+        (r#""delete-version""#, "ok"),
+        (r#""delete-version""#, "not-found"),
+        (r#""set-kept","kept":true"#, "not-found"),
+    ] {
+        let request = format!(r#"{{"app":"{APP}","version":"{id}","verb":{verb}}}"#);
+        assert_eq!(
+            ask(&store, &gone, &request, NOON)["status"],
+            status,
+            "{verb}"
+        );
+    }
+    assert_eq!(store.seen.nodes().len(), 1, "only `versions`");
+}
+
+#[test]
+fn nothing_is_written_while_a_journal_is_there() {
+    let app = one_save();
+    let files = FakeFiles::new();
+    for journal in [Node::Link, Node::Folder, Node::Fifo] {
+        files.put("journal.json", journal);
+        let store = FakeStore::on(&files);
+        let id = "a".repeat(32);
+        for request in [
+            played(),
+            format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+            format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#),
+        ] {
+            assert_eq!(ask(&store, &app, &request, NOON)["status"], "interrupted");
+        }
+        assert_eq!(store.seen.nodes(), files.nodes());
+    }
+}
+
+#[test]
+fn a_store_that_was_changed_from_outside_harms_nothing() {
+    let app = one_save();
+    let store = FakeStore::new();
+    ask(&store, &app, &played(), NOON);
+    let good = store.seen.snapshot();
+    let folder = |c: &str| format!("versions/{}", c.repeat(32));
+    // A link with a version's name, a version whose manifest is a link, one that is no JSON, and one of a console
+    // to come; a folder with a name of its own is not the agent's.
+    good.link(&folder("a"));
+    good.link(&format!("{}/manifest.json", folder("b")));
+    good.file(&format!("{}/manifest.json", folder("c")), b"{");
+    let newer = br#"{"format":2,"n":9,"time":5,"bytes":7,"game":"main","files":{}}"#;
+    good.file(&format!("{}/manifest.json", folder("d")), newer);
+    good.file("versions/mine/file", b"mine");
+    let store = FakeStore::on(&good);
+    save(&app, "save", "main", "slot1", 3, "three");
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    let versions = answer["versions"].as_array().expect("versions");
+    let told: Vec<_> = versions
+        .iter()
+        .map(|v| (v["damaged"] == true, v["newer"] == true))
+        .collect();
+    let (sound, damaged, newer) = ((false, false), (true, false), (false, true));
+    assert_eq!(told, [sound, newer, sound, damaged, damaged]);
+    let delete = |c: &str| {
+        let id = c.repeat(32);
+        let request = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+        ask(&store, &app, &request, NOON)["status"].clone()
+    };
+    let keep = format!(
+        r#"{{"verb":"set-kept","app":"{APP}","version":"{}","kept":true}}"#,
+        "d".repeat(32)
+    );
+    assert_eq!(ask(&store, &app, &keep, NOON)["status"], "unsupported");
+    assert_eq!(delete("a"), "not-found");
+    assert!(store.seen.nodes().contains_key(&folder("a")));
+    for c in ["b", "c", "d"] {
+        assert_eq!(delete(c), "ok", "{c}");
+    }
+    assert!(store.seen.nodes().contains_key("versions/mine/file"));
+
+    // The folder of the versions is a link: nothing is made, read or removed behind it.
+    let files = FakeFiles::new();
+    files.link("versions");
+    let store = FakeStore::on(&files);
+    assert_eq!(ask(&store, &app, &played(), NOON)["status"], "failed");
+    assert_eq!(store.seen.nodes(), files.nodes());
+}
+
+#[derive(Default)]
+struct Folders {
+    folders: BTreeMap<String, FakeFiles>,
+    broken: bool,
+}
+
+impl Folders {
+    fn with(mut self, id: &str, files: &FakeFiles) -> Folders {
+        self.folders.insert(id.to_owned(), files.clone());
+        self
+    }
+}
+
+impl Apps for Folders {
+    type Folder = FakeFiles;
+
+    fn names(&self) -> io::Result<(Vec<String>, bool)> {
+        if self.broken {
+            return Err(io::Error::other("a link"));
+        }
+        Ok((self.folders.keys().cloned().collect(), true))
+    }
+
+    fn open(&self, app: &str) -> io::Result<Option<FakeFiles>> {
+        Ok(self.folders.get(app).cloned())
+    }
+}
+
+fn listed(apps: &Folders, stores: &Folders) -> Vec<Value> {
+    let mut lines = Vec::new();
+    let mut out = |line: &str| {
+        lines.push(serde_json::from_str(line).expect("JSON"));
+        Ok(())
+    };
+    list(apps, stores, &|| Duration::ZERO, &mut out).expect("an answer");
+    lines
+}
+
+#[test]
+fn a_list_tells_each_app_its_games_slots_and_versions() {
+    let app = one_save();
+    app.file("data/saves/main/slot1/picture-2.png", b"png");
+    app.file("data/saves/main/broken/slot.json", b"{");
+    app.file("data/saves/main/later/slot.json", br#"{"format":2}"#);
+    app.folder("data/saves/main/empty");
+    app.link("data/saves/main/link");
+    app.file("data/saves/Not A Game/slot1/slot.json", b"{}");
+    let store = FakeStore::new();
+    ask(&store, &app, &played(), NOON);
+    let block = FakeFiles::new();
+    block.file("config/a\nb", b"x");
+    let gone = store.seen.snapshot();
+    let journal = FakeFiles::new();
+    journal.link("journal.json");
+    let apps = Folders::default()
+        .with(APP, &app)
+        .with("org.example.Block", &block)
+        .with("org.example.Empty", &FakeFiles::new())
+        .with("no-app-id", &app);
+    let stores = Folders::default()
+        .with(APP, &store.seen)
+        .with("org.example.Torn", &journal);
+    let lines = listed(&apps, &stores);
+    let names: Vec<_> = lines.iter().map(|l| l["app"].as_str()).collect();
+    let block_id = Some("org.example.Block");
+    assert_eq!(names, [block_id, Some(APP), Some("org.example.Torn"), None]);
+    assert_eq!(lines[3], json!({"end": true, "apps": 3, "left_out": false}));
+    assert_eq!(lines[2]["journal"], true);
+    assert_eq!(lines[0]["games"][0].get("game"), None);
+    assert_eq!(lines[0]["games"][0]["changed"], true);
+    let game = &lines[1]["games"][0];
+    assert_eq!(
+        (&game["game"], &game["system"]),
+        (&json!("main"), &json!("snes"))
+    );
+    let slots = game["slots"].as_array().expect("slots");
+    let told: Vec<_> = slots
+        .iter()
+        .map(|s| s["slot"].as_str().expect("slot"))
+        .collect();
+    assert_eq!(told, ["broken", "later", "slot1"]);
+    assert_eq!(
+        slots[0],
+        json!({"kind": "save", "slot": "broken", "damaged": true})
+    );
+    assert_eq!(
+        slots[1],
+        json!({"kind": "save", "slot": "later", "newer": true})
+    );
+    assert_eq!(
+        (&slots[2]["title"], &slots[2]["picture"]),
+        (&json!("Part 2"), &Value::Null)
+    );
+    // The version holds this already; after one more write it does not.
+    assert_eq!(game["changed"], false);
+    save(&app, "save", "main", "slot1", 3, "three");
+    assert_eq!(listed(&apps, &stores)[1]["games"][0]["changed"], true);
+    // The app is gone, its versions are not.
+    let stores = Folders::default().with(APP, &gone);
+    let lines = listed(&Folders::default(), &stores);
+    assert_eq!((lines.len(), &lines[0]["games"]), (2, &json!([])));
+    assert_eq!(lines[0]["versions"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_list_works_without_any_folder() {
+    let lines = listed(&Folders::default(), &Folders::default());
+    assert_eq!(lines, [json!({"end": true, "apps": 0, "left_out": false})]);
+    let broken = Folders {
+        broken: true,
+        ..Folders::default()
+    };
+    let lines = listed(&Folders::default().with(APP, &one_save()), &broken);
+    assert_eq!((lines.len(), &lines[1]["left_out"]), (2, &json!(true)));
+}
+
+/// Each limit of §3.3, and an app at all of them beside one with a save: nothing of it is missing.
+#[test]
+fn an_app_at_its_limits_leaves_the_others_whole() {
+    let flags = |app: &FakeFiles| {
+        let apps = Folders::default()
+            .with("org.a.Greedy", app)
+            .with(APP, &one_save());
+        let lines = listed(&apps, &Folders::default());
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["app"], APP);
+        let game = &lines[1]["games"][0];
+        assert_eq!(game["slots"].as_array().map(Vec::len), Some(1));
+        let mut none = lines[1]["left_out"].as_object().expect("flags").values();
+        assert!(none.all(|flag| *flag == false));
+        lines[0].clone()
+    };
+    let greedy = FakeFiles::new();
+    for game in 0..=200 {
+        save(&greedy, "save", &format!("g{game}"), "slot", 1, "x");
+    }
+    let line = flags(&greedy);
+    assert_eq!(line["games"].as_array().map(Vec::len), Some(200));
+    assert_eq!(
+        (&line["left_out"]["games"], &line["left_out"]["slots"]),
+        (&json!(true), &json!(false))
+    );
+
+    let greedy = FakeFiles::new();
+    for slot in 0..=1_000 {
+        save(&greedy, "state", "main", &format!("s{slot}"), 1, "x");
+    }
+    let line = flags(&greedy);
+    let slots = line["games"][0]["slots"].as_array().map(Vec::len);
+    assert_eq!(
+        (slots, &line["left_out"]["slots"]),
+        (Some(1_000), &json!(true))
+    );
+    // A second game that does not fit beside the first is left out whole.
+    let greedy = FakeFiles::new();
+    for slot in 0..600 {
+        save(&greedy, "save", "a", &format!("s{slot}"), 1, "x");
+        save(&greedy, "save", "b", &format!("s{slot}"), 1, "x");
+    }
+    let line = flags(&greedy);
+    assert_eq!(line["games"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        line["games"][0]["slots"].as_array().map(Vec::len),
+        Some(600)
+    );
+    assert_eq!(line["left_out"]["slots"], true);
+
+    let greedy = FakeFiles::new();
+    for file in 0..=20_000 {
+        greedy.file(&format!("data/f{file}"), b"x");
+    }
+    let line = flags(&greedy);
+    assert_eq!(line["left_out"]["files"], true);
+    assert_eq!(line["games"][0]["too_large"], true);
+}

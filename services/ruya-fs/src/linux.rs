@@ -5,7 +5,7 @@
 //! `AT_SYMLINK_NOFOLLOW`).
 
 use crate::walk::Meta;
-use crate::{Found, Kind};
+use crate::{Found, Kind, Space};
 use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags, StatxFlags};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
@@ -82,7 +82,14 @@ fn meta_of(st: &rfs::Stat) -> Meta {
         dev: wide(st.st_dev),
         ino: wide(st.st_ino),
         links: wide(st.st_nlink),
+        modified: moment(st.st_mtime, st.st_mtime_nsec),
+        changed: moment(st.st_ctime, st.st_ctime_nsec),
     }
+}
+
+/// A time of a `struct stat`, whose number types differ by architecture.
+fn moment(secs: impl TryInto<i64>, nanos: impl TryInto<i64>) -> i64 {
+    crate::walk::nanos(secs.try_into().unwrap_or(0), nanos.try_into().unwrap_or(0))
 }
 
 impl Dir {
@@ -301,6 +308,20 @@ impl Dir {
 
     pub(crate) fn set_mode(&self, bits: u32) -> io::Result<()> {
         Ok(rfs::fchmod(&self.fd, mode(bits))?)
+    }
+
+    /// Flush the whole file system the folder is on (`syncfs`).
+    pub(crate) fn sync_file_system(&self) -> io::Result<()> {
+        Ok(rfs::syncfs(&self.fd)?)
+    }
+
+    /// The size of the file system the folder is on, and what this user may still write there.
+    pub(crate) fn space(&self) -> io::Result<Space> {
+        let st = rfs::fstatvfs(&self.fd)?;
+        Ok(Space {
+            size: st.f_blocks.saturating_mul(st.f_frsize),
+            free: st.f_bavail.saturating_mul(st.f_frsize),
+        })
     }
 
     /// Flush the folder (a rename in it is durable after this).
