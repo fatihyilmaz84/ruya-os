@@ -740,7 +740,7 @@ Item {
             } },
             { name: "running", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => {
                 Session.launch("org.example.Puzzle", "p2")
-                tryVerify(() => part("detailRunning").visible, 2000)
+                tryVerify(() => ["resume", "close"].includes(page().primaryKind), 2000)     // its badge has no room at 200 %
             } },
             { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
             { name: "update-permissions", mock: "chess", params: { id: "flatpak:org.example.Chess" }, go: () => downTo("detailPermissions") },
