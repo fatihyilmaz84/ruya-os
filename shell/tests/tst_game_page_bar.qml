@@ -78,6 +78,7 @@ Item {
             DeviceSettings.effectsQuality = "balanced"
             DeviceSettings.overscan = 0.05
             DeviceSettings.language = "en"
+            Theme.motionFactor = 0.1            // what the runner sets; a test that failed may have left its own
             host.width = 1920
             host.height = 1080
         }
@@ -309,16 +310,34 @@ Item {
             if (!item.visible || item.opacity * shows < 0.01)
                 return
             const isWord = item.contentWidth > 0 && (item.text ?? "") !== ""
-            const top = at(item).y
+            // The title by its box: the font's own line is a little higher, and nothing is drawn there.
+            const top = at(item.objectName === "gameHeaderTitle" ? item.parent : item).y
             if ((isWord || item.objectName === "gameHeaderLogo") && top < foot() - 0.5 && top + (isWord ? item.contentHeight : item.height) > 0)
                 found.push((item.objectName || item.text) + " at " + Math.round(top) + ", the bar ends at " + Math.round(foot()))
             for (const child of item.children)
                 collect(child, shows * item.opacity, found)
         }
-        // Until RUY-2156 takes the trust row out of the header there is no room for the title over a button at 200 %: the one exception. The test
-        // fails once the row has gone; then this function goes too.
-        function trustRowTakesTheRoom(ui) {
-            return ui === 200 && part("detailHeader").actions.length > 0 && (part("detailTrustRow")?.visible ?? false)
+        // Until RUY-2156 takes the trust row out of the header there is no room for the title over a button at 200 %: the one exception. It is
+        // decided by the state, never by the row: once the row has gone the test fails, and this function goes too.
+        function trustRowTakesTheRoom(state, ui) {
+            return ui === 200 && ["play", "needs a copy", "copy away"].includes(state.name)
+        }
+        // The open page at that size, laid out: Display answers a new UI size later, and a check before that reads the old one.
+        function layOut(ui, overscan) {
+            Display.setUiScale(ui)
+            tryCompare(Theme, "uiScale", ui / 100)
+            DeviceSettings.overscan = overscan
+            for (let i = 0; i < 10 && isPolishScheduled(tc.shell.Window.window); ++i)
+                verify(waitForPolish(tc.shell.Window.window, 2000))
+        }
+        // The title is drawn whole, below the bar.
+        function titleStands() {
+            const box = part("gameHeaderTitleBox")
+            for (let item = box; item !== page(); item = item.parent) {
+                if (!item.visible || item.opacity < 1)
+                    return false
+            }
+            return at(box).y >= foot() - 0.5
         }
 
         readonly property string longError: "This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working."
@@ -358,30 +377,34 @@ Item {
         function test_the_header_stays_below_the_bar_data() {
             const rows = []
             for (const state of tc.pageStates)
-                for (const lang of ["en", "tr"])
-                    rows.push({ tag: state.name + ", " + lang, state: state, lang: lang })
+                for (const [lang, h] of [["en", 1080], ["tr", 1080], ["en", 720]])
+                    rows.push({ tag: state.name + ", " + lang + ", " + h + "p", state: state, lang: lang, h: h })
             return rows
         }
         function test_the_header_stays_below_the_bar(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
             show(data.state, data.lang)
             const name = "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
             for (const title of [page().title, name]) {
                 part("detailHeader").title = title
                 for (const ui of [100, 125, 150, 200]) {
                     for (const overscan of [0, 0.05]) {
-                        Display.setUiScale(ui)
-                        DeviceSettings.overscan = overscan
+                        layOut(ui, overscan)
                         const where = ui + " %, safe area " + overscan * 100 + " %: "
                         verify(page().atRest)
                         const header = part("detailHeader")
                         verify(header.titleLabel.visible || header.logoShown)
-                        if (trustRowTakesTheRoom(ui)) {
+                        if (trustRowTakesTheRoom(data.state, ui)) {
                             if (overscan > 0)
                                 tryVerify(() => wordsUnderTheBar(header).length > 0, 1000, where + "RUY-2156 is in: remove the exception")
+                            else            // the title's box is 2 of its 154 over the foot at 1080p
+                                verify(at(part("gameHeaderTitleBox")).y >= foot() - 3, where + at(part("gameHeaderTitleBox")).y)
                             verify(at(part("gameHeaderTitleBox")).y >= tc.shell.marginY, where + "never above the safe area")
                             continue
                         }
                         tryVerify(() => wordsUnderTheBar(page()).length === 0, 1000, where + wordsUnderTheBar(page()).join("; "))
+                        tryVerify(() => titleStands(), 1000, where + "the title stands below the bar: " + at(part("gameHeaderTitleBox")).y)
                     }
                 }
             }
@@ -420,6 +443,40 @@ Item {
             verify(stops > 1, "the way down passed " + stops + " stops")
         }
 
+        // The focused row of screenshots keeps its heading below the bar wherever both have room between the bar and the shade. At 200 % they
+        // have not (04 §5.16 "Blocks"): there the row comes first, and the heading has faded out.
+        function test_the_focused_screenshots_keep_their_heading_data() {
+            const rows = []
+            for (const ui of [100, 125, 150, 200])
+                for (const overscan of [0, 0.05])
+                    for (const h of [1080, 720])
+                        rows.push({ tag: ui + " %, safe area " + overscan * 100 + " %, " + h + "p", ui: ui, overscan: overscan, h: h })
+            return rows
+        }
+        function test_the_focused_screenshots_keep_their_heading(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            Display.setUiScale(data.ui)
+            DeviceSettings.overscan = data.overscan
+            start()
+            open({ appId: tc.racer })
+            const strip = part("screenshotStrip")
+            tryVerify(() => strip.stop && strip.visible, 3000)
+            keyClick(Qt.Key_Down)
+            const heading = part("screenshotsHeading"), column = part("detailColumn")
+            verify(strip.activeFocus)
+            tryVerify(() => Math.abs(column.y + page().offset) < 0.5, 2000)
+            const room = find("hintShade").y - foot(), needs = at(strip).y + strip.height - at(heading).y
+            compare(needs <= room, data.ui < 200, "heading and row take " + needs / page().u + " of " + room / page().u)
+            const card = part("screenshotCard_0"), top = at(strip).y + Theme.spaceM * page().u
+            verify(top >= foot(), "the pictures stand below the bar: " + top)
+            const over = (top + card.height - find("hintShade").y) / page().u
+            verify(over <= (data.ui < 200 ? 0 : 8), "and end over the shade, at 200 % at most 7 in its clear end: " + over)
+            tryCompare(heading, "opacity", data.ui < 200 ? 1 : 0)
+            if (data.ui < 200)
+                verify(at(heading).y >= foot() - 0.5, "below the bar: " + at(heading).y)
+        }
+
         // What the header has no room to say is said where the player looks for it.
         function test_a_lost_status_line_is_said() {
             Display.setUiScale(200)
@@ -427,8 +484,7 @@ Item {
             open({ id: "flatpak:org.example.Chess" })
             const header = part("detailHeader")
             verify(header.lostStatus === null, "every line has room: " + JSON.stringify(header.lostStatus))
-            while (Notifications.model.count > 0)
-                Notifications.dismiss(Notifications.model.get(0).toastId)
+            clearToasts()
             page().errorText = tc.longError
             compare(header.lostStatus?.name, "detailError", "two lines have no room")
             verify(!part("detailError").visible)
@@ -443,8 +499,11 @@ Item {
             compare(Notifications.model.count, 1, "and no toast repeats it")
         }
 
-        // A dimmed button says the reason itself where its line has no room; with room the line is enough.
-        function test_a_dimmed_button_says_the_lost_reason_data() { return [{ tag: "100 %", ui: 100 }, { tag: "200 %", ui: 200 }] }
+        // A dimmed button says the reason itself where its line has no room, and the hint bar names A; with room the line is enough. It is the
+        // reason, whatever else the header says or cannot say.
+        function test_a_dimmed_button_says_the_lost_reason_data() {
+            return [{ tag: "100 %", ui: 100 }, { tag: "200 %", ui: 200 }, { tag: "200 %, an error", ui: 200, error: true }]
+        }
         function test_a_dimmed_button_says_the_lost_reason(data) {
             Display.setUiScale(data.ui)
             start("romports")
@@ -452,14 +511,47 @@ Item {
             const header = part("detailHeader")
             compare(header.primaryKind, "import")
             verify(header.primaryDimmed(), "no drive is connected")
-            const lost = header.lostStatus?.text ?? ""
-            compare(lost !== "", data.ui === 200)
-            part("detailPrimary").forceActiveFocus()
-            const before = Notifications.model.count
+            const lost = data.ui === 200
+            const verbs = () => tc.shell.hintList.map(h => h.action ?? h.actions.join("_")).join("|")
+            verify(part("detailPrimary").activeFocus)
+            if (data.error) {
+                page().errorText = tc.longError
+                compare(header.lostStatus?.name, "detailError", "the error has no room either")
+                tryVerify(() => toasts().includes(tc.longError), 1000)
+            }
+            compare(part("detailPortNote").visible, !lost)
+            compare(verbs(), lost ? "accept|back|tabPrev_tabNext" : "back|tabPrev_tabNext")
+            clearToasts()
             keyClick(Qt.Key_Return)
-            compare(Notifications.model.count, before + (lost !== "" ? 1 : 0))
-            if (lost !== "")
-                compare(Notifications.model.get(Notifications.model.count - 1).text, lost)
+            compare(toasts(), lost ? ["Plug in a USB drive first."] : [])
+        }
+        function toasts() {
+            const texts = []
+            for (let i = 0; i < Notifications.model.count; ++i)
+                texts.push(Notifications.model.get(i).text)
+            return texts
+        }
+        function clearToasts() {
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+        }
+
+        // A job at 200 %: the button says the phase alone, and Accept on it the whole line.
+        function test_a_job_says_its_whole_line_data() { return [{ tag: "100 %", ui: 100 }, { tag: "200 %", ui: 200 }] }
+        function test_a_job_says_its_whole_line(data) {
+            Display.setUiScale(data.ui)
+            start()
+            Store.install(tc.racer)
+            tryVerify(() => Store.jobs[tc.racer] !== undefined, 2000)
+            Store.mockPauseJobs(true)
+            open({ appId: tc.racer })
+            const header = part("detailHeader"), line = header.status.find(s => s.name === "detailPhase").text
+            compare(header.primaryKind, "busy")
+            verify(part("detailProgress").visible)
+            compare(part("detailPhase").visible, data.ui === 100, "step " + header.roomStep)
+            clearToasts()
+            keyClick(Qt.Key_Return)
+            compare(toasts(), [data.ui === 100 ? "Another change is running. Try again in a moment." : line])
         }
 
         // ---- its inks ----
@@ -561,7 +653,6 @@ Item {
             compare(bandSpy.count, 2, "and back")
             compare(ArtPalette.analysed, once, "no picture is looked at twice")
             verify(once > known)
-            Theme.motionFactor = 0.1
         }
 
         // ---- the shots (dev.ps1 shots) ----

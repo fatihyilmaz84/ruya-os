@@ -290,7 +290,7 @@ Item {
             compare(page().title, "Counter Strike")
             compare(find("detailPrimary"), null, "no launch path: no buttons")
             verify(find("detailNoLaunch").visible)
-            compare(find("detailNoLaunch").label, "Start this game from Steam for now.")
+            compare(find("detailNoLaunch").text, "Start this game from Steam for now.")
             compare(find("fact_source").value, "Steam")
             verify(facts().startsWith("Steam · "), facts())
             compare(page().offset, 0, "the focus the page starts on does not scroll the header away")

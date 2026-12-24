@@ -16,6 +16,8 @@ import RuyaKit
 //   shadeTop    required: the y where the hint shade starts; the cover ends far enough above it for the first block to show
 //   coverLeast  the height the cover keeps where there is no room for it and the first block's content (design px, 300): smaller
 //               on a page whose focus starts in that block
+//   leastStep   the step "Room" starts at (0): a page that needs the room under the header lets that much go anyway. It may follow
+//               `coverShown`, not `textTop`
 //   width       to be set, the page's content width: whether the cover has room beside the text follows from it
 //   overlay     a rectangle of the page that lies over the header now (a tab bar that has the focus), in the header's
 //               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
@@ -39,8 +41,9 @@ import RuyaKit
 //             why in a status line or a toast. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
-//   status    [{ text, name, tone, bold, shown }]: the lines above the buttons, the latest last; the latest two show. `tone`
-//             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line
+//   status    [{ text, name, tone, bold, shown, reason }]: the lines above the buttons, the latest last; the latest two show. `tone`
+//             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line,
+//             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`)
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
 //             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
 //
@@ -54,6 +57,7 @@ import RuyaKit
 //   textWidth     how wide a line may be
 //
 //   lostStatus    the entry of `status` that went for want of room ("Room", 7), else null: the page says it another way
+//   unseenReason  the `reason` entry of `status` while "Room" leaves it out, else null: Accept on the dimmed button has to say it
 //
 //   coverAway     the cover is drawn somewhere else for the moment (the shell's CoverMove): its place stays, nothing is drawn
 //   glideParts    what fades out one by one at the top of a scrolled GlideColumn
@@ -72,6 +76,7 @@ Item {
     required property real topEdge
     property real spareTop: 0
     property real coverLeast: 300 // token-ok: component-local, 04 §5.16
+    property int leastStep: 0
     required property real shadeTop
     property rect overlay
 
@@ -136,7 +141,7 @@ Item {
             + (step < 3 && factsText.text !== "" ? factsBox.height : 0)
             + (step < 1 && summary !== "" ? summaryBox.height : 0)
             + extrasBox.height + statusHeight(latestLines(step))
-        for (let step = 0; step < 5; ++step) {
+        for (let step = leastStep; step < 5; ++step) {
             if (needed(step) <= lineRoom + 0.5)
                 return step
         }
@@ -155,6 +160,7 @@ Item {
     }
     readonly property var lostStatus: roomStep < 7 ? null : status.filter(s => s.shown !== false).pop() ?? null
     readonly property var latest: latestLines(roomStep)
+    readonly property var unseenReason: status.find((s, i) => s.reason === true && s.shown !== false && !latest.includes(i)) ?? null
     function statusHeight(indexes) {
         let sum = 0
         for (const i of indexes)
@@ -416,6 +422,7 @@ Item {
         u: header.u
         room: header.width - x
         actions: header.actions
+        answers: header.unseenReason !== null
         onActionAccepted: key => header.actionAccepted(key)
         onActionBlocked: key => header.actionBlocked(key)
         onActionFocused: item => header.actionFocused(item)

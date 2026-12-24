@@ -448,6 +448,43 @@ Item {
             verify(part(screen, "line0").visible, "the ROM Manager's never goes")
         }
 
+        // Why the primary button is dimmed: while its line shows, the hint bar names no A; when it has gone, whatever took its place, the page
+        // is told the reason and the A stays.
+        function test_the_reason_that_went_for_want_of_room() {
+            const status = [{ text: "The reason", name: "reason", reason: true }, { text: "Something else", name: "other" }]
+            const screen = make({ ui: 2 }, { title: "Short", status: status,
+                actions: [{ key: "play", text: "Play", primary: true, dimmed: true, name: "dim" }, { key: "more", text: "More", dimmed: true, name: "more" }] })
+            const head = screen.header
+            const hints = [{ action: "accept", text: "Select" }, { action: "back", text: "Back" }]
+            const verbs = name => ControlState.resolveHints(part(screen, name), hints).map(h => h.action).join("|")
+            verify(part(screen, "reason").visible)
+            compare(head.unseenReason, null)
+            compare(verbs("dim"), "back")
+            head.topEdge = part(screen, "gameHeaderButtons").y - 160 * screen.u
+            settle(screen)
+            verify(head.roomStep >= 4 && !part(screen, "reason").visible && part(screen, "other").visible, "step " + head.roomStep)
+            compare(head.unseenReason?.name, "reason")
+            compare(verbs("dim"), "accept|back")
+            compare(verbs("more"), "back", "the reason is the primary button's")
+            head.status = [Object.assign({}, status[0], { shown: false }), status[1]]
+            compare(head.unseenReason, null, "a line that is not said is no reason")
+            compare(verbs("dim"), "back")
+        }
+
+        // A page may let "Room" start further on: there is room for all of it, and it goes anyway.
+        function test_a_page_starts_room_further_on() {
+            const screen = make({ ui: 1 }, { title: "Short", facts: ["A maker"], summary: "A summary", status: lines(2) })
+            const head = screen.header
+            compare(head.roomStep, 0)
+            const top = head.textTop
+            head.leastStep = 3
+            settle(screen)
+            compare(head.roomStep, 3)
+            verify(!head.factsLabel.visible && !head.summaryLabel.visible && head.titleLabel.visible)
+            verify(part(screen, "line0").visible && part(screen, "line1").visible)
+            verify(head.textTop > top)
+        }
+
         // Nothing goes while it fits to the pixel, badge or not; what is 2 u too high goes.
         function test_an_exact_fit_keeps_everything_data() {
             return [{ tag: "no badge", badges: [] }, { tag: "a badge", badges: [{ text: "Running", name: "running" }] }]

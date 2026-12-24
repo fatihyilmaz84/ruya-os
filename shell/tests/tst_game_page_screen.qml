@@ -368,13 +368,30 @@ Item {
             if (data.ui < 200)
                 verify(header.cover.visible && header.cover.opacity === 1 && header.titleLabel.visible && header.coverHeight >= 200 * page().u - 1,
                        "with the cover and the name: " + header.coverHeight / page().u)
+            // The scroll that brings the fact up ends where the title comes to the bar (lead, 2026-12-24): the name and the reason stay.
+            const title = part("gameHeaderTitleBox"), reason = part("detailNoLaunch")
+            for (let i = 0; i < 10 && isPolishScheduled(tc.shell.Window.window); ++i)
+                verify(waitForPolish(tc.shell.Window.window, 2000))
+            glided()
+            tryCompare(part("gameHeaderLines"), "opacity", 1)
+            verify(title.visible && at(title).y >= barFoot() - 0.5, "the title stands below the bar: " + at(title).y)
+            verify(reason.visible && at(reason).y > at(title).y, "with the reason under it")
             const seen = find("hintShade").y - at(fact).y
-            verify(seen >= fact.height / 2, "the fact is over the shade: " + seen)
-            if (data.ui === 200)
-                verify(seen >= fact.height, "all of it")
-            verify(at(fact).y >= barFoot())
+            verify(seen >= fact.height / 2, "the fact is over the shade: " + seen + " of " + fact.height)
+            verify(at(fact).y >= at(reason).y + reason.height)
+            if (data.ui === 200) {
+                const gap = at(part("detailInformation")).y - at(header).y - header.coverBottom
+                fuzzyCompare(gap, Theme.spaceM * page().u, 1, "the gap over the first block gave way")
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Left)
+                verify(fact.activeFocus && page().atRest)
+                compare(at(part("detailInformation")).y - at(header).y - header.coverBottom, gap)
+            }
+            const place = part("detailInformation").y
             keyClick(Qt.Key_Down)
             verify(!page().atRest && fact.activeFocus)
+            waitForRendering(tc.shell)
+            compare(part("detailInformation").y, place, "the blocks do not move when the page starts to scroll")
         }
 
         // The facts change under the focus (an install ends): a fact that stays keeps it, and one that goes gives it to its

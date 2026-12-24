@@ -561,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+252"/>
+        <location filename="../qml/AppDetailPage.qml" line="+268"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -576,7 +576,7 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+77"/>
+        <location line="+78"/>
         <source>Your copy</source>
         <translation>Kopyanız</translation>
     </message>
@@ -586,7 +586,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kopyayı kullanan oyunlar</translation>
     </message>
     <message>
-        <location line="-160"/>
+        <location line="-161"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
@@ -3171,7 +3171,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Erişilemiyor</translation>
@@ -3183,7 +3183,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+30"/>
+        <location line="+34"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -3193,13 +3193,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>%1 · %2 % · It keeps going if you leave this page.</source>
         <comment>%1 is the phase, as Downloading…</comment>
         <translation>%1 · %%2 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-11"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>Bu uygulamayı güncellemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
@@ -3224,7 +3224,7 @@ Bu geri alınamaz.</translation>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+2"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>

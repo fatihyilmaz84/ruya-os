@@ -57,15 +57,15 @@ Page {
 
     // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
     // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page, or here where
-    // the header had no room for that line (`lostStatus`). A dimmed Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
+    // the header had no room for that line (`unseenReason`). A dimmed Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
     function say(key) {
         if (key === "busy")
-            Notifications.show(GamePageText.describe("busy"), "info")
+            Notifications.show(header.unseenReason?.text ?? GamePageText.describe("busy"), "info")
         else if (key === "import") {
             Sfx.error()                 // no drive, or an import is running: the status lines say which
-            sayLostStatus()
+            sayUnseenReason()
         } else if (key === "install" || key === "update")
-            sayLostStatus()
+            sayUnseenReason()
         else if (key === "play" && game.isPort && game.portCopy.copyState === "absent")
             Notifications.showNamed(NamedToasts.couldNotStart, game.title, "warning", "", "",
                                     PortCopy.absentText(game.item, true))
@@ -73,16 +73,16 @@ Page {
             playGame(game.item.id, game.romPlay, sheets.openPicker)
     }
 
-    function sayLostStatus() {
-        if (header.lostStatus)
-            Notifications.show(header.lostStatus.text, header.lostStatus.tone === "error" ? "error" : "info")
+    function sayUnseenReason() {
+        if (header.unseenReason)
+            Notifications.show(header.unseenReason.text, "info")
     }
     // An error the header has no room for is said once, when it comes.
     readonly property bool errorLost: work.errorText !== "" && header.lostStatus?.name === "detailError"
     onErrorLostChanged: Qt.callLater(sayLostError)      // the header finds its room over the turn
     function sayLostError() {
         if (errorLost)
-            sayLostStatus()
+            Notifications.show(work.errorText, "error")
     }
 
     // Accept on a button that is not dimmed (`actionAccepted`).
@@ -220,12 +220,24 @@ Page {
     property bool follow: false
     readonly property bool atRest: !follow || block === null
     // At rest with the focus on a block that is under the hint shade (larger UI, no button in the header): the column is up just
-    // so far that the stop can be seen (04 §5.16 "No button in the header").
+    // so far that the stop can be seen, and never so far that the header's words go under the bar (04 §5.16 "No button in the header").
+    readonly property real restRoom: Math.max(0, header.textTop - viewport.safeTop)
     readonly property real restOffset: {
         if (!atRest || block === null || stop === null)
             return 0
         const under = viewport.topOf(stop) + stop.height - viewport.viewHeight
-        return under > stop.height / 2 ? under + Theme.spaceS * u : 0
+        return under > stop.height / 2 ? Math.min(under + Theme.spaceS * u, restRoom) : 0
+    }
+    // The stop the page put the focus on itself, and its block (null: the header).
+    property Item openBlock: null
+    property Item openStop: null
+    // Where that is not enough for that stop, the gap over the first block goes from `spaceXxl` to `spaceM`, and stays so while the
+    // player walks the page. Worked out with the full gap, whatever it is now: from the header's end and the stop's place in its block.
+    readonly property bool gapTight: {
+        if (openBlock === null || openStop === null)
+            return false
+        const inBlock = viewport.topOf(openStop) - openBlock.y
+        return header.coverBottom + Theme.spaceXxl * u + inBlock + openStop.height - restRoom - viewport.viewHeight > openStop.height / 2
     }
     readonly property real offset: viewport.offset
     readonly property real viewHeight: viewport.viewHeight
@@ -237,6 +249,10 @@ Page {
     function stopFocused(section, item, reads) {
         block = section
         stop = item
+        if (!follow) {
+            openBlock = section
+            openStop = item
+        }
         onFactStop = reads
     }
 
@@ -309,6 +325,7 @@ Page {
             id: header
             objectName: "detailHeader"
             width: parent.width
+            height: implicitHeight - (page.gapTight ? (Theme.spaceXxl - Theme.spaceM) * page.u : 0)
             u: page.u
             topEdge: viewport.safeTop + spareTop
             spareTop: Theme.spaceM * page.u
