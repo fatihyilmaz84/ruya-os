@@ -478,7 +478,8 @@ pub trait Flatpak: Send + Sync {
     fn appstream(&self, remote: &str) -> Option<Appstream>;
     /// The Flatpak `metadata` file of an app in a remote (its permissions).
     fn metadata(&self, remote: &str, id: &str) -> Option<String>;
-    /// The `metadata` file of the installed version of an app.
+    /// The `metadata` file of the installed version of an app: the one Flatpak runs, read from the
+    /// installation (no process).
     fn installed_metadata(&self, id: &str) -> Option<String>;
     /// Runs a transaction to its end, reporting its progress. `cancel` stops it early
     /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed. Once the transaction
@@ -500,10 +501,10 @@ pub trait Flatpak: Send + Sync {
     fn update_appstream(&self, remote: &str) -> Result<(), String>;
     /// What `flatpak --version` prints ("Flatpak 1.18.4"); `None` when it cannot be run.
     fn version(&self) -> Option<String>;
-    /// The app's system-wide override as a keyfile (`flatpak override --show`); "" without one.
+    /// The app's system-wide override as its file holds it (no process); "" without one.
     fn show_override(&self, id: &str) -> Result<String, String>;
     /// Every app's system-wide override keyfile by app id, read in one pass (the files of Flatpak's
-    /// overrides directory, no process); an app without one is absent. What `show_override` prints
+    /// overrides directory, no process); an app without one is absent. What `show_override` reads
     /// for each of them. A file that cannot be read is left out and logged.
     fn overrides(&self) -> Result<BTreeMap<String, String>, String>;
     /// Adds `args` (`overrides::withdraw_args`) to the app's override.
@@ -705,11 +706,14 @@ struct FakeState {
     overrides: HashMap<String, String>,
     /// Every `flatpak override` command line, in order (`ruya_flatpak::override_command`, ...).
     override_runs: Vec<Vec<String>>,
+    /// The apps `show_override` was asked for, in order.
+    override_reads: Vec<String>,
     override_fails: bool,
     /// The next `write_override` fails (once), the reads before it work.
     write_override_fails_once: bool,
     /// Runs once, right after the next `show_override` read, with the state unlocked.
     after_show_override: Option<Box<dyn FnOnce() + Send>>,
+    at_reset_override: Option<Box<dyn FnOnce() + Send>>,
     /// Every `show_override` waits here for the other readers.
     show_meeting: Option<Arc<Meeting>>,
     /// The apps `installed_metadata` was asked for, in order.
@@ -1020,6 +1024,11 @@ impl FakeFlatpak {
         self.state().override_runs.clone()
     }
 
+    /// The apps `show_override` was asked for, in order (one file read each).
+    pub fn override_reads(&self) -> Vec<String> {
+        self.state().override_reads.clone()
+    }
+
     /// Whether `flatpak override` fails from now on.
     pub fn set_override_fails(&self, fails: bool) {
         self.state().override_fails = fails;
@@ -1035,6 +1044,11 @@ impl FakeFlatpak {
     /// comes in between a change's read of the override and its write.
     pub fn after_next_show_override(&self, hook: impl FnOnce() + Send + 'static) {
         self.state().after_show_override = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` once when the next `reset_override` begins.
+    pub fn at_next_reset_override(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().at_reset_override = Some(Box::new(hook));
     }
 
     /// What a transaction that went through leaves in the installation.
@@ -1090,7 +1104,7 @@ impl FakeFlatpak {
         self.state().installed_reads
     }
 
-    /// The apps `installed_metadata` was asked for, in order (one `flatpak info` each).
+    /// The apps `installed_metadata` was asked for, in order (one file read each).
     pub fn installed_metadata_reads(&self) -> Vec<String> {
         self.state().installed_metadata_reads.clone()
     }
@@ -1248,6 +1262,9 @@ impl Flatpak for FakeFlatpak {
     fn installed_metadata(&self, id: &str) -> Option<String> {
         let mut state = self.state();
         state.installed_metadata_reads.push(id.to_owned());
+        if !state.installed.iter().any(|a| a.id == id) {
+            return None;
+        }
         state
             .installed_metadata
             .get(id)
@@ -1405,7 +1422,7 @@ impl Flatpak for FakeFlatpak {
     fn show_override(&self, id: &str) -> Result<String, String> {
         let (shown, hook, meeting) = {
             let mut state = self.state();
-            state.override_runs.push(ruya_flatpak::show_command(id));
+            state.override_reads.push(id.to_owned());
             if state.override_fails {
                 return Err("flatpak override failed".to_owned());
             }
@@ -1451,6 +1468,10 @@ impl Flatpak for FakeFlatpak {
     }
 
     fn reset_override(&self, id: &str) -> Result<(), String> {
+        let hook = self.state().at_reset_override.take();
+        if let Some(hook) = hook {
+            hook();
+        }
         let mut state = self.state();
         state.override_runs.push(ruya_flatpak::reset_command(id));
         if state.override_fails {

@@ -4,17 +4,21 @@
 //! GLib 2 of the image): the ASCII ones before a line, around the `=` and after a header's `]` do
 //! not count, every other one, at the end of a value too, belongs to the text. The reader refuses
 //! what it cannot read exactly: a line that is none of the above, one with a NUL (GKeyFile cuts
-//! the value there), a duplicate group or key, a text over `MAX_BYTES`.
+//! the value there), a duplicate group or key, a text over its cap
+//! (`MAX_BYTES`, unless the caller names another: [`Keyfile::parse_lenient_within`]).
 //!
 //! What a key means is the caller's: the app table refuses a key it does not know
 //! (`Group::only_keys`), Flatpak metadata readers just ask for the keys they want.
+
+use std::collections::HashMap;
 
 /// The size cap of a keyfile text. Image tables and Flatpak metadata are far below it.
 pub const MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyfileError {
-    TooLarge,
+    /// Larger than the cap it was read with, in bytes.
+    TooLarge(usize),
     /// A line that is not a group, a `key=value`, a comment or blank (1-based line number).
     Syntax(usize),
     /// A `key=value` before any group header.
@@ -26,7 +30,7 @@ pub enum KeyfileError {
 impl std::fmt::Display for KeyfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeyfileError::TooLarge => write!(f, "larger than {MAX_BYTES} bytes"),
+            KeyfileError::TooLarge(cap) => write!(f, "larger than {cap} bytes"),
             KeyfileError::Syntax(n) => {
                 write!(f, "line {n} is not a group, a key=value or a comment")
             }
@@ -39,21 +43,20 @@ impl std::fmt::Display for KeyfileError {
 
 impl std::error::Error for KeyfileError {}
 
-/// One `[Group]`: its keys in file order.
+/// One `[Group]`: its keys in file order, each found by its name through `index` (an app's own
+/// metadata may hold thousands, so no reader walks the list for each).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
     entries: Vec<(String, String)>,
+    index: HashMap<String, usize>,
     repeated: bool,
 }
 
 impl Group {
     /// The value of `key`, if the group has it.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        self.index.get(key).map(|at| self.entries[*at].1.as_str())
     }
 
     /// Whether the text names the group or a key in it more than once ([`Keyfile::parse_lenient`]).
@@ -74,27 +77,34 @@ impl Group {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Keyfile {
     groups: Vec<Group>,
+    index: HashMap<String, usize>,
 }
 
 impl Keyfile {
     /// The strict reader, for files RuyaOS owns (the image's tables): a duplicate group or key is
     /// an error.
     pub fn parse(text: &str) -> Result<Keyfile, KeyfileError> {
-        Self::read(text, true)
+        Self::read(text, true, MAX_BYTES)
     }
 
     /// GKeyFile's own reading, for files others write (Flatpak metadata, which `flatpak run`
     /// reads the same way): a repeated group merges into the first and the last value of a key
     /// wins. Lines that are no group, key or comment, and the size cap, are still errors.
     pub fn parse_lenient(text: &str) -> Result<Keyfile, KeyfileError> {
-        Self::read(text, false)
+        Self::parse_lenient_within(text, MAX_BYTES)
     }
 
-    fn read(text: &str, strict: bool) -> Result<Keyfile, KeyfileError> {
-        if text.len() > MAX_BYTES {
-            return Err(KeyfileError::TooLarge);
+    /// [`Keyfile::parse_lenient`] for a file whose own cap is `cap` bytes.
+    pub fn parse_lenient_within(text: &str, cap: usize) -> Result<Keyfile, KeyfileError> {
+        Self::read(text, false, cap)
+    }
+
+    fn read(text: &str, strict: bool, cap: usize) -> Result<Keyfile, KeyfileError> {
+        if text.len() > cap {
+            return Err(KeyfileError::TooLarge(cap));
         }
         let mut groups: Vec<Group> = Vec::new();
+        let mut names: HashMap<String, usize> = HashMap::new();
         // The index of the group the next keys belong to.
         let mut current: Option<usize> = None;
         for (index, raw) in text.lines().enumerate() {
@@ -112,7 +122,7 @@ impl Keyfile {
                     .strip_suffix(']')
                     .filter(|n| !n.is_empty() && !n.contains(['[', ']']))
                     .ok_or(KeyfileError::Syntax(number))?;
-                let known = groups.iter().position(|g| g.name == name);
+                let known = names.get(name).copied();
                 current = Some(match known {
                     Some(_) if strict => return Err(KeyfileError::DuplicateGroup(name.to_owned())),
                     Some(at) => {
@@ -120,9 +130,11 @@ impl Keyfile {
                         at
                     }
                     None => {
+                        names.insert(name.to_owned(), groups.len());
                         groups.push(Group {
                             name: name.to_owned(),
                             entries: Vec::new(),
+                            index: HashMap::new(),
                             repeated: false,
                         });
                         groups.len() - 1
@@ -138,25 +150,31 @@ impl Keyfile {
             let at = current.ok_or(KeyfileError::KeyOutsideGroup(number))?;
             let group = &mut groups[at];
             let value = value.trim_start_matches(blank).to_owned();
-            match group.entries.iter_mut().find(|(k, _)| k == key) {
+            match group.index.get(key).copied() {
                 Some(_) if strict => {
                     return Err(KeyfileError::DuplicateKey(
                         group.name.clone(),
                         key.to_owned(),
                     ))
                 }
-                Some(entry) => {
-                    entry.1 = value;
+                Some(at) => {
+                    group.entries[at].1 = value;
                     group.repeated = true;
                 }
-                None => group.entries.push((key.to_owned(), value)),
+                None => {
+                    group.index.insert(key.to_owned(), group.entries.len());
+                    group.entries.push((key.to_owned(), value));
+                }
             }
         }
-        Ok(Keyfile { groups })
+        Ok(Keyfile {
+            groups,
+            index: names,
+        })
     }
 
     pub fn group(&self, name: &str) -> Option<&Group> {
-        self.groups.iter().find(|g| g.name == name)
+        self.index.get(name).map(|at| &self.groups[*at])
     }
 
     /// The value of `key` in `group`.
@@ -221,6 +239,30 @@ mod tests {
         assert!(Keyfile::parse("").expect("empty").groups().is_empty());
     }
 
+    /// Four times the keys or groups are about four times the work, not sixteen (each time the best
+    /// of several, on the same machine).
+    #[test]
+    fn many_keys_and_groups_are_read_without_walking_them_for_each() {
+        let best = |n: usize| {
+            let keys: String = (0..n).map(|i| format!("k{i:x}=1\n")).collect();
+            let groups: String = (0..n).map(|i| format!("[g{i:x}]\n")).collect();
+            let text = format!("[G]\n{keys}{groups}");
+            (0..7)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let file = Keyfile::parse_lenient(&text).unwrap();
+                    let group = file.group("G").unwrap();
+                    assert!(group.keys().all(|k| group.get(k) == Some("1")));
+                    assert!(file.groups().iter().all(|g| file.group(&g.name).is_some()));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (one, four) = (best(1000), best(4000));
+        assert!(four < one * 9, "{one:?} became {four:?}");
+    }
+
     #[test]
     fn what_cannot_be_read_exactly_is_refused() {
         assert_eq!(
@@ -280,7 +322,15 @@ mod tests {
             Err(KeyfileError::KeyOutsideGroup(1))
         );
         let over = format!("[G]\nk={}\n", "x".repeat(MAX_BYTES));
-        assert_eq!(Keyfile::parse_lenient(&over), Err(KeyfileError::TooLarge));
+        assert_eq!(
+            Keyfile::parse_lenient(&over),
+            Err(KeyfileError::TooLarge(MAX_BYTES))
+        );
+        assert!(Keyfile::parse_lenient_within(&over, over.len()).is_ok());
+        assert_eq!(
+            Keyfile::parse_lenient_within(&over, over.len() - 1),
+            Err(KeyfileError::TooLarge(over.len() - 1))
+        );
     }
 
     /// Each row as GLib read it on the Dell (`g_key_file_get_string_list`).
@@ -332,7 +382,10 @@ mod tests {
         assert_eq!(at_cap.len(), MAX_BYTES);
         assert!(Keyfile::parse(&at_cap).is_ok());
         let over = format!("{at_cap}#\n");
-        assert_eq!(Keyfile::parse(&over), Err(KeyfileError::TooLarge));
+        assert_eq!(
+            Keyfile::parse(&over),
+            Err(KeyfileError::TooLarge(MAX_BYTES))
+        );
     }
 
     #[test]

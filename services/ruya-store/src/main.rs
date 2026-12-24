@@ -5,14 +5,20 @@
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
+use ruya_bus::notify::Notifier;
 use ruya_store::dbus::{
-    forward, spawn_sync, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
+    forward, spawn_start, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
 };
 use ruya_store::flatpak::FakeFlatpak;
 use ruya_store::service::Store;
 use ruya_systems::{Systems, SYSTEMS_FILE};
+
+/// How long the service manager waits for the installed apps' floors at most: a Flatpak that hangs
+/// must not keep the console from starting (`ruya-compositor` is ordered after this service).
+const FLOORS_WAIT: Duration = Duration::from_secs(30);
 
 fn main() {
     if let Err(err) = run() {
@@ -76,6 +82,18 @@ fn systems() -> Option<Systems> {
         .ok()
 }
 
+/// `READY=1` once the installed apps' floors are written, or after `FLOORS_WAIT`: ruya-session is
+/// ordered after this service, so the first app the console starts finds today's floor. On its own
+/// thread, and after the bus name is taken: calls are answered meanwhile.
+fn report_ready(floors: mpsc::Receiver<()>) {
+    std::thread::spawn(move || {
+        if floors.recv_timeout(FLOORS_WAIT).is_err() {
+            eprintln!("ruya-store: the apps' sandbox floors are not done: ready without them");
+        }
+        Notifier::from_env().send("READY=1");
+    });
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let session = std::env::args().any(|a| a == "--session");
     let store = match jobs_file() {
@@ -89,7 +107,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     // The first read of the catalogue can take a while (remotes are asked over the network):
     // the name is taken first and clients are told when the lists are ready. A failing flatpak
     // leaves an empty store, not a dead service.
-    spawn_sync(store.clone(), events.clone());
+    let (floors_done, floors) = mpsc::channel();
+    spawn_start(store.clone(), events.clone(), move || {
+        let _ = floors_done.send(());
+    });
 
     futures_lite::future::block_on(async {
         let builder = if session {
@@ -102,6 +123,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .serve_at(OBJECT_PATH, StoreIface::new(store, events, session))?
             .build()
             .await?;
+        report_ready(floors);
         forward(connection, receiver).await;
         Ok::<(), Box<dyn Error>>(())
     })
