@@ -278,7 +278,7 @@ Rectangle {
         dpr: art.dpr
         // Decoded at the size asked (0x0: the file's size); the crop then yields exactly that (RUY-451).
         decodeSize: art.decodeSize
-        visible: status === Image.Ready && !art.fitted
+        visible: art.pictureReady && !art.fitted        // not the last picture, which it has until the end of the turn
         opacity: art.artOpacity
         property string shows    // the picture `source` was last set from (AppArt.showPicture())
         asynchronous: true

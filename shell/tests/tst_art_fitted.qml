@@ -122,6 +122,15 @@ Item {
             tryVerify(() => cropImageOf(a).visible)
         }
 
+        // From the change of `picture` to the end of the turn the image still has the old one: it is not drawn cropped meanwhile.
+        function test_a_fitted_cover_is_never_drawn_cropped_when_the_picture_changes() {
+            const a = artOn(cover)
+            compare([a.fitted, cropImageOf(a).visible], [true, false])
+            a.picture = wide
+            compare([a.pictureReady, cropImageOf(a).visible], [false, false], "the old cover is not drawn over the whole art")
+            tryVerify(() => a.pictureReady && cropImageOf(a).visible, tc.decodeMs, "the new picture is")
+        }
+
         function test_the_rule_is_relative_to_the_art() {
             // The same 2:3 cover on a portrait art is cropped (it fills it), not fitted.
             const a = artOn(cover, { width: 200, height: 300 })
