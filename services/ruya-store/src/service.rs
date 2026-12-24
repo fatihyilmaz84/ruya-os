@@ -1156,9 +1156,14 @@ impl<F: Flatpak> Store<F> {
     /// Drops the override of an app that was uninstalled. Every uninstall of the Store ends here
     /// (`run_next`); a withdrawal must not wait for an app installed again under the same id. A
     /// failure is logged: the app is gone either way.
-    /// Under the override lock, so a change that saw the app installed writes before the drop.
+    /// Under the override lock, so a change that saw the app installed writes before the drop. After
+    /// a crash (`recover`) the drop comes late: an override that an app installed again since, or
+    /// the version a job is about to deploy, already runs under stays.
     fn drop_override(&self, id: &str) {
         let _held = self.overrides_held();
+        if self.pending_version(id).is_some() || self.flatpak.installed_metadata(id).is_some() {
+            return;
+        }
         if let Err(err) = self.flatpak.reset_override(id) {
             eprintln!("ruya-store: dropping the override of {id} failed: {err}");
         }
@@ -1174,7 +1179,8 @@ impl<F: Flatpak> Store<F> {
     /// Settles the jobs a previous run of the service left queued or running (once). The service
     /// cannot resume Flatpak's transaction, so each becomes `failed` with the reason `interrupted`,
     /// except a running job whose result Flatpak shows (`done_in_flatpak`): that is `ok`. If
-    /// Flatpak cannot be read, nothing is assumed done. A paused job is left paused. The apps'
+    /// Flatpak cannot be read, nothing is assumed done. A paused job is left paused. An uninstall
+    /// that was done ends as in `run_next`: the app's override is dropped. The installed apps'
     /// overrides are `floors_at_start`'s.
     pub fn recover(&self) {
         if self.state().stale.is_empty() {
@@ -1184,10 +1190,14 @@ impl<F: Flatpak> Store<F> {
         let now = self.clock.unix();
         let mut state = self.state();
         let stale = std::mem::take(&mut state.stale);
+        let mut removed = Vec::new();
         for job in state.jobs.iter_mut().filter(|j| stale.contains(&j.id)) {
             let done = job.state == JobState::Running
                 && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None);
             if done {
+                if job.kind == JobKind::Remove {
+                    removed.push(job.app.clone());
+                }
                 job.finish(JobStatus::Ok, now);
             } else {
                 job.reason = Reason::Interrupted;
@@ -1195,6 +1205,11 @@ impl<F: Flatpak> Store<F> {
             }
         }
         self.changed_jobs(&mut state);
+        // The override lock is never taken while `state` is held.
+        drop(state);
+        for id in &removed {
+            self.drop_override(id);
+        }
     }
 
     /// PauseJob: a queued job is paused at once; a running one is asked to stop and becomes
@@ -5811,6 +5826,67 @@ directory=launcher
             s.flatpak.override_runs().last(),
             Some(&ruya_flatpak::reset_command(STREAM))
         );
+    }
+
+    /// The service was cut off after Flatpak removed the app and before the override was dropped.
+    #[test]
+    fn an_uninstall_that_was_cut_off_drops_the_override_at_the_next_start() {
+        for (state, there, want) in [
+            (JobState::Running, false, ""),
+            // Still there, or never begun: the uninstall did not happen.
+            (JobState::Running, true, NESTED_FLOOR),
+            (JobState::Queued, false, NESTED_FLOOR),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            left_behind(&file, JobKind::Remove, state, ESCAPER);
+            let mut f = fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, NESTED)
+                .with_override(ESCAPER, NESTED_FLOOR);
+            if there {
+                f = f.with_installed("ruyaos", ESCAPER, 1);
+            }
+            let s = file_store(f, &file);
+            s.recover();
+            assert_eq!(s.flatpak.override_of(ESCAPER), want, "{state:?}, {there}");
+        }
+    }
+
+    /// The app is being installed again when the uninstall of the last run is settled: the floor its
+    /// ready hook wrote stays, before the deploy and after it.
+    #[test]
+    fn a_late_drop_leaves_the_floor_of_an_app_installed_again() {
+        for deployed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            left_behind(&file, JobKind::Remove, JobState::Running, ESCAPER);
+            let s = std::sync::Arc::new(file_store(
+                fake()
+                    .with_app("ruyaos", ESCAPER, 1)
+                    .with_metadata(ESCAPER, NESTED)
+                    .with_progress(&[50, 100]),
+                &file,
+            ));
+            let (seen, saw) = std::sync::mpsc::channel();
+            let hook = s.clone();
+            s.flatpak.at_step(1, move || {
+                // `recover` reads the installed set first; the app may be deployed right after.
+                if deployed {
+                    let flatpak = hook.clone();
+                    hook.flatpak.after_next_installed(move || {
+                        flatpak.flatpak.add_installed("ruyaos", ESCAPER, 1);
+                        flatpak.state().next = None;
+                    });
+                }
+                hook.recover();
+                let _ = seen.send(hook.flatpak.override_of(ESCAPER));
+            });
+            let job = s.install(ESCAPER, &mut none);
+            assert_eq!(job.0, Status::Ok);
+            drain(&s);
+            assert_eq!(saw.recv().unwrap(), NESTED_FLOOR, "deployed {deployed}");
+        }
     }
 
     #[test]
