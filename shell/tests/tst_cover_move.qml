@@ -622,6 +622,22 @@ Item {
             verify(backdrop.blurred)
             compare(changes.count, 0)
         }
+        // The cover brought the game page in once: when a page over it closes, the blur stays too.
+        function test_the_blur_stays_when_a_page_over_it_closes() {
+            start()
+            takeOff("home")
+            land()
+            settled()
+            const backdrop = find("backdrop")
+            verify(backdrop.blurred)
+            tc.shell.openPage("settings", {})
+            settled()
+            const changes = createTemporaryObject(spyComponent, host, { target: backdrop, signalName: "blurredChanged" })
+            tc.shell.closePage()
+            compare(tc.shell.currentPage, "appDetail")
+            settled()
+            compare(changes.count, 0)
+        }
         Component { id: spyComponent; SignalSpy {} }
 
         // ---- pictures ----
