@@ -13,7 +13,9 @@
 //! whole or not at all; nothing else of it comes in here.
 
 pub mod catalogue;
+pub mod dbus;
 pub mod jobs;
+pub mod records;
 pub mod room;
 pub mod service;
 pub mod status;

@@ -23,3 +23,6 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus, the unit and the tables of the image
+serde = "1"  # a reply of any type; already in the tree
+serde_json = "1"  # the image's tables; already in the tree
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the interface over a connected pair, no bus

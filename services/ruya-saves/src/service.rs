@@ -554,6 +554,15 @@ impl Saves {
 
     // --- what the bus reads
 
+    /// The profile whose saves these are, "" for none.
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    pub fn is_leaving(&self) -> bool {
+        self.leaving
+    }
+
     pub fn catalogue(&self) -> &Catalogue {
         &self.catalogue
     }

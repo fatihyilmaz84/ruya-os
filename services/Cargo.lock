@@ -1898,6 +1898,8 @@ dependencies = [
  "ruya-jobs",
  "ruya-play-format",
  "ruya-saves-format",
+ "serde",
+ "serde_json",
  "zbus",
 ]
 

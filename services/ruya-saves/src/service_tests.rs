@@ -526,7 +526,8 @@ fn an_agent_that_clears_nothing_is_asked_once() {
 
 #[test]
 fn one_run_at_a_time_and_a_list_after_an_answer_that_is_missing() {
-    let ways: [(&str, fn() -> Outcome); 4] = [
+    type Way = (&'static str, fn() -> Outcome);
+    let ways: [Way; 4] = [
         ("refused", || Outcome::Refused),
         ("cancelled", || Outcome::Cancelled),
         ("failed", || Outcome::Failed),

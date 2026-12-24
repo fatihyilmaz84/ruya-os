@@ -35,8 +35,8 @@
 
   Status strings are stable API:
     "ok"                success
-    "invalid-argument"  an argument is not of its form: a profile, app, game, version or run id, a limit
-                        above 500, an outcome outside its list
+    "invalid-argument"  an argument is not of its form: a profile, app, game or version id, a limit above
+                        500, an outcome outside its list (a run id that is unknown is "not-found")
     "not-allowed"       a method marked "root" was called by somebody else
     "no-profile"        the profile named is not the one signed in, or nobody is
     "again"             SignedIn: the service held another profile and now exits; call it once more, the
