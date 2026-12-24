@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
-use ruya_saves_format::manifest::{Reason, Root};
+use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
 
 use crate::run::{list, Apps};
-use crate::testsupport::{ask, save, FakeStore, APP, DAY, GIB, NOON};
+use crate::testsupport::{ask, ask_by, save, FakeStore, APP, DAY, GIB, NOON};
 
 fn version(more: &str) -> String {
     format!(r#"{{"verb":"version","app":"{APP}","others":0,{more}}}"#)
@@ -508,10 +508,10 @@ fn the_count_is_applied_after_each_version() {
         save(&app, "save", "main", "slot1", n, "tonight");
         last = ask(&store, &app, &played(), NOON + n as i64);
     }
-    assert_eq!(last["versions"].as_array().map(Vec::len), Some(3));
+    assert_eq!(last["versions"].as_array().map(Vec::len), Some(5));
     assert_eq!(last["cleared"].as_array().map(Vec::len), Some(1));
     let numbers: Vec<u64> = store.safe_versions().iter().map(|m| m.n).collect();
-    assert_eq!(numbers, [7, 8, 9], "a number is not given twice");
+    assert_eq!(numbers, [5, 6, 7, 8, 9], "a number is not given twice");
 }
 
 #[test]
@@ -865,4 +865,229 @@ fn an_app_at_its_limits_leaves_the_others_whole() {
     let line = flags(&greedy);
     assert_eq!(line["left_out"]["files"], true);
     assert_eq!(line["games"][0]["too_large"], true);
+}
+
+/// Makes the newest version of `store` the player's delete of all, as RUY-2210 will write it.
+fn as_deleted(store: &FakeStore, answer: &Value, time: Option<i64>) -> String {
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    let mut manifest = manifest(store, id);
+    (manifest.reason, manifest.all, manifest.time) = (Reason::Deleted, true, time);
+    let bytes = manifest.encode().expect("small");
+    store
+        .seen
+        .file(&format!("versions/{id}/manifest.json"), &bytes);
+    id.to_owned()
+}
+
+fn manifest(store: &FakeStore, id: &str) -> Manifest {
+    let path = format!("versions/{id}/manifest.json");
+    let bytes = store.seen.read(&path, 1 << 20).expect("a manifest");
+    let Found::Version(manifest) = parse(&bytes, APP) else {
+        panic!("{id} is damaged");
+    };
+    *manifest
+}
+
+/// Both of the only copies of a game: one played, and what the player deleted. Each case is the time the
+/// delete was given, and the clock of the runs after it.
+#[test]
+fn a_wrong_clock_never_clears_what_the_player_deleted() {
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#);
+    let count = |answer: &Value| answer["versions"].as_array().map(Vec::len);
+    // No time (a clock not trusted), 1970, a time before the game was played, one to come.
+    for given in [None, Some(5), Some(NOON - 1), Some(NOON + 900 * DAY)] {
+        let app = one_save();
+        let store = FakeStore::new();
+        ask(&store, &app, &played(), NOON);
+        save(&app, "save", "main", "slot1", 3, "three");
+        let answer = ask(&store, &app, &played(), NOON);
+        let id = as_deleted(&store, &answer, given);
+        for clock in [NOON + 4_000 * DAY, 0, NOON] {
+            let answer = ask_by(&store, &app, &trim, clock, false);
+            assert_eq!((count(&answer), &answer["cleared"]), (Some(2), &json!([])));
+            assert_eq!(manifest(&store, &id).time, given, "{given:?}");
+        }
+        // The first right clock starts the 30 days.
+        let answer = ask(&store, &app, &trim, NOON + 60 * DAY);
+        assert_eq!(count(&answer), Some(2), "{given:?}");
+        assert_eq!(answer["versions"][0]["time"], json!(NOON + 60 * DAY));
+        for (day, left) in [(89, 2), (90, 0)] {
+            let answer = ask(&store, &app, &trim, NOON + day * DAY);
+            assert_eq!(count(&answer), Some(left), "{given:?} on day {day}");
+        }
+    }
+}
+
+#[test]
+fn a_run_with_a_wrong_clock_still_lists_and_keeps() {
+    let app = one_save();
+    let store = FakeStore::new();
+    for n in 3..11 {
+        save(&app, "save", "main", "slot1", n, "tonight");
+        let answer = ask_by(&store, &app, &played(), 100 * n as i64, false);
+        assert_eq!(
+            (made(&answer), &answer["cleared"]),
+            (vec!["ok"], &json!([]))
+        );
+        assert_eq!(answer["versions"][0]["time"], json!(100 * n));
+    }
+    // With the time comes the count.
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(answer["cleared"].as_array().map(Vec::len), Some(3));
+}
+
+/// slot1 is damaged and the player goes on with slot2: the version with the whole slot1 stays.
+#[test]
+fn the_only_whole_copy_of_a_slot_stays() {
+    for before in [false, true] {
+        let app = FakeFiles::new();
+        if before {
+            save(&app, "save", "main", "slot1", 1, "one");
+        }
+        save(&app, "save", "main", "slot1", 2, "two");
+        save(&app, "save", "main", "slot2", 1, "other");
+        let store = FakeStore::new();
+        ask(&store, &app, &played(), NOON);
+        app.file("data/saves/main/slot1/data-2", b"TWO");
+        let mut last = Value::Null;
+        for day in 1..9 {
+            let data = format!("day {day}");
+            save(&app, "save", "main", "slot2", 1 + day, &data);
+            last = ask(&store, &app, &played(), NOON + day as i64 * DAY);
+        }
+        let versions = last["versions"].as_array().expect("versions");
+        assert_eq!(versions.len(), 6, "{last}");
+        let slot = &versions[5]["slots"][0];
+        assert_eq!(
+            (&slot["slot"], &slot["title"]),
+            (&json!("slot1"), &json!("Part 2"))
+        );
+        assert_eq!(versions[0]["slots_left_out"], usize::from(!before));
+        let taken = &versions[0]["slots"][0]["previous"];
+        assert_eq!(taken, &if before { json!(true) } else { Value::Null });
+        // Whole again, the old one is one of many.
+        save(&app, "save", "main", "slot1", 3, "three");
+        let last = ask(&store, &app, &played(), NOON + 9 * DAY);
+        assert_eq!(last["versions"].as_array().map(Vec::len), Some(5));
+    }
+}
+
+#[test]
+fn a_version_says_what_the_limits_left_out() {
+    let app = FakeFiles::new();
+    for slot in 0..1_003 {
+        save(&app, "save", "main", &format!("s{slot:04}"), 1, "x");
+    }
+    app.folder("data/saves/main/s9999");
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    assert_eq!(answer["left_out"]["slots"], true);
+    assert_eq!(answer["versions"][0]["slots_left_out"], 3);
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    let names = manifest(&store, id).slots_left_out;
+    let names: Vec<_> = names.iter().map(|s| s.slot.as_str()).collect();
+    assert_eq!(names, ["s1000", "s1001", "s1002"]);
+
+    let app = FakeFiles::new();
+    for game in 0..=200 {
+        save(&app, "save", &format!("g{game}"), "slot", 1, "x");
+    }
+    let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+    assert_eq!(
+        (made(&answer).len(), &answer["left_out"]["games"]),
+        (200, &json!(true))
+    );
+    let one = version(r#""reason":"played","game":"g0""#);
+    let answer = ask(&FakeStore::new(), &app, &one, NOON);
+    assert_eq!(answer["left_out"]["games"], false);
+}
+
+/// A game that saves by rename has a file that is there for a moment only.
+#[test]
+fn a_file_that_goes_while_the_block_is_looked_at_is_a_change() {
+    for (listed, goes) in [
+        ("data", "data/new.tmp"),
+        ("data", "data/deep"),
+        ("data/deep", "data/deep/new.tmp"),
+        ("data/deep/b", "data/deep/a"),
+    ] {
+        let app = small_block();
+        app.file("data/new.tmp", b"half")
+            .file("data/deep/new.tmp", b"half")
+            .file("data/deep/a/file", b"a")
+            .file("data/deep/b/file", b"b");
+        app.take_away_after_list(listed, goes);
+        let store = FakeStore::new();
+        let answer = ask(&store, &app, &played(), NOON);
+        assert_eq!(made(&answer), ["ok"], "{goes}");
+        assert_eq!(answer["left_out"]["files"], false, "{goes}");
+        let versions = store.safe_versions();
+        let gone = goes.trim_start_matches("data/");
+        let mut paths = versions[0].files.iter().map(|f| f.path.as_str());
+        assert!(!paths.any(|path| path.starts_with(gone)), "{goes}");
+    }
+    // It does not hide that a part of the same folder is out of reach.
+    let app = small_block();
+    app.file("data/deep/new.tmp", b"half")
+        .file(&format!("data/deep/{}f", "d/".repeat(40)), b"far down");
+    app.take_away_after_list("data/deep", "data/deep/new.tmp");
+    let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+    assert_eq!(made(&answer), ["too-large"]);
+}
+
+/// The manifest is there and its write failed all the same: it goes before the files it names.
+#[test]
+fn a_manifest_that_failed_late_leaves_no_half_version() {
+    let app = one_save();
+    for steps in 0.. {
+        let store = FakeStore::new().writes_fail_late().cut_after(steps);
+        let answer = ask(&store, &app, &played(), NOON);
+        store.safe_versions();
+        if !store.was_cut() {
+            assert_eq!(made(&answer), ["failed"]);
+            assert_eq!(answer["versions"], json!([]));
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_failed_run_says_which_versions_there_are() {
+    let app = one_save();
+    let filled = FakeStore::new();
+    let answer = ask(&filled, &app, &played(), NOON);
+    let id = answer["versions"][0]["version"].as_str().expect("id");
+    let delete = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+    let store = FakeStore::on(&filled.seen).cut_after(0);
+    let answer = ask(&store, &app, &delete, NOON);
+    assert_eq!(answer["status"], "failed");
+    assert_eq!(answer["versions"][0]["version"], id);
+    // So does one that is refused for a journal.
+    filled.seen.link("journal.json");
+    let answer = ask(&filled, &app, &delete, NOON);
+    assert_eq!(answer["status"], "interrupted");
+    assert_eq!(answer["versions"][0]["version"], id);
+}
+
+#[test]
+fn nothing_is_written_to_a_store_that_is_not_read_whole() {
+    let files = FakeFiles::new();
+    for n in 0..=5_000 {
+        files.file(&format!("versions/{n:032x}/manifest.json"), b"{");
+    }
+    let store = FakeStore::on(&files);
+    let id = "0".repeat(32);
+    for request in [
+        played(),
+        format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#),
+        format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":true}}"#),
+        format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#),
+    ] {
+        let answer = ask(&store, &one_save(), &request, NOON);
+        assert_eq!(answer["status"], "too-many", "{request}");
+        assert_eq!(answer["left_out"]["versions"], true);
+        assert_eq!(answer["versions"].as_array().map(Vec::len), Some(5_000));
+    }
+    assert_eq!(store.seen.nodes(), files.nodes());
 }

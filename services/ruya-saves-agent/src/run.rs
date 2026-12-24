@@ -10,10 +10,10 @@ use ruya_saves_format::files::Files;
 use ruya_saves_format::manifest::Build;
 
 use crate::answer::{App, Done, End, GameLine, Made, Status, Version};
-use crate::live::{look, look_at, Clock, Live};
+use crate::live::{look, look_at, Clock, LeftOut, Live};
 use crate::request::Request;
 use crate::retention;
-use crate::store::{self, Store, Stored, JOURNAL_JSON};
+use crate::store::{self, NotMarked, Store, Stored, JOURNAL_JSON};
 use crate::version::{is_changed, keep, make, mark, over, Now, Wanted};
 
 /// The folder that holds one folder for each app: `~/.var/app`, or all the stores.
@@ -33,17 +33,35 @@ fn print(out: Out, line: &impl Serialize) -> io::Result<()> {
     out(&serde_json::to_string(line)?)
 }
 
-/// Answers with a status alone.
+/// Answers with a status alone: there is no store to look at.
 pub fn refuse(status: Status, out: Out) -> io::Result<()> {
-    print(out, &done(status, &[]))
+    let written = Written::from(status);
+    print(out, &done(written, &[], LeftOut::default()))
 }
 
-fn done(status: Status, versions: &[Stored]) -> Done<'_> {
+/// Answers with a status and the versions that are in the store.
+pub fn stop<S: Store>(status: Status, id: &str, store: &S, out: Out) -> io::Result<()> {
+    let mut left_out = LeftOut::default();
+    let versions = match store::versions(store, id) {
+        Ok((versions, all)) => {
+            left_out.versions = !all;
+            versions
+        }
+        Err(_) => {
+            left_out.unreadable = true;
+            Vec::new()
+        }
+    };
+    print(out, &done(status.into(), &versions, left_out))
+}
+
+fn done(written: Written, versions: &[Stored], left_out: LeftOut) -> Done<'_> {
     Done {
-        status,
-        made: Vec::new(),
-        cleared: Vec::new(),
+        status: written.status,
+        made: written.made,
+        cleared: written.cleared,
         versions: Version::all(versions),
+        left_out,
     }
 }
 
@@ -133,21 +151,24 @@ pub fn write<S: Store>(
     let Some(id) = request.app() else {
         return refuse(Status::BadRequest, out);
     };
-    let mut versions = Vec::new();
-    match written(request, id, store, app, &mut versions, now) {
-        Ok(written) => {
-            let done = Done {
-                made: written.made,
-                cleared: written.cleared,
-                ..done(written.status, &versions)
-            };
-            print(out, &done)
+    match written(request, id, store, app, now) {
+        Ok(Run::Done(written, versions, left_out)) => {
+            print(out, &done(written, &versions, left_out))
         }
+        Ok(Run::Stopped(status)) => stop(status, id, store, out),
         Err(e) => {
             eprintln!("ruya-saves-agent: {id}: {:?}", e.to_string());
-            refuse(Status::Failed, out)
+            stop(Status::Failed, id, store, out)
         }
     }
+}
+
+/// How a writing run ended.
+enum Run {
+    /// With the versions as they are now, and what was not looked at.
+    Done(Written, Vec<Stored>, LeftOut),
+    /// Before it wrote anything but its sweep.
+    Stopped(Status),
 }
 
 struct Written {
@@ -171,18 +192,24 @@ fn written<S: Store>(
     id: &str,
     store: &S,
     app: Option<&S::App>,
-    versions: &mut Vec<Stored>,
     now: &Now,
-) -> io::Result<Written> {
+) -> io::Result<Run> {
     // Until a journal is recovered the app's folder may be half of two states, and the versions it
     // names must stay (RUY-2210 recovers here instead).
     if store.kind(JOURNAL_JSON)?.is_some() {
-        return Ok(Status::Interrupted.into());
+        return Ok(Run::Stopped(Status::Interrupted));
     }
     store::sweep(store)?;
-    (*versions, _) = store::versions(store, id)?;
-    match request {
-        Request::List {} => Ok(Status::BadRequest.into()),
+    let (mut found, all) = store::versions(store, id)?;
+    if !all {
+        // A number could be given twice, and a version cleared for one that was not read.
+        return Ok(Run::Stopped(Status::TooMany));
+    }
+    let versions = &mut found;
+    date_deletes(store, id, versions, now)?;
+    let mut left_out = LeftOut::default();
+    let written = match request {
+        Request::List {} => Status::BadRequest.into(),
         Request::Version {
             game,
             block,
@@ -194,7 +221,7 @@ fn written<S: Store>(
             ..
         } => {
             let Some(app) = app else {
-                return Ok(Status::NotFound.into());
+                return Ok(Run::Stopped(Status::NotFound));
             };
             let build = Build {
                 app_version: app_version.clone(),
@@ -207,14 +234,13 @@ fn written<S: Store>(
                 build: &build,
                 others: *others,
             };
-            let games = match (game, block) {
-                (None, false) => look(app, id, now.clock).games,
-                _ => look_at(app, id, game.as_deref(), now.clock)
-                    .into_iter()
-                    .collect(),
+            let live = match (game, block) {
+                (None, false) => look(app, id, now.clock),
+                _ => look_at(app, id, game.as_deref(), now.clock),
             };
+            left_out = live.left_out;
             let mut made = Vec::new();
-            for game in games {
+            for game in live.games {
                 let one = make(store, app, game, versions, &wanted, now);
                 // The next one counts it: its number, and the room it takes.
                 if let Some(version) = one.version.as_deref().filter(|_| one.status == Status::Ok) {
@@ -226,11 +252,11 @@ fn written<S: Store>(
                 true => Status::Empty,
                 false => Status::Ok,
             };
-            Ok(Written {
+            Written {
                 status,
                 made,
                 cleared: clear(store, versions, now, None)?,
-            })
+            }
         }
         Request::SetKept { version, kept, .. } => {
             let marked = match kept {
@@ -238,24 +264,48 @@ fn written<S: Store>(
                 false => mark(store, id, version, false),
             };
             store::read_again(store, id, versions, version);
-            Ok(marked.err().unwrap_or(Status::Ok).into())
+            marked.err().unwrap_or(Status::Ok).into()
         }
         Request::DeleteVersion { version, .. } => {
             if !versions.iter().any(|v| v.id == *version) {
-                return Ok(Status::NotFound.into());
+                return Ok(Run::Stopped(Status::NotFound));
             }
             store::remove(store, version)?;
             versions.retain(|v| v.id != *version);
-            Ok(Status::Ok.into())
+            Status::Ok.into()
         }
-        Request::Trim { others, .. } => Ok(Written {
+        Request::Trim { others, .. } => Written {
             cleared: clear(store, versions, now, Some(*others))?,
             ..Status::Ok.into()
-        }),
-    }
+        },
+    };
+    Ok(Run::Done(written, found, left_out))
 }
 
-/// The count of §3.3 over the app's `versions`, which lose what it clears. With the bytes of the other apps' versions (`trim`) also the room that is missing.
+/// The first run whose clock is right gives every delete of an unknown time the present, so that its 30
+/// days start now.
+fn date_deletes<S: Store>(
+    store: &S,
+    app: &str,
+    versions: &mut Vec<Stored>,
+    now: &Now,
+) -> io::Result<()> {
+    let Some(present) = now.known() else {
+        return Ok(());
+    };
+    let entries: Vec<_> = versions.iter().filter_map(Stored::entry).collect();
+    for id in retention::undated(&entries, present) {
+        match store::mark(store, app, &id, |m| m.time = Some(present)) {
+            Err(NotMarked::Io(e)) => return Err(e),
+            // Still undated, so nothing is cleared for its age.
+            _ => store::read_again(store, app, versions, &id),
+        }
+    }
+    Ok(())
+}
+
+/// The count of §3.3 over the app's `versions`, which lose what it clears. With the bytes of the other
+/// apps' versions (`trim`) also the room that is missing.
 fn clear<S: Store>(
     store: &S,
     versions: &mut Vec<Stored>,
@@ -272,7 +322,7 @@ fn clear<S: Store>(
             over(store, own, others)?
         }
     };
-    let gone = retention::clear(&entries, now.time, now.day, need);
+    let gone = retention::clear(&entries, now.known(), now.day, need);
     for id in &gone {
         store::remove(store, id)?;
     }

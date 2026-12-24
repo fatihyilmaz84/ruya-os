@@ -36,6 +36,8 @@ struct Inner {
     after_copy: Option<Hook>,
     /// What each copy fails with.
     copy_fails: Option<ErrorKind>,
+    /// A manifest's write fails after its rename, as when the flush of its folder does.
+    write_fails: bool,
     space: Space,
     ids: u8,
 }
@@ -64,6 +66,7 @@ impl FakeStore {
                 copies: 0,
                 after_copy: None,
                 copy_fails: None,
+                write_fails: false,
                 space: Space {
                     size: 1_000 * GIB,
                     free: 500 * GIB,
@@ -97,6 +100,11 @@ impl FakeStore {
 
     pub fn copies_fail(self, with: ErrorKind) -> FakeStore {
         self.inner().copy_fails = Some(with);
+        self
+    }
+
+    pub fn writes_fail_late(self) -> FakeStore {
+        self.inner().write_fails = true;
         self
     }
 
@@ -217,7 +225,10 @@ impl Store for FakeStore {
         if matches!(disk.node(above), Ok(Some(Node::Folder))) {
             disk.file(path, bytes);
         }
-        Ok(())
+        match self.inner().write_fails {
+            true => Err(io::Error::other("the folder cannot be flushed")),
+            false => Ok(()),
+        }
     }
 
     fn remove(&self, path: &str) -> io::Result<()> {
@@ -261,12 +272,27 @@ impl Store for FakeStore {
     }
 }
 
-/// Runs `request` at `time` and gives its answer.
+/// Runs `request` at `time` by a synchronised clock and gives its answer.
 pub fn ask(store: &FakeStore, app: &FakeFiles, request: &str, time: i64) -> serde_json::Value {
+    ask_by(store, app, request, time, true)
+}
+
+/// Runs `request` when the clock shows `time`, which is `trusted` or not.
+pub fn ask_by(
+    store: &FakeStore,
+    app: &FakeFiles,
+    request: &str,
+    time: i64,
+    trusted: bool,
+) -> serde_json::Value {
+    let mut request: serde_json::Value = serde_json::from_str(request).expect("JSON");
+    request["clock_trusted"] = trusted.into();
+    let request = request.to_string();
     let parsed = Request::parse(request.as_bytes());
     let request = parsed.unwrap_or_else(|| panic!("a bad request: {request}"));
     let now = Now {
         time,
+        trusted: request.clock_trusted(),
         day: &|time| time.div_euclid(DAY),
         clock: &|| Duration::ZERO,
     };

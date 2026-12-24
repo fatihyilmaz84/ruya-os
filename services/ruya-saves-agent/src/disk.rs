@@ -25,14 +25,14 @@ const ABOVE_FILES: usize = 3;
 pub struct AppFolders(io::Result<Option<Dir>>);
 
 impl AppFolders {
-    /// `~/.var/app` of the home `home`.
-    pub fn apps(home: &Path) -> AppFolders {
-        AppFolders(below(home, APPS))
+    /// `~/.var/app` of the home `home`, if there is one.
+    pub fn apps(home: Option<&Path>) -> AppFolders {
+        AppFolders(home.map_or(Ok(None), |home| below(home, APPS)))
     }
 
     /// The stores of the home `home`.
-    pub fn stores(home: &Path) -> AppFolders {
-        AppFolders(below(home, STORES))
+    pub fn stores(home: Option<&Path>) -> AppFolders {
+        AppFolders(home.map_or(Ok(None), |home| below(home, STORES)))
     }
 
     fn folder(&self) -> io::Result<Option<&Dir>> {
@@ -41,8 +41,10 @@ impl AppFolders {
     }
 }
 
+/// The folder `rel` of the home; none also without a home: a unit that shows only what is there makes no
+/// home when nothing in it is (08 §4.1).
 fn below(home: &Path, rel: &str) -> io::Result<Option<Dir>> {
-    there(Dir::open(home)?.walk(Path::new(rel)))
+    there(Dir::open(home).and_then(|home| home.walk(Path::new(rel))))
 }
 
 fn there(found: io::Result<Dir>) -> io::Result<Option<Dir>> {

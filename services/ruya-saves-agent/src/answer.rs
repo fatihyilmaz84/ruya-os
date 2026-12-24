@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use ruya_saves_format::manifest::{Found, Reason, SlotRecord};
+use ruya_saves_format::manifest::{Found, Manifest, Reason, SlotRecord};
 use ruya_saves_format::slot::{Fault, SlotKind};
 
 use crate::live::{Game, LeftOut, LiveSlot};
@@ -33,6 +33,8 @@ pub enum Status {
     NotFound,
     /// The version is of a newer format.
     Unsupported,
+    /// The store has more versions than are read: nothing is written.
+    TooMany,
     /// A restore or delete was cut off and must be recovered first.
     Interrupted,
     /// The unit gave no store (`STATE_DIRECTORY`), or another app's.
@@ -71,6 +73,8 @@ pub struct Done<'a> {
     pub cleared: Vec<String>,
     /// The app's versions as they are now.
     pub versions: Vec<Version<'a>>,
+    /// What of the app or its store was not looked at; the games left out got no version.
+    pub left_out: LeftOut,
 }
 
 /// One game of a `version` run.
@@ -153,7 +157,9 @@ pub struct Version<'a> {
     pub title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<&'a str>,
-    pub time: i64,
+    /// Absent: a delete whose time is not known yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<Reason>,
     pub kept: bool,
@@ -164,7 +170,8 @@ pub struct Version<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maker: Option<&'a str>,
     pub states_left_out: bool,
-    pub slots_left_out: u64,
+    /// How many slots the game had that are not in it, the states of `states_left_out` not counted.
+    pub slots_left_out: usize,
     pub slots: &'a [SlotRecord],
     /// Its slots are not told here: the app's versions have more than are listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -213,6 +220,12 @@ impl<'a> Slot<'a> {
     }
 }
 
+fn slots_left_out(manifest: &Manifest) -> usize {
+    let known = |kind| kind == SlotKind::State && manifest.states_left_out;
+    let slots = manifest.slots_left_out.iter();
+    slots.filter(|s| !known(s.kind)).count()
+}
+
 impl<'a> Version<'a> {
     /// `room` is how many slots may still be told of the app's versions.
     pub fn new(stored: &'a Stored, room: &mut usize) -> Version<'a> {
@@ -248,7 +261,7 @@ impl<'a> Version<'a> {
                     app_version: m.build.app_version.as_deref(),
                     maker: m.build.maker.as_deref(),
                     states_left_out: m.states_left_out,
-                    slots_left_out: m.slots_left_out,
+                    slots_left_out: slots_left_out(m),
                     slots: if told { &m.slots } else { &[] },
                     slots_not_listed: !told,
                     ..version

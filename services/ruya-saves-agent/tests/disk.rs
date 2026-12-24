@@ -48,23 +48,7 @@ impl Home {
 
     /// The lines of an answer to `request`, with `state` as the unit's `STATE_DIRECTORY`.
     fn ask_with(&self, request: &str, state: Option<&OsStr>) -> Vec<Value> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ruya-saves-agent"));
-        command.env("HOME", self.tmp.path());
-        match state {
-            Some(state) => command.env("STATE_DIRECTORY", state),
-            None => command.env_remove("STATE_DIRECTORY"),
-        };
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.spawn().expect("the agent starts");
-        let mut stdin = child.stdin.take().expect("stdin");
-        // A request that is too long is not read to its end.
-        let _ = stdin.write_all(request.as_bytes());
-        drop(stdin);
-        let output = child.wait_with_output().expect("it ends");
-        assert!(output.status.success(), "{request}: {output:?}");
-        let text = String::from_utf8(output.stdout).expect("text");
-        let lines = text.lines();
-        lines.map(|l| serde_json::from_str(l).expect(l)).collect()
+        ask_in(Some(self.tmp.path()), request, state)
     }
 
     fn ask(&self, request: &str) -> Value {
@@ -76,7 +60,7 @@ impl Home {
     fn version(&self, reason: &str) -> Value {
         let block = r#""others":0,"block":true"#;
         self.ask(&format!(
-            r#"{{"verb":"version","app":"{APP}","reason":"{reason}",{block}}}"#
+            r#"{{"verb":"version","app":"{APP}","reason":"{reason}","clock_trusted":true,{block}}}"#
         ))
     }
 
@@ -85,6 +69,30 @@ impl Home {
         let id = answer["versions"][at]["version"].as_str().expect("id");
         self.store().join("versions").join(id)
     }
+}
+
+/// The lines of the agent's answer to `request` in the home `home`.
+fn ask_in(home: Option<&Path>, request: &str, state: Option<&OsStr>) -> Vec<Value> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ruya-saves-agent"));
+    match home {
+        Some(home) => command.env("HOME", home),
+        None => command.env_remove("HOME"),
+    };
+    match state {
+        Some(state) => command.env("STATE_DIRECTORY", state),
+        None => command.env_remove("STATE_DIRECTORY"),
+    };
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = command.spawn().expect("the agent starts");
+    let mut stdin = child.stdin.take().expect("stdin");
+    // A request that is too long is not read to its end.
+    let _ = stdin.write_all(request.as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output().expect("it ends");
+    assert!(output.status.success(), "{request}: {output:?}");
+    let text = String::from_utf8(output.stdout).expect("text");
+    let lines = text.lines();
+    lines.map(|l| serde_json::from_str(l).expect(l)).collect()
 }
 
 fn entries(folder: &Path) -> Vec<String> {
@@ -128,9 +136,13 @@ fn a_version_is_made_listed_kept_and_deleted() {
     // The other verbs do not look at the app's folder.
     fs::remove_dir_all(home.app()).expect("remove");
     let id = answer["versions"][0]["version"].as_str().expect("id");
-    let set = format!(r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":false}}"#);
+    let set = format!(
+        r#"{{"verb":"set-kept","app":"{APP}","version":"{id}","kept":false,"clock_trusted":true}}"#
+    );
     assert_eq!(home.ask(&set)["versions"][0]["kept"], false);
-    let delete = format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+    let delete = format!(
+        r#"{{"verb":"delete-version","app":"{APP}","version":"{id}","clock_trusted":true}}"#
+    );
     assert_eq!(home.ask(&delete)["status"], "ok");
     assert_eq!(
         entries(&home.store().join("versions")),
@@ -141,16 +153,23 @@ fn a_version_is_made_listed_kept_and_deleted() {
 
 #[test]
 fn a_list_works_in_a_new_home() {
-    let lines = Home::new().ask_with(r#"{"verb":"list"}"#, None);
-    assert_eq!(lines, [json!({"end": true, "apps": 0, "left_out": false})]);
+    let list = r#"{"verb":"list"}"#;
+    let nothing = [json!({"end": true, "apps": 0, "left_out": false})];
+    let home = Home::new();
+    assert_eq!(home.ask_with(list, None), nothing);
+    // The unit shows an empty tree when neither folder is there: the home itself is missing then.
+    let missing = home.tmp.path().join("home/ruya-p1");
+    assert_eq!(ask_in(Some(&missing), list, None), nothing);
+    assert_eq!(ask_in(None, list, None), nothing);
 }
 
 #[test]
 fn without_its_store_nothing_is_written() {
     let home = Home::with_app();
     home.file("data/save.dat", b"progress");
-    let request =
-        format!(r#"{{"verb":"version","app":"{APP}","reason":"kept","others":0,"block":true}}"#);
+    let request = format!(
+        r#"{{"verb":"version","app":"{APP}","reason":"kept","others":0,"block":true,"clock_trusted":true}}"#
+    );
     let other = home.store().with_file_name("org.example.Other");
     fs::create_dir(&other).expect("mkdir");
     let two = format!("{0}:{0}", home.store().display());
@@ -179,7 +198,7 @@ fn a_bad_request_is_answered_and_does_nothing() {
     for request in [
         "",
         "{}",
-        r#"{"verb":"trim","app":"../x","others":0}"#,
+        r#"{"verb":"trim","app":"../x","others":0,"clock_trusted":true}"#,
         &long,
     ] {
         assert_eq!(home.ask(request)["status"], "bad-request");
@@ -217,7 +236,9 @@ mod linux {
         assert_eq!(mode(&version.join("data/run.sh")), 0o600);
         let manifest = fs::read_to_string(version.join("manifest.json")).expect("read");
         assert!(manifest.contains(r#""mode":493"#), "{manifest}");
-        let trim = home.ask(&format!(r#"{{"verb":"trim","app":"{APP}","others":0}}"#));
+        let trim = home.ask(&format!(
+            r#"{{"verb":"trim","app":"{APP}","others":0,"clock_trusted":true}}"#
+        ));
         assert_eq!(
             (&trim["status"], &trim["cleared"]),
             (&json!("ok"), &json!([]))
@@ -341,7 +362,7 @@ mod linux {
                     Some("kept-full") => {
                         let id = answer["versions"][0]["version"].as_str().expect("id");
                         home.ask(&format!(
-                            r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#
+                            r#"{{"verb":"delete-version","app":"{APP}","version":"{id}","clock_trusted":true}}"#
                         ));
                     }
                     other => panic!("{other:?}: {answer}"),

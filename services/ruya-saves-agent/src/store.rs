@@ -66,7 +66,7 @@ impl Stored {
     }
 
     /// What the count of §3.3 looks at. A damaged one has nothing to count.
-    pub fn entry(&self) -> Option<Entry> {
+    pub fn entry(&self) -> Option<Entry<'_>> {
         let id = self.id.clone();
         match &self.found {
             Found::Version(m) => Some(Entry {
@@ -78,6 +78,8 @@ impl Stored {
                 kept: m.kept,
                 all: m.all,
                 bytes: m.bytes,
+                slots: &m.slots,
+                left_out: &m.slots_left_out,
             }),
             Found::Newer(head) => Some(Entry {
                 id,
@@ -88,6 +90,8 @@ impl Stored {
                 kept: head.kept,
                 all: false,
                 bytes: head.bytes,
+                slots: &[],
+                left_out: &[],
             }),
             Found::Damaged => None,
         }
@@ -191,8 +195,13 @@ pub enum NotMarked {
     Io(io::Error),
 }
 
-/// Writes whether the player keeps the version `id`.
-pub fn mark_kept<S: Store>(store: &S, app: &str, id: &str, kept: bool) -> Result<(), NotMarked> {
+/// Writes the manifest of the version `id` again with what `change` does to it.
+pub fn mark<S: Store>(
+    store: &S,
+    app: &str,
+    id: &str,
+    change: impl FnOnce(&mut Manifest),
+) -> Result<(), NotMarked> {
     let bytes = match store.read(&manifest_of(id), MAX_MANIFEST) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(NotMarked::Missing),
@@ -203,10 +212,11 @@ pub fn mark_kept<S: Store>(store: &S, app: &str, id: &str, kept: bool) -> Result
         Found::Newer(_) => return Err(NotMarked::Newer),
         Found::Damaged => return Err(NotMarked::Damaged),
     };
-    if manifest.kept == kept {
+    let before = manifest.clone();
+    change(&mut manifest);
+    if manifest == before {
         return Ok(());
     }
-    manifest.kept = kept;
     let bytes = manifest.encode().ok_or(NotMarked::Damaged)?;
     store.write(&manifest_of(id), &bytes).map_err(NotMarked::Io)
 }

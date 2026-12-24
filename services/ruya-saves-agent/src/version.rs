@@ -8,6 +8,7 @@ use std::io::{self, ErrorKind};
 use ruya_fs::walk::{join, ScanSource as _};
 use ruya_fs::Kind;
 use ruya_play_format::sha256_hex;
+use ruya_saves_format::files::Files;
 use ruya_saves_format::limits::{profile_limit, MAX_KEPT, MAX_PICTURE, MAX_VERSION, MIN_FREE};
 use ruya_saves_format::manifest::{Build, FileRecord, Manifest, Reason, SlotRecord, FORMAT};
 use ruya_saves_format::slot::{self, Generation, Slot, SlotKind};
@@ -21,9 +22,18 @@ use crate::store::{self, NotMarked, Store, Stored};
 pub struct Now<'a> {
     /// Seconds since 1970, the console's clock.
     pub time: i64,
+    /// Whether that is right: the console's clock is synchronised.
+    pub trusted: bool,
     /// The local day of a time.
     pub day: &'a dyn Fn(i64) -> i64,
     pub clock: Clock<'a>,
+}
+
+impl Now<'_> {
+    /// The present, when the clock can be believed.
+    pub fn known(&self) -> Option<i64> {
+        self.trusted.then_some(self.time)
+    }
 }
 
 /// What a version is made for.
@@ -111,7 +121,7 @@ pub fn make<S: Store>(
     for _ in 0..2 {
         let found = again
             .take()
-            .or_else(|| look_at(app, wanted.app, name.as_deref(), now.clock));
+            .or_else(|| look_again(app, wanted.app, name.as_deref(), now.clock));
         result = match found {
             Some(game) => attempt(store, app, &game, versions, wanted, now),
             None => Err(Stop::With(Status::Empty)),
@@ -137,6 +147,10 @@ pub fn make<S: Store>(
     }
 }
 
+fn look_again<F: Files>(app: &F, id: &str, game: Option<&str>, clock: Clock) -> Option<Game> {
+    look_at(app, id, game, clock).games.pop()
+}
+
 fn attempt<S: Store>(
     store: &S,
     app: &S::App,
@@ -146,6 +160,9 @@ fn attempt<S: Store>(
     now: &Now,
 ) -> Result<(Status, String), Stop> {
     let by_the_player = wanted.reason == Reason::Kept;
+    if game.moving {
+        return Err(Stop::Changed);
+    }
     if game.too_large {
         return Err(Stop::With(Status::TooLarge));
     }
@@ -172,8 +189,9 @@ fn attempt<S: Store>(
     let id = store::new_id(store).map_err(Stop::io)?;
     let made = fill(store, app, game, versions, wanted, now, &id);
     if made.is_err() {
-        // Best effort: without a manifest it is no version, and the next run sweeps it.
-        let _ = store.remove(&store::folder_of(&id));
+        // Best effort: without a manifest it is no version, and the next run sweeps it. A manifest whose
+        // write failed late may be there, so it goes first.
+        let _ = store::remove(store, &id);
     }
     made.map(|()| (Status::Ok, id))
 }
@@ -196,7 +214,7 @@ pub fn keep<S: Store>(store: &S, app: &str, versions: &[Stored], id: &str) -> Re
 /// Marks the version `id` as kept, or no longer. One no longer kept is counted from the next run on, so
 /// that the player can take it back.
 pub fn mark<S: Store>(store: &S, app: &str, id: &str, kept: bool) -> Result<(), Status> {
-    store::mark_kept(store, app, id, kept).map_err(|e| match e {
+    store::mark(store, app, id, |manifest| manifest.kept = kept).map_err(|e| match e {
         NotMarked::Missing => Status::NotFound,
         NotMarked::Newer => Status::Unsupported,
         NotMarked::Damaged => Status::Damaged,
@@ -230,13 +248,15 @@ fn has_room<S: Store>(
         id: String::new(),
         game: game.game.clone(),
         n: store::next_n(versions),
-        time: now.time,
+        time: Some(now.time),
         reason: Some(wanted.reason),
         kept: false,
         all: false,
         bytes: sizes.fold(0, u64::saturating_add),
+        slots: &[],
+        left_out: &[],
     });
-    let gone = retention::clear(&entries, now.time, now.day, 0);
+    let gone = retention::clear(&entries, now.known(), now.day, 0);
     let left = entries.iter().filter(|e| !gone.contains(&e.id));
     let own = left.fold(0u64, |sum, e| sum.saturating_add(e.bytes));
     match over(store, own, wanted.others).map_err(Stop::io)? {
@@ -264,8 +284,8 @@ fn fill<S: Store>(
     }
     // The second look: the same files, none written, replaced, added or gone since the first. What it
     // sees is no older than every copy, so equal looks mean that the copies are of one moment.
-    let after = look_at(app, wanted.app, game.game.as_deref(), now.clock);
-    if after.is_none_or(|after| after.sources != game.sources) {
+    let after = look_again(app, wanted.app, game.game.as_deref(), now.clock);
+    if after.is_none_or(|after| after.moving || after.sources != game.sources) {
         return Err(Stop::Changed);
     }
     let mut manifest = Manifest {
@@ -275,14 +295,17 @@ fn fill<S: Store>(
         game: game.game.clone(),
         title: None,
         system: None,
-        time: now.time,
+        // A delete is counted from its time, so it gets none that may be wrong.
+        time: now
+            .known()
+            .or((wanted.reason != Reason::Deleted).then_some(now.time)),
         reason: wanted.reason,
         kept: wanted.reason == Reason::Kept,
         all: false,
         build: wanted.build.clone(),
         bytes: 0,
         states_left_out: game.states_left_out,
-        slots_left_out: 0,
+        slots_left_out: game.more_slots.clone(),
         sources: fingerprint(&game.sources),
         slots: Vec::new(),
         files: Vec::new(),
@@ -302,8 +325,11 @@ fn fill<S: Store>(
             let taken = game.sources.iter().zip(modes);
             let taken: Taken = taken.map(|(s, mode)| (s.at(), (s.clone(), mode))).collect();
             let kinds = |s: &&LiveSlot| s.kind == SlotKind::Save || !game.states_left_out;
-            for slot in game.slots.iter().filter(kinds) {
-                copies.slot(&mut manifest, name, slot, &taken)?;
+            for slot in &game.slots {
+                match kinds(&slot) {
+                    true => copies.slot(&mut manifest, name, slot, &taken)?,
+                    false => manifest.slots_left_out.push(slot.name()),
+                }
             }
             if manifest.slots.is_empty() {
                 return Err(Stop::With(Status::Damaged));
@@ -322,6 +348,8 @@ type Taken = HashMap<String, Copied>;
 /// The one write of a slot that goes into a version.
 struct Write<'a> {
     of: &'a Generation,
+    /// It is the one before the last, which is damaged.
+    previous: bool,
     data: Copied,
     picture: Option<Copied>,
 }
@@ -382,7 +410,7 @@ impl<S: Store> Copies<'_, S> {
         let copy = join(self.to, &below);
         let mine = |file: &str| taken.get(&join(&below, file)).cloned();
         let left_out = |manifest: &mut Manifest| {
-            manifest.slots_left_out += 1;
+            manifest.slots_left_out.push(live.name());
             self.store.remove(&copy).map_err(Stop::io)
         };
         let (Ok(found), Some(json)) = (
@@ -395,6 +423,7 @@ impl<S: Store> Copies<'_, S> {
         let write = match mine(&last.data_name()) {
             Some(data) if last.is_whole(self.store, &copy, live.kind) => Write {
                 of: last,
+                previous: false,
                 data,
                 picture: mine(&last.picture_name()),
             },
@@ -410,7 +439,7 @@ impl<S: Store> Copies<'_, S> {
         if let Some((source, mode)) = write.picture {
             self.file(manifest, &source, mode)?;
         }
-        let record = SlotRecord::new(live.kind, &live.slot, write.of);
+        let record = SlotRecord::new(live.kind, &live.slot, write.of, write.previous);
         manifest.slots.push(record);
         manifest.name_after([&found]);
         Ok(())
@@ -439,7 +468,12 @@ impl<S: Store> Copies<'_, S> {
             Some(name) => self.one(below, &name, MAX_PICTURE)?,
             None => None,
         };
-        Ok(Some(Write { of, data, picture }))
+        Ok(Some(Write {
+            of,
+            previous: true,
+            data,
+            picture,
+        }))
     }
 
     /// Copies one more file of the slot folder `below`; `None` when it is not a file of at most `limit`

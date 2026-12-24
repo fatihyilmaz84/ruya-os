@@ -29,6 +29,8 @@ pub enum Request {
         reason: Asked,
         /// The bytes of all versions of the profile's other apps, which this run cannot see.
         others: u64,
+        /// Whether the console's clock is synchronised: only then is anything cleared by its age.
+        clock_trusted: bool,
         #[serde(default)]
         app_version: Option<String>,
         #[serde(default)]
@@ -41,11 +43,20 @@ pub enum Request {
         app: String,
         version: String,
         kept: bool,
+        clock_trusted: bool,
     },
     /// One version goes for good.
-    DeleteVersion { app: String, version: String },
+    DeleteVersion {
+        app: String,
+        version: String,
+        clock_trusted: bool,
+    },
     /// The count of §3.3, and room for new versions when a limit is reached.
-    Trim { app: String, others: u64 },
+    Trim {
+        app: String,
+        others: u64,
+        clock_trusted: bool,
+    },
 }
 
 /// The reasons that can be asked for; the others belong to a restore, a delete or a fresh start.
@@ -85,6 +96,17 @@ impl Request {
             | Request::SetKept { app, .. }
             | Request::DeleteVersion { app, .. }
             | Request::Trim { app, .. } => Some(app),
+        }
+    }
+
+    /// Whether the run may believe the console's clock. A list does not look at it.
+    pub fn clock_trusted(&self) -> bool {
+        match self {
+            Request::List {} => false,
+            Request::Version { clock_trusted, .. }
+            | Request::SetKept { clock_trusted, .. }
+            | Request::DeleteVersion { clock_trusted, .. }
+            | Request::Trim { clock_trusted, .. } => *clock_trusted,
         }
     }
 
@@ -135,17 +157,17 @@ mod tests {
         let id = "0123456789abcdef0123456789abcdef";
         let ok = [
             r#"{"verb":"list"}"#.to_owned(),
-            r#"{"verb":"version","app":"org.a.B","reason":"played","others":0}"#.to_owned(),
-            r#"{"verb":"version","app":"org.a.B","reason":"kept","block":true,"others":0}"#
+            r#"{"verb":"version","app":"org.a.B","reason":"played","others":0,"clock_trusted":true}"#.to_owned(),
+            r#"{"verb":"version","app":"org.a.B","reason":"kept","block":true,"others":0,"clock_trusted":true}"#
                 .to_owned(),
             format!(
-                r#"{{"verb":"version","app":"org.a.B","game":"main","reason":"crashed","others":9,
+                r#"{{"verb":"version","app":"org.a.B","game":"main","reason":"crashed","others":9,"clock_trusted":false,
                 "app_version":"1.0","commit":"{}","maker":"image"}}"#,
                 "a".repeat(64)
             ),
-            format!(r#"{{"verb":"set-kept","app":"org.a.B","version":"{id}","kept":true}}"#),
-            format!(r#"{{"verb":"delete-version","app":"org.a.B","version":"{id}"}}"#),
-            r#"{"verb":"trim","app":"org.a.B","others":5}"#.to_owned(),
+            format!(r#"{{"verb":"set-kept","app":"org.a.B","version":"{id}","kept":true,"clock_trusted":true}}"#),
+            format!(r#"{{"verb":"delete-version","app":"org.a.B","version":"{id}","clock_trusted":true}}"#),
+            r#"{"verb":"trim","app":"org.a.B","others":5,"clock_trusted":true}"#.to_owned(),
         ];
         for text in ok {
             let request = Request::parse(text.as_bytes());
@@ -170,10 +192,16 @@ mod tests {
         refused(r#"{"verb":"List"}"#);
         refused(r#"{"app":"org.a.B"}"#);
         refused(r#"{"verb":"list","path":"/etc"}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"path":"/etc"}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","app":"org.a.C","others":0}"#);
-        refused(r#"{"verb":"trim","verb":"list","app":"org.a.B","others":0}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B"}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":true,"path":"/etc"}"#);
+        refused(
+            r#"{"verb":"trim","app":"org.a.B","app":"org.a.C","others":0,"clock_trusted":true}"#,
+        );
+        refused(r#"{"verb":"trim","verb":"list","app":"org.a.B","others":0,"clock_trusted":true}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","clock_trusted":true}"#);
+        // Without a word about the clock, or with one that is no yes or no.
+        refused(r#"{"verb":"trim","app":"org.a.B","others":0}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":1}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","others":0,"clock_trusted":null}"#);
         // Ids that are paths, or too long.
         let long = format!("org.a.{}", "b".repeat(200));
         for app in [
@@ -185,7 +213,9 @@ mod tests {
             "org.a.B\\u0000",
             &long,
         ] {
-            refused(&format!(r#"{{"verb":"trim","app":"{app}","others":0}}"#));
+            refused(&format!(
+                r#"{{"verb":"trim","app":"{app}","others":0,"clock_trusted":true}}"#
+            ));
         }
         for version in [
             "..",
@@ -195,11 +225,12 @@ mod tests {
             &long,
         ] {
             refused(&format!(
-                r#"{{"verb":"delete-version","app":"org.a.B","version":"{version}"}}"#
+                r#"{{"verb":"delete-version","app":"org.a.B","version":"{version}","clock_trusted":true}}"#
             ));
         }
-        let version =
-            |more: &str| format!(r#"{{"verb":"version","app":"org.a.B","others":0{more}}}"#);
+        let version = |more: &str| {
+            format!(r#"{{"verb":"version","app":"org.a.B","others":0,"clock_trusted":true{more}}}"#)
+        };
         for more in [
             "",
             r#","reason":"deleted""#,
@@ -215,7 +246,9 @@ mod tests {
             refused(&version(more));
         }
         assert!(Request::parse(version(r#","reason":"played""#).as_bytes()).is_some());
-        refused(r#"{"verb":"trim","app":"org.a.B","others":-1}"#);
-        refused(r#"{"verb":"trim","app":"org.a.B","others":9007199254740993}"#);
+        refused(r#"{"verb":"trim","app":"org.a.B","others":-1,"clock_trusted":true}"#);
+        refused(
+            r#"{"verb":"trim","app":"org.a.B","others":9007199254740993,"clock_trusted":true}"#,
+        );
     }
 }

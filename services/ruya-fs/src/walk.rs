@@ -254,6 +254,9 @@ pub struct Outcome {
     /// The first unreadable directory below the root, for one log line; the root itself
     /// unreadable is the walk's error.
     pub unreadable: Option<Unreadable>,
+    /// The path of the first entry that was listed but could not be looked at: gone since then, most
+    /// often.
+    pub unstated: Option<String>,
 }
 
 /// What the walk does with the second name of a file that has several (hard links).
@@ -318,6 +321,7 @@ fn walk_links<S: ScanSource>(
         partial: false,
         cancelled: false,
         unreadable: None,
+        unstated: None,
     };
     let mut entries = 0usize;
     let mut seen: HashSet<(u64, u64)> = HashSet::new();
@@ -382,6 +386,7 @@ fn walk_links<S: ScanSource>(
             let path = join(&dir.path, name);
             let Ok(meta) = source.stat(&path) else {
                 out.partial = true;
+                out.unstated.get_or_insert(path);
                 continue;
             };
             let mut rel: Vec<&str> = dir.rel.iter().map(String::as_str).collect();

@@ -54,8 +54,9 @@ pub struct Head {
     /// The app's `<game>` folder; absent for the app's whole block.
     #[serde(default)]
     pub game: Option<String>,
-    /// Seconds since 1970, the console's clock.
-    pub time: i64,
+    /// Seconds since 1970, the console's clock. Absent: a delete of an unknown time.
+    #[serde(default)]
+    pub time: Option<i64>,
     #[serde(default)]
     pub kept: bool,
     /// The full size of its files.
@@ -75,7 +76,10 @@ pub struct Manifest {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
-    pub time: i64,
+    /// When it was made, by the console's clock, right or not. A `deleted` one has a time only from a
+    /// clock that was known to be right, as its 30 days are counted from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<i64>,
     pub reason: Reason,
     /// The player keeps it: the console never clears it.
     pub kept: bool,
@@ -89,9 +93,10 @@ pub struct Manifest {
     /// The states were left out for their size.
     #[serde(default)]
     pub states_left_out: bool,
-    /// Slots that were left out: damaged, or of a newer format.
+    /// The slots the game had that are not in it: damaged, of a newer format, over the limit, or states
+    /// left out for their size. An older version that holds one stays (08 §3.3).
     #[serde(default)]
-    pub slots_left_out: u64,
+    pub slots_left_out: Vec<SlotName>,
     /// The SHA-256 over path, size, times and inode of every source file: whether anything differs.
     pub sources: String,
     pub slots: Vec<SlotRecord>,
@@ -122,6 +127,13 @@ impl Build {
     }
 }
 
+/// A slot of a game by its name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct SlotName {
+    pub kind: SlotKind,
+    pub slot: String,
+}
+
 /// One slot in a version: what its `slot.json` said of the write that was taken.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotRecord {
@@ -139,11 +151,14 @@ pub struct SlotRecord {
     pub compat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_id: Option<String>,
+    /// It is the write before the last one, which was damaged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous: bool,
 }
 
 impl SlotRecord {
-    /// The record of the slot `slot` with the write `of`.
-    pub fn new(kind: SlotKind, slot: &str, of: &Generation) -> SlotRecord {
+    /// The record of the slot `slot` with its write `of`: the last one, or the one before (`previous`).
+    pub fn new(kind: SlotKind, slot: &str, of: &Generation, previous: bool) -> SlotRecord {
         SlotRecord {
             kind,
             slot: slot.to_owned(),
@@ -155,6 +170,7 @@ impl SlotRecord {
             auto: of.auto,
             compat: of.compat.clone(),
             format_id: of.format_id.clone(),
+            previous,
         }
     }
 
@@ -243,6 +259,11 @@ impl Manifest {
             .slots
             .iter()
             .all(|s| s.is_valid() && names.insert((s.kind, s.slot.as_str())));
+        let left_out = &self.slots_left_out;
+        let left_out_valid = left_out.len() <= MAX_FILES
+            && left_out
+                .iter()
+                .all(|s| valid_slot(&s.slot) && names.insert((s.kind, s.slot.as_str())));
         let title = (self.title.as_ref()).is_none_or(|t| valid_text(t, TITLE_CHARS));
         self.app == app
             && files
@@ -250,8 +271,9 @@ impl Manifest {
             && title
             && self.files.len() <= MAX_FILES
             && self.slots.len() <= MAX_SLOTS
-            && self.slots_left_out <= MAX_NUMBER
-            && (self.game.is_some() || self.slots.is_empty())
+            && left_out_valid
+            && (self.time.is_some() || self.reason == Reason::Deleted)
+            && (self.game.is_some() || (self.slots.is_empty() && left_out.is_empty()))
             && self.system.as_deref().is_none_or(valid_system)
             && self.build.is_valid()
             && total == self.bytes
@@ -263,7 +285,7 @@ impl Manifest {
 impl Head {
     fn is_valid(&self) -> bool {
         self.n <= MAX_NUMBER
-            && (0..=MAX_NUMBER as i64).contains(&self.time)
+            && (self.time).is_none_or(|time| (0..=MAX_NUMBER as i64).contains(&time))
             && self.bytes <= MAX_NUMBER
             && self.game.as_deref().is_none_or(valid_game)
     }
@@ -299,7 +321,7 @@ mod tests {
             game: Some("main".to_owned()),
             title: Some("Lanternfall".to_owned()),
             system: Some("snes".to_owned()),
-            time: 1_766_480_400,
+            time: Some(1_766_480_400),
             reason: Reason::BeforeRestore,
             kept: false,
             all: false,
@@ -310,7 +332,10 @@ mod tests {
             },
             bytes: 7,
             states_left_out: false,
-            slots_left_out: 0,
+            slots_left_out: vec![SlotName {
+                kind: SlotKind::State,
+                slot: "slot1".to_owned(),
+            }],
             sources: sha256.clone(),
             slots: vec![SlotRecord {
                 kind: SlotKind::Save,
@@ -323,6 +348,7 @@ mod tests {
                 auto: true,
                 compat: None,
                 format_id: Some("sram".to_owned()),
+                previous: false,
             }],
             files: vec![FileRecord {
                 root: Root::Data,
@@ -348,6 +374,12 @@ mod tests {
         assert_eq!(parse(&bytes, APP), Found::Version(Box::new(one.clone())));
         let text = String::from_utf8(bytes.clone()).expect("text");
         assert!(text.contains(r#""reason":"before-restore""#), "{text}");
+        // Only a delete may have no time.
+        let mut deleted = one.clone();
+        deleted.reason = Reason::Deleted;
+        deleted.time = None;
+        let encoded = deleted.encode().expect("small");
+        assert_eq!(parse(&encoded, APP), Found::Version(Box::new(deleted)));
         // A manifest that was moved to another app's store is not that app's.
         assert_eq!(parse(&bytes, "org.example.Other"), Found::Damaged);
         // Written once more, for every length it is cut at: never a version, never a panic.
@@ -385,6 +417,15 @@ mod tests {
             ("no app", json(|m| drop(m.remove("app")))),
             ("a number above 2^53", json(|m| m["n"] = j!(MAX_NUMBER + 1))),
             ("a time before 1970", json(|m| m["time"] = j!(-1))),
+            ("no time", json(|m| drop(m.remove("time")))),
+            (
+                "a slot both held and left out",
+                json(|m| m["slots_left_out"][0]["kind"] = j!("save")),
+            ),
+            (
+                "a left-out slot that is a path",
+                json(|m| m["slots_left_out"][0]["slot"] = j!("../x")),
+            ),
             ("a time of no year", json(|m| m["time"] = j!(i64::MAX))),
             ("format 0", json(|m| m["format"] = j!(0))),
             ("slots of a block", json(|m| drop(m.remove("game")))),

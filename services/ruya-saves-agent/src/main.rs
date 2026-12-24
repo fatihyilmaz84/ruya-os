@@ -29,14 +29,15 @@ fn answer(out: Out) -> io::Result<()> {
         eprintln!("ruya-saves-agent: bad request");
         return run::refuse(Status::BadRequest, out);
     };
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return Err(io::Error::other("no HOME"));
-    };
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if home.is_none() {
+        eprintln!("ruya-saves-agent: no HOME, so no apps");
+    }
     let started = Instant::now();
     let clock = move || started.elapsed();
     let Some(id) = request.app() else {
-        let apps = AppFolders::apps(&home);
-        return run::list(&apps, &AppFolders::stores(&home), &clock, out);
+        let apps = AppFolders::apps(home.as_deref());
+        return run::list(&apps, &AppFolders::stores(home.as_deref()), &clock, out);
     };
     let state = std::env::var_os("STATE_DIRECTORY");
     let store = match DiskStore::open(state.as_deref(), id) {
@@ -48,14 +49,14 @@ fn answer(out: Out) -> io::Result<()> {
         }
     };
     let app = match &request {
-        Request::Version { .. } => AppFolders::apps(&home).open(id),
+        Request::Version { .. } => AppFolders::apps(home.as_deref()).open(id),
         _ => Ok(None),
     };
     let app = match app {
         Ok(app) => app,
         Err(e) => {
             eprintln!("ruya-saves-agent: {id}: its folder: {:?}", e.to_string());
-            return run::refuse(Status::Failed, out);
+            return run::stop(Status::Failed, id, &store, out);
         }
     };
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -63,6 +64,7 @@ fn answer(out: Out) -> io::Result<()> {
     let day = |time| ruya_calendar::day_of(time, ruya_calendar::system_utc_offset_secs(time));
     let now = Now {
         time,
+        trusted: request.clock_trusted(),
         day: &day,
         clock: &clock,
     };

@@ -14,7 +14,7 @@ use ruya_saves_format::files::Files;
 use ruya_saves_format::limits::{
     MAX_DEPTH, MAX_FILES, MAX_GAMES, MAX_SLOTS, MAX_VERSION, MAX_WITH_STATES,
 };
-use ruya_saves_format::manifest::Root;
+use ruya_saves_format::manifest::{Root, SlotName};
 use ruya_saves_format::names::{valid_game, valid_path, valid_slot};
 use ruya_saves_format::slot::{self, Fault, Slot, SlotKind, SLOT_JSON};
 
@@ -72,6 +72,15 @@ pub struct LiveSlot {
     pub picture: bool,
 }
 
+impl LiveSlot {
+    pub fn name(&self) -> SlotName {
+        SlotName {
+            kind: self.kind,
+            slot: self.slot.clone(),
+        }
+    }
+}
+
 /// One game, or the app's block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Game {
@@ -84,8 +93,12 @@ pub struct Game {
     pub bytes: u64,
     /// Saves and states together are too big: a version takes the saves.
     pub states_left_out: bool,
-    /// Too big for a version, or it has more files than are looked at.
+    /// Too big for a version, or a block with more files than are looked at.
     pub too_large: bool,
+    /// Its slots beyond the app's limit, which were not looked at.
+    pub more_slots: Vec<SlotName>,
+    /// Something went away while it was looked at: this is no moment of it.
+    pub moving: bool,
 }
 
 /// What was not looked at, or not told, because the app is over a limit.
@@ -157,12 +170,16 @@ pub fn look<F: Files>(files: &F, app: &str, clock: Clock) -> Live {
     }
 }
 
-/// One game again, or the block (`None`); `None` when nothing is there.
-pub fn look_at<F: Files>(files: &F, app: &str, game: Option<&str>, clock: Clock) -> Option<Game> {
+/// One game alone, or the block (`None`); no game when nothing is there.
+pub fn look_at<F: Files>(files: &F, app: &str, game: Option<&str>, clock: Clock) -> Live {
     let mut look = Look::new(files);
-    match game {
+    let found = match game {
         Some(name) => look.game(name),
         None => look.block(app, clock),
+    };
+    Live {
+        games: found.into_iter().collect(),
+        left_out: look.left_out,
     }
 }
 
@@ -193,6 +210,9 @@ impl<'a, F: Files> Look<'a, F> {
             _ => None,
         };
         let Some(mut listing) = listed else {
+            if self.is_gone(folder) {
+                return (Vec::new(), true);
+            }
             self.left_out.unreadable = true;
             return (Vec::new(), false);
         };
@@ -201,6 +221,10 @@ impl<'a, F: Files> Look<'a, F> {
         listing.names.sort();
         let all = !listing.truncated && listing.skipped == 0;
         (listing.names, all)
+    }
+
+    fn is_gone(&self, path: &str) -> bool {
+        matches!(self.files.kind(path), Ok(None))
     }
 
     /// The names in `folder` that `valid` takes and that are folders themselves.
@@ -221,13 +245,17 @@ impl<'a, F: Files> Look<'a, F> {
             let folder = join(&join(Root::Data.folder(), kind.folder()), name);
             for slot in self.folders(&folder, valid_slot) {
                 let at = slot_folder(kind, name, &slot);
+                if self.slots == 0 {
+                    let json = self.files.kind(&join(&at, SLOT_JSON));
+                    if !matches!(json, Ok(None)) {
+                        self.left_out.slots = true;
+                        game.more_slots.push(SlotName { kind, slot });
+                    }
+                    continue;
+                }
                 let state = slot::read(self.files, &at, kind);
                 if state == Err(Fault::Missing) {
                     continue;
-                }
-                if self.slots == 0 {
-                    self.left_out.slots = true;
-                    break;
                 }
                 self.slots -= 1;
                 let picture = state
@@ -293,17 +321,18 @@ impl<'a, F: Files> Look<'a, F> {
                     }
                     Ok(meta) if meta.kind == Kind::Dir => {
                         let time = WALK_TIME.saturating_sub(clock().saturating_sub(started));
-                        whole &= self.walk(root, &name, clock, time, &mut game.sources);
+                        whole &= self.walk(root, &name, clock, time, &mut game);
                     }
                     // A link, a FIFO or a socket holds no data.
                     Ok(_) => {}
+                    Err(_) if self.is_gone(&at) => game.moving = true,
                     Err(_) => whole = false,
                 }
             }
         }
         self.left_out.files |= !whole;
         // Empty folders and links alone: the app has no data yet.
-        if game.sources.is_empty() && whole {
+        if game.sources.is_empty() && whole && !game.moving {
             return None;
         }
         game.sources.sort();
@@ -319,18 +348,19 @@ impl<'a, F: Files> Look<'a, F> {
         name: &str,
         clock: Clock,
         time: Duration,
-        into: &mut Vec<Source>,
+        game: &mut Game,
     ) -> bool {
         let limits = Limits {
             depth: MAX_DEPTH - 1,
             entries: self.entries,
             time,
         };
+        let at = join(root.folder(), name);
         let (mut seen, mut named) = (0, true);
         let walked = walk_every_name(
             self.files,
             clock,
-            &join(root.folder(), name),
+            &at,
             &limits,
             &AtomicBool::new(false),
             &mut |rel, meta| {
@@ -338,12 +368,26 @@ impl<'a, F: Files> Look<'a, F> {
                 if meta.kind == Kind::File {
                     let path = join(name, &rel.join("/"));
                     named &= valid_path(&path);
-                    into.push(Source::new(root, path, meta));
+                    game.sources.push(Source::new(root, path, meta));
                 }
             },
         );
         self.entries = self.entries.saturating_sub(seen);
-        named && walked.is_ok_and(|outcome| !outcome.partial)
+        let failed = match walked {
+            Ok(outcome) if !outcome.partial => return named,
+            Ok(outcome) => {
+                let folder = outcome.unreadable.map(|u| join(&at, &u.rel.join("/")));
+                outcome.unstated.or(folder)
+            }
+            Err(_) => Some(at),
+        };
+        match failed {
+            Some(path) if self.is_gone(&path) => {
+                game.moving = true;
+                named
+            }
+            _ => false,
+        }
     }
 }
 

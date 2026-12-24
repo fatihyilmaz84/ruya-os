@@ -37,6 +37,8 @@ struct Tree {
     nodes: BTreeMap<String, Node>,
     /// Counts up with every change: the clock and the inodes.
     tick: i64,
+    /// The path that goes when the folder is listed the next time.
+    going: Option<(String, String)>,
 }
 
 /// The folder. Its root is `""`; the folders above an entry are made with it.
@@ -104,6 +106,11 @@ impl FakeFiles {
             .retain(|p, _| p != path && !p.starts_with(&below));
     }
 
+    /// Takes `path` away as soon as the names in `folder` were read, once.
+    pub fn take_away_after_list(&self, folder: &str, path: &str) {
+        self.tree().going = Some((folder.to_owned(), path.to_owned()));
+    }
+
     /// Every entry, by path.
     pub fn nodes(&self) -> BTreeMap<String, Node> {
         self.tree().nodes.clone()
@@ -160,6 +167,12 @@ impl ScanSource for FakeFiles {
             format!("{dir}/")
         };
         let nodes = self.nodes();
+        let mut tree = self.tree();
+        let going = tree.going.take_if(|(folder, _)| folder == dir);
+        drop(tree);
+        if let Some((_, path)) = going {
+            self.take_away(&path);
+        }
         let names = nodes
             .keys()
             .filter_map(|p| p.strip_prefix(&below))
