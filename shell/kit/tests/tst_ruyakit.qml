@@ -107,6 +107,8 @@ Item {
         }
     }
 
+    Text { id: boxedLine }
+
     SignalSpy { id: lineSpy; signalName: "textChanged" }
 
     TestCase {
@@ -126,12 +128,14 @@ Item {
         }
 
         // Values for the required properties of a type that has some (a theme set takes a theme's, a
-        // setting row its kind).
+        // setting row its kind, a line box its text).
         function requiredOf(name) {
             if (name === "SettingRow")
                 return { kind: "page" }
             if (name === "GameHeader")
                 return { topEdge: 78, shadeTop: 898 }
+            if (name === "LineBox")
+                return { line: boxedLine }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)

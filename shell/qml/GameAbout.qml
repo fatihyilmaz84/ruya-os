@@ -55,19 +55,24 @@ GlideBlock {
             y: Theme.spaceM * about.u
             width: Math.min(1200 * about.u, block.width - 2 * Theme.spaceL * about.u)
 
-            Text {
-                id: descriptionText
-                objectName: "aboutDescription"
+            LineBox {
+                line: descriptionText
                 width: parent.width
-                wrapMode: Text.Wrap
-                maximumLineCount: 6
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                lineHeight: 40 * about.u
-                lineHeightMode: Text.FixedHeight
-                text: about.description
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * about.u
+
+                Text {
+                    id: descriptionText
+                    objectName: "aboutDescription"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 6
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    lineHeight: 40 * about.u
+                    lineHeightMode: Text.FixedHeight
+                    text: about.description
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * about.u
+                }
             }
 
             Item {
@@ -75,33 +80,44 @@ GlideBlock {
                 height: Theme.spaceM * about.u
                 visible: about.notesShown
             }
-            Text {
-                objectName: "aboutNotesTitle"
+            LineBox {
+                line: notesTitle
                 width: parent.width
                 visible: about.notesShown
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                lineHeight: 40 * about.u
-                lineHeightMode: Text.FixedHeight
-                text: about.notesHeading
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * about.u
-                font.weight: Theme.weightDemiBold
+
+                Text {
+                    id: notesTitle
+                    objectName: "aboutNotesTitle"
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    lineHeight: 40 * about.u
+                    lineHeightMode: Text.FixedHeight
+                    text: about.notesHeading
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * about.u
+                    font.weight: Theme.weightDemiBold
+                }
             }
-            Text {
-                id: notesText
-                objectName: "aboutNotes"
+            LineBox {
+                line: notesText
                 width: parent.width
                 visible: about.notesShown
-                wrapMode: Text.Wrap
-                maximumLineCount: 4
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                lineHeight: 40 * about.u
-                lineHeightMode: Text.FixedHeight
-                text: about.notes
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * about.u
+
+                Text {
+                    id: notesText
+                    objectName: "aboutNotes"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    lineHeight: 40 * about.u
+                    lineHeightMode: Text.FixedHeight
+                    text: about.notes
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * about.u
+                }
             }
 
             Item {

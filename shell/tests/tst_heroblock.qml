@@ -60,20 +60,32 @@ Item {
         function test_the_note() {
             const hero = makeHero({ note: "Connect this game's drive." })
             const note = findChild(hero, "heroNote")
-            compare([note.y, note.lineCount], [118, 1])
-            compare(note.height, 36, "the design's line box, not the font's height")
-            compare(hero.height, 218 + 8 + note.height)
-            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134 + 8 + note.height)
+            compare([note.mapToItem(hero, 0, 0).y, note.lineCount], [118, 1])
+            compare(hero.height, 218 + 8 + 36)
+            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134 + 8 + 36)
             hero.note = "Connect the drive with your copy of ".repeat(6)
-            compare([note.lineCount, note.height], [2, 72])
-            hero.u = 2 / 3                  // 720p, where the font's own height is rounded up to 24 px or 25 px a line, by the platform
-            fuzzyCompare(note.height, 48, 0.01)
+            compare(note.lineCount, 2)
+            compare(hero.height, 218 + 8 + 72)
+            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134 + 8 + 72)
+            hero.u = 2 / 3                  // 720p
+            fuzzyCompare(hero.height, (218 + 8 + 72) * 2 / 3, 0.01)
             hero.u = 1
             hero.noteLines = 1
             compare(note.lineCount, 1)
             verify(note.truncated)
             hero.note = ""
             compare(hero.height, 218)
+        }
+
+        // The layout counts lines of 36, whatever the font needs: on Linux one line of `typeBody` is 37 px high by itself.
+        function test_the_note_takes_its_line_box_not_the_fonts_height() {
+            const hero = makeHero({ note: "Connect this game's drive." })
+            const note = findChild(hero, "heroNote")
+            note.font.pixelSize = 40
+            verify(note.height > 36, "a font higher than the line box: " + note.height)
+            compare(note.lineCount, 1)
+            compare(hero.height, 218 + 8 + 36)
+            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134 + 8 + 36)
         }
 
         function test_a_tap_on_the_dimmed_play_is_blocked_once() {
