@@ -991,7 +991,7 @@ mod tests {
         });
         let looks = if listed { failing.min(3) + 1 } else { 1 };
         for _ in 0..looks {
-            told.recv().unwrap();
+            told.recv_timeout(Duration::from_secs(20)).expect("a look");
         }
         let more = told.recv_timeout(Duration::from_millis(50));
         assert!(more.is_err(), "{failing} failing: {more:?}");
