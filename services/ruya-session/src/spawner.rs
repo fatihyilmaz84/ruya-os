@@ -4045,8 +4045,9 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
             "StateDirectoryMode=0700".to_owned(),
         ];
         let list = vec![
-            format!("BindReadOnlyPaths=-{home}/.var/app"),
-            format!("BindReadOnlyPaths=-{home}/.local/state/ruyaos/saves"),
+            // Where ruya-store removes them, too.
+            format!("BindReadOnlyPaths=-{home}/{}", ruya_saves_format::APPS),
+            format!("BindReadOnlyPaths=-{home}/{}", ruya_saves_format::STORES),
         ];
         let app = format!("BindReadOnlyPaths={home}/.var/app/org.example.Racer");
         let version = [vec![app], state.to_vec()].concat();

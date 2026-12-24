@@ -52,6 +52,13 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
             [this](quint64 call, const QString &status, const QList<QVariantMap> &locations) {
         emit locationsFinished(call, status, records(locations));
     });
+    connect(m_backend.get(), &GameDataBackend::locationDrivesFinished, this,
+            [this](quint64 call, const QString &status, const QList<QVariantMap> &drives) {
+        emit locationDrivesFinished(call, status, records(drives));
+    });
+    connect(m_backend.get(), &GameDataBackend::addLocationFinished, this, &GameData::addLocationFinished);
+    connect(m_backend.get(), &GameDataBackend::removeLocationFinished, this, &GameData::removeLocationFinished);
+    connect(m_backend.get(), &GameDataBackend::locationsChanged, this, &GameData::locationsChanged);
     connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
     connect(m_backend.get(), &GameDataBackend::jobChanged, this, [this](const GameDataJob &job) {
         m_book.changed(job);
@@ -77,6 +84,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     connect(m_backend.get(), &GameDataBackend::serviceStarted, this, [this] {
         refreshJobs();
         readImportAvailable();
+        emit locationsChanged();
     });
     connect(m_backend.get(), &GameDataBackend::importAvailableChanged, this, [this](bool available) {
         m_availableCall = 0;
@@ -260,6 +268,27 @@ quint64 GameData::listLocations()
     return call;
 }
 
+quint64 GameData::locationDrives()
+{
+    const quint64 call = ++m_calls;
+    m_backend->locationDrives(call);
+    return call;
+}
+
+quint64 GameData::addLocation(const QString &volume)
+{
+    const quint64 call = ++m_calls;
+    m_backend->addLocation(call, volume, activeProfile());
+    return call;
+}
+
+quint64 GameData::removeLocation(const QString &location)
+{
+    const quint64 call = ++m_calls;
+    m_backend->removeLocation(call, location);
+    return call;
+}
+
 QVariantMap GameData::job(const QString &id) const
 {
     const GameDataJob *job = id.isEmpty() ? nullptr : m_book.find(id);
@@ -305,6 +334,12 @@ void GameData::mockUnplug(const QString &volume)
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->unplug(volume);
+}
+
+void GameData::mockSetDrives(const QVariantMap &drives)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setDrives(drives);
 }
 
 void GameData::mockSetFree(double bytes)

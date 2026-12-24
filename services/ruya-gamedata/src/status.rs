@@ -8,22 +8,37 @@ pub enum Status {
     /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1384); in the header already, because
     /// ruya-platform's manager door forwards it.
     NotAllowed,
-    /// Delete, FixMatch, SetSystem: an import job or another change holds the collection (`Shared::try_job`).
+    /// Delete, FixMatch, SetSystem, AddLocation, RemoveLocation: an import job or another change holds the collection (`Shared::try_job`).
     Busy,
     /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7).
     Unavailable,
+    /// AddLocation: the drive's file system keeps no location.
+    Unsupported,
+    /// AddLocation: nothing can be written to the drive.
+    ReadOnly,
+    /// AddLocation: another drive that is plugged in has the location.
+    Twin,
+    /// AddLocation: the drive is full.
+    NoSpace,
+    /// AddLocation: the index holds as many locations as it may (`index::MAX_PLACES`).
+    LimitReached,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 7] = [
+    pub const ALL: [Status; 12] = [
         Status::Ok,
         Status::InvalidArgument,
         Status::NotFound,
         Status::NotAllowed,
         Status::Busy,
         Status::Unavailable,
+        Status::Unsupported,
+        Status::ReadOnly,
+        Status::Twin,
+        Status::NoSpace,
+        Status::LimitReached,
         Status::Failed,
     ];
 
@@ -35,6 +50,11 @@ impl Status {
             Status::NotAllowed => "not-allowed",
             Status::Busy => "busy",
             Status::Unavailable => "unavailable",
+            Status::Unsupported => "unsupported",
+            Status::ReadOnly => "read-only",
+            Status::Twin => "twin",
+            Status::NoSpace => "no-space",
+            Status::LimitReached => "limit-reached",
             Status::Failed => "failed",
         }
     }

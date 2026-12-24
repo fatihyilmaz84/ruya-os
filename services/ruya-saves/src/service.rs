@@ -179,6 +179,9 @@ pub struct Saves {
 
     /// The apps whose saves went while the run that is out worked.
     forgotten: BTreeSet<String>,
+    /// The apps whose saves went: until one starts again (it was installed anew) it gets no version, and what a list
+    /// still found of it, while it was being removed, is not taken in.
+    gone: BTreeSet<String>,
     /// Until then no page asks for a list: the last ones failed.
     rest: Option<Instant>,
 
@@ -214,6 +217,7 @@ impl Saves {
             overdue: BTreeSet::new(),
             trimmed: None,
             forgotten: BTreeSet::new(),
+            gone: BTreeSet::new(),
             rest: None,
             effects: Vec::new(),
         }
@@ -258,6 +262,7 @@ impl Saves {
         self.skip = skip.into_iter().collect();
         self.running = running.into_iter().collect();
         self.versions.retain(|app, _| !self.running.contains(app));
+        self.gone.retain(|app| !self.running.contains(app));
         // A run that was taken went with the ruya-session that took it.
         if let Some(run) = self.run.take_if(|run| run.taken) {
             self.lost(run, now);
@@ -273,6 +278,7 @@ impl Saves {
     pub fn app_started(&mut self, profile: &str, app: &str, now: Now) -> Result<(), Status> {
         self.check(profile, app)?;
         self.running.insert(app.to_owned());
+        self.gone.remove(app);
         self.versions.remove(app);
         let keeps = |j: &&Job| j.app == app && j.kind == Kind::Keep;
         let kept: Vec<u64> = self.jobs.waiting().filter(keeps).map(|j| j.n).collect();
@@ -298,7 +304,8 @@ impl Saves {
         self.check(profile, app)?;
         self.running.remove(app);
         self.tell_games_of(app);
-        if !self.skip.contains(app) {
+        // One that ran while it was uninstalled, or whose end is told late, has nothing to keep.
+        if !self.skip.contains(app) && !self.gone.contains(app) {
             let asked = if clean { Asked::Played } else { Asked::Crashed };
             self.versions.insert(app.to_owned(), asked);
             self.fresh = false;
@@ -379,6 +386,7 @@ impl Saves {
         if !valid_session_app_id(app) {
             return Err(Status::InvalidArgument);
         }
+        self.gone.insert(app.to_owned());
         self.versions.remove(app);
         self.overdue.remove(app);
         if self.later_is_of(app, |_| true) {
@@ -779,7 +787,9 @@ impl Saves {
 
     fn finish(&mut self, run: Run, outcome: Outcome, known: Option<i64>, now: Now) {
         self.take_over(run, outcome, known, now);
-        for app in std::mem::take(&mut self.forgotten) {
+        let mut gone = std::mem::take(&mut self.forgotten);
+        gone.extend(self.gone.iter().cloned());
+        for app in gone {
             self.versions.remove(&app);
             self.overdue.remove(&app);
             let changes = self.catalogue.forget(&app);

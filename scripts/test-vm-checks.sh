@@ -5988,7 +5988,7 @@ if tool == "busctl":
     def disk_uuid():
         disk_p = os.path.join(rt, "ntfs-disk")
         disk = open(disk_p, "rb").read(32) if os.path.exists(disk_p) else b""
-        return disk[11:20].decode() if disk[3:8] == b"EXFAT" else ""
+        return disk[11:20].decode() if disk[3:8] == b"EXFAT" else "6257-3969" if disk[3:8] in (b"MSDOS", b"NTFS ") else ""
     def location():
         path = os.path.join(rt, "state", "index.json")
         doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
@@ -6007,6 +6007,11 @@ if tool == "busctl":
         disk_p = os.path.join(rt, "ntfs-disk")
         disk = open(disk_p, "rb").read(16384) if os.path.exists(disk_p) else b""
         ram_label = "RUYARAMDISK"
+        # RUY-2235 (drive-location): the drive that went (modprobe -r) comes back with its files.
+        kept, saved, folder = (os.path.join(rt, "drive-kept"), os.path.join(rt, "work", "ram-saved.img"), os.path.join(os.environ["ROMS_MEDIA"], "NTFS"))
+        if disk and os.path.isdir(kept) and os.path.exists(saved) and open(saved, "rb").read(32) == disk[:32]:
+            os.rmdir(folder)
+            os.rename(kept, folder)
         if disk[3:8] in (b"EXFAT", b"MSDOS"):
             # RUY-2233 (drive-access): as mkfs.exfat and mkfs.vfat mark theirs.
             open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
@@ -6052,9 +6057,21 @@ if tool == "busctl":
         print(" ".join(['saa{sv} "ok" 2'] + ['2 "id" s "%s"%s' % (i, tokens_of(i, "art_managed" in bugs)) for i in art_ids[1:]]))
         sys.exit(0)
     place, there = location()
+    def drive_unseen():
+        # loc_late: the service sees the volume a moment after Devices1 lists it, each time it is plugged in: the first
+        # call that needs it finds it not there, be it AddLocation or the location's `present`.
+        if "loc_late" not in bugs or not disk_uuid():
+            return False
+        late, plugs = os.path.join(rt, "loc-late"), open(os.path.join(rt, "modprobe-log")).read()
+        if os.path.exists(late) and open(late).read() == plugs:
+            return False
+        open(late, "w").write(plugs)
+        return True
     if member == "ListLocations" and place:
+        there = there and not drive_unseen()
         inside = {"id": var("s", "internal"), "present": var("b", True)}
-        drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False), "entries": var("u", 1),
+        drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False),
+                 "entries": var("u", len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8")).get("entries", []))),
                  "free": var("t", 1 << 20 if there and "attach_no_free" not in bugs else 0)}
         print(json.dumps(var("saa{sv}", ["ok", [inside] if "attach_unlisted" in bugs and not there else [inside, drive]])))
         sys.exit(0)
@@ -6065,6 +6082,59 @@ if tool == "busctl":
         sys.exit(0)
     if member == "Delete" and place:
         print('sas "ok" 1 "%s"' % args[-1] if there or "attach_deletes" in bugs else 'sas "unavailable" 0')
+        sys.exit(0)
+    if member == "LocationDrives" and "--json=short" in args:
+        # RUY-2235 (drive-location): the one drive. loc_state: it is never "added".
+        added = there and "loc_state" not in bugs
+        drive = {"volume": var("s", "ram-1" if os.path.exists(os.path.join(rt, "ntfs-disk")) and open(os.path.join(rt, "ntfs-disk"), "rb").read(8)[3:7] != b"NTFS" else "ntfs-1"),
+                 "location": var("s", place["id"] if added else ""), "state": var("s", "added" if added else "free")}
+        print(json.dumps(var("saa{sv}", ["ok", [drive]])))
+        sys.exit(0)
+    if member == "ListLocations" and "--json=short" in args:
+        print(json.dumps(var("saa{sv}", ["ok", [{"id": var("s", "internal"), "present": var("b", True)}]])))
+        sys.exit(0)
+    if member in ("AddLocation", "RemoveLocation") and who == "ruya-shell" and "shell_denied" not in bugs:
+        # RUY-2235: the marker is on the drive and the index names it. loc_refused: failed; loc_new_id: another id each time;
+        # loc_no_marker: none is written; loc_touches: a file of the player's changes; loc_absent: Remove wants the drive;
+        # loc_remove_wipes: Remove takes the marker; loc_remove_keeps: the location stays.
+        rest = args[args.index(member) + 1:]
+        path = os.path.join(rt, "state", "index.json")
+        doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"version": 1, "entries": []}
+        home = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "RuyaOS", "ROMs")
+        marker = os.path.join(home, "ruyaos-location.json")
+        if member == "AddLocation":
+            if drive_unseen() or rest[1] not in ("ram-1", "ntfs-1") or not disk_uuid():
+                print('sss "not-found" "" ""')
+                sys.exit(0)
+            if "loc_refused" in bugs:
+                print('sss "failed" "" ""')
+                sys.exit(0)
+            made = os.path.join(rt, "loc-made")
+            if os.path.exists(marker) and "loc_new_id" not in bugs:
+                eid = json.load(open(marker))["id"]
+            else:
+                open(made, "a").write("x")
+                eid = "10c%029x" % os.path.getsize(made)
+            os.makedirs(home, exist_ok=True)
+            if "loc_no_marker" not in bugs:
+                json.dump({"version": 1, "id": eid}, open(marker, "w"))
+            if "loc_touches" in bugs:
+                open(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "Photos", "one.jpg"), "a").write("!")
+            doc["locations"] = [{"id": eid, "name": "check", "fs_uuid": disk_uuid()}]
+            print('sss "ok" "%s" ""' % eid)
+        elif rest[1] not in [l["id"] for l in doc.get("locations", [])]:
+            print('s "not-found"')
+            sys.exit(0)
+        elif not there and "loc_absent" in bugs:
+            print('s "unavailable"')
+            sys.exit(0)
+        else:
+            if "loc_remove_keeps" not in bugs:
+                doc["locations"] = []
+            if there and "loc_remove_wipes" in bugs:
+                os.remove(marker)
+            print('s "ok"')
+        json.dump(doc, open(path, "w", encoding="utf-8"))
         sys.exit(0)
     if member in ("OpenArt", "DeleteArtwork"):
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "art_platform_denied" not in bugs) or (who == "1000" and "art_profile_calls" in bugs)
@@ -6359,12 +6429,14 @@ if tool == "busctl":
     elif member == "OpenEntry":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         print('sa(sh) "invalid-argument" 0' if allowed else denied)
-    elif member in ("Delete", "Move", "AddLocation", "RemoveLocation"):
-        # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Delete is built, the other three are not.
+    elif member in ("Delete", "Move", "LocationDrives", "AddLocation", "RemoveLocation"):
+        # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Move is not built.
         allowed = (who == "root" or (who == "ruya-shell" and "shell_denied" not in bugs)
                    or (who == "ruya-platform" and member == "Delete" and "platform_delete" in bugs))
         if not allowed:
             print(denied)
+        elif member == "LocationDrives":
+            print('saa{sv} "ok" 0')
         elif member != "Delete":
             print("Call failed: Unknown method '%s'" % member)
         else:
@@ -6870,7 +6942,9 @@ case ",\$FAKE_BUG,:\$1" in
     *,ntfs_busy,*:-r) if [ "\$(grep -c '^-r' "$rt/modprobe-log")" -le 2 ]; then echo "modprobe: FATAL: Module scsi_debug is in use." >&2; exit 1; fi
         rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
     *,ntfs_lingers,*:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"; echo 4 > "$rt/ntfs-old" ;;
-    *:-r) rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS" ;;
+    *:-r) rm -rf "$rt/ntfs-disk" "$rt/drive-kept"
+        # A kept volume (ram_save) keeps its files (RUY-2235).
+        if [ -e "$rt/work/ram-saved.img" ]; then mv "$rt/media/ruya-shell/NTFS" "$rt/drive-kept"; else rm -rf "$rt/media/ruya-shell/NTFS"; fi ;;
     *) mkdir -p "$rt/media/ruya-shell/NTFS"; : > "$rt/ntfs-disk" ;;
 esac
 SHIMEOF
@@ -6935,7 +7009,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7593,6 +7667,37 @@ mkdir -p "$rt/proc/100/fd"; ln -sfn "$rt/media/ruya-shell/NTFS/RuyaOS/ROMs" "$rt
 expect_contains "roms drive-attach: a folder of the drive kept open FAILs" "$(roms drive-attach)" "FAIL: at the service's start, the service holds 1 files open on the drive"
 rm -rf "$rt/proc/100/fd" "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 
+#@@ section roms-drive-location uses roms-fake
+# RUY-2235: drive-location, a location is added on an exFAT, a FAT and an NTFS drive, goes, comes back and is removed.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms drive-location)"
+for name in exFAT FAT "clean NTFS"; do
+    for want in "the $name volume was never added: LocationDrives says free" "$name, added, AddLocation answers ok and location 10c" \
+        "$name, added again, AddLocation answers ok and the same location 10c" "$name, unplugged, the location is listed, not present" \
+        "$name, plugged in again, the location is present" "$name, plugged in and added again, LocationDrives says added" \
+        "$name, removed while unplugged, RemoveLocation answers ok" "$name, removed while unplugged, the location is gone from the list" \
+        "$name, back after it was removed, LocationDrives says free" "$name, added after it was removed, AddLocation answers ok and the same location 10c" \
+        "$name, removed while plugged in, the marker on the drive has its id" "$name, removed while plugged in, the player's files on the drive are the same"; do
+        expect_contains "roms drive-location: $want" "$out" "PASS: $want"
+    done
+done
+expect_contains "roms drive-location: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-location: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-location: the disk, the kept volume and the location are gone afterwards" || fail "roms drive-location: left the disk, the kept volume or its location"
+out="$(FAKE_BUG=loc_late roms drive-location)"
+expect_contains "roms drive-location: a volume the service sees a moment later is added" "$out" "PASS: exFAT, added, AddLocation answers ok"
+expect_contains "roms drive-location: a service that sees volumes later ends passed" "$out" "ALL CHECKS PASSED"
+[ -s "$rt/loc-late" ] && pass "roms drive-location: the late service did answer not-found first" || fail "roms drive-location: the late service never answered not-found"
+for case in "loc_refused:FAIL: exFAT, added, AddLocation answers 'sss \"failed\"" "loc_new_id:FAIL: FAT, added again, AddLocation answers" \
+    "loc_no_marker:FAIL: exFAT, added, the marker on the drive has its id" "loc_state:FAIL: exFAT, added, LocationDrives says added" \
+    "loc_touches:FAIL: clean NTFS, added, the player's files changed" "loc_absent:FAIL: exFAT, removed while unplugged, RemoveLocation answers ok" \
+    "loc_remove_wipes:FAIL: exFAT, removed while plugged in, the marker on the drive has its id" \
+    "loc_remove_keeps:FAIL: exFAT, removed while unplugged, the location is still listed"; do
+    roms_case drive-location "$case"
+done
+rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS"
+
 #@@ section roms-room uses roms-fake
 # RUY-2204: room, a big game's import measured while the mover files it.
 out="$(roms room)"
@@ -7643,7 +7748,8 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
 for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
     "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
-    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
+    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-platform may not call LocationDrives" "PASS: ruya-shell may call LocationDrives" \
+    "PASS: ruya-shell may call AddLocation" "PASS: ruya-shell may call RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \
     "PASS: ListLocations counts the one game" "PASS: and the two entries that need a system apart" \
@@ -8354,7 +8460,7 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
 done
 expect_contains "saves: an unknown mode prints the usage" "$(saves other)" "usage:"
 #@@ section saves-runs
-# RUY-146: vm-saves-check.sh versions, cut and after against a fake of ruya-session, ruya-saves and the agent: one Python
+# RUY-146, RUY-2244: vm-saves-check.sh versions, uninstall, cut and after against a fake of ruya-session, ruya-saves and the agent: one Python
 # file over every tool the check calls, which keeps the home, the cgroups and /proc in a temp folder. FAKE_BUG breaks one
 # fact. The manifests are real files and the inotify watch is the check's own.
 echo "== vm-saves-check.sh versions, cut, after: the runs of the saves agent (RUY-146) =="
@@ -8366,7 +8472,8 @@ world = os.environ["FAKE_WORLD"]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 tool, args = sys.argv[1], sys.argv[2:]
 home = world + "/homes/ruya-p1"
-apps, stores = home + "/.var/app/", home + "/.local/state/ruyaos/saves/"
+saved = ".local/state/ruyaos/saves/"
+apps, stores = home + "/.var/app/", home + "/" + saved
 units = world + "/cgroup/user.slice/user-1500.slice/user@1500.service/app.slice/"
 state_file = world + "/state.json"
 try:
@@ -8391,6 +8498,29 @@ def held_unit(app):
 def ended(app, reason):
     if "none" not in bugs:
         version(app, "found" if "reason" in bugs else reason)
+
+def store(method, rest):  # Store1
+    if method == "ListJobs":
+        print('{"type":"aa{sv}","data":[[{"state":{"type":"s","data":"finished"},"id":{"type":"s","data":"job-1"}}]]}')
+    if method != "Uninstall":
+        return
+    app, delete = rest[1], rest[2] == "true"
+    print('{"type":"ss","data":["ok","job-1"]}')
+    if "stuck" not in bugs:
+        shutil.rmtree(world + "/deploys/" + app)
+    first, last = home + "/", world + "/homes/ruya-saves-check/"
+    gone = [first + ".var/app/", first + saved, last + saved] if delete else []
+    if delete and "kept" in bugs:
+        gone = gone[:1]
+    if delete and "onehome" in bugs:
+        gone = gone[:2]
+    if not delete and "always" in bugs:
+        gone = [first + saved]
+    for folder in gone:
+        shutil.rmtree(folder + app)
+        if "greedy" in bugs:
+            shutil.rmtree(folder + "@FIXTURE_NS@.TestSavesOther", ignore_errors=True)
+    state["back"] = delete and "back" in bugs
 
 def session(method, rest):
     if method == "ListRunning":
@@ -8435,6 +8565,9 @@ if tool == "busctl":
     elif "org.ruyaos.Session1" in args:
         at = args.index("call") + 4
         session(args[at], args[at + 2:])
+    elif "org.ruyaos.Store1" in args:
+        at = args.index("call") + 4
+        store(args[at], args[at + 1:])
     else:  # ListGames, which starts the service: it is told who is signed in, and lists
         if not state["service"]:
             state["service"] = True
@@ -8444,7 +8577,10 @@ if tool == "busctl":
             for app in os.listdir(apps):
                 if app != "com.valvesoftware.Steam" or "walks" in bugs:
                     os.listdir(apps + app + "/data")
-        print('suaa{sv}aa{sv}a{sv} "ok" 0 0 0 1 "known" b %s' % ("false" if "untold" in bugs else "true"))
+        print('suaa{sv}aa{sv}a{sv} "ok" 0 0 0 1 "known" b %s%s' % ("false" if "untold" in bugs else "true",
+                                                                   ' "@FIXTURE_NS@.TestSavesGame"' if "listed" in bugs else ""))
+        if state.pop("back", False):  # a run that came late
+            version("@FIXTURE_NS@.TestSavesGame", "played")
 elif tool == "systemctl":
     if "stop" in args:
         state["service"] = False
@@ -8468,6 +8604,10 @@ elif tool == "nsenter":
 elif tool == "flatpak":
     if args[0] == "install" and "noinstall" in bugs:
         sys.exit("error: no space")
+    if args[0] == "install":
+        for app in args:
+            if "TestSaves" in app:
+                os.makedirs(world + "/deploys/" + app, exist_ok=True)
 elif tool == "sync":  # how many versions there are, and what is flushed
     made = os.path.join(stores, "@FIXTURE_NS@.TestSavesGame", "versions")
     with open(world + "/syncs", "a", encoding="utf-8", newline="\n") as f:
@@ -8498,7 +8638,7 @@ cp "$sr/bin/setpriv" "$sr/bin/runuser"
 chmod +x "$sr/bin/"*
 saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
     FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
-        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
         SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
 }
 fresh_world() {
@@ -8534,6 +8674,30 @@ for case in "noinstall:FAIL: cannot install the test apps" "none:FAIL: no versio
     expect_contains "saves versions: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "saves versions: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+fresh_world
+out="$(saves_runs uninstall)"
+for want in "PASS: two homes have versions, one of them no folder of the app" "PASS: the game is uninstalled" "PASS: its data and its versions stay" \
+    "PASS: the game is uninstalled again" "PASS: no data and no version is left in either home" "PASS: ruya-saves does not list it" \
+    "PASS: and nothing of it comes back" "PASS: the other app's data and versions stay" "ALL CHECKS PASSED"; do
+    expect_contains "saves uninstall: $want" "$out" "$want"
+done
+expect_lacks "saves uninstall: no FAIL when all is well" "$out" "FAIL"
+left="$(find "$sr/world/homes" "$sr/world/work" -mindepth 1 2>/dev/null | grep -E 'TestSaves|ruya-saves-check|/work')"
+expect_contains "saves uninstall: it leaves nothing behind" "left:$left." "left:."
+for case in "none:FAIL: @FIXTURE_NS@.TestSavesGame has no version after its end" "stuck:FAIL: the game was not uninstalled" \
+    "always:FAIL: without the switch only 'data second ' is left" "kept:FAIL: with the switch this is left: 'versions second '" \
+    "onehome:FAIL: with the switch this is left: 'second '" "listed:FAIL: ruya-saves still lists it" "back:FAIL: it came back: 'versions '" \
+    "greedy:FAIL: of the other app only '' is left"; do
+    fresh_world
+    out="$(FAKE_BUG="${case%%:*}" saves_runs uninstall)"
+    want="${case#*:}"
+    expect_contains "saves uninstall: ${case%%:*} FAILs" "$out" "${want//@FIXTURE_NS@/$fixture_ns}"
+    expect_contains "saves uninstall: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+fresh_world
+mkdir -p "$sr/world/homes/ruya-saves-check/mine"
+expect_contains "saves uninstall: a second home that is there is not touched" "$(saves_runs uninstall)$(ls "$sr/world/homes/ruya-saves-check")" "is there already"
+[ -d "$sr/world/homes/ruya-saves-check/mine" ] && pass "saves uninstall: and it stays" || fail "saves uninstall: it removed a home it did not make"
 fresh_world
 expect_contains "saves versions: nobody signed in is not run" "$(FAKE_BUG=nobody saves_runs versions)" "SAVES CHECK NOT RUN: nobody is signed in"
 expect_contains "saves after: without a cut it is not run" "$(saves_runs after)" "SAVES CHECK NOT RUN: run 'cut' first"

@@ -46,9 +46,9 @@ use async_channel::Receiver;
 use zbus::{Connection, MessageStream};
 
 use crate::dbus::{lock, owner_rule, Shared};
-use crate::runner_choice::ask_within;
 use crate::session::{LifecycleEvent, LifecycleNotice};
 use crate::spawner::ScopeLister;
+use ruya_bus::call::ask_within;
 
 pub const PLATFORM_NAME: &str = "org.ruyaos.Platform1";
 pub const PLATFORM_PATH: &str = "/org/ruyaos/Platform1";

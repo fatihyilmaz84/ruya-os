@@ -10,14 +10,11 @@ use ruya_fs::{Dir, Kind, Space};
 use ruya_ids::ENTRY_ID_BYTES;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::limits::{MAX_APPS, MAX_DEPTH};
+use ruya_saves_format::{APPS, STORES};
 
 use crate::run::Apps;
 use crate::store::Store;
 
-/// The apps' folders below the profile's home.
-const APPS: &str = ".var/app";
-/// The stores below it: where `StateDirectory=ruyaos/saves/<app-id>` of the agent's unit is.
-const STORES: &str = ".local/state/ruyaos/saves";
 /// The folders in a store above those of a version's files: `versions/<version>/data`.
 const ABOVE_FILES: usize = 3;
 

@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-lite = "2"
+async-io = "2"  # the limit of a call; already in the tree through zbus
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"  # sigwait: a stop is taken by a thread, not by a handler (already in the tree)

@@ -87,6 +87,11 @@ impl Plan {
         }
     }
 
+    /// Whether a kept set is one of the entries `ids`.
+    pub(crate) fn names(&self, ids: &[String]) -> bool {
+        self.kept.iter().any(|s| ids.contains(&s.id))
+    }
+
     /// Write the kept sets and `own`, before anything of `own` is touched.
     pub(crate) fn write(&self, store: &mut dyn StateStore, own: &[PendingSet]) -> io::Result<()> {
         let pending: Vec<PendingSet> = self.kept.iter().chain(own).cloned().collect();

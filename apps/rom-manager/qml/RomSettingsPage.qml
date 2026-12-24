@@ -75,7 +75,12 @@ RomPage {
         const record = settings.internal
         if (!record)
             return noFigure
-        const written = key === "entries" || key === "needs_system" ? Number(record[key]).toLocaleString(Qt.locale(), "f", 0) : Format.bytes(record[key])
+        return key === "entries" ? countText(record[key]) : writtenText(Format.bytes(record[key]))
+    }
+    function countText(count) {
+        return writtenText(Number(count).toLocaleString(Qt.locale(), "f", 0))
+    }
+    function writtenText(written) {
         return qsTr("%1", "A storage figure, a count or a size, already written for the language").arg(written)
     }
 
@@ -212,7 +217,7 @@ RomPage {
             u: page.u
             visible: page.settings.needsSystem > 0
             label: qsTr("Needs a system")
-            value: page.figureText("needs_system")
+            value: page.countText(page.settings.needsSystem)
         }
         SettingRow {
             objectName: "storageUsed"

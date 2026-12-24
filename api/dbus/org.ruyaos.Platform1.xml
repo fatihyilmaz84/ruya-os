@@ -998,8 +998,8 @@
     </signal>
 
     <!-- List the locations again: the `present` or `read_only` of one changed, as its drive came or
-         went, or the console's collection service started again (then also while "internal" is the
-         only location, which it is until one can be added). -->
+         went, one was added or removed, or the console's collection service started again (then also
+         while "internal" is the only location). -->
     <signal name="LocationsChanged">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
