@@ -258,9 +258,10 @@ Item {
         function test_a_on_the_marked_section(data) {
             start()
             const holder = cardIn(data.section)
-            open({ id: tc.puzzle })
+            press(data.section)
+            stands()
             if (data.two)
-                open({ appId: tc.racer })
+                open({ appId: "org.example.Chess" })
             keyClick(Qt.Key_Up)
             compare(nav().currentKey, data.section)
             keyClick(Qt.Key_Return)
@@ -321,7 +322,7 @@ Item {
         }
 
         readonly property string longError: "This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working."
-        readonly property var states: [
+        readonly property var pageStates: [
             { name: "not installed", params: { appId: tc.racer } },
             { name: "a job", params: { appId: tc.racer }, before: () => {
                 Store.install(tc.racer)
@@ -356,7 +357,7 @@ Item {
 
         function test_the_header_stays_below_the_bar_data() {
             const rows = []
-            for (const state of tc.states)
+            for (const state of tc.pageStates)
                 for (const lang of ["en", "tr"])
                     rows.push({ tag: state.name + ", " + lang, state: state, lang: lang })
             return rows
@@ -388,7 +389,7 @@ Item {
 
         function test_every_block_stays_below_the_bar_data() {
             const rows = []
-            for (const state of tc.states.filter(s => ["not installed", "update", "steam", "play", "needs a copy"].includes(s.name)))
+            for (const state of tc.pageStates.filter(s => ["not installed", "update", "steam", "play", "needs a copy"].includes(s.name)))
                 for (const lang of ["en", "tr"])
                     for (const ui of [100, 125, 150, 200])
                         for (const overscan of [0, 0.05])
