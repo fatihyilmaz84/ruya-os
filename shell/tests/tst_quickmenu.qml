@@ -280,6 +280,10 @@ Item {
         }
 
         // At most five focus stops and no scrolling, at the sizes a TV is driven at (layout A, owner 2026-11-12).
+        // Until its last row exists a ListView's `contentHeight` is an estimate from the rows it has.
+        function allRowsBuilt(list) {
+            tryVerify(() => list.itemAtIndex(list.count - 1) !== null, 2000, "the last of " + list.count + " rows is built")
+        }
         function test_the_hub_fits_on_one_screen_data() {
             return [{ tag: "720p", parentItem: host }, { tag: "1080p", parentItem: bigHost }]
         }
@@ -294,6 +298,7 @@ Item {
             verify(list.count <= 5, "at most five focus stops: " + list.count)
             compare(list.count, 5, "the full Hub (a game, two others) is measured")
             tryCompare(menu, "settled", true)
+            allRowsBuilt(list)
             verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
             verify(!find("hubMoreBelow").needed && !find("hubMoreAbove").needed, "no scroll cue")
             const top = panel.mapToItem(tc.shell, 0, 0).y
@@ -332,6 +337,7 @@ Item {
             const list = find("systemActions")
             compare(menu.itemKeys.length, 7, "Quiet mode, four items, Clear all, See all")
             compare(list.count, 7)
+            allRowsBuilt(list)
             verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
             verify(!find("hubMoreBelow").needed && !find("hubMoreAbove").needed, "no scroll cue")
             const panel = find("guidePanel")
