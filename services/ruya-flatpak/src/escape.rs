@@ -1,5 +1,5 @@
-//! The sandbox floor (ADR-048 A15 amendment (b), (g), (i) and (n); RUY-1482, RUY-1512,
-//! RUY-2219): which entries of
+//! The sandbox floor (ADR-048 A15 amendment (b), (g), (i), (n) and (o); RUY-1482, RUY-1512,
+//! RUY-2219, RUY-2223): which entries of
 //! a Flatpak metadata or override keyfile reach code outside the sandbox. The classes below are the
 //! one source. The global override (`flatpak_global_denies`) is their finite projection: every bare
 //! token Flatpak accepts ([`FLATPAK_TOKENS`]) that escapes in every mode, in the form Flatpak
@@ -12,15 +12,22 @@
 //! The classes (each spelling with its mode, a later entry never saving an earlier one):
 //! - every `xdg-run` entry (bare, `xdg-run/`, any subpath), in any mode, except the baseline's
 //!   exact [`RUN_KEEP`] tokens and a clean `xdg-run/app/<x>...`;
-//! - every absolute path under `/run` or `/var/run`, in any mode, except an exact [`RUN_KEEP`]
+//! - every absolute path under `/run` or `/var/run` (`/var/lock` is `/run/lock`), in any mode, except an exact [`RUN_KEEP`]
 //!   token, [`REMOVABLE_MEDIA`] and below in any mode, and [`RUN_DATA_RO`] and below read-only;
-//!   both exceptions only for a clean spelling (no `.`, `..` or empty component);
+//!   both exceptions only for a clean spelling (no `.`, `..` or empty component) and, on a drive,
+//!   down to its own folder;
 //! - a path that contains one of those (`/`, `/var`), in any mode;
 //! - `host`, `host-os`, `host-root` and every spelling of `home` (`~`, `~/`, `home/`), in any mode;
 //! - what holds other apps' data (amendment (n)), in any mode: `~/.var` and below, `~/.local`,
 //!   `~/.local/state` and `xdg-state` and below, `/home` and `/var/home` and below, and `/sysroot`
 //!   and `/ostree` and below (the disk itself: `/var/home` is also
 //!   `/sysroot/ostree/deploy/<os>/var/home`);
+//! - what lies below a folder an app can write (amendment (o)), in any mode: below an XDG user
+//!   folder, below a home folder without a dot (`~/Games/x`), below a drive
+//!   (`/run/media/<user>/<label>`), below `/tmp`, `/var/tmp`, `/media`, `/mnt` and `/var/mnt`, and
+//!   below `xdg-run/app/<id>`. The folders themselves stay: a grant is a root;
+//! - every writable entry at `/sys` or below (amendment (o) point 7): the profile user can write
+//!   its own cgroups there;
 //! - the console's own folders in a home, in any mode: `ruyaos` or `ruya-*` directly under the
 //!   config, data or cache folder, and below;
 //! - the bare config and data folders (`xdg-config`, `~/.config`, `xdg-data`, `~/.local/share`),
@@ -30,7 +37,7 @@
 //! - any entry with a `..` component, in any mode (it can lead anywhere);
 //! - any entry with a `\` (Flatpak and GKeyFile unescape it: not classified, fail closed);
 //! - every relative token the allow-list does not name (a token Flatpak learns later): kept are
-//!   only `host-etc`, the XDG user folders (`xdg-download`, ...), home subpaths, and the read-only
+//!   only `host-etc`, the XDG user folders (`xdg-download`, ...), home folders, and the read-only
 //!   or `xdg-run/app` entries above;
 //! - the session bus `sockets` the global denies;
 //! - every `[Session Bus Policy]` name that talks to or owns a denied name, a wildcard
@@ -43,10 +50,14 @@
 //! Flatpak stores it, and the tokens Flatpak refuses; [`filesystem_escapes`] and [`bus_escapes`]
 //! name every escape (a positive per-app entry would beat the global one), the refused tokens
 //! included (fail closed: a later Flatpak that accepts one again is still an escape here).
+//!
+//! Amendment (o) adds two readings of a metadata: [`private_folders`], the folders the app gets of
+//! its own (`persistent=`) for the writable entries it loses, and [`nested_grants`], a kept folder
+//! asked together with something below it, which the Store refuses.
 
 use std::collections::BTreeSet;
 
-use ruya_keyfile::{Keyfile, KeyfileError};
+use ruya_keyfile::{list_items, Keyfile, KeyfileError};
 
 /// The global override's denies, as `flatpak override` options: exactly
 /// `image/security-baseline.json` `flatpak_global_denies` (a test holds them equal) and the
@@ -131,7 +142,8 @@ pub const RUN_KEEP: [&str; 2] = ["xdg-run/pipewire-0", "/run/udev"];
 pub const RUN_DATA_RO: [&str; 1] = ["/run/ruya-ui"];
 
 /// The removable drives (amendment (b), architect's ruling): mounted `nosuid,nodev,noexec`, no bus
-/// and no unit folder, so data: kept in both modes, spelled clean.
+/// and no unit folder, so data: kept in both modes, spelled clean, down to a drive's own folder
+/// (`/run/media/<user>/<label>`, amendment (o)).
 pub const REMOVABLE_MEDIA: &str = "/run/media";
 
 /// The mode of a `filesystems` entry.
@@ -167,30 +179,6 @@ pub fn split_mode(entry: &str) -> (&str, Mode) {
         }
     }
     (entry, Mode::ReadWrite)
-}
-
-/// The items of a keyfile list value (`a;!b;c;`) as GKeyFile splits it: at each `;` that no `\`
-/// escapes, each item as the file spells it (escapes kept), empty ones left out. The one list
-/// splitter of the services (`ruya-store`'s `overrides.rs` reads its lists with it).
-pub fn list_items(value: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut start = 0;
-    let mut chars = value.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            ';' => {
-                items.push(&value[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(&value[start..]);
-    items.retain(|i| !i.trim().is_empty());
-    items
 }
 
 /// Whether the global override negates `name` with `option` (`--nofilesystem`, ...) itself.
@@ -259,17 +247,43 @@ pub fn filesystem_escapes(entry: &str) -> bool {
         .iter()
         .enumerate()
         .all(|(i, c)| (i == 0 && absolute) || !(c.is_empty() || *c == "."));
-    let parts: Vec<&str> = raw
-        .into_iter()
-        .filter(|c| !c.is_empty() && *c != ".")
-        .collect();
+    let parts = components(path);
     if RUN_KEEP.contains(&path) {
         return false;
+    }
+    if below_a_writable_folder(&parts, absolute) {
+        return true;
     }
     if absolute {
         absolute_escapes(&parts, clean, writable)
     } else {
         relative_escapes(&parts, clean, writable)
+    }
+}
+
+/// The components of a `filesystems` path without the empty and `.` ones.
+fn components(path: &str) -> Vec<&str> {
+    path.split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect()
+}
+
+/// Whether the path lies below a folder an app can write (amendment (o) point 1): Flatpak mounts
+/// where the path leads, so a grant is only ever such a folder itself, whose parent no app can
+/// write. `parts`: the path's components without the empty and `.` ones.
+fn below_a_writable_folder(parts: &[&str], absolute: bool) -> bool {
+    if absolute {
+        return match parts {
+            ["run", "media", rest @ ..] | ["var", "run", "media", rest @ ..] => rest.len() > 2,
+            ["tmp" | "media" | "mnt", _, ..] | ["var", "tmp" | "mnt", _, ..] => true,
+            _ => false,
+        };
+    }
+    match parts {
+        ["home" | "~", folder, _, ..] => !folder.starts_with('.'),
+        ["xdg-run", "app", _, _, ..] => true,
+        [dir, _, ..] => user_dir(dir).is_some(),
+        _ => false,
     }
 }
 
@@ -291,8 +305,12 @@ fn absolute_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
         // `/` and `/var` contain `/run` (`/var/run`).
         [] | ["var"] => true,
+        // `/run/lock`, by its link in `/var`.
+        ["var", "lock", ..] => true,
         // Every home, and the disk they lie on (`/ostree` is a link to `/sysroot/ostree`).
         ["home", ..] | ["var", "home", ..] | ["sysroot", ..] | ["ostree", ..] => true,
+        // The kernel's settings: the profile user can write its own cgroups there.
+        ["sys", ..] => writable,
         _ => false,
     }
 }
@@ -307,20 +325,29 @@ fn below(rest: &[&str], root: &str) -> bool {
     rest.starts_with(&root)
 }
 
-/// The XDG user folders (`xdg-download`, ...), kept in any mode with any subpath (amendment (b)
-/// negates none of them): Flatpak's `get_xdg_user_dir_from_string` names minus the base
+/// The XDG user folders (`xdg-download`, ...), kept in any mode, nothing below them (amendment
+/// (o)), each with its English default name in the home (xdg-user-dirs' `user-dirs.defaults`), the
+/// name of the app's private folder: Flatpak's `get_xdg_user_dir_from_string` names minus the base
 /// directories (`xdg-config`, `xdg-data`, `xdg-cache`, `xdg-state`, `xdg-run`), which have arms
 /// of their own.
-const USER_DIRS: [&str; 8] = [
-    "xdg-desktop",
-    "xdg-documents",
-    "xdg-download",
-    "xdg-music",
-    "xdg-pictures",
-    "xdg-public-share",
-    "xdg-templates",
-    "xdg-videos",
+const USER_DIRS: [(&str, &str); 8] = [
+    ("xdg-desktop", "Desktop"),
+    ("xdg-documents", "Documents"),
+    ("xdg-download", "Downloads"),
+    ("xdg-music", "Music"),
+    ("xdg-pictures", "Pictures"),
+    ("xdg-public-share", "Public"),
+    ("xdg-templates", "Templates"),
+    ("xdg-videos", "Videos"),
 ];
+
+/// The default name in the home of the XDG user folder `token` ([`USER_DIRS`]).
+fn user_dir(token: &str) -> Option<&'static str> {
+    USER_DIRS
+        .iter()
+        .find(|(t, _)| *t == token)
+        .map(|(_, name)| *name)
+}
 
 /// `parts`: the path's components without the empty and `.` ones. An allow-list: a relative token
 /// stays only when amendment (b) keeps it; `host`, `host-os`, `host-root` and every token not
@@ -337,7 +364,7 @@ fn relative_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
         }
         ["xdg-cache", rest @ ..] => base_folder_escapes(rest, writable),
         ["xdg-state", ..] => true,
-        [dir, ..] if USER_DIRS.contains(dir) => false,
+        [dir] if user_dir(dir).is_some() => false,
         // The host's /etc (at /run/host/etc), kept as the absolute `/etc` is.
         ["host-etc"] => false,
         _ => true,
@@ -377,7 +404,7 @@ fn base_folder_escapes(below: &[&str], writable: bool) -> bool {
 /// Whether `[Session Bus Policy] name=policy` reaches a name the global override denies: talk or
 /// own (any policy but `see` and `none`) of a denied name or of a wildcard covering one.
 pub fn bus_escapes(name: &str, policy: &str) -> bool {
-    if matches!(policy.trim(), "see" | "none") {
+    if matches!(policy, "see" | "none") {
         return false;
     }
     denied_names().any(|denied| covers(name, denied))
@@ -402,12 +429,127 @@ pub fn socket_escapes(name: &str) -> bool {
     global("--nosocket", name)
 }
 
-/// The granted entries of a keyfile list value (`a;!b;c;`): `!` ones and empty ones left out.
+/// The granted entries of a keyfile list value (`a;!b;c;`), as Flatpak has them (a blank is a part
+/// of its entry): `!` ones and empty ones left out.
 fn granted(value: Option<&str>) -> impl Iterator<Item = &str> {
     list_items(value.unwrap_or(""))
         .into_iter()
-        .map(str::trim)
         .filter(|e| !e.starts_with('!'))
+}
+
+/// The granted `filesystems` entries of a keyfile.
+fn granted_files(file: &Keyfile) -> Vec<&str> {
+    file.group("Context")
+        .map(|context| granted(context.get("filesystems")).collect())
+        .unwrap_or_default()
+}
+
+/// Where a `filesystems` path leads, one spelling for each place, so two entries can be compared:
+/// `~/x` and `home/x` are `home`, `x`; a user folder is its default name in the home; `/var/run`
+/// is `/run`, and `/media` and `/mnt` are what the image links them to (`/run/media`,
+/// `/var/mnt`). `None` for a path with `..` or `\`, which is not read (it is an escape as it is).
+fn place(path: &str) -> Option<Vec<&str>> {
+    let raw = components(path);
+    if path.contains('\\') || raw.contains(&"..") {
+        return None;
+    }
+    let (head, rest): (Vec<&str>, &[&str]) = match raw.as_slice() {
+        ["var", "run", rest @ ..] if path.starts_with('/') => (vec!["/", "run"], rest),
+        ["media", rest @ ..] if path.starts_with('/') => (vec!["/", "run", "media"], rest),
+        ["mnt", rest @ ..] if path.starts_with('/') => (vec!["/", "var", "mnt"], rest),
+        rest if path.starts_with('/') => (vec!["/"], rest),
+        ["home" | "~", rest @ ..] => (vec!["home"], rest),
+        [dir, rest @ ..] => match user_dir(dir) {
+            Some(name) => (vec!["home", name], rest),
+            None => (vec![*dir], rest),
+        },
+        [] => return None,
+    };
+    Some(head.into_iter().chain(rest.iter().copied()).collect())
+}
+
+/// Whether the `filesystems` path `path` is one amendment (o) point 1 withdraws.
+fn is_nested(path: &str) -> bool {
+    let parts = components(path);
+    !path.contains('\\')
+        && !parts.contains(&"..")
+        && below_a_writable_folder(&parts, path.starts_with('/'))
+}
+
+/// The entry of `entries` that the floor keeps and that `path`, one point 1 withdraws, lies below.
+fn kept_above<'a>(entries: &[&'a str], path: &str) -> Option<&'a str> {
+    let inner = place(path).filter(|_| is_nested(path))?;
+    entries.iter().copied().find(|entry| {
+        !filesystem_escapes(entry)
+            && place(split_mode(entry).0)
+                .is_some_and(|outer| outer.len() < inner.len() && inner.starts_with(&outer))
+    })
+}
+
+/// A folder the app keeps and an entry below it that amendment (o) point 1 withdraws, both as the
+/// metadata spells them (point 6): Flatpak would lay an empty folder over the inner path and lose
+/// what the app writes there, so the Store does not deploy such an app. `None`: it asks for no
+/// such pair.
+pub fn nested_grants(metadata: &str) -> Result<Option<(String, String)>, KeyfileError> {
+    let file = Keyfile::parse_lenient(metadata)?;
+    let entries = granted_files(&file);
+    Ok(entries.iter().find_map(|inner| {
+        kept_above(&entries, split_mode(inner).0)
+            .map(|outer| (outer.to_owned(), (*inner).to_owned()))
+    }))
+}
+
+/// Whether the `filesystems` path `path` is one amendment (o) point 1 withdraws, below a folder
+/// the app of `metadata` keeps: its negation would lay an empty folder into that one.
+pub fn inside_a_kept_folder(metadata: &str, path: &str) -> Result<bool, KeyfileError> {
+    let file = Keyfile::parse_lenient(metadata)?;
+    Ok(kept_above(&granted_files(&file), path).is_some())
+}
+
+/// Whether `name` can be a private folder's (amendment (o) point 3): one plain name in the home.
+/// Not one that starts with a blank: as the first of the list, a keyfile would lose it.
+pub fn is_private_folder(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c == '.' || c.is_ascii_whitespace())
+        && !name.contains(['/', '\\', ';'])
+}
+
+/// The home folder `path` is (`~/Games`, `xdg-documents`), or the one it lies in.
+fn home_folder(path: &str) -> Option<&str> {
+    match place(path)?.as_slice() {
+        ["home", folder, ..] => Some(*folder),
+        _ => None,
+    }
+}
+
+/// The folders of the home the app of `metadata` keeps a grant on, in any mode (amendment (o)
+/// point 3): none of them is private to it.
+pub fn kept_folders(metadata: &str) -> Result<BTreeSet<String>, KeyfileError> {
+    let file = Keyfile::parse_lenient(metadata)?;
+    Ok(granted_files(&file)
+        .into_iter()
+        .filter(|entry| !filesystem_escapes(entry))
+        .filter_map(|entry| home_folder(split_mode(entry).0))
+        .filter(|folder| is_private_folder(folder))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The folders the app of `metadata` gets of its own (`persistent=`, amendment (o) point 3): the
+/// first folder of every writable entry below a home folder or a user folder that point 1
+/// withdraws, except one it keeps a grant on. The first folder, not the entry's own path: Flatpak
+/// mounts nothing there, without an error, when the parent does not exist on the host.
+pub fn private_folders(metadata: &str) -> Result<BTreeSet<String>, KeyfileError> {
+    let file = Keyfile::parse_lenient(metadata)?;
+    let kept = kept_folders(metadata)?;
+    Ok(granted_files(&file)
+        .into_iter()
+        .map(split_mode)
+        .filter(|(path, mode)| *mode != Mode::ReadOnly && is_nested(path))
+        .filter_map(|(path, _)| home_folder(path))
+        .filter(|folder| is_private_folder(folder) && !kept.contains(*folder))
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The sandbox floor of a metadata or override keyfile: one `flatpak override` negation for every
@@ -562,6 +704,42 @@ mod tests {
         assert!(list_items("").is_empty());
     }
 
+    /// A blank is a part of its entry, so the negation names the entry Flatpak has, and a mode
+    /// counts only when it is exact.
+    #[test]
+    fn blanks_belong_to_the_entry_and_to_its_mode() {
+        for (value, want) in [
+            ("~/X/x ;", "~/X/x "),
+            ("~/X/x\t;", "~/X/x\t"),
+            ("~/X/x\u{a0};", "~/X/x\u{a0}"),
+            ("~/X/x\u{3000};", "~/X/x\u{3000}"),
+            ("~/X/x ", "~/X/x "),
+            ("xdg-music; ~/X/x;", " ~/X/x"),
+            ("\u{a0}~/X/x;", "\u{a0}~/X/x"),
+            ("xdg-run/app/a.b.C/x ;", "xdg-run/app/a.b.C/x "),
+            ("~/X/x\\s;", "~/X/x\\s"),
+            ("~/.config/x:ro ;", "~/.config/x"),
+            ("~/.config/x:ro\t;", "~/.config/x"),
+            ("~/.config/x:ro\u{a0};", "~/.config/x"),
+            ("~/.config/x: ro;", "~/.config/x"),
+            ("~/.config/x:ro ", "~/.config/x"),
+            // What the keyfile skips before a value is no part of it.
+            (" \t~/X/x;", "~/X/x"),
+        ] {
+            let floor = negations(&files(value)).unwrap();
+            assert_eq!(floor, vec![format!("--nofilesystem={want}")], "{value:?}");
+            // Read back from an override, it is no grant.
+            let back = files(&format!("!{want};"));
+            assert!(negations(&back).unwrap().is_empty(), "{value:?}");
+        }
+        assert!(negations(&files("~/.config/x:ro;")).unwrap().is_empty());
+        let private = |value: &str| private_folders(&files(value)).unwrap();
+        assert_eq!(private("~/X/x ;"), BTreeSet::from(["X".to_owned()]));
+        assert_eq!(private("~/X /x;"), BTreeSet::from(["X ".to_owned()]));
+        assert!(private("~/ X/x;").is_empty());
+        assert!(bus_escapes("org.freedesktop.Flatpak", "none "));
+    }
+
     #[test]
     fn an_unknown_relative_token_is_an_escape() {
         // host-root (the whole host at /run/host/root) is the global's since amendment (i).
@@ -582,10 +760,10 @@ mod tests {
             "host-etc",
             "host-etc:ro",
             "xdg-desktop",
-            "xdg-pictures/Shots:ro",
+            "xdg-pictures:ro",
             "xdg-public-share",
             "xdg-templates:create",
-            "xdg-videos/x",
+            "xdg-videos",
             "~/Games:rw",
         ] {
             kept(entry);
@@ -623,7 +801,6 @@ mod tests {
             "xdg-run/pipewire-0",
             "xdg-run/pipewire-0:ro",
             "xdg-run/app/com.example.Other",
-            "xdg-run/app/com.example.Other/x:ro",
         ] {
             kept(entry);
         }
@@ -639,6 +816,10 @@ mod tests {
             "/run/",
             "/var/run/",
             "/run/dbus/system_bus_socket:ro",
+            "/var/lock",
+            "/var/lock:ro",
+            "/var/lock/x:ro",
+            "/var//lock/x:create",
             "/run/user/1000/bus",
             "/run/flatpak",
             "/run/host",
@@ -717,7 +898,6 @@ mod tests {
             "~/.config/MangoHud:ro",
             "~/Games",
             "home/Games:rw",
-            "~/x/.y",
             "xdg-download",
         ] {
             kept(entry);
@@ -745,7 +925,7 @@ mod tests {
             "xdg-cache:ro",
             "xdg-download",
             "xdg-music:ro",
-            "xdg-documents/Saves",
+            "xdg-documents",
             "host-etc",
         ] {
             kept(entry);
@@ -830,7 +1010,203 @@ mod tests {
         }
         // Outside the dot-paths a name of the console's is no console folder.
         kept("~/ruyaos");
-        kept("~/Games/.var");
+    }
+
+    /// Amendment (o) point 1: each folder an app can write is kept as a root and nothing below it
+    /// is, in every mode and spelling.
+    #[test]
+    fn a_grant_is_a_root_never_a_path_below_one() {
+        let modes = ["", ":ro", ":rw", ":create"];
+        let user_folders = USER_DIRS.iter().map(|(token, _)| (*token).to_owned());
+        let roots = user_folders.chain(
+            [
+                "~/Games",
+                "home/Games",
+                "~//Games/",
+                "~/./Games",
+                "/run/media",
+                "/run/media/p1",
+                "/run/media/p1/DISK",
+                "/var/run/media/p1/DISK",
+                "/tmp",
+                "/tmp/",
+                "//tmp",
+                "/var/tmp",
+                "/media",
+                "/mnt",
+                "/var/mnt",
+                "/var/./mnt",
+                "xdg-run/app/com.example.Other",
+            ]
+            .map(str::to_owned),
+        );
+        let mut seen = 0;
+        for root in roots {
+            for mode in modes {
+                kept(&format!("{root}{mode}"));
+                // `/run/media` and `/run/media/<user>` are roots too: only a drive's own folder
+                // has something an app can write above what lies below it.
+                if root.contains("/run/media") && !root.ends_with("/DISK") {
+                    continue;
+                }
+                for below in ["x", "x/y/z", ".x", "/x", "./x", "x/"] {
+                    negated(&format!("{root}/{below}{mode}"));
+                    seen += 1;
+                }
+            }
+        }
+        assert_eq!(seen, (8 + 17 - 2) * 4 * 6);
+    }
+
+    /// Amendment (o) point 1 leaves the folders no app can write below alone.
+    #[test]
+    fn what_no_app_can_write_keeps_its_subfolders() {
+        for entry in [
+            "xdg-config/kdeglobals:ro",
+            "~/.themes/x:ro",
+            "/run/ruya-ui/p1:ro",
+            "/usr/share/fonts:ro",
+            "/var/lib/games/x",
+            "/opt/tmp/x",
+        ] {
+            kept(entry);
+        }
+    }
+
+    /// Amendment (o) point 7. `/sysroot` is another folder, an escape in every mode.
+    #[test]
+    fn a_writable_entry_at_sys_or_below_is_an_escape() {
+        for path in [
+            "/sys",
+            "/sys/",
+            "//sys",
+            "/./sys",
+            "/sys/fs",
+            "/sys/fs/cgroup",
+            "/sys/fs//cgroup",
+            "/sys/fs/cgroup/user.slice/x",
+            "/sys/devices",
+        ] {
+            kept(&format!("{path}:ro"));
+            for mode in ["", ":rw", ":create"] {
+                negated(&format!("{path}{mode}"));
+            }
+        }
+        for mode in ["", ":ro", ":rw", ":create"] {
+            assert!(filesystem_escapes(&format!("/sysroot{mode}")), "{mode}");
+        }
+        kept("/system");
+    }
+
+    fn files(entries: &str) -> String {
+        format!("[Context]\nfilesystems={entries}\n")
+    }
+
+    /// Amendment (o) point 3.
+    #[test]
+    fn a_withdrawn_writable_entry_gives_the_app_its_first_folder() {
+        let private = |entries: &str| -> Vec<String> {
+            private_folders(&files(entries))
+                .unwrap()
+                .into_iter()
+                .collect()
+        };
+        for (entries, want) in [
+            ("~/Games/Heroic;", vec!["Games"]),
+            ("home/Games/a/b:create;~/Games/c;", vec!["Games"]),
+            ("~//My Games/./x:rw;", vec!["My Games"]),
+            // Both spellings of a user folder are one.
+            ("xdg-documents/x;~/Documents/y;", vec!["Documents"]),
+            (
+                "xdg-desktop/x;xdg-download/x;xdg-music/x;xdg-pictures/x;xdg-public-share/x;\
+                 xdg-templates/x;xdg-videos/x;",
+                vec![
+                    "Desktop",
+                    "Downloads",
+                    "Music",
+                    "Pictures",
+                    "Public",
+                    "Templates",
+                    "Videos",
+                ],
+            ),
+            // Read-only entries get none, and neither does what is not below a home folder.
+            ("~/Games/x:ro;xdg-music/x:ro;", vec![]),
+            ("/tmp/x;/run/media/a/b/c;xdg-run/app/a.b/c;/mnt/x;", vec![]),
+            ("~/.config/x;xdg-data/x;~/.var/app/a.b/c;", vec![]),
+            ("~/Games;xdg-documents;home;", vec![]),
+            ("~/Ga\\\\mes/x;~/../x/y;~/a/../b;", vec![]),
+            ("!~/Games/x;", vec![]),
+            // A kept grant wins, in any mode and spelling.
+            ("~/Games/x;~/Games:ro;~/Mods/y;", vec!["Mods"]),
+            ("xdg-documents/x;home/Documents;", vec![]),
+            ("~/Downloads/x;xdg-download:ro;", vec![]),
+        ] {
+            assert_eq!(private(entries), want, "{entries}");
+        }
+        assert_eq!(
+            kept_folders(&files("~/Games:ro;xdg-music;~/Mods/x;/tmp;~/.x:ro;home;")).unwrap(),
+            BTreeSet::from(["Games".to_owned(), "Music".to_owned()])
+        );
+        for name in ["", ".", "..", ".config", "a/b", "a\\b", "a;b"] {
+            assert!(!is_private_folder(name), "{name:?}");
+        }
+        assert!(is_private_folder("Games") && is_private_folder("My Games"));
+        assert!(private_folders("no keyfile").is_err());
+    }
+
+    /// Amendment (o) point 6.
+    #[test]
+    fn a_folder_and_something_below_it_are_found_in_any_mode_and_spelling() {
+        for (outer, inner) in [
+            ("~/Root", "~/Root/sub"),
+            ("home/Root", "~//Root/./sub/x"),
+            ("xdg-documents", "~/Documents/x"),
+            ("~/Downloads", "xdg-download/x"),
+            ("/run/media", "/run/media/p1/DISK/x"),
+            ("/run/media/p1/DISK", "/var/run/media/p1/DISK/x/y"),
+            ("/run/media", "/media/p1"),
+            ("/var/mnt", "/mnt/x"),
+            ("/tmp", "/tmp/x"),
+            ("/var/tmp", "/var/tmp/x"),
+            ("xdg-run/app/a.b", "xdg-run/app/a.b/c"),
+        ] {
+            for outer_mode in ["", ":ro", ":create"] {
+                for inner_mode in ["", ":ro", ":create"] {
+                    let (outer, inner) = (
+                        format!("{outer}{outer_mode}"),
+                        format!("{inner}{inner_mode}"),
+                    );
+                    for text in [format!("{outer};{inner};"), format!("{inner};x;{outer};")] {
+                        assert_eq!(
+                            nested_grants(&files(&text)).unwrap(),
+                            Some((outer.clone(), inner.clone())),
+                            "{text}"
+                        );
+                    }
+                }
+            }
+        }
+        for entries in [
+            "~/Root/a;~/Root/b;",
+            "~/Root;~/Rooted/sub;",
+            "~/Root;xdg-music;/tmp;/run/media;/run/media/p1/DISK;",
+            "~/Root;!~/Root/sub;",
+            "!~/Root;~/Root/sub;",
+            // A folder the floor takes is none the app keeps.
+            "home;~/Root/sub;",
+            "xdg-config;~/.config/x:ro;",
+            // Below a folder no app can write: point 1 withdraws nothing there.
+            "/run/ruya-ui:ro;/run/ruya-ui/x:ro;",
+            "",
+        ] {
+            assert_eq!(nested_grants(&files(entries)).unwrap(), None, "{entries}");
+        }
+        assert!(nested_grants("no keyfile").is_err());
+        let whole = files("~/Games;");
+        assert!(inside_a_kept_folder(&whole, "~/Games/Heroic").unwrap());
+        assert!(!inside_a_kept_folder(&whole, "~/Mods/x").unwrap());
+        assert!(!inside_a_kept_folder(&whole, "~/Games").unwrap());
     }
 
     /// An entry inside the app's own folder is negated like any other (amendment (n)). The folder

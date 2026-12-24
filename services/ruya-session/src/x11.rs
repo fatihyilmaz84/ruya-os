@@ -38,7 +38,7 @@ use std::time::Duration;
 use crate::apps::Display;
 use ruya_flatpak::valid_session_app_id;
 use ruya_fs::FileId;
-use ruya_keyfile::Keyfile;
+use ruya_keyfile::{list_items, Keyfile};
 
 /// The X server bridge (ADR-034 point 4; RUY-434 ships it patched for Qt's compositor).
 pub const SATELLITE_PROGRAM: &str = "/usr/bin/xwayland-satellite";
@@ -89,7 +89,7 @@ pub fn context_sockets(metadata: &str) -> Vec<String> {
     let Some(value) = file.get("Context", "sockets") else {
         return sockets;
     };
-    for entry in value.split(';').map(str::trim).filter(|e| !e.is_empty()) {
+    for entry in list_items(value) {
         if let Some(removed) = entry.strip_prefix('!') {
             sockets.retain(|s| s != removed);
         } else if !sockets.iter().any(|s| s == entry) {
@@ -1051,6 +1051,9 @@ mod tests {
         // No display socket at all, or no metadata: Wayland (the default).
         assert!(!needs_x11(&meta("pulseaudio;"), None));
         assert!(!needs_x11("", None));
+        // An entry with a blank is another entry, as Flatpak reads it.
+        assert!(!needs_x11(&meta("x11 ;pulseaudio;"), None));
+        assert!(needs_x11(&meta("x11;wayland ;"), None));
         // A removed entry does not count.
         assert!(!needs_x11(&meta("x11;!x11;"), None));
         assert!(needs_x11(&meta("wayland;!wayland;x11;"), None));
