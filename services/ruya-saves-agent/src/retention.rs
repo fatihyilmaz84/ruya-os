@@ -76,7 +76,8 @@ enum Search {
 
 /// Of the versions of one game, newest first, the ones that hold a slot which a later version left out: for
 /// each such slot the newest that holds it, and the newest that has its last write of then. What the version
-/// with the number `unread` left out nobody knows: it may be any slot of those before it.
+/// with the number `unread` left out nobody knows: it may be any slot of those before it. The game's newest
+/// is needed as well when it misses the last write of a slot: without it nothing would say so.
 fn needed<'a>(game: &[&'a Entry], unread: Option<u64>) -> BTreeSet<&'a str> {
     let of_newer_format = game.iter().find(|v| v.reason.is_none()).map(|v| v.n);
     let unread = unread.max(of_newer_format);
@@ -84,6 +85,9 @@ fn needed<'a>(game: &[&'a Entry], unread: Option<u64>) -> BTreeSet<&'a str> {
     let mut needed = BTreeSet::new();
     // A deleted version goes after 30 days, so it stands in for no other.
     let versions = game.iter().filter(|v| v.reason != Some(Reason::Deleted));
+    let newest = versions.clone().next();
+    let says_so = newest.filter(|v| !v.left_out.is_empty() || v.slots.iter().any(|s| s.previous));
+    needed.extend(says_so.map(|v| v.id.as_str()));
     for version in versions {
         for held in version.slots {
             let search = slots.get(&(held.kind, held.slot.as_str())).copied();
@@ -176,7 +180,8 @@ impl Plan<'_> {
 /// automatic versions may go for room ([`Plan::clear`]).
 ///
 /// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end or
-/// its newest automatic one when it has none, and the newest that holds a slot which a later one left out.
+/// its newest automatic one when it has none, and the newest that holds a slot which a later one left out,
+/// with the game's newest when that one left out a slot.
 /// They stay beside the counted ones. Nor does one in `made` go, which this run made.
 ///
 /// `unread` is the highest number of a version whose manifest cannot be read, of whichever game. It counts as
@@ -496,6 +501,31 @@ mod tests {
         assert_eq!(gone(&newer, None), ["v002"]);
     }
 
+    /// The newest version says that slot b is damaged, and nothing else does: were it cleared for room, the next
+    /// run would clear the only copy of b.
+    #[test]
+    fn the_version_that_says_a_slot_is_damaged_stays_with_its_copy() {
+        let (a, b) = ([held("a", false)], [held("b", false)]);
+        let (before, lost) = ([held("b", true)], [name("b")]);
+        for (slots, left_out) in [(&a, &lost[..]), (&before, &[])] {
+            let mut versions = vec![
+                entry(1, 2, Reason::Played),
+                entry(2, 1, Reason::Crashed),
+                entry(3, 0, Reason::Crashed),
+            ];
+            versions[0].slots = &a;
+            versions[1].slots = &b;
+            (versions[2].slots, versions[2].left_out) = (slots, left_out);
+            assert_eq!(stay(&versions, u64::MAX), [1, 2, 3]);
+            // What the player deleted since says nothing of what is there.
+            versions.push(entry(4, 0, Reason::Deleted));
+            assert_eq!(stay(&versions, u64::MAX), [1, 2, 3, 4]);
+            // With all of its slots whole it is one of many.
+            (versions[2].slots, versions[2].left_out) = (&b, &[]);
+            assert_eq!(stay(&versions, u64::MAX), [1, 4]);
+        }
+    }
+
     /// Played again after a delete of all, by a version that cannot be read: what would stay then waits.
     #[test]
     fn a_delete_of_all_waits_for_what_cannot_be_read() {
@@ -794,7 +824,7 @@ mod tests {
             let mut any = [None; NAMES.len()];
             type Contents = (Vec<SlotRecord>, Vec<SlotName>);
             let mut contents: BTreeMap<u64, Contents> = BTreeMap::new();
-            let mut times: BTreeMap<u64, i64> = BTreeMap::new();
+            let mut ends: BTreeMap<u64, (i64, Reason)> = BTreeMap::new();
             for n in 1..=30u64 {
                 let changed = roll(NAMES.len() as u64) as usize;
                 // Seldom whole, so that the versions which hold it get old.
@@ -820,57 +850,62 @@ mod tests {
                     }
                 }
                 contents.insert(n, (holds, lost));
-                times.insert(n, roll(60) as i64);
-                let mut versions: Vec<Entry> = contents
-                    .iter()
-                    .map(|(n, (holds, lost))| Entry {
-                        slots: holds,
-                        left_out: lost,
-                        ..entry(*n, times[n], Reason::Played)
-                    })
-                    .collect();
-                // The newest ones more often: their slots are the ones that count now.
-                let mut hidden: Vec<Entry> = Vec::new();
-                for _ in 0..[0, 0, 1, 2][roll(4) as usize] {
-                    let last = versions.len() as u64;
-                    if last > 0 {
-                        let back = roll(last).min(roll(last));
-                        hidden.push(versions.remove((last - 1 - back) as usize));
+                // A crash is no good version, so nothing but its slots keeps it.
+                let reason = [Reason::Played, Reason::Crashed][roll(2) as usize];
+                ends.insert(n, (roll(60) as i64, reason));
+                // The run that made it, and a `trim`.
+                for made in [BTreeSet::from([format!("v{n:03}")]), BTreeSet::new()] {
+                    let mut versions: Vec<Entry> = contents
+                        .iter()
+                        .map(|(n, (holds, lost))| Entry {
+                            slots: holds,
+                            left_out: lost,
+                            ..entry(*n, ends[n].0, ends[n].1)
+                        })
+                        .collect();
+                    // The newest ones more often: their slots are the ones that count now.
+                    let mut hidden: Vec<Entry> = Vec::new();
+                    for _ in 0..[0, 0, 1, 2][roll(4) as usize] {
+                        let last = versions.len() as u64;
+                        if last > 0 {
+                            let back = roll(last).min(roll(last));
+                            hidden.push(versions.remove((last - 1 - back) as usize));
+                        }
                     }
-                }
-                let mut unread = hidden.iter().map(|v| v.n).max();
-                if roll(3) == 0 {
-                    for v in hidden.drain(..) {
-                        versions.push(Entry {
-                            reason: None,
-                            slots: &[],
-                            left_out: &[],
-                            ..v
-                        });
+                    let mut unread = hidden.iter().map(|v| v.n).max();
+                    if roll(3) == 0 {
+                        for v in hidden.drain(..) {
+                            versions.push(Entry {
+                                reason: None,
+                                slots: &[],
+                                left_out: &[],
+                                ..v
+                            });
+                        }
+                        unread = None;
                     }
-                    unread = None;
-                }
-                let now = (roll(4) > 0).then_some(NOW);
-                let need = [0, 0, roll(200), u64::MAX][roll(4) as usize];
-                let room = Some(sum(&versions).saturating_sub(need));
-                let of = |unread| plan(&versions, unread, now, &day, &BTreeSet::new()).clear(room);
-                let gone = of(unread);
-                only_the_unread_said_so += usize::from(gone != of(None));
-                let gone: Vec<u64> = versions
-                    .iter()
-                    .filter(|v| gone.contains(&v.id))
-                    .map(|v| v.n)
-                    .collect();
-                for (i, slot) in NAMES.iter().enumerate() {
-                    let needed = match slots[i] {
-                        State::Damaged | State::Before => [last[i], any[i]],
-                        _ => [None, None],
-                    };
-                    for n in needed.into_iter().flatten() {
-                        assert!(!gone.contains(&n), "{round}: {slot} in {n}: {versions:?}");
+                    let now = (roll(4) > 0).then_some(NOW);
+                    let need = [0, 0, roll(200), u64::MAX][roll(4) as usize];
+                    let room = Some(sum(&versions).saturating_sub(need));
+                    let of = |unread| plan(&versions, unread, now, &day, &made).clear(room);
+                    let gone = of(unread);
+                    only_the_unread_said_so += usize::from(gone != of(None));
+                    let gone: Vec<u64> = versions
+                        .iter()
+                        .filter(|v| gone.contains(&v.id))
+                        .map(|v| v.n)
+                        .collect();
+                    for (i, slot) in NAMES.iter().enumerate() {
+                        let needed = match slots[i] {
+                            State::Damaged | State::Before => [last[i], any[i]],
+                            _ => [None, None],
+                        };
+                        for n in needed.into_iter().flatten() {
+                            assert!(!gone.contains(&n), "{round}: {slot} in {n}: {versions:?}");
+                        }
                     }
+                    contents.retain(|n, _| !gone.contains(n));
                 }
-                contents.retain(|n, _| !gone.contains(n));
             }
         }
         assert!(only_the_unread_said_so > 500, "{only_the_unread_said_so}");
