@@ -308,7 +308,7 @@ impl Saves {
         if self.later_is_of(app, |kind| kind == RunKind::Version) {
             self.drop_later("running", now);
         }
-        self.drop_offered(app);
+        self.drop_offered(app, |kind| kind == RunKind::Version);
         self.tell_games_of(app);
         self.offer(now);
         Ok(())
@@ -414,7 +414,7 @@ impl Saves {
         for job in of_app.map(|j| j.n).collect::<Vec<_>>() {
             self.end_job(job, Err("not-found"), now);
         }
-        self.drop_offered(app);
+        self.drop_offered(app, |_| true);
         let changes = self.catalogue.forget(app);
         self.tell(changes);
         self.show_full(app, false);
@@ -751,12 +751,10 @@ impl Saves {
         std::mem::take(&mut self.want_list).then_some(Work::List)
     }
 
-    /// An offered run that needs the files of `app` still, or its store, is offered no more.
-    fn drop_offered(&mut self, app: &str) {
-        let running = self.running.contains(app);
+    /// An offered run of `app`, of such a kind, is offered no more.
+    fn drop_offered(&mut self, app: &str, is: impl Fn(RunKind) -> bool) {
         let gone = self.run.as_ref().is_some_and(|r| {
-            let files = self.kind(&r.work) == RunKind::Version;
-            !r.taken && self.app_of(&r.work) == Some(app) && (files || !running)
+            !r.taken && self.app_of(&r.work) == Some(app) && is(self.kind(&r.work))
         });
         if gone {
             // A job of it has ended already; nothing else is told.
@@ -873,8 +871,9 @@ impl Saves {
             // What the last sign-in left. Nobody is told again; when a version would fit by now, the app
             // is not shown as full either (the player deleted one).
             let said = self.catalogue.apps().filter(|a| a.full);
-            let full = said.filter(|a| !self.fits(&a.app));
-            self.full = full.map(|a| a.app.to_string()).collect();
+            let said = said.map(|a| a.app.to_string());
+            // A refusal after that is news again.
+            (self.made_room, self.full) = said.partition(|app| self.fits(app));
         } else {
             // A list alone never says that there is no room: only a run finds out.
             let gone = |app: &String| self.catalogue.app(app).is_none_or(|a| !a.full);

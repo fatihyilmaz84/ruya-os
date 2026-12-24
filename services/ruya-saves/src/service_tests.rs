@@ -1080,6 +1080,48 @@ fn a_sign_in_that_is_not_of_its_form_changes_nothing() {
     );
 }
 
+/// The player deleted a version and signed out before the next game end.
+#[test]
+fn a_refusal_after_the_player_made_room_is_told_after_a_sign_in_too() {
+    let mut marked = app(A, Some(game(GIB, false)), vec![kept(1, 4 * GIB)]);
+    marked.full = true;
+    let others = app(B, None, vec![kept(1, 9 * GIB)]);
+    let mut bench = Bench::signed_in(vec![marked, others]);
+    bench.settle();
+    assert_eq!((bench.is_full(A), bench.told()), (false, vec![]));
+    bench.played(A, 2 * GIB);
+    bench.settle();
+    assert_eq!(
+        (bench.is_full(A), bench.told()),
+        (true, vec![(A.to_owned(), true)])
+    );
+}
+
+/// Its data goes, whether it runs or not: an offered run would write in a store that is being removed.
+#[test]
+fn nothing_offered_for_a_forgotten_app_is_handed_out() {
+    for runs in [true, false] {
+        let mut bench = Bench::signed_in(vec![app(A, Some(game(7, false)), vec![kept(1, 7)])]);
+        bench.settle();
+        let now = bench.now();
+        if runs {
+            assert!(bench.saves.app_started(ME, A, now).is_ok());
+        }
+        bench.effects();
+        let delete = bench.saves.delete_version(&version_id(A, &id(1)), now);
+        assert!(delete.is_ok());
+        let effects = bench.effects();
+        let offered = effects.iter().find_map(|e| match e {
+            Effect::RunWanted(run) => Some(run.clone()),
+            _ => None,
+        });
+        let run = offered.expect("offered");
+        assert_eq!(bench.saves.forget(A, now), Ok(None));
+        assert!(!bench.saves.is_out(&run));
+        assert_eq!(bench.saves.take(&run, true, now), Err(Status::NotFound));
+    }
+}
+
 #[test]
 fn an_app_that_is_forgotten_does_not_come_back_with_a_late_answer() {
     let one = || app(A, Some(game(7, false)), vec![kept(1, 7)]);
