@@ -1,5 +1,5 @@
 #version 440
-// The text bed of PageArtwork (04 §5.16, RUY-2151): one colour whose alpha is the product of two straight ramps, whole at
+// The text bed (TextBed.qml, 04 §5.16, RUY-2151): one colour whose alpha is the product of two straight ramps, whole at
 // the left and the bottom, clear at the right and the top. A gradient has one direction, so the product needs a shader; it
 // reads no texture. Compiled to textbed.frag.qsb by qt_add_shaders (shell/kit/CMakeLists.txt).
 

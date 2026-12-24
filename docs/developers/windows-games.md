@@ -222,7 +222,7 @@ cp game.exe ~/.var/app/org.ruyaos.HelloRunner/data/
 flatpak run org.ruyaos.HelloRunner ~/.var/app/org.ruyaos.HelloRunner/data/game.exe
 ```
 
-Anything outside the app's own folders (a USB drive, a shared library folder) needs a `--filesystem=` grant in your manifest ([Permissions and sandbox rules](permissions-and-sandbox.md)); the sample does not ask for one.
+Anything outside the app's own folders (a USB drive, a shared library folder) needs a `--filesystem=` grant of a whole folder in your manifest (`~/Games`, or a drive as `/run/media/<user>/<label>`; something below one is withdrawn, [Permissions and sandbox rules](permissions-and-sandbox.md)); the sample does not ask for one.
 
 - [ ] The manifest declares `org.ruyaos.Play.Runner` with `version` `1`, `subdirectories` and `no-autodownload`.
 - [ ] The app reads `runner.json` for the family, version and entry; no path is built from a folder name.

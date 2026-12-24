@@ -54,6 +54,12 @@ FocusScope {
     // What a pill belongs to and the sheet keeps clear of when it fits neither above nor below the pill (Home's hero: its
     // title and both pills); null: the pill alone. Set it before open().
     property Item besideItem: null
+    // The row the pill stands in, when the sheet has its place beside that row (Home's hero): right of its last pill and of
+    // `pillTitle`, the title over them, its bottom on the pills', no higher than `contentTop`. A title too long for that is
+    // left out. Where it does not fit even then, or with no row: above, below or beside the pill. Set them before open().
+    property Item pillRow: null
+    property Item pillTitle: null
+    property real contentTop: 0
 
     // The hint bar (Shell.modalHintsOf): Select only when there is a row to select.
     readonly property var modalHints: rows.length > 0
@@ -243,6 +249,19 @@ FocusScope {
                  right: c.x + anchor.width / 2, bottom: c.y + anchor.height / 2, w: anchor.width, h: anchor.height }
     }
 
+    // The sheet's place beside `pillRow`, or null where it does not fit there.
+    function placeBesideRow(w, h, rightEdge) {
+        if (kind !== "pill" || !pillRow)
+            return null
+        const gap = Theme.spaceM * u
+        const end = pillRow.mapToItem(menu, pillRow.width, pillRow.height)
+        const titleEnd = pillTitle ? pillTitle.mapToItem(menu, pillTitle.width, 0).x : 0
+        let x = Math.max(end.x, titleEnd) + gap
+        if (x + w > rightEdge)
+            x = end.x + gap         // a title too long: over its end
+        return x + w <= rightEdge && end.y - h >= contentTop ? Qt.point(x, end.y - h) : null
+    }
+
     function place() {
         const w = sheetWidth
         const h = sheetHeight
@@ -254,7 +273,13 @@ FocusScope {
             const r = anchorRect()
             const grow = kind === "card" ? (Theme.focusScale - 1) / 2 : 0      // 4 % of the width (1.08 scale)
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * u
-            if (kind === "pill" && r.top - gap - h >= marginY) {
+            const besideTop = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
+            const besideRow = placeBesideRow(w, h, rightEdge)
+            if (besideRow) {
+                side = "right"
+                x = besideRow.x
+                y = besideRow.y
+            } else if (kind === "pill" && r.top - gap - h >= marginY) {
                 side = "above"
                 x = Math.max(marginX, Math.min(r.left, rightEdge - w))
                 y = r.top - gap - h
@@ -265,15 +290,16 @@ FocusScope {
             } else if (kind === "pill" && besideItem) {
                 side = "right"
                 x = Math.min(besideItem.mapToItem(menu, besideItem.width, 0).x + Theme.spaceM * u, rightEdge - w)
+                y = besideTop
             } else if (r.right + grow * r.w + gap + w <= rightEdge) {
                 side = "right"
                 x = r.right + grow * r.w + gap
+                y = besideTop
             } else if (r.left - grow * r.w - gap - w >= marginX) {
                 side = "left"
                 x = r.left - grow * r.w - gap - w
+                y = besideTop
             }
-            if (side === "right" || side === "left")
-                y = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
         }
         if (kind === "listRow" && anchor)
             y = Math.max(marginY, Math.min(anchorRect().top, bottomLimit - Theme.spaceS * u - h))

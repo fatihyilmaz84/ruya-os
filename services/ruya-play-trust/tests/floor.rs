@@ -3,7 +3,7 @@
 //! the vocabulary may grant what `ruya_flatpak::escape` would negate, the global's tokens included
 //! (amendment (i)).
 
-use ruya_flatpak::escape::floor;
+use ruya_flatpak::escape::{floor, nested_grants};
 use ruya_play_trust::metadata_sections;
 use ruya_play_trust::permissions::{Section, PERMISSIONS};
 
@@ -27,6 +27,13 @@ fn every_grant_of_the_table_passes_the_floor_unnegated() {
             }
         }
     }
+    // All of them in one app: no folder is asked together with something below it (amendment (o)
+    // point 6, which the Store refuses).
+    let all: Vec<_> = PERMISSIONS
+        .iter()
+        .flat_map(|p| p.grants.iter().copied())
+        .collect();
+    assert_eq!(nested_grants(&metadata_sections(&all)).unwrap(), None);
     // Control: removable_media read and write, `/run/media:ro` and `/run/media`.
     assert_eq!(files, 2);
 }
