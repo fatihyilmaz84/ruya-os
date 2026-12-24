@@ -112,6 +112,8 @@ impl ScanSource for FakeDrive {
             dev: 1,
             ino,
             links: 1,
+            modified: 0,
+            changed: 0,
         })
     }
 }

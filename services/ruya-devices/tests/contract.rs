@@ -4,24 +4,26 @@
 
 use std::sync::{Arc, Mutex};
 
-use ruya_contract_test::{assert_interfaces_are, assert_serves};
+use ruya_contract_test::{
+    assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
+};
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower};
 use ruya_devices::bluetooth::{Bluetooth, FakeBluez};
 use ruya_devices::dbus::{
-    AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm, DynPipeWire,
-    DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks, NetworkIface, Shared,
-    SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet, SharedPerformance,
-    SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime, SharedUsage, StorageIface,
-    SystemIface, ThermalIface, TimeIface,
+    volume_record, AudioIface, BatteriesIface, BluetoothIface, DisplayIface, DynBluez, DynNm,
+    DynPipeWire, DynScanSource, DynSource, DynThermal, DynTimedate, DynUPower, DynUdisks,
+    NetworkIface, Shared, SharedBatteries, SharedBluetooth, SharedDisplay, SharedInput, SharedNet,
+    SharedPerformance, SharedScans, SharedStorage, SharedSystem, SharedThermal, SharedTime,
+    SharedUsage, StorageIface, SystemIface, ThermalIface, TimeIface,
 };
 use ruya_devices::display::{Display, DynDrm, FakeDrm};
 use ruya_devices::drive_scan::{FakeTree, Scans};
 use ruya_devices::input::{DynInputSource, FakeInput, InputPresence};
 use ruya_devices::network::{FakeNetworkManager, Network};
 use ruya_devices::performance::Performance;
-use ruya_devices::storage::{FakeUdisks, Storage};
+use ruya_devices::storage::{classify, FakeUdisks, RawVolume, Storage};
 use ruya_devices::store::Store;
 use ruya_devices::sysinfo::{DynInfoSource, SystemInfo};
 use ruya_devices::sysusage::{FakeSource, MonotonicClock, SystemUsage};
@@ -88,6 +90,30 @@ fn storage_matches_the_contract() {
         MonotonicClock::new(),
     ));
     assert_serves(FILE, &StorageIface::new(storage, usage, scans), &[]);
+}
+
+/// The keys of ListVolumes' record, against the XML (services/CLAUDE.md, RUY-885).
+#[test]
+fn a_volumes_record_matches_the_contract() {
+    let volume = classify(&RawVolume {
+        id: "/b/sdb1".to_owned(),
+        drive: "/d/sdb".to_owned(),
+        label: "STICK".to_owned(),
+        model: String::new(),
+        id_type: "exfat".to_owned(),
+        fs_uuid: "6257-3969".to_owned(),
+        size_bytes: 8_000_000_000,
+        free_bytes: 0,
+        hint_system: false,
+        hint_ignore: false,
+        drive_removable: true,
+        bus: "usb".to_owned(),
+        mount_points: Vec::new(),
+        read_only: false,
+    })
+    .expect("listed");
+    let keys = record_signatures(&volume_record(&volume));
+    assert_record_served(FILE, "Volume", &[("a stick", keys)]);
 }
 
 #[test]

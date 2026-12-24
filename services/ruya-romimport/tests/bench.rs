@@ -130,6 +130,8 @@ impl ScanSource for DiskDrive {
             dev: 1,
             ino: 1 + path.len() as u64,
             links: 1,
+            modified: 0,
+            changed: 0,
         })
     }
 }

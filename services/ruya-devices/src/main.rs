@@ -183,6 +183,7 @@ fn udisks(session: bool) -> Result<DynUdisks, Box<dyn Error>> {
         label: "DEV STICK".to_owned(),
         model: "Ruya Dev Stick".to_owned(),
         id_type: "exfat".to_owned(),
+        fs_uuid: "D3F0-0001".to_owned(),
         size_bytes: 16_000_000_000,
         free_bytes: 0,
         hint_system: false,

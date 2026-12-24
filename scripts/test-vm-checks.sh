@@ -5750,7 +5750,8 @@ if tool == "systemctl":
     elif "ReadWritePaths" in line:
         # RUY-1449: the service's writable path (the staging folder).
         # RUY-1796: and the box art folder.
-        print("ReadWritePaths=" + ("" if "rw_missing" in bugs else "/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"))
+        # RUY-2233: and the shell's drives (rw_no_drives: an image without them).
+        print("ReadWritePaths=" + ("" if "rw_missing" in bugs else "/var/lib/ruyaos/romstage /var/lib/ruyaos/romart" + ("" if "rw_no_drives" in bugs else " -/run/media/ruya-shell")))
     elif "-p Group" in line:
         # RUY-1449: the helper's group (its primary one is the staging group).
         print("Group=" + ("ruya-romimport" if "helper_group" in bugs else "ruya-romstage"))
@@ -5794,6 +5795,7 @@ if tool == "systemctl":
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
     if gamedata and args[0] == "restart":
         index_load()
+        open(os.path.join(rt, "drive-restarted"), "w").close()
     sys.exit(0)
 if tool == "id":
     if args[0] == "-nG":
@@ -5801,9 +5803,21 @@ if tool == "id":
         sys.exit(0)
     print("980")
     sys.exit(0)
+if tool == "getent":
+    # RUY-2233: the group of the drives.
+    print("ruya-media:x:955:ruya-shell,ruya-gamedata" + (",ruya-p1" if "drive_member" in bugs else ""))
+    sys.exit(0)
+if tool == "blkid":
+    print("6257-3969")
+    sys.exit(0)
 if tool == "stat":
     p = args[-1]
-    if p.endswith("ruya-shell"):
+    if p.endswith("/NTFS"):
+        # RUY-2233 (drive-access): the drive's folder, and the file ruya-shell wrote on it.
+        print("755 ruya-shell ruya-shell" if "drive_no_group" in bugs else "775 ruya-shell ruya-media")
+    elif p.endswith("/drive.nes"):
+        print("%s ruya-shell ruya-media" % ("755" if "drive_file_mode" in bugs else "644"))
+    elif p.endswith("ruya-shell"):
         print("755 root root" if "media_open" in bugs else "750 root root")
     elif p.endswith("romstage"):
         print("2775 ruya-gamedata ruya-romstage" if "stage_open" in bugs else "2770 ruya-gamedata ruya-romstage")
@@ -5892,11 +5906,17 @@ if tool == "busctl":
         # ntfs_dirty_unmounted: one with the dirty flag set stays unmounted, as with udisks' ntfs3 driver.
         disk_p = os.path.join(rt, "ntfs-disk")
         disk = open(disk_p, "rb").read(16384) if os.path.exists(disk_p) else b""
+        ram_label = "RUYARAMDISK"
+        if disk[3:8] in (b"EXFAT", b"MSDOS"):
+            # RUY-2233 (drive-access): as mkfs.exfat and mkfs.vfat mark theirs.
+            open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
+            vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", True),
+                         "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
         if disk[3:7] == b"NTFS":
             dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
             open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
             up = not (dirty and "ntfs_dirty_unmounted" in bugs)
-            vols.append({"id": var("s", "ntfs-1"), "label": var("s", "RUYANTFS"), "removable": var("b", True), "mounted": var("b", up),
+            vols.append({"id": var("s", "ntfs-1"), "fs_uuid": var("s", "6257-3969"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", up),
                          "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS" if up else "")})
         print(json.dumps(var("aa{sv}", [vols])))
         sys.exit(0)
@@ -6556,6 +6576,22 @@ if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "sta
         print("READ ok 6")
         print("REMOVED ok")
     sys.exit(0)
+if tool == "probe" and args[0] == "drive-write":
+    # RUY-2233: the running service on a drive. drive_ro: a drive that was in before the service started is read-only to it;
+    # drive_no_group: the folder is ruya-shell's own.
+    restarted = os.path.exists(os.path.join(rt, "drive-restarted"))
+    if "drive_no_group" in bugs or (restarted and "drive_ro" in bugs):
+        print("ENDED " + ("EROFS" if restarted and "drive_ro" in bugs else "EACCES"))
+        sys.exit(0)
+    print("FOLDER 775 ruya-shell ruya-media")
+    print("FILE %s ruya-shell ruya-media" % ("664" if "drive_file_shared" in bugs else "644"))
+    print("REOPEN " + ("ok" if "drive_file_shared" in bugs else "EACCES"))
+    print("REMOVED ok")
+    sys.exit(0)
+if tool == "probe" and args[0] == "drive-refuses":
+    let = "drive_open" in bugs or ("drive_helper" in bugs and args[1] == "ruya-romimport")
+    print("HANDED " + " ".join("%s=%s" % (w, "ok" if let else "EACCES") for w in ("mkdir", "create", "write", "unlink")) + " read=ok b'ruya-check-drive'")
+    sys.exit(0)
 if tool == "probe":
     if "art_term" in bugs and args[0] == "gd-art":
         os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
@@ -6629,17 +6665,23 @@ if tool == "probe":
         ok(["x.nes"], "0666") if "ip_wr_leaves" in bugs and n == 18 else print(refused)
     elif n == 20:
         ok(["x.nes"]) if "xd_dir_leaves" in bugs else print(refused)
+    elif n == 35:
+        # RUY-2233: the drive's folder is over the collection.
+        bound = os.path.exists(os.path.join(rt, "binds")) and "coll" in open(os.path.join(rt, "binds")).read()
+        ok(["drive.nes"]) if bound and "drive_rule" not in bugs else print(refused)
     elif n == 21:
         ok(["y.nes"]) if "xd_file_leaves" in bugs else print(refused)
     sys.exit(0)
 PYEOF
-for t in systemctl busctl id stat nsenter journalctl systemd-analyze getfacl; do
+for t in systemctl busctl id stat nsenter journalctl systemd-analyze getfacl getent blkid; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rt/fake.py" "$t" > "$rt/bin/$t"; chmod +x "$rt/bin/$t"
 done
 # setpriv as a user: the fake tools read who calls from FAKE_AS.
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rt/bin/setpriv"; chmod +x "$rt/bin/setpriv"
 # No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
-printf '#!/bin/sh\nexit 0\n' > "$rt/bin/mkfs.vfat"; chmod +x "$rt/bin/mkfs.vfat"
+# mkfs marks the image as the file system does, for Devices1's fake (RUY-2233).
+printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\nprintf "xxxMSDOS5.0" > "$f"\n' > "$rt/bin/mkfs.vfat"
+printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\nprintf "xxxEXFAT   " > "$f"\n' > "$rt/bin/mkfs.exfat"; chmod +x "$rt/bin/mkfs.vfat" "$rt/bin/mkfs.exfat"
 # chown also marks the two bugs a seeder can have here: FAKE_BUG=seed_no_primary (RUY-1530) strips every entry's
 # "primary" from the index it was just asked to chown, the index a seeder wrote before A11 point 7 was enforced;
 # FAKE_BUG=seed_no_discs (RUY-1591) strips every "discs", the index a seeder wrote before the disc count.
@@ -6669,8 +6711,11 @@ printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; c
 # the folder's name: on a Windows host Devices1's fake gives the mount point in its Windows form); findmnt names its source.
 cat > "$rt/bin/mount" <<SHIMEOF
 #!/bin/sh
-case "\$*" in */media/ruya-shell/*) rm -f "$rt/unplugged"; exit 0 ;; esac
-case "\$1" in --bind) echo "\$3" >> "$rt/binds" ;; *) : > "$rt/mounted" ;; esac
+case "\$*" in
+    --bind*) echo "\$3" >> "$rt/binds" ;;
+    */media/ruya-shell/*) rm -f "$rt/unplugged" ;;
+    *) : > "$rt/mounted" ;;
+esac
 SHIMEOF
 cat > "$rt/bin/umount" <<SHIMEOF
 #!/bin/sh
@@ -6681,6 +6726,7 @@ cat > "$rt/bin/findmnt" <<SHIMEOF
 #!/bin/sh
 case "\$*" in
     *"FSTYPE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_kernel,*) echo ntfs3 ;; *) echo fuseblk ;; esac ;;
+    *"OPTIONS "*/NTFS) case ",\$FAKE_BUG," in *,drive_exec,*) echo rw,nosuid,nodev,relatime ;; *) echo rw,nosuid,nodev,noexec,relatime ;; esac ;;
     *"SOURCE "*/NTFS) case ",\$FAKE_BUG," in *,ntfs_other_disk,*) echo /dev/sdb1 ;; *) echo "$rt/ntfs-disk" ;; esac ;;
     *) echo "/dev/sdb1 vfat rw,nosuid,nodev,relatime" ;;
 esac
@@ -6750,18 +6796,18 @@ printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rt/bin/sleep"; chmod +x "
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*|*vm-roms-probe.py\ drive-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
 : > "$rt/systems.toml"
 : > "$vmt_deadlines"   # every roms run passes it to the check (ADR-058; the summary fails on a line in it)
 roms() { # <mode> [<argument>]; FAKE_BUG in the environment
-    printf 'Name:\truya-gamedata\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' \
-        "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
+    printf 'Name:\truya-gamedata\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\nGroups:\t%s \n' \
+        "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7298,7 +7344,7 @@ for want in "PASS: $rt/media/ruya-shell is 750 root:root" "PASS: $rt/media/ruya-
 done
 expect_lacks "roms access: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/gdrun/vm-roms-probe.py" ] && [ ! -e "$rt/work/access-stick.img" ] && pass "roms access: the probe copy and the stick image are removed afterwards" || fail "roms access: left files in $rt/gdrun or $rt/work"
-for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_missing:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x"     "acl_gd_list:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x" "acl_gd_list:FAIL: ruya-gamedata cannot list"     "acl_gd_missing:FAIL: ruya-gamedata opens the stick's mount_point by path" "rw_missing:FAIL: ruya-gamedata.service:"     "rw_missing:FAIL: ruya-gamedata makes a job folder" "job_setgid:FAIL: ruya-gamedata makes a job folder"     "helper_group:FAIL: the helper unit:" "helper_supp:FAIL: the helper unit has SupplementaryGroups"     "helper_group:FAIL: a file written as the helper" "helper_group:FAIL: ruya-gamedata reads the staged file"; do
+for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_missing:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x"     "acl_gd_list:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x" "acl_gd_list:FAIL: ruya-gamedata cannot list"     "acl_gd_missing:FAIL: ruya-gamedata opens the stick's mount_point by path" "rw_missing:FAIL: ruya-gamedata.service:"     "rw_no_drives:FAIL: ruya-gamedata.service:" "rw_missing:FAIL: ruya-gamedata makes a job folder" "job_setgid:FAIL: ruya-gamedata makes a job folder"     "helper_group:FAIL: the helper unit:" "helper_supp:FAIL: the helper unit has SupplementaryGroups"     "helper_group:FAIL: a file written as the helper" "helper_group:FAIL: ruya-gamedata reads the staged file"; do
     out="$(FAKE_BUG="${case%%:*}" roms access)"
     expect_contains "roms access: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms access: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7320,7 +7366,7 @@ expect_contains "roms ntfs: ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "roms ntfs: no FAIL when all is well" "$out" "FAIL"
 [ "$(uniq "$rt/ntfs-seen" | tr '\n' ' ')" = "clean dirty " ] && pass "roms ntfs: the first volume is clean, the second has the dirty flag in both records" \
     || fail "roms ntfs: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
-[ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ntfs.img" ] \
+[ "$(tail -1 "$rt/modprobe-log")" = "-r scsi_debug" ] && [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-disk.img" ] \
     && pass "roms ntfs: the disk and its image are gone afterwards" || fail "roms ntfs: left the disk or its image"
 out="$(FAKE_BUG=ntfs_busy roms ntfs)"
 expect_contains "roms ntfs: a module in use at first goes a moment later, and the dirty half runs" "$out" "PASS: the dirty volume's game is in the index under nes"
@@ -7330,7 +7376,7 @@ expect_lacks "roms ntfs: the first tries are not shown" "$out" "in use"
 # Who keeps the module: one process with the disk open.
 mkdir -p "$rt/proc/4242/fd"; echo mount.ntfs-3g > "$rt/proc/4242/comm"; ln -sfn "$rt/ntfs-disk" "$rt/proc/4242/fd/3"
 for case in "ntfs_refused:FAIL: ruya-shell's Scan of the clean volume" "ntfs_kernel:FAIL: the clean volume is a fuseblk mount" \
-    "ntfs_other_disk:FAIL: the volume labelled RUYANTFS at" \
+    "ntfs_other_disk:FAIL: the volume labelled RUYARAMDISK at" \
     "ntfs_dirty_unmounted:FAIL: Devices1 does not list the dirty NTFS volume mounted" "ntfs_empty:FAIL: the scan of the clean volume lists its game" \
     "job_failed:FAIL: the import from the clean volume finished ok" "ntfs_no_module:FAIL: scsi_debug made no disk" \
     "ntfs_no_module:FAIL: the dirty volume was not tried" "ntfs_stuck:FAIL: the dirty volume was not tried" \
@@ -7340,6 +7386,47 @@ done
 rm -rf "$rt/proc/4242"
 # The player's own drive with that label: not one file written to it (its folder is the fake's until the disk goes).
 expect_lacks "roms ntfs: another drive with the label is never scanned or written to" "$(FAKE_BUG=ntfs_other_disk roms ntfs)" "Scan of the"
+rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
+#@@ section roms-drive-access uses roms-fake
+# RUY-2233: drive-access, what ruya-gamedata may change on an exFAT, an NTFS and a FAT drive.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms drive-access)"
+for want in "PASS: ruya-media has the members ruya-gamedata and ruya-shell alone" "PASS: the running service has the group ruya-media"; do
+    expect_contains "roms drive-access: $want" "$out" "$want"
+done
+for name in exFAT "clean NTFS" FAT; do
+    for want in "PASS: the $name volume is mounted at" "PASS: ListVolumes has the $name volume's fs_uuid 6257-3969" "PASS: the $name volume is mounted noexec" \
+        "PASS: the $name volume's folder is 775 ruya-shell ruya-media" \
+        "PASS: plugged in while the service runs, ruya-gamedata makes a folder on the $name volume" \
+        "PASS: with the $name volume's folder in hand ruya-romimport reads and changes nothing" \
+        "PASS: with the $name volume's folder in hand 1000 reads and changes nothing" \
+        "PASS: plugged in before the service started, ruya-gamedata makes a folder on the $name volume" \
+        "PASS: the fd rule accepts a file of the $name volume"; do
+        expect_contains "roms drive-access: $want" "$out" "$want"
+    done
+done
+expect_contains "roms drive-access: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-access: no FAIL when all is well" "$out" "FAIL"
+[ "$(uniq "$rt/ntfs-seen" | tr '\n' ' ')" = "exfat clean msdos " ] && pass "roms drive-access: an exFAT, a clean NTFS and a FAT volume, in turn" \
+    || fail "roms drive-access: the volumes were '$(uniq "$rt/ntfs-seen" | tr '\n' ' ')'"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -s "$rt/binds" ] && [ ! -e "$rt/gdrun/vm-roms-probe.py" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-access: the disk, the mount, the probe and the planted index are gone afterwards" || fail "roms drive-access: left the disk, the mount, the probe or its index"
+expect_contains "roms drive-access: a service without the group FAILs" "$(GD_GROUPS=968 roms drive-access)" "FAIL: the running service's groups are '968', without ruya-media (955)"
+for case in "drive_member:FAIL: ruya-media has the members 'ruya-gamedata,ruya-p1,ruya-shell'" "drive_no_uuid:FAIL: ListVolumes has the fs_uuid '-' for the exFAT volume" \
+    "drive_exec:FAIL: the FAT volume is not mounted noexec" "drive_no_group:FAIL: the clean NTFS volume's folder is '755 ruya-shell ruya-shell'" \
+    "drive_no_group:FAIL: plugged in while the service runs, ruya-gamedata makes a folder on the exFAT volume" \
+    "drive_file_mode:FAIL: a file ruya-shell writes on the clean NTFS volume is '755 ruya-shell ruya-media'" \
+    "drive_file_shared:FAIL: plugged in while the service runs, it makes and renames a file there" \
+    "drive_file_shared:FAIL: plugged in while the service runs, it cannot open that file for writing again" \
+    "drive_ro:FAIL: plugged in before the service started, ruya-gamedata makes a folder on the clean NTFS volume" \
+    "drive_helper:FAIL: with the exFAT volume's folder in hand ruya-romimport reads and changes nothing" \
+    "drive_open:FAIL: with the FAT volume's folder in hand 1000 reads and changes nothing" \
+    "drive_rule:FAIL: the fd rule accepts a file of the exFAT volume"; do
+    roms_case drive-access "$case"
+done
+# The player's own drive with that label: nothing is written to it.
+expect_lacks "roms drive-access: another drive with the label is never written to" "$(FAKE_BUG=ntfs_other_disk roms drive-access)" "ruya-shell writes"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 
 #@@ section roms-room uses roms-fake

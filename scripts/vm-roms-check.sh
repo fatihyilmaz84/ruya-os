@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -132,7 +132,7 @@
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
 #            list it but opens a loop-mounted vfat stick's mount_point by path (O_DIRECTORY|O_NOFOLLOW) and
-#            reads a file on it; the unit has ReadWritePaths=/var/lib/ruyaos/romstage and the helper unit
+#            reads a file on it; the unit has its three ReadWritePaths= and the helper unit
 #            Group=ruya-romstage with no supplementary group; gamedata makes a job folder in the staging
 #            folder (mkdir, fchmod 0770: 770 ruya-gamedata:ruya-romstage), a file written as the helper
 #            (ruya-romimport, group ruya-romstage, umask 0027) is 640 ruya-romimport:ruya-romstage, gamedata
@@ -142,6 +142,17 @@
 #            and stage-write runs as the helper's uid and group outside its unit; a pass is not proof that
 #            mkdir + fchmod(0770) works under RestrictSUIDSGID. The real helper runs in `import`, the real
 #            gamedata job folder with RUY-1384.
+#   drive-access  the drives ruya-gamedata may write to (ADR-048 A42.3, RUY-2233): ruya-media has ruya-shell and
+#            ruya-gamedata as its only members and the running service has the group. Then an exFAT, an NTFS and a FAT
+#            volume in turn, each on a disk of the ntfs mode's kind, the only one written to: Devices1 lists it with its
+#            fs_uuid (blkid's), it is mounted nosuid, nodev and noexec, its folder 775 ruya-shell:ruya-media, and a file
+#            ruya-shell writes is 644; as the running service (its mount namespace, uid and very groups) a folder and a
+#            file are made, renamed and removed, the file 644 and closed to it for writing once made; the drive's folder
+#            handed as a descriptor to the import helper's user and to a profile's gives them reading alone. The service
+#            is restarted with the drive in and does the same again; and with the drive's own folder over the
+#            collection, OpenEntry of a game on it answers its fd (the fd rule), which nobody reopens for writing. The
+#            disk goes at the end, so the service's namespace does not hold it. As `access`, it cannot prove what the
+#            unit's syscall filter does to those calls
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -245,13 +256,14 @@ imp_user=ruya-romimport
 roms_wait="${ROMS_WAIT:-60}"
 imp_wait="${ROMS_IMPORT_WAIT:-300}"
 mon_pause=1
-ntfs_label=RUYANTFS
+ram_label=RUYARAMDISK   # (at most 11 characters: FAT's)
 # progress: the size of its game, where scsi_debug's delay is set, and where the page cache is dropped.
 progress_mib="${ROMS_PROGRESS_MIB:-400}"
 scsi_debug_dir="${ROMS_SCSI_DEBUG:-/sys/bus/pseudo/drivers/scsi_debug}"
 drop_caches="${ROMS_DROP_CACHES:-/proc/sys/vm/drop_caches}"
-ntfs_loaded=0   # the ntfs mode loaded scsi_debug: ntfs_unplug takes it off again
+ram_loaded=0   # a mode loaded scsi_debug: ram_unplug takes it off again
 stage_group=ruya-romstage
+media_group=ruya-media
 helpers="$work/helpers"
 index="$state/index.json"
 sys=nes
@@ -266,6 +278,8 @@ seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8=
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
+# drive-access: the entry whose file is on the drive.
+dr_one="$(id_of 35)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
@@ -403,14 +417,15 @@ backup_index() {
 unplant() {
     local id
     [ -n "$proxy_pid" ] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""
-    ntfs_unplug || fail=1
+    # The mount over the collection first: drive-access's is the disk's own.
     if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
+    ram_unplug || fail=1
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || { artwork_restore || fail=1; return 0; }
     # Stopped while the real index is put back, as for a plant (write_index).
     systemctl stop "$unit"
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$mg_copy" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$mg_copy" "$id_unknown" "$id_known" "$sc_dup" "$dr_one" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
@@ -1572,11 +1587,12 @@ with open(sys.argv[1], "r+b") as f:
         f.write(struct.pack("<H", struct.unpack_from("<H", record, at)[0] | 1))
 PY
 }
-# ntfs_disk: the device of the scsi_debug disk, found by its model: the only disk this mode writes to.
-ntfs_disk() { lsblk -dnpo NAME,MODEL 2>/dev/null | tr -d '\r' | awk '$2 == "scsi_debug" { print $1; exit }'; }
-ntfs_disk_there() { [ -n "$(ntfs_disk)" ]; }
-# ntfs_volume: "<volume id> <mounted> <mount point>" of the volume labelled $ntfs_label, or nothing.
-ntfs_volume() {
+# The disk in RAM of the modes ntfs, room, progress and drive-access.
+# ram_disk: the device of the scsi_debug disk, found by its model: the only disk these modes write to.
+ram_disk() { lsblk -dnpo NAME,MODEL 2>/dev/null | tr -d '\r' | awk '$2 == "scsi_debug" { print $1; exit }'; }
+ram_disk_there() { [ -n "$(ram_disk)" ]; }
+# ram_volume: "<volume id> <mounted> <fs_uuid, or -> <mount point>" of the volume labelled $ram_label, or nothing.
+ram_volume() {
     busctl --system --json=short call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Storage ListVolumes 2>/dev/null | bus_json '
 import json, sys
 try:
@@ -1586,35 +1602,45 @@ except (ValueError, KeyError, IndexError):
 for v in volumes:
     get = lambda k: v.get(k, {}).get("data")
     if get("label") == sys.argv[1]:
-        print(get("id"), get("mounted"), get("mount_point"))
+        print(get("id"), get("mounted"), get("fs_uuid") or "-", get("mount_point"))
         break
-' "$ntfs_label"
+' "$ram_label"
 }
-ntfs_listed() { [ -n "$(ntfs_volume)" ]; }
-# ntfs_plug <clean|dirty> [<MiB>, default 64]: a blank removable disk appears, then an NTFS volume on it, written whole so that Devices1
-# sees it for the first time in the state it is to have.
-ntfs_plug() {
-    local img="$work/ntfs.img" disk mib="${2:-64}"
-    if ntfs_disk_there; then bad "a scsi_debug disk is there already"; return 1; fi
-    mkdir -p "$work" && rm -f "$img" && truncate -s "${mib}M" "$img" && mkntfs -F -Q -q -L "$ntfs_label" "$img" >/dev/null 2>&1 \
-        || { bad "cannot make an NTFS image at $img"; return 1; }
-    [ "$1" = clean ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
-    ntfs_loaded=1
-    modprobe scsi_debug dev_size_mb="$mib" removable=1 || { ntfs_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
-    wait_for "$roms_wait" ntfs_disk_there || { bad "scsi_debug made no disk"; return 1; }
-    disk="$(ntfs_disk)"
+ram_listed() { [ -n "$(ram_volume)" ]; }
+# ram_name <kind>: the volume's file system in words; ram_format <kind> <image>: such a volume is made in the image.
+ram_name() { case "$1" in exfat) echo exFAT ;; vfat) echo FAT ;; *) echo "$1 NTFS" ;; esac; }
+ram_format() {
+    case "$1" in
+    exfat) mkfs.exfat -L "$ram_label" "$2" ;;
+    vfat) mkfs.vfat -n "$ram_label" "$2" ;;
+    *) mkntfs -F -Q -q -L "$ram_label" "$2" ;;
+    esac >/dev/null 2>&1
+}
+# ram_plug <clean|dirty|exfat|vfat> [<MiB>, default 64]: a blank removable disk appears, then a volume on it (NTFS, clean or
+# with its dirty flag set, or the file system named), written whole so that Devices1 sees it for the first time in the
+# state it is to have.
+ram_plug() {
+    local img="$work/ram-disk.img" disk mib="${2:-64}"
+    if ram_disk_there; then bad "a scsi_debug disk is there already"; return 1; fi
+    mkdir -p "$work" && rm -f "$img" && truncate -s "${mib}M" "$img" && ram_format "$1" "$img" \
+        || { bad "cannot make a $(ram_name "$1") image at $img"; return 1; }
+    [ "$1" != dirty ] || ntfs_dirty "$img" || { bad "cannot set the volume's dirty flag"; return 1; }
+    ram_loaded=1
+    modprobe scsi_debug dev_size_mb="$mib" removable=1 || { ram_loaded=0; bad "scsi_debug made no disk: the module does not load"; return 1; }
+    wait_for "$roms_wait" ram_disk_there || { bad "scsi_debug made no disk"; return 1; }
+    disk="$(ram_disk)"
     dd if="$img" of="$disk" bs=1M conv=fsync 2>/dev/null || { bad "cannot write the volume to $disk"; return 1; }
     rm -f "$img"
 }
-# ntfs_module_off: scsi_debug is unloaded; else false, and why in ntfs_held (also true, with ntfs_held set, on a host
+# ram_module_off: scsi_debug is unloaded; else false, and why in ram_held (also true, with ram_held set, on a host
 # fake's "withheld:").
-ntfs_module_off() {
-    ntfs_held="$(modprobe -r scsi_debug 2>&1)" && { ntfs_held=""; return 0; }
-    ntfs_held="${ntfs_held:-modprobe -r failed}"
-    [[ "$ntfs_held" == withheld:* ]]
+ram_module_off() {
+    ram_held="$(modprobe -r scsi_debug 2>&1)" && { ram_held=""; return 0; }
+    ram_held="${ram_held:-modprobe -r failed}"
+    [[ "$ram_held" == withheld:* ]]
 }
-# ntfs_holders <disk>: who has it open or still sees it mounted (its own mount namespace), at most five, on one line.
-ntfs_holders() {
+# ram_holders <disk>: who has it open or still sees it mounted (its own mount namespace), at most five, on one line.
+ram_holders() {
     local p who
     who="$(for p in "$proc"/[0-9]*; do
         if [ -n "$(find "$p/fd" -lname "$1" 2>/dev/null | head -1)" ]; then echo "$(cat "$p/comm" 2>/dev/null) (${p##*/}) has it open"
@@ -1622,46 +1648,46 @@ ntfs_holders() {
     done | head -5 | paste -sd, | sed 's/,/, /g')"
     echo "${who:-no process has it open or mounted}"
 }
-# ntfs_unplug: the drive goes, with what is on it; nothing when the mode made none.
-ntfs_unplug() {
+# ram_unplug: the drive goes, with what is on it; nothing when the mode made none.
+ram_unplug() {
     local disk
-    [ "$ntfs_loaded" = 1 ] || return 0
-    rm -f "$work/ntfs.img"
-    disk="$(ntfs_disk)"
+    [ "$ram_loaded" = 1 ] || return 0
+    rm -f "$work/ram-disk.img"
+    disk="$(ram_disk)"
     [ -z "$disk" ] || ! findmnt -n "$disk" >/dev/null 2>&1 || wait_for "$roms_wait" umount "$disk"
     udevadm settle 2>/dev/null   # udev may still read the disk, which keeps the module in use
     # umount returns before ntfs-3g has closed the disk, and the module is in use until then.
-    wait_for "$roms_wait" ntfs_module_off
-    [ -z "$ntfs_held" ] || { bad "scsi_debug stays loaded ($ntfs_held); ${disk:-its disk}: $(ntfs_holders "${disk:-/dev/none}")"; return 1; }
-    ntfs_loaded=0
+    wait_for "$roms_wait" ram_module_off
+    [ -z "$ram_held" ] || { bad "scsi_debug stays loaded ($ram_held); ${disk:-its disk}: $(ram_holders "${disk:-/dev/none}")"; return 1; }
+    ram_loaded=0
 }
 
-# ntfs_ready clean|dirty [<MiB>]: such a volume plugged in and listed mounted, its id in ntfs_vid and its mount point in ntfs_mp;
+# ram_ready <kind> [<MiB>]: such a volume (ram_plug) plugged in and listed mounted, its id in ram_vid, its fs_uuid in ram_uuid and its mount point in ram_mp;
 # else a FAIL line, and the drive is gone again.
-ntfs_ready() {
+ram_ready() {
     local kind="$1" mounted_as
-    ntfs_plug "$kind" "${2:-64}" || return 1
-    wait_for "$roms_wait" ntfs_listed
-    read -r ntfs_vid mounted_as ntfs_mp < <(ntfs_volume)
+    ram_plug "$kind" "${2:-64}" || return 1
+    wait_for "$roms_wait" ram_listed
+    read -r ram_vid mounted_as ram_uuid ram_mp < <(ram_volume)
     # Devices1 mounts a volume before it lists it: one listed unmounted stays so.
-    if [ "${mounted_as:-}" = True ]; then pass "the $kind NTFS volume is mounted at $ntfs_mp"
-    else bad "Devices1 does not list the $kind NTFS volume mounted: '$(ntfs_volume)'"; ntfs_unplug; return 1; fi
+    if [ "${mounted_as:-}" = True ]; then pass "the $(ram_name "$kind") volume is mounted at $ram_mp"
+    else bad "Devices1 does not list the $(ram_name "$kind") volume mounted: '$(ram_volume)'"; ram_unplug; return 1; fi
     # The label alone could name a player's own drive: nothing is written to any disk but the mode's.
-    if [ "$(findmnt -n -o SOURCE "$ntfs_mp" | tr -d '\r')" = "$(ntfs_disk)" ]; then pass "the $kind volume is on the check's own disk"
-    else bad "the volume labelled $ntfs_label at $ntfs_mp is not on the check's own disk; nothing is written to it"; ntfs_unplug; return 1; fi
+    if [ "$(findmnt -n -o SOURCE "$ram_mp" | tr -d '\r')" = "$(ram_disk)" ]; then pass "the $kind volume is on the check's own disk"
+    else bad "the volume labelled $ram_label at $ram_mp is not on the check's own disk; nothing is written to it"; ram_unplug; return 1; fi
 }
 
 # ntfs_volume_imports clean|dirty: such a volume's game is scanned and imported; false when the mode cannot go on.
 ntfs_volume_imports() {
     local kind="$1" vid mp s out before job added
-    ntfs_ready "$kind" || return 1
-    vid="$ntfs_vid"; mp="$ntfs_mp"
+    ram_ready "$kind" || return 1
+    vid="$ram_vid"; mp="$ram_mp"
     expect "the $kind volume is a fuseblk mount" "$(findmnt -n -o FSTYPE "$mp")" '^fuseblk$'
     { mkdir -p "$mp/ruya-roms-ntfs" && printf '%0256d' 0 > "$mp/ruya-roms-ntfs/Ruya.nes"; } || bad "cannot write the game onto $mp"
     sync
     s="$(scan_as_shell "$vid")"
     if [ -n "$s" ]; then pass "ruya-shell's Scan of the $kind volume answers ok and a scan id ($s)"
-    else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ntfs_unplug; return; fi
+    else bad "ruya-shell's Scan of the $kind volume: '$(shell_call Scan s "$vid")'"; ram_unplug; return; fi
     expect "the scan of the $kind volume lists its game" "$(scan_wait "$s" | grep '^SYSTEM' | tr '\n' ' ')" '^SYSTEM nes 1 0 256 0 $'
     before="$(index_entries)"
     out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 nes)"
@@ -1672,7 +1698,7 @@ ntfs_volume_imports() {
     expect "the $kind volume's game is in the index under nes" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Ruya\.nes;$'
     # shellcheck disable=SC2046 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
-    ntfs_unplug
+    ram_unplug
 }
 
 check_ntfs() {
@@ -1739,17 +1765,17 @@ check_room() {
     echo "--- room: how much /var an import of a $mib MiB game needs (RUY-2204)"
     if [ "$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')" -lt $((3 * mib + 2 * margin)) ]; then
         bad "less than $((3 * mib + 2 * margin)) MiB free for the collection"; return; fi
-    ntfs_ready clean || return
-    { mkdir -p "$ntfs_mp/ruya-roms-room" && truncate -s "${mib}M" "$ntfs_mp/ruya-roms-room/Big.nes"; } || bad "cannot write the game onto $ntfs_mp"
+    ram_ready clean || return
+    { mkdir -p "$ram_mp/ruya-roms-room" && truncate -s "${mib}M" "$ram_mp/ruya-roms-room/Big.nes"; } || bad "cannot write the game onto $ram_mp"
     sync
-    s="$(scan_as_shell "$ntfs_vid")"
+    s="$(scan_as_shell "$ram_vid")"
     expect "the scan's row says the room its import needs" "$(scan_wait "$s" | grep '^ROOM')" "^ROOM nes $((mib * 1048576))\$"
     start="$(index_entries)"
     before="$(used_mib)"
     rm -f "$work/room-stop" "$work/room-peak"
     room_watch & watch=$!
     python3 -I -c "$room_writer" "$romstage" "$coll/$sys" Big.nes $((mib * 1048576)) "$work/room-stop" "$room_mark" $$ > "$work/room-writer" & writer=$!
-    out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
+    out="$(shell_call Import 'ssa{sv}' "$ram_vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the import of the big game finished ok" "$(job_wait "$job")" \
         '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
@@ -1768,7 +1794,7 @@ check_room() {
     rm -f "$work/room-writer"
     # shellcheck disable=SC2046 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
-    ntfs_unplug
+    ram_unplug
 }
 
 # $progress_of <job>, a monitor's JobChanged on stdin: "<bytes_done> <bytes_total> <percent> <rate_bps> <eta_s>" for each
@@ -1802,11 +1828,11 @@ check_progress() {
     free="$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')"
     if [ "$free" -lt "$need" ]; then
         bad "$free MiB free for the collection, $need MiB needed: the game's $progress_mib above the $reserve the service keeps free"; return; fi
-    ntfs_ready clean $((progress_mib + 48)) || return
-    dir="$ntfs_mp/ruya-roms-progress"
-    { mkdir -p "$dir" && head -c "$size" /dev/urandom > "$dir/Slow.nes"; } || { bad "cannot write the game onto $ntfs_mp"; ntfs_unplug; return; }
+    ram_ready clean $((progress_mib + 48)) || return
+    dir="$ram_mp/ruya-roms-progress"
+    { mkdir -p "$dir" && head -c "$size" /dev/urandom > "$dir/Slow.nes"; } || { bad "cannot write the game onto $ram_mp"; ram_unplug; return; }
     sync
-    s="$(scan_as_shell "$ntfs_vid")"
+    s="$(scan_as_shell "$ram_vid")"
     expect "the scan lists the game with its size" "$(scan_wait "$s" | grep '^SYSTEM')" "^SYSTEM nes 1 0 $size 0\$"
     wait_for "$roms_wait" slow_disk
     if [ "$(cat "$scsi_debug_dir/ndelay" 2>/dev/null)" = 30000000 ]; then pass "the drive is slowed"; else bad "the drive is not slowed: $scsi_debug_dir/ndelay"; fi
@@ -1816,7 +1842,7 @@ check_progress() {
     mon=$!
     sleep "$mon_pause"
     began=$SECONDS
-    out="$(shell_call Import 'ssa{sv}' "$ntfs_vid" check 2 scan s "$s" systems as 1 nes)"
+    out="$(shell_call Import 'ssa{sv}' "$ram_vid" check 2 scan s "$s" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     expect "the slow import finished ok" "$(job_wait "$job")" \
         '^check rom-import finished ok - add no-mine added=1 duplicates=0 not_games=0 problems=0$'
@@ -1838,7 +1864,7 @@ check_progress() {
     # shellcheck disable=SC2086 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $added >/dev/null
     rm -f "$signals"
-    ntfs_unplug
+    ram_unplug
 }
 
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
@@ -2140,7 +2166,7 @@ check_import_bus() {
 
 # check_access: the drive mounts and the staging folder as the unit's users meet them (RUY-1449).
 check_access() {
-    local pid acl out props img mnt job drive_user
+    local pid acl out props want img mnt job drive_user
     echo "--- access: the shell's mounts and the staging folder (ADR-048 A11.4, A11.5)"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     pid="$(main_pid)"
@@ -2155,8 +2181,9 @@ check_access() {
         if echo "$acl" | grep -qxF "$out"; then pass "$media has the ACL entry $out"; else bad "$media lacks the ACL entry $out: '$(echo "$acl" | tr '\n' ' ')'"; fi
     done
     props="$(systemctl show "$unit" -p ReadWritePaths 2>&1 | tr -d '\r')"
-    # RUY-1796: and the box art folder, the service's second writable path.
-    if [ "$(echo "$props" | prop ReadWritePaths)" = "/var/lib/ruyaos/romstage /var/lib/ruyaos/romart" ]; then pass "$unit has ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"; else bad "$unit: '$props', want ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"; fi
+    # RUY-1796: and the box art folder; RUY-2233: and the shell's drives.
+    want="/var/lib/ruyaos/romstage /var/lib/ruyaos/romart -/run/media/ruya-shell"
+    if [ "$(echo "$props" | prop ReadWritePaths)" = "$want" ]; then pass "$unit has ReadWritePaths=$want"; else bad "$unit: '$props', want ReadWritePaths=$want"; fi
     props="$(systemctl show ruya-romimport@check.service -p Group -p SupplementaryGroups 2>&1 | tr -d '\r')"
     if [ "$(echo "$props" | prop Group)" = "$stage_group" ]; then pass "the helper unit has Group=$stage_group"; else bad "the helper unit: '$props', want Group=$stage_group"; fi
     if [ -z "$(echo "$props" | prop SupplementaryGroups)" ]; then pass "the helper unit has no SupplementaryGroups"; else bad "the helper unit has SupplementaryGroups: '$props'"; fi
@@ -2181,6 +2208,83 @@ check_access() {
     expect "ruya-gamedata reads the staged file" "$out" '^READ ok 6$'
     expect "and removes the job folder" "$out" '^REMOVED ok$'
     rm -rf "${job:?}" "$gd_run/vm-roms-probe.py"
+}
+
+# drive-access (RUY-2233, ADR-048 A42.3).
+# gd_running <probe role> <argument>...: the probe as the running service meets the drives: its mount namespace, its uid and
+# the groups its process has (not what the user database says now). The probe's copy goes with the unit's RuntimeDirectory.
+gd_running() {
+    local pid groups
+    pid="$(main_pid)"
+    groups="$(groups_of "$pid")"
+    install -m 0644 "$here/vm-roms-probe.py" "$gd_run/vm-roms-probe.py" || return
+    nsenter -t "$pid" -m setpriv --reuid="$gd_user" --regid="$gd_user" --groups "$groups" -- python3 -I "$gd_run/vm-roms-probe.py" "$@" 2>&1 | tr -d '\r'
+    rm -f "$gd_run/vm-roms-probe.py"
+}
+# groups_of <pid>: the supplementary gids of a running process, with commas.
+groups_of() { sed -n 's/^Groups:[[:space:]]*//p' "$proc/$1/status" 2>/dev/null | tr -d '\r' | xargs | tr ' ' ','; }
+
+# drive_written <kind> <when>: the running service changes the drive's folders, and only them.
+drive_written() {
+    local out
+    out="$(gd_running drive-write "$ram_mp")"
+    expect "$2, $gd_user makes a folder on the $(ram_name "$1") volume: 775 $drive_owner" "$out" "^FOLDER 775 $drive_owner\$"
+    expect "$2, it makes and renames a file there: 644 $drive_owner" "$out" "^FILE 644 $drive_owner\$"
+    expect "$2, it cannot open that file for writing again" "$out" '^REOPEN EACCES$'
+    expect "$2, it removes both" "$out" '^REMOVED ok$'
+}
+
+# drive_volume <kind>: one volume, from plugged in to gone.
+drive_volume() {
+    local kind="$1" name out opts opt uuid who dir
+    name="$(ram_name "$kind")"
+    ram_ready "$kind" || return
+    uuid="$(blkid -o value -s UUID "$(ram_disk)" 2>/dev/null | tr -d '\r')"
+    if [ -n "$uuid" ] && [ "$ram_uuid" = "$uuid" ]; then pass "ListVolumes has the $name volume's fs_uuid $uuid"
+    else bad "ListVolumes has the fs_uuid '$ram_uuid' for the $name volume, blkid '$uuid'"; fi
+    opts=",$(findmnt -n -o OPTIONS "$ram_mp" | tr -d '\r'),"
+    for opt in nosuid nodev noexec; do
+        case "$opts" in *",$opt,"*) pass "the $name volume is mounted $opt" ;; *) bad "the $name volume is not mounted $opt: '$opts'" ;; esac
+    done
+    out="$(stat -c '%a %U %G' "$ram_mp" 2>&1 | tr -d '\r')"
+    if [ "$out" = "775 $drive_owner" ]; then pass "the $name volume's folder is 775 $drive_owner"; else bad "the $name volume's folder is '$out', want 775 $drive_owner"; fi
+    # The game of the fd rule's part, which ruya-shell writes as the player's drive would have it.
+    dir="$ram_mp/ruya-roms-drive"
+    as ruya-shell sh -c 'umask 022; mkdir -p "$1" && printf ruya-check-drive > "$1/drive.nes"' sh "$dir/$sys/$dr_one" || bad "ruya-shell cannot write to the $name volume"
+    out="$(stat -c '%a %U %G' "$dir/$sys/$dr_one/drive.nes" 2>&1 | tr -d '\r')"
+    if [ "$out" = "644 $drive_owner" ]; then pass "a file ruya-shell writes there is 644 $drive_owner"; else bad "a file ruya-shell writes on the $name volume is '$out', want 644 $drive_owner"; fi
+    drive_written "$kind" "plugged in while the service runs"
+    for who in "$imp_user:$stage_group" "$profile_uid:$profile_uid"; do
+        expect "with the $name volume's folder in hand ${who%:*} reads and changes nothing" \
+            "$(probe drive-refuses "${who%:*}" "${who#*:}" "$dir/$sys/$dr_one" drive.nes | tr -d '\r')" "^HANDED mkdir=EACCES create=EACCES write=EACCES unlink=EACCES read=ok b'ruya-check-drive'\$"
+    done
+    backup_index
+    if write_index "$dir" "$dr_one:drive.nes" && chown "$gd_user:$gd_user" "$index" && chmod 0600 "$index" && restart_unit; then
+        drive_written "$kind" "plugged in before the service started"
+        if mount --bind "$dir" "$coll"; then
+            mounted=1
+            out="$(probe gd-open "$dr_one" nobody)"
+            expect "the fd rule accepts a file of the $name volume" "$out" '^OPEN status=ok members=1 fds=1'
+            expect "its fd does not reopen for writing as nobody" "$out" '^REOPEN drive.nes as nobody O_RDWR: EACCES'
+            umount "$coll" && mounted=0
+        else bad "cannot mount the $name volume's folder on $coll"; fi
+    else bad "$unit did not answer after the restart with the $name volume in"; fi
+    unplant
+}
+
+check_drive_access() {
+    local members gid kind
+    drive_owner="ruya-shell $media_group"
+    echo "--- drive-access: the drives ruya-gamedata may write to (ADR-048 A42.3, RUY-2233)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    members="$(getent group "$media_group" | tr -d '\r' | cut -d: -f4 | tr ',' '\n' | sort | paste -sd,)"
+    if [ "$members" = "$gd_user,ruya-shell" ]; then pass "$media_group has the members $gd_user and ruya-shell alone"; else bad "$media_group has the members '$members', want $gd_user,ruya-shell"; fi
+    gid="$(getent group "$media_group" | cut -d: -f3 | tr -d '\r')"
+    case ",$(groups_of "$(main_pid)")," in
+    *",${gid:-none},"*) pass "the running service has the group $media_group" ;;
+    *) bad "the running service's groups are '$(groups_of "$(main_pid)")', without $media_group (${gid:-no such group})" ;;
+    esac
+    for kind in exfat clean vfat; do drive_volume "$kind"; done
 }
 
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
@@ -2303,8 +2407,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -2319,6 +2423,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = room ] && check_room
 [ "$mode" = check ] || [ "$mode" = progress ] && check_progress
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
+[ "$mode" = check ] || [ "$mode" = drive-access ] && check_drive_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 [ "$mode" = check ] || [ "$mode" = art ] && check_art
