@@ -89,6 +89,7 @@
         "samples/**",
         "apps/rom-manager/org.ruyaos.RomManager.json",
         "shell/sounds/dreamglass/**",
+        "shell/qml/AmbientLoop.qml",
         "README.md",
         "docs/dev-setup.md",
         "docs/image-packages.md",
