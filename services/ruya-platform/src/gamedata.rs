@@ -24,18 +24,29 @@ pub enum GameDataStatus {
     Busy,
     /// OpenEntry: the entry is on a drive that is not there (ADR-048 A42 point 7).
     Unavailable,
+    /// The next five are AddLocation's, which the shell alone calls (A42.1).
+    Unsupported,
+    ReadOnly,
+    Twin,
+    NoSpace,
+    LimitReached,
     Failed,
 }
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 7] = [
+    pub const ALL: [GameDataStatus; 12] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
         GameDataStatus::Busy,
         GameDataStatus::Unavailable,
+        GameDataStatus::Unsupported,
+        GameDataStatus::ReadOnly,
+        GameDataStatus::Twin,
+        GameDataStatus::NoSpace,
+        GameDataStatus::LimitReached,
         GameDataStatus::Failed,
     ];
 
@@ -47,6 +58,11 @@ impl GameDataStatus {
             GameDataStatus::NotAllowed => "not-allowed",
             GameDataStatus::Busy => "busy",
             GameDataStatus::Unavailable => "unavailable",
+            GameDataStatus::Unsupported => "unsupported",
+            GameDataStatus::ReadOnly => "read-only",
+            GameDataStatus::Twin => "twin",
+            GameDataStatus::NoSpace => "no-space",
+            GameDataStatus::LimitReached => "limit-reached",
             GameDataStatus::Failed => "failed",
         }
     }

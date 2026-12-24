@@ -16,6 +16,12 @@ const QString Service = QStringLiteral("org.ruyaos.GameData1");
 const QString Path = QStringLiteral("/org/ruyaos/GameData1");
 const QString Interface = QStringLiteral("org.ruyaos.GameData1");
 
+// AddLocation answers when the drive was listed and flushed. The listing ends after ruya-gamedata's LIST_TIME (its contract
+// test holds this number to it); a flush has no limit, so a slow drive gets a minute and a half. D-Bus's own 25 seconds
+// would say "failed" of a drive that is added.
+constexpr int AddLocationListMs = 30000;
+constexpr int AddLocationFlushMs = 90000;
+
 QDBusConnection chooseBus()
 {
     return qEnvironmentVariable("RUYA_DBUS") == QLatin1String("session") ? QDBusConnection::sessionBus()
@@ -23,11 +29,13 @@ QDBusConnection chooseBus()
 }
 
 // Sends `msg` and calls `done(status, reply)` when the reply is in: `status` is the reply's first
-// argument, or "failed" for an error or a reply that does not carry `values` values (statusOf).
+// argument, or "failed" for an error, no reply in `timeoutMs` (-1: D-Bus's own 25 s) or a reply that does not carry
+// `values` values (statusOf).
 template<typename F>
-void ask(const QDBusConnection &bus, QObject *owner, const QDBusMessage &msg, int values, F &&done)
+void ask(const QDBusConnection &bus, QObject *owner, const QDBusMessage &msg, int values, F &&done,
+         int timeoutMs = -1)
 {
-    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), owner);
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg, timeoutMs), owner);
     QObject::connect(watcher, &QDBusPendingCallWatcher::finished, owner,
                      [values, done = std::forward<F>(done)](QDBusPendingCallWatcher *w) {
         w->deleteLater();
@@ -57,6 +65,7 @@ DBusGameDataBackend::DBusGameDataBackend(QObject *parent)
                   SLOT(onJobChanged(QString, QVariantMap)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("ImportAvailableChanged"), this,
                   SIGNAL(importAvailableChanged(bool)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("LocationsChanged"), this, SIGNAL(locationsChanged()));
 }
 
 void DBusGameDataBackend::onJobChanged(const QString &owner, const QVariantMap &job)
@@ -256,5 +265,36 @@ void DBusGameDataBackend::listLocations(quint64 call)
         if (status == QLatin1String("ok"))
             locations = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
         emit locationsFinished(call, status, locations);
+    });
+}
+
+void DBusGameDataBackend::locationDrives(quint64 call)
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("LocationDrives"));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        QList<QVariantMap> drives;
+        if (status == QLatin1String("ok"))
+            drives = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
+        emit locationDrivesFinished(call, status, drives);
+    });
+}
+
+void DBusGameDataBackend::addLocation(quint64 call, const QString &volume, const QString &owner)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("AddLocation"));
+    msg << volume << owner << QVariantMap();
+    // (s, s, s): the location, and a job that is always "" (it adds a new or an empty folder only).
+    ask(m_bus, this, msg, 3, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit addLocationFinished(call, status,
+                                 status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+    }, AddLocationListMs + AddLocationFlushMs);
+}
+
+void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("RemoveLocation"));
+    msg << location << QVariantMap();
+    ask(m_bus, this, msg, 1, [this, call](const QString &status, const QDBusMessage &) {
+        emit removeLocationFinished(call, status);
     });
 }

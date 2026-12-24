@@ -616,6 +616,19 @@ Item {
             compare(child(app, "storageGames").value, "5")
         }
 
+        // RUY-2235: the pile is everywhere, so its count is too; the storage figures are the console's own.
+        function test_the_pile_counts_the_files_on_a_drive_too() {
+            pile(3)
+            verify(RomsManage.mockFire("drive-location", { state: "present", ids: pileIds(2, 1).concat("a1000000000000000000000000000001") }))
+            const app = openSettings()
+            settled(app)
+            tryCompare(child(app, "storageNeedsSystem"), "value", "4")
+            compare(child(app, "storageGames").value, "3", "the fourth game is on the drive")
+            verify(RomsManage.mockFire("drive-location", { state: "absent", ids: pileIds(3, 1) }))
+            tryCompare(child(app, "storageGames"), "value", "4")
+            compare(child(app, "storageNeedsSystem").value, "4", "unplugged, they still need one")
+        }
+
         // Admin: A asks Delete for the whole pile and the shell asks the player (the mock's open request is its card); the
         // row says Removing… and is dimmed meanwhile; the player's no changes nothing and says nothing; the yes removes the
         // files, the line goes, the games stay and the focus stays on the row, which says Removed.

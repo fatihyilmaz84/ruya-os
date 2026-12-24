@@ -507,6 +507,40 @@ TestCase {
         compare(locationsSpy.count, 0, "the guest's LocationsChanged was never sent")
     }
 
+    // RUY-2235: the mock's location on a drive, as GameData1 has it: after "internal" with its own counts, its entries
+    // listed while it is away, and LocationsChanged for each change.
+    function test_a_location_on_a_drive_comes_and_goes() {
+        registerConnection()
+        const inside = ask("listLocations")[2]
+        compare(inside.length, 1)
+        const seen = (state, present, readOnly) => {
+            verify(RomsManage.mockFire("drive-location", { state: state, ids: [alpha, mystery] }))
+            const all = ask("listLocations")[2]
+            compare(all.length, 2, state)
+            compare(all[0].entries, inside[0].entries - 1)
+            compare(all[0].needs_system, 0)
+            const drive = all[1]
+            compare([drive.kind, drive.entries, drive.needs_system], ["drive", 1, 1])
+            compare([drive.present, drive.read_only], [present, readOnly], state)
+            compare(drive.free > 0, present && !readOnly)
+            compare(all[0].bytes + drive.bytes, inside[0].bytes)
+            const there = ask("listEntries", { location: drive.id }, 0, 10)[2]
+            compare(there.map(e => e.id).sort(), [alpha, mystery])
+            verify(there.every(e => e.available === present), state)
+        }
+        seen("present", true, false)
+        tryCompare(locationsSpy, "count", 1)
+        compare(entriesSpy.count, 1, "the two entries changed their location")
+        seen("read-only", true, true)
+        seen("absent", false, false)
+        verify(RomsManage.mockFire("drive-location", { state: "none" }))
+        tryCompare(locationsSpy, "count", 4)
+        compare(entriesSpy.count, 2)
+        compare(ask("listLocations")[2], inside)
+        compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2][0].available, true)
+        verify(!RomsManage.mockFire("drive-location", { state: "gone" }))
+    }
+
     function test_entries_changed_carries_at_most_500_ids() {
         registerConnection()
         verify(RomsManage.mockFire("entries-changed", { added: [alpha], removed: [], changed: ["not-an-id"] }))

@@ -48,8 +48,10 @@ public:
 
     // Tests only.
     // "entries-changed" (value: {added, removed, changed}), "job-changed" (value: a ManageJob record,
-    // kept by its id), "locations-changed", "import-available" (value: whether a drive is mounted).
-    // False for an unknown event.
+    // kept by its id), "locations-changed", "import-available" (value: whether a drive is mounted), "drive-location"
+    // (value: {state, ids}: a location on a drive, "present", "read-only" or "absent", with the entries `ids` on it, or
+    // "none"; LocationsChanged, and EntriesChanged for the entries that changed their location).
+    // False for an unknown event or state.
     bool fire(const QString &event, const QVariant &value);
     // The caller's profile role: "admin" (the default), "standard" or "guest". False for another word.
     bool setRole(const QString &role);
@@ -132,6 +134,8 @@ private:
     // empty ("list again").
     void sendEntriesChanged(QStringList added, QStringList removed, QStringList changed);
     void flushResponses();
+    bool setDriveLocation(const QVariantMap &value);
+    QVariantMap locationRecord(const QString &id) const;
     QVariantMap *entry(const QString &id);
     QVariantMap *job(const QString &id);
     QVariantList candidatesFor(const QVariantMap &entry, const QString &query) const;
@@ -151,6 +155,7 @@ private:
     QVariantMap m_settings;
     QList<QVariantMap> m_jobs;
     bool m_importAvailable = false;
+    QString m_drive;                            // the drive location's state; "": there is none
     Request m_open;
     QSet<QString> m_replied;                    // requests whose call replied its id
     QList<Response> m_outbox;                   // responses waiting for that reply

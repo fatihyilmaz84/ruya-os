@@ -1068,8 +1068,15 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
         // `unavailable` is OpenEntry's and Delete's; no call forwarded here answers it (the shell
-        // makes a confirmed Delete itself).
-        GameDataStatus::Ok | GameDataStatus::Unavailable | GameDataStatus::Failed => Status::Failed,
+        // makes a confirmed Delete itself), and the next five are AddLocation's.
+        GameDataStatus::Ok
+        | GameDataStatus::Unavailable
+        | GameDataStatus::Unsupported
+        | GameDataStatus::ReadOnly
+        | GameDataStatus::Twin
+        | GameDataStatus::NoSpace
+        | GameDataStatus::LimitReached
+        | GameDataStatus::Failed => Status::Failed,
     }
 }
 
@@ -4237,13 +4244,18 @@ pub(crate) mod tests {
             (GameDataStatus::NotAllowed, Status::NotAllowed),
             (GameDataStatus::Busy, Status::Busy),
             (GameDataStatus::Unavailable, Status::Failed),
+            (GameDataStatus::Unsupported, Status::Failed),
+            (GameDataStatus::ReadOnly, Status::Failed),
+            (GameDataStatus::Twin, Status::Failed),
+            (GameDataStatus::NoSpace, Status::Failed),
+            (GameDataStatus::LimitReached, Status::Failed),
             (GameDataStatus::Failed, Status::Failed),
         ] {
             assert_eq!(call(gamedata), [door; 12], "{gamedata:?}");
         }
         assert_eq!(
             GameDataStatus::ALL.len(),
-            7,
+            12,
             "every status of GameData1 is above"
         );
     }

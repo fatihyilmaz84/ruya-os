@@ -1,6 +1,9 @@
 //! ADR-048 A42 point 4, through what the service calls: a location's folders are on its drive's own
-//! mount. The mounts are made in a mount namespace of the test's own, by a child of the test run; a
-//! host that gives it none has the walk's own test in `ruya-fs` (`a_walk_does_not_cross_...`). Here
+//! mount, and AddLocation writes to no other. The mounts are made in a mount namespace of the test's
+//! own, by a child of the test run. A host that gives it none has the walk's own test in `ruya-fs`
+//! (`a_walk_does_not_cross_...`), and this one is not run there, unless [`REQUIRED`] is set: then it
+//! fails. `scripts/ci-services-linux.sh` (before every push) sets it. GitHub's job does not:
+//! its Ubuntu 24.04 lets no unprivileged program without an AppArmor profile use a user namespace. Here
 //! and not in `src`: the owner of the collection starts no program (`lint-private-state.ps1`).
 #![cfg(target_os = "linux")]
 
@@ -12,14 +15,20 @@ use std::sync::Arc;
 use ruya_fd_door::open::ViewOpener;
 use ruya_fs::Dir;
 use ruya_gamedata::collection::{Collection, Shared};
-use ruya_gamedata::index::Index;
+use ruya_gamedata::fsio::StateDir;
+use ruya_gamedata::index::{Index, INDEX_FILE};
+use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
+use ruya_gamedata::location_changes::{add, candidate};
 use ruya_gamedata::locations::{look, DriveSource, EntryDoors, OpenDrive, HOME, MARKER};
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
+use ruya_jobs::table::TableFile;
 use ruya_systems::Systems;
 
 /// Set in the child: the folder of the drive that is another mount.
 const MOUNTED: &str = "RUYA_TEST_MOUNTED";
+/// Set where the test must be able to run.
+const REQUIRED: &str = "RUYA_REQUIRE_MOUNT_TESTS";
 const PLACE: &str = "00000000000000000000000000000abc";
 const GAME: &str = "00000000000000000000000000000002";
 const MEDIA: &str = "/run/media/ruya-shell";
@@ -50,10 +59,26 @@ fn fill(drive: &Path) {
     std::fs::write(home.join(MARKER), marker).unwrap();
 }
 
-fn collection() -> Shared {
+fn systems() -> Systems {
     let table =
         "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n";
-    let systems = || Systems::parse(table).unwrap();
+    Systems::parse(table).unwrap()
+}
+
+fn stick() -> Volume {
+    Volume {
+        id: "sdb1".into(),
+        fs_uuid: "6257-3969".into(),
+        label: "STICK".into(),
+        filesystem: "exfat".into(),
+        removable: true,
+        mounted: true,
+        read_only: false,
+        mount_point: format!("{MEDIA}/STICK"),
+    }
+}
+
+fn collection() -> Shared {
     let sha1 = "0".repeat(40);
     let index = format!(
         r#"{{"locations": [{{"id": "{PLACE}", "name": "STICK", "fs_uuid": "6257-3969"}}],
@@ -64,15 +89,7 @@ fn collection() -> Shared {
     let (index, left_out) = Index::parse(&index, &systems()).unwrap();
     assert!(left_out.is_empty(), "{left_out:?}");
     let shared = Shared::new(Collection::new(systems(), Ok(index)));
-    let stick = Volume {
-        id: "sdb1".into(),
-        fs_uuid: "6257-3969".into(),
-        label: "STICK".into(),
-        removable: true,
-        mounted: true,
-        mount_point: format!("{MEDIA}/STICK"),
-    };
-    let seen = shared.change_presence(|p| p.see(&[stick], Path::new(MEDIA)));
+    let seen = shared.change_presence(|p| p.see(&[stick()], Path::new(MEDIA)));
     assert!(seen.is_ok());
     shared
 }
@@ -100,16 +117,59 @@ fn refused_with(folder: &str) {
     let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
     assert_eq!(opened, Ok(1), "all on one mount");
 
-    let mounted = Command::new("mount")
-        .arg("--bind")
-        .args(["OTHER", "STICK"].map(|drive| media.join(drive).join(folder)))
-        .status();
-    assert!(mounted.unwrap().success());
+    bind(&media, folder);
     let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
     assert_eq!(opened, Err(Status::Failed), "a member below another mount");
     let again = collection();
     look(&again, &doors.drives, &|_| ());
     assert!(!attached(&again), "the marker below another mount");
+    not_added(folder);
+}
+
+/// AddLocation of a drive with an empty `RuyaOS/ROMs` works, and with `folder` another mount it does
+/// not and writes to neither.
+fn not_added(folder: &str) {
+    for mounted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (media, state) = (tmp.path().join("media"), tmp.path().join("state"));
+        std::fs::create_dir_all(&state).unwrap();
+        for drive in ["STICK", "OTHER"] {
+            std::fs::create_dir_all(media.join(drive).join(HOME)).unwrap();
+        }
+        if mounted {
+            bind(&media, folder);
+        }
+        let shared = Shared::new(Collection::new(systems(), Ok(Index::default())));
+        let volumes = [stick()];
+        let seen = shared.change_presence(|p| p.see(&volumes, Path::new(MEDIA)));
+        assert!(seen.is_ok());
+        let table = TableFile::new(state.join(JOBS_FILE), JOBS_FORMAT);
+        let added = add(
+            &shared,
+            &Jobs::load(table, 0),
+            &Folders {
+                media: media.clone(),
+            },
+            &mut StateDir::open(&state).unwrap(),
+            &candidate(&volumes, Path::new(MEDIA), "sdb1").unwrap(),
+        );
+        assert_eq!(
+            added.map(|_| ()),
+            if mounted { Err(Status::Failed) } else { Ok(()) }
+        );
+        assert_eq!(state.join(INDEX_FILE).exists(), !mounted);
+        let marker = |drive: &str| media.join(drive).join(HOME).join(MARKER).exists();
+        assert_eq!((marker("STICK"), marker("OTHER")), (!mounted, false));
+    }
+}
+
+/// The folder `folder` of the drive OTHER, mounted over that of STICK.
+fn bind(media: &Path, folder: &str) {
+    let mounted = Command::new("mount")
+        .arg("--bind")
+        .args(["OTHER", "STICK"].map(|drive| media.join(drive).join(folder)))
+        .status();
+    assert!(mounted.unwrap().success());
 }
 
 #[test]
@@ -125,7 +185,9 @@ fn a_home_on_another_mount_is_refused() {
     };
     let namespaces = own(Path::new("true")).output();
     if !ruya_fs::unique_mount_ids() || !namespaces.is_ok_and(|o| o.status.success()) {
-        eprintln!("no unique mount ids or no mount namespace here: not run");
+        let why = "no unique mount ids or no mount namespace here";
+        assert!(std::env::var_os(REQUIRED).is_none(), "{why}");
+        eprintln!("{why}: not run");
         return;
     }
     for folder in ["RuyaOS", HOME] {

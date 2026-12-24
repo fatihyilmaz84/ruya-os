@@ -207,6 +207,21 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
+    <!-- The mock's one ROM location on a drive (ADR-048 A42), "Mock drive", which holds the entry
+         `id` alone ("" with "none"): `state` "present" (its drive is there), "read-only" (there,
+         nothing can be written) or "absent" (unplugged: the entry stays listed with `available`
+         false, and does not open); "none", as at the start, has no such location and its entry is on
+         the console's own storage again. RomsManage.ListLocations serves it
+         after "internal", and the mock's GameData1 announces a change with LocationsChanged, an
+         entry that changed its location with EntriesChanged `changed` as well; the same again
+         announces nothing. "ok", "invalid-argument" (another state, no entry id), "not-found" (no
+         such entry). -->
+    <method name="SetDriveLocation">
+      <arg name="state" type="s" direction="in"/>
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- Which apps the mock's Library1 has for `item` (RUY-1817; HasApp, DefaultApp and
          ChooseDefaultApp ask it), by title. For "system:<id>": the system's apps, and the one a
          player chose ("" for none); until this is called every system has the one app
