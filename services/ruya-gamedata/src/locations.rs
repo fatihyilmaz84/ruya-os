@@ -906,6 +906,30 @@ pub(crate) mod tests {
         assert_eq!(see(&c, &[]).entries.signal(), Some(ChangedIds::default()));
     }
 
+    /// A look that began before an AddLocation listed the drive brings older news of the same mount:
+    /// what the AddLocation found gone stays. Another mount is read anew.
+    #[test]
+    fn a_look_does_not_undo_what_an_add_found_gone() {
+        let c = shared(&game());
+        let stick = volume("sdb1", PLACE_UUID, "STICK");
+        see(&c, std::slice::from_ref(&stick));
+        let at = |mount, gone: &[String]| Attached {
+            seen: Seen::of(&stick, Path::new(MEDIA)).unwrap(),
+            mount,
+            read_only: false,
+            gone: gone.iter().cloned().collect(),
+        };
+        c.change_presence(|p| p.attach(PLACE, at(7, &[id(2)])))
+            .unwrap();
+        assert_eq!(reach(&c, 2), Reach::Gone);
+        let news = c.change_presence(|p| p.attach_found(PLACE, at(7, &[])));
+        assert_eq!(news.unwrap(), News::default());
+        assert_eq!(reach(&c, 2), Reach::Gone);
+        c.change_presence(|p| p.attach_found(PLACE, at(8, &[])))
+            .unwrap();
+        assert_eq!(reach(&c, 2), Reach::Here);
+    }
+
     /// What is not read whole counts as there, so a slow or huge drive hides no game.
     #[test]
     fn sets_that_were_not_listed_count_as_there() {

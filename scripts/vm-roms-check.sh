@@ -2438,11 +2438,18 @@ drive_location_present() { drive_location | grep -q "^present=$1 "; }
 drive_marker() { cat "$ram_mp/RuyaOS/ROMs/ruyaos-location.json" 2>&1 | tr -d '\r'; }
 # drive_files: what is on the drive outside the console's folder, names and bytes.
 drive_files() { (cd "$ram_mp" && { find . -path ./RuyaOS/ROMs -prune -o -print; find . -path ./RuyaOS/ROMs -prune -o -type f -exec sha1sum {} +; } | sort); }
+# drive_taken <volume id>: AddLocation's answer ($dr_said) is another than not-found, which it says, changing nothing, until
+# ruya-gamedata itself has seen the volume. Nothing else says that it has: LocationDrives asks Devices1.
+drive_taken() {
+    dr_said="$(shell_call AddLocation 'ssa{sv}' "$1" check 0)"
+    case "$dr_said" in *'"not-found"'*) return 1 ;; esac
+}
 # drive_added <when>: AddLocation of the volume answers $dr_place (the first time: a new id, which it is from then on), and
 # everything says so.
 drive_added() {
-    local out id
-    out="$(shell_call AddLocation 'ssa{sv}' "$ram_vid" check 0)"
+    local out id dr_said=""
+    wait_for "$roms_wait" drive_taken "$ram_vid"
+    out="$dr_said"
     id="$(echo "$out" | sed -n 's/^sss "ok" "\([0-9a-f]\{32\}\)" ""$/\1/p')"
     if [ -n "$id" ] && [ "$id" = "${dr_place:-$id}" ]; then pass "$1, AddLocation answers ok and ${dr_place:+the same }location $id"
     else bad "$1, AddLocation answers '$out', want ok and ${dr_place:-a new id}"; return 1; fi

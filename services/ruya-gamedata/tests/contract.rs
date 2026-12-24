@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use ruya_contract_test::unit_files::repo_file;
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
     quoted_values, read_contract, record_signatures,
@@ -462,6 +463,25 @@ fn the_manager_records_have_the_documented_keys() {
         &[("served", record_signatures(&settings))],
     );
     assert_eq!(settings_record(Settings::default()), settings);
+}
+
+/// The shell waits for AddLocation as long as the service may list the drive, and a while for the
+/// flush after it: a slow drive is not "failed" on the screen while it is added.
+#[test]
+fn the_shell_waits_for_an_add_location() {
+    let client = repo_file("shell/src/gamedata/DBusGameDataBackend.cpp");
+    let ms = |name: &str| -> u128 {
+        let (_, value) = client
+            .split_once(&format!("constexpr int {name} = "))
+            .expect(name);
+        value.split(';').next().unwrap().parse().expect(name)
+    };
+    let list = ruya_gamedata::locations::LIST_TIME.as_millis();
+    assert_eq!(ms("AddLocationListMs"), list);
+    assert!(ms("AddLocationFlushMs") >= 60_000);
+    let (_, call) = client.split_once("::addLocation(").expect("the call");
+    let (call, _) = call.split_once("DBusGameDataBackend::").expect("its end");
+    assert!(call.contains("}, AddLocationListMs + AddLocationFlushMs);"));
 }
 
 /// LocationDrives, AddLocation and RemoveLocation as the bus brings them (ADR-048 A42.1): the record's

@@ -262,6 +262,10 @@ fn look_through(
     let ours = ruya_fs::temp_name(MARKER.as_ref());
     let mut there = HashSet::new();
     for name in whole(home, stop)? {
+        // A listing asks only every so many names, and a drive can have many short ones.
+        if stop() {
+            return Err("it was not read whole: the drive left, or it took too long".to_owned());
+        }
         if name == MARKER {
             continue; // read before: a regular file
         }
@@ -820,6 +824,41 @@ mod tests {
                 assert_eq!(left.unwrap_or(added.location.clone()), added.location);
             }
         }
+    }
+
+    /// A folder of many short ones is given up when the time is over, or the drive left: at the next
+    /// folder, not after the last.
+    #[test]
+    fn a_listing_is_given_up_between_two_folders() {
+        let mut b = Bench::new();
+        b.plug("STICK", OTHER_UUID);
+        let home = b.drives.home("STICK");
+        for system in ["nes", "psx", NEEDS_SYSTEM_DIR] {
+            std::fs::create_dir_all(home.join(system)).unwrap();
+        }
+        let systems = HashSet::from(["nes", "psx"].map(String::from));
+        let look = |stop: &dyn Fn() -> bool| {
+            look_through(&Dir::open(&home).unwrap(), &systems, &BTreeMap::new(), stop)
+        };
+        assert_eq!(look(&|| false), Ok(HashSet::new()));
+        let asked = std::cell::Cell::new(0);
+        let second = || {
+            asked.set(asked.get() + 1);
+            asked.get() == 2
+        };
+        assert!(look(&second).is_err());
+        assert_eq!(asked.get(), 2, "nothing is read after it");
+
+        // Pulled as it is read: given up before anything is written.
+        let shared = std::sync::Arc::clone(&b.w.collection);
+        let pull = |step: Step| {
+            if step == Step::Read {
+                see(&shared, &[]);
+            }
+            Ok(())
+        };
+        assert_eq!(b.add_with("STICK", &pull), Err(Status::Failed));
+        assert_eq!(b.marker("STICK"), None);
     }
 
     /// The same drive mounted again meanwhile, or another one under its name, is another mount: what

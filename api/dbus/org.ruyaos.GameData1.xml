@@ -150,7 +150,8 @@
                         Scan: as Import's volume; ScanResult, CancelScan: no scan held has that id
                         (never one, replaced, dropped); CancelJob: no job has that id;
                         AddLocation: Devices1 lists no removable, mounted volume of that id in
-                        /run/media/ruya-shell, or cannot be asked; RemoveLocation: no such location
+                        /run/media/ruya-shell, or cannot be asked, or the service has not seen the
+                        volume yet (ask again); RemoveLocation: no such location
     "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
                         job (a non-admin another profile's job, an empty or malformed profile);
                         ruya-platform's manager door forwards it unchanged; Import,
@@ -876,6 +877,8 @@
            of a location whose drive is another one     that location is on this drive now when the
                                                         other is not plugged in, else "twin"
            of another location than this drive's        "failed": remove one of the two first
+         The answer takes as long as the drive does: the listing at most 30 seconds, the flush after it
+         has no limit, so a caller waits longer than D-Bus's usual 25 seconds.
          It is attached when this answers; LocationsChanged and, for its games, EntriesChanged were
          sent. Statuses: "ok", "invalid-argument", "not-allowed" (an empty owner), "not-found",
          "unsupported", "read-only", "twin", "no-space", "limit-reached", "busy", "failed" (also

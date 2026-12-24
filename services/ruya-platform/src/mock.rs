@@ -1542,11 +1542,20 @@ impl GameDataManage for MockGameData {
         let drive = self.with_manage(|m| m.drive)?;
         let present = drive != MockDrive::Absent;
         let read_only = drive == MockDrive::ReadOnly;
-        let mut rows = vec![(INTERNAL, "", INTERNAL, true, false)];
+        let mut rows = vec![(INTERNAL, "", INTERNAL, true, false, MOCK_FREE)];
         if drive != MockDrive::None {
-            rows.push((DRIVE_LOCATION, "Mock drive", "drive", present, read_only));
+            // GameData1: 0 while nothing can be written there.
+            let free = if present && !read_only { MOCK_FREE } else { 0 };
+            rows.push((
+                DRIVE_LOCATION,
+                "Mock drive",
+                "drive",
+                present,
+                read_only,
+                free,
+            ));
         }
-        let record = |(id, name, kind, present, read_only)| {
+        let record = |(id, name, kind, present, read_only, free)| {
             let here = || entries.iter().filter(|e| e.location == id);
             let needs_system = here().filter(|e| e.system.is_empty()).count();
             let count = u32::try_from(here().count() - needs_system).unwrap_or(u32::MAX);
@@ -1563,7 +1572,7 @@ impl GameDataManage for MockGameData {
                     "bytes",
                     Value::from(here().map(MockEntry::bytes).sum::<u64>()),
                 ),
-                ("free", Value::from(if present { MOCK_FREE } else { 0 })),
+                ("free", Value::from(free)),
             ])
         };
         Ok(rows.into_iter().map(record).collect())
@@ -3671,12 +3680,15 @@ mod tests {
                 .map(|r| {
                     let flag = |key: &str| bool::try_from(&*r[key]).expect("a flag");
                     let count = |key: &str| u32::try_from(&*r[key]).expect("a count");
+                    let free = u64::try_from(&*r["free"]).expect("bytes");
+                    assert!(free == 0 || free == MOCK_FREE, "{free}");
                     format!(
-                        "{} {} {} {}",
+                        "{} {} {} {} {}",
                         r["kind"].text().expect("a kind"),
                         flag("present"),
                         flag("read_only"),
-                        count("entries") + count("needs_system")
+                        count("entries") + count("needs_system"),
+                        if free > 0 { "free" } else { "none" }
                     )
                 })
                 .collect()
@@ -3691,7 +3703,7 @@ mod tests {
                 .map(|r| r["available"] == OwnedValue::from(true))
                 .collect::<Vec<bool>>()
         };
-        assert_eq!(shown(), ["internal true false 3"]);
+        assert_eq!(shown(), ["internal true false 3 free"]);
         for (state, id, want) in [
             ("gone", CART, Status::InvalidArgument),
             ("none", CART, Status::InvalidArgument),
@@ -3702,19 +3714,19 @@ mod tests {
         }
         assert!(told(&gd).is_empty());
         for (state, drive, available) in [
-            ("present", "drive true false 1", true),
-            ("read-only", "drive true true 1", true),
-            ("absent", "drive false false 1", false),
+            ("present", "drive true false 1 free", true),
+            ("read-only", "drive true true 1 none", true),
+            ("absent", "drive false false 1 none", false),
         ] {
             assert_eq!(gd.set_drive_location(state, CART), Status::Ok);
-            assert_eq!(shown(), ["internal true false 2", drive]);
+            assert_eq!(shown(), ["internal true false 2 free", drive]);
             assert_eq!(there(), [available], "{state}");
             assert_eq!(gd.served_members(CART).is_ok(), available, "{state}");
         }
         assert_eq!(gd.served_members(CART), Err(GameDataStatus::Unavailable));
         assert_eq!(gd.set_drive_location("absent", CART), Status::Ok);
         assert_eq!(gd.set_drive_location("none", ""), Status::Ok);
-        assert_eq!(shown(), ["internal true false 3"]);
+        assert_eq!(shown(), ["internal true false 3 free"]);
         assert!(gd.served_members(CART).is_ok());
         let moved = format!("entries [] [] [{CART:?}]");
         let changed = "locations".to_owned();

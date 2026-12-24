@@ -6043,7 +6043,13 @@ if tool == "busctl":
         home = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "RuyaOS", "ROMs")
         marker = os.path.join(home, "ruyaos-location.json")
         if member == "AddLocation":
-            if rest[1] not in ("ram-1", "ntfs-1") or not disk_uuid():
+            # loc_late: the service sees the volume a moment after Devices1 lists it, each time it is plugged in.
+            late = os.path.join(rt, "loc-late")
+            plugs = open(os.path.join(rt, "modprobe-log")).read() if "loc_late" in bugs else ""
+            unseen = "loc_late" in bugs and (not os.path.exists(late) or open(late).read() != plugs)
+            if unseen:
+                open(late, "w").write(plugs)
+            if unseen or rest[1] not in ("ram-1", "ntfs-1") or not disk_uuid():
                 print('sss "not-found" "" ""')
                 sys.exit(0)
             if "loc_refused" in bugs:
@@ -6949,7 +6955,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made" "$rt/loc-made" "$rt/loc-late"; rm -rf "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7625,6 +7631,10 @@ expect_contains "roms drive-location: ends passed" "$out" "ALL CHECKS PASSED"
 expect_lacks "roms drive-location: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
     && pass "roms drive-location: the disk, the kept volume and the location are gone afterwards" || fail "roms drive-location: left the disk, the kept volume or its location"
+out="$(FAKE_BUG=loc_late roms drive-location)"
+expect_contains "roms drive-location: a volume the service sees a moment later is added" "$out" "PASS: exFAT, added, AddLocation answers ok"
+expect_contains "roms drive-location: a service that sees volumes later ends passed" "$out" "ALL CHECKS PASSED"
+[ -s "$rt/loc-late" ] && pass "roms drive-location: the late service did answer not-found first" || fail "roms drive-location: the late service never answered not-found"
 for case in "loc_refused:FAIL: exFAT, added, AddLocation answers 'sss \"failed\"" "loc_new_id:FAIL: FAT, added again, AddLocation answers" \
     "loc_no_marker:FAIL: exFAT, added, the marker on the drive has its id" "loc_state:FAIL: exFAT, added, LocationDrives says added" \
     "loc_touches:FAIL: clean NTFS, added, the player's files changed" "loc_absent:FAIL: exFAT, removed while unplugged, RemoveLocation answers ok" \
