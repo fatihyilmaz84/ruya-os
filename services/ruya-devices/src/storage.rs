@@ -264,6 +264,10 @@ impl Changes {
     }
 }
 
+/// What tells one volume from another: the block device and the filesystem on it. The device alone is
+/// not enough, for the kernel gives a drive plugged in right after another one the same name.
+type Identity = (String, String);
+
 #[derive(Default)]
 struct State {
     list: Vec<Volume>,
@@ -271,7 +275,7 @@ struct State {
     started: bool,
     /// Removable volumes with a supported filesystem that we have seen. A volume is mounted once,
     /// when first seen; after an eject or a manual unmount it stays as it is.
-    seen: HashSet<String>,
+    seen: HashSet<Identity>,
 }
 
 pub struct Storage<U: Udisks> {
@@ -279,6 +283,12 @@ pub struct Storage<U: Udisks> {
     state: Mutex<State>,
     /// Serialises refreshes and ejects, which both mount and unmount.
     ops: Mutex<()>,
+}
+
+impl Volume {
+    fn identity(&self) -> Identity {
+        (self.id.clone(), self.fs_uuid.clone())
+    }
 }
 
 impl<U: Udisks> Storage<U> {
@@ -335,7 +345,7 @@ impl<U: Udisks> Storage<U> {
             raws.iter()
                 .filter_map(classify)
                 .filter(|v| v.removable && v.filesystem != "unknown")
-                .filter(|v| state.seen.insert(v.id.clone()) && !v.mounted)
+                .filter(|v| state.seen.insert(v.identity()) && !v.mounted)
                 .map(|v| (v.id, v.filesystem))
                 .collect()
         };
@@ -353,11 +363,13 @@ impl<U: Udisks> Storage<U> {
         }
         let now = listed(&raws);
         let mut state = self.state_lock();
-        let present: HashSet<&str> = now.iter().map(|v| v.id.as_str()).collect();
-        state.seen.retain(|id| present.contains(id.as_str()));
+        let present: HashSet<Identity> = now.iter().map(Volume::identity).collect();
+        state.seen.retain(|volume| present.contains(volume));
         let added = if state.started {
             now.iter()
-                .filter(|v| v.removable && !state.list.iter().any(|old| old.id == v.id))
+                .filter(|v| {
+                    v.removable && !state.list.iter().any(|old| old.identity() == v.identity())
+                })
                 .map(|v| v.id.clone())
                 .collect()
         } else {
@@ -400,7 +412,7 @@ impl<U: Udisks> Storage<U> {
             // Whatever happens next, the refresh that follows must not mount them again.
             let mut state = self.state_lock();
             for r in &mounted {
-                state.seen.insert(r.id.clone());
+                state.seen.insert((r.id.clone(), r.fs_uuid.clone()));
             }
         }
         let mut done: Vec<&RawVolume> = Vec::new();
@@ -850,6 +862,23 @@ mod tests {
         let back = s.refresh().expect("plugged again");
         assert_eq!(back.added, ["/b/sdb1"]);
         assert_eq!(s.udisks.calls().len(), 2, "mounted again");
+    }
+
+    #[test]
+    fn another_drive_under_the_same_device_name_is_a_new_hot_plug() {
+        let drive = |uuid: &str| RawVolume {
+            fs_uuid: uuid.to_owned(),
+            ..stick("/b/sdb1", "/d/sdb")
+        };
+        let s = storage(vec![]);
+        s.refresh().expect("first");
+        s.udisks.plug(drive("A"));
+        s.refresh().expect("plugged");
+        // No refresh between the two: udisks' signals are debounced.
+        s.udisks.set(vec![drive("B")]);
+        let swapped = s.refresh().expect("swapped");
+        assert_eq!(swapped.added, ["/b/sdb1"]);
+        assert!(s.list()[0].mounted, "the second drive is mounted too");
     }
 
     #[test]
