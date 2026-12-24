@@ -20,6 +20,7 @@ FocusScope {
     readonly property alias logoImage: logoImage
     readonly property alias playButton: play
     readonly property alias detailsButton: details
+    readonly property alias pills: buttons     // the row of both buttons: the Options menu stands beside it
     readonly property alias drawn: drawn       // the place of what it really draws: its title or logo and its buttons, not its whole width
     // The item has an Options menu (02 §1.7): Accept acts on release and a long press opens the menu
     // (`optionsRequested`, with the focused button); false (an empty library): Accept acts on press.

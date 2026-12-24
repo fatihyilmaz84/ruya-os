@@ -53,6 +53,11 @@ FocusScope {
     // What a pill belongs to and the sheet keeps clear of when it fits neither above nor below the pill (Home's hero: its
     // title and both pills); null: the pill alone. Set it before open().
     property Item besideItem: null
+    // The row the pill stands in, when the sheet has its place beside that row (Home's hero): right of its last pill, its
+    // bottom on theirs, no higher than `contentTop`. Where that does not fit, or null: above, below or beside the pill.
+    // Set it before open().
+    property Item pillRow: null
+    property real contentTop: 0
 
     // The hint bar (Shell.modalHintsOf): Select only when there is a row to select.
     readonly property var modalHints: rows.length > 0
@@ -253,7 +258,13 @@ FocusScope {
             const r = anchorRect()
             const grow = kind === "card" ? (Theme.focusScale - 1) / 2 : 0      // 4 % of the width (1.08 scale)
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * u
-            if (kind === "pill" && r.top - gap - h >= marginY) {
+            const besideTop = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
+            const rowEnd = kind === "pill" && pillRow ? pillRow.mapToItem(menu, pillRow.width, pillRow.height) : null
+            if (rowEnd && rowEnd.x + Theme.spaceM * u + w <= rightEdge && rowEnd.y - h >= contentTop) {
+                side = "right"
+                x = rowEnd.x + Theme.spaceM * u
+                y = rowEnd.y - h
+            } else if (kind === "pill" && r.top - gap - h >= marginY) {
                 side = "above"
                 x = Math.max(marginX, Math.min(r.left, rightEdge - w))
                 y = r.top - gap - h
@@ -264,15 +275,16 @@ FocusScope {
             } else if (kind === "pill" && besideItem) {
                 side = "right"
                 x = Math.min(besideItem.mapToItem(menu, besideItem.width, 0).x + Theme.spaceM * u, rightEdge - w)
+                y = besideTop
             } else if (r.right + grow * r.w + gap + w <= rightEdge) {
                 side = "right"
                 x = r.right + grow * r.w + gap
+                y = besideTop
             } else if (r.left - grow * r.w - gap - w >= marginX) {
                 side = "left"
                 x = r.left - grow * r.w - gap - w
+                y = besideTop
             }
-            if (side === "right" || side === "left")
-                y = Math.max(marginY, Math.min(r.top - grow * r.h, bottomLimit - h))
         }
         if (side === "edge")
             y = Math.max(marginY, (marginY + bottomLimit) / 2 - h / 2)

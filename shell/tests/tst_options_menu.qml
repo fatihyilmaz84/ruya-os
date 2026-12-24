@@ -368,6 +368,49 @@ Item {
             compare(menu.placedX, 96)
         }
 
+        // Home's hero with one, two and three pills: right of the last one, its bottom on theirs, up to the top of the content.
+        function test_beside_the_row_of_pills_data() {
+            const rows = []
+            for (const [name, w, h, u] of [["1080p", 1920, 1080, 1], ["720p", 1280, 720, 2 / 3], ["125 %", 1920, 1080, 1.25]])
+                for (const [pills, width] of [[1, 166], [2, 398], [3, 640]])
+                    rows.push({ tag: name + ", " + pills, w: w, h: h, u: u, width: width })
+            return rows
+        }
+        function test_beside_the_row_of_pills(data) {
+            const menu = menuOf(data.u), u = data.u
+            menu.width = data.w
+            menu.height = data.h
+            menu.marginX = data.w * 0.05
+            menu.marginY = data.h * 0.05
+            menu.pillRow = anchorAt(menu.marginX, 562 * u, data.width * u, 84 * u)
+            const pill = anchorAt(menu.marginX, 562 * u, 166 * u, 84 * u)
+            menu.open(pill, "pill", "Turbo Racer", rowsOf(3, false), "")
+            const height = sheetOf(menu).height
+            menu.contentTop = 646 * u - height
+            menu.place()
+            compare(menu.placedSide, "right")
+            verify(!menu.slideVertical)
+            fuzzyCompare(menu.placedX, menu.marginX + (data.width + 24) * u, 0.01)
+            fuzzyCompare(menu.placedY + height, 646 * u, 0.01, "its bottom on the pills' bottom")
+            // A pixel less room and the order of a pill applies: above it.
+            menu.contentTop += 1
+            menu.place()
+            compare(menu.placedSide, "above")
+            fuzzyCompare(menu.placedY + height, (562 - 7 - 4 - 24) * u, 0.01)
+        }
+
+        function test_not_beside_the_row_of_pills_past_the_safe_area() {
+            const menu = menuOf(1)
+            const pill = anchorAt(96, 700, 220, 84)
+            menu.pillRow = anchorAt(96, 700, 1920 - 96 - 96 - 560 - Theme.spaceM, 84)
+            menu.open(pill, "pill", "Turbo Racer", rowsOf(3, false), "")
+            compare(menu.placedSide, "right")
+            compare(menu.placedX + 560, 1920 - 96, "it just fits")
+            menu.pillRow.width += 1
+            menu.place()
+            compare(menu.placedSide, "above")
+        }
+
         function test_above_and_below_slide_vertically() {
             const menu = menuOf(1)
             menu.open(anchorAt(96, 700, 220, 84), "pill", "Turbo Racer", rowsOf(3, false), "")

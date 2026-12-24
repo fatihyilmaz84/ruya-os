@@ -2900,6 +2900,7 @@ FocusScope {
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
         optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : null
+        optionsMenu.pillRow = surface === "hero" ? heroBlock.pills : null
         optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
@@ -3459,6 +3460,7 @@ FocusScope {
         u: root.u
         marginX: root.marginX
         marginY: root.marginY
+        contentTop: root.homeTop
         guideKey: key => root.isGuideKey(key)
         onActivated: id => root.runOption(root.optionsSurface, root.optionsItemId, id)
         onClosed: {

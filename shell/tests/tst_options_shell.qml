@@ -243,22 +243,59 @@ Item {
             }
         }
 
-        // Guest's menu is short enough to go over them.
+        // A short menu (Guest's) stands beside the pills, clear of the top bar (RUY-2112), at rest and when it is opened while
+        // Home still comes back from the rows. One pill: a game that Play cannot start. At 125 % it would reach into the bar:
+        // the order of any pill applies, which ends right of all the hero draws.
+        function test_a_short_menu_stands_beside_the_pills_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080, scale: 100 }, { tag: "720p", w: 1280, h: 720, scale: 100 }, { tag: "125 %", w: 1920, h: 1080, scale: 125, noRoom: true },
+                    { tag: "from Details", w: 1920, h: 1080, scale: 100, details: true }, { tag: "one pill", w: 1920, h: 1080, scale: 100, one: true },
+                    { tag: "from the rows", w: 1920, h: 1080, scale: 100, rows: true }]
+        }
+        function test_a_short_menu_stands_beside_the_pills(data) {
+            host.width = data.w
+            host.height = data.h
+            Display.setUiScale(data.scale)
+            start(2, "p3")
+            if (data.one)
+                find("heroBlock").primaryShown = false
+            if (data.details)
+                keyClick(Qt.Key_Right)
+            if (data.rows) {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => find("homeColumn").lift === 1)
+                keyClick(Qt.Key_Up)
+            }
+            keyClick(Qt.Key_Menu)
+            verify(menu().shown)
+            tryVerify(() => find("homeColumn").lift === 0 && menu().placedSide === "right", 2000, "beside")
+            const u = tc.shell.u, sheet = findChild(menu(), "optionsSheet"), last = find("homeDetails")
+            const end = () => last.mapToItem(menu(), last.width, last.height)
+            if (data.noRoom) {
+                verify(end().y - sheet.height < tc.shell.homeTop, "no room under the top bar")
+                const drawn = find("heroBlock").drawn
+                tryVerify(() => Math.abs(menu().placedX - drawn.mapToItem(menu(), drawn.width, 0).x - 24 * u) < 0.01)
+                verify(menu().placedY >= tc.shell.homeTop)
+                return
+            }
+            tryVerify(() => Math.abs(menu().placedX - end().x - 24 * u) < 0.01)
+            tryVerify(() => Math.abs(menu().placedY + sheet.height - end().y) < 0.01, 2000, "its bottom on the pills' bottom")
+            verify(menu().placedY >= tc.shell.homeTop, "under the top bar")
+            compare(find("homePlay").visible, !data.one)
+        }
+
+        // Guest's menu is short enough to go beside them.
         function test_menu_opens_beside_a_hero_pill_and_back_returns_to_it() {
             start(2, "p3")
             const play = find("homePlay")
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(menu().title, "Turbo Racer", "the hero's item")
-            compare(menu().placedSide, "above", "Home at rest has room over the pills (RUY-2100)")
-            const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * tc.shell.u
+            compare(menu().placedSide, "right")
             const sheet = findChild(menu(), "optionsSheet")
-            const at = play.mapToItem(menu(), 0, 0)
-            compare(menu().placedX, at.x, "left-aligned to the pill")
-            compare(Math.round(menu().placedY + sheet.height), Math.round(at.y - gap), "a gap above the pill")
             compare(sheet.color, Theme.panel, "opaque over the art")
-            const dt = find("homeDetails").mapToItem(menu(), 0, 0)
-            verify(dt.x >= menu().placedX + sheet.width || dt.y >= menu().placedY + sheet.height, "Details stays visible")
+            const dt = find("homeDetails").mapToItem(menu(), find("homeDetails").width, 0)
+            verify(dt.x < menu().placedX, "Details stays visible")
+            const place = menu().placedX
             verify(play.anchored)
             tryCompare(findChild(play, "focusRing"), "opacity", 0, 2000, "the pill loses only its ring")
             verify(!find("hintBar").activeFocus)
@@ -273,8 +310,8 @@ Item {
             verify(details.activeFocus)
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(menu().placedSide, "above")
-            compare(menu().placedX, details.mapToItem(menu(), 0, 0).x, "left-aligned to Details")
+            compare(menu().placedSide, "right")
+            compare(menu().placedX, place, "the same place from Details")
             verify(details.anchored)
             const face = findChild(details, "buttonFace")
             compare(face.color, Theme.focusFill, "the pill keeps its focused fill")
@@ -832,7 +869,7 @@ Item {
             for (const lang of ["en", "tr"]) {
                 DeviceSettings.language = lang
                 start()
-                // above the hero's Play pill
+                // the hero's Play pill
                 keyClick(Qt.Key_Menu)
                 tryVerify(() => menu().opacity >= 1, 2000)
                 settle()
@@ -860,6 +897,28 @@ Item {
             }
         }
 
+        // RUY-2112: a short menu beside the hero's pills, in both languages, dark and Daylight.
+        function test_zz_screenshots_short_hero_menu() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            for (const theme of ["dreamglass", "daylight"]) {
+                DeviceSettings.theme = theme
+                for (const lang of ["en", "tr"]) {
+                    DeviceSettings.language = lang
+                    start(2, "p3")
+                    keyClick(Qt.Key_Menu)
+                    tryVerify(() => menu().opacity >= 1, 2000)
+                    settle()
+                    grabImage(tc.shell).save(shotsDir + "/63-options-hero-short-" + theme + "-" + lang + ".png")
+                    tc.shell.destroy()
+                    wait(100)
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+        }
+
         // RUY-694: the opaque fill and the placement at a pill in the light theme and at 1080p (04 section 8).
         function test_zz_screenshots_variants() {
             if (!shotsDir)
@@ -873,9 +932,9 @@ Item {
                     DeviceSettings.language = lang
                     const tag = v[3] + "-" + lang
                     start()
-                    keyClick(Qt.Key_Menu)                   // the hero's Play pill: above
+                    keyClick(Qt.Key_Menu)                   // the hero's Play pill: a full menu, right of all it draws
                     tryVerify(() => menu().opacity >= 1, 2000)
-                    compare(menu().placedSide, "above")
+                    compare(menu().placedSide, "right")
                     settle()
                     grabImage(tc.shell).save(shotsDir + "/" + "63-options-hero-" + tag + ".png")
                     keyClick(Qt.Key_Escape)
