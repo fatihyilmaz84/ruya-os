@@ -37,7 +37,9 @@ pipewire >"$dir/pipewire.log" 2>&1 & pids+=($!)
 until_ready PipeWire test -S "$XDG_RUNTIME_DIR/pipewire-0"
 wireplumber >"$dir/wireplumber.log" 2>&1 & pids+=($!)
 pipewire-pulse >"$dir/pipewire-pulse.log" 2>&1 & pids+=($!)
-until_ready pipewire-pulse pactl info
+# The socket first: a client makes the folder "pulse" too, and pipewire-pulse gives up when that happens under its hands.
+until_ready pipewire-pulse test -S "$XDG_RUNTIME_DIR/pulse/native"
+until_ready "pipewire-pulse's answer" pactl info
 pactl load-module module-null-sink sink_name=ruya_test >/dev/null
 until_ready "the null sink" pactl set-default-sink ruya_test
 
