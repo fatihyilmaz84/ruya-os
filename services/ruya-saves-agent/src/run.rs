@@ -8,13 +8,14 @@ use serde::Serialize;
 
 use ruya_flatpak::valid_session_app_id;
 use ruya_fs::Space;
+use ruya_saves_format::answer::{App, Done, End, LeftOut, Made, Status};
 use ruya_saves_format::files::Files;
 use ruya_saves_format::limits::profile_limit;
 use ruya_saves_format::manifest::Build;
+use ruya_saves_format::request::{Asked, Request};
 
-use crate::answer::{App, Done, End, GameLine, Made, Room, Status, Version};
-use crate::live::{look, look_at, Clock, LeftOut, Live};
-use crate::request::{Asked, Request};
+use crate::answer::{game_line, version_lines};
+use crate::live::{look, look_at, Clock, Live};
 use crate::retention::{self, Entry};
 use crate::store::{self, NotMarked, Seen, Store, Stored, FULL, JOURNAL_JSON};
 use crate::version::{is_changed, is_low, keep, make, mark, Now, Wanted};
@@ -34,6 +35,14 @@ pub trait Apps {
 /// Where the lines of an answer go.
 pub type Out<'a> = &'a mut dyn FnMut(&str) -> io::Result<()>;
 
+/// What an app's versions take ([`App`]).
+#[derive(Clone, Copy, Default)]
+struct Room {
+    bytes: u64,
+    stays: u64,
+    full: bool,
+}
+
 fn print(out: Out, line: &impl Serialize) -> io::Result<()> {
     out(&serde_json::to_string(line)?)
 }
@@ -50,7 +59,7 @@ pub fn stop<S: Store>(status: Status, id: &str, store: &S, now: &Now, out: Out) 
     let mut left_out = LeftOut::default();
     let versions = match store::versions(store, id) {
         Ok((versions, seen)) => {
-            left_out.of_store(seen);
+            seen.tell(&mut left_out);
             versions
         }
         Err(_) => {
@@ -83,8 +92,10 @@ fn done(written: Written, versions: &[Stored], room: Room, left_out: LeftOut) ->
         status: written.status,
         made: written.made,
         cleared: written.cleared,
-        versions: Version::all(versions),
-        room,
+        versions: version_lines(versions),
+        bytes: room.bytes,
+        stays: room.stays,
+        full: room.full,
         full_new: written.full_new,
         left_out,
     }
@@ -171,20 +182,22 @@ fn list_app(
     }
     let mut left_out = live.left_out;
     left_out.unreadable |= unreadable;
-    left_out.of_store(seen);
+    seen.tell(&mut left_out);
     if live.games.is_empty() && versions.is_empty() && !journal && !its_room.full && !left_out.any()
     {
         return Ok(false);
     }
     let games = live.games.iter();
     let line = App {
-        app: id,
+        app: id.into(),
         journal,
         games: games
-            .map(|g| GameLine::new(g, is_changed(&versions, g)))
+            .map(|g| game_line(g, is_changed(&versions, g)))
             .collect(),
-        versions: Version::all(&versions),
-        room: its_room,
+        versions: version_lines(&versions),
+        bytes: its_room.bytes,
+        stays: its_room.stays,
+        full: its_room.full,
         left_out,
     };
     print(out, &line)?;
@@ -355,7 +368,7 @@ fn written<S: Store>(
             }
         }
     };
-    left_out.of_store(seen);
+    seen.tell(&mut left_out);
     Ok(Run::Done(written, found, left_out))
 }
 

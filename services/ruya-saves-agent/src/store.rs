@@ -7,6 +7,7 @@ use std::io;
 use ruya_fs::walk::join;
 use ruya_fs::{Kind, Space};
 use ruya_ids::{entry_id_from, ENTRY_ID_BYTES};
+use ruya_saves_format::answer::LeftOut;
 use ruya_saves_format::files::{is_no_file, Files};
 use ruya_saves_format::limits::{MAX_MANIFEST, MAX_NUMBER, MAX_VERSIONS};
 use ruya_saves_format::manifest::{self, Found, Manifest, MANIFEST_JSON};
@@ -112,6 +113,14 @@ pub enum Seen {
     TooMany,
     /// The disk gave an error in the place of a name.
     Unreadable,
+}
+
+impl Seen {
+    /// Says in `left_out` what of the store's versions was not seen.
+    pub fn tell(self, left_out: &mut LeftOut) {
+        left_out.versions = self != Seen::All;
+        left_out.unreadable |= self == Seen::Unreadable;
+    }
 }
 
 /// The versions of `app` in its store, newest first, and whether that is all of them. The files a

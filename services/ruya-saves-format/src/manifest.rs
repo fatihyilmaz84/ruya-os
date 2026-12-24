@@ -176,7 +176,7 @@ impl SlotRecord {
         }
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let shown = |s: &Option<String>, max| s.as_ref().is_none_or(|s| valid_text(s, max));
         let id = |s: &Option<String>| s.as_deref().is_none_or(valid_compat);
         valid_slot(&self.slot)

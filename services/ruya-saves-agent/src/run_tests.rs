@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use ruya_fs::Space;
+use ruya_saves_format::answer::read_list;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
 use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
@@ -1142,11 +1143,15 @@ fn listed(apps: &Folders, stores: &Folders) -> Vec<Value> {
 fn list_without(apps: &Folders, stores: &Folders, skip: &[String]) -> Vec<Value> {
     let mut lines = Vec::new();
     let mut out = |line: &str| {
-        lines.push(serde_json::from_str(line).expect("JSON"));
+        lines.push(line.to_owned());
         Ok(())
     };
     list(apps, stores, skip, &|| Duration::ZERO, &mut out).expect("an answer");
-    lines
+    let whole = lines.iter().map(|line| format!("{line}\n"));
+    let whole = whole.collect::<String>();
+    assert!(read_list(whole.as_bytes()).is_some(), "{whole}");
+    let value = |line: &String| serde_json::from_str(line).expect("JSON");
+    lines.iter().map(value).collect()
 }
 
 #[test]
@@ -1201,7 +1206,7 @@ fn a_list_tells_each_app_its_games_slots_and_versions() {
         json!({"kind": "save", "slot": "later", "newer": true})
     );
     assert_eq!(
-        (&slots[2]["title"], &slots[2]["picture"]),
+        (&slots[2]["save"]["title"], &slots[2]["picture"]),
         (&json!("Part 2"), &Value::Null)
     );
     // The version holds this already; after one more write it does not.

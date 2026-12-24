@@ -6,11 +6,11 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use ruya_saves_agent::answer::Status;
 use ruya_saves_agent::disk::{AppFolders, DiskStore};
-use ruya_saves_agent::request::{Request, MAX_REQUEST};
 use ruya_saves_agent::run::{self, Apps, Out};
 use ruya_saves_agent::version::Now;
+use ruya_saves_format::answer::Status;
+use ruya_saves_format::request::{Request, MAX_REQUEST};
 
 fn main() {
     let mut stdout = io::BufWriter::new(io::stdout().lock());

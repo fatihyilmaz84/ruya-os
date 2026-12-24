@@ -10,6 +10,7 @@ use ruya_fs::walk::{join, walk_every_name, Limits, Meta};
 use ruya_fs::{Kind, NotFollowed};
 use ruya_play_format::runner::{prefix_rel, PROTON_REL};
 use ruya_play_format::state;
+use ruya_saves_format::answer::LeftOut;
 use ruya_saves_format::files::{is_no_file, Files};
 use ruya_saves_format::limits::{
     MAX_DEPTH, MAX_FILES, MAX_GAMES, MAX_SLOTS, MAX_VERSION, MAX_WITH_STATES,
@@ -17,8 +18,6 @@ use ruya_saves_format::limits::{
 use ruya_saves_format::manifest::{Root, SlotName};
 use ruya_saves_format::names::{valid_game, valid_path, valid_slot};
 use ruya_saves_format::slot::{self, Fault, Slot, SlotKind, SLOT_JSON};
-
-use crate::store::Seen;
 
 /// A walk of one app's block ends after this, whatever it has seen.
 const WALK_TIME: Duration = Duration::from_secs(10);
@@ -104,29 +103,6 @@ pub struct Game {
     pub more_slots: Vec<SlotName>,
     /// Something went away while it was looked at: this is no moment of it.
     pub moving: bool,
-}
-
-/// What was not looked at, or not told, because the app is over a limit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-pub struct LeftOut {
-    pub games: bool,
-    pub slots: bool,
-    pub files: bool,
-    pub versions: bool,
-    /// A folder that cannot be read, or is a link.
-    pub unreadable: bool,
-}
-
-impl LeftOut {
-    /// What of the store's versions was `seen`.
-    pub fn of_store(&mut self, seen: Seen) {
-        self.versions = seen != Seen::All;
-        self.unreadable |= seen == Seen::Unreadable;
-    }
-
-    pub fn any(&self) -> bool {
-        self.games || self.slots || self.files || self.versions || self.unreadable
-    }
 }
 
 /// An app's games, by name.
