@@ -257,5 +257,23 @@
     <method name="RestartSaves">
       <arg name="status" type="s" direction="out"/>
     </method>
+
+    <!-- Switches what passes, or is rare, on (true) or off (false, as at the start) in the mock's Saves1. `state`:
+           "starting"          the saves service has just started and was not told yet who is signed in: every
+                               member of SavesManage is "failed"
+           "listing"           the saves are still being read: `known` false and `listing` true in the summary, no
+                               game, no app and no `limit`
+           "low-disk"          `low_disk` in the summary
+           "interrupted"       `interrupted` of org.example.Racer: Keep and SetKept of it are "interrupted"
+           "versions-unknown"  `versions_unknown` of org.example.Racer: a job of it fails with "too-many"
+           "slots-not-listed"  the versions of org.example.Racer that have slots do not tell them
+                               (`slots_not_listed`)
+         A change makes the saves door send GamesChanged with no ids. "ok", "invalid-argument" (another state),
+         "failed" (the mock's state could not be taken). -->
+    <method name="SetSavesState">
+      <arg name="state" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
   </interface>
 </node>

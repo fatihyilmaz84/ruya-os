@@ -125,10 +125,12 @@ TestCase {
         verify(!("picture" in versions[0].slots[0]), "a version's slot has its own keys")
         verify(!("game" in versions[0]) && !("app" in versions[0]))
         verify(versions[1].kept)
-        verify(versions[2].newer && !("slots" in versions[2]))
+        verify(versions[2].newer && !("reason" in versions[2]))
+        compare(versions[2].slots, [])
         const damaged = ask("listDamaged", "org.example.Block", 0, 500)[3]
         compare(damaged.length, 1)
-        verify(damaged[0].damaged && !("reason" in damaged[0]))
+        verify(damaged[0].damaged && !("reason" in damaged[0]) && !("time" in damaged[0]))
+        compare(damaged[0].slots, [])
         for (const call of [["listSlots", missing, 0, 1], ["listVersions", missing, 0, 1], ["listDamaged", "org.example.Nobody", 0, 1],
                             ["keep", missing], ["setKept", missing, true]])
             compare(ask(...call)[1], "not-found", call[0])
@@ -159,7 +161,58 @@ TestCase {
         compare(ask("keep", quest)[1], "running")
         compare(ask("keep", block)[1], "ok")
         compare(ask("setKept", newer, true)[1], "ok")
-        compare(ask("listJobs")[2].map(j => [j.status, j.reason]), [["failed", "no-space"], ["failed", "unsupported"]])
+        compare(ask("setKept", ask("listDamaged", "org.example.Block", 0, 1)[3][0].id, true)[1], "ok")
+        compare(ask("listJobs")[2].map(j => [j.status, j.reason]),
+                [["failed", "no-space"], ["failed", "unsupported"], ["failed", "damaged"]])
+    }
+
+    // What passes or is rare, each as the contract shows it; a change says "read everything again".
+    function test_states() {
+        registerConnection()
+        const open = () => ask("listGames", 0, 500)
+        const racerApp = () => open()[4].find(a => a.app === "org.example.Racer")
+        const last = () => ask("listJobs")[2].pop().reason
+        const start = open()
+
+        verify(SavesManage.mockState("listing", true))
+        const [, status, total, games, apps, summary] = open()
+        compare([status, total, games, apps], ["ok", 0, [], []])
+        compare([summary.known, summary.listing, "limit" in summary], [false, true, false])
+        compare(ask("keep", racer)[1], "not-found")
+        verify(SavesManage.mockState("listing", false))
+        verify(SavesManage.mockState("listing", false))
+        tryCompare(gamesSpy, "count", 2)
+        compare(gamesSpy.signalArguments.map(a => a[0]), [[], []])
+
+        SavesManage.mockState("low-disk", true)
+        verify(open()[5].low_disk && open()[5].known)
+        SavesManage.mockState("low-disk", false)
+
+        SavesManage.mockState("interrupted", true)
+        verify(racerApp().interrupted)
+        compare([ask("keep", racer)[1], ask("setKept", newer, true)[1]], ["interrupted", "interrupted"])
+        SavesManage.mockState("interrupted", false)
+
+        SavesManage.mockState("slots-not-listed", true)
+        const untold = ask("listVersions", racer, 0, 500)[3]
+        compare(untold.map(v => [v.slots.length, v.slots_not_listed]), [[0, true], [0, true], [0, false]])
+        SavesManage.mockState("slots-not-listed", false)
+        compare(ask("listVersions", racer, 0, 1)[3][0].slots.length, 1)
+
+        SavesManage.mockState("versions-unknown", true)
+        verify(racerApp().versions_unknown)
+        for (const call of [["keep", racer], ["setKept", newer, false]]) {
+            compare(ask(...call)[1], "ok")
+            compare(last(), "too-many", call[0])
+        }
+        SavesManage.mockState("versions-unknown", false)
+
+        compare(open().slice(1), start.slice(1))
+        ignoreWarning(/no SavesManage state/)
+        verify(!SavesManage.mockState("nonsense", true))
+        SavesManage.mockState("low-disk", true)
+        SavesManage.mockReset()
+        verify(!open()[5].low_disk)
     }
 
     function test_signals_need_the_registration_and_the_gate() {

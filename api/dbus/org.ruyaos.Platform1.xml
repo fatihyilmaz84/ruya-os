@@ -176,7 +176,8 @@
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
                         may this time; RomsManage: GameData1 (HasApp, DefaultApp and
                         ChooseDefaultApp: Library1) did not answer, or answered a word that is no
-                        status of its header; SavesManage: the same of Saves1)
+                        status of its header; SavesManage: the same of Saves1, or it has just started
+                        and was not told yet who is signed in: ask again)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -1036,16 +1037,25 @@
          "saves.manage", so the ROM Manager is not admitted here and the Saves app not there; a temporary
          guest is not admitted, a kept profile with the guest role is; the permission is
          "saves.manage", allowed while unset; no member needs an admin. Anything else is "not-allowed",
-         whatever the arguments were.
+         whatever the arguments were. Beside it a caller may hear "not-an-app", "rate-limited" (Limits above,
+         counted before this gate) and, for arguments that are not of the member's types, a D-Bus error in the
+         place of an answer.
 
          ONE PROFILE. Every answer is of the profile the door identified the caller as. No member takes a
-         profile, and when another one signs in while a call waits the answer is "not-allowed".
+         profile, and when another one signs in while a call waits the answer is "not-allowed". "failed" while the
+         profile is signed in may pass: for a moment after the console's saves service started it does not know yet
+         who is. What to do again, and when: docs/developers/saves-manager-door.md.
+
+         A word that is not listed here (a kind, a reason, a status, a state) may come with a later console: take it
+         as a general one, "a job", "it failed", never as an error of the record.
 
          Every record is rebuilt from its key table (a key not in its block below, or of another type, is
          dropped), and none carries a path. Ids of games and versions are opaque: 32 lowercase hex digits, the
          same for as long as the game or the version is there. `title` and `progress` are the words of the app
          that saved: one plain line, at most 80 and 120 characters, checked again here and left out when they
-         break that rule. `saved_at` and `play_seconds` are that app's numbers and may be anything. Times are
+         break that rule. `slot` and `system` are ids that app chose; `app_name` and `app_version` are what an app or
+         its maker calls itself. Show each of these six as plain text, never as markup. `saved_at`,
+         `play_seconds` and the `size` of a slot in ListSlots are that app's numbers and may be anything. Times are
          Unix seconds.
 
          A page: `offset` skips that many, at most `limit` are returned; a `limit` above 500 is
@@ -1095,7 +1105,8 @@
            damaged          u  its versions whose record cannot be read (ListDamaged)
            interrupted      b  a restore or delete was cut off and is not mended yet
            left_out         b  it has more than is looked at, or something of it cannot be read
-           versions_unknown b  not all its versions could be read: it gets no new one until some are deleted
+           versions_unknown b  not all its versions could be read, or there are too many: it gets no new one, and
+                               the jobs of Keep and SetKept fail
            running          b  as in the SavedGame record
            installed        b  as in the SavedGame record
 
@@ -1130,7 +1141,7 @@
            title            s  absent when it has none
            progress         s  absent when it has none
            saved_at         t  when it was written, by the app's word; absent when nothing is known
-           size             t  its bytes; absent when nothing is known
+           size             t  its bytes, by the app's word; absent when nothing is known
            play_seconds     t  the time played, by the app's word; absent when nothing is known
            auto             b  the game wrote it by itself; absent when nothing is known
            picture          b  it has a picture
@@ -1151,8 +1162,8 @@
 
          SaveVersion record (a{sv}), keys:
            id               s  the version
-           damaged          b  its record cannot be read: nothing more is known, and it can only be deleted
-           newer            b  a newer console made it: it can be deleted here, not restored
+           damaged          b  its record cannot be read: nothing more is known, and SetKept of it fails
+           newer            b  a newer console made it: what is in it is not known, and SetKept of it fails
            reason           s  "played", "crashed", "found" (at sign-in: nobody saw how the game ended), "kept",
                                "before-restore", "before-fresh" or "deleted"; absent when damaged or newer
            time             x  when it was made; absent when not known
@@ -1162,7 +1173,8 @@
            app_version      s  the app's version that wrote it; absent when not known
            states_left_out  b  the game's states were too large to go into it
            slots_left_out   u  how many damaged or surplus slots of the game are not in it
-           slots            aa{sv}  what is in it, each a VersionSlot record; absent when it cannot be told
+           slots            aa{sv}  what is in it, each a VersionSlot record; empty of a block, and when it cannot be told
+                               (`damaged`, `newer`, `slots_not_listed`)
            slots_not_listed b  it has slots and they are not told here: the app's versions have too many
 
          VersionSlot record (a{sv}), keys:
@@ -1171,7 +1183,7 @@
            title            s  absent when it has none
            progress         s  absent when it has none
            saved_at         t  when it was written, by the app's word
-           size             t  its bytes
+           size             t  its bytes, measured when the version was made
            play_seconds     t  the time played, by the app's word
            auto             b  the game wrote it by itself
            previous         b  its last write was damaged: this is the one before
@@ -1203,8 +1215,8 @@
       <arg name="versions" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- The profile's jobs that wait or run, and the last finished ones, oldest first. They are gone when the
-         profile signs out.
+    <!-- The profile's jobs that wait or run, and the last 16 finished ones, oldest first. They are gone when the
+         profile signs out or the console's saves service starts again, and an id may then name another job.
 
          SavesJob record (a{sv}), keys:
            id               s  the job
@@ -1214,9 +1226,10 @@
            state            s  "queued", "running" or "finished"
            status           s  "" until finished, then "ok" or "failed"
            reason           s  why it failed, "" otherwise: "running", "too-large", "unreadable", "changed" (the
-                               files changed while they were copied), "damaged" (no slot is whole), "no-space",
-                               "kept-full" (10 are kept already), "not-found", "unsupported" (a newer console
-                               made it), "too-many", "interrupted" or "failed"
+                               files changed while they were copied), "damaged" (Keep: no slot is whole; SetKept:
+                               the version is `damaged`), "no-space", "kept-full" (10 of the game are kept
+                               already), "not-found", "unsupported" (the version is `newer`), "too-many" (the app has
+                               more versions than are looked at), "interrupted" or "failed"
            percent          u  0, or 100 when it ended "ok"
            position         u  its place among the waiting jobs from 1 on, 0 otherwise
            started          x  when it began; 0 while it waits
@@ -1247,7 +1260,9 @@
     </method>
 
     <!-- The console keeps `version` for good, or no longer does: then its rules decide when it goes. A job, undone by
-         the same call. `job` is "" unless "ok".
+         the same call. `job` is "" unless "ok". The answer is "ok" for a damaged version and one a newer console made
+         too, whatever `kept` is: the job then ends "failed" with the reason "damaged" or "unsupported", and the
+         version stays as it is (the console clears neither by itself).
          "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "interrupted", "busy", "rate-limited",
          "failed". -->
     <method name="SetKept">
@@ -1269,7 +1284,8 @@
     </signal>
 
     <!-- A job was added, began or ended: its SavesJob record. At most two a second per job; the final state is
-         always sent. -->
+         always sent while the profile is signed in. The first may come before the reply of Keep or SetKept that
+         names the job. -->
     <signal name="JobChanged">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

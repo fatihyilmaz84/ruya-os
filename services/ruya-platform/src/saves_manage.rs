@@ -9,7 +9,8 @@
 //!   other. `saves.manage` is allowed while unset. No member needs an admin: a caller sees its own
 //!   profile alone.
 //! - **The profile** passed to Saves1 is always the one the door identified the caller as. No member
-//!   takes one. Saves1's `no-profile`, a switch in between, is `not-allowed`.
+//!   takes one. Saves1's `no-profile` is `not-allowed` once another profile is the active one, and `failed`
+//!   while the caller's still is: Saves1 has just started ([`forwarded`]).
 //! - **Everything forwards** to Saves1 ([`Saves`]) but the apps' names, which are Library1's
 //!   ([`AppNames`]): without them the answer goes out all the same.
 //! - **Every record is rebuilt** ([`served`]) from its table below: a key the contract does not name, or
@@ -227,10 +228,15 @@ fn served_job(job: SavesRecord) -> Option<SavesRecord> {
 
 // ---- the calls ----
 
-/// Saves1's refusal as the door's status. `no-profile` is a switch of profile in between.
-fn forwarded(status: SavesStatus) -> Status {
+/// Saves1's refusal of a call for `profile` as the door's status. Its `no-profile` says that it holds the saves
+/// of somebody else or of nobody: a switch of profile came in between, or it has just started and was not told yet
+/// who is signed in. The door's own active profile tells which; the second passes, so it is `failed`.
+fn forwarded(core: &Mutex<Platform>, profile: &str, status: SavesStatus) -> Status {
     match status {
-        SavesStatus::NoProfile => Status::NotAllowed,
+        SavesStatus::NoProfile => match with(core, |door| door.active() == profile) {
+            Some(false) => Status::NotAllowed,
+            Some(true) | None => Status::Failed,
+        },
         SavesStatus::InvalidArgument => Status::InvalidArgument,
         SavesStatus::NotFound => Status::NotFound,
         SavesStatus::Running => Status::Running,
@@ -285,7 +291,7 @@ pub async fn list_games<S: Saves, N: AppNames>(
 ) -> Result<Games, Status> {
     let profile = begin(core, caller, now, || is_page(limit))?;
     let answer = saves.list_games(&profile, offset, limit).await;
-    let answer = answer.map_err(forwarded)?;
+    let answer = answer.map_err(|status| forwarded(core, &profile, status))?;
     let mut apps = served_all(APP_KEYS, answer.apps);
     let ids: HashSet<&str> = apps.iter().filter_map(|a| a.get("app")?.text()).collect();
     let mut ids: Vec<String> = ids.into_iter().map(str::to_owned).collect();
@@ -342,7 +348,8 @@ pub async fn list_page<S: Saves>(
         ListOf::Versions(game) => saves.list_versions(&profile, game, offset, limit).await,
         ListOf::Damaged(app) => saves.list_damaged(&profile, app, offset, limit).await,
     };
-    let Page { total, records } = page.map_err(forwarded)?;
+    let page = page.map_err(|status| forwarded(core, &profile, status));
+    let Page { total, records } = page?;
     let records = match of {
         ListOf::Slots(_) => served_all(SLOT_KEYS, records),
         _ => records.into_iter().map(served_version).collect(),
@@ -358,7 +365,8 @@ pub async fn list_jobs<S: Saves>(
     now: Instant,
 ) -> Result<Vec<SavesRecord>, Status> {
     let profile = begin(core, caller, now, || true)?;
-    let jobs = saves.list_jobs(&profile).await.map_err(forwarded)?;
+    let jobs = saves.list_jobs(&profile).await;
+    let jobs = jobs.map_err(|status| forwarded(core, &profile, status))?;
     Ok(jobs.into_iter().filter_map(served_job).collect())
 }
 
@@ -371,7 +379,8 @@ pub async fn keep<S: Saves>(
     now: Instant,
 ) -> Result<String, Status> {
     let profile = begin(core, caller, now, || valid_entry_id(game))?;
-    saves.keep(&profile, game).await.map_err(forwarded)
+    let job = saves.keep(&profile, game).await;
+    job.map_err(|status| forwarded(core, &profile, status))
 }
 
 /// `SetKept(version, kept)`: the job's id.
@@ -385,7 +394,7 @@ pub async fn set_kept<S: Saves>(
 ) -> Result<String, Status> {
     let profile = begin(core, caller, now, || valid_entry_id(version))?;
     let job = saves.set_kept(&profile, version, kept).await;
-    job.map_err(forwarded)
+    job.map_err(|status| forwarded(core, &profile, status))
 }
 
 // ---- following Saves1 ----
@@ -486,9 +495,10 @@ mod tests {
     use crate::door::tests::{App, APP};
     use crate::door::Manager;
     use crate::lifecycle;
-    use crate::roms_manage::tests::{setup, MANAGER, T};
+    use crate::roms_manage::tests::{setup, sign_in, MANAGER, T};
     use futures_lite::future::block_on;
     use ruya_jobs::pace::JOB_INTERVAL;
+    use std::sync::Arc;
     use zbus::zvariant::Signature;
 
     const SAVES: &str = "org.ruyaos.Saves";
@@ -510,6 +520,8 @@ mod tests {
         refuse: Option<SavesStatus>,
         records: Vec<SavesRecord>,
         apps: Vec<SavesRecord>,
+        /// The door on which p2 signs in while a call waits.
+        switches: Option<Arc<Mutex<Platform>>>,
     }
 
     impl Fake {
@@ -527,6 +539,9 @@ mod tests {
         }
         fn called<T>(&self, call: String, value: T) -> Result<T, SavesStatus> {
             self.calls.lock().expect("calls").push(call);
+            if let Some(core) = &self.switches {
+                sign_in(core, "p2", Instant::now());
+            }
             self.refuse.map_or(Ok(value), Err)
         }
         fn copies(records: &[SavesRecord]) -> Vec<SavesRecord> {
@@ -785,13 +800,14 @@ mod tests {
     }
 
     #[test]
-    fn saves1s_refusals_are_the_doors_and_no_profile_is_not_allowed() {
+    fn saves1s_refusals_are_the_doors() {
         let (t, apps) = setup(&[(1, SAVES, "1")]);
         for status in SavesStatus::ALL {
             let want = match status {
                 SavesStatus::Ok => continue,
-                SavesStatus::NoProfile => Status::NotAllowed,
-                SavesStatus::NotAllowed | SavesStatus::Again => Status::Failed,
+                SavesStatus::NotAllowed | SavesStatus::Again | SavesStatus::NoProfile => {
+                    Status::Failed
+                }
                 same => {
                     let same = same.as_str();
                     let found = Status::ALL.into_iter().find(|s| s.as_str() == same);
@@ -802,6 +818,41 @@ mod tests {
             for (member, answer) in every_member(&t, &saves, &apps[0], (&id(1), APP), 10) {
                 assert_eq!(answer, Err(want), "{member}: {status:?}");
             }
+        }
+    }
+
+    /// Saves1's `no-profile`: with the caller's profile still signed in it has just started, and the app tries again
+    /// (`failed`); with another one signed in while the call waited, or nobody, the caller is shut out.
+    #[test]
+    fn no_profile_is_a_switch_only_when_the_profile_left() {
+        for (switches, want) in [(false, Status::Failed), (true, Status::NotAllowed)] {
+            let (t, apps) = setup(&[(1, SAVES, "1")]);
+            let mut saves = Fake::refusing(SavesStatus::NoProfile);
+            saves.switches = switches.then(|| t.core.clone());
+            let (core, caller, names) = (&t.core, apps[0].caller(), Names::default());
+            let game = id(1);
+            let page = (0, 10);
+            for member in 0..5 {
+                t.active("p1");
+                let at = later(&t);
+                let answer = block_on(async {
+                    match member {
+                        0 => list_games(core, &saves, &names, &caller, page, at)
+                            .await
+                            .map(drop),
+                        1 => list_page(core, &saves, &caller, ListOf::Slots(&game), page, at)
+                            .await
+                            .map(drop),
+                        2 => list_jobs(core, &saves, &caller, at).await.map(drop),
+                        3 => keep(core, &saves, &caller, &game, at).await.map(drop),
+                        _ => set_kept(core, &saves, &caller, &game, true, at)
+                            .await
+                            .map(drop),
+                    }
+                });
+                assert_eq!(answer, Err(want), "call {member}, a switch: {switches}");
+            }
+            assert_eq!(saves.calls().len(), 5, "each passed the gate");
         }
     }
 
@@ -1089,7 +1140,7 @@ mod tests {
     /// then, and the final state at once.
     #[test]
     fn job_changes_are_paced_and_the_final_state_always_goes_out() {
-        let (t, apps) = setup(&[(1, SAVES, "1")]);
+        let (t, apps) = setup(&[(1, SAVES, "1"), (2, SAVES, "2")]);
         register(&t, &apps[0]);
         let mut f = Follower::default();
         let sent = |s: Option<Signal>| s.map(|s| s.change);
@@ -1106,11 +1157,13 @@ mod tests {
         assert_eq!(out, [job_sent("running", 2)]);
         let last = f.take(&t.core, job_changed("p1", "finished", 100), due);
         assert_eq!(sent(last), Some(job_sent("finished", 100)));
-        // Held for p1, due when p2 is signed in: nobody hears it.
+        // Held for p1, due when p2 is signed in, whose own Saves app listens: it does not hear it.
         f.take(&t.core, job_changed("p1", "queued", 0), due);
         f.take(&t.core, job_changed("p1", "running", 1), due);
         t.active("p2");
-        assert!(f.due(&t.core, due + JOB_INTERVAL).is_empty());
+        register(&t, &apps[1]);
+        assert_eq!(f.next_due(), Some(due + JOB_INTERVAL), "one is held");
+        assert_eq!(f.due(&t.core, due + JOB_INTERVAL), []);
     }
 
     /// A restart of Saves1: whoever is signed in reads everything again, and what was held of the old one is gone.

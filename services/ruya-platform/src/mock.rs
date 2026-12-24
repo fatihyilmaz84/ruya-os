@@ -2311,6 +2311,10 @@ impl MockIface {
         self.saves.restart();
         Status::Ok.as_str().to_owned()
     }
+
+    async fn set_saves_state(&self, state: &str, on: bool) -> String {
+        self.saves.set_state(state, on).as_str().to_owned()
+    }
 }
 
 #[cfg(test)]

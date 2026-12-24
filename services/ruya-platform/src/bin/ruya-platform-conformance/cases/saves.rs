@@ -138,7 +138,7 @@ pub const CASES: &[Case] = &[
                 &ctx.roms(&mut app, &block, LIST_SLOTS, Status::Ok)?,
                 "0 -",
             )?;
-            // The newest first; of a newer console's version its slots are not told.
+            // The newest first; nobody knows the slots of a newer console's version.
             let versions = format!("versions 0 {DELETED} 0 500");
             let versions = ctx.roms(&mut app, &versions, LIST_VERSIONS, Status::Ok)?;
             if !versions.starts_with("1 ") || !versions.ends_with(":deleted:false:1") {
@@ -149,7 +149,7 @@ pub const CASES: &[Case] = &[
             for want in [
                 format!("{RACER_PLAYED}:played:"),
                 format!("{RACER_KEPT}:kept:"),
-                format!("{RACER_NEWER}:-:false:-"),
+                format!("{RACER_NEWER}:-:false:0"),
             ] {
                 if !versions.contains(&want) {
                     return Err(format!("the versions {versions} lack {want}"));
@@ -157,7 +157,7 @@ pub const CASES: &[Case] = &[
             }
             let damaged = format!("damaged 0 {BLOCK_APP} 0 500");
             let damaged = ctx.roms(&mut app, &damaged, LIST_DAMAGED, Status::Ok)?;
-            equal("ListDamaged", &damaged, &format!("1 {DAMAGED}:-:false:-"))?;
+            equal("ListDamaged", &damaged, &format!("1 {DAMAGED}:-:false:0"))?;
             for (element, command) in [
                 (LIST_SLOTS, format!("slots 0 {MISSING} 0 1")),
                 (LIST_VERSIONS, format!("versions 0 {MISSING} 0 1")),
@@ -210,6 +210,60 @@ pub const CASES: &[Case] = &[
             ctx.roms(&mut app, &keep(MISSING), KEEP, Status::NotFound)?;
             let set = format!("set-kept 0 {MISSING} true");
             ctx.roms(&mut app, &set, SET_KEPT, Status::NotFound)?;
+            ctx.fenced(&mut app)
+        },
+    },
+    Case {
+        name: "a-version-nobody-can-read-is-not-kept",
+        covers: &[SET_KEPT, SAVES_JOB_CHANGED],
+        run: |ctx| {
+            let mut app = ctx.registered_saves_app()?;
+            for (version, why) in [(DAMAGED, "damaged"), (RACER_NEWER, "unsupported")] {
+                let set = format!("set-kept 0 {version} true");
+                let job = ctx.roms(&mut app, &set, SET_KEPT, Status::Ok)?;
+                let told = [
+                    format!("JobChanged {job}:set-kept:queued:-:-"),
+                    format!("JobChanged {job}:set-kept:finished:failed:{why}"),
+                ];
+                ctx.signals_are(&mut app, 0, &told)?;
+            }
+            ctx.fenced(&mut app)
+        },
+    },
+    Case {
+        name: "the-saves-app-tries-again-while-the-saves-are-not-there-yet",
+        covers: METHODS,
+        run: |ctx| {
+            let mut app = ctx.registered_saves_app()?;
+            let state = |state: &str, on: bool| ctx.mock_ok("SetSavesState", &(state, on));
+            // The profile is signed in and the saves service was not told: "failed", not "not-allowed".
+            state("starting", true)?;
+            let starting = good_calls().into_iter().try_for_each(|(element, command)| {
+                let call = on_zero(&command);
+                ctx.roms(&mut app, &call, element, Status::Failed).map(drop)
+            });
+            state("starting", false)?;
+            starting?;
+            ctx.signals_are(
+                &mut app,
+                0,
+                &["GamesChanged -".into(), "GamesChanged -".into()],
+            )?;
+            // Then it reads them.
+            state("listing", true)?;
+            let list = "saves 0 0 500";
+            let reading = ctx.roms(&mut app, list, LIST_GAMES, Status::Ok);
+            state("listing", false)?;
+            equal("while the saves are read", &reading?, "0 - - reading")?;
+            ctx.signals_are(
+                &mut app,
+                0,
+                &["GamesChanged -".into(), "GamesChanged -".into()],
+            )?;
+            let all = ctx.roms(&mut app, list, LIST_GAMES, Status::Ok)?;
+            if !all.starts_with(&format!("5 {RACER}|")) {
+                return Err(format!("once they are read: {all}"));
+            }
             ctx.fenced(&mut app)
         },
     },

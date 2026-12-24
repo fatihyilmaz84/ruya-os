@@ -2,6 +2,7 @@
 
 #include "MockManagerDoor.h"
 
+#include <QSet>
 #include <QVariantMap>
 
 // org.ruyaos.Platform1.SavesManage as ruya-platform serves it (services/ruya-platform/src/saves_manage.rs), over the
@@ -27,11 +28,19 @@ public:
     // "games-changed" (value: a list of game ids; more than 500 send none), "job-changed" (value: a SavesJob record, kept by
     // its id). False for an unknown event.
     bool fire(const QString &event, const QVariant &value);
-    // No saves and no versions: a first run.
+    // Switches what passes, or is rare, on or off; a change sends gamesChanged([]). The developer mock's SetSavesState has the
+    // same words (api/dbus/org.ruyaos.Platform1Mock.xml):
+    // "listing": the saves are still being read, so there is none yet; "low-disk"; and of Turbo Racer's app "interrupted"
+    // (Keep and SetKept say so too), "versions-unknown" (a job fails with "too-many") and "slots-not-listed".
+    // Its "starting" is setFailure(member, "failed") here. False for an unknown state.
+    bool setState(const QString &state, bool on);
+    // No saves and no versions, and no state: a first run.
     void clear();
     void reset();
 
 private:
+    // Whether `state` is on for `app`; those of an app are Turbo Racer's.
+    bool is(const QString &state, const QString &app) const;
     QString handle(const QString &name, const QVariantList &args, QVariantList &values);
     // A job about `version` of `game` (each "" when not known) that ran and ended: "" well, else why not. Its id.
     QString ran(const QString &kind, const QString &game, const QString &app, const QString &version, const QString &why);
@@ -47,5 +56,6 @@ private:
     QList<QVariantMap> m_games;
     QList<QVariantMap> m_versions;   // newest first
     QList<QVariantMap> m_jobs;
+    QSet<QString> m_states;          // setState()'s that are on
     int m_made = 0;                  // versions and jobs made since the start
 };

@@ -2,9 +2,9 @@
 //! everything the Saves app must show: a game with a damaged slot, one the console could not date, a deleted
 //! game, an app whose data is one block, an app that runs, an app with no room left, an app that is gone, a version
 //! a newer console made and one whose record cannot be read. Keep and SetKept change it, as
-//! jobs that end at once. Every other profile has nothing.
+//! jobs that end at once. What passes or is rare is switched on and off ([`STATES`]). Every other profile has nothing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 
@@ -13,6 +13,7 @@ use zbus::zvariant::{OwnedValue, Value};
 use super::MockLibrary;
 use crate::saves::{Games, Page, Saves, SavesRecord, SavesStatus};
 use crate::saves_manage::{Announced, AppNames};
+use crate::Status;
 
 /// The app with two games, and its name in the library.
 pub const RACER_APP: &str = "org.example.Racer";
@@ -48,6 +49,28 @@ pub const RACER_KEPT: &str = "5b000000000000000000000000000002";
 pub const RACER_NEWER: &str = "5b000000000000000000000000000003";
 /// The version of [`BLOCK_APP`] whose record cannot be read.
 pub const DAMAGED: &str = "5b000000000000000000000000000006";
+
+/// Saves1 has just started and was not told yet who is signed in: `no-profile` to every call.
+const STARTING: &str = "starting";
+/// The saves were not read yet since the sign-in, and are being read: there is no game.
+const LISTING: &str = "listing";
+/// The disk is nearly full.
+const LOW_DISK: &str = "low-disk";
+/// A restore or delete of [`RACER_APP`] was cut off: Keep and SetKept of it are `interrupted`.
+const INTERRUPTED: &str = "interrupted";
+/// Not all versions of [`RACER_APP`] could be read: a job of it fails with `too-many`.
+const VERSIONS_UNKNOWN: &str = "versions-unknown";
+/// The versions of [`RACER_APP`] have too many slots to be told.
+const SLOTS_NOT_LISTED: &str = "slots-not-listed";
+/// What [`MockSaves::set_state`] switches; everything is off at the start.
+const STATES: [&str; 6] = [
+    STARTING,
+    LISTING,
+    LOW_DISK,
+    INTERRUPTED,
+    VERSIONS_UNKNOWN,
+    SLOTS_NOT_LISTED,
+];
 
 /// When the mock's newest save was made (Unix seconds); what is made later counts on from here.
 const NOW: i64 = 1_790_000_000;
@@ -106,6 +129,7 @@ impl Version {
     }
 }
 
+#[derive(Default)]
 struct State {
     games: Vec<Game>,
     /// Newest first.
@@ -113,6 +137,8 @@ struct State {
     jobs: Vec<SavesRecord>,
     /// How many versions and jobs were made since the start.
     made: u32,
+    /// Those of [`STATES`] that are on.
+    on: BTreeSet<&'static str>,
 }
 
 /// The mock's Saves1 (module doc).
@@ -269,8 +295,7 @@ fn start() -> State {
                 }],
             ),
         ],
-        jobs: Vec::new(),
-        made: 0,
+        ..State::default()
     }
 }
 
@@ -283,6 +308,11 @@ fn installed(app: &str) -> bool {
 }
 
 impl State {
+    /// Whether `state` is on for `app`; those of an app are [`RACER_APP`]'s.
+    fn is(&self, state: &str, app: &str) -> bool {
+        app == RACER_APP && self.on.contains(state)
+    }
+
     fn game_record(&self, g: &Game) -> SavesRecord {
         let of = self.versions.iter().filter(|v| v.game == g.id);
         let (versions, bytes) = of.clone().fold((0u32, 0), |(n, b), v| (n + 1, b + v.bytes));
@@ -329,9 +359,9 @@ impl State {
                 "damaged",
                 (of.filter(|v| v.damaged()).count() as u32).into(),
             ),
-            ("interrupted", false.into()),
+            ("interrupted", self.is(INTERRUPTED, app).into()),
             ("left_out", false.into()),
-            ("versions_unknown", false.into()),
+            ("versions_unknown", self.is(VERSIONS_UNKNOWN, app).into()),
             ("running", runs(app).into()),
             ("installed", installed(app).into()),
         ])
@@ -342,19 +372,42 @@ impl State {
         apps.sort_unstable();
         apps.dedup();
         let whole = self.versions.iter().filter(|v| !v.damaged());
+        let bytes = whole.map(|v| v.bytes).sum::<u64>();
+        if self.on.contains(LISTING) {
+            return Games {
+                summary: self.summary(0),
+                ..Games::default()
+            };
+        }
         Games {
             total: self.games.len() as u32,
             games: self.games.iter().map(|g| self.game_record(g)).collect(),
             apps: apps.into_iter().map(|app| self.app_record(app)).collect(),
-            summary: record(vec![
-                ("known", true.into()),
-                ("listing", false.into()),
-                ("bytes", whole.map(|v| v.bytes).sum::<u64>().into()),
-                ("limit", LIMIT.into()),
-                ("low_disk", false.into()),
-                ("left_out", false.into()),
-            ]),
+            summary: self.summary(bytes),
         }
+    }
+
+    /// The summary of versions that take `bytes`.
+    fn summary(&self, bytes: u64) -> SavesRecord {
+        let listing = self.on.contains(LISTING);
+        let mut keys = vec![
+            ("known", Value::from(!listing)),
+            ("listing", listing.into()),
+            ("bytes", bytes.into()),
+            ("low_disk", self.on.contains(LOW_DISK).into()),
+            ("left_out", false.into()),
+        ];
+        if !listing {
+            keys.push(("limit", LIMIT.into()));
+        }
+        record(keys)
+    }
+
+    /// The records of the versions `of`.
+    fn version_records(&self, of: impl Fn(&Version) -> bool) -> Vec<SavesRecord> {
+        let of = self.versions.iter().filter(|v| of(v));
+        let record = |v: &Version| version_record(v, self.is(SLOTS_NOT_LISTED, v.app));
+        of.map(record).collect()
     }
 
     /// A job of `kind` about `version` of `game`, at its place in time.
@@ -444,7 +497,8 @@ fn slot_record(s: &Slot) -> SavesRecord {
     record(keys)
 }
 
-fn version_record(v: &Version) -> SavesRecord {
+/// `v`'s record; `bare`: its slots are not told.
+fn version_record(v: &Version, bare: bool) -> SavesRecord {
     let known = !v.damaged() && !v.newer;
     let bytes = if v.damaged() { 0 } else { v.bytes };
     let mut keys = said(&[("reason", v.reason)]);
@@ -452,27 +506,29 @@ fn version_record(v: &Version) -> SavesRecord {
         ("id", Value::from(v.id.as_str())),
         ("damaged", v.damaged().into()),
         ("newer", v.newer.into()),
-        ("time", v.time.into()),
         ("kept", v.kept.into()),
         ("all", (v.reason == "deleted").into()),
         ("bytes", bytes.into()),
         ("states_left_out", false.into()),
         ("slots_left_out", 0u32.into()),
-        ("slots_not_listed", false.into()),
+        ("slots_not_listed", (bare && !v.slots.is_empty()).into()),
     ]);
-    if known {
-        let slot = |s: &Slot| -> HashMap<&str, Value<'_>> {
-            let more = [
-                ("kind", s.kind.into()),
-                ("slot", s.slot.into()),
-                ("previous", false.into()),
-            ];
-            slot_words(s).into_iter().chain(more).collect()
-        };
-        let slots: Vec<_> = v.slots.iter().map(slot).collect();
-        keys.push(("app_version", "1.4.2".into()));
-        keys.push(("slots", slots.into()));
+    if !v.damaged() {
+        keys.push(("time", v.time.into()));
     }
+    if known {
+        keys.push(("app_version", "1.4.2".into()));
+    }
+    let slot = |s: &Slot| -> HashMap<&str, Value<'_>> {
+        let more = [
+            ("kind", s.kind.into()),
+            ("slot", s.slot.into()),
+            ("previous", false.into()),
+        ];
+        slot_words(s).into_iter().chain(more).collect()
+    };
+    let told = v.slots.iter().filter(|_| known && !bare);
+    keys.push(("slots", told.map(slot).collect::<Vec<_>>().into()));
     record(keys)
 }
 
@@ -514,17 +570,40 @@ impl MockSaves {
         self.tell(Announced::Restarted);
     }
 
-    /// The state, for the profile that has saves; another one has none.
-    fn of(&self, profile: &str) -> Result<Option<MutexGuard<'_, State>>, SavesStatus> {
-        if profile != self.profile {
-            return Ok(None);
+    /// Switches `state`, one of [`STATES`], on or off. A change is told as "read everything again".
+    pub fn set_state(&self, state: &str, on: bool) -> Status {
+        let Some(state) = STATES.into_iter().find(|s| *s == state) else {
+            return Status::InvalidArgument;
+        };
+        let Ok(mut now) = self.state.lock() else {
+            return Status::Failed;
+        };
+        let changed = match on {
+            true => now.on.insert(state),
+            false => now.on.remove(state),
+        };
+        drop(now);
+        if changed {
+            let (profile, games) = (self.profile.clone(), Vec::new());
+            self.tell(Announced::GamesChanged { profile, games });
         }
-        self.state.lock().map(Some).map_err(|_| SavesStatus::Failed)
+        Status::Ok
     }
 
-    /// As [`Self::of`], of a game or a version, which a profile without saves has not.
+    /// The state, for the profile that has saves; another one has none.
+    fn of(&self, profile: &str) -> Result<Option<MutexGuard<'_, State>>, SavesStatus> {
+        let state = self.state.lock().map_err(|_| SavesStatus::Failed)?;
+        if state.on.contains(STARTING) {
+            return Err(SavesStatus::NoProfile);
+        }
+        Ok((profile == self.profile).then_some(state))
+    }
+
+    /// As [`Self::of`], of a game or a version, which a profile without saves has not, nor one whose saves were not
+    /// read yet.
     fn having(&self, profile: &str) -> Result<MutexGuard<'_, State>, SavesStatus> {
-        self.of(profile)?.ok_or(SavesStatus::NotFound)
+        let state = self.of(profile)?.filter(|s| !s.on.contains(LISTING));
+        state.ok_or(SavesStatus::NotFound)
     }
 
     /// The job waited and ended (`why` "" for well); its id.
@@ -552,16 +631,8 @@ impl Saves for MockSaves {
         offset: u32,
         limit: u32,
     ) -> Result<Games, SavesStatus> {
-        let empty = || State {
-            games: vec![],
-            versions: vec![],
-            jobs: vec![],
-            made: 0,
-        };
-        let all = match self.of(profile)? {
-            Some(state) => state.list(),
-            None => empty().list(),
-        };
+        let state = self.of(profile)?;
+        let all = state.map_or_else(|| State::default().list(), |state| state.list());
         let Page { total, records } = page(all.games, offset, limit);
         Ok(Games {
             total,
@@ -594,8 +665,8 @@ impl Saves for MockSaves {
         if !state.games.iter().any(|g| g.id == game) {
             return Err(SavesStatus::NotFound);
         }
-        let of = state.versions.iter().filter(|v| v.game == game);
-        Ok(page(of.map(version_record).collect(), offset, limit))
+        let of = state.version_records(|v| v.game == game);
+        Ok(page(of, offset, limit))
     }
 
     async fn list_damaged(
@@ -609,11 +680,8 @@ impl Saves for MockSaves {
         if !state.games.iter().any(|g| g.app == app) {
             return Err(SavesStatus::NotFound);
         }
-        let of = state
-            .versions
-            .iter()
-            .filter(|v| v.app == app && v.damaged());
-        Ok(page(of.map(version_record).collect(), offset, limit))
+        let of = state.version_records(|v| v.app == app && v.damaged());
+        Ok(page(of, offset, limit))
     }
 
     async fn list_jobs(&self, profile: &str) -> Result<Vec<SavesRecord>, SavesStatus> {
@@ -631,10 +699,17 @@ impl Saves for MockSaves {
             return Err(SavesStatus::Running);
         }
         let (game, app) = (g.id, g.app);
+        if state.is(INTERRUPTED, app) {
+            return Err(SavesStatus::Interrupted);
+        }
         let bytes = g.bytes;
         let slots: Vec<Slot> = g.slots.iter().filter(|s| !s.damaged).cloned().collect();
         let mut version = format!("5c{:030x}", state.made + 1);
-        let why = if app == BLOCK_APP { "no-space" } else { "" };
+        let why = match app {
+            _ if state.is(VERSIONS_UNKNOWN, app) => "too-many",
+            BLOCK_APP => "no-space",
+            _ => "",
+        };
         if why.is_empty() {
             let newest = state.versions.iter_mut().find(|v| v.game == game);
             match newest.filter(|v| bytes == 0 || v.reason == "kept") {
@@ -670,17 +745,24 @@ impl Saves for MockSaves {
         kept: bool,
     ) -> Result<String, SavesStatus> {
         let mut state = self.having(profile)?;
-        let found = state.versions.iter_mut().find(|v| v.id == version);
-        let v = found.ok_or(SavesStatus::NotFound)?;
-        let why = match (v.newer, v.damaged()) {
-            (true, _) => "unsupported",
-            (_, true) => "damaged",
+        let found = state.versions.iter().position(|v| v.id == version);
+        let at = found.ok_or(SavesStatus::NotFound)?;
+        let app = state.versions[at].app;
+        if state.is(INTERRUPTED, app) {
+            return Err(SavesStatus::Interrupted);
+        }
+        let unknown = state.is(VERSIONS_UNKNOWN, app);
+        let v = &mut state.versions[at];
+        let why = match (unknown, v.newer, v.damaged()) {
+            (true, _, _) => "too-many",
+            (_, true, _) => "unsupported",
+            (_, _, true) => "damaged",
             _ => {
                 v.kept = kept;
                 ""
             }
         };
-        let (game, app) = (v.game, v.app);
+        let game = v.game;
         let job = state.job("set-kept", game, app, version);
         Ok(self.ran(&mut state, job, why))
     }
@@ -727,6 +809,17 @@ mod tests {
         }
     }
 
+    fn flag(r: &SavesRecord, key: &str) -> bool {
+        bool::try_from(&*r[key]).expect("a boolean")
+    }
+
+    /// How many slots a version's record tells.
+    fn slots_of(r: &SavesRecord) -> usize {
+        let slots = r["slots"].try_clone().expect("no fd");
+        let slots = Vec::<HashMap<String, OwnedValue>>::try_from(slots);
+        slots.expect("a list of records").len()
+    }
+
     #[test]
     fn the_records_are_the_contracts() {
         let m = MockSaves::new("p1");
@@ -753,10 +846,12 @@ mod tests {
         assert_whole(door::SLOT_KEYS, &slots.records[2], &unknown);
         let versions = block_on(m.list_versions("p1", RACER, 0, 500)).expect("listed");
         assert_whole(door::VERSION_KEYS, &versions.records[0], &[]);
-        let unknown = ["reason", "app_version", "slots"];
+        let unknown = ["reason", "app_version"];
         assert_whole(door::VERSION_KEYS, &versions.records[2], &unknown);
+        assert_eq!(slots_of(&versions.records[2]), 0);
         let damaged = block_on(m.list_damaged("p1", BLOCK_APP, 0, 500)).expect("listed");
         assert_eq!(text(&damaged.records[0], "id"), DAMAGED);
+        let unknown = ["reason", "time", "app_version"];
         assert_whole(door::VERSION_KEYS, &damaged.records[0], &unknown);
         let page = block_on(m.list_games("p1", 1, 2)).expect("listed");
         assert_eq!((page.total, page.games.len(), page.apps.len()), (5, 2, 4));
@@ -792,8 +887,7 @@ mod tests {
         block_on(m.keep("p1", RACER)).expect("a job");
         assert_eq!(versions().total, 4);
         block_on(m.set_kept("p1", &made, false)).expect("a job");
-        let kept = |r: &SavesRecord| bool::try_from(&*r["kept"]).expect("a boolean");
-        assert!(!kept(&versions().records[0]));
+        assert!(!flag(&versions().records[0], "kept"));
         assert_eq!(block_on(m.keep("p1", QUEST)), Err(SavesStatus::Running));
         assert_eq!(block_on(m.keep("p2", RACER)), Err(SavesStatus::NotFound));
         let last = |m: &MockSaves| {
@@ -804,5 +898,83 @@ mod tests {
         assert_eq!(last(&m), "no-space");
         block_on(m.set_kept("p1", RACER_NEWER, true)).expect("a job");
         assert_eq!(last(&m), "unsupported");
+        block_on(m.set_kept("p1", DAMAGED, true)).expect("a job");
+        assert_eq!(last(&m), "damaged");
+    }
+
+    /// Each state shows where the contract says, is told as "read everything again" and leaves nothing behind.
+    #[test]
+    fn the_states_show_and_go() {
+        let m = MockSaves::new("p1");
+        let heard = m.announced();
+        let games = || block_on(m.list_games("p1", 0, 500));
+        let racer = |key: &str| {
+            let apps = games().expect("listed").apps;
+            let app = apps.iter().find(|a| text(a, "app") == RACER_APP);
+            flag(app.expect("the app"), key)
+        };
+        let summary = |key: &str| flag(&games().expect("listed").summary, key);
+        let versions = || block_on(m.list_versions("p1", RACER, 0, 500)).expect("listed");
+        let keep = || block_on(m.keep("p1", RACER));
+        let let_go = || block_on(m.set_kept("p1", RACER_KEPT, false));
+        let switch = |state: &str, on: bool| {
+            assert_eq!(m.set_state(state, on), Status::Ok);
+            assert_eq!(m.set_state(state, on), Status::Ok, "again");
+            match heard.try_recv() {
+                Ok(Announced::GamesChanged { games, .. }) => assert!(games.is_empty()),
+                other => panic!("{state} {on}: {other:?}"),
+            }
+            assert!(heard.is_empty(), "{state} {on}: told once");
+        };
+        let before = games().expect("listed");
+
+        switch(STARTING, true);
+        assert_eq!(games(), Err(SavesStatus::NoProfile));
+        assert_eq!(keep(), Err(SavesStatus::NoProfile));
+        switch(STARTING, false);
+
+        switch(LISTING, true);
+        let all = games().expect("listed");
+        assert_eq!((all.total, all.games.len(), all.apps.len()), (0, 0, 0));
+        assert_whole(door::SUMMARY_KEYS, &all.summary, &["limit"]);
+        assert_eq!((summary("known"), summary("listing")), (false, true));
+        assert_eq!(keep(), Err(SavesStatus::NotFound));
+        switch(LISTING, false);
+
+        switch(LOW_DISK, true);
+        assert!(summary("low_disk") && summary("known"));
+        switch(LOW_DISK, false);
+
+        switch(INTERRUPTED, true);
+        assert!(racer("interrupted"));
+        assert_eq!(keep(), Err(SavesStatus::Interrupted));
+        assert_eq!(let_go(), Err(SavesStatus::Interrupted));
+        switch(INTERRUPTED, false);
+
+        switch(SLOTS_NOT_LISTED, true);
+        let told = versions().records;
+        assert_eq!(
+            (slots_of(&told[0]), flag(&told[0], "slots_not_listed")),
+            (0, true)
+        );
+        assert!(
+            !flag(&told[2], "slots_not_listed"),
+            "nobody knows its slots"
+        );
+        switch(SLOTS_NOT_LISTED, false);
+        assert_eq!(slots_of(&versions().records[0]), 1);
+
+        switch(VERSIONS_UNKNOWN, true);
+        assert!(racer("versions_unknown"));
+        for job in [keep(), let_go()] {
+            job.expect("a job");
+            let jobs = block_on(m.list_jobs("p1")).expect("listed");
+            assert_eq!(text(jobs.last().expect("a job"), "reason"), "too-many");
+        }
+        while heard.try_recv().is_ok() {}
+        switch(VERSIONS_UNKNOWN, false);
+
+        assert_eq!(games().expect("listed"), before);
+        assert_eq!(m.set_state("nonsense", true), Status::InvalidArgument);
     }
 }

@@ -67,10 +67,11 @@
 //! The saves door (SavesManage, RUY-2208; every record is checked for a path first: one is an error):
 //!
 //!     saves <n> <offset> <limit>         -> reply <n> <status> <total> <ids> <app>:<name>:<full>|...
-//!                                  (ListGames; a name's spaces as `_`, `-` for none)
+//!                                  (ListGames; a name's spaces as `_`, `-` for none; one more word, `reading`,
+//!                                  while the saves are not known)
 //!     slots <n> <game> <offset> <limit>  -> reply <n> <status> <total> <kind>.<slot>[:damaged]|...
 //!     versions <n> <game> <offset> <limit> -> reply <n> <status> <total> <id>:<reason>:<kept>:<slots>|...
-//!                                  (ListVersions; the number of its slots, `-` when it does not tell them)
+//!                                  (ListVersions; the number of its slots, `-` when they are not listed)
 //!     damaged <n> <app> <offset> <limit> -> as versions            (ListDamaged)
 //!     saves-jobs <n>            -> reply <n> <status> <id>:<kind>:<state>:<status>:<reason>|...
 //!     keep <n> <game>           -> reply <n> <status> <job>        (Keep)
@@ -866,6 +867,7 @@ async fn saves_command(conn: &Connection, words: &[&str]) -> String {
     let version = |r: &Map<String, OwnedValue>| {
         let slots = r.get("slots").and_then(|v| v.try_clone().ok());
         let slots = slots.and_then(|v| Vec::<Map<String, OwnedValue>>::try_from(v).ok());
+        let slots = slots.filter(|_| flag(r, "slots_not_listed") == "false");
         let slots = slots.map_or_else(|| "-".to_owned(), |s| s.len().to_string());
         let reason = dash(text_of(r, "reason"));
         format!("{}:{reason}:{}:{slots}", text_of(r, "id"), flag(r, "kept"))
@@ -880,11 +882,14 @@ async fn saves_command(conn: &Connection, words: &[&str]) -> String {
                     let name = text_of(r, "app_name").replace(' ', "_");
                     format!("{}:{}:{}", text_of(r, "app"), dash(&name), flag(r, "full"))
                 };
-                if status == "ok" && flag(&summary, "known") != "true" {
-                    return Err("a-summary-without-known".into());
-                }
+                let reading = match (&*status, &*flag(&summary, "known")) {
+                    ("ok", "false") if flag(&summary, "listing") == "true" => " reading",
+                    ("ok", "true") => "",
+                    ("ok", _) => return Err("a-summary-that-does-not-say".into()),
+                    _ => "",
+                };
                 let (games, apps) = (saves_words(&games, id)?, saves_words(&apps, app)?);
-                Ok(format!("{status} {total} {games} {apps}"))
+                Ok(format!("{status} {total} {games} {apps}{reading}"))
             })
             .await
         }

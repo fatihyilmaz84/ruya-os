@@ -23,6 +23,13 @@ const QString EmulatorApp = QStringLiteral("org.example.Emulator");
 const QString BlockApp = QStringLiteral("org.example.Block");
 const QString GoneApp = QStringLiteral("org.example.Gone");
 
+// What setState() switches (MockSavesManageBackend.h).
+const QString Listing = QStringLiteral("listing");
+const QString LowDisk = QStringLiteral("low-disk");
+const QString Interrupted = QStringLiteral("interrupted");
+const QString VersionsUnknown = QStringLiteral("versions-unknown");
+const QString SlotsNotListed = QStringLiteral("slots-not-listed");
+
 QString appName(const QString &app)
 {
     static const QHash<QString, QString> names{{RacerApp, QStringLiteral("Turbo Racer")},
@@ -125,9 +132,12 @@ QVariantMap version(const QString &id, const QString &gameId, const QString &app
 // `v` as the console tells it when it knows nothing of what is in it (damaged, or a newer console's).
 QVariantMap unknown(QVariantMap v, const char *why)
 {
-    for (const char *key : {"reason", "app_version", "slots"})
+    for (const char *key : {"reason", "app_version"})
         v.remove(QLatin1String(key));
+    v.insert(QStringLiteral("slots"), QVariantList());
     v.insert(QLatin1String(why), true);
+    if (flag(v, "damaged"))
+        v.remove(QStringLiteral("time"));
     return v;
 }
 
@@ -188,7 +198,29 @@ void MockSavesManageBackend::clear()
     m_games.clear();
     m_versions.clear();
     m_jobs.clear();
+    m_states.clear();
     m_made = 0;
+}
+
+bool MockSavesManageBackend::setState(const QString &state, bool on)
+{
+    if (!QStringList{Listing, LowDisk, Interrupted, VersionsUnknown, SlotsNotListed}.contains(state)) {
+        qWarning("ruya-platform-binding: mockState: no SavesManage state \"%s\"", qPrintable(state));
+        return false;
+    }
+    if (m_states.contains(state) != on) {
+        if (on)
+            m_states.insert(state);
+        else
+            m_states.remove(state);
+        sendGamesChanged({});
+    }
+    return true;
+}
+
+bool MockSavesManageBackend::is(const QString &state, const QString &app) const
+{
+    return app == RacerApp && m_states.contains(state);
 }
 
 void MockSavesManageBackend::call(int call, const Member &member, const QVariantList &args)
@@ -224,24 +256,29 @@ QString MockSavesManageBackend::handle(const QString &name, const QVariantList &
     const auto versionsOf = [this](const char *key, const QString &value, bool damaged) {
         QVariantList out;
         for (const QVariantMap &v : std::as_const(m_versions)) {
-            if (text(v, key) == value && flag(v, "damaged") == damaged)
-                out.append(v);
+            if (text(v, key) != value || flag(v, "damaged") != damaged)
+                continue;
+            const bool untold = is(SlotsNotListed, text(v, "app")) && !v.value(QStringLiteral("slots")).toList().isEmpty();
+            out.append(untold ? with(v, {{QStringLiteral("slots"), QVariantList()}, {QStringLiteral("slots_not_listed"), true}}) : v);
         }
         return out;
     };
 
+    // Until the saves are read there is no game and no version.
+    const bool listing = m_states.contains(Listing);
     if (name == QLatin1String("ListGames")) {
         QVariantList games;
         for (const QVariantMap &g : std::as_const(m_games))
             games.append(gameRecord(g));
-        page(games);
-        const QVariantMap summary{{QStringLiteral("known"), true},
-                                  {QStringLiteral("listing"), false},
-                                  {QStringLiteral("bytes"), versionBytes()},
-                                  {QStringLiteral("limit"), 2048 * MiB},
-                                  {QStringLiteral("low_disk"), false},
-                                  {QStringLiteral("left_out"), false}};
-        values.append(QVariant(appRecords()));
+        page(listing ? QVariantList() : games);
+        QVariantMap summary{{QStringLiteral("known"), !listing},
+                            {QStringLiteral("listing"), listing},
+                            {QStringLiteral("bytes"), listing ? 0.0 : versionBytes()},
+                            {QStringLiteral("low_disk"), m_states.contains(LowDisk)},
+                            {QStringLiteral("left_out"), false}};
+        if (!listing)
+            summary.insert(QStringLiteral("limit"), 2048 * MiB);
+        values.append(QVariant(listing ? QVariantList() : appRecords()));
         values.append(summary);
         return Ok;
     }
@@ -252,6 +289,8 @@ QString MockSavesManageBackend::handle(const QString &name, const QVariantList &
         values = {QVariant(jobs)};
         return Ok;
     }
+    if (listing)
+        return NotFound;
     if (name == QLatin1String("ListDamaged")) {
         const bool known = std::any_of(m_games.cbegin(), m_games.cend(), [&](const QVariantMap &g) { return text(g, "app") == of; });
         return known ? page(versionsOf("app", of, true)) : NotFound;
@@ -260,10 +299,16 @@ QString MockSavesManageBackend::handle(const QString &name, const QVariantList &
         QVariantMap *v = find(m_versions, of);
         if (!v)
             return NotFound;
-        const QString why = flag(*v, "newer") ? QStringLiteral("unsupported") : flag(*v, "damaged") ? QStringLiteral("damaged") : QString();
+        const QString app = text(*v, "app");
+        if (is(Interrupted, app))
+            return Interrupted;
+        const QString why = is(VersionsUnknown, app) ? QStringLiteral("too-many")
+            : flag(*v, "newer")                      ? QStringLiteral("unsupported")
+            : flag(*v, "damaged")                    ? QStringLiteral("damaged")
+                                                     : QString();
         if (why.isEmpty())
             v->insert(QStringLiteral("kept"), args.value(1).toBool());
-        values = {ran(QStringLiteral("set-kept"), text(*v, "game"), text(*v, "app"), of, why)};
+        values = {ran(QStringLiteral("set-kept"), text(*v, "game"), app, of, why)};
         return Ok;
     }
 
@@ -280,8 +325,11 @@ QString MockSavesManageBackend::handle(const QString &name, const QVariantList &
     const QString app = text(*g, "app");
     if (runs(app))
         return QStringLiteral("running");
-    if (app == BlockApp) {
-        values = {ran(QStringLiteral("keep"), of, app, QString(), QStringLiteral("no-space"))};
+    if (is(Interrupted, app))
+        return Interrupted;
+    if (app == BlockApp || is(VersionsUnknown, app)) {
+        const QString why = app == BlockApp ? QStringLiteral("no-space") : QStringLiteral("too-many");
+        values = {ran(QStringLiteral("keep"), of, app, QString(), why)};
         return Ok;
     }
     const double bytes = g->value(QStringLiteral("bytes")).toDouble();
@@ -438,9 +486,9 @@ QVariantList MockSavesManageBackend::appRecords() const
                          {QStringLiteral("stays"), stays},
                          {QStringLiteral("full"), app == BlockApp},
                          {QStringLiteral("damaged"), damaged},
-                         {QStringLiteral("interrupted"), false},
+                         {QStringLiteral("interrupted"), is(Interrupted, app)},
                          {QStringLiteral("left_out"), false},
-                         {QStringLiteral("versions_unknown"), false},
+                         {QStringLiteral("versions_unknown"), is(VersionsUnknown, app)},
                          {QStringLiteral("running"), runs(app)},
                          {QStringLiteral("installed"), app != GoneApp}},
                         {{QStringLiteral("app_name"), appName(app)}}));

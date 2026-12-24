@@ -1509,6 +1509,12 @@ pub(crate) mod tests {
         (t, made)
     }
 
+    /// Profiles1 says that `profile` is signed in now.
+    pub(crate) fn sign_in(core: &Mutex<Platform>, profile: &str, now: Instant) {
+        let mut door = core.lock().expect("core");
+        door.follow_profiles(profiles(), profile, now);
+    }
+
     impl T {
         fn door(&self) -> std::sync::MutexGuard<'_, Platform> {
             self.core.lock().expect("core")
@@ -1527,8 +1533,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn active(&self, profile: &str) {
-            let now = self.now;
-            self.door().follow_profiles(profiles(), profile, now);
+            sign_in(&self.core, profile, self.now);
         }
 
         /// A request as the adapter runs it: the call, then its reply sent (`replied`).

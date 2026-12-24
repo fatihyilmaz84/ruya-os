@@ -109,6 +109,12 @@ void SavesManage::mockHold(const QString &member, bool hold)
         mock->setHeld(member, hold);
 }
 
+bool SavesManage::mockState(const QString &state, bool on)
+{
+    auto *mock = mockBackend();
+    return mock && mock->setState(state, on);
+}
+
 void SavesManage::mockClear()
 {
     if (auto *mock = mockBackend())

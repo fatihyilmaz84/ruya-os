@@ -15,8 +15,10 @@ class MockSavesManageBackend;
 // app alone, any other caller hears "not-allowed". Every answer is of the profile the app runs in. One-to-one with the
 // XML (Platform1Members.h): each method returns its call number and answers with <name>Finished(call, status, <its other
 // out-arguments>); a status is the XML's word, unchanged; records are maps with the XML's keys, and a key the XML calls
-// absent is not in the map. Titles and progress are another app's words: show them as plain text. The signals reach an app
-// only after Lifecycle.registerInstance(). Backend: RUYA_SERVICES (ServicesChoice.h), as Lifecycle.
+// absent is not in the map. `title`, `progress`, `app_name`, `app_version`, `system` and `slot` are another app's words: show them
+// with Text.PlainText. A word the XML does not list may come: take it as a general one. The signals reach an app
+// only after Lifecycle.registerInstance(). What each status means and when to ask again:
+// docs/developers/saves-manager-door.md. Backend: RUYA_SERVICES (ServicesChoice.h), as Lifecycle.
 class SavesManage : public QObject
 {
     Q_OBJECT
@@ -52,11 +54,14 @@ public:
     // SavesJob record); false for an unknown event. mockAdmit(false): the gate shuts the caller out (another profile is
     // active, a temporary guest, no listed app, "saves.manage" is denied). mockFail(member, status): a member answers
     // `status` until mockFail(member, ""). mockHold(member, true): its replies wait, in order, until
-    // mockHold(member, false). mockClear(): no saves at all. mockReset(): all of it back to the start.
+    // mockHold(member, false). mockState(state, on): "listing" (the saves are still being read), "low-disk", and of Turbo
+    // Racer's app "interrupted", "versions-unknown" and "slots-not-listed"; false for an unknown state. mockClear(): no
+    // saves at all. mockReset(): all of it back to the start.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE void mockAdmit(bool admitted);
     Q_INVOKABLE void mockFail(const QString &member, const QString &status);
     Q_INVOKABLE void mockHold(const QString &member, bool hold);
+    Q_INVOKABLE bool mockState(const QString &state, bool on);
     Q_INVOKABLE void mockClear();
     Q_INVOKABLE void mockReset();
 
