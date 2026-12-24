@@ -176,7 +176,7 @@ FocusScope {
             u: card.u
             orientation: Qt.Vertical
             shown: card.shown && card.rows.length > 0
-            following: card.grown < 1
+            following: growth.running       // the last step too, which `grown < 1` would let it glide
         }
 
         Repeater {
