@@ -732,8 +732,8 @@ fn a_full_app_is_asked_at_sign_in_only_when_a_version_would_fit() {
     assert_eq!(sign_in(GIB, 9 * GIB), (false, tried, none));
 }
 
-#[test]
-fn a_full_app_is_not_told_to_delete_after_the_player_did() {
+/// A had no room at its last game end, and was told. Its version 1 is just what is too much.
+fn one_that_is_full() -> Bench {
     let mut bench = Bench::signed_in(vec![
         app(
             A,
@@ -745,6 +745,12 @@ fn a_full_app_is_not_told_to_delete_after_the_player_did() {
     bench.played(A, GIB);
     bench.settle();
     assert_eq!(bench.told(), [(A.to_owned(), true)]);
+    bench
+}
+
+#[test]
+fn a_full_app_is_not_told_to_delete_after_the_player_did() {
+    let mut bench = one_that_is_full();
     // It is not enough: it is still said.
     let now = bench.now();
     let set_kept = bench.saves.set_kept(&version_id(A, &id(2)), true, now);
@@ -1080,14 +1086,21 @@ fn a_sign_in_that_is_not_of_its_form_changes_nothing() {
     );
 }
 
-/// The player deleted a version and signed out before the next game end.
+/// The player deleted a version and signed out before the next game end: the next process knows of it by the numbers.
 #[test]
 fn a_refusal_after_the_player_made_room_is_told_after_a_sign_in_too() {
-    let mut marked = app(A, Some(game(GIB, false)), vec![kept(1, 4 * GIB)]);
-    marked.full = true;
-    let others = app(B, None, vec![kept(1, 9 * GIB)]);
-    let mut bench = Bench::signed_in(vec![marked, others]);
+    let mut bench = one_that_is_full();
+    let now = bench.now();
+    let delete = bench.saves.delete_version(&version_id(A, &id(1)), now);
+    assert!(delete.is_ok());
     bench.settle();
+    assert_eq!(bench.told(), [(A.to_owned(), false)]);
+    // Nothing is made at the sign-in, so the agent's mark is still there.
+    bench.apps.get_mut(A).unwrap().games = vec![game(GIB, false)];
+    bench.saves = Saves::new("fedcba9876543210".repeat(2));
+    bench.sign_in(&[]);
+    bench.settle();
+    assert!(bench.apps[A].full);
     assert_eq!((bench.is_full(A), bench.told()), (false, vec![]));
     bench.played(A, 2 * GIB);
     bench.settle();
@@ -1100,25 +1113,32 @@ fn a_refusal_after_the_player_made_room_is_told_after_a_sign_in_too() {
 /// Its data goes, whether it runs or not: an offered run would write in a store that is being removed.
 #[test]
 fn nothing_offered_for_a_forgotten_app_is_handed_out() {
-    for runs in [true, false] {
-        let mut bench = Bench::signed_in(vec![app(A, Some(game(7, false)), vec![kept(1, 7)])]);
-        bench.settle();
+    let forgets = |mut bench: Bench, runs: bool| {
         let now = bench.now();
         if runs {
-            assert!(bench.saves.app_started(ME, A, now).is_ok());
+            assert_eq!(bench.saves.app_started(ME, A, now), Ok(()));
         }
-        bench.effects();
-        let delete = bench.saves.delete_version(&version_id(A, &id(1)), now);
-        assert!(delete.is_ok());
-        let effects = bench.effects();
-        let offered = effects.iter().find_map(|e| match e {
-            Effect::RunWanted(run) => Some(run.clone()),
-            _ => None,
-        });
-        let run = offered.expect("offered");
+        let run = bench.offered().expect("a run of its store stays offered");
+        assert_eq!(bench.saves.kind_of(&run), Some(RunKind::Store));
         assert_eq!(bench.saves.forget(A, now), Ok(None));
         assert!(!bench.saves.is_out(&run));
         assert_eq!(bench.saves.take(&run, true, now), Err(Status::NotFound));
+    };
+    for runs in [true, false] {
+        // The player's delete.
+        let mut bench = Bench::signed_in(vec![app(A, Some(game(7, false)), vec![kept(1, 7)])]);
+        let now = bench.now();
+        let delete = bench.saves.delete_version(&version_id(A, &id(1)), now);
+        assert!(delete.is_ok());
+        forgets(bench, runs);
+        // The trim of a delete past its 30 days.
+        let mut overdue = version(1, Reason::Deleted, 7);
+        overdue.time = Some(TODAY - 31 * DAY);
+        let mut bench = Bench::new(vec![app(A, None, vec![overdue])]);
+        bench.sign_in(&[]);
+        let list = bench.list();
+        bench.next("list", list);
+        forgets(bench, runs);
     }
 }
 
