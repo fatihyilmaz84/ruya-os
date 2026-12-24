@@ -439,9 +439,10 @@ TestCase {
         verify(jobSpy.signalArguments[0][0].mine)
         const jobs = ask("listJobs")[2]
         compare(jobs.length, 1)
-        compare(Object.keys(jobs[0]).sort(), ["added", "bytes_done", "bytes_total", "duplicates", "eta_s", "finished", "id", "kind",
+        compare(Object.keys(jobs[0]).sort(), ["added", "bytes_added", "bytes_done", "bytes_total", "duplicates", "eta_s", "finished", "id", "kind",
                                               "mine", "not_games", "percent", "phase", "problems", "rate_bps", "reason", "started",
                                               "state", "status", "title"])
+        compare(jobs[0].bytes_added, 0)
         compare([jobs[0].added, jobs[0].duplicates, jobs[0].not_games, jobs[0].problems], [0, 0, 0, 0], "counted once it finished")
         compare(jobs[0].phase, "scan")
         compare(ask("cancelJob", job)[1], "ok")
@@ -449,9 +450,10 @@ TestCase {
         compare(jobSpy.signalArguments[1][0].state, "finished")
         compare(jobSpy.signalArguments[1][0].status, "cancelled")
         verify(RomsManage.mockFire("job-changed", { id: job, kind: "rom-import", state: "finished", status: "ok", mine: true,
-                                                    added: 3, duplicates: 1, not_games: 4, problems: 2, file: "a.nes" }))
+                                                    added: 3, bytes_added: 5200000000, duplicates: 1, not_games: 4, problems: 2, file: "a.nes" }))
         tryCompare(jobSpy, "count", 3)
         const done = jobSpy.signalArguments[2][0]
+        compare(done.bytes_added, 5200000000, "over 32 bits")
         compare([done.added, done.duplicates, done.not_games, done.problems], [3, 1, 4, 2])
         verify(!("file" in done), "counts only")
         compare(ask("cancelJob", "elsewhere")[1], "not-found")
