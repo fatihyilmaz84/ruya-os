@@ -1728,7 +1728,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24), to be built by SV-3a to SV-5 of `08-saves.md`*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
@@ -1747,7 +1747,9 @@ Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
 **Rejected.** The work in `ruya-store` as root (the old RUY-75). A daemon per profile: a process for each profile for work that happens when a game ends. Watching files: a run at the end of a game and at sign-in finds every change.
 
-**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate. The spike measures what a home property of a user manager really does (RUY-1102), reflink between the two mounts and the exchange inside one.
+**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate.
+
+**Measured (RUY-136, Dell, 2026-12-24; [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md)): points 2 and 3 are confirmed.** Point 2 holds with `ProtectHome=tmpfs`, the app's folder bound and `StateDirectory=` for its store, which moves the store to `~/.local/state/ruyaos/saves/<app-id>`; `ReadOnlyPaths=` of the home does nothing. Reflink works between the two mounts, rename and exchange do not (`EXDEV`), and the exchange works inside the app's folder. A version of 1000 MiB takes 2.7 to 6.0 s, most of it SHA-256, and at most about 1 MiB of space. A waiting launch held up no other call. **Point 7 stands as a rule, but not with the `ExecStartPre=` that `08-saves.md` §3.4 names:** there the agent has no sandbox and its failure no code. The proposal is in §3.4, to be decided before SV-3b. The other points were not the spike's.
 
 ### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by RUY-148*
 

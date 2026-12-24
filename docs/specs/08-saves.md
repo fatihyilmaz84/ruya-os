@@ -239,9 +239,17 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 
 **Recovery.** Before the app starts, its unit runs `ruya-saves-agent recover <app>` (`ExecStartPre=`, **no `-`**). No journal: one `stat`, done. A journal is finished or undone. One that can be neither **fails the launch** with a new code in `Session1`'s closed `LaunchFailed` list, `launch.saves_damaged` (today only `.play` launchers send one), never a game on half its saves; the shell says "Lanternfall's saves need attention" and opens the Saves app, where restoring any version replaces the journal's folders and ends it. Every writing run starts with the same recovery.
 
+> **Open, to be settled before SV-3b (RUY-136, measured).** `ExecStartPre=` of the app's unit is the wrong place: it runs without the agent's sandbox, so `recover` could write to every app (against ADR-067 point 2), and its failure carries no code. Proposal: `ruya-session app-run`, already the unit's main process and the sender of launch codes, does the one `stat`. Only when there is a journal does it start the agent in its own unit, with the restore row's properties of §4.1, and wait for it. A normal launch then costs nothing, a recovery about 0.1 s more.
+
 ### 3.5 Where
 
-`/var/home/ruya-p<N>/.local/share/ruyaos/saves/<app-id>/` with `versions/<id>/` and `journal.json`: 0700, the profile's own, outside every sandbox (the sandbox floor withdraws home and `xdg-data`, `01` §3 item 15). One folder per app, so removing an app's data is one removal. Who makes that folder is the spike's to settle (`StateDirectory=` of the user manager is the candidate; it would move the path to `~/.local/state`). A manifest names format, app id, commit and maker (ADR-064), app version, reason, time, slots, and each file's root, path, size and SHA-256. The agent does not trust its own store either: code that runs unsandboxed as the profile can change it (the known limit of ADR-022).
+`/var/home/ruya-p<N>/.local/state/ruyaos/saves/<app-id>/` with `versions/<id>/` and `journal.json`: 0700, the profile's own. One folder per app, so removing an app's data is one removal.
+
+**systemd makes it** (measured by RUY-136, [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md) §3): `StateDirectory=ruyaos/saves/<app-id>` with `StateDirectoryMode=0700` on the agent's unit makes the folder, sets its mode again on every run, and is the only part of the store that unit can write. That is why the path is under `~/.local/state`. A reading run of all apps names the folder of the stores with `-`, as a new profile has none.
+
+**Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). An app whose manifest asks for `~/.local/state` **read-only** can read it, as one that asks for `~/.var/app` read-only can read the live saves: the floor keeps those grants today.
+
+A manifest names format, app id, commit and maker (ADR-064), app version, reason, time, slots, and each file's root, path, size and SHA-256. The agent does not trust its own store either: code that runs unsandboxed as the profile can change it (the known limit of ADR-022).
 
 ## 4. The console's side
 
@@ -256,11 +264,21 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 | `ruya-platform` | its own user | `Platform1.SavesManage`, later `Platform1.Saves` |
 | shell | `ruya-shell` | Cards, closing a game, the game page's row |
 
-**What a run may touch.** A listing run is read-only. A writing run may write to **one app only**: `~/.var/app/<id>` and that app's store folder. The agent checks its request as untrusted: closed verbs, ids by their grammar, never a path.
+**What a run may touch.** A listing run is read-only. A writing run may write to **one app only**: `~/.var/app/<id>` and that app's store folder. An automatic version writes the store folder only. The unit's properties, beside those of the Steam reader (`PROFILE_SCAN_PROPERTIES`) without its `ProtectHome=` (each shown by trying, RUY-136):
+
+| Run | Properties |
+|---|---|
+| all | `ProtectHome=tmpfs` (the home is empty but for the binds, and read-only), `PrivatePIDs=yes`, `ProtectControlGroups=yes`, `TemporaryFileSystem=/dev/shm`, `InaccessiblePaths=/var/lib/ruyaos` |
+| list | `BindReadOnlyPaths=-~/.var/app`, `BindReadOnlyPaths=-~/.local/state/ruyaos/saves` |
+| version | `BindReadOnlyPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
+| set-kept, delete-version, trim | `StateDirectory=ruyaos/saves/<id>` |
+| restore, delete | `BindPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
+
+(`~` stands for the full path.) A bound folder that does not exist and has no `-` ends the run with exit 226 before the agent starts. `ReadOnlyPaths=` of the home does nothing in a user manager, without a word. The agent checks its request as untrusted: closed verbs, ids by their grammar, never a path.
 
 **A run.** `ruya-saves` emits `RunWanted(run)` (a declared service signal to `Session1`, a hint). `ruya-session` calls the root-only `TakeRun(run) -> (status, profile, app, writes, request)`, checks that the profile is the signed-in one and, for `writes`, that no instance of the app exists, runs the agent with the request on its standard input and gives the bounded output to `PutResult(run, data)`. `ruya-saves` checks every byte again. `ruya-session` reports ends with `AppEnded(profile, app, clean)`.
 
-**The launch hold (SV-4b).** While a writing run lasts, `Launch` of that app waits at most 10 s, then answers the new status `saves-busy`. It blocks no other call of `Session1`, not even another app's launch. A run that only reads the app's folder (list, an automatic version) gives way: the launch cancels it.
+**The launch hold (SV-4b).** While a writing run lasts, `Launch` of that app waits at most 10 s, then answers the new status `saves-busy`. Measured on the Dell's SATA SSD: a restore takes 0.2 s for a small game, 4.9 s for one file of 1000 MiB and 9.4 to 10.4 s for 1000 MiB in 2,000 files, so only the biggest blocks reach the bound. It blocks no other call of `Session1`, not even another app's launch. A run that only reads the app's folder (list, an automatic version) gives way: the launch cancels it by stopping its **unit** (68 ms), which therefore has a name: killing the `systemd-run` client leaves the unit running.
 
 **Policy.** Shell and root call `Saves1`; `ruya-platform` through `method_callers`, only the members its door forwards. `TakeRun`, `PutResult`, `AppEnded` are root only. No reply carries a path.
 
@@ -414,7 +432,7 @@ The **first round** is the 13 tickets below, in this order. The Saves app joins 
 | # | Plan | Ticket | Size | After |
 |---|---|---|---|---|
 | 1 | SV-1 (RUY-2205) | The slot format, `ruya-saves.c`, the case files, both samples | M | none |
-| 2 | SV-2 (RUY-136) | Spike: the agent's sandbox (RUY-136 rewritten) | S | none |
+| 2 | SV-2 (RUY-136) | Spike: the agent's sandbox (measured: [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md)) | S | none |
 | 3 | SV-6 (RUY-2206) | Design: the Saves app and `SlotPicker` | S | none |
 | 4 | SV-3a (RUY-2207) | Format crate and agent: list, versions, retention | M | SV-1, SV-2 |
 | 5 | SV-4a (RUY-146) | `ruya-saves`, `Saves1`, versions after a game (RUY-146 rewritten) | M | SV-3a |
