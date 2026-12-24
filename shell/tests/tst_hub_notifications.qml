@@ -469,14 +469,11 @@ Item {
             const list = findChild(sheet(), "centreList"), row = list.itemAtIndex(0)
             tryVerify(() => row.height > list.height, 2000)
             tryVerify(() => row.y >= list.contentY && row.y < list.contentY + list.height / 2, 2000, "its first line is in view")
-            let stops = 0
-            while (row.focused && stops < 20) {
+            const endShown = () => row.y + row.height <= list.contentY + list.height - Theme.spaceL * tc.shell.u + 1
+            verify(!endShown())
+            for (let i = 0; i < 20 && row.focused && !endShown(); ++i)
                 keyClick(Qt.Key_Down)
-                ++stops
-                if (row.focused && row.y + row.height <= list.contentY + list.height - Theme.spaceL * tc.shell.u + 1)
-                    break
-            }
-            verify(row.focused && stops > 0 && stops < 20, "its end is in view, clear of the fade, before Down leaves it")
+            verify(row.focused && endShown(), "its end is in view, clear of the fade, before Down leaves it")
             keyClick(Qt.Key_Down)
             verify(!row.focused)
         }
