@@ -442,6 +442,7 @@ check_uninstall() {
     setpriv --reuid="$puser" --regid="$puser" --init-groups head -c "$big" /dev/urandom > "$home/.var/app/$game/data/big.dat"
     session Stop s "$inst" >/dev/null
     wait_for "$run_s" runs_not "$inst"
+    if unit_gone "$game"; then echo "info: no version was being made at the uninstall"; else echo "info: its version is being made at the uninstall"; fi
     if uninstall "$game" true; then pass "the game is uninstalled again"; else bad "the game was not uninstalled the second time"; return; fi
     if none_left "$game"; then pass "no data and no version is left in either home"; else bad "with the switch this is left: '$(left "$game" | tr '\n' ' ')'"; fi
     if wait_for "$run_s" known && ! call ruya-shell ListGames suu "$pid1" 0 40 | grep -qF "$game"; then pass "ruya-saves does not list it"; else bad "ruya-saves still lists it"; fi
