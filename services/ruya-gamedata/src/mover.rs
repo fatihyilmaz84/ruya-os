@@ -809,6 +809,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             dir: p.dir.clone(),
             id: p.entry.id.clone(),
             from: None,
+            location: None,
         })
         .collect();
     if !own.is_empty() {
@@ -1182,6 +1183,7 @@ mod tests {
             dir: "nes".into(),
             id: first.added[0].clone(),
             from: None,
+            location: None,
         };
         w.store
             .write_pending(&pending_text(std::slice::from_ref(&listed)))
@@ -2228,6 +2230,7 @@ mod tests {
             dir: "nes".into(),
             id: id(9),
             from: None,
+            location: None,
         };
         std::fs::create_dir_all(w.path(&format!("nes/{}", id(9)))).unwrap();
         w.store

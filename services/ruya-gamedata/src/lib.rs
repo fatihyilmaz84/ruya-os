@@ -15,7 +15,7 @@
 //! helper ruya-romimport and the mover (`import.rs`), the import preview, a scan of a drive held in
 //! memory (`scan.rs`, ADR-048 A16), which Devices1 volume may be read
 //! (`volume.rs`), the collection's locations on drives, which come and go (`locations.rs`, ADR-048
-//! A42) and are added and removed (`location_changes.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
+//! A42), are added and removed (`location_changes.rs`) and have their sets changed (`drive_sets.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
 //! `ruya_seqpacket::client`. The box art store (`art.rs`, RUY-1796): the art folder's writes and
 //! removals, and OpenArt's lookup, over what the folder holds in memory (`art_folder.rs`,
 //! RUY-1442); the cover fetch of identified entries (`covers.rs`, RUY-1797) and the pictures refused
@@ -30,6 +30,7 @@ pub mod collection;
 pub mod covers;
 pub mod dbus;
 pub mod devices;
+pub mod drive_sets;
 pub mod entry_rules;
 pub mod fetch;
 pub mod fsio;

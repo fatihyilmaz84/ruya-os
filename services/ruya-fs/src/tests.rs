@@ -162,6 +162,41 @@ fn a_tree_is_copied_and_removed() {
     );
 }
 
+/// Refused whole, with nothing removed: a folder in it, one name over the cap, a file in its place,
+/// and a name that is a path.
+#[test]
+fn what_is_not_a_flat_folder_is_left_whole() {
+    let (tmp, dir) = base();
+    #[cfg(target_os = "linux")]
+    if !crate::unique_mount_ids() {
+        return;
+    }
+    fs::create_dir_all(tmp.path().join("d/sub")).expect("dirs");
+    fs::write(tmp.path().join("d/a"), "x").expect("file");
+    fs::create_dir(tmp.path().join("many")).expect("dir");
+    for n in 0..4 {
+        fs::write(tmp.path().join(format!("many/{n}")), "x").expect("file");
+    }
+    for (name, max) in [
+        ("d", 9),
+        ("many", 3),
+        ("d/a", 9),
+        ("d/sub", 9),
+        ("", 9),
+        ("..", 9),
+    ] {
+        assert!(dir.is_flat(name, max).is_err(), "{name}");
+        assert!(dir.remove_flat(name, max).is_err(), "{name}");
+    }
+    assert!(tmp.path().join("d/a").exists() && tmp.path().join("d/sub").exists());
+    assert_eq!(
+        fs::read_dir(tmp.path().join("many")).expect("list").count(),
+        4
+    );
+    dir.remove_flat("many", 4).expect("at the cap");
+    assert!(!tmp.path().join("many").exists());
+}
+
 #[test]
 fn a_tree_deeper_than_the_cap_is_refused() {
     let (tmp, dir) = base();
@@ -725,6 +760,38 @@ mod linux {
         // So the temporary folder can be cleaned up.
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).expect("open");
         p.untouched();
+    }
+
+    /// [`Dir::remove_flat`]: the folder and the files in it go with no mode changed, so one that is closed
+    /// to writes is refused where [`Dir::remove`] opens it up; a link goes and what it leads to stays, be
+    /// it in the folder or in its place.
+    #[test]
+    fn a_flat_folder_is_removed_without_a_chmod() {
+        let p = Planted::new();
+        if !crate::unique_mount_ids() {
+            return;
+        }
+        let base = p.tmp.path().join("base");
+        for name in ["t", "u"] {
+            fs::create_dir(base.join(name)).expect("dir");
+            fs::write(base.join(name).join("f"), "x").expect("file");
+        }
+        symlink(p.outside(), base.join("t/l")).expect("link");
+        symlink(p.outside(), base.join("top")).expect("link");
+        assert!(p.dir.is_flat("t", 2).expect("flat"));
+        p.dir.remove_flat("t", 2).expect("remove");
+        assert!(!base.join("t").exists());
+        assert!(!p.dir.is_flat("t", 2).expect("nothing there"));
+        p.dir.remove_flat("t", 2).expect("nothing there");
+        assert!(p.dir.remove_flat("top", 9).is_err(), "a link in its place");
+        p.untouched();
+        fs::set_permissions(base.join("u"), fs::Permissions::from_mode(0o500)).expect("close");
+        let removed = p.dir.remove_flat("u", 9);
+        // Root may write to it all the same.
+        assert!(removed.is_ok() || mode(&base.join("u")) == 0o500);
+        if removed.is_err() {
+            fs::set_permissions(base.join("u"), fs::Permissions::from_mode(0o700)).expect("open");
+        }
     }
 
     /// A tree one folder over the cap is refused with `too_deep`; the folders emptied before the

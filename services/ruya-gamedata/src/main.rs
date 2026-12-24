@@ -143,7 +143,7 @@ fn announce_jobs(
 }
 
 /// Sends what a change of the drives changed (`GameDataIface::announce_locations`) from the thread
-/// that looks for them.
+/// that looks for them or changes the sets on one (`Shared::tell`).
 fn announce_locations(connection: &zbus::Connection, news: News) {
     match SignalEmitter::new(connection, OBJECT_PATH) {
         Ok(emitter) => {
@@ -154,24 +154,34 @@ fn announce_locations(connection: &zbus::Connection, news: News) {
 }
 
 /// The thread that looks for the locations' drives (`locations::run`, ADR-048 A42), each time
-/// `shared` is asked to.
+/// `shared` is asked to; it carries out what the plan in the folder `state` names on them.
 fn look_for_locations(
     connection: &zbus::Connection,
     shared: std::sync::Arc<Shared>,
     drives: MediaDrives,
+    state: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    let mut store = match StateDir::open(state) {
+        Ok(store) => store,
+        Err(e) => {
+            // Without it there is no index, and so no location to look for.
+            eprintln!("ruya-gamedata: no drive is looked for: the state folder does not open: {e}");
+            return Ok(());
+        }
+    };
     let (ask, asked) = std::sync::mpsc::channel::<()>();
     shared.on_look(Box::new(move || {
         // The thread ends only with the process: a send cannot fail but at exit.
         let _ = ask.send(());
     }));
     let connection = connection.clone();
+    shared.on_news(Box::new(move |news| announce_locations(&connection, news)));
     std::thread::Builder::new()
         .name("locations".into())
         .spawn(move || {
-            locations::run(&asked, &shared, &drives, &locations::RETRY_AFTER, &|news| {
-                announce_locations(&connection, news)
-            });
+            let announce = |news| shared.tell(news);
+            let retry_after = &locations::RETRY_AFTER;
+            locations::run(&asked, &shared, &drives, &mut store, retry_after, &announce);
         })?;
     Ok(())
 }
@@ -238,6 +248,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             (Err(why), false)
         }
     };
+    let state_folder = state.clone();
     let collection = path_from("RUYA_GAMEDATA_COLLECTION", layout::COLLECTION_DIR);
     let folders = Folders {
         collection: collection.clone(),
@@ -299,7 +310,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
     announce_jobs(&connection, &jobs)?;
-    look_for_locations(&connection, shared.clone(), drives)?;
+    look_for_locations(&connection, shared.clone(), drives, &state_folder)?;
     follow_devices(&connection, shared.clone(), importable, scans, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Work>();
     shared.on_wake(Box::new(move |work| {

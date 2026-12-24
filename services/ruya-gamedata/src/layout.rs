@@ -6,9 +6,10 @@
 //! the system-id grammar, so no system folder can be it). While the mover fills a set it is the
 //! hidden folder `<system>/.<entry-id>/` ([`temp_set_name`]): no entry id and no member name starts
 //! with a dot, so it can collide with nothing. SetSystem (ADR-048 A36) renames
-//! `<old>/<entry-id>` to `<new>/<entry-id>` whole (`fsio::CollectionFs::move_set`); a Delete removes it
-//! (never through a link). A drive's copy (`RuyaOS/ROMs/`, later) has the same
-//! layout. This module is the one place that turns ids and names into a path: every part is
+//! `<old>/<entry-id>` to `<new>/<entry-id>` whole (`fsio::SetFolders::move_set`); a Delete removes it
+//! (never through a link). A location on a drive (`RuyaOS/ROMs/`, ADR-048 A42) has the same layout; there
+//! the hidden folder is also where a Delete puts a set aside (`drive_sets.rs`), and modes and owners are
+//! the mount's. This module is the one place that turns ids and names into a path: every part is
 //! checked first, so nothing a caller or the index says reaches the file system as `..`, a slash
 //! or a hidden name.
 

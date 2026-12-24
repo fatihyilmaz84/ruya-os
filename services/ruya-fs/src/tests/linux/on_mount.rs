@@ -265,3 +265,16 @@ fn folders_are_not_made_on_another_mount() {
     let other = OtherMount::of(&err).expect("another mount");
     assert_eq!(other.rel, Path::new("proc"), "{err}");
 }
+
+/// [`Dir::remove_flat`] and [`Dir::is_flat`]: a folder that is another mount is refused.
+#[test]
+fn a_flat_folder_on_another_mount_is_refused() {
+    if !unique_mount_ids() {
+        return;
+    }
+    let root = Dir::open(Path::new("/")).expect("open");
+    // Asked alone: a removal of /proc must not even be tried here.
+    let err = root.is_flat("proc", usize::MAX).expect_err("another mount");
+    let other = OtherMount::of(&err).expect("another mount");
+    assert_eq!(other.rel, Path::new("proc"), "{err}");
+}
