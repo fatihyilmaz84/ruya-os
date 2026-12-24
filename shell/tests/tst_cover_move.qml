@@ -1,0 +1,510 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// The cover on its way from a card to the game page and back (04 §5.16 "Way in", RUY-2155): where it starts and ends, that there
+// is always exactly one, and that nothing stays hidden, whatever ends the flight. The tests drive the way themselves
+// (`flight`): the clock takes hours, and `phase` is set. Signs in as "Ada" (p2).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+
+    TestCase {
+        id: tc
+        name: "CoverMove"
+        when: windowShown
+
+        property Shell shell: null
+        property real usualMotion: 1
+
+        function find(name) { return findChild(tc.shell, name) }
+        function mover() { return find("coverMove") }
+        function moving() { return findChild(mover(), "movingCoverArt") }
+        function page() { return tc.shell.topPage }
+        function header() { return findChild(page(), "detailHeader") }
+        function rect(item) { return item.mapToItem(tc.shell, Qt.rect(0, 0, item.width, item.height)) }
+        function near(a, b, what) {
+            for (const key of ["x", "y", "width", "height"])
+                verify(Math.abs(a[key] - b[key]) < 0.6, what + ": " + key + " is " + a[key] + ", not " + b[key])
+        }
+        function between(a, b, share) {
+            const mix = key => a[key] + (b[key] - a[key]) * share
+            return { x: mix("x"), y: mix("y"), width: mix("width"), height: mix("height") }
+        }
+
+        function initTestCase() { usualMotion = Theme.motionFactor }
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            Session.mockReset()
+            Store.mockReset()
+            Usage.mockReset()
+        }
+        function cleanup() {
+            Theme.motionFactor = tc.usualMotion
+            DeviceSettings.reducedMotion = false
+            DeviceSettings.theme = "dreamglass"
+            DeviceSettings.language = "en"
+            DeviceSettings.overscan = 0.05
+            Display.setUiScale(0)
+            host.width = 1920
+            host.height = 1080
+        }
+
+        function start(scenario) {
+            Library.resetMockForTests(scenario ?? "")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000)
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => find("homePlay").activeFocus, 2000)
+            tryVerify(() => Library.items.length > 0 && Store.available && Store.catalogue.length > 0)
+            tryVerify(() => Library.items.some(i => i.source === "steam"))
+            mover().flightMs = 10000000
+        }
+        function settled() {
+            tryVerify(() => tc.shell.slots.length === 0 ? find("home").opacity === 1 && find("home").slid === 0 : tc.shell.slots[tc.shell.slots.length - 1].settled, 3000)
+        }
+
+        // Puts the focus on a card of `place` and returns that card.
+        function cardIn(place) {
+            if (place === "home") {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => find("homeColumn").activeFocus && find("homeColumn").lift === 1, 2000)
+                return find("homeColumn").currentCard()
+            }
+            if (place === "games" || place === "apps") {
+                tc.shell.openSection(place)
+                const grid = find(place + "Grid")
+                tryVerify(() => grid.activeFocus && grid.count > 0, 2000)
+                settled()
+                return grid.currentItem
+            }
+            tc.shell.openSection("store")
+            tryVerify(() => find("storeCards_featured")?.activeFocus ?? false, 2000)
+            settled()
+            if (place === "store")
+                return find("storeCards_featured").currentItem
+            page().beginSearch("e")
+            const results = find("storeResults")
+            tryVerify(() => results.activeFocus && results.count > 0, 2000)
+            return results.currentItem
+        }
+        // Opens the page of the focused card as the player does: Accept in the Store, else Details in the card's menu.
+        function press(place) {
+            if (place === "store" || place === "search") {
+                keyClick(Qt.Key_Return)
+                return
+            }
+            const menu = find("optionsMenu")
+            keyClick(Qt.Key_Menu)
+            verify(menu.shown)
+            while (menu.rows[menu.current].id !== "details")
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+        }
+        function flight(phase) {
+            mover().clock.stop()
+            mover().phase = phase
+        }
+        // A card that rests in its lift, and its art's place.
+        function lifted(card) {
+            tryVerify(() => Math.abs(card.scale - Theme.focusScale) < 0.0001, 2000, "the card is up")
+            return rect(card.artItem)
+        }
+        // `id`: that card of the Games grid, not its first one.
+        function takeOff(place, id) {
+            let card = cardIn(place)
+            if (id) {
+                find("gamesGrid").currentIndex = find("gamesGrid").ids.indexOf(id)
+                card = find("gamesGrid").currentItem
+            }
+            lifted(card)
+            press(place)
+            compare(tc.shell.currentPage, "appDetail")
+            verify(mover().flying && mover().toPage, "the cover flies")
+            return card
+        }
+        function land() {
+            flight(1)
+            tryVerify(() => !mover().flying, tc.decodeMs, "it lands when the page's picture is there")
+        }
+        readonly property int decodeMs: 20000
+
+        function oneCover(card, what) {
+            verify(moving() !== null, what + ": the moving cover")
+            verify(!card || !card.artItem.visible, what + ": not on the card")
+            verify(!(mover().page?.coverHeader.cover.visible ?? false), what + ": not on the page")      // null: the page has faded out and is gone
+        }
+        // Nothing flies and nothing is hidden: each cover is drawn where it belongs.
+        function nothingHidden(card, what) {
+            verify(!mover().flying, what + ": nothing flies")
+            tryVerify(() => moving() === null, 2000, what + ": no moving cover")
+            if (card)
+                verify(!card.away, what + ": the card has its art")
+            for (const slot of tc.shell.slots) {
+                const page = slot.page
+                compare(page.opacity, 1, what + ": the page shows")
+                if (page.coverHeader)
+                    verify(!page.coverHeader.coverAway, what + ": the page has its cover")
+            }
+        }
+
+        // ---- there and back ----
+
+        function test_there_and_back_data() {
+            const rows = []
+            for (const place of ["games", "apps", "home", "store", "search"])
+                rows.push({ tag: place, place: place })
+            rows.push({ tag: "games, 720p", place: "games", h: 720 }, { tag: "games, 125 %", place: "games", ui: 125 })
+            return rows
+        }
+        function test_there_and_back(data) {
+            host.width = (data.h ?? 1080) * 16 / 9
+            host.height = data.h ?? 1080
+            Display.setUiScale(data.ui ?? 100)
+            start("covers:" + artFixtures)
+            const card = cardIn(data.place), from = lifted(card)
+            const asked = findChild(card, "artImage"), below = tc.shell.topPage
+            press(data.place)
+            verify(mover().flying && mover().toPage)
+            oneCover(card, "at the start")
+            near(rect(moving()), from, "it starts where the card is")
+            // The picture of the card, decoded already.
+            compare([moving().picture, moving().icon, moving().appId], [card.picture, card.icon, card.itemId])
+            compare(findChild(moving(), "artImage").sourceSize, asked.sourceSize)
+            compare(moving().pictureReady, card.artItem.pictureReady)
+            compare(page().opacity, 0, "the words come later")
+            const cover = header().cover, to = rect(cover)
+            verify(to.width > 0 && Math.abs(to.x - tc.shell.marginX) < 0.5, "the page does not slide")
+            flight(0.5)
+            near(rect(moving()), between(from, to, 0.5), "half way")
+            oneCover(card, "half way")
+            land()
+            nothingHidden(card, "on the page")
+            verify(cover.visible)
+            near(rect(cover), to, "it ends where the page's cover is")
+            tryVerify(() => findChild(page(), "detailPrimary")?.activeFocus ?? false, 2000)
+
+            settled()
+            const gone = page()
+            keyClick(Qt.Key_Escape)
+            compare(tc.shell.topPage, below)
+            verify(mover().flying && !mover().toPage, "and back")
+            oneCover(card, "at the start of the way back")
+            near(rect(moving()), to, "from the page's cover")
+            compare(gone.opacity, 1)
+            lifted(card)
+            flight(0.5)
+            near(rect(moving()), between(to, rect(card.artItem), 0.5), "half way back")
+            near(rect(card.artItem), from, "the card is where it was")
+            flight(0)
+            nothingHidden(card, "back on the card")
+            verify(card.focused, "the focus is on the card")
+        }
+
+        // With its own clock: the words come in the second half, and it all ends by itself.
+        function test_the_words_come_in_the_second_half() {
+            start()
+            Theme.motionFactor = 1.0
+            mover().flightMs = Theme.glideMs
+            const card = takeOff("games")
+            let early = true
+            while (mover().flying && mover().phase < 0.7) {     // easeGlide: 0.7 of the way in the first quarter of the time
+                early = early && page().opacity === 0
+                waitForRendering(tc.shell, 100)
+            }
+            verify(early, "nothing of the page in the first half")
+            tryVerify(() => !mover().flying, 3000)
+            nothingHidden(card, "landed")
+        }
+
+        // ---- turning round ----
+
+        function test_back_turns_round_without_a_jump() {
+            start()
+            const card = takeOff("games")
+            flight(0.4)
+            const now = rect(moving())
+            keyClick(Qt.Key_Escape)
+            compare(tc.shell.currentPage, "games")
+            verify(mover().flying && !mover().toPage)
+            compare(mover().phase, 0.4)
+            near(rect(moving()), now, "from where it is")
+            oneCover(card, "turned round")
+            // And opened again on the way back: a new page, the same cover.
+            flight(0.2)
+            const again = rect(moving())
+            press("games")
+            verify(mover().flying && mover().toPage)
+            compare(mover().page, page())
+            near(rect(moving()), again, "from where it is, again")
+            compare(page().opacity, 0)
+            land()
+            nothingHidden(card, "landed")
+        }
+        function test_a_turn_before_the_first_frame() {
+            start()
+            const card = cardIn("games")
+            lifted(card)
+            tc.shell.openPage("appDetail", { id: card.itemId })     // both in one turn: no frame between them
+            verify(mover().flying)
+            tc.shell.closePage()
+            compare(tc.shell.currentPage, "games")
+            nothingHidden(card, "nothing had moved")
+            verify(card.focused)
+        }
+        function test_back_twice() {
+            start()
+            const card = takeOff("games")
+            flight(0.5)
+            keyClick(Qt.Key_Escape)
+            verify(mover().flying)
+            keyClick(Qt.Key_Escape)
+            verify(!tc.shell.pageOpen)
+            nothingHidden(null, "at Home")
+        }
+        function test_another_card_on_the_way_back() {
+            start()
+            const first = takeOff("games")
+            land()
+            keyClick(Qt.Key_Escape)
+            verify(mover().flying)
+            keyClick(Qt.Key_Right)
+            const second = find("gamesGrid").currentItem
+            verify(second !== first)
+            press("games")
+            verify(mover().flying && mover().toPage)
+            compare(mover().card, second)
+            verify(!first.away && second.away)
+            land()
+            nothingHidden(second, "landed")
+            verify(!first.away)
+        }
+
+        // ---- where there is no card to go to ----
+
+        function test_the_card_has_gone_data() {
+            return [{ tag: "removed" }, { tag: "removed on the way back", late: true }]
+        }
+        function test_the_card_has_gone(data) {
+            start()
+            const card = takeOff("games"), id = card.itemId
+            land()
+            if (data.late) {
+                keyClick(Qt.Key_Escape)
+                verify(mover().flying)
+                flight(0.5)
+            }
+            Library.mockRemoveItem(id)
+            tryVerify(() => !Library.items.some(i => i.id === id))
+            if (!data.late)
+                keyClick(Qt.Key_Escape)
+            tryVerify(() => !mover().flying, 2000, "a fade")
+            nothingHidden(null, "the grid")
+            tryVerify(() => find("gamesGrid").activeFocus && find("gamesGrid").currentItem !== null && find("gamesGrid").currentItem.focused)
+        }
+        // The list changed under the page: the cover goes to the card's new place.
+        function test_the_card_has_moved() {
+            start("manygames")
+            cardIn("games")
+            keyClick(Qt.Key_Right)
+            const grid = find("gamesGrid"), card = grid.currentItem
+            lifted(card)
+            const before = rect(card.artItem), first = grid.ids[0]
+            press("games")
+            land()
+            Library.mockRemoveItem(first)
+            tryVerify(() => grid.ids.indexOf(card.itemId) === 0)
+            keyClick(Qt.Key_Escape)
+            verify(mover().flying)
+            compare(mover().card, card)
+            flight(0.001)
+            const at = rect(moving())
+            verify(at.x < before.x - card.width / 2, "to its new place: " + at.x + ", was " + before.x)
+            flight(0)
+            nothingHidden(card, "landed")
+            verify(card.focused)
+        }
+        function test_a_place_without_a_card_fades_data() {
+            return [{ tag: "Home's Details" }, { tag: "a page that no card asked for", other: true }]
+        }
+        function test_a_place_without_a_card_fades(data) {
+            start()
+            if (data.other)
+                cardIn("games")
+            if (data.other)
+                tc.shell.openPage("appDetail", { appId: "org.example.Chess" })
+            else
+                tc.shell.openDetails()
+            compare(tc.shell.currentPage, "appDetail")
+            nothingHidden(null, "a fade")
+            tc.shell.closePage()
+            nothingHidden(null, "and back")
+        }
+        // Scrolled down, the page's cover is not on the screen; "Large" UI has none at all.
+        function test_no_cover_on_the_page_fades() {
+            start()
+            const card = takeOff("games")
+            land()
+            settled()
+            while (page().atRest)
+                keyClick(Qt.Key_Down)
+            tryCompare(header().cover, "opacity", 0)
+            keyClick(Qt.Key_Escape)
+            nothingHidden(card, "back")
+            settled()
+            Display.setUiScale(200)
+            lifted(card)
+            press("games")
+            verify(!header().coverShown)
+            nothingHidden(card, "no cover")
+        }
+        function test_reduced_motion_cuts() {
+            DeviceSettings.reducedMotion = true
+            start()
+            const card = cardIn("games")
+            press("games")
+            compare(tc.shell.currentPage, "appDetail")
+            nothingHidden(card, "a cut")
+            compare(tc.shell.slots[1].settled, true)
+            keyClick(Qt.Key_Escape)
+            nothingHidden(card, "and back")
+        }
+
+        // ---- what ends a flight ----
+
+        function test_an_interruption_ends_it_data() {
+            const rows = []
+            for (const what of ["play", "hub", "profile", "language", "theme", "motion", "page", "app"])
+                for (const back of [false, true])
+                    if (!back || what !== "play")
+                        rows.push({ tag: what + (back ? ", on the way back" : ""), what: what, back: back })
+            return rows
+        }
+        function test_an_interruption_ends_it(data) {
+            start()
+            const card = takeOff("games", "flatpak:org.example.Puzzle")
+            if (data.back) {
+                land()
+                keyClick(Qt.Key_Escape)
+            }
+            flight(0.5)
+            verify(mover().flying)
+            switch (data.what) {
+            case "play":
+                verify(findChild(page(), "detailPrimary").activeFocus, "Play has the focus from the start")
+                compare(page().primaryKind, "play")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => tc.shell.launching, 2000, "and plays")
+                break
+            case "hub": keyClick(Qt.Key_HomePage); keyRelease(Qt.Key_HomePage); break
+            case "profile": Profiles.lock(); tryCompare(Profiles, "activeProfile", ""); break
+            case "language": DeviceSettings.language = "tr"; break
+            case "theme": DeviceSettings.theme = "daylight"; break
+            case "motion": DeviceSettings.reducedMotion = true; break
+            case "page": tc.shell.openPage("settings", {}); break
+            case "app": tc.shell.addApp(createTemporaryObject(appComponent, host), "p2"); break
+            }
+            tryVerify(() => !mover().flying, 2000, "it ends")
+            nothingHidden(data.what === "profile" ? null : card, data.what)
+        }
+        Component {
+            id: appComponent
+            Rectangle { width: 100; height: 100; focus: true }
+        }
+
+        // The header moves while the cover is on its way: it is met where it is then.
+        function test_the_header_moves_meanwhile() {
+            start()
+            takeOff("games")
+            flight(0.5)
+            const before = rect(header().cover)
+            Display.setUiScale(125)
+            tryVerify(() => Math.abs(rect(header().cover).width - before.width) > 1 || Math.abs(rect(header().cover).y - before.y) > 1, 2000, "the header has moved")
+            flight(0.999)
+            const now = rect(header().cover)
+            verify(Math.abs(rect(moving()).width - now.width) < 1 && Math.abs(rect(moving()).y - now.y) < 1, "met there")
+            land()
+        }
+        // The page's own picture is larger than a small card's: the moving cover stays until it is there, and follows the page.
+        function test_it_waits_for_the_pages_picture() {
+            start("covers:" + artFixtures)
+            takeOff("home")
+            const cover = header().cover
+            cover.imageStatus = Image.Loading
+            verify(cover.pending && !cover.ready)
+            flight(1)
+            verify(mover().flying && mover().held)
+            oneCover(null, "waiting")
+            page().coverHeader.cover.parent.y -= 40
+            near(rect(moving()), rect(cover), "it stays on the page's cover")
+            cover.imageStatus = Image.Ready
+            verify(!mover().flying)
+            verify(cover.visible)
+        }
+        // No new blur while it moves: Home's background is blurred for the page when the page stands.
+        function test_no_blur_begins_on_the_way() {
+            start()
+            const backdrop = find("backdrop")
+            takeOff("home")
+            verify(!backdrop.blurred && !findChild(page().ground, "pageArtCopy"))
+            flight(0.5)
+            land()
+        }
+
+        // ---- pictures ----
+
+        function test_zz_screenshots_data() {
+            const rows = []
+            for (const theme of ["dreamglass", "daylight"])
+                for (const h of [1080, 720])
+                    for (const place of ["games", "home"])
+                        rows.push({ tag: place + "-" + theme + "-" + h, place: place, theme: theme, h: h })
+            return rows
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            DeviceSettings.theme = data.theme
+            Theme.motionFactor = 1.0
+            start("covers:" + artFixtures)
+            mover().flightMs = Theme.glideMs
+            const card = cardIn(data.place)
+            lifted(card)
+            const shot = name => grabImage(tc.shell).save(shotsDir + "/cover-move-" + data.tag + "-" + name + ".png")
+            // The clock runs, as the pages fade with it; `mover().clock.pause()` holds the cover while the picture is taken.
+            // The fades go on, so the picture is of the cover's place, not of the exact mix.
+            for (const way of ["there", "back"]) {
+                if (way === "there") {
+                    press(data.place)
+                } else {
+                    tryVerify(() => page().activeFocus)
+                    keyClick(Qt.Key_Escape)
+                }
+                verify(mover().flying)
+                mover().clock.pause()
+                shot(way + "-1-start")
+                mover().clock.resume()
+                tryVerify(() => way === "there" ? mover().phase > 0.4 : mover().phase < 0.6, 3000)
+                mover().clock.pause()
+                shot(way + "-2-middle")
+                mover().clock.resume()
+                tryVerify(() => !mover().flying, tc.decodeMs)
+                settled()
+                shot(way + "-3-end")
+            }
+        }
+    }
+}

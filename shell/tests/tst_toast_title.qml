@@ -457,8 +457,6 @@ Item {
             tryVerify(() => p.truncated, 2000, "a title with no subject is elided at the end: " + p.text)
         }
 
-        // The title budget of 04 section 5: how many characters of title a 30-character name leaves, at 720p and
-        // 1080p (the numbers are logged; the floors are the spec's).
         // A name's own ellipses are its own: only the one that cuts a name joins the words' (RUY-2228).
         function test_a_names_own_ellipses_stay() {
             compare(showTitle("Closing %1…", "Wait…… What", false, 1).text, "Closing Wait…… What…")
@@ -467,6 +465,8 @@ Item {
             verify(/^Closing W+…$/.test(cut), cut)
         }
 
+        // The title budget of 04 section 5: how many characters of title a 30-character name leaves, at 720p and
+        // 1080p (the numbers are logged; the floors are the spec's).
         function test_budget() {
             const lines = []
             for (const lang of ["en", "tr"]) {

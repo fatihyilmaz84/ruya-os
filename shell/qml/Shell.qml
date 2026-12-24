@@ -46,6 +46,7 @@ FocusScope {
         if (!pageProbe.waiting || pageProbe.pendingKey !== key)
             pageProbe.begin(key)            // else openSection began it, before closing the pages
         const below = slots.length > 0 ? slots[slots.length - 1] : null
+        const card = coverMove.cardOf(playersItem(), params ?? ({}))
         if (below)
             below.rememberFocus()
         else if (home.shown)
@@ -78,6 +79,7 @@ FocusScope {
         page.moving = Qt.binding(() => !slot.settled)
         page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
+        page.opacity = Qt.binding(() => coverMove.opacityOf(page))
         page.backRequested.connect(root.closePage)
         page.openRequested.connect(root.openPage)
         page.optionRows = root.optionRows
@@ -97,6 +99,9 @@ FocusScope {
         slots = slots.concat([slot])
         pageStack = pageStack.concat([entry])
         slot.shown = true
+        coverMove.open(card, page)
+        for (const layer of [slot, below ?? home])
+            layer.standing = coverMove.flying
         focusCurrent()
     }
 
@@ -114,9 +119,16 @@ FocusScope {
         if (slots.length > 0)
             slots[slots.length - 1].shown = true
         focusCurrent()
+        const layers = [gone, slots[slots.length - 1] ?? home]
+        for (const layer of layers)
+            layer.standing = true           // measured where they stand
+        coverMove.back(coverMove.cardOf(playersItem(), gone.page.params), gone.page)
+        for (const layer of layers)
+            layer.standing = coverMove.flying
     }
 
     function dropAllPages() {
+        coverMove.finish()
         const all = Array.from(pageHost.children)
         slots = []
         pageStack = []
@@ -1974,7 +1986,7 @@ FocusScope {
             // like the liquid pill's specular, it rests 30 s after the last input (LiquidGate): a still
             // page does not redraw 60 times a second for it (T-421).
             paused: root.focusedApp !== null || heroArt.covers || !LiquidGate.running
-            blurred: root.pageOpen                                   // on pages the blobs are blurred like a wallpaper (T-421)
+            blurred: root.pageOpen && !root.coverComesIn             // on pages the blobs are blurred like a wallpaper (T-421)
         }
 
         // The wallpaper (Settings -> Display & motion): the picture under the hero art, blurred on pages.
@@ -1982,7 +1994,7 @@ FocusScope {
             id: wallpaperLayer
             objectName: "wallpaperLayer"
             anchors.fill: parent
-            blurred: root.pageOpen
+            blurred: root.pageOpen && !root.coverComesIn
             shown: !root.pageArtCovers
             onFailed: (id, reason) => {
                 console.warn("ruya-shell: wallpaper", id, "unusable:", reason, "- using the default look")
@@ -2455,10 +2467,12 @@ FocusScope {
         visible: shown || opacity > 0      // visible at once, so focus can be given in the same step
         enabled: shown                     // disabled while a page is open: no focus, no keys
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-        transform: Translate {
-            x: home.shown ? 0 : -Theme.pageSlide * root.u
-            Behavior on x { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-        }
+        property real slid: shown ? 0 : -Theme.pageSlide * root.u
+        Behavior on slid { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+        // It fades where it stands: a cover flies to it or from it (CoverMove). Until it comes or goes the next time.
+        property bool standing: false
+        onShownChanged: standing = false
+        transform: Translate { x: home.standing ? 0 : home.slid }
 
         // LB / RB switch sections from anywhere on Home (the nav handles them itself); Back does
         // nothing here.
@@ -3239,6 +3253,16 @@ FocusScope {
         enabled: root.pageOpen && !root.appOpen
     }
 
+    // The cover on its way between a card and the game page (04 §5.16 "Way in").
+    CoverMove {
+        id: coverMove
+        objectName: "coverMove"
+        anchors.fill: parent
+        blocked: !root.signedIn || root.appOpen || root.launching || root.closingScreen || root.overlayUp() || IdleClock.covered
+    }
+    // The first page over Home comes in with a cover: no blurred background is made until it is there.
+    readonly property bool coverComesIn: slots.length === 1 && slots[0].standing && !slots[0].settled
+
     // The section nav (04 §5): one instance in the top layer, so it stays put when Home gives way
     // to a section page. Shown on Home and on the section pages (a key of `sectionNav.keys` on top
     // of the stack); a detail page, a running app, the picker and the wizard hide it, and the
@@ -3349,7 +3373,7 @@ FocusScope {
             property bool framesWhileClosing: false
             property Item savedFocus: null
             // Shown and at rest: the fade-in and the slide have ended.
-            readonly property bool settled: shown && opacity === 1 && slide.x === 0
+            readonly property bool settled: shown && opacity === 1 && (slid === 0 || standing)
             // Behind the page, in L0: fades with it and does not slide (Page.ground).
             readonly property Item ground: Item {
                 parent: pageGrounds
@@ -3363,11 +3387,11 @@ FocusScope {
             visible: shown || opacity > 0
             enabled: shown
             Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-            transform: Translate {
-                id: slide
-                x: slot.shown ? 0 : Theme.pageSlide * root.u
-                Behavior on x { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-            }
+            property real slid: shown ? 0 : Theme.pageSlide * root.u
+            Behavior on slid { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+            // It fades where it stands: a cover flies to it or from it (CoverMove). Until it comes or goes the next time.
+            property bool standing: false
+            transform: Translate { x: slot.standing ? 0 : slot.slid }
             onOpacityChanged: reapIfDone()
             onClosingChanged: reapIfDone()
             onSettledChanged: {
