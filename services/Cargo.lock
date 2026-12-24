@@ -1880,6 +1880,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-saves-agent"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "ruya-calendar",
+ "ruya-flatpak",
+ "ruya-fs",
+ "ruya-ids",
+ "ruya-play-format",
+ "ruya-saves-format",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ruya-saves-format"
+version = "0.1.0"
+dependencies = [
+ "ruya-contract-test",
+ "ruya-flatpak",
+ "ruya-fs",
+ "ruya-ids",
+ "ruya-play-format",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ruya-seqpacket"
 version = "0.1.0"
 dependencies = [

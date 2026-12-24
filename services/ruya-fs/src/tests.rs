@@ -935,3 +935,57 @@ fn a_search_only_folder_walks_to_a_child() {
     assert!(media.walk(Path::new("../STICK")).is_err());
     assert!(media.walk(Path::new("missing")).is_err());
 }
+
+/// `Dir::copy_file` (RUY-2207): one file into a new one, never over something, at most `limit` bytes
+/// where they are copied one by one.
+#[test]
+fn copy_file_makes_a_new_file_and_never_replaces_one() {
+    let (tmp, dir) = base();
+    fs::write(tmp.path().join("a"), "bytes").expect("file");
+    dir.copy_file(Path::new("a"), &dir, Path::new("x/y/b"), 5)
+        .expect("copy");
+    assert_eq!(fs::read(tmp.path().join("x/y/b")).expect("read"), b"bytes");
+    let again = dir.copy_file(Path::new("a"), &dir, Path::new("x/y/b"), 5);
+    assert_eq!(
+        again.expect_err("there").kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    let missing = dir.copy_file(Path::new("none"), &dir, Path::new("c"), 5);
+    assert_eq!(missing.expect_err("none").kind(), io::ErrorKind::NotFound);
+    assert!(!tmp.path().join("c").exists());
+    fs::create_dir(tmp.path().join("folder")).expect("mkdir");
+    assert!(dir
+        .copy_file(Path::new("folder"), &dir, Path::new("d"), 5)
+        .is_err());
+}
+
+#[test]
+fn a_byte_copy_ends_at_the_limit() {
+    let (tmp, dir) = base();
+    fs::write(tmp.path().join("a"), "bytes").expect("file");
+    // Another file system, so that no reflink answers first: /dev/shm on Linux, none elsewhere.
+    let shm = Path::new("/dev/shm");
+    let other = if cfg!(target_os = "linux") && shm.is_dir() {
+        tempfile::tempdir_in(shm).expect("tmp")
+    } else {
+        tempfile::tempdir().expect("tmp")
+    };
+    let to = Dir::open(other.path()).expect("open");
+    let err = dir
+        .copy_file(Path::new("a"), &to, Path::new("b"), 4)
+        .expect_err("5 bytes are over 4");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    dir.copy_file(Path::new("a"), &to, Path::new("c"), 5)
+        .expect("5 bytes are 5");
+}
+
+#[test]
+fn the_file_system_is_flushed_and_its_space_is_told_or_unknown() {
+    let (_tmp, dir) = base();
+    dir.sync_file_system().expect("syncfs");
+    let space = dir.space();
+    assert_eq!(space.is_ok(), cfg!(target_os = "linux"), "{space:?}");
+    if let Ok(space) = space {
+        assert!(space.size >= space.free && space.size > 0, "{space:?}");
+    }
+}

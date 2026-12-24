@@ -1,0 +1,26 @@
+[package]
+name = "ruya-saves-agent"
+description = "RuyaOS saves agent (ADR-067): run as the profile's user, one verb per run, it lists the saves of the profile's apps and keeps older versions of them (saves spec, section 3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-calendar = { path = "../ruya-calendar" }  # the local day of a version
+ruya-flatpak = { path = "../ruya-flatpak" }  # the app-id grammar a session takes
+ruya-fs = { path = "../ruya-fs" }  # every open, copy and removal, never through a link
+ruya-ids = { path = "../ruya-ids" }  # the opaque id of a version
+ruya-play-format = { path = "../ruya-play-format" }  # where a Windows package has its prefix, and the hash
+ruya-saves-format = { path = "../ruya-saves-format" }  # the one reader of a slot and a manifest, and every limit
+getrandom = "0.2"  # a version's id (already in the tree through ruya-gamedata)
+serde = { version = "1", features = ["derive"] }  # the request and the answer (already in the tree)
+serde_json = "1"  # the same (already in the tree)
+
+[dev-dependencies]
+ruya-saves-format = { path = "../ruya-saves-format", features = ["fixtures"] }  # the folder in memory
+tempfile = "3"  # the runs on a real folder (already in the tree)
+
+[[bin]]
+name = "ruya-saves-agent"
+path = "src/main.rs"

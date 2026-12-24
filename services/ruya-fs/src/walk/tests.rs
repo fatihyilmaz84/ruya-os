@@ -20,6 +20,8 @@ fn meta(kind: Kind, dev: u64, ino: u64, links: u64) -> Meta {
         dev,
         ino,
         links,
+        modified: 0,
+        changed: 0,
     }
 }
 
@@ -28,6 +30,8 @@ fn meta(kind: Kind, dev: u64, ino: u64, links: u64) -> Meta {
 struct Tree {
     nodes: BTreeMap<String, Meta>,
     unreadable: HashSet<String>,
+    /// Folders whose listing ends in an error.
+    cut: HashSet<String>,
     listed: Mutex<Vec<String>>,
 }
 
@@ -50,6 +54,8 @@ impl Tree {
                 dev: 1,
                 ino,
                 links: 1,
+                modified: 0,
+                changed: 0,
             });
             above = parent_of(above);
         }
@@ -92,7 +98,8 @@ impl ScanSource for Tree {
             .keys()
             .filter(|k| !k.is_empty() && parent_of(k) == dir)
             .map(|k| Ok(OsString::from(k.rsplit('/').next().unwrap_or(k))));
-        Ok(list_capped(names, max, stop))
+        let error = self.cut.contains(dir).then(|| Err(io::Error::other("EIO")));
+        Ok(list_capped(names.chain(error), max, stop))
     }
 
     fn stat(&self, path: &str) -> Result<Meta, String> {
@@ -383,12 +390,24 @@ fn the_walker_opens_reads_and_runs_nothing() {
 }
 
 #[test]
+fn a_listing_that_ends_in_an_error_gives_partial() {
+    let mut tree = Tree::new().dir("a").file("a/f").file("g");
+    assert!(!walked(&tree, &LIMITS).0.partial);
+    tree.cut.insert("a".to_owned());
+    let (out, seen) = walked(&tree, &LIMITS);
+    assert!(out.partial);
+    assert_eq!(seen, ["a", "a/f", "g"]);
+}
+
+#[test]
 fn a_listing_is_capped_and_stops_when_asked() {
     let names = |n: usize| (0..n).map(|i| Ok(OsString::from(format!("f{i}"))));
     let capped = list_capped(names(200), 50, &|| false);
     assert!(capped.truncated);
     assert_eq!(capped.names.len(), 50);
+    assert!(!capped.is_whole());
     let whole = list_capped(names(200), 1000, &|| false);
+    assert!(whole.is_whole());
     assert!(!whole.truncated);
     assert_eq!(whole.names.len(), 200);
     // `stop` is asked every CHECK_EVERY entries, the entry it is asked at is not returned.
@@ -408,8 +427,11 @@ fn a_name_that_is_not_text_or_an_entry_that_failed_is_skipped_not_returned() {
     ];
     let listing = list_capped(entries, 10, &|| false);
     assert_eq!(listing.names, ["ok"]);
-    assert_eq!(listing.skipped, 2);
+    assert_eq!((listing.skipped, listing.failed), (1, 1));
     assert!(!listing.truncated);
+    assert!(!listing.is_whole(), "an entry nobody read may be any name");
+    let named = list_capped([Ok(not_utf8())], 10, &|| false);
+    assert!(named.is_whole(), "it is there, it only has no name here");
 }
 
 #[cfg(unix)]
@@ -569,6 +591,19 @@ mod linux {
         let (_, seen) = walk_real(&real(tmp.path()), &LIMITS);
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].1.links, 2);
+        // For a copy of the tree each name is a file (RUY-2207).
+        let mut names = Vec::new();
+        walk_every_name(
+            &real(tmp.path()),
+            &|| Duration::ZERO,
+            DirSource::ROOT,
+            &LIMITS,
+            &AtomicBool::new(false),
+            &mut |rel, _| names.push(rel.join("/")),
+        )
+        .expect("walk");
+        names.sort();
+        assert_eq!(names, ["a.bin", "b.bin"]);
     }
 
     #[test]
@@ -583,4 +618,29 @@ mod linux {
         let names: Vec<&str> = seen.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["d", "d/f"]);
     }
+}
+
+/// Size, times and inode tell a file that was written or replaced from one that was not
+/// (RUY-2207).
+#[test]
+fn a_written_file_has_another_time_or_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let path = tmp.path().join("f");
+    fs::write(&path, "one").expect("file");
+    let dir = Dir::open(tmp.path()).expect("open");
+    let look = || ScanSource::stat(&dir, "f").expect("stat");
+    let first = look();
+    assert!(first.modified > 1_700_000_000_000_000_000, "{first:?}");
+    assert_eq!(first, look());
+    let back = fs::File::options().write(true).open(&path).expect("open");
+    back.set_modified(std::time::UNIX_EPOCH + Duration::new(5, 7))
+        .expect("set");
+    let second = look();
+    assert_eq!(
+        second.modified,
+        5_000_000_000 + if cfg!(unix) { 7 } else { 0 }
+    );
+    // The owner can set the first time back, never the second.
+    #[cfg(unix)]
+    assert!(second.changed >= first.changed && second.changed > second.modified);
 }
