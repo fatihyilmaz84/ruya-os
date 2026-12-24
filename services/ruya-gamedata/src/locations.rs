@@ -23,7 +23,8 @@
 //! attached does the same for what is still planned. While another change of the drives is at work this
 //! waits for a later look, and the location is there all the same, without the sets that are not where
 //! the index says. That change may have just these aside, so the later look lists the drive again
-//! ([`Attached::in_doubt`]).
+//! ([`Attached::in_doubt`]). It is asked for when that change ends (`collection::Placing`), however long
+//! that took.
 //!
 //! **Presence** is the unique id of the drive's mount (`STATX_MNT_ID_UNIQUE`, `ruya_fs`), as it was when
 //! it was attached. Every open compares it ([`open_attached`]): another drive under the same name, and
@@ -553,7 +554,7 @@ fn attach_on<'a>(
     }
     if planned || found.at.in_doubt {
         // Before anything is read, so that no change of its sets runs from the marker to the attach.
-        found._placing = shared.try_placing().ok();
+        found._placing = shared.try_placing_to_look().ok();
         if found._placing.is_none() {
             found.settled.again = true;
             if is_known {

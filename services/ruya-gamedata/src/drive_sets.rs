@@ -34,12 +34,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
-use std::sync::MutexGuard;
 use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
 
-use crate::collection::Shared;
+use crate::collection::{Placing, Shared};
 use crate::fsio::{SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
@@ -268,36 +267,29 @@ impl<S: DriveSource> Work<'_, S> {
     }
 
     /// The end of the change, whatever became of it: settle its sets on every drive, within
-    /// [`SETTLE_TIME`] in all, let go of the drives' lock `placing`, tell which games are available now
-    /// and are not, and ask for a look at the drives when that must do the rest.
+    /// [`SETTLE_TIME`] in all, let go of the drives' lock `placing`, and tell which games are available
+    /// now and are not. The look that letting go asks for ([`Placing`]) does the rest.
     pub(crate) fn end(
         self,
         shared: &Shared,
         store: &mut dyn StateStore,
-        placing: Option<MutexGuard<'_, ()>>,
+        placing: Option<Placing<'_>>,
     ) {
         let begun = Instant::now();
         let stop = || begun.elapsed() >= SETTLE_TIME;
-        let mut again = false;
         let mut news = Vec::new();
         for (place, ids) in &self.sets {
             let at = self.on.get(place).cloned();
             let Some(Ok(mut fs)) = at.map(|at| DriveSets::open(self.drives, at)) else {
-                again = true;
                 continue;
             };
             let settled = settle(shared, store, place, &mut fs, Some(ids), &stop);
-            again |= settled.again;
-            news.extend(shared.change_presence(|presence| {
-                presence.settled(place, &fs.at, &settled);
-                again |= presence.at(place).is_some_and(|at| at.in_doubt);
-            }));
+            news.extend(
+                shared.change_presence(|presence| presence.settled(place, &fs.at, &settled)),
+            );
         }
         drop(placing);
         news.into_iter().for_each(|news| shared.tell(news));
-        if again {
-            shared.look_again();
-        }
     }
 }
 
@@ -975,6 +967,77 @@ mod tests {
         }
     }
 
+    /// A drive is plugged in, with a set an earlier change left, while a change of another drive takes longer
+    /// than every try of the look: when that change ends, a look is asked for, which settles it.
+    #[test]
+    fn a_drive_that_came_during_a_change_of_another_is_settled_after_it() {
+        for call in [Call::Delete, Call::File] {
+            let mut b = Bench::on_two_drives();
+            let (set, one) = (b.set.clone(), b.one.clone());
+            b.drives.mounts.borrow_mut().remove("STICK");
+            b.attach();
+            let system = b.home().join("needs-system");
+            std::fs::rename(system.join(&set), system.join(format!(".{set}"))).unwrap();
+            b.plan(&[set_at(PLACE, "needs-system", &set, None)]);
+            let asked = Arc::new(Mutex::new(0));
+            let (ask, shared) = (Arc::clone(&asked), Arc::downgrade(&b.w.collection));
+            b.w.collection.on_look(Box::new(move || {
+                let shared = shared.upgrade().unwrap();
+                assert!(
+                    shared.try_placing_to_look().is_ok(),
+                    "it would find it taken"
+                );
+                *ask.lock().unwrap() += 1;
+            }));
+            let (shared, state) = (Arc::clone(&b.w.collection), b.w.state.path().to_owned());
+            b.drives.on_open(move |drives, n| {
+                if n != 1 {
+                    return;
+                }
+                drives.mounts.borrow_mut().insert("STICK".into(), 7);
+                let sticks = [("STICK", PLACE_UUID), ("STICK2", OTHER_UUID)];
+                see(
+                    &shared,
+                    &sticks.map(|(folder, uuid)| volume(&format!("v-{folder}"), uuid, folder)),
+                );
+                let mut store = crate::fsio::StateDir::open(&state).unwrap();
+                for _ in 0..=crate::locations::RETRY_AFTER.len() {
+                    assert!(look(&shared, drives, &mut store, &|_| ()));
+                }
+            });
+            match call {
+                Call::Delete => assert_eq!(b.delete(&[&one]), Ok(vec![one])),
+                Call::File => assert_eq!(b.file(&[&one], "psx").unwrap().filed, [one]),
+            }
+            assert_eq!(b.reach(&set), Reach::Gone, "{call:?}");
+            assert_eq!(*asked.lock().unwrap(), 1, "{call:?}");
+            assert!(!b.look());
+            assert_eq!(b.agrees("looked at"), [(set, "needs-system".to_owned())]);
+            assert_eq!(*asked.lock().unwrap(), 1, "a look asks for no look");
+        }
+    }
+
+    /// A look lists the drive while a change has a set aside, and that change ends with the set in its place
+    /// and nothing planned: the next look does not go by that listing.
+    #[test]
+    fn a_listing_made_during_a_change_is_in_doubt() {
+        let mut b = Bench::new();
+        let one = b.one.clone();
+        let nes = b.home().join("nes");
+        b.plan(&[set_at(PLACE, "nes", &one, None)]);
+        std::fs::rename(nes.join(&one), nes.join(format!(".{one}"))).unwrap();
+        let shared = Arc::clone(&b.w.collection);
+        let placing = shared.try_placing().unwrap();
+        see(&shared, &[]);
+        assert!(b.attach(), "another look is due");
+        assert_eq!(b.reach(&one), Reach::Gone);
+        std::fs::rename(nes.join(format!(".{one}")), nes.join(&one)).unwrap();
+        b.plan(&[]);
+        drop(placing);
+        assert!(!b.look());
+        b.agrees("listed again");
+    }
+
     /// What was settled counts as done only when it is flushed: with the drive gone before the flush, or
     /// before its answer is known to be this drive's, the plan stays, and the next attach ends it.
     #[test]
@@ -1284,7 +1347,12 @@ mod tests {
         let before = files(&b.root("STICK"));
         let sets = [other, id(78)].map(|id| set_at(PLACE, "nes", &id, None));
         b.plan(&sets);
+        let asked = Arc::new(Mutex::new(0));
+        let ask = Arc::clone(&asked);
+        b.w.collection
+            .on_look(Box::new(move || *ask.lock().unwrap() += 1));
         assert!(b.attach(), "it is tried again");
+        assert_eq!(*asked.lock().unwrap(), 0, "and not at once, for ever");
         assert_eq!(files(&b.root("STICK")), before);
         assert_eq!(b.w.pending(), sets);
         assert_eq!(

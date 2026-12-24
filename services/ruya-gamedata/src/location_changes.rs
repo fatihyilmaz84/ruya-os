@@ -335,6 +335,8 @@ fn add_by_steps(
     Candidate { seen, name }: &Candidate,
     before: &dyn Fn(Step) -> io::Result<()>,
 ) -> Result<Added, Status> {
+    // Its end asks for a look: also because one that began before the marker was there may still say that
+    // this drive is not the location's.
     let _placing = shared.try_placing()?;
     if jobs.busy()? {
         return Err(Status::Busy);
@@ -443,8 +445,6 @@ fn add_by_steps(
         .change_presence(|presence| presence.attach(&place.id, attached))
         .unwrap_or_default();
     news.locations |= !is_added;
-    // A look that began before the marker was there may still say that this drive is not it.
-    shared.look_again();
     Ok(Added {
         location: place.id,
         news,
@@ -1337,6 +1337,33 @@ mod tests {
             b.add_with("STICK", &free).map(|a| a.news.locations),
             Ok(true)
         );
+    }
+
+    /// A drive that was plugged in while one of them ran found the drives' lock taken: when it ends, done or
+    /// refused, a look is asked for, and finds the lock free.
+    #[test]
+    fn the_end_of_either_asks_for_a_look() {
+        let mut b = Bench::with_a_location();
+        b.plug("STICK", OTHER_UUID);
+        let (ask, asks) = std::sync::mpsc::channel();
+        let ask = std::sync::Mutex::new(ask);
+        let shared = std::sync::Arc::downgrade(&b.w.collection);
+        b.w.collection.on_look(Box::new(move || {
+            let is_free = shared.upgrade().unwrap().try_placing_to_look().is_ok();
+            ask.lock().unwrap().send(is_free).unwrap();
+        }));
+        let pulled = |step| match step {
+            Step::Flush => Err(io::ErrorKind::NotConnected.into()),
+            _ => Ok(()),
+        };
+        assert_eq!(b.add_with("STICK", &pulled), Err(Status::Failed));
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "it failed");
+        assert!(b.add("STICK").is_ok());
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "added");
+        assert!(b.remove(PLACE).is_ok());
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "removed");
+        assert_eq!(b.remove(PLACE), Err(Status::NotFound));
+        assert_eq!(asks.try_iter().collect::<Vec<_>>(), [true], "refused");
     }
 
     /// Criterion 3: RemoveLocation takes the record, its entries and their art, in one write, with

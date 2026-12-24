@@ -56,7 +56,8 @@ pub struct Shared {
     /// One change of the drives at a time: an AddLocation or a RemoveLocation (`location_changes.rs`),
     /// a Delete or a SetSystem of an entry on a drive, and the look that carries out what the plan
     /// names there (`drive_sets.rs`). It is held while a drive is read and written, however slow that
-    /// is, so nobody ever waits for it: another call is `busy`, and a look comes back later.
+    /// is, so nobody ever waits for it: another call is `busy`, and a look comes back later. Whoever lets
+    /// go of it asks for that look ([`Placing`]).
     placing: Mutex<()>,
     /// The last index write is `IndexWrite::Unknown`: the file may not be what is in memory.
     unsure: AtomicBool,
@@ -71,6 +72,24 @@ pub struct Shared {
     /// Sends what a look, or the end of a change on a drive, changed of the presence; none until the
     /// service sets it ([`Shared::on_news`]).
     news: OnceLock<Box<dyn Fn(News) + Send + Sync>>,
+}
+
+/// `Shared::placing`, held by a change of the drives. A look that found it taken left its drive for later,
+/// and may have run out of tries since: so when a change lets go of it, whatever became of the change, a
+/// look at the drives is asked for. A look itself holds the bare lock ([`Shared::try_placing_to_look`]):
+/// it would ask for ever.
+#[must_use]
+pub struct Placing<'a> {
+    shared: &'a Shared,
+    lock: Option<MutexGuard<'a, ()>>,
+}
+
+impl Drop for Placing<'_> {
+    fn drop(&mut self) {
+        // First, so that the look finds it free.
+        drop(self.lock.take());
+        self.shared.look_again();
+    }
 }
 
 /// The work the identification thread is woken for (ADR-056: one typed channel, one thread).
@@ -126,8 +145,8 @@ impl Shared {
         }
     }
 
-    /// Ask for a look at the locations' drives (`locations::look`): the volumes changed, or an open
-    /// found another mount than the attached one.
+    /// Ask for a look at the locations' drives (`locations::look`): the volumes changed, an open found
+    /// another mount than the attached one, or a change of the drives ended ([`Placing`]).
     pub fn look_again(&self) {
         if let Some(look) = self.look.get() {
             look();
@@ -285,17 +304,20 @@ impl Shared {
         try_lock(&self.job)
     }
 
-    /// The lock of a change of the drives: `Busy` while another one is at work.
-    pub fn try_placing(&self) -> Result<MutexGuard<'_, ()>, Status> {
+    /// The lock of a change of the drives: `Busy` while another one, or a look, is at work.
+    pub fn try_placing(&self) -> Result<Placing<'_>, Status> {
+        let lock = Some(self.try_placing_to_look()?);
+        Ok(Placing { shared: self, lock })
+    }
+
+    /// The same lock for a look at the drives, which asks for no other look when it lets go of it.
+    pub(crate) fn try_placing_to_look(&self) -> Result<MutexGuard<'_, ()>, Status> {
         try_lock(&self.placing)
     }
 
     /// [`Self::try_placing`] for a change of the entries `ids` when one of them is on a drive, before
     /// the changes' lock; `None` when none is.
-    pub(crate) fn try_placing_for(
-        &self,
-        ids: &[String],
-    ) -> Result<Option<MutexGuard<'_, ()>>, Status> {
+    pub(crate) fn try_placing_for(&self, ids: &[String]) -> Result<Option<Placing<'_>>, Status> {
         let on_a_drive = {
             let c = self.read()?;
             let index = c.index()?;
