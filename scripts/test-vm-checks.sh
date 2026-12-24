@@ -5915,6 +5915,14 @@ if tool == "busctl":
                 "percent": var("u", 0 if "progress_zero" in bugs else min(99, done * 100 // total) if total else 0),
                 "rate_bps": var("t", 20000000 if told else 0), "eta_s": var("u", 9 if told else 0)}])}))
         sys.exit(0)
+    if "monitor" in args and "LocationsChanged" in line:
+        # RUY-2234 (drive-attach): the drive goes, comes and goes. attach_silent: the entries are not named (RUY-1990).
+        for _ in range(3):
+            print(json.dumps({"type": "signal", "member": "LocationsChanged", "payload": var("", [])}))
+            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasasas", [[], [], [] if "attach_silent" in bugs else ["c0ffee%026x" % 35], []])}))
+        if "attach_silent" in bugs:
+            print("withheld: SEEN 3 3")
+        sys.exit(0)
     if "monitor" in args:
         if "no_signals" in bugs:
             print("withheld: JOB check job-1 finished ok")   # the line the check waits for (ADR-058); none of the job's signals
@@ -5924,6 +5932,21 @@ if tool == "busctl":
             print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", [
                 "check", {"id": var("s", "job-1"), "state": var("s", "finished"), "status": var("s", "ok")}])}))
         sys.exit(0)
+    # RUY-2234 (drive-attach): the location of the planted index, when it has one, and whether the service has its drive:
+    # the volume with its fs_uuid is in, and its folder has the marker. attach_never: not at all; attach_any: whatever
+    # volume is in; attach_stays: also when none is.
+    def disk_uuid():
+        disk_p = os.path.join(rt, "ntfs-disk")
+        disk = open(disk_p, "rb").read(32) if os.path.exists(disk_p) else b""
+        return disk[11:20].decode() if disk[3:8] == b"EXFAT" else ""
+    def location():
+        path = os.path.join(rt, "state", "index.json")
+        doc = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+        if not doc.get("locations"):
+            return None, False
+        place, uuid = doc["locations"][0], disk_uuid()
+        there = uuid == place["fs_uuid"] or ("attach_any" in bugs and uuid != "") or "attach_stays" in bugs
+        return place, there and "attach_never" not in bugs
     if "org.ruyaos.Devices1" in args:
         # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
         gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
@@ -5938,7 +5961,7 @@ if tool == "busctl":
             # RUY-2233 (drive-access): as mkfs.exfat and mkfs.vfat mark theirs.
             open(os.path.join(rt, "ntfs-seen"), "a").write(disk[3:8].decode().lower() + "\n")
             vols.append({"id": var("s", "ram-1"), "label": var("s", ram_label), "removable": var("b", True), "mounted": var("b", True),
-                         "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
+                         "fs_uuid": var("s", "" if "drive_no_uuid" in bugs else disk_uuid() or "6257-3969"), "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/NTFS")})
         if disk[3:7] == b"NTFS":
             dirty = disk[0x1000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1 and disk[0x2000 + 3 * 1024 + 0x38 + 0x18 + 10] & 1
             open(os.path.join(rt, "ntfs-seen"), "a").write("dirty\n" if dirty else "clean\n")
@@ -5970,6 +5993,21 @@ if tool == "busctl":
         sys.exit(0)
     if member == "ManageList" and art_ids[1] in args:
         print(" ".join(['saa{sv} "ok" 2'] + ['2 "id" s "%s"%s' % (i, tokens_of(i, "art_managed" in bugs)) for i in art_ids[1:]]))
+        sys.exit(0)
+    place, there = location()
+    if member == "ListLocations" and place:
+        inside = {"id": var("s", "internal"), "present": var("b", True)}
+        drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False), "entries": var("u", 1),
+                 "free": var("t", 1 << 20 if there and "attach_no_free" not in bugs else 0)}
+        print(json.dumps(var("saa{sv}", ["ok", [inside] if "attach_unlisted" in bugs and not there else [inside, drive]])))
+        sys.exit(0)
+    if member == "ManageList" and place:
+        print('saa{sv} "ok" 1 2 "id" s "%s" "available" b %s' % ("c0ffee%026x" % 35, "true" if there else "false"))
+        if bugs & {"attach_never", "attach_any", "attach_stays"}:
+            print('withheld: saa{sv} "ok" 1 2 "id" s "" "available" b %s' % ("false" if there else "true"))
+        sys.exit(0)
+    if member == "Delete" and place:
+        print('sas "ok" 1 "%s"' % args[-1] if there or "attach_deletes" in bugs else 'sas "unavailable" 0')
         sys.exit(0)
     if member in ("OpenArt", "DeleteArtwork"):
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "art_platform_denied" not in bugs) or (who == "1000" and "art_profile_calls" in bugs)
@@ -6658,7 +6696,7 @@ if tool == "probe":
                 print("REOPEN %s as root O_RDWR: %s" % (name, "ok" if "view_writable" in bugs else "EROFS"))
                 print("REOPEN %s as root O_WRONLY|O_APPEND: %s" % (name, "ok" if "view_writable" in bugs else "EROFS"))
                 if len(args) > 2:
-                    print("REOPEN %s as nobody O_RDWR: EACCES" % name)
+                    print("REOPEN %s as nobody O_RDWR: %s" % (name, "ok" if "attach_writable" in bugs else "EACCES"))
     refused = "OPEN status=failed members=0 fds=0 names="
     if n == -1:
         print("OPEN status=invalid-argument members=0 fds=0 names=")
@@ -6682,6 +6720,14 @@ if tool == "probe":
         ok(["x.nes"], "0666") if "ip_wr_leaves" in bugs and n == 18 else print(refused)
     elif n == 20:
         ok(["x.nes"]) if "xd_dir_leaves" in bugs else print(refused)
+    elif n == 35 and '"locations"' in open(os.path.join(rt, "state", "index.json")).read():
+        # RUY-2234 (drive-attach): as the bus fake's location(), from the volume's UUID. attach_fault: any other status.
+        import json
+        disk_p = os.path.join(rt, "ntfs-disk")
+        uuid = open(disk_p, "rb").read(32)[11:20].decode() if os.path.exists(disk_p) else ""
+        place = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["locations"][0]
+        there = uuid == place["fs_uuid"] or ("attach_any" in bugs and uuid != "")
+        ok(["drive.nes"]) if there else print(refused if "attach_fault" in bugs else refused.replace("failed", "unavailable"))
     elif n == 35:
         # RUY-2233: the drive's folder is over the collection.
         bound = os.path.exists(os.path.join(rt, "binds")) and "coll" in open(os.path.join(rt, "binds")).read()
@@ -6698,7 +6744,14 @@ printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--re
 # No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
 # mkfs marks the image as the file system does, for Devices1's fake (RUY-2233).
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\nprintf "xxxMSDOS5.0" > "$f"\n' > "$rt/bin/mkfs.vfat"
-printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\nprintf "xxxEXFAT   " > "$f"\n' > "$rt/bin/mkfs.exfat"; chmod +x "$rt/bin/mkfs.vfat" "$rt/bin/mkfs.exfat"
+# Each exFAT volume of a run has a UUID of its own after the mark (RUY-2234), the first the one the other volumes have.
+cat > "$rt/bin/mkfs.exfat" <<SHIMEOF
+#!/bin/sh
+for a in "\$@"; do f="\$a"; done
+echo made >> "$rt/exfat-made"
+printf 'xxxEXFAT   6257-396%s' "\$((8 + \$(wc -l < "$rt/exfat-made")))" > "\$f"
+SHIMEOF
+chmod +x "$rt/bin/mkfs.vfat" "$rt/bin/mkfs.exfat"
 # chown also marks the two bugs a seeder can have here: FAKE_BUG=seed_no_primary (RUY-1530) strips every entry's
 # "primary" from the index it was just asked to chown, the index a seeder wrote before A11 point 7 was enforced;
 # FAKE_BUG=seed_no_discs (RUY-1591) strips every "discs", the index a seeder wrote before the disc count.
@@ -6824,7 +6877,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" "${GD_GROUPS:-955 968}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind" "$rt/ntfs-disk" "$rt/ntfs-seen" "$rt/modprobe-log" "$rt/room-seen" "$rt/drive-restarted" "$rt/exfat-made"; rm -rf "$rt/media/ruya-shell/NTFS" "$rt/romstage/room-job"; mkdir -p "$rt/gdrun" "$rt/romart"
     printf '%s' "${FAKE_ARTWORK:-true}" > "$rt/artwork"
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
@@ -7445,6 +7498,37 @@ done
 # The player's own drive with that label: nothing is written to it.
 expect_lacks "roms drive-access: another drive with the label is never written to" "$(FAKE_BUG=ntfs_other_disk roms drive-access)" "ruya-shell writes"
 rm -rf "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
+
+#@@ section roms-drive-attach uses roms-fake
+# RUY-2234: drive-attach, a location whose drive is in, goes, is formatted again and comes back.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms drive-attach)"
+for when in "at the service's start" "plugged in again"; do
+    for want in "the game is available" "its location is present, not read-only, with free bytes" "OpenEntry answers the game's fd" \
+        "that fd does not reopen for writing as nobody" "the service holds nothing open on the drive"; do
+        expect_contains "roms drive-attach: $when, $want" "$out" "PASS: $when, $want"
+    done
+done
+for when in "unplugged" "with a volume formatted again"; do
+    for want in "the game is listed, not available" "its location is listed, not present" "OpenEntry is unavailable" "Delete is unavailable"; do
+        expect_contains "roms drive-attach: $when, $want" "$out" "PASS: $when, $want"
+    done
+done
+expect_contains "roms drive-attach: the signals" "$out" "PASS: EntriesChanged named the game and LocationsChanged came each time the drive went or came"
+expect_contains "roms drive-attach: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-attach: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-attach: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-attach: left the disk, the kept volume or its index"
+for case in "attach_never:FAIL: at the service's start, the game is not available" "attach_no_free:FAIL: at the service's start, its location is present" \
+    "attach_writable:FAIL: at the service's start, that fd does not reopen" "attach_stays:FAIL: unplugged, the game is" \
+    "attach_unlisted:FAIL: unplugged, its location is listed" "attach_fault:FAIL: unplugged, OpenEntry is unavailable" \
+    "attach_deletes:FAIL: unplugged, Delete is unavailable" "attach_any:FAIL: with a volume formatted again, the game is" \
+    "attach_silent:FAIL: the drive went, came and went"; do
+    roms_case drive-attach "$case"
+done
+mkdir -p "$rt/proc/100/fd"; ln -sfn "$rt/media/ruya-shell/NTFS/RuyaOS/ROMs" "$rt/proc/100/fd/9"
+expect_contains "roms drive-attach: a folder of the drive kept open FAILs" "$(roms drive-attach)" "FAIL: at the service's start, the service holds 1 files open on the drive"
+rm -rf "$rt/proc/100/fd" "$rt/ntfs-disk" "$rt/media/ruya-shell/NTFS"
 
 #@@ section roms-room uses roms-fake
 # RUY-2204: room, a big game's import measured while the mover files it.

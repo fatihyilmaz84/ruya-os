@@ -1469,6 +1469,7 @@ impl GameDataManage for MockGameData {
             ("name", Value::from("")),
             ("kind", Value::from(INTERNAL)),
             ("present", Value::from(true)),
+            ("read_only", Value::from(false)),
             ("entries", Value::from(count)),
             ("needs_system", Value::from(needs_system)),
             ("bytes", Value::from(bytes)),
@@ -3014,6 +3015,7 @@ mod tests {
                     job["status"].text().unwrap_or_default()
                 ),
                 Announced::ImportAvailableChanged(b) => format!("import {b}"),
+                Announced::LocationsChanged => "locations".into(),
                 Announced::Restarted => "restarted".into(),
             })
             .collect()

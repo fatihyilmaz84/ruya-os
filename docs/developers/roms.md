@@ -75,7 +75,7 @@ The door tells your app nothing about the player's collection that the player di
   | `header` | u | the bytes before the dump in the primary file (a copier header), 0 when none and always 0 for a set. OpenRom's fd starts at the file's first byte: skip this many to read the dump (experimental, like the rest of `Roms`) |
   | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes). `size` is always the whole file's. A single file's hashes are the record's, of its dump; a set member's are of its whole file |
   | `discs` | u | how many discs the entry is: an m3u set's discs, 1 for anything else (see [Sets](#sets-multi-disc-and-multi-track-games)) |
-  | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
+  | `available` | b | the entry can be opened now; always true for the console's own collection, false for a game on a drive that is not connected or no longer has it (no location on a drive can be added yet) |
   | `identified` | b | the entry matched a row of its system's identification table; `false`: the title is the file's stem and `region` is absent (experimental, like the rest of `Roms`) |
   | `art` | s | the version token of the entry's box art (1 to 16 characters of `[0-9a-z]`), `""` when it has none. A new token means new art: drop a cover you cached under the old one. The art itself comes from `OpenRomArt` (experimental, like the rest of `Roms`) |
 

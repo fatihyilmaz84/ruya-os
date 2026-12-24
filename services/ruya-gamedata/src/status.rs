@@ -10,17 +10,20 @@ pub enum Status {
     NotAllowed,
     /// Delete, FixMatch, SetSystem: an import job or another change holds the collection (`Shared::try_job`).
     Busy,
+    /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7).
+    Unavailable,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 6] = [
+    pub const ALL: [Status; 7] = [
         Status::Ok,
         Status::InvalidArgument,
         Status::NotFound,
         Status::NotAllowed,
         Status::Busy,
+        Status::Unavailable,
         Status::Failed,
     ];
 
@@ -31,6 +34,7 @@ impl Status {
             Status::NotFound => "not-found",
             Status::NotAllowed => "not-allowed",
             Status::Busy => "busy",
+            Status::Unavailable => "unavailable",
             Status::Failed => "failed",
         }
     }

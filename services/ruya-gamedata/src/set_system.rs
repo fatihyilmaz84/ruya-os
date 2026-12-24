@@ -6,7 +6,7 @@
 //! **Which entries are filed** ([`judge`], under one read lock): each of `ids` in its order, but one
 //! that is under the system already (nothing to do), one no entry has (`not-found`) and one whose
 //! members an entry of the system has exactly (`duplicate`, `twins::SameEntries`; a disc whose
-//! whole set is there is none, A28 point 3). The hashes compared are those the entry has under the
+//! whole set is there is none, A28 point 3), and one that is not there now (`unavailable`, A42 point 7). The hashes compared are those the entry has under the
 //! system: the index keeps a file's under every copier-header rule (A37, `Entry::filed`), so no
 //! file is opened. Of two with the same members in one call the first is
 //! filed and the second is its duplicate; when the first fails, the second takes its reason.
@@ -25,12 +25,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use ruya_systems::Systems;
-
 use crate::art::ArtStore;
-use crate::collection::{IndexWrite, Shared};
+use crate::collection::{Collection, IndexWrite, Shared};
 use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
-use crate::index::{Change, Entry, Index, MAX_PAGE};
+use crate::index::{Change, Entry, MAX_PAGE};
 use crate::layout;
 use crate::pending::{moved_already, PendingSet, Plan};
 use crate::status::Status;
@@ -43,6 +41,8 @@ pub enum Reason {
     Duplicate { twin: String, twin_title: String },
     /// No entry has the id.
     NotFound,
+    /// It is on a drive that is not there: its folder cannot be moved.
+    Unavailable,
     /// Its folder could not be moved: it is where it was.
     Failed,
 }
@@ -53,6 +53,7 @@ impl Reason {
         match self {
             Reason::Duplicate { .. } => "duplicate",
             Reason::NotFound => "not-found",
+            Reason::Unavailable => "unavailable",
             Reason::Failed => "failed",
         }
     }
@@ -110,7 +111,7 @@ pub fn set_system<C: CollectionFs>(
     let _job = shared.try_job()?;
     let judged = {
         let c = shared.read()?;
-        judge(c.index()?, c.systems_file(), ids, system)
+        judge(&c, ids, system)?
     };
     let to = layout::folder_of(system);
     let planned: Vec<PendingSet> = judged
@@ -186,11 +187,13 @@ pub fn set_system<C: CollectionFs>(
     }
 }
 
-/// What becomes of each of `ids` (module docs), by the index alone.
-fn judge(index: &Index, systems: &Systems, ids: &[String], system: &str) -> Vec<Judged> {
+/// What becomes of each of `ids` (module docs), by the index and what is there now.
+fn judge(c: &Collection, ids: &[String], system: &str) -> Result<Vec<Judged>, Status> {
+    let (index, systems) = (c.index()?, c.systems_file());
     let there = SameEntries::of(index, system);
     let mut first: HashMap<Vec<String>, usize> = HashMap::new();
-    ids.iter()
+    let judged = ids
+        .iter()
         .enumerate()
         .map(|(at, id)| {
             let Some(entry) = index.get(id) else {
@@ -198,6 +201,14 @@ fn judge(index: &Index, systems: &Systems, ids: &[String], system: &str) -> Vec<
             };
             if entry.system == system {
                 return Judged::Here;
+            }
+            if !c.reach(entry).is_here() {
+                return Judged::Kept(Reason::Unavailable);
+            }
+            if entry.place().is_some() {
+                // `fs` and the plan are the internal collection's; those of a drive are RUY-2236's.
+                eprintln!("ruya-gamedata: SetSystem {id}: it is on a drive, where nothing is moved yet");
+                return Judged::Kept(Reason::Failed);
             }
             let filed = match entry.filed(system, systems) {
                 Ok(filed) => filed,
@@ -228,7 +239,8 @@ fn judge(index: &Index, systems: &Systems, ids: &[String], system: &str) -> Vec<
             }
             Judged::File(layout::folder_of(&entry.system).to_owned(), Box::new(filed))
         })
-        .collect()
+        .collect();
+    Ok(judged)
 }
 
 /// The answer, when the entries `filed` are filed.
@@ -399,6 +411,22 @@ mod tests {
         let written = w.collection.write(change, &mut w.store);
         assert_eq!(written, IndexWrite::Written);
         id
+    }
+
+    /// ADR-048 A42 point 7: an entry on a drive that is away stays under its system (`unavailable`),
+    /// the others are filed; with the drive there nothing is moved on it yet (RUY-2236).
+    #[test]
+    fn an_entry_on_an_absent_drive_is_kept() {
+        let (mut w, set, one) = planted();
+        w.on_a_drive(&[&set]);
+        let got = file_in(&mut w, &[&set, &one], "psx").unwrap();
+        assert_eq!(got.filed, std::slice::from_ref(&one));
+        assert_eq!(got.kept, [kept(&set, Reason::Unavailable)]);
+        assert_eq!(system_of(&w, &set), "");
+        w.plug_in();
+        let got = file_in(&mut w, &[&set], "psx").unwrap();
+        assert_eq!(got.kept, [kept(&set, Reason::Failed)]);
+        assert_eq!(system_of(&w, &set), "");
     }
 
     /// Each system of the image with a header rule: its id, the header and a file length with one.
