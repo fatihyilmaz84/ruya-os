@@ -637,6 +637,8 @@ pub struct Job {
 /// scanned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Fingerprint {
+    /// Another drive of the same size at the same place is another volume.
+    fs_uuid: String,
     mount_point: String,
     size_bytes: i64,
     free_bytes: i64,
@@ -646,6 +648,7 @@ struct Fingerprint {
 impl Fingerprint {
     fn of(v: &Volume) -> Self {
         Fingerprint {
+            fs_uuid: v.fs_uuid.clone(),
             mount_point: v.mount_point.clone(),
             size_bytes: v.size_bytes,
             free_bytes: v.free_bytes,
@@ -1386,6 +1389,12 @@ mod tests {
         vols[0].label = "Renamed".to_owned();
         assert_eq!(s.get(&vols, "v1").state, State::Done);
         vols[0].free_bytes -= 1;
+        assert_eq!(s.get(&vols, "v1").state, State::Idle);
+        let job = started(&s, &vols, "v1");
+        s.run(&job);
+        assert_eq!(s.get(&vols, "v1").state, State::Done);
+        // Another drive with the same name, mount point, size and free space (RUY-2233).
+        vols[0].fs_uuid = "D3F0-0001".to_owned();
         assert_eq!(s.get(&vols, "v1").state, State::Idle);
         let job = started(&s, &vols, "v1");
         s.run(&job);

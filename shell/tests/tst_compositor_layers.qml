@@ -130,10 +130,10 @@ Item {
         function test_guide_hold() {
             keyPress(Qt.Key_HomePage)
             verify(!find("systemPanel").open, "the press opens nothing")
-            tryCompare(find("systemPanel"), "powerMode", true, Theme.guideHoldMs + 2000)
+            tryVerify(() => find("powerCard").activeFocus, Theme.guideHoldMs + 2000, "the hold opens the power card")
             keyRelease(Qt.Key_HomePage)
             wait(100)
-            verify(find("systemPanel").open, "releasing after the hold does not close it")
+            verify(find("powerCard").activeFocus, "releasing after the hold does not close it")
             compare(tc.app.keys.length, 0)
         }
 

@@ -113,7 +113,8 @@ QtObject {
     readonly property color heroScrimClear: Qt.rgba(heroScrim.r, heroScrim.g, heroScrim.b, 0)
     readonly property color artCaptionFadeClear: Qt.rgba(artCaptionFade.r, artCaptionFade.g, artCaptionFade.b, 0)
     // The hint shade's middle stop (Shell.qml, 04 "Pages"): the hero scrim at 70 % of its alpha.
-    readonly property color hintShadeMid: Qt.rgba(heroScrim.r, heroScrim.g, heroScrim.b, heroScrim.a * 0.7)
+    readonly property color hintShadeMid: hintShadeMidOf(heroScrim)
+    function hintShadeMidOf(scrim) { return Qt.rgba(scrim.r, scrim.g, scrim.b, scrim.a * 0.7) }
     // The top bar's two inks (RUY-1136, 04 §5.5): the nav's and the tray's text has no shade under it and takes light or
     // dark ink from the art behind it (ThemeMath.trayInk, Shell's `navInk` / `trayInk`). Light ink is the dark default
     // theme's (Dreamglass) `text` and `warningText`, dark ink Daylight's: derived from those sets, not themeable. Over
@@ -121,6 +122,11 @@ QtObject {
     readonly property color inkLight: Themes.byKey("dreamglass").text
     readonly property color inkLightWarning: Themes.byKey("dreamglass").warningText
     readonly property color inkDark: Themes.byKey("daylight").text
+    // Hints over a game are drawn dark on every theme (04 §5.14): the hint shade's three stops, the words and the glyphs' discs in
+    // `inkLight`, what is drawn on a disc in the shade's own ground.
+    readonly property color hintShadeDark: Themes.byKey("dreamglass").background
+    readonly property color hintShadeMidDark: hintShadeMidOf(Themes.byKey("dreamglass").heroScrim)
+    readonly property color hintShadeClearDark: Qt.rgba(hintShadeMidDark.r, hintShadeMidDark.g, hintShadeMidDark.b, 0)
     readonly property color focusRingEdge: ThemeMath.ringEdge(focusRing, inkLight, inkDark)    // ArtRing's inner line (04 §4)
     readonly property color inkDarkWarning: Themes.byKey("daylight").warningText
     readonly property real trayHaloAlpha: 0.6

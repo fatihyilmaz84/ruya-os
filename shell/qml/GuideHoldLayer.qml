@@ -2,26 +2,22 @@ import QtQuick
 import RuyaShell
 
 // What a held Guide shows (RUY-2171, 02 §1.4b, 04 §5.14): the screen dims a little from the press, and after
-// `Theme.holdRingDelayMs` the Hold ring fills where the power card's first row will be. GuideHold has the time, Shell.qml
-// says what is under it. While Guide is held it also takes the mouse and touch, as KeyRouter takes the keys. Never focusable.
+// `Theme.holdRingDelayMs` the Hold ring fills where the power card's focused row will be. The dim stays under the open card.
+// GuideHold has the time, PowerCard the place, Shell.qml says what is under it. It also takes the mouse and touch, as
+// KeyRouter and the card take the keys. Never focusable.
 Item {
     id: layer
 
     property real u: 1
-    property real marginX: 0
-    // Guide is held.
+    // Where the ring stands: the power card's focused row.
+    property real ringX: 0
+    property real ringY: 0
+    // Guide is held, or the card is open.
     property bool active: false
-    // It lies on the screen itself: under the Hub or an Options menu the dim is theirs, there is never a second one.
+    // It lies on the screen itself: under the Hub, an Options menu or the question of a power choice the dim is theirs, there is never a second one.
     property bool dims: true
     property bool ringShown: false
     property real ringProgress: 0
-    // The card's rows above its divider: the power actions the console allows.
-    property int powerRows: 3
-
-    // The card (04 §5.14): the rows `spaceXs` apart in `spaceS` of padding, and before Switch profile a divider with `spaceXs` on
-    // both sides in place of the gap. It is centred on the screen's height.
-    readonly property real cardHeight: (2 * Theme.spaceS + (powerRows + 1) * Theme.buttonHeight
-                                        + Math.max(0, powerRows - 1) * Theme.spaceXs + 2 * Theme.spaceXs + Theme.hairline) * u
 
     Rectangle {
         objectName: "guideHoldDim"
@@ -41,10 +37,10 @@ Item {
 
     HoldRing {
         objectName: "guideHoldRing"
-        x: layer.marginX + Theme.spaceS * layer.u
-        y: Math.round((layer.height - layer.cardHeight) / 2) + Theme.spaceS * layer.u
+        x: layer.ringX
+        y: layer.ringY
         u: layer.u
-        glyph: "power_settings_new"
+        glyph: PowerChoices.icon("poweroff")
         ground: Theme.panel
         shown: layer.ringShown
         progress: layer.ringProgress

@@ -1259,7 +1259,7 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
 ];
 
 /// The declared members of the manager door that are not built: each call is the D-Bus error
-/// UnknownMethod, and LocationsChanged is never sent.
+/// UnknownMethod.
 const MANAGE_PLANNED: &[(&str, &str)] = &[
     (MOVE, "Move"),
     (ADD_LOCATION, "AddLocation"),
@@ -3075,7 +3075,7 @@ pub const CASES: &[Case] = &[
                     return Err(format!("{member} answered {got:?}; it is declared only"));
                 }
             }
-            // LocationsChanged is never sent while "internal" is the only location.
+            // LocationsChanged is not sent: "internal" is the only location, and GameData1 runs on.
             ctx.fenced(&mut m)
         },
     },

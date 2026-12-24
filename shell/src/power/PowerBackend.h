@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RequestSequence.h"
+
 #include <QObject>
 #include <QString>
 
@@ -23,4 +25,17 @@ signals:
     // logind's Can* answers: "yes", "no", "challenge" or "na".
     void capabilities(const QString &suspend, const QString &restart, const QString &poweroff);
     void finished(const QString &action, bool ok, const QString &error);
+
+protected:
+    // Every press of Guide asks, and an older refresh() can end after a newer one (a call that timed out: "na"): each is
+    // numbered when it is sent, and only the newest one's answer counts.
+    quint64 beginRefresh() { return m_refreshSeq.begin(); }
+    void deliverCapabilities(quint64 request, const QString &suspend, const QString &restart, const QString &poweroff)
+    {
+        if (m_refreshSeq.acceptLatest(request))
+            emit capabilities(suspend, restart, poweroff);
+    }
+
+private:
+    RequestSequence m_refreshSeq;
 };

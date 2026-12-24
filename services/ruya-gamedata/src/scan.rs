@@ -6,7 +6,7 @@
 //! time, and a new `Scan` replaces it. It is dropped by `CancelScan`, by an `Import` that names it
 //! ([`Scans::take`]), when Devices1 no longer lists its volume removable and mounted in the media
 //! folder ([`Scans::volumes`], the rule `Import` resolves a volume by, `volume::find`; Devices1
-//! without an owner lists nothing), [`KEEP`] after it ended (looked at on every call, so a scan
+//! without an owner lists nothing), or lists another drive as it (another file system UUID), [`KEEP`] after it ended (looked at on every call, so a scan
 //! nobody asks about again costs nothing), and when the service stops (memory only). A dropped
 //! scan is `not-found` to `ScanResult`, `CancelScan` and `Import`'s `scan`. A running scan that is
 //! dropped or replaced is cancelled: its helper connection is shut down ([`Control`], CancelJob's).
@@ -154,8 +154,8 @@ enum Progress {
 
 struct Held {
     id: String,
-    /// The Devices1 volume id it reads.
-    volume: String,
+    /// The volume it reads: a drive that took its place is another one (`Volume::same_drive`).
+    volume: Volume,
     control: Arc<Control>,
     progress: Progress,
 }
@@ -191,7 +191,7 @@ fn claimed<'a>(held: &'a Option<Held>, id: &str, volume: &str) -> Result<&'a Sum
         .ok_or(Status::NotFound)?;
     match &h.progress {
         Progress::Finished { summary, .. } if summary.status == STATUS_OK => {
-            if h.volume != volume {
+            if h.volume.id != volume {
                 return Err(Status::InvalidArgument);
             }
             Ok(summary)
@@ -218,13 +218,13 @@ impl Scans {
 
     /// A new scan of `volume`, held from now on: it replaces the held one (a running one is
     /// cancelled). Its id and its cancel.
-    pub fn start(&self, volume: &str, now: Instant) -> Result<(String, Arc<Control>), Status> {
+    pub fn start(&self, volume: &Volume, now: Instant) -> Result<(String, Arc<Control>), Status> {
         let mut held = self.held(now)?;
         let id = format!("scan-{}", self.counter.fetch_add(1, Ordering::SeqCst) + 1);
         let control = Arc::new(Control::default());
         if let Some(old) = held.replace(Held {
             id: id.clone(),
-            volume: volume.to_owned(),
+            volume: volume.clone(),
             control: Arc::clone(&control),
             progress: Progress::Running,
         }) {
@@ -295,16 +295,21 @@ impl Scans {
     }
 
     /// [`Scans::claim`], and the scan is dropped (the import consumes it, A16 point 6): the bytes
-    /// an import of the groups of `wanted` stages, by what it found.
+    /// an import of the groups of `wanted` stages, by what it found. `NotFound` for a scan of another
+    /// drive that had the id of `volume` (its follow of Devices1 is about to drop it).
     pub fn take(
         &self,
         id: &str,
-        volume: &str,
+        volume: &Volume,
         wanted: &Wanted,
         now: Instant,
     ) -> Result<u64, Status> {
         let mut held = self.held(now)?;
-        let bytes = claimed(&held, id, volume)?
+        let found = claimed(&held, id, &volume.id)?;
+        if !held.as_ref().is_some_and(|h| h.volume.same_drive(volume)) {
+            return Err(Status::NotFound);
+        }
+        let bytes = found
             .to_stage
             .iter()
             .filter(|(group, _)| wanted.takes(group))
@@ -317,15 +322,16 @@ impl Scans {
 
     /// What Devices1 lists now (`devices::follow`; nothing when it has no owner): the held scan is
     /// dropped when its volume is no longer one `Import` would take (removable, mounted, one plain
-    /// name in `media`).
+    /// name in `media`), or is another drive now.
     pub fn volumes(&self, volumes: &[Volume], media: &Path, now: Instant) {
         let Ok(mut held) = self.held(now) else { return };
-        let gone = held
-            .as_ref()
-            .is_some_and(|h| volume::find(volumes, &h.volume, media).is_none());
+        let gone = held.as_ref().is_some_and(|h| {
+            !volume::find(volumes, &h.volume.id, media)
+                .is_some_and(|(v, _)| v.same_drive(&h.volume))
+        });
         if gone {
             if let Some(h) = held.take() {
-                h.drop_now("Devices1 no longer lists its volume removable and mounted");
+                h.drop_now("Devices1 no longer lists its drive removable and mounted");
             }
         }
     }
@@ -719,11 +725,35 @@ mod tests {
     fn volume(id: &str, removable: bool, mounted: bool) -> Volume {
         Volume {
             id: id.to_owned(),
+            fs_uuid: "6257-3969".to_owned(),
             label: String::new(),
             removable,
             mounted,
             mount_point: format!("{MEDIA}/{id}"),
         }
+    }
+
+    /// Another drive under the same name, mount point and id, as after a quick swap (RUY-2233): the
+    /// held scan is not of it, whether Devices1's change arrives first or an Import does.
+    #[test]
+    fn a_held_scan_does_not_outlive_a_swap_to_another_drive() {
+        let t0 = Instant::now();
+        let first = volume("v1", true, true);
+        let other = Volume {
+            fs_uuid: "D3F0-0001".to_owned(),
+            ..first.clone()
+        };
+        let scans = Scans::default();
+        let (id, _) = scans.start(&first, t0).unwrap();
+        scans.finish(&id, ok_summary(), t0);
+        scans.volumes(std::slice::from_ref(&first), Path::new(MEDIA), t0);
+        assert_eq!(
+            scans.take(&id, &other, &Wanted::Every, t0),
+            Err(Status::NotFound)
+        );
+        assert!(scans.result(&id, t0).is_ok(), "a refused take keeps it");
+        scans.volumes(&[other], Path::new(MEDIA), t0);
+        assert_eq!(scans.result(&id, t0), Err(Status::NotFound));
     }
 
     fn ok_summary() -> Summary {
@@ -748,7 +778,10 @@ mod tests {
             (
                 "an Import naming it",
                 |s, id, t| {
-                    assert_eq!(s.take(id, "v1", &Wanted::Every, t), Ok(0));
+                    assert_eq!(
+                        s.take(id, &volume("v1", true, true), &Wanted::Every, t),
+                        Ok(0)
+                    );
                     t
                 },
                 false,
@@ -814,7 +847,7 @@ mod tests {
         for (what, rule, kept) in rules {
             let scans = Scans::default();
             let t0 = Instant::now();
-            let (id, _) = scans.start("v1", t0).unwrap();
+            let (id, _) = scans.start(&volume("v1", true, true), t0).unwrap();
             scans.finish(&id, ok_summary(), t0);
             let at = rule(&scans, &id, t0);
             let found = scans.result(&id, at);
@@ -829,12 +862,12 @@ mod tests {
         // 15 minutes after it ended, and a new scan that replaces the held one.
         let scans = Scans::default();
         let t0 = Instant::now();
-        let (id, _) = scans.start("v1", t0).unwrap();
+        let (id, _) = scans.start(&volume("v1", true, true), t0).unwrap();
         scans.finish(&id, ok_summary(), t0);
         assert_eq!(scans.result(&id, t0 + KEEP), Err(Status::NotFound));
-        let (first, _) = scans.start("v1", t0).unwrap();
+        let (first, _) = scans.start(&volume("v1", true, true), t0).unwrap();
         scans.finish(&first, ok_summary(), t0);
-        let (second, _) = scans.start("v1", t0).unwrap();
+        let (second, _) = scans.start(&volume("v1", true, true), t0).unwrap();
         assert_ne!(first, second);
         assert_eq!(scans.result(&first, t0), Err(Status::NotFound), "replaced");
         assert_eq!(scans.result(&second, t0), Ok(View::Running));
@@ -847,9 +880,9 @@ mod tests {
     fn a_dropped_running_scan_is_cancelled_and_import_takes_only_an_ok_scan_of_its_volume() {
         let t0 = Instant::now();
         let scans = Scans::default();
-        let (a, control_a) = scans.start("v1", t0).unwrap();
+        let (a, control_a) = scans.start(&volume("v1", true, true), t0).unwrap();
         assert_eq!(scans.claim(&a, "v1", t0), Err(Status::NotFound), "it runs");
-        let (b, control_b) = scans.start("v1", t0).unwrap();
+        let (b, control_b) = scans.start(&volume("v1", true, true), t0).unwrap();
         assert!(control_a.cancelled(), "a new Scan cancels the running one");
         scans.finish(&a, ok_summary(), t0);
         assert_eq!(scans.result(&a, t0), Err(Status::NotFound));
@@ -860,7 +893,7 @@ mod tests {
         );
         scans.volumes(&[], Path::new(MEDIA), t0);
         assert!(control_b.cancelled(), "an unplug cancels the running scan");
-        let (c, control_c) = scans.start("v1", t0).unwrap();
+        let (c, control_c) = scans.start(&volume("v1", true, true), t0).unwrap();
         assert_eq!(scans.cancel(&c, t0), Status::Ok);
         assert!(
             control_c.cancelled(),
@@ -871,12 +904,12 @@ mod tests {
             (STATUS_CANCELLED, Err(Status::NotFound)),
             (STATUS_OK, Ok(())),
         ] {
-            let (id, _) = scans.start("v1", t0).unwrap();
+            let (id, _) = scans.start(&volume("v1", true, true), t0).unwrap();
             scans.finish(&id, Summary::ended(status, ""), t0);
             assert!(scans.claim(&id, "v2", t0).is_err(), "{status}");
             if status == STATUS_OK {
                 assert_eq!(
-                    scans.take(&id, "v2", &Wanted::Every, t0),
+                    scans.take(&id, &volume("v2", true, true), &Wanted::Every, t0),
                     Err(Status::InvalidArgument),
                     "another volume"
                 );
@@ -926,7 +959,7 @@ mod tests {
     fn run_scan(io: &mut FakeIo) -> (View, usize) {
         let scans = Scans::default();
         let t0 = Instant::now();
-        let (id, control) = scans.start("v1", t0).unwrap();
+        let (id, control) = scans.start(&volume("v1", true, true), t0).unwrap();
         let finished = AtomicUsize::new(0);
         let shared = shared();
         run(
@@ -1160,9 +1193,13 @@ mod tests {
         let only = |g: &str| Wanted::Only(vec![g.to_owned()]);
         for (wanted, bytes) in [(only("nes"), 4100), (only(""), 7), (Wanted::Every, 4107)] {
             let scans = Scans::default();
-            let (id, _) = scans.start("v1", t0).unwrap();
+            let (id, _) = scans.start(&volume("v1", true, true), t0).unwrap();
             scans.finish(&id, found.clone(), t0);
-            assert_eq!(scans.take(&id, "v1", &wanted, t0), Ok(bytes), "{wanted:?}");
+            assert_eq!(
+                scans.take(&id, &volume("v1", true, true), &wanted, t0),
+                Ok(bytes),
+                "{wanted:?}"
+            );
             assert_eq!(scans.claim(&id, "v1", t0), Err(Status::NotFound), "taken");
         }
     }

@@ -12,7 +12,15 @@ void MockPowerBackend::refresh()
     const QString s = m_suspend;
     const QString r = m_restart;
     const QString p = m_poweroff;
-    QTimer::singleShot(0, this, [this, s, r, p] { emit capabilities(s, r, p); });
+    const quint64 request = beginRefresh();
+    QTimer::singleShot(0, this, [this, request, s, r, p] { deliverCapabilities(request, s, r, p); });
+}
+
+void MockPowerBackend::failOnce(int ms)
+{
+    const QString na = QStringLiteral("na");
+    const quint64 request = beginRefresh();
+    QTimer::singleShot(ms, this, [this, request, na] { deliverCapabilities(request, na, na, na); });
 }
 
 // Asynchronous like the real service, so QML behaves the same with either backend.

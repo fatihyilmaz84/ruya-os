@@ -11,7 +11,7 @@ Item {
     width: 1280
     height: 720
 
-    // A menu with a parent that records the keys it does not take (Guide goes on to the Shell).
+    // A menu with a parent that records the keys it does not take.
     Component {
         id: wrapComponent
         Item {
@@ -37,7 +37,6 @@ Item {
                 height: 1080
                 marginX: 96
                 marginY: 54
-                guideKey: key => key === Qt.Key_HomePage
             }
         }
     }
@@ -204,13 +203,13 @@ Item {
             const menu = menuOf(1)
             menu.open(anchorAt(548, 300, 400, 225), "card", "Turbo Racer", rowsOf(7, true), "")
             const sheet = sheetOf(menu)
-            compare(menu.dividerDelta, 2 * Theme.spaceXs - Theme.spaceXs + Theme.hairlineAt(1))
-            compare(menu.dividerDelta, 9)
+            compare(menu.places.dividerDelta, Theme.spaceXs + Theme.hairlineAt(1))
+            compare(menu.places.dividerDelta, 9)
             // the part that does not depend on the title's font: padding, gap, 7 rows, 6 gaps, the divider
             compare(sheet.height - menu.titleHeight, Theme.spaceL + Theme.spaceS + 7 * Theme.buttonHeight + 6 * Theme.spaceXs + 9 + Theme.spaceS)
             compare(sheet.height, 698)
             compare(sheet.width, 560)
-            compare(menu.rowsHeight, 7 * 76 + 6 * 8 + 9)
+            compare(menu.places.height, 7 * 76 + 6 * 8 + 9)
         }
 
         function test_six_rows_are_605_high() {
@@ -262,13 +261,13 @@ Item {
             compare(first.Accessible.name, "Row 0")
             compare(menu.Accessible.role, Accessible.PopupMenu)
             compare(menu.Accessible.name, "Options for Turbo Racer")
-            compare(findChild(first, "optionsRing").border.width, Theme.focusRingWidth)
-            compare(findChild(second, "optionsRing").border.width, 0)
-            compare(findChild(first, "optionsRing").border.color, Theme.focusRing)
+            compare(findChild(first, "menuRowRing").border.width, Theme.focusRingWidth)
+            compare(findChild(second, "menuRowRing").border.width, 0)
+            compare(findChild(first, "menuRowRing").border.color, Theme.focusRing)
             keyClick(Qt.Key_Down)
-            compare(findChild(first, "optionsRing").border.width, 0)
-            compare(findChild(second, "optionsRing").border.width, Theme.focusRingWidth)
-            compare(findChild(second, "optionsLabel").font.pixelSize, Theme.typeBody)
+            compare(findChild(first, "menuRowRing").border.width, 0)
+            compare(findChild(second, "menuRowRing").border.width, Theme.focusRingWidth)
+            compare(findChild(second, "menuRowLabel").font.pixelSize, Theme.typeBody)
             tryVerify(() => findChild(menu, "optionsGlide").targetY === second.y, 2000, "the fill glides to the focused row")
         }
 
@@ -559,7 +558,7 @@ Item {
             }
         }
 
-        function test_every_other_key_is_taken_but_guide() {
+        function test_every_other_key_is_taken() {
             const menu = menuOf(1)
             menu.open(anchorAt(548, 300, 400, 225), "card", "T", rowsOf(3, false), "")
             keyClick(Qt.Key_Left)
@@ -568,8 +567,6 @@ Item {
             keyClick(Qt.Key_X)
             compare(tc.wrap.leaked, [], "nothing reaches the Shell")
             verify(menu.shown)
-            keyClick(Qt.Key_HomePage)
-            compare(tc.wrap.leaked, [Qt.Key_HomePage], "Guide is not taken: the Shell opens the Hub")
         }
 
         function test_dismiss_leaves_a_focus_that_moved() {
@@ -615,9 +612,9 @@ Item {
             verify(note.visible)
             compare(note.font.pixelSize, Theme.typeCaption)
             compare(note.x, 52, "inset spaceL")
-            compare(note.y, menu.bodyTop + menu.rowsHeight + Theme.spaceS, "spaceS under the last row")
+            compare(note.y, menu.bodyTop + menu.places.height + Theme.spaceS, "spaceS under the last row")
             verify(!findChild(menu, "optionsEmpty").visible)
-            compare(sheetOf(menu).height, menu.bodyTop + menu.rowsHeight + Theme.spaceS + 29 + Theme.spaceS)
+            compare(sheetOf(menu).height, menu.bodyTop + menu.places.height + Theme.spaceS + 29 + Theme.spaceS)
         }
 
         function test_empty_state_height_is_a_fixed_line_box() {
@@ -638,12 +635,12 @@ Item {
             compare(note.lineHeightMode, Text.FixedHeight)
             compare(note.lineHeight, box)
             compare(note.lineCount, 1)
-            compare(sheetOf(menu).height, menu.bodyTop + menu.rowsHeight + Theme.spaceS + 1 * box + Theme.spaceS)
+            compare(sheetOf(menu).height, menu.bodyTop + menu.places.height + Theme.spaceS + 1 * box + Theme.spaceS)
             menu.dismiss()
             menu.open(anchorAt(548, 300, 400, 225), "card", "T", rowsOf(2, false),
                       "Store options are unavailable right now, so only some options are shown.")
             compare(note.lineCount, 2)
-            compare(sheetOf(menu).height, menu.bodyTop + menu.rowsHeight + Theme.spaceS + 2 * box + Theme.spaceS)
+            compare(sheetOf(menu).height, menu.bodyTop + menu.places.height + Theme.spaceS + 2 * box + Theme.spaceS)
         }
 
         // No row left: the title, the note and B Close only, without the "No options for this yet." line.

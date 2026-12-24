@@ -455,7 +455,8 @@ void Platform::deleteReplied(quint64 call, const QString &status)
     // The service's words for a refused delete are the app's answer words too; anything else is
     // "failed".
     const bool same = status == QLatin1String("ok") || status == QLatin1String("busy")
-        || status == QLatin1String("invalid-argument") || status == QLatin1String("failed");
+        || status == QLatin1String("invalid-argument") || status == QLatin1String("unavailable")
+        || status == QLatin1String("failed");
     answerManage(request, same ? status : QStringLiteral("failed"));
 }
 

@@ -553,6 +553,7 @@ Item {
                 { tag: "busy", fault: "busy", status: "busy" },
                 { tag: "failed", fault: "failed", status: "failed" },
                 { tag: "invalid-argument", fault: "invalid-argument", status: "invalid-argument" },
+                { tag: "unavailable", fault: "unavailable", status: "unavailable" },
                 // A word that is no status of the XML is a failure.
                 { tag: "other", fault: "weird", status: "failed" }
             ]
