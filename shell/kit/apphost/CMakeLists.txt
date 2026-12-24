@@ -4,7 +4,7 @@
 # UiInputSource), the Sfx sink AppSfx over a CuePlayer (RUY-1785; the kit's cue player RuyaKitCues, RUY-2200) and
 # starts the app's pad (PadKeys over the kit's RuyaKitPads, RUY-1788). Built only with the
 # SHARED kit (the extension, ../CMakeLists.txt); the shell never links it, and RuyaKit and RuyaPlatform never
-# include it; a QtMultimedia header is for ../cues only (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API
+# include it; no QtMultimedia here either (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API
 # headers (ThemeSource.h).
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml)
 

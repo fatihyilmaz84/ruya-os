@@ -2,11 +2,11 @@
 
 How sound gets from your game to the speakers, what the console does with the output, which codecs you can count on, and what is not there yet (HDR, VRR). A game started by the console gets its own PulseAudio-compatible sound server (T-365): write your audio normally.
 
-*Checked against the code as of 2026-11-12. Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-11-12, "Sounds in a Qt app" as of 2026-12-24. Items marked **planned** are not built yet.*
 
 ## The rules
 
-1. **Play sound through PulseAudio's protocol**: ask for `--socket=pulseaudio` and use SDL audio, OpenAL, FMOD, Wwise, Qt Multimedia or any engine's default Linux backend. The console runs PipeWire and offers the pulse protocol to apps (ADR-010); PipeWire's own API is not offered to profile apps.
+1. **Play sound through PulseAudio's protocol**: ask for `--socket=pulseaudio` and use SDL audio, OpenAL, FMOD, Wwise, Qt Multimedia (Qt apps: see [Sounds in a Qt app](#sounds-in-a-qt-app)) or any engine's default Linux backend. The console runs PipeWire and offers the pulse protocol to apps (ADR-010); PipeWire's own API is not offered to profile apps.
 2. **Always use the default output device.** Do not offer an output picker and do not open a specific device. The player chooses the output in the console's Settings, and it follows what they plug in; your stream moves with it.
 3. **Do not build a master volume.** The controller's volume buttons and the volume overlay belong to the console and change the system volume. Give the player music and effects sliders if you like.
 4. **Survive having no audio device**: it can be missing (no HDMI sound, a headset that just disconnected). Do not exit; play silence. The sample does this (`open_audio`).
@@ -17,7 +17,14 @@ How sound gets from your game to the speakers, what the console does with the ou
 
 ## Sounds in a Qt app
 
-**Do not use `SoundEffect` (`QSoundEffect`).** In every Qt before 6.12.2, the console's runtime included, it can end a finished sound on the wrong thread; the app's event loop then spins for ever and the app hangs (QTBUG-151895). For your own sounds use `QAudioSink` with a mixer of yours, SDL audio or another library. The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file.
+**Qt's sound output has two faults that can end your app.** They are Qt's, in the console's runtime included; the console's own programs do not play through it.
+
+- **It aborts the app after the sound server restarted.** While Qt has no connection (at least 3 s after a restart, and for good when Qt's one retry fails), every start of an output ends the process with `pa_context_get_state: Assertion 'c' failed`. Everything that plays through Qt opens it: `QAudioSink`, `QSoundEffect`, `MediaPlayer` with an `AudioOutput` (its start and every seek), `Video`. Seen with Qt 6.11.3; 6.12.1 has the same code. Qt has no call that tells you. A restart of the sound server is rare, and it ends your app only.
+- **`SoundEffect` (`QSoundEffect`) can hang the app.** In every Qt before 6.12.2 it can end a finished sound on the wrong thread; the app's event loop then spins for ever (QTBUG-151895). Do not use it.
+
+For sounds of your own prefer SDL audio (below) or another library that speaks the pulse protocol itself. A video or music player in Qt can keep `MediaPlayer` for decoding and take the sound from a `QAudioBufferOutput` (Qt 6.8, FFmpeg backend) to such a library. If you play through Qt all the same, do it with one `QAudioSink` that you start once and never stop or reopen: after a restart it is silent, but it does not end your app. `MediaPlayer` with an `AudioOutput` cannot do this.
+
+The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file. They do not go through Qt, and your app needs no QtMultimedia for them. Without `--socket=pulseaudio` they are silent, and the app logs one line about it. When the connection to the sound server is lost, they try once more at once, then again on the next cue. After your profile's sound server restarts, though, a sandboxed app reaches the new one only when the app is started again; until then its cues are silent.
 
 ## Example: SDL 3
 
@@ -63,6 +70,7 @@ static void open_audio(void)
 ## Checklist
 
 - [ ] `--socket=pulseaudio` is in the manifest, nothing else for sound.
+- [ ] A Qt app plays no sound through `SoundEffect`, `Video` or `MediaPlayer` with an `AudioOutput` ([Sounds in a Qt app](#sounds-in-a-qt-app)).
 - [ ] Sound plays on the default device and keeps playing when the default changes.
 - [ ] The game starts and runs with no audio device.
 - [ ] Your stream has the *game* role.
@@ -72,4 +80,4 @@ static void open_audio(void)
 
 ## Sources
 
-Checked on 2026-11-12 against: `docs/specs/00-overview.md` ADR-009, ADR-010 and the scope list; `docs/specs/03-services-and-apps.md` section 4.1 (the per-profile pulse servers, T-365) and `image/rootfs/usr/share/pipewire/ruya-profile-pulse.conf` (`pulse.idle.timeout`, RUY-425); `docs/specs/02-shell.md` section 5; `docs/specs/03-services-and-apps.md` sections 2.3, 6; `docs/STATUS.md` (B-007; the 2026-11-06 Inbox line on `EGL_WL_bind_wayland_display`); `docs/tasks/T-164-per-profile-wayland-sockets.md`; `image/build/30-codecs.sh` and `20-base.sh` (PipeWire, pulse, codecs on the host); `services/ruya-store` (no codec-extension installer exists: `grep codecs-extra` finds nothing); the output of `flatpak install` of `org.freedesktop.Platform//26.08` (the codecs-extra extension is installed with it); `samples/hello-game/src/main.c` (audio, tried with SDL's dummy audio driver only).
+Checked on 2026-11-12 against: `docs/specs/00-overview.md` ADR-009, ADR-010 and the scope list; `docs/specs/03-services-and-apps.md` section 4.1 (the per-profile pulse servers, T-365) and `image/rootfs/usr/share/pipewire/ruya-profile-pulse.conf` (`pulse.idle.timeout`, RUY-425); `docs/specs/02-shell.md` section 5; `docs/specs/03-services-and-apps.md` sections 2.3, 6; `docs/STATUS.md` (B-007; the 2026-11-06 Inbox line on `EGL_WL_bind_wayland_display`); `docs/tasks/T-164-per-profile-wayland-sockets.md`; `image/build/30-codecs.sh` and `20-base.sh` (PipeWire, pulse, codecs on the host); `services/ruya-store` (no codec-extension installer exists: `grep codecs-extra` finds nothing); the output of `flatpak install` of `org.freedesktop.Platform//26.08` (the codecs-extra extension is installed with it); `samples/hello-game/src/main.c` (audio, tried with SDL's dummy audio driver only). "Sounds in a Qt app" checked on 2026-12-24 against: `docs/specs/00-overview.md` ADR-015 A4.3 and its amendments (Qt's faults); `shell/kit/cues/SoundConnection.cpp`, `CueOutput.cpp` and `PulseServer.cpp`; `shell/kit/apphost/AppSfx.cpp` (no socket, one log line); `image/rootfs/usr/lib/systemd/user/ruya-pulse@.service` (a restart makes the socket's folder anew).

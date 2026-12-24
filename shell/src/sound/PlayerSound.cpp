@@ -1,6 +1,7 @@
 #include "PlayerSound.h"
 
 #include "SoundConnection.h"
+#include "SoundQueue.h"
 
 #include <QAudioBuffer>
 
@@ -40,8 +41,8 @@ void PlayerSound::setVolume(qreal volume)
     if (qFuzzyCompare(m_volume + 1.0, volume + 1.0))
         return;
     m_volume = volume;
-    if (m_stream)
-        m_stream->queue()->setGain(float(m_volume));
+    if (m_queue)
+        m_queue->setGain(float(m_volume));
     emit volumeChanged();
 }
 
@@ -63,23 +64,25 @@ void PlayerSound::detach()
         m_player->setAudioBufferOutput(nullptr);
     m_decoded.reset();
     m_stream.reset();
+    m_queue.reset();
 }
 
 // Before the player plays: one that starts without an output has no sound until it starts again (Qt 6.11.3).
 void PlayerSound::attach()
 {
     if (m_complete && m_player && !m_muted) {
-        m_stream = std::make_unique<SoundStream>(SoundConnection::shared(), m_name);
-        m_stream->queue()->setGain(float(m_volume));
+        m_queue = std::make_shared<SoundQueue>();
+        m_queue->setGain(float(m_volume));
+        m_stream = std::make_unique<SoundStream>(SoundConnection::shared(), m_name, m_queue);
         QAudioFormat format;
         format.setSampleRate(SoundQueue::SampleRate);
         format.setChannelCount(SoundQueue::Channels);
         format.setSampleFormat(QAudioFormat::Float);
         m_decoded = std::make_unique<QAudioBufferOutput>(format);
         // On the decoder's thread, so that a busy GUI thread never breaks up the sound; the queue is held by the
-        // connection, not by this object.
+        // connection too, not by this object alone.
         connect(m_decoded.get(), &QAudioBufferOutput::audioBufferReceived, m_decoded.get(),
-                [queue = m_stream->queue()](const QAudioBuffer &buffer) {
+                [queue = m_queue](const QAudioBuffer &buffer) {
                     queue->push(buffer.constData<float>(), buffer.frameCount(),
                                 std::chrono::microseconds(buffer.startTime()), std::chrono::steady_clock::now());
                 }, Qt::DirectConnection);
@@ -90,6 +93,9 @@ void PlayerSound::attach()
 
 void PlayerSound::follow()
 {
-    if (m_stream)
-        m_stream->setPlaying(m_player->playbackState() == QMediaPlayer::PlayingState);
+    if (!m_stream)
+        return;
+    const bool playing = m_player->playbackState() == QMediaPlayer::PlayingState;
+    m_queue->setOpen(playing);
+    playing ? m_stream->play() : m_stream->close();
 }
