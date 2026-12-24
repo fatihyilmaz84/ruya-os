@@ -661,9 +661,9 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         // GameData1's rule: an admin any job, any other profile only the jobs it started.
         if (!j->value(QStringLiteral("mine")).toBool() && m_role != QLatin1String("admin"))
             return NotAllowed;
-        // GameData1's too: a job is stopped only while the drive is read; once copying it ends as it would.
+        // GameData1's too: a job is stopped while the drive is read or copied from; once its games are added it ends as it would.
         if (j->value(QStringLiteral("state")).toString() != QLatin1String("finished")
-            && j->value(QStringLiteral("phase")).toString() == QLatin1String("scan")) {
+            && j->value(QStringLiteral("phase")).toString() != QLatin1String("add")) {
             j->insert(QStringLiteral("state"), QStringLiteral("finished"));
             j->insert(QStringLiteral("status"), QStringLiteral("cancelled"));
             send("JobChanged", {*j});
@@ -795,6 +795,7 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("started"), qlonglong(1764547200)},
                             {QStringLiteral("finished"), qlonglong(0)},
                             {QStringLiteral("added"), 0u},
+                            {QStringLiteral("bytes_added"), qulonglong(0)},
                             {QStringLiteral("duplicates"), 0u},
                             {QStringLiteral("not_games"), 0u},
                             {QStringLiteral("problems"), 0u},

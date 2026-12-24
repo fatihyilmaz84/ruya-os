@@ -54,6 +54,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             hooks.setLanguage("en")
+            hooks.setUiScale(1)
             Lifecycle.mockReset()
             RomsManage.mockReset()
             registerSpy.clear()
@@ -75,14 +76,19 @@ Item {
             verify(RomsManage.mockFire("job-changed", job(over)), "the mock took the job")
         }
 
-        // A job whose drive is still read: the one phase CancelJob stops.
+        // A job whose games are being put into the library: CancelJob comes too late.
+        function adding(over) {
+            put(Object.assign({ phase: "add", percent: 99, bytes_done: 3200000000, rate_bps: 0, eta_s: 0 }, over))
+        }
+
+        // A job whose drive is still looked at.
         function reading(over) {
             put(Object.assign({ phase: "scan", percent: 0, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0 }, over))
         }
 
         function ended(id, finishedAgo, over) {
-            put(Object.assign({ id: id, state: "finished", status: "ok", percent: 100, phase: "copy", eta_s: 0, rate_bps: 0,
-                                bytes_done: 3200000000, started: now - finishedAgo - 300, finished: now - finishedAgo }, over))
+            put(Object.assign({ id: id, state: "finished", status: "ok", percent: 100, phase: "add", eta_s: 0, rate_bps: 0,
+                                bytes_done: 3200000000, bytes_added: 3200000000, started: now - finishedAgo - 300, finished: now - finishedAgo }, over))
         }
 
         function makeApp(w, h) {
@@ -297,15 +303,16 @@ Item {
             compare(findChild(row, "jobGlyph").name, "usb")
             verify(child(app, "importsLabel").visible)
             compare(child(app, "importsLabel").text, "Imports")
-            compare(hintTexts(app).join("|"), "Tabs", "it copies: no Cancel")
+            compare(hintTexts(app).join("|"), "Cancel import|Tabs", "it copies: it can be stopped")
             fuzzyCompare(row.height, 140, 0.5)
             fuzzyCompare(row.width, 1200, 0.5)
         }
 
-        // A job that has copied nothing yet or is scanning says so, with an empty bar and no percent; rate and time left
-        // are left out at 0; a job of another profile says so.
+        // "Looking at the drive…" is the phase "scan" alone, with an empty bar and no percent; a copy that has nothing yet is
+        // a copy (RUY-1877), and "add" is the last step; rate and time left are left out at 0; a job whose size is not known
+        // says what it has; a job of another profile says so.
         function test_the_line_follows_the_figures() {
-            put({ percent: 0, bytes_done: 0, bytes_total: 0, rate_bps: 0, eta_s: 0 })
+            reading({ bytes_total: 3200000000 })
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -323,9 +330,22 @@ Item {
             tryCompare(row, "line", "Copying · 1.2 GB of 3.2 GB")
             compare(findChild(row, "jobPercent").text, "50 %")
 
-            put({ percent: 0 })     // the service says 0 until a job ends: the bytes say how far it is
-            tryCompare(row, "line", "Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left")
-            compare(findChild(row, "jobPercent").text, "37 %")
+            put({ percent: 0, bytes_done: 0, rate_bps: 0, eta_s: 0 })
+            tryCompare(row, "line", "Copying · 0 bytes of 3.2 GB")
+            compare(findChild(row, "jobPercent").text, "0 %")
+
+            put({ percent: 0, bytes_total: 0, eta_s: 0 })
+            tryCompare(row, "line", "Copying · 1.2 GB · 38 MB/s")
+            verify(!findChild(row, "jobPercent").visible, "a share of a size not known is none")
+
+            adding()
+            tryCompare(row, "line", "Adding to your library…")
+            compare(findChild(row, "jobPercent").text, "99 %")
+            fuzzyCompare(findChild(row, "jobBar").value, 0.99, 0.001)
+
+            put({ phase: "verify", percent: 50 })
+            tryCompare(row, "line", "Working…", 5000, "a phase of a later version: it runs, no word says at what")
+            compare(findChild(row, "jobPercent").text, "50 %")
 
             put({ mine: false, percent: 38 })
             tryCompare(row, "line", "Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left · another profile started it")
@@ -372,6 +392,15 @@ Item {
             compare(jobs.ago(now - 7200, now), "2 sa önce")
             compare(jobs.ago(midnight - 3 * 86400 + 60, now), "3 gün önce")
             compare(jobs.ago(now - 20, now), "şimdi")
+        }
+
+        // The size of a job that ended ok is what came in: not the refused files, nothing for nothing (RUY-1877).
+        function test_a_finished_job_says_the_size_that_came_in() {
+            ended("some", 300, { bytes_done: 7800000000, bytes_total: 7800000000, bytes_added: 1200000000, added: 1, problems: 1 })
+            ended("none", 600, { bytes_done: 7800000000, bytes_total: 7800000000, bytes_added: 0, added: 0, problems: 1 })
+            const app = makeApp()
+            openImport(app)
+            compare(jobRows(app).map(lineOf), ["Done · 1.2 GB · 5 min ago", "Done · 10 min ago"])
         }
 
         // A job that ended ok, one that was cancelled, one that failed: the glyph and the line of each.
@@ -481,7 +510,7 @@ Item {
             tryVerify(() => jobRows(app).map(r => r.model.jobId).join(",") === "b,a")
             compare(jobRows(app)[0], rows[1], "b is first now, the same item")
             verify(rows[1].activeFocus)
-            compare(hintTexts(app).join("|"), "Tabs", "a job that copies cannot be cancelled")
+            compare(hintTexts(app).join("|"), "Cancel import|Tabs", "a job that copies can be cancelled")
         }
 
         // ---- cancel ---------------------------------------------------------------------------------
@@ -501,7 +530,7 @@ Item {
             tryVerify(() => dialog.shown)
             verify(child(app, "keepImporting").activeFocus, "Keep importing has the focus")
             compare(child(app, "cancelTitle").text, "Cancel this import?")
-            compare(child(app, "cancelDetail").text, "While SANDISK is being looked at, cancelling adds nothing.")
+            compare(child(app, "cancelDetail").text, "If you cancel now, no game from SANDISK is added.")
             compare(child(app, "keepImportingLabel").text, "Keep importing")
             compare(child(app, "cancelImportLabel").text, "Cancel import")
             compare(hintTexts(app).join("|"), "Select|Back", "the card's hints, no tabs")
@@ -691,9 +720,9 @@ Item {
             }
         }
 
-        // Once the files are copied in the job cannot be stopped: no hint, and A opens no card (RUY-1593).
-        function test_a_job_that_copies_offers_no_cancel() {
-            put({})
+        // Once the games are put into the library the job cannot be stopped: no hint, and A opens no card (RUY-1593).
+        function test_a_job_that_adds_its_games_offers_no_cancel() {
+            adding()
             const app = makeApp()
             openImport(app)
             const row = jobRows(app)[0]
@@ -705,8 +734,9 @@ Item {
             verify(row.activeFocus)
         }
 
-        // The copy starts while the card is open: the card closes by itself, nothing is asked, the focus is on that row.
-        function test_the_card_closes_when_its_job_starts_to_copy() {
+        // The copy starts while the card is open: the job can still be stopped, so the card stays and asks. Its games are
+        // added: the card closes by itself, nothing is asked, the focus is on that row.
+        function test_the_card_closes_when_its_job_adds_its_games() {
             reading()
             const app = makeApp()
             openImport(app)
@@ -718,7 +748,11 @@ Item {
             tryVerify(() => dialog.shown)
             keyClick(Qt.Key_Right)
             put({ percent: 1, bytes_done: 30000000 })
-            tryVerify(() => !dialog.shown, 2000, "the copy started: the card closes")
+            wait(50)
+            verify(dialog.shown, "the copy started: the card stays")
+            verify(child(app, "cancelImport").activeFocus)
+            adding()
+            tryVerify(() => !dialog.shown, 2000, "it is too late: the card closes")
             tryVerify(() => row.activeFocus, 2000, "the focus lands on that job's row")
             compare(cancelSpy.count, 0, "nothing was asked")
             compare(hintTexts(app).join("|"), "Tabs")
@@ -957,9 +991,9 @@ Item {
             compare(findChild(row, "jobTitle").text, "USB drive", "the row names it anyway")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
-            compare(child(app, "cancelDetail").text, "While the drive is being looked at, cancelling adds nothing.")
+            compare(child(app, "cancelDetail").text, "If you cancel now, no game from the drive is added.")
             hooks.setLanguage("tr")
-            tryCompare(child(app, "cancelDetail"), "text", "Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez.")
+            tryCompare(child(app, "cancelDetail"), "text", "Şimdi iptal ederseniz sürücüden hiçbir oyun eklenmez.")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !child(app, "cancelDialog").shown)
         }
@@ -1007,13 +1041,13 @@ Item {
             compare(hintTexts(app).join("|"), "İçe aktar|Sekmeler")
             tryVerify(() => drive.activeFocus)
             keyClick(Qt.Key_Down)
-            compare(hintTexts(app).join("|"), "Sekmeler", "the job that copies has no verb")
+            compare(hintTexts(app).join("|"), "İçe aktarmayı iptal et|Sekmeler", "the job that copies")
             keyClick(Qt.Key_Down)
             compare(hintTexts(app).join("|"), "İçe aktarmayı iptal et|Sekmeler")
             keyClick(Qt.Key_Return)
             tryVerify(() => child(app, "cancelDialog").shown)
             compare(child(app, "cancelTitle").text, "Bu içe aktarma iptal edilsin mi?")
-            compare(child(app, "cancelDetail").text, "SANDISK sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez.")
+            compare(child(app, "cancelDetail").text, "Şimdi iptal ederseniz SANDISK sürücüsünden hiçbir oyun eklenmez.")
             compare(child(app, "keepImportingLabel").text, "Devam et")
             compare(child(app, "cancelImportLabel").text, "İçe aktarmayı iptal et")
             keyClick(Qt.Key_Escape)
@@ -1085,7 +1119,11 @@ Item {
                 { name: "nodrive", focus: "tabBar", prepare: () => {} },
                 { name: "drive", focus: "driveRow", prepare: () => { RomsManage.mockFire("import-available", true) } },
                 { name: "scan", focus: "jobRow", prepare: () => { reading() } },
-                { name: "copy", focus: "jobRow", prepare: () => { put({}) } },
+                // The copy of one large file, as the owner's (RUY-1877), and the short step after it.
+                { name: "copy", focus: "jobRow", prepare: () => {
+                    put({ percent: 15, bytes_done: 1200000000, bytes_total: 7800000000, rate_bps: 24000000, eta_s: 275 })
+                } },
+                { name: "add", focus: "jobRow", prepare: () => { adding() } },
                 { name: "running", focus: "driveRow", prepare: () => {
                     RomsManage.mockFire("import-available", true)
                     put({})
@@ -1115,9 +1153,10 @@ Item {
                     ended("d5", 3600 * 4, { status: "failed", reason: "interrupted" })
                 } }
             ]
-            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
+            for (const size of [{ w: 1920, h: 1080, tag: "1080", ui: 1 }, { w: 1920, h: 1080, tag: "1080-150", ui: 1.5 }, { w: 1280, h: 720, tag: "720", ui: 1 }]) {
                 for (const setup of setups) {
                     init()
+                    hooks.setUiScale(size.ui)
                     setup.prepare()
                     const app = makeApp(size.w, size.h)
                     openImport(app)

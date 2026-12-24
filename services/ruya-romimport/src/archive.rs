@@ -145,12 +145,26 @@ enum Plan {
         name: String,
         at: Option<usize>,
         read: bool,
+        /// Its size by the header.
+        declared: u64,
     },
 }
 
 impl Plan {
     fn reads(&self) -> bool {
         matches!(self, Plan::File { read: true, .. })
+    }
+
+    /// The bytes it reads, by the header.
+    fn to_read(&self) -> u64 {
+        match self {
+            Plan::File {
+                read: true,
+                declared,
+                ..
+            } => *declared,
+            _ => 0,
+        }
     }
 }
 
@@ -170,6 +184,10 @@ struct Unpacker<'p> {
     /// one are counted where their folder is recognised). Counted on the job only when the archive
     /// is not refused, as those are.
     not_games: u32,
+    /// The declared bytes of the files planned to be read, and of those that were refused alone:
+    /// what the job's [`crate::import::Meter`] has behind it when the archive is refused, or is not.
+    to_read: u64,
+    refused: u64,
 }
 
 impl Unpacker<'_> {
@@ -222,6 +240,7 @@ impl Unpacker<'_> {
                             name: last.to_owned(),
                             at: None,
                             read: false,
+                            declared: h.declared,
                         });
                         continue;
                     }
@@ -260,6 +279,7 @@ impl Unpacker<'_> {
                 name,
                 at,
                 read,
+                ..
             } = plan
             {
                 *read = reads_member(
@@ -277,7 +297,22 @@ impl Unpacker<'_> {
                 }
             }
         }
+        self.to_read = plans
+            .iter()
+            .fold(0, |sum, p| sum.saturating_add(p.to_read()));
         Ok(plans)
+    }
+
+    /// A planned file is refused alone: `why` for the journal ([`Job::problem_because`]).
+    fn refuse_alone(
+        &mut self,
+        job: &mut Job,
+        plan: &Plan,
+        inner: &str,
+        why: &str,
+    ) -> Result<(), Refused> {
+        self.refused = self.refused.saturating_add(plan.to_read());
+        Ok(job.problem_because(Problem::BadArchive, self.path, inner, why)?)
     }
 
     /// The bytes of a planned entry: a scan keeps a descriptor's in memory, an import stages the
@@ -312,16 +347,10 @@ impl Unpacker<'_> {
             }
         };
         match outcome {
-            Ok(()) => {
-                if at.is_none() {
-                    job.progress()?;
-                }
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             // A zip member's data is its own: the rest of the archive is unharmed.
             Err(CopyError::Read(e)) if !stream => {
-                job.problem_because(Problem::BadArchive, self.path, &inner, &read_fault(&e))?;
-                Ok(())
+                self.refuse_alone(job, plan, &inner, &read_fault(&e))
             }
             Err(e) => Err(self.copy_error(e, &inner)),
         }
@@ -348,11 +377,15 @@ impl Unpacker<'_> {
         Ok(())
     }
 
-    /// An entry of a stream that is not read: read past, within the limits.
-    fn pass(&mut self, reader: &mut dyn Read, name: &str) -> Result<(), Refused> {
-        drain(reader, &mut |w, n| self.budget(w, n, false))
-            .map(|_| ())
-            .map_err(|e| self.copy_error(e, name))
+    /// An entry of a stream that is not read: read past, within the limits (its bytes are none of
+    /// the job's; the progress is told all the same, so the client hears that the job goes on).
+    fn pass(&mut self, job: &mut Job, reader: &mut dyn Read, name: &str) -> Result<(), Refused> {
+        drain(reader, &mut |w, n| {
+            self.budget(w, n, false)?;
+            job.tick()
+        })
+        .map(|_| ())
+        .map_err(|e| self.copy_error(e, name))
     }
 
     fn copy_error(&self, e: CopyError, inner: &str) -> Refused {
@@ -392,6 +425,8 @@ pub(crate) fn open<D: Drive>(
         segment_read: 0,
         segment_unpacked: 0,
         not_games: 0,
+        to_read: 0,
+        refused: 0,
     };
     // A parser's panic (a malformed archive it did not expect) refuses the archive, not the job.
     let outcome = catch_unwind(AssertUnwindSafe(|| match kind {
@@ -407,6 +442,8 @@ pub(crate) fn open<D: Drive>(
     match outcome {
         Ok(()) => {
             job.not_games += u.not_games;
+            // The files that were read are counted as their entries settle.
+            job.meter.settle(u.refused);
             for (folder, found) in found {
                 job.settle(
                     &Place {
@@ -420,6 +457,7 @@ pub(crate) fn open<D: Drive>(
             Ok(())
         }
         Err(refused) => {
+            job.meter.settle(u.to_read);
             for found in found.values() {
                 job.release(found);
                 for s in found.iter().filter_map(|f| f.staged.as_ref()) {
@@ -483,7 +521,7 @@ fn zip<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: R) -> Result<(),
         u.begin_segment();
         match zip.open(&h.name) {
             Ok(mut r) => u.take(job, plan, &mut r, false)?,
-            Err(_) => job.problem(Problem::BadArchive, u.path, &h.name)?,
+            Err(_) => u.refuse_alone(job, plan, &h.name, "")?,
         }
     }
     Ok(())
@@ -607,7 +645,7 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
                     if plan.reads() {
                         u.take(job, plan, r, true)
                     } else {
-                        u.pass(r, &entry.name)
+                        u.pass(job, r, &entry.name)
                     }
                 }
                 // Not the entry the header listed there: the archive is not what it says.

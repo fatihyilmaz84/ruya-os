@@ -30,7 +30,10 @@
 //!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
 //! 5. An **import** stages the members of the entries of its wanted groups only (each copied to
 //!    `<job>/<n>` and hashed, at most `member_bytes`; a descriptor staged again is held to the
-//!    bytes recognised, else `set-bad`). Then every staged file no entry
+//!    bytes recognised, else `set-bad`; an entry with a member the walk says is larger is refused
+//!    before anything of it is copied, by the rule of the scan's records). It tells its progress as
+//!    it writes ([`Meter`]: before the first file, then at most once a second, inside a file too),
+//!    in bytes of the entries a scan would have sent of these groups. Then every staged file no entry
 //!    keeps is removed, and it sends every entry, the playlists first, then the other sets, then the
 //!    files, each in the walk's order, and `done` with the totals. It compares no entry with
 //!    another: what is a duplicate is `ruya-gamedata`'s mover's to decide, in this order (ADR-048
@@ -182,6 +185,47 @@ struct Candidate {
     unchecked: bool,
 }
 
+/// What the wire's `progress` tells of an import: how many of the bytes of its entries, by the sizes
+/// a scan gives them (`ScanEntry`), are behind it. An entry that is refused or not kept is behind it
+/// as a staged one is, so the count comes to a scan's sum whatever became of the files.
+#[derive(Debug, Default)]
+pub(crate) struct Meter {
+    /// Files staged.
+    files: u32,
+    /// The bytes of the entries that are done with.
+    settled: u64,
+    /// Bytes written for what is not done with yet: a drive's entry, an archive's files.
+    open: u64,
+    /// Bytes written into the staging folder, whatever became of them.
+    copied: u64,
+    /// When the last message went out (`None`: none did, so the first goes out at once).
+    told: Option<Duration>,
+}
+
+impl Meter {
+    /// `bytes` of entries are done with, and what was open was theirs.
+    pub(crate) fn settle(&mut self, bytes: u64) {
+        self.open = 0;
+        self.settled = self.settled.saturating_add(bytes);
+    }
+
+    /// The message, when none went out in the last [`PROGRESS_EVERY`].
+    fn tell(&mut self, sink: &mut dyn Sink, now: Duration) -> io::Result<()> {
+        if self
+            .told
+            .is_some_and(|told| now.saturating_sub(told) < PROGRESS_EVERY)
+        {
+            return Ok(());
+        }
+        self.told = Some(now);
+        sink.send(&Message::Progress {
+            files: self.files,
+            bytes: self.settled.saturating_add(self.open),
+            copied: self.copied,
+        })
+    }
+}
+
 pub(crate) struct Job<'a> {
     pub(crate) limits: Limits,
     pub(crate) request: &'a Request,
@@ -191,10 +235,8 @@ pub(crate) struct Job<'a> {
     now: &'a dyn Fn() -> Duration,
     next_id: u32,
     staged: BTreeSet<u32>,
-    files: u32,
-    bytes: u64,
+    pub(crate) meter: Meter,
     problems: u32,
-    last_progress: Duration,
     entries: Vec<Entry>,
     /// Descriptor bytes read and not yet released, within `limits.descriptor_text`.
     text_held: u64,
@@ -237,10 +279,8 @@ pub fn run_with<D: Drive>(
         now,
         next_id: 1,
         staged: BTreeSet::new(),
-        files: 0,
-        bytes: 0,
+        meter: Meter::default(),
         problems: 0,
-        last_progress: now(),
         entries: Vec::new(),
         text_held: 0,
         not_games: 0,
@@ -476,10 +516,7 @@ impl Job<'_> {
         let limits = self.limits;
         let mut cap = |written, next| member_fits(&limits, written, next);
         match self.stage_from(&mut file, name, false, &mut cap) {
-            Ok((staged, _)) => {
-                self.progress()?;
-                Ok(Some(staged))
-            }
+            Ok((staged, _)) => Ok(Some(staged)),
             Err(CopyError::Read(_)) => {
                 self.problem(Problem::Unreadable, &shown(path), "")?;
                 Ok(None)
@@ -542,7 +579,8 @@ impl Job<'_> {
     /// rule of the system its name gives it (ADR-048 A23; whether the file is a set's member, which
     /// has no header, is not known yet for an archive's: [`Job::entry`] takes the hashes it
     /// needs); `check` as for [`copy`], with the free-space rule added. With `keep_text` the bytes are also kept as a descriptor's, as
-    /// [`Job::read_text`] keeps them. A copy that stops leaves no staged file.
+    /// [`Job::read_text`] keeps them. The progress is told before the first piece, before each piece
+    /// and after the last ([`Meter`]). A copy that stops leaves no staged file.
     pub(crate) fn stage_from(
         &mut self,
         src: &mut dyn Read,
@@ -550,6 +588,7 @@ impl Job<'_> {
         keep_text: bool,
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
     ) -> Result<(Staged, Option<Text>), CopyError> {
+        self.tick().map_err(CopyError::Halt)?;
         // Written bytes the last look at the free space allowed for.
         let mut allowed = space_left(&*self.stage, 0).map_err(CopyError::Halt)?;
         let id = self.next_id;
@@ -565,25 +604,33 @@ impl Job<'_> {
             room: room as usize,
         };
         let stage = &*self.stage;
+        let (meter, sink, now) = (&mut self.meter, &mut *self.sink, self.now);
+        let (before, wrote) = (meter.open, meter.copied);
         let system = self.systems.group(name, name).id().unwrap_or("");
         let hashing = Hashing::new(self.systems, system);
         let copied = copy_hashed(src, &mut out, hashing, &mut |written, next| {
             if written.saturating_add(next) > allowed {
                 allowed = written.saturating_add(space_left(stage, next)?);
             }
-            check(written, next)
+            check(written, next)?;
+            meter.open = before.saturating_add(written);
+            meter.copied = wrote.saturating_add(written);
+            meter.tell(sink, now()).map_err(Halt::Gone)
         });
         drop(out.file);
         let (size, digests) = match copied {
             Ok(done) => done,
             Err(e) => {
+                self.meter.open = before;
                 let _ = self.stage.remove(id);
                 return Err(e);
             }
         };
         self.staged.insert(id);
-        self.files += 1;
-        self.bytes += size;
+        self.meter.files += 1;
+        self.meter.open = before.saturating_add(size);
+        self.meter.copied = wrote.saturating_add(size);
+        self.tick().map_err(CopyError::Halt)?;
         let text = out.text.map(|t| {
             let kept = t.len() as u64;
             if kept > MAX_DESCRIPTOR {
@@ -612,17 +659,14 @@ impl Job<'_> {
         self.text_held = self.text_held.saturating_sub(held);
     }
 
-    /// `progress` when a second has passed since the last one (after each staged file).
-    pub(crate) fn progress(&mut self) -> Result<(), Stop> {
-        let now = (self.now)();
-        if now.saturating_sub(self.last_progress) < PROGRESS_EVERY {
+    /// An import's `progress`, when it is time for one ([`Meter::tell`]); a scan has none.
+    pub(crate) fn tick(&mut self) -> Result<(), Halt> {
+        if self.scanning() {
             return Ok(());
         }
-        self.last_progress = now;
-        self.send(&Message::Progress {
-            files: self.files,
-            bytes: self.bytes,
-        })
+        self.meter
+            .tell(&mut *self.sink, (self.now)())
+            .map_err(Halt::Gone)
     }
 
     /// A staged file no entry will keep.
@@ -799,9 +843,10 @@ impl Job<'_> {
         }))
     }
 
-    /// Step 4 for one entry: its record, or `member-too-large` for each member the import would
-    /// refuse by its size.
-    fn scan_entry(&mut self, place: &Place, found: &[Found], c: Candidate) -> Result<(), Stop> {
+    /// Whether every member of an entry is within the size cap, by the size the walk or the archive
+    /// gave it: `member-too-large` told for each that is not. Such an entry is none, in a scan and
+    /// in an import alike.
+    fn fits(&mut self, place: &Place, found: &[Found], c: &Candidate) -> Result<bool, Stop> {
         let mut fits = true;
         for &i in &c.members {
             if found[i].size > self.limits.member_bytes {
@@ -810,7 +855,12 @@ impl Job<'_> {
                 self.problem(Problem::MemberTooLarge, &path, &inner)?;
             }
         }
-        if !fits {
+        Ok(fits)
+    }
+
+    /// Step 4 for one entry: its record, when it fits.
+    fn scan_entry(&mut self, place: &Place, found: &[Found], c: Candidate) -> Result<(), Stop> {
+        if !self.fits(place, found, &c)? {
             return Ok(());
         }
         self.send(&Message::ScanEntry(ScanEntry {
@@ -830,8 +880,8 @@ impl Job<'_> {
         }))
     }
 
-    /// Step 5 for one entry of an import: `None` when its group is not wanted or a member could
-    /// not be staged (its problem told; what was staged for it is removed).
+    /// Step 5 for one entry of an import: `None` when its group is not wanted, a member is too large
+    /// or a member could not be staged (its problem told; what was staged for it is removed).
     fn entry<D: Drive>(
         &mut self,
         place: &Place,
@@ -843,7 +893,7 @@ impl Job<'_> {
             Request::Import(w) => w.takes(&c.group),
             Request::Scan => false,
         };
-        if !wanted {
+        if !wanted || !self.fits(place, found, &c)? {
             return Ok(None);
         }
         let mut members = Vec::with_capacity(c.members.len());
@@ -884,6 +934,11 @@ impl Job<'_> {
                 },
             });
         }
+        self.meter.settle(
+            c.members
+                .iter()
+                .fold(0, |sum: u64, &i| sum.saturating_add(found[i].size)),
+        );
         if !whole {
             for id in fresh {
                 self.unstage(id);
@@ -982,6 +1037,7 @@ pub(crate) fn member_fits(limits: &Limits, written: u64, next: u64) -> Result<()
 pub(crate) fn fatal(e: CopyError) -> Stop {
     match e {
         CopyError::Halt(Halt::Failure(f)) => Stop::Failure(f),
+        CopyError::Halt(Halt::Gone(e)) => Stop::Gone(e),
         // A problem is never fatal; the caller handles it first.
         CopyError::Halt(Halt::Problem(_)) | CopyError::Write(_) | CopyError::Read(_) => {
             Stop::Failure(Failure::StageFailed)

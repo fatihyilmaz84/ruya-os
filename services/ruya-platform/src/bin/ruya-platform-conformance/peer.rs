@@ -568,8 +568,8 @@ fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// A ManageJob record as `<id>:<state>:<mine>:<added>,<duplicates>,<not_games>,<problems>` (`?` for
-/// a `mine` that is no boolean and for a count that is no `u`).
+/// A ManageJob record as `<id>:<state>:<mine>:<added>,<duplicates>,<not_games>,<problems>,<bytes_added>`
+/// (`?` for a `mine` that is no boolean, a count that is no `u` and bytes that are no `t`).
 fn job_words(job: &Map<String, OwnedValue>) -> String {
     let mine = job
         .get("mine")
@@ -580,8 +580,12 @@ fn job_words(job: &Map<String, OwnedValue>) -> String {
             .and_then(|v| u32::try_from(&**v).ok())
             .map_or_else(|| "?".to_owned(), |n| n.to_string())
     });
+    let bytes = job
+        .get("bytes_added")
+        .and_then(|v| u64::try_from(&**v).ok())
+        .map_or_else(|| "?".to_owned(), |n| n.to_string());
     format!(
-        "{}:{}:{mine}:{}",
+        "{}:{}:{mine}:{},{bytes}",
         text_of(job, "id"),
         text_of(job, "state"),
         counts.join(",")

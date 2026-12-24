@@ -40,6 +40,7 @@ public:
     // (what the launcher answers for such a package against the pinned runners, RUY-905), else with the
     // item's own runner fields (the mock has no launcher to resolve with).
     void listRunners() override;
+    void listImageApps() override;
     void getRunnerChoice(const QString &profile, const QString &id) override;
     void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) override;
     void resolveRunner(const QString &id, const QString &choice) override;
@@ -82,6 +83,8 @@ public:
     void addEmulator(const QString &appId, const QString &name, const QStringList &systems);
     // Tests only: the profile ids that are temporary guests (setPlayWith with allProfiles answers "not_allowed").
     void setTemporaryGuests(const QStringList &guests) { m_temporaryGuests = guests; }
+    // Tests only: the app ids of the image's installation from now on, announced as InstalledAppsChanged.
+    void setImageApps(const QStringList &appIds);
     // Tests only: the runners ListRunners answers from now on, and a ListRunners reply after ms.
     void setRunners(const QList<LibraryRunner> &runners) { m_runners = runners; }
     void listRunnersDelayed(int ms);
@@ -171,6 +174,7 @@ private:
     QHash<QString, qint64> m_playRecord;
     QList<LibraryItem> m_items; // every installed item, Steam ones included
     QList<LibraryRunner> m_runners;
+    QStringList m_imageApps;
     QMap<QString, QMap<QString, QString>> m_choices; // profile -> item id -> choice
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"

@@ -327,6 +327,9 @@ public:
     // RUY-959. listRunners answers with runnersListed; the choice calls with their own signals.
     // `status` is a Library1 status string ("ok", "unknown", "not_play", "invalid", "failed").
     virtual void listRunners() = 0;
+    // RUY-1877: the apps of the image's own installation (Library1 InstalledApps); answers with imageAppsListed, and an
+    // answer that failed says nothing. The backend asks again by itself when Library1 says they may have changed.
+    virtual void listImageApps() = 0;
     virtual void getRunnerChoice(const QString &profile, const QString &id) = 0;
     virtual void setRunnerChoice(const QString &profile, const QString &id, const QString &choice) = 0;
     virtual void resolveRunner(const QString &id, const QString &choice) = 0;
@@ -369,6 +372,7 @@ signals:
     void itemsChanged();
     void rescanFinished();
     void runnersListed(const QList<LibraryRunner> &runners);
+    void imageAppsListed(const QStringList &appIds);
     void runnerChoiceAnswered(const QString &profile, const QString &id, const QString &status, const QString &choice);
     void runnerChoiceSet(const QString &profile, const QString &id, const QString &choice, const QString &status);
     // resolution: all "" unless status is "ok".
@@ -409,6 +413,13 @@ protected:
         if (acceptRunners(request))
             emit runnersListed(runners);
     }
+    // InstalledApps replies, the same way.
+    quint64 beginImageAppsRequest() { return m_imageAppsSeq.begin(); }
+    void deliverImageApps(quint64 request, const QStringList &appIds)
+    {
+        if (m_imageAppsSeq.accept(request))
+            emit imageAppsListed(appIds);
+    }
     // GetHome replies, the same way; a failure is reported too (and an older reply after it is stale).
     quint64 beginHomeRequest() { return m_homeSeq.begin(); }
     void deliverHome(quint64 request, const QString &profile, const QString &status, const LibraryHome &home)
@@ -428,6 +439,7 @@ protected:
 private:
     RequestSequence m_listSeq;
     RequestSequence m_runnersSeq;
+    RequestSequence m_imageAppsSeq;
     RequestSequence m_homeSeq;
     RequestSequence m_matchSeq;
 };

@@ -9,8 +9,7 @@ import RuyaPlatform
 // `list` is what the tab shows, in its order: the import jobs that run (queued, running, paused: they are one to
 // the player), newest first, then the last `keptFinished` finished ones, newest first. The door also reports the
 // collection's move jobs (kind "rom-move"): they are in no list of this tab. A record is the door's
-// ManageJob in the names of QML, with the figures as numbers and `percent` worked out when the service does not
-// know it (GameData1 sends 0 until a job ends; the bytes say how far it is).
+// ManageJob in the names of QML, with the figures as numbers.
 //
 // Every reply is matched to the call that asked for it (RomLibrary's rule): a ListJobs reply to an older call than
 // the newest is dropped. A CancelJob reply is one per call: its job's id is kept with the call number, and the
@@ -61,20 +60,15 @@ QtObject {
         return list.find(j => j.jobId === jobId) ?? null
     }
 
-    // Whether CancelJob stops this job (null: no such job): it runs and the drive is still read. Once the files are
-    // copied in (phase "copy") the call answers "ok" and changes nothing (Platform1.xml CancelJob).
+    // Whether CancelJob stops this job (null: no such job): it runs and the drive is still looked at or copied from. Once
+    // the games are put into the library (phase "add") the call answers "ok" and changes nothing (Platform1.xml CancelJob).
     function stoppable(job) {
-        return job !== null && job.state === "running" && job.phase === "scan"
+        return job !== null && job.state === "running" && job.phase !== "add"
     }
 
     // One ManageJob as the list keeps it. `state` is "running" for every state that has not ended: the player has
     // no use for the difference between queued, running and paused.
     function ofJob(record) {
-        const done = Number(record.bytes_done ?? 0)
-        const total = Number(record.bytes_total ?? 0)
-        let percent = Number(record.percent ?? 0)
-        if (percent <= 0 && total > 0)
-            percent = Math.min(99, Math.floor(done * 100 / total))       // 100 is the service's word for ended ok
         return {
             jobId: String(record.id),
             kind: String(record.kind ?? ""),
@@ -83,13 +77,14 @@ QtObject {
             status: String(record.status ?? ""),
             reason: String(record.reason ?? ""),
             phase: String(record.phase ?? ""),
-            percent: percent,
-            bytesDone: done,
-            bytesTotal: total,
+            percent: Number(record.percent ?? 0),
+            bytesDone: Number(record.bytes_done ?? 0),
+            bytesTotal: Number(record.bytes_total ?? 0),
             rate: Number(record.rate_bps ?? 0),
             eta: Number(record.eta_s ?? 0),
             started: Number(record.started ?? 0),
             finished: Number(record.finished ?? 0),
+            bytesAdded: Number(record.bytes_added ?? 0),
             mine: record.mine === true
         }
     }

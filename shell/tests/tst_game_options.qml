@@ -569,6 +569,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
             compare(lastToast().text, "Chosen for all profiles")
+            verify(lastToast().answersPlayer, "it shows over the app the manager's door opens it on, too (RUY-1877)")
             compare(storedSpy.count, 1, "nothing more stored")
             verify(p.shown)
         }

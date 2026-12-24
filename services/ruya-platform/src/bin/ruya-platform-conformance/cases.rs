@@ -2883,13 +2883,13 @@ pub const CASES: &[Case] = &[
                 0,
                 &[
                     format!("ManageResponse {request} ok {job}"),
-                    format!("JobChanged {job}:running:true:0,0,0,0"),
+                    format!("JobChanged {job}:running:true:0,0,0,0,0"),
                 ],
             )?;
             let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
             if !jobs
                 .split('|')
-                .any(|w| w == format!("{job}:running:true:0,0,0,0"))
+                .any(|w| w == format!("{job}:running:true:0,0,0,0,0"))
             {
                 return Err(format!("ListJobs: {jobs}, expected {job} running and mine"));
             }
@@ -2909,13 +2909,17 @@ pub const CASES: &[Case] = &[
             ctx.signal(
                 &mut m,
                 0,
-                &format!("JobChanged {job}:finished:true:0,0,0,0"),
+                &format!("JobChanged {job}:finished:true:0,0,0,0,0"),
             )?;
             // What an import did is counted once it has finished, in the signal and in the list.
             let job = ctx.start_job(PROFILE)?;
-            ctx.signal(&mut m, 0, &format!("JobChanged {job}:running:true:0,0,0,0"))?;
+            ctx.signal(
+                &mut m,
+                0,
+                &format!("JobChanged {job}:running:true:0,0,0,0,0"),
+            )?;
             ctx.mock_ok("FinishJob", &(job.as_str(), "ok"))?;
-            let ended = format!("{job}:finished:true:3,1,4,2");
+            let ended = format!("{job}:finished:true:3,1,4,2,5200000000");
             ctx.signal(&mut m, 0, &format!("JobChanged {ended}"))?;
             let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
             if !jobs.split('|').any(|w| w == ended) {
@@ -3184,7 +3188,7 @@ pub const CASES: &[Case] = &[
             ctx.signal(
                 &mut m,
                 0,
-                &format!("JobChanged {theirs}:running:false:0,0,0,0"),
+                &format!("JobChanged {theirs}:running:false:0,0,0,0,0"),
             )?;
             let cancel_theirs = format!("cancel-job 0 {theirs}");
             ctx.as_standard(|| {
@@ -3192,7 +3196,7 @@ pub const CASES: &[Case] = &[
                 let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
                 if !jobs
                     .split('|')
-                    .any(|w| w == format!("{theirs}:running:false:0,0,0,0"))
+                    .any(|w| w == format!("{theirs}:running:false:0,0,0,0,0"))
                 {
                     return Err(format!("ListJobs: {jobs}, expected {theirs} still running"));
                 }
@@ -3201,14 +3205,14 @@ pub const CASES: &[Case] = &[
                 ctx.signal(
                     &mut m,
                     0,
-                    &format!("JobChanged {mine}:running:true:0,0,0,0"),
+                    &format!("JobChanged {mine}:running:true:0,0,0,0,0"),
                 )?;
                 let cancel = format!("cancel-job 0 {mine}");
                 ctx.roms(&mut m, &cancel, CANCEL_JOB, Status::Ok)?;
                 ctx.signal(
                     &mut m,
                     0,
-                    &format!("JobChanged {mine}:finished:true:0,0,0,0"),
+                    &format!("JobChanged {mine}:finished:true:0,0,0,0,0"),
                 )
             })?;
             // An admin cancels any job.
@@ -3216,7 +3220,7 @@ pub const CASES: &[Case] = &[
             ctx.signal(
                 &mut m,
                 0,
-                &format!("JobChanged {theirs}:finished:false:0,0,0,0"),
+                &format!("JobChanged {theirs}:finished:false:0,0,0,0,0"),
             )
         },
     },
@@ -3300,7 +3304,7 @@ pub const CASES: &[Case] = &[
                     0,
                     &[
                         format!("ManageResponse {request} ok {job}"),
-                        format!("JobChanged {job}:running:true:0,0,0,0"),
+                        format!("JobChanged {job}:running:true:0,0,0,0,0"),
                     ],
                 )?;
                 ctx.roms(
@@ -3312,7 +3316,7 @@ pub const CASES: &[Case] = &[
                 ctx.signal(
                     &mut m,
                     0,
-                    &format!("JobChanged {job}:finished:true:0,0,0,0"),
+                    &format!("JobChanged {job}:finished:true:0,0,0,0,0"),
                 )
             })();
             ctx.set_import_available(false)?;

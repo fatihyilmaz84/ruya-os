@@ -47,6 +47,10 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
             m_runners.append(r.toVariant());
         emit runnersChanged();
     });
+    connect(m_backend.get(), &LibraryBackend::imageAppsListed, this, [this](const QStringList &appIds) {
+        m_imageApps = appIds;
+        findConsoleApps();
+    });
     // The choice answers are the signed-in profile's: one asked for (or changed for) a profile that is not
     // in front any more is dropped, as NotificationCentre drops another profile's list.
     connect(m_backend.get(), &LibraryBackend::runnerChoiceAnswered, this,
@@ -118,6 +122,7 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
             });
     m_backend->listItems(m_profile);
     m_backend->listRunners();
+    m_backend->listImageApps();
 }
 
 Library::~Library() = default;
@@ -322,6 +327,24 @@ void Library::rebuild(bool listed)
     m_apps = apps;
     m_recent = recent;
     emit itemsChanged();
+    findConsoleApps();
+}
+
+void Library::findConsoleApps()
+{
+    QStringList found;
+    for (const LibraryItem &i : std::as_const(m_listed)) {
+        if (i.kind != QLatin1String("app"))
+            continue;
+        for (const QString &app : std::as_const(m_imageApps)) {
+            if (i.id == QLatin1String("flatpak:") + app)
+                found.append(i.id);
+        }
+    }
+    if (found == m_consoleApps)
+        return;
+    m_consoleApps = found;
+    emit consoleAppsChanged();
 }
 
 QString Library::installationOf(const QString &game) const
@@ -435,6 +458,12 @@ std::optional<PlayWithAnswer> Library::mockPlayWith(const QString &profile, cons
 void Library::resolveRunner(const QString &id, const QString &choice)
 {
     m_backend->resolveRunner(installationOf(id), choice);
+}
+
+void Library::mockSetImageApps(const QStringList &appIds)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setImageApps(appIds);
 }
 
 void Library::mockSetRunners(const QVariantList &runners, int ms)

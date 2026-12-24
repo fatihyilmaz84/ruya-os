@@ -189,7 +189,7 @@
     </method>
 
     <!-- The mock's running import job `job` ends with `status` ("ok", "failed" or "cancelled";
-         an "ok" adds nothing to the collection, its record counts fixed examples: added 3,
+         an "ok" adds nothing to the collection, its record counts fixed examples: added 3, bytes_added 5200000000,
          duplicates 1, not_games 4, problems 2; a failed or cancelled one counts 0, where a real one
          counts what it reached): JobChanged with its final state. "ok",
          "invalid-argument", "not-found" (no such job, or it has finished). -->

@@ -747,10 +747,14 @@ const MOCK_FREE: u64 = 64 << 30;
 /// FinishJob); every other job counts nothing.
 const MOCK_IMPORTED: ImportCounts = ImportCounts {
     added: 3,
+    bytes_added: 5_200_000_000,
     duplicates: 1,
     not_games: 4,
     problems: 2,
 };
+
+/// The bytes of the mock's imports: one large file.
+const MOCK_IMPORT_BYTES: u64 = 7_800_000_000;
 
 /// Seconds since the epoch, now.
 fn epoch_now() -> i64 {
@@ -772,12 +776,21 @@ impl MockJob {
             state: self.state,
             status: self.status.clone(),
             reason: String::new(),
-            phase: if done { "copy" } else { "scan" },
-            percent: if self.status == STATUS_OK { 100 } else { 0 },
-            bytes_done: 0,
-            bytes_total: 0,
-            rate_bps: 0,
-            eta_s: 0,
+            // One large file, a part of it copied while it runs.
+            phase: if self.status == STATUS_OK {
+                "add"
+            } else {
+                "copy"
+            },
+            percent: if self.status == STATUS_OK { 100 } else { 15 },
+            bytes_done: if self.status == STATUS_OK {
+                MOCK_IMPORT_BYTES
+            } else {
+                MOCK_IMPORT_BYTES * 15 / 100
+            },
+            bytes_total: MOCK_IMPORT_BYTES,
+            rate_bps: if done { 0 } else { 24_000_000 },
+            eta_s: if done { 0 } else { 277 },
             position: 0,
             resumable: false,
             started: self.started,

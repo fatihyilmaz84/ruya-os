@@ -400,9 +400,10 @@ FocusScope {
             sheet.sending = false
             if (status === "ok") {
                 const label = sheet.driveLabel
+                // The ROM Manager's own request: it is in front, so where to follow the import is no news.
+                const where = sheet.local ? qsTr("Follow it in ROM Manager.") : ""
                 if (sheet.leave("ok", job))
-                    Notifications.showNamed(NamedToasts.importingFrom, label, "info", "", "usb",
-                                            qsTr("Follow it in ROM Manager."))
+                    Notifications.showNamed(NamedToasts.importingFrom, label, "info", "", "usb", where, { answersPlayer: true })
                 return
             }
             sheet.importStatus = status
