@@ -1220,6 +1220,63 @@ fn a_list_tells_each_app_its_games_slots_and_versions() {
     assert_eq!(lines[0]["versions"].as_array().map(Vec::len), Some(1));
 }
 
+/// Above what is read together, the longest line is told in short and the others stay whole.
+#[test]
+fn an_app_that_says_too_much_loses_its_own_list_alone() {
+    use crate::run::Lines;
+    use ruya_saves_format::answer::{App, LeftOut};
+    let line = |app: &str, versions: u64| App {
+        app: app.to_owned().into(),
+        journal: false,
+        games: Vec::new(),
+        versions: (1..=versions)
+            .rev()
+            .map(|n| ruya_saves_format::answer::Version {
+                version: ruya_saves_format::names::version_name(n, &"0".repeat(32)).into(),
+                damaged: true,
+                ..Default::default()
+            })
+            .collect(),
+        bytes: 9,
+        stays: 8,
+        full: true,
+        left_out: LeftOut::default(),
+    };
+    let mut lines = Lines::new(3_000);
+    let small = serde_json::to_string(&line("org.example.B", 2)).unwrap();
+    for (app, versions) in [
+        ("org.example.A", 12),
+        ("org.example.B", 2),
+        ("org.example.C", 20),
+    ] {
+        lines.add(line(app, versions)).unwrap();
+        assert!(lines.bytes <= 3_000);
+    }
+    let sum: usize = lines.lines.iter().map(|(line, _)| line.len() + 1).sum();
+    assert_eq!(sum, lines.bytes);
+    let whole: Vec<bool> = lines
+        .lines
+        .iter()
+        .map(|(l, _)| !l.contains(r#""versions":[]"#))
+        .collect();
+    assert_eq!(
+        whole,
+        [true, true, false],
+        "the longest, and no more than needed"
+    );
+    assert_eq!(lines.lines[1].0, small);
+    let mut text: String = lines
+        .lines
+        .iter()
+        .map(|(line, _)| format!("{line}\n"))
+        .collect();
+    text.push_str("{\"end\":true,\"apps\":3,\"left_out\":false}\n");
+    let list = ruya_saves_format::answer::read_list(text.as_bytes()).expect("it is read");
+    let short = &list.apps[2];
+    assert!(short.left_out.versions && !short.left_out.games && short.full);
+    assert_eq!((short.bytes, short.stays), (9, 8));
+}
+
 #[test]
 fn a_list_works_without_any_folder() {
     let lines = listed(&Folders::default(), &Folders::default());

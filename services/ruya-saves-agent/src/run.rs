@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use ruya_flatpak::valid_session_app_id;
 use ruya_fs::Space;
-use ruya_saves_format::answer::{App, Done, End, LeftOut, Made, Status};
+use ruya_saves_format::answer::{App, Done, End, LeftOut, Made, Status, MAX_LIST};
 use ruya_saves_format::files::Files;
 use ruya_saves_format::limits::profile_limit;
 use ruya_saves_format::manifest::Build;
@@ -42,6 +42,9 @@ struct Room {
     stays: u64,
     full: bool,
 }
+
+/// More than the last line of a `list` takes.
+const END_BYTES: usize = 1 << 10;
 
 fn print(out: Out, line: &impl Serialize) -> io::Result<()> {
     out(&serde_json::to_string(line)?)
@@ -101,8 +104,53 @@ fn done(written: Written, versions: &[Stored], room: Room, left_out: LeftOut) ->
     }
 }
 
+/// The lines of a `list`, no more together than its reader takes. When they are, the longest is told in short, then
+/// the next one: an app that says very much loses its own list and never another's.
+pub(crate) struct Lines {
+    max: usize,
+    pub(crate) bytes: usize,
+    /// Each with its short form.
+    pub(crate) lines: Vec<(String, String)>,
+}
+
+impl Lines {
+    pub(crate) fn new(max: usize) -> Lines {
+        Lines {
+            max,
+            bytes: 0,
+            lines: Vec::new(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, app: App<'_>) -> io::Result<()> {
+        let line = serde_json::to_string(&app)?;
+        let short = App {
+            games: Vec::new(),
+            versions: Vec::new(),
+            left_out: LeftOut {
+                games: app.left_out.games || !app.games.is_empty(),
+                versions: app.left_out.versions || !app.versions.is_empty(),
+                ..app.left_out
+            },
+            ..app
+        };
+        self.bytes += line.len() + 1;
+        self.lines.push((line, serde_json::to_string(&short)?));
+        while self.bytes > self.max {
+            let longest = self.lines.iter_mut().max_by_key(|(line, _)| line.len());
+            let Some((line, short)) = longest.filter(|(line, short)| short.len() < line.len())
+            else {
+                break;
+            };
+            self.bytes -= line.len() - short.len();
+            *line = std::mem::take(short);
+        }
+        Ok(())
+    }
+}
+
 /// `list`: one line for each app that has saves, versions or a journal, then the end. One app at a time
-/// is looked at and printed, each under its own limits, so none takes the place of another. Nothing of an
+/// is looked at, each under its own limits, so none takes the place of another. Nothing of an
 /// app in `skip` is opened.
 pub fn list(
     apps: &impl Apps,
@@ -131,13 +179,16 @@ pub fn list(
     }
     ids.sort();
     ids.dedup();
-    let mut printed = 0;
+    let mut lines = Lines::new(MAX_LIST - END_BYTES);
     for id in &ids {
-        printed += usize::from(list_app(id, apps, stores, clock, out)?);
+        list_app(id, apps, stores, clock, &mut lines)?;
+    }
+    for (line, _) in &lines.lines {
+        out(line)?;
     }
     let end = End {
         end: true,
-        apps: printed,
+        apps: lines.lines.len(),
         left_out,
         limit: limit(stores).or_else(|| limit(apps)),
     };
@@ -155,14 +206,14 @@ fn limit(folders: &impl Apps) -> Option<u64> {
     }
 }
 
-/// Prints the line of one app; `false` when it has nothing to tell.
+/// Adds the line of one app, when it has anything to tell.
 fn list_app(
     id: &str,
     apps: &impl Apps,
     stores: &impl Apps,
     clock: Clock,
-    out: Out,
-) -> io::Result<bool> {
+    lines: &mut Lines,
+) -> io::Result<()> {
     let (app, store) = (apps.open(id), stores.open(id));
     let mut unreadable = app.is_err() || store.is_err();
     let live = match app {
@@ -185,10 +236,10 @@ fn list_app(
     seen.tell(&mut left_out);
     if live.games.is_empty() && versions.is_empty() && !journal && !its_room.full && !left_out.any()
     {
-        return Ok(false);
+        return Ok(());
     }
     let games = live.games.iter();
-    let line = App {
+    lines.add(App {
         app: id.into(),
         journal,
         games: games
@@ -199,9 +250,7 @@ fn list_app(
         stays: its_room.stays,
         full: its_room.full,
         left_out,
-    };
-    print(out, &line)?;
-    Ok(true)
+    })
 }
 
 /// A verb that writes, in the store of the app it names. `app` is the app's folder, for `version` only;
