@@ -1,4 +1,5 @@
 #include "DBusSessionBackend.h"
+#include "../common/DBusRead.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -83,18 +84,10 @@ DBusSessionBackend::DBusSessionBackend(QObject *parent)
 void DBusSessionBackend::refresh()
 {
     const quint64 request = beginListing();
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListRunning"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-            deliverListing(request, parseRunning(reply.arguments().constFirst().value<QDBusArgument>()));
-            return;
-        }
-        qWarning("ruya-shell: Session1 ListRunning failed: %s", qPrintable(reply.errorMessage()));
-        failListing(request);
-    });
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListRunning")), 0,
+        [this, request](const QDBusArgument &list) { deliverListing(request, parseRunning(list)); },
+        [this, request] { failListing(request); });
 }
 
 void DBusSessionBackend::launch(const QString &appId, const QString &profile)

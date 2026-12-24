@@ -5,6 +5,8 @@
 #include <QSet>
 #include <QTimer>
 
+#include <functional>
+
 // In-memory ruya-play (the service is RUY-100, not built yet): follows api/dbus/org.ruyaos.Play1.xml,
 // method statuses and job statuses included. One drive ("vol-stick", "Game disk") with 13 packages, each
 // a fixture for one outcome:
@@ -82,6 +84,8 @@ public:
     void loseService();
     // A ListJobs answered (the table as it is now) after `ms`, and one that fails.
     void listJobsDelayed(int ms);
+    // One answered (the table as it is now) between the next ending job's last record and its JobFinished.
+    void listJobsAsAJobEnds();
     void listJobsFailing();
     // The service is back: read the sources and the job table again.
     void regainService();
@@ -137,6 +141,7 @@ private:
     QSet<QString> m_running; // manifest ids of the apps that run
     QTimer m_timer;
     int m_stepMs = 100;
+    std::function<void()> m_answerAsAJobEnds;
     int m_jobCounter = 0;
     bool m_mounted = true;
     bool m_developerMode = false;

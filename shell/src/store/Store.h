@@ -91,8 +91,8 @@ public:
     // Reads one app's permissions (and what its update adds) from the service and merges them into
     // the records held; answers with appLoaded or appLoadFailed. The app page calls it when it opens.
     Q_INVOKABLE void loadApp(const QString &appId);
-    // Why the app's last job ended as it did, in the job record's words (Store1 `reason`), "" for most; known when
-    // jobFinished arrives.
+    // Why the app's last job ended as it did, in the job record's words (Store1 `reason`: "interrupted", "override-full"),
+    // "" for most; known when jobFinished arrives.
     Q_INVOKABLE QString endReason(const QString &appId) const { return m_endReasons.value(appId); }
     // The record of an app from the catalogue, or an empty object. A hash lookup, cheap enough for
     // every card of a page (T-377).
@@ -163,9 +163,13 @@ public:
     // The same, but the shell tracks the jobs (it started them): the job table says how they ended.
     Q_INVOKABLE void mockEndJobsUnheard(const QString &status);
     // The job table has one more finished job of an app, run by another client (after the others).
-    Q_INVOKABLE void mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status);
+    // `heard`: the shell hears how it ends, and never heard of its start.
+    Q_INVOKABLE void mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard = false);
     // A job-table read whose reply arrives after ms, and how many such replies are still due.
     Q_INVOKABLE void mockListJobsDelayed(int ms);
+    // A job-table read (the table as it is now) whose reply arrives as the next job ends: after its last record, before its
+    // JobFinished.
+    Q_INVOKABLE void mockListJobsAsAJobEnds();
     Q_INVOKABLE int mockPendingJobLists() const;
     // A job-table read whose call fails.
     Q_INVOKABLE void mockListJobsFailing();

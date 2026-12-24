@@ -30,7 +30,8 @@ class Session : public SessionSignals
     Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
     // `known` is false only because the shell reads a known list again after an app started or exited: the answer is on
     // its way, and a surface need not say that it does not know. False again when that read ends: with its answer, or with
-    // its failure, also when another one was sent meanwhile (a service that hangs: the D-Bus call's own timeout, 25 s), and from a refresh() on.
+    // its failure, also when another one was sent meanwhile (a service that hangs: the D-Bus call's own timeout, 25 s), and
+    // from a refresh() on.
     Q_PROPERTY(bool catchingUp READ isCatchingUp NOTIFY knownChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 

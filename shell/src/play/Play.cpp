@@ -324,6 +324,12 @@ void Play::mockListJobsDelayed(int ms)
         mock->listJobsDelayed(ms);
 }
 
+void Play::mockListJobsAsAJobEnds()
+{
+    if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))
+        mock->listJobsAsAJobEnds();
+}
+
 void Play::mockListJobsFailing()
 {
     if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))

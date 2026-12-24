@@ -83,10 +83,10 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &StoreBackend::recordChanged, this, [this](const StoreJob &record) {
         m_queue.changed(record);
-        if (record.state != QLatin1String("finished"))
-            m_endReasons.remove(record.appId);
-        else if (!record.reason.isEmpty())
+        if (record.state == QLatin1String("finished") && !record.reason.isEmpty())
             m_endReasons.insert(record.appId, record.reason);
+        else
+            m_endReasons.remove(record.appId);
         emit queueChanged();
     });
     connect(m_backend.get(), &StoreBackend::jobsKnownChanged, this, &Store::knownChanged);
@@ -524,10 +524,16 @@ void Store::mockEndJobsUnheard(const QString &status)
         mock->endJobsUnheard(status);
 }
 
-void Store::mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status)
+void Store::mockRecordFinishedJob(const QString &appId, const QString &kind, const QString &status, bool heard)
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
-        mock->recordFinishedJob(appId, kind, status);
+        mock->recordFinishedJob(appId, kind, status, heard);
+}
+
+void Store::mockListJobsAsAJobEnds()
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->listJobsAsAJobEnds();
 }
 
 void Store::mockListJobsFailing()

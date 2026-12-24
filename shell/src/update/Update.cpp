@@ -21,7 +21,14 @@ Update::Update(std::unique_ptr<UpdateBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &UpdateBackend::jobChanged, this, &Update::setJob);
     connect(m_backend.get(), &UpdateBackend::jobKnownChanged, this, &Update::knownChanged);
-    connect(m_backend.get(), &UpdateBackend::serviceLost, this, [this] { setJob({}); });
+    connect(m_backend.get(), &UpdateBackend::serviceLost, this, [this] {
+        setJob({});
+        // The check or download went with the service; what is staged or available stays.
+        if (m_status.state == QLatin1String("checking") || m_status.state == QLatin1String("downloading")) {
+            m_status.state = QStringLiteral("idle");
+            emit statusChanged();
+        }
+    });
     connect(m_backend.get(), &UpdateBackend::requestFinished, this, &Update::requestFinished);
     m_backend->refresh();
 }

@@ -10,10 +10,11 @@ import RuyaShell
 //     idle rule and the play ledger are based on.
 //   - `quietSeconds`: the same, but time during which something holds the console awake (an
 //     `IdleInhibit` reason: an app's Wayland idle-inhibitor, a job of the Store,
-//     of a `.play` package or of a ROM import, an update being fetched, audio playing) counts as activity. The countdown of the stages below runs on this one, so
-//     "nothing idles while something is going on" is a single rule. One exception (RUY-562):
-//     audio holds "screen off" and "sleep" but not the saver, which runs on its own countdown
-//     (`lastSaverBusyMs`) that every holder but audio keeps at zero.
+//     of a `.play` package or of a ROM import, an update being fetched, audio playing) counts as
+//     activity. The countdown of the stages below runs on this one, so "nothing idles while
+//     something is going on" is a single rule. One exception (RUY-562): audio holds "screen off" and
+//     "sleep" but not the saver, which runs on its own countdown (`lastSaverBusyMs`) that every
+//     holder but audio keeps at zero.
 //   - `stage`: "active" -> "saver" -> "off" -> "sleep", entered when `quietSeconds` reaches the
 //     times of DeviceSettings (Off/never = 0 skips a stage). A stage is only ever left by input
 //     (`noteInput()`), or by the machine having been asleep (a resume).

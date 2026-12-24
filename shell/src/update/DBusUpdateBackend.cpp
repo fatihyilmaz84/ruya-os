@@ -1,4 +1,5 @@
 #include "DBusUpdateBackend.h"
+#include "../common/DBusRead.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -81,18 +82,9 @@ void DBusUpdateBackend::getRecord(const QString &method, int index,
                                   const std::function<void(const QVariantMap &)> &deliver,
                                   const std::function<void()> &failed)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, method);
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [method, index, deliver, failed](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage message = w->reply();
-        if (message.type() != QDBusMessage::ReplyMessage || message.arguments().size() <= index) {
-            qWarning("ruya-shell: Update1 %s failed: %s", qPrintable(method), qPrintable(w->error().message()));
-            failed();
-            return;
-        }
-        deliver(parseDict(message.arguments().at(index).value<QDBusArgument>()));
-    });
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, method), index,
+        [deliver](const QDBusArgument &record) { deliver(parseDict(record)); }, failed);
 }
 
 void DBusUpdateBackend::refreshStatus()

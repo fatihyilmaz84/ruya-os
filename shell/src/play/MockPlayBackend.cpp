@@ -1,6 +1,7 @@
 #include "MockPlayBackend.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 const QString DriveId = QStringLiteral("vol-stick");
@@ -682,6 +683,8 @@ void MockPlayBackend::finish(const Job &job, const QString &status, const QStrin
     while (m_finishedJobs.size() > 20)
         m_finishedJobs.removeFirst();
     jobBook().onChanged(m_finishedJobs.last());
+    if (const auto answer = std::exchange(m_answerAsAJobEnds, nullptr))
+        answer();
     jobBook().onFinished(job.jobId, status);
 }
 
@@ -710,6 +713,12 @@ void MockPlayBackend::listJobsDelayed(int ms)
     const quint64 request = jobBook().listSent();
     const QList<StoreJob> table = jobTable();
     QTimer::singleShot(ms, this, [this, request, table] { jobBook().listAnswered(request, table); });
+}
+
+void MockPlayBackend::listJobsAsAJobEnds()
+{
+    const quint64 request = jobBook().listSent();
+    m_answerAsAJobEnds = [this, request, table = jobTable()] { jobBook().listAnswered(request, table); };
 }
 
 void MockPlayBackend::listJobsFailing()

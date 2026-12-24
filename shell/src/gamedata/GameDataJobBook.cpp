@@ -72,11 +72,7 @@ void GameDataJobBook::changed(const GameDataJob &job)
 
 const GameDataJob *GameDataJobBook::find(const QString &id) const
 {
-    for (const GameDataJob &job : m_jobs) {
-        if (job.id() == id)
-            return &job;
-    }
-    return nullptr;
+    return findJob(m_jobs, id);
 }
 
 void GameDataJobBook::clear()
@@ -86,14 +82,6 @@ void GameDataJobBook::clear()
 
 void GameDataJobBook::apply(const GameDataJob &job)
 {
-    const QString id = job.id();
-    if (id.isEmpty())
-        return;
-    for (GameDataJob &known : m_jobs) {
-        if (known.id() == id) {
-            known = job;
-            return;
-        }
-    }
-    m_jobs.append(job); // a new job is the newest
+    if (!job.id().isEmpty())
+        putJob(m_jobs, job);
 }

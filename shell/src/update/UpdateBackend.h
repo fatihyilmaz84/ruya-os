@@ -58,7 +58,8 @@ signals:
     void jobChanged(const QVariantMap &job);
     // jobKnown() changed (after jobChanged).
     void jobKnownChanged();
-    // The service's bus name lost its owner: a job that ran is cut off, and what became of it is not known.
+    // The service's bus name lost its owner: a check or a job that ran is cut off, and what became of
+    // it is not known.
     void serviceLost();
     // method: "check" | "download" | "pauseDownload" | "resumeDownload" | "cancelDownload" |
     // "rollback" | "setChannel" | "setAutoRestart"; status: see the XML header ("ok", "busy",
@@ -99,6 +100,7 @@ protected:
     }
     void loseService()
     {
+        m_statusSeq.lose();
         m_jobSeq.lose();
         announceJobKnown();
         emit serviceLost();

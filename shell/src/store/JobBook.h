@@ -17,7 +17,7 @@ struct StoreJob
     QString kind;   // "install" | "remove" | "update" | "rollback" (Play: "install" | "verify" | "remove")
     QString state;  // "queued" | "running" | "paused" | "finished"
     QString status; // "" unless finished: "ok", "failed", "cancelled", ...
-    QString reason; // "" | "interrupted" | "playing" | "restarted"
+    QString reason; // "" | "interrupted" | "playing" | "restarted" | "override-full"
     uint percent = 0;
     QString phase;
     QString title;  // the app's name ("" = not known)
@@ -90,7 +90,8 @@ struct StoreJob
 //    once the reply maps the id.
 //  - A ListJobs reply is a snapshot from before some signals that reached the shell first: while a
 //    list is pending every signal is logged, and the reply is brought up to date with the ones
-//    that arrived after the request was sent (a job that finished meanwhile is not "running").
+//    that arrived after the request was sent (a job that finished meanwhile is not "running", one
+//    that started meanwhile is in it).
 //  - A job the table lists as running becomes tracked (its later signals map to its app); a
 //    tracked job the table lists as finished, whose JobFinished never reached the shell, is
 //    reported finished instead of being forgotten silently.

@@ -437,6 +437,51 @@ Item {
             }
         }
 
+        // ---- a job that starts or ends while the table is read ----------------------------------------------------
+
+        function test_a_read_misses_no_job_data() { return [{ tag: "Store" }, { tag: "Play" }] }
+        function startInstall(service) {
+            if (service === Store)
+                Store.install(racer)
+            else
+                Play.install(Play.mockPath("starhopper"), true)
+        }
+        // It starts after the table was made: the late answer does not take it away.
+        function test_a_read_misses_no_job(data) {
+            const of = data.tag === "Store" ? Store : Play
+            of.mockPauseJobs(true)
+            of.mockListJobsDelayed(150)
+            startInstall(of)
+            compare(of.queue.length, 1)
+            const id = of.queue[0].id
+            tryVerify(() => of.known, 2000, "the older table came")
+            compare(of.queue.map(j => j.id), [id])
+            verify(RunningWork.asks("restart") && RunningWork.asks("suspend"))
+            of.mockPauseJobs(false)
+            tryVerify(() => of.queue.length === 0, 5000, "it ends as ever")
+            verify(!RunningWork.asks("restart"))
+        }
+        function test_a_read_keeps_no_ended_job_data() { return test_a_read_misses_no_job_data() }
+        // Its last record arrives, then a table in which it still runs, then its JobFinished.
+        function test_a_read_keeps_no_ended_job(data) {
+            const of = data.tag === "Store" ? Store : Play
+            const told = []
+            const ended = (key, status) => told.push(status + ", " + of.queue.length + " left")
+            const read = () => told.push("the table")
+            startInstall(of)
+            tryVerify(() => of.queue.some(j => j.state === "running"), 2000)
+            of.mockListJobsAsAJobEnds()
+            of.jobFinished.connect(ended)
+            of.knownChanged.connect(read)
+            tryVerify(() => of.known, 5000, "the older table came")
+            of.jobFinished.disconnect(ended)
+            of.knownChanged.disconnect(read)
+            compare(told, ["the table", "ok, 0 left"], "one end, told by JobFinished")
+            compare(of.queue, [])
+            compare(Object.keys(of.jobs), [])
+            verify(!RunningWork.asks("restart"))
+        }
+
         // ---- Play.queue ------------------------------------------------------------------------------------------
 
         // The running job first, then the waiting ones by position; empty when the service goes, its table when it is back.

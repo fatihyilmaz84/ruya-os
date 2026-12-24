@@ -111,6 +111,8 @@ public:
     Q_INVOKABLE void mockServiceRegained();
     // A read of the job table whose answer (the table as it is now) comes after `ms`, and one that fails.
     Q_INVOKABLE void mockListJobsDelayed(int ms);
+    // One whose answer (the table as it is now) comes as the next job ends: after its last record, before its JobFinished.
+    Q_INVOKABLE void mockListJobsAsAJobEnds();
     Q_INVOKABLE void mockListJobsFailing();
     // The shell restarted while jobs ran: the facade forgets which job is whose and reads the service's table.
     Q_INVOKABLE void mockRestartShell();

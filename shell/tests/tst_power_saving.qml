@@ -431,6 +431,24 @@ Item {
             Update.mockResumeDownload()
             tryVerify(() => IdleInhibit.reasons.indexOf("update") < 0, 5000)
         }
+        // ... and lets go when ruya-update is lost, for good: an answer to a question from before the loss does not count.
+        function test_a_lost_update_service_lets_go() {
+            Update.mockSetUpdateExists(true)
+            Update.mockPauseDownloadAt(50)
+            Update.check()
+            tryVerify(() => Update.available !== "", 5000)
+            const offered = Update.available
+            Update.download()
+            tryVerify(() => Update.job.percent === 50 && IdleInhibit.reasons.indexOf("update") >= 0, 3000)
+            Update.mockRefreshDelayed(100)
+            Update.mockServiceLost()
+            compare(Update.state, "idle")
+            compare(Update.available, offered, "what was found stays")
+            verify(IdleInhibit.reasons.indexOf("update") < 0, "let go with the service")
+            tryVerify(() => Update.mockPendingReplies() === 0, 2000)
+            verify(IdleInhibit.reasons.indexOf("update") < 0, "the old answer")
+            compare(Update.state, "idle")
+        }
 
         // RUY-562: audio lets the saver start, and holds only the screen-off and sleep steps.
         function test_audio_playing_lets_the_saver_start_but_holds_screen_off_and_sleep() {

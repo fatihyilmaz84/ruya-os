@@ -1,4 +1,5 @@
 #include "DBusStoreBackend.h"
+#include "../common/DBusRead.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -179,35 +180,19 @@ void DBusStoreBackend::refresh()
     // InstalledChanged can arrive before the reply of the call that caused it, and the service
     // answers concurrently, so two replies can arrive out of order: the newest one wins.
     const quint64 request = beginInstalledRequest();
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListInstalled"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Store1 ListInstalled failed: %s", qPrintable(reply.errorMessage()));
-            acceptInstalled(request); // a failure is an outcome too: an older reply after it is stale
-            return;
-        }
-        deliverInstalled(request, parseApps(reply.arguments().constFirst().value<QDBusArgument>()));
-    });
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListInstalled")), 0,
+        [this, request](const QDBusArgument &list) { deliverInstalled(request, parseApps(list)); },
+        [this, request] { acceptInstalled(request); });
 }
 
 void DBusStoreBackend::listJobs()
 {
     const quint64 request = jobBook().listSent();
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListJobs"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Store1 ListJobs failed: %s", qPrintable(reply.errorMessage()));
-            jobBook().listFailed(request);
-            return;
-        }
-        jobBook().listAnswered(request, parseJobs(reply.arguments().constFirst().value<QDBusArgument>()));
-    });
+    ruya::readArgument(
+        this, m_bus, QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListJobs")), 0,
+        [this, request](const QDBusArgument &list) { jobBook().listAnswered(request, parseJobs(list)); },
+        [this, request] { jobBook().listFailed(request); });
 }
 
 void DBusStoreBackend::search(const QString &query, bool gamepadOnly, uint limit)
