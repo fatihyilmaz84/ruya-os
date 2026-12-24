@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+78"/>
+        <location filename="../qml/CardBase.qml" line="+82"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>

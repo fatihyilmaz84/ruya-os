@@ -103,6 +103,10 @@ GameHeader {
         return ""
     }
 
+    // Nothing here takes the focus: it starts on the first block, which then has to be seen (04 §5.16 "No button in the header").
+    readonly property bool noStop: primaryKind === "" && secondaryKeys === "" && !(about.trustShown && trustRow.opensSheet)
+    coverLeast: noStop ? 200 : 300 // token-ok: component-local, 04 §5.16 "Cover"
+
     itemId: about.hasItem ? about.item.id : about.appId
     title: about.title
     logo: about.playArt.logo ?? ""

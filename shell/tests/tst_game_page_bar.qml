@@ -1,0 +1,600 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// The whole top bar over the game page (04 §5.16, 02 §1.8, RUY-2255): it stays through every way in and out, the keys lead to it
+// and back, no word or button of the page is ever drawn under it, and its inks are measured on the page's own artwork.
+// Signs in as "Ada" (p2, a Standard profile).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+
+    // What the bar did since `clear()`: every change of its two parts, seen or not in a frame.
+    Item {
+        id: watch
+        property Item nav: null
+        property Item tray: null
+        property var seen: []
+        function clear() { seen = [] }
+        function note(what) { seen = seen.concat([what]) }
+        Connections {
+            target: watch.nav
+            function onOpacityChanged() { watch.note("nav opacity " + watch.nav.opacity) }
+            function onEnabledChanged() { watch.note("nav enabled " + watch.nav.enabled) }
+            function onVisibleChanged() { watch.note("nav visible " + watch.nav.visible) }
+            function onXChanged() { watch.note("nav x " + watch.nav.x) }
+            function onYChanged() { watch.note("nav y " + watch.nav.y) }
+        }
+        Connections {
+            target: watch.tray
+            function onOpacityChanged() { watch.note("tray opacity " + watch.tray.opacity) }
+            function onVisibleChanged() { watch.note("tray visible " + watch.tray.visible) }
+            function onYChanged() { watch.note("tray y " + watch.tray.y) }
+        }
+    }
+    SignalSpy { id: bandSpy; signalName: "bandChanged" }
+
+    TestCase {
+        id: tc
+        name: "GamePageBar"
+        when: windowShown
+
+        property Shell shell: null
+        readonly property string racer: "org.example.Racer"
+        readonly property string puzzle: "flatpak:org.example.Puzzle"
+        readonly property string hopper: "flatpak:play.com.example.starhopper"
+
+        function find(name) { return findChild(tc.shell, name) }
+        function nav() { return find("sectionNav") }
+        function slot() { return tc.shell.slots[tc.shell.slots.length - 1] }
+        function page() { return tc.shell.topPage }
+        function part(name) { return findChild(page(), name) }
+        function at(item) { return item.mapToItem(tc.shell, 0, 0) }
+        function foot() { return nav().y + nav().height }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            DeviceSettings.reducedMotion = false
+            DeviceSettings.language = "en"
+            Display.setUiScale(100)
+            Session.mockReset()
+            Store.mockReset()
+            Play.mockReset()
+            Usage.mockReset()
+        }
+        function cleanup() {
+            watch.nav = null
+            watch.tray = null
+            bandSpy.target = null
+            Store.mockPauseJobs(false)
+            Display.setUiScale(100)
+            DeviceSettings.theme = "dreamglass"
+            DeviceSettings.effectsQuality = "balanced"
+            DeviceSettings.overscan = 0.05
+            DeviceSettings.language = "en"
+            host.width = 1920
+            host.height = 1080
+        }
+
+        function start(scenario, profile) {
+            Library.resetMockForTests(scenario ?? "")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000)
+            Profiles.switchTo(profile ?? "p2", "")
+            tryCompare(Profiles, "activeProfile", profile ?? "p2")
+            tryVerify(() => Library.items.length > 0 && Store.available && Store.catalogue.length > 0)
+            tryVerify(() => Library.items.some(i => i.source === "steam"))
+            tryVerify(() => find("homePlay")?.activeFocus || find("homeDetails")?.activeFocus, 2000)
+        }
+        function stands() {
+            tryVerify(() => page() && slot().settled && !find("coverMove").flying, 20000, "the page stands")
+        }
+        function open(params) {
+            tc.shell.openPage("appDetail", params)
+            stands()
+            tryVerify(() => tc.shell.activeItem && isIn(tc.shell.activeItem, page()), 2000, "the page has the focus")
+            tryVerify(() => page().detailsReady || page().appId === "" || page().app.id === undefined, 3000)
+        }
+        function isIn(item, above) {
+            for (let p = item; p; p = p.parent) {
+                if (p === above)
+                    return true
+            }
+            return false
+        }
+        // Puts the focus on a card of that section, or of Home's first row; returns what has the focus there.
+        function cardIn(section) {
+            if (section === "home") {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => find("homeColumn").activeFocus && find("homeColumn").lift === 1, 2000)
+                return find("homeColumn")
+            }
+            tc.shell.openSection(section)
+            const holder = section === "store" ? "storeCards_featured" : section + "Grid"
+            tryVerify(() => find(holder)?.activeFocus ?? false, 3000)
+            tryVerify(() => slot().settled, 2000)
+            return find(holder)
+        }
+        // The page of the focused card, as the player opens it: Accept in the Store, else Details in the card's menu.
+        function press(section) {
+            if (section !== "store") {
+                const menu = find("optionsMenu")
+                keyClick(Qt.Key_Menu)
+                verify(menu.shown)
+                const down = menu.rows.findIndex(r => r.id === "details") - menu.current
+                for (let i = 0; i < down; ++i)
+                    keyClick(Qt.Key_Down)
+            }
+            keyClick(Qt.Key_Return)
+            compare(tc.shell.currentPage, "appDetail")
+        }
+        function watchBar() {
+            watch.nav = nav()
+            watch.tray = find("statusTray")
+            tryVerify(() => watch.nav.opacity === 1 && watch.tray.opacity === 1, 2000)
+            verify(watch.nav.enabled && watch.nav.visible && watch.tray.visible)
+            watch.clear()
+        }
+
+        // ---- it is there ----
+
+        function test_the_bar_stays_there_and_back_data() {
+            return ["home", "games", "apps", "store"].map(s => ({ tag: s, section: s }))
+        }
+        function test_the_bar_stays_there_and_back(data) {
+            start()
+            const holder = cardIn(data.section)
+            watchBar()
+            press(data.section)
+            stands()
+            compare(nav().section, data.section, "the section it was opened from stays marked")
+            verify(!nav().activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => holder.activeFocus && !find("coverMove").flying, 20000)
+            tryCompare(tc.shell, "slotCount", data.section === "home" ? 0 : 1)
+            // Back with the focus in the nav.
+            press(data.section)
+            stands()
+            keyClick(Qt.Key_Up)
+            verify(nav().activeFocus)
+            keyClick(Qt.Key_Escape)
+            verify(holder.activeFocus, "back on the card, not in the nav")
+            tryVerify(() => !find("coverMove").flying, 20000)
+            tryCompare(tc.shell, "slotCount", data.section === "home" ? 0 : 1)
+            compare(watch.seen, [], "the bar did not change once")
+        }
+
+        // Home's own Details, and a page that opens by itself (a notification, the Hub): the same.
+        function test_the_bar_stays_without_a_card() {
+            start()
+            watchBar()
+            open({ id: tc.puzzle })
+            compare(nav().section, "home")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "slotCount", 0)
+            compare(watch.seen, [])
+        }
+
+        // A page opened from here has the tray only, and the section stays marked when the player comes back.
+        function test_a_deeper_page_has_the_tray_only() {
+            start()
+            cardIn("games")
+            open({ id: tc.puzzle })
+            tc.shell.openPage("activityGame", { appId: page().appId })
+            tryCompare(nav(), "opacity", 0)
+            verify(!nav().enabled)
+            compare(find("statusTray").opacity, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(nav(), "opacity", 1)
+            verify(nav().enabled)
+            compare(nav().section, "games")
+        }
+        // A section page that opened over it (Settings, for a screen mode) does not stay marked once it has closed.
+        function test_the_mark_follows_the_pages() {
+            start()
+            cardIn("games")
+            open({ id: tc.puzzle })
+            tc.shell.openPage("settings")
+            tryVerify(() => slot().settled)
+            compare(nav().section, "settings")
+            tc.shell.closePage()
+            compare(tc.shell.currentPage, "appDetail")
+            compare(nav().section, "games")
+        }
+
+        // The bar is drawn over the pages and over the cover that flies between them.
+        function test_the_bar_is_over_the_flying_cover() {
+            start()
+            const layers = Array.from(tc.shell.children)
+            const order = name => layers.indexOf(find(name))
+            for (const bar of ["sectionNav", "statusTray"]) {
+                for (const under of ["home", "pageHost", "coverMove"]) {
+                    verify(order(bar) >= 0 && order(under) >= 0, "both are the shell's own layers")
+                    compare(find(bar).z, find(under).z)
+                    verify(order(bar) > order(under), bar + " over " + under)
+                }
+            }
+        }
+
+        // ---- the keys ----
+
+        function test_up_and_down_data() { return [{ tag: "home", section: "home" }, { tag: "games", section: "games" }] }
+        function test_up_and_down(data) {
+            start("roms")
+            cardIn(data.section)
+            open({ id: "rom:fedcba9876543210fedcba9876543210" })
+            keyClick(Qt.Key_Right)
+            const gear = part("detail_options")
+            verify(gear.activeFocus)
+            verify(page().hints.some(h => h.text === "Sections"), "the hint says so")
+            keyClick(Qt.Key_Up)
+            verify(nav().activeFocus)
+            compare(nav().currentKey, data.section, "on the marked section")
+            keyClick(Qt.Key_Down)
+            verify(gear.activeFocus, "back where it was")
+            verify(page().atRest)
+            // From a block Up goes row by row, and only from the first one to the bar.
+            keyClick(Qt.Key_Down)
+            verify(!page().atRest)
+            keyClick(Qt.Key_Up)
+            verify(part("detailPrimary").activeFocus && !nav().activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(nav().activeFocus)
+        }
+
+        function test_a_on_the_marked_section_data() {
+            return [{ tag: "home", section: "home" }, { tag: "games", section: "games" }, { tag: "games, two pages", section: "games", two: true }]
+        }
+        function test_a_on_the_marked_section(data) {
+            start()
+            const holder = cardIn(data.section)
+            open({ id: tc.puzzle })
+            if (data.two)
+                open({ appId: tc.racer })
+            keyClick(Qt.Key_Up)
+            compare(nav().currentKey, data.section)
+            keyClick(Qt.Key_Return)
+            compare(tc.shell.currentPage, data.section === "home" ? "" : data.section, "the pages above it are closed")
+            verify(holder.activeFocus, "on the card the player came from")
+            if (data.two)
+                verify(!find("coverMove").flying, "a page nobody saw sends no cover")
+            // On the section page itself the pill still leads back into the page.
+            tryCompare(tc.shell, "slotCount", data.section === "home" ? 0 : 1)
+            if (data.section !== "home") {
+                tc.shell.focusNav()
+                keyClick(Qt.Key_Return)
+                compare(tc.shell.currentPage, data.section)
+                verify(holder.activeFocus)
+            }
+        }
+
+        function test_the_shoulders_change_the_section_data() {
+            return [{ tag: "home, RB", section: "home", key: Qt.Key_PageDown, to: "games" },
+                    { tag: "games, RB", section: "games", key: Qt.Key_PageDown, to: "apps" },
+                    { tag: "games, LB", section: "games", key: Qt.Key_PageUp, to: "" },
+                    { tag: "games, RB in the nav", section: "games", key: Qt.Key_PageDown, to: "apps", inNav: true }]
+        }
+        function test_the_shoulders_change_the_section(data) {
+            start()
+            cardIn(data.section)
+            open({ id: tc.puzzle })
+            if (data.inNav)
+                keyClick(Qt.Key_Up)
+            keyClick(data.key)
+            compare(tc.shell.currentPage, data.to)
+            compare(nav().section, data.to === "" ? "home" : data.to)
+            tryCompare(tc.shell, "slotCount", data.to === "" ? 0 : 1)
+        }
+
+        // ---- no word under it ----
+
+        // Every word, glyph and logo of `under` that is drawn, or will be when its fade has ended, and starts above the bar's foot.
+        function wordsUnderTheBar(under) {
+            const found = []
+            collect(under, 1, found)
+            return found
+        }
+        function collect(item, shows, found) {
+            if (!item.visible || item.opacity * shows < 0.01)
+                return
+            const isWord = item.contentWidth > 0 && (item.text ?? "") !== ""
+            const top = at(item).y
+            if ((isWord || item.objectName === "gameHeaderLogo") && top < foot() - 0.5 && top + (isWord ? item.contentHeight : item.height) > 0)
+                found.push((item.objectName || item.text) + " at " + Math.round(top) + ", the bar ends at " + Math.round(foot()))
+            for (const child of item.children)
+                collect(child, shows * item.opacity, found)
+        }
+        // Until RUY-2156 takes the trust row out of the header there is no room for the title over a button at 200 %: the one exception. The test
+        // fails once the row has gone; then this function goes too.
+        function trustRowTakesTheRoom(ui) {
+            return ui === 200 && part("detailHeader").actions.length > 0 && (part("detailTrustRow")?.visible ?? false)
+        }
+
+        readonly property string longError: "This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working."
+        readonly property var states: [
+            { name: "not installed", params: { appId: tc.racer } },
+            { name: "a job", params: { appId: tc.racer }, before: () => {
+                Store.install(tc.racer)
+                tryVerify(() => Store.jobs[tc.racer] !== undefined, 2000)
+                Store.mockPauseJobs(true)
+            } },
+            { name: "refused", params: { appId: tc.racer }, go: () => page().errorText = tc.longError },
+            { name: "running", params: { id: tc.puzzle }, go: () => {
+                Session.launch("org.example.Puzzle", "p2")
+                tryVerify(() => part("detailRunning").visible, 2000)
+            } },
+            { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
+            { name: "update refused", mock: "chess", params: { id: "flatpak:org.example.Chess" }, go: () => page().errorText = tc.longError },
+            { name: "steam", params: { id: "steam:730" } },
+            { name: "play", mock: "play", params: { id: tc.hopper } },
+            { name: "rom", mock: "roms", params: { id: "rom:0123456789abcdef0123456789abcdef" } },
+            { name: "drive away", mock: "roms", params: { id: "rom:fedcba9876543210fedcba9876543210" } },
+            { name: "needs a copy", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" } },
+            { name: "copy away", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" } },
+            { name: "guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" } },
+            { name: "not in the Store", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
+        ]
+        function show(state, lang) {
+            DeviceSettings.language = lang
+            start(state.mock, state.profile)
+            if (state.before)
+                state.before()
+            open(state.params)
+            if (state.go)
+                state.go()
+        }
+
+        function test_the_header_stays_below_the_bar_data() {
+            const rows = []
+            for (const state of tc.states)
+                for (const lang of ["en", "tr"])
+                    rows.push({ tag: state.name + ", " + lang, state: state, lang: lang })
+            return rows
+        }
+        function test_the_header_stays_below_the_bar(data) {
+            show(data.state, data.lang)
+            const name = "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
+            for (const title of [page().title, name]) {
+                part("detailHeader").title = title
+                for (const ui of [100, 125, 150, 200]) {
+                    for (const overscan of [0, 0.05]) {
+                        Display.setUiScale(ui)
+                        DeviceSettings.overscan = overscan
+                        const where = ui + " %, safe area " + overscan * 100 + " %: "
+                        verify(page().atRest)
+                        const header = part("detailHeader")
+                        verify(header.titleLabel.visible || header.logoShown)
+                        if (trustRowTakesTheRoom(ui)) {
+                            if (overscan > 0)
+                                tryVerify(() => wordsUnderTheBar(header).length > 0, 1000, where + "RUY-2156 is in: remove the exception")
+                            verify(at(part("gameHeaderTitleBox")).y >= tc.shell.marginY, where + "never above the safe area")
+                            continue
+                        }
+                        tryVerify(() => wordsUnderTheBar(page()).length === 0, 1000, where + wordsUnderTheBar(page()).join("; "))
+                    }
+                }
+            }
+        }
+
+        function test_every_block_stays_below_the_bar_data() {
+            const rows = []
+            for (const state of tc.states.filter(s => ["not installed", "update", "steam", "play", "needs a copy"].includes(s.name)))
+                for (const lang of ["en", "tr"])
+                    for (const ui of [100, 125, 150, 200])
+                        for (const overscan of [0, 0.05])
+                            rows.push({ tag: state.name + ", " + lang + ", " + ui + " %, safe area " + overscan * 100 + " %",
+                                        state: state, lang: lang, ui: ui, overscan: overscan })
+            return rows
+        }
+        function test_every_block_stays_below_the_bar(data) {
+            Display.setUiScale(data.ui)
+            DeviceSettings.overscan = data.overscan
+            show(data.state, data.lang)
+            let last = null, stops = 0
+            for (let i = 0; i < 30; ++i) {
+                keyClick(Qt.Key_Down)
+                const stop = tc.shell.activeItem
+                if (stop === last)
+                    break
+                last = stop
+                ++stops
+                const column = part("detailColumn")
+                tryVerify(() => Math.abs(column.y + page().offset) < 0.5, 2000)
+                if (page().atRest)
+                    continue                    // the header's own rows: the test above
+                tryVerify(() => wordsUnderTheBar(page()).length === 0, 1000, stop + ": " + wordsUnderTheBar(page()).join("; "))
+                tryCompare(stop, "opacity", 1)
+                verify(at(stop).y >= foot() - 0.5, stop + " is below the bar: " + at(stop).y)
+            }
+            verify(stops > 1, "the way down passed " + stops + " stops")
+        }
+
+        // What the header has no room to say is said where the player looks for it.
+        function test_a_lost_status_line_is_said() {
+            Display.setUiScale(200)
+            start("chess")
+            open({ id: "flatpak:org.example.Chess" })
+            const header = part("detailHeader")
+            verify(header.lostStatus === null, "every line has room: " + JSON.stringify(header.lostStatus))
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            page().errorText = tc.longError
+            compare(header.lostStatus?.name, "detailError", "two lines have no room")
+            verify(!part("detailError").visible)
+            tryCompare(Notifications.model, "count", 1, 1000, "so a toast says it")
+            compare(Notifications.model.get(0).text, tc.longError)
+            page().errorText = ""
+            Display.setUiScale(100)
+            tryVerify(() => header.roomStep < 6)
+            page().errorText = tc.longError
+            waitForRendering(tc.shell)
+            verify(header.lostStatus === null && part("detailError").visible, "with room it stands in the header")
+            compare(Notifications.model.count, 1, "and no toast repeats it")
+        }
+
+        // A dimmed button says the reason itself where its line has no room; with room the line is enough.
+        function test_a_dimmed_button_says_the_lost_reason_data() { return [{ tag: "100 %", ui: 100 }, { tag: "200 %", ui: 200 }] }
+        function test_a_dimmed_button_says_the_lost_reason(data) {
+            Display.setUiScale(data.ui)
+            start("romports")
+            open({ id: "flatpak:play.com.example.pongremix" })
+            const header = part("detailHeader")
+            compare(header.primaryKind, "import")
+            verify(header.primaryDimmed(), "no drive is connected")
+            const lost = header.lostStatus?.text ?? ""
+            compare(lost !== "", data.ui === 200)
+            part("detailPrimary").forceActiveFocus()
+            const before = Notifications.model.count
+            keyClick(Qt.Key_Return)
+            compare(Notifications.model.count, before + (lost !== "" ? 1 : 0))
+            if (lost !== "")
+                compare(Notifications.model.get(Notifications.model.count - 1).text, lost)
+        }
+
+        // ---- its inks ----
+
+        function path(name) { return artFixtures + "/" + name + ".png" }
+        readonly property var inks: ["navInk", "bellInk", "profileInk", "clockInk"]
+        // The page with that picture behind it, measured.
+        function behind(name, pixels) {
+            const artwork = find("detailArtwork")
+            artwork.pixelArt = pixels === true
+            artwork.picture = path(name)
+            tryVerify(() => artwork.presence === 1 && find("barLight").behind.source === path(name), 20000, name + " shows")
+            tryVerify(() => find("clockInk").band !== null, 5000, name + " is measured")
+            return artwork
+        }
+        // Every ink reads at 4.5:1 over all of what the shade or the veil leaves of the picture under its item, or has its halo.
+        function inksRead(where) {
+            for (const name of tc.inks) {
+                const ink = find(name)
+                verify(ink.band !== null, where + ": " + name + " is measured")
+                const best = ink.pick.ink === "light" ? ink.pick.light : ink.pick.dark
+                verify(best >= 4.5 || ink.halo, where + ": " + name + " " + JSON.stringify(ink.pick))
+            }
+        }
+        function test_the_inks_are_measured_on_the_pages_artwork_data() {
+            const rows = []
+            for (const theme of ["dreamglass", "daylight", "aurora"])
+                for (const picture of ["white", "dark", "clockbusy"])
+                    rows.push({ tag: picture + ", " + theme, picture: picture, theme: theme })
+            rows.push({ tag: "pixel art", picture: "snapwhite", theme: "dreamglass", pixels: true })
+            return rows
+        }
+        function test_the_inks_are_measured_on_the_pages_artwork(data) {
+            DeviceSettings.theme = data.theme
+            start()
+            tryCompare(Theme, "mix", 1, 5000)
+            open({ id: tc.puzzle })
+            const artwork = behind(data.picture, data.pixels), light = find("barLight"), clock = find("clockInk")
+            const front = findChild(artwork, "pageArtPictures").front
+            const span = clock.span, box = light.behind.box
+            fuzzyCompare(box.width * tc.shell.width, front.width, 0.01, "measured where it is drawn")
+            const raw = ArtPalette.bandOf(path(data.picture), front.width / front.height, (span.from - box.x) / box.width, (span.to - box.x) / box.width,
+                                          (span.top - box.y) / box.height, (span.bottom - box.y) / box.height)
+            // At rest: under the page's scrim and its text bed, where they really are.
+            const words = find("navInk").span
+            fuzzyCompare(light.scrimAt(words.from), ThemeMath.pageScrimAt(Theme.heroScrim, words.from), 0.0001)
+            const bed = findChild(artwork, "pageArtBed")
+            fuzzyCompare(light.bedAt(words.from, words.bottom),
+                         ThemeMath.textBedAt(words.from, bed.textRight / tc.shell.width, (words.bottom * tc.shell.height - bed.textTop) / bed.u), 0.0001)
+            inksRead("in the header")
+            if (data.picture === "white" && data.theme === "dreamglass")
+                compare(clock.pick.ink, "dark", "over white, right of the shade")
+            // With a block in focus: under the veil, where the theme's light and dark decide.
+            keyClick(Qt.Key_Down)
+            verify(artwork.blockFocused)
+            compare(JSON.stringify(clock.band), JSON.stringify(ThemeMath.bandUnder(raw, Theme.background, 0.8)))
+            inksRead("with a block in focus")
+            for (const name of tc.inks) {
+                compare(find(name).pick.ink, data.theme === "daylight" ? "dark" : "light", name)
+                verify(!find(name).halo, name + " needs no halo on the veil")
+            }
+        }
+
+        // Only a cover: the picture behind the page is the cover, and the light is the cover's. The Performance tier draws a plain ground.
+        function test_a_cover_alone_is_measured() {
+            start()
+            open({ id: tc.puzzle })
+            const artwork = find("detailArtwork"), light = find("barLight")
+            compare(light.behind.kind, "backdrop", "no artwork: the console's own background")
+            artwork.cover = path("romcover")
+            tryVerify(() => artwork.has, 20000)
+            compare(light.behind.source, path("romcover"))
+            tryVerify(() => find("clockInk").band !== null, 5000)
+            inksRead("over the cover")
+            DeviceSettings.effectsQuality = "performance"
+            tryVerify(() => light.behind.kind === "unknown", 5000)
+            compare(find("clockInk").band, null, "the theme's text on the plain ground")
+        }
+
+        // One measurement for each picture: Home's own of the same file is used again, and no fade or glide measures.
+        function test_nothing_is_measured_per_frame() {
+            Theme.motionFactor = 1.0            // the subject is what happens while things move
+            start("play")
+            const known = ArtPalette.analysed
+            open({ id: tc.hopper })
+            behind("white")
+            const once = ArtPalette.analysed
+            bandSpy.target = find("clockInk")
+            bandSpy.clear()
+            const column = part("detailColumn")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(page().offset > 0)
+            tryVerify(() => Math.abs(column.y + page().offset) < 0.5 && find("detailArtwork").depth === 1, 5000)
+            compare(bandSpy.count, 1, "to the veil in one step")
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Up)
+            tryVerify(() => page().offset === 0 && column.y === 0 && find("detailArtwork").depth === 0, 5000)
+            compare(bandSpy.count, 2, "and back")
+            compare(ArtPalette.analysed, once, "no picture is looked at twice")
+            verify(once > known)
+            Theme.motionFactor = 0.1
+        }
+
+        // ---- the shots (dev.ps1 shots) ----
+
+        // The bar over the hardest pictures, sharp and soft, and with the focus in it.
+        function test_zz_screenshots_data() {
+            const rows = []
+            for (const [picture, theme] of [["snapwhite", "dreamglass"], ["snapblack", "daylight"], ["clockbusy", "dreamglass"], ["playhero", "aurora"]])
+                for (const ui of [100, 125, 150, 200])
+                    rows.push({ tag: picture + "-" + theme + "-" + ui, picture: picture, theme: theme, ui: ui })
+            return rows
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = data.theme
+            Display.setUiScale(data.ui)
+            start()
+            tryCompare(Theme, "mix", 1, 5000)
+            cardIn("games")
+            open({ appId: tc.racer })
+            behind(data.picture)
+            const save = name => {
+                wait(1100)
+                grabImage(tc.shell).save(shotsDir + "/255-bar-" + name + "-" + data.tag + ".png")
+            }
+            save("rest")
+            keyClick(Qt.Key_Up)
+            verify(nav().activeFocus)
+            save("focus")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(!page().atRest)
+            save("block")
+        }
+    }
+}

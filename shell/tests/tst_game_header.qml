@@ -419,6 +419,35 @@ Item {
             verify(head.factsLabel.visible && part(screen, "gone").visible)
         }
 
+        // A page with a top bar gives the gap under it (`spareTop`), then the status line, which it says another way. Without that
+        // room the header stops at the badges, as before.
+        function test_what_a_page_with_a_bar_gives() {
+            const screen = make({ ui: 2 }, { title: tc.longName, status: lines(1) })
+            const head = screen.header
+            const free = (head.coverBottom - 84 * screen.u - Theme.spaceM * screen.u) - head.topEdge
+            // Room for all but 10 u of what never goes: the title's line and the status line's box.
+            const least = (77 + 30 + Theme.spaceS) * screen.u
+            head.topEdge += free - least + 10 * screen.u
+            settle(screen)
+            compare(head.roomStep, 5, "no spare room: it stops")
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            head.spareTop = Theme.spaceM * screen.u
+            settle(screen)
+            compare(head.roomStep, 6)
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            verify(head.textTop < head.topEdge && head.textTop >= head.topEdge - head.spareTop, "in the gap")
+            head.topEdge += head.spareTop
+            settle(screen)
+            compare(head.roomStep, 7)
+            verify(!part(screen, "line0").visible)
+            compare(head.lostStatus?.name, "line0", "the page is told which one")
+            verify(head.textTop >= head.topEdge - head.spareTop)
+            head.spareTop = 0
+            settle(screen)
+            compare(head.roomStep, 5)
+            verify(part(screen, "line0").visible, "the ROM Manager's never goes")
+        }
+
         // Nothing goes while it fits to the pixel, badge or not; what is 2 u too high goes.
         function test_an_exact_fit_keeps_everything_data() {
             return [{ tag: "no badge", badges: [] }, { tag: "a badge", badges: [{ text: "Running", name: "running" }] }]

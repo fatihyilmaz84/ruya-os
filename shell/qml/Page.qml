@@ -24,7 +24,10 @@ FocusScope {
     property real headOpacity: 1
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
-    // A page that is the whole screen (04 §5.16): no title and no top bar, and its content starts at the screen's top edge.
+    // The whole top bar lies over the page (04 §5.16): the section nav and the bell too, which a page that is not a section has
+    // not. The section it was opened from stays marked; Up from the page's first row (`upFromTop`) and LB/RB lead there.
+    property bool wholeBar: false
+    // A page that is the whole screen (04 §5.16): no title, and its content starts at the screen's top edge, under the top bar.
     // `title` is still its name. Its `artwork` goes into `ground` (set by the shell), a layer in L0 that comes and goes with
     // the page but does not slide, so glass blurs it as any other background; the shell stops the console's own background
     // while the artwork covers it. `moving` (set by the shell): the page fades or slides now.
@@ -122,7 +125,7 @@ FocusScope {
     // Ask the shell to push another page over this one (a detail page, T-111).
     signal openRequested(string key, var params)
     // Up that no content item handled (the top row of the content): the shell moves focus to the
-    // section nav when this page shows it. LB/RB: the next/previous section (direction +1/-1).
+    // section nav when it shows over this page. LB/RB: the next/previous section (direction +1/-1).
     signal upFromTop()
     signal stepRequested(int direction)
 

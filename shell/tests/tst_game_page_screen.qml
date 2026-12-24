@@ -32,6 +32,7 @@ Item {
         function page() { return tc.shell.slots.length > 0 ? slot().page : null }
         function part(name) { return findChild(page(), name) }
         function at(item) { return item.mapToItem(tc.shell, 0, 0) }
+        function barFoot() { return find("sectionNav").y + find("sectionNav").height }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -111,15 +112,22 @@ Item {
             compare(header.cover.visible, data.ui < 200 && data.overscan === undefined)
             if (data.ui === 100)
                 fuzzyCompare(header.coverBottom / u, 702, 1)
-            verify(header.textTop >= tc.shell.marginY + Theme.spaceM * u - 0.5, "nothing above the safe area")
+            if (data.ui === 125)
+                fuzzyCompare(header.coverHeight / u, 338, 1)
+            verify(header.textTop >= barFoot() + (header.roomStep < 6 ? Theme.spaceM * u : 0) - 0.5, "nothing under the top bar")
             verify(!part("pageTitle") || !part("pageTitle").visible, "no page title")
-            tryCompare(find("statusTray"), "visible", false)
+            for (const bar of ["statusTray", "sectionNav"])
+                verify(find(bar).visible && find(bar).enabled && find(bar).opacity === 1, bar + ": the whole top bar")
             const first = part("detailScreenshotsSection")
             const heading = part("screenshotsHeading")
             fuzzyCompare(at(first).y, header.coverBottom + Theme.spaceXxl * u, 1, "Screenshots is the first block")
+            // Of the heading its words: the shade is clear where it starts, and the line's own foot is a pixel lower on Linux.
+            const reads = at(heading).y + heading.baselineOffset < shade
+            compare(reads, data.ui <= 150 && data.overscan === undefined, "its heading shows, or the buttons stand lower")
             if (data.ui <= 150) {
-                verify(at(heading).y + heading.height < shade, "its heading shows")
-                if (data.overscan === undefined)
+                if (!reads)
+                    fuzzyCompare(header.coverBottom, shade - 28 * u, 1)
+                else if (data.ui < 150)
                     verify(at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade, "and some of its content")
             }
         }
@@ -194,8 +202,8 @@ Item {
                 ++stops
                 const top = at(stop).y
                 verify(at(stop).x - reach >= 0 && at(stop).x + stop.width + reach <= tc.shell.width + 0.5, stop + " at the sides")
-                verify(top - reach >= 0, stop + " at the top: " + top)
-                if (stop.height < find("hintShade").y - tc.shell.marginY - 2 * Theme.spaceXxl * u)
+                verify(top - reach >= barFoot(), stop + " at the top: " + top)
+                if (stop.height < find("hintShade").y - barFoot() - 2 * Theme.spaceM * u)
                     verify(top + stop.height + reach <= find("hintBar").y, stop + " above the hints: " + (top + stop.height))
                 tryCompare(stop, "opacity", 1)
                 keyClick(Qt.Key_Down)
@@ -240,7 +248,7 @@ Item {
 
         // ---- focus, the column and the artwork ----
 
-        function test_a_block_rests_at_118_over_soft_artwork() {
+        function test_a_block_rests_below_the_bar_over_soft_artwork() {
             Library.resetMockForTests("play")
             start()
             open({ id: tc.hopper })
@@ -255,7 +263,8 @@ Item {
             glided()
             const column = part("detailColumn")
             const most = column.height - page().viewHeight
-            fuzzyCompare(page().offset, Math.min(info.y - 118, most), 1)
+            fuzzyCompare(page().offset, Math.min(info.y - 170, most), 1)
+            fuzzyCompare(170, barFoot() + Theme.spaceM * page().u, 0.5, "the bar's foot and the usual gap")
             for (let i = 0; i < 20; ++i)
                 keyClick(Qt.Key_Up)
             verify(page().atRest)
@@ -278,7 +287,7 @@ Item {
             glided()
             const note = part("detailSteamPlayTime")
             verify(at(note).y + note.height <= find("hintShade").y + 0.5, "the note is over the shade")
-            verify(at(part("fact_lastPlayed")).y >= tc.shell.marginY - 0.5, "with the fact in view")
+            verify(at(part("fact_lastPlayed")).y >= barFoot() - 0.5, "with the fact in view")
         }
 
         // The buttons are one block for Up and Down: left as from the first and entered on it, also over a row of two.
@@ -304,7 +313,10 @@ Item {
             compare(page().offset, 0)
             verify(page().atRest && !art.blockFocused)
             keyClick(Qt.Key_Up)
-            verify(page().atRest, "nothing above it")
+            verify(find("sectionNav").activeFocus, "above it is the top bar")
+            verify(page().atRest)
+            keyClick(Qt.Key_Down)
+            verify(part("fact_source").activeFocus && page().atRest, "back where it was")
             keyClick(Qt.Key_Down)
             verify(part("fact_source").activeFocus, "the first Down brings up the block that has the focus")
             verify(!page().atRest && art.blockFocused)
@@ -352,11 +364,15 @@ Item {
             glided()
             verify(page().atRest)
             compare(page().offset > 0, data.ui === 200, "only where it has to: " + page().offset)
+            const header = part("detailHeader")
+            if (data.ui < 200)
+                verify(header.cover.visible && header.cover.opacity === 1 && header.titleLabel.visible && header.coverHeight >= 200 * page().u - 1,
+                       "with the cover and the name: " + header.coverHeight / page().u)
             const seen = find("hintShade").y - at(fact).y
             verify(seen >= fact.height / 2, "the fact is over the shade: " + seen)
             if (data.ui === 200)
                 verify(seen >= fact.height, "all of it")
-            verify(at(fact).y >= tc.shell.marginY)
+            verify(at(fact).y >= barFoot())
             keyClick(Qt.Key_Down)
             verify(!page().atRest && fact.activeFocus)
         }
@@ -400,7 +416,7 @@ Item {
                 keyClick(Qt.Key_Down)
             verify(part(name).activeFocus, name + " is a stop")
             glided()
-            verify(at(text).y >= tc.shell.marginY - 0.5 && at(text).y + text.height <= find("hintBar").y, "its words are on the screen")
+            verify(at(text).y >= barFoot() - 0.5 && at(text).y + text.height <= find("hintBar").y, "its words are on the screen")
             verify(!text.truncated)
         }
 
@@ -421,7 +437,7 @@ Item {
             const note = part("copyRow_note")
             compare(note.label, page().portCopy.needsText)
             readsBelow("copyRow_note", findChild(note, "copyNoteText"))
-            verify(page().hints.length === 1, "A does nothing on it")
+            compare(page().hints.map(h => h.text), [qsTranslate("Page", "Back"), qsTranslate("AppDetailPage", "Sections")], "A does nothing on it")
         }
 
         // What an update adds can always be read before Update is pressed, whatever else the header has to say.
