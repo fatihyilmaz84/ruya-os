@@ -525,6 +525,12 @@ Item {
             nameLine.fullName = ""
         }
 
+        // A phase of a later service is a job that runs, not a copy (RUY-1877).
+        function test_an_unknown_import_phase_has_neutral_words() {
+            compare(ImportWords.line("verify", 1000000, 2000000, 0, 0), "Working…")
+            verify(ImportWords.line("copy", 1000000, 2000000, 0, 0).startsWith("Copying"))
+        }
+
         // The guide's page (docs/developers/cover-cards.md) is this file.
         function test_the_sample_page() {
             failOnWarning(/TypeError/)
