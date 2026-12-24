@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read};
 
-use crate::{valid_checksum, Installation, PLAY_REMOTE};
+use crate::{valid_app_id, valid_checksum, Installation, PLAY_REMOTE};
 
 /// The deployed Flatpak commit of an app and who made it ([`maker`]; `None`: nobody can say).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +47,33 @@ impl Build {
             maker: self.maker.clone().or_else(|| app.maker.clone()),
         })
     }
+}
+
+/// The installed apps: app id -> its build, `None` when that cannot be told now.
+pub type Apps = BTreeMap<String, Option<Build>>;
+
+/// A row of `Library1.InstalledApps`: app id, installation, commit ("": its build cannot be told now), maker
+/// ("" for nobody).
+pub type InstalledRow = (String, String, String, String);
+
+/// The list of an `InstalledApps` answer; `None` unless it is `ok` and every row is well formed (a
+/// row that was dropped would read as a removed app).
+pub fn installed_apps(status: &str, rows: Vec<InstalledRow>) -> Option<Apps> {
+    if status != "ok" {
+        return None;
+    }
+    rows.into_iter()
+        .map(|(id, _installation, commit, maker)| {
+            if !valid_app_id(&id) {
+                return None;
+            }
+            if commit.is_empty() && maker.is_empty() {
+                return Some((id, None));
+            }
+            let maker = (!maker.is_empty()).then_some(maker);
+            valid_checksum(&commit).then_some((id, Some(Build { commit, maker })))
+        })
+        .collect()
 }
 
 /// The commit of the app `app_id` in the path of its deployed files, as Flatpak writes it into an
@@ -341,5 +368,42 @@ mod tests {
         let remotes = Remotes::read(io::BufReader::new(config)).unwrap();
         let shown = ["a", "b", "c", "d"].map(|r| remotes.enumerates(r));
         assert_eq!(shown, [false, true, false, true]);
+    }
+
+    fn row(id: &str, commit: &str, maker: &str) -> InstalledRow {
+        (id.into(), "system".into(), commit.into(), maker.into())
+    }
+
+    /// Half a list would read as removed apps, and their choices would go.
+    #[test]
+    fn a_list_is_taken_whole_or_not_at_all() {
+        let commit = "a1".repeat(32);
+        let good = row("org.example.Racer", &commit, "remote:flathub");
+        let nobodys = row("org.example.Chess", &commit, "");
+        let half = row("org.example.Half", "", "");
+        let apps = installed_apps("ok", vec![good.clone(), nobodys, half]).expect("a list");
+        let build = |maker: Option<&str>| {
+            Some(Build {
+                commit: commit.clone(),
+                maker: maker.map(str::to_owned),
+            })
+        };
+        assert_eq!(apps["org.example.Racer"], build(Some("remote:flathub")));
+        assert_eq!(apps["org.example.Chess"], build(None));
+        assert_eq!(apps["org.example.Half"], None, "cannot be told");
+        assert_eq!(
+            installed_apps("ok", Vec::new()),
+            Some(Apps::new()),
+            "none installed"
+        );
+        assert_eq!(installed_apps("failed", Vec::new()), None);
+        assert_eq!(installed_apps("failed", vec![good.clone()]), None);
+        for bad in [
+            row("racer", &commit, ""),
+            row("org.example.Chess", "a1b2", ""),
+            row("org.example.Chess", "", "remote:flathub"),
+        ] {
+            assert_eq!(installed_apps("ok", vec![good.clone(), bad]), None);
+        }
     }
 }

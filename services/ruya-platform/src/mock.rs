@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use async_executor::Executor;
 use zbus::zvariant::{OwnedValue, Value};
 
-use ruya_flatpak::maker::Build;
+use ruya_flatpak::maker::{Apps, Build};
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{
@@ -37,7 +37,7 @@ use std::sync::Mutex;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
-use crate::builds::{AppList, Apps};
+use crate::builds::AppList;
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, with, Directory, Manager};
 use crate::gamedata::{

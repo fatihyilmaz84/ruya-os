@@ -9,6 +9,7 @@ pub mod notify;
 
 use std::error::Error;
 
+use zbus::message::Header;
 use zbus::object_server::Interface;
 
 /// Serves `iface` at `path` under the name `name` on the system bus (the session bus when
@@ -40,4 +41,12 @@ pub fn serve<I: Interface>(
         };
         Ok(builder.name(name)?.serve_at(path, iface)?.build().await?)
     })
+}
+
+/// The uid of who sent the message with `header`, as the bus knows it (`GetConnectionUnixUser`): what a service
+/// checks a root-only method by, beside the bus policy. `None` when the bus cannot say: the caller is refused.
+pub async fn sender_uid(connection: &zbus::Connection, header: &Header<'_>) -> Option<u32> {
+    let sender = header.sender()?.to_owned();
+    let bus = zbus::fdo::DBusProxy::new(connection).await.ok()?;
+    bus.get_connection_unix_user(sender.into()).await.ok()
 }
