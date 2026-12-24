@@ -25,9 +25,10 @@
 //! | the plan dropped it | gone | does not | nothing is planned |
 //!
 //! The start's sweep mends none of it, as no drive is there yet; it keeps the plan. The changes' lock
-//! is let go while the drive is worked on, and waited for before the index write, which is under it with
+//! is let go while the drive is worked on, and taken again for the index write, which is under it with
 //! the internal sets of the call. A call is all or nothing: when a set on one drive cannot be put
-//! aside, or its drive left before the index write, every set goes back and nothing is deleted. An
+//! aside, its drive left before the index write, or an import or another change has the lock then
+//! (`busy`: it is not waited for), every set goes back and nothing is deleted. An
 //! entry whose drive is there and whose set folder is not has nothing to put aside and is removed.
 //!
 //! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
@@ -89,7 +90,8 @@ impl Fix {
 
 /// Delete the entries `ids` (module docs): the ids removed, each once, in the order asked; an id
 /// no entry has is left out. `InvalidArgument` for no id, more than `MAX_PAGE` or one that is not
-/// an entry id; `Busy` while another change runs; `Unavailable` when the drive of one of the entries is
+/// an entry id; `Busy` while another change runs, or came while a drive was worked on (nothing removed);
+/// `Unavailable` when the drive of one of the entries is
 /// not there, or left meanwhile (nothing removed, ADR-048 A42 point 7); `Failed` when the index could
 /// not be read, the plan or the index could not be written or a set on a drive not put aside (logged;
 /// nothing removed, or the next start or attach finishes). The removed entries' art goes last (module
@@ -122,7 +124,7 @@ pub fn delete<C: SetFolders, S: DriveSource>(
     drop(job);
 
     let mut work = drive_sets::work(shared, drives, &on_drives, DriveSets::put_aside);
-    let removed = shared.job().and_then(|job| {
+    let removed = shared.try_job().and_then(|job| {
         work.check_attached(shared)?;
         if let Some(status) = work.worst() {
             return Err(status);
@@ -132,11 +134,7 @@ pub fn delete<C: SetFolders, S: DriveSource>(
         let sets = sets_of(shared, ids)?;
         remove_sets(shared, fs, store, art, &plan, &sets, job)
     });
-    let again = work.settle(shared, store);
-    drop(placing);
-    if again {
-        shared.look_again();
-    }
+    work.end(shared, store, placing);
     removed
 }
 

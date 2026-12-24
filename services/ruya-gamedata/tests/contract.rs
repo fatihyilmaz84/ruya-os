@@ -465,10 +465,11 @@ fn the_manager_records_have_the_documented_keys() {
     assert_eq!(settings_record(Settings::default()), settings);
 }
 
-/// The shell waits for AddLocation as long as the service may list the drive, and a while for the
-/// flush after it: a slow drive is not "failed" on the screen while it is added.
+/// The shell waits for AddLocation as long as the service may list the drive, for Delete as long as it
+/// may remove the folders on one, and a while for the flushes: a slow drive is not "failed" on the screen
+/// while it is added, nor a Delete that is done.
 #[test]
-fn the_shell_waits_for_an_add_location() {
+fn the_shell_waits_for_the_calls_that_write_to_a_drive() {
     let client = repo_file("shell/src/gamedata/DBusGameDataBackend.cpp");
     let ms = |name: &str| -> u128 {
         let (_, value) = client
@@ -476,12 +477,20 @@ fn the_shell_waits_for_an_add_location() {
             .expect(name);
         value.split(';').next().unwrap().parse().expect(name)
     };
-    let list = ruya_gamedata::locations::LIST_TIME.as_millis();
-    assert_eq!(ms("AddLocationListMs"), list);
-    assert!(ms("AddLocationFlushMs") >= 60_000);
-    let (_, call) = client.split_once("::addLocation(").expect("the call");
-    let (call, _) = call.split_once("DBusGameDataBackend::").expect("its end");
-    assert!(call.contains("}, AddLocationListMs + AddLocationFlushMs);"));
+    use ruya_gamedata::locations::{LIST_TIME, SETTLE_TIME};
+    assert!(ms("DriveFlushMs") >= 60_000);
+    for (call, name, time) in [
+        ("addLocation", "AddLocationListMs", LIST_TIME),
+        ("deleteEntries", "DeleteSettleMs", SETTLE_TIME),
+    ] {
+        assert_eq!(ms(name), time.as_millis());
+        let (_, body) = client.split_once(&format!("::{call}(")).expect(call);
+        let (body, _) = body.split_once("DBusGameDataBackend::").expect(call);
+        assert!(
+            body.contains(&format!("}}, {name} + DriveFlushMs);")),
+            "{call}"
+        );
+    }
 }
 
 /// LocationDrives, AddLocation and RemoveLocation as the bus brings them (ADR-048 A42.1): the record's

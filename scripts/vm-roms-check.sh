@@ -430,12 +430,14 @@ file() {
     chown "${5:-$gd_user}:${5:-$gd_user}" "$1/$sys/$2/$3"; chmod "${4:-0644}" "$1/$sys/$2/$3"
 }
 
-# The real index is kept in $work/index-backup (or a marker that there was none) until unplant puts
+# The real index is kept in $work/index-backup (or a marker that there was none), with pending.json, until unplant puts
 # it back; a backup left by an earlier run that died is restored, never overwritten.
 backup_index() {
     if [ ! -d "$work/index-backup" ]; then
         private_dir "$work/index-backup"
         if [ -f "$index" ]; then cp -p "$index" "$work/index-backup/index.json"; else : > "$work/index-backup/none"; fi
+        # Its plan (what a change left to do) goes with it: carried out by a planted index it would remove real games.
+        if [ -f "$state/pending.json" ]; then mv "$state/pending.json" "$work/index-backup/pending.json"; fi
     fi
     planted=1
 }
@@ -463,6 +465,10 @@ unplant() {
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
+    if [ -d "$work/index-backup" ]; then
+        rm -f "$state/pending.json"
+        if [ -f "$work/index-backup/pending.json" ]; then mv "$work/index-backup/pending.json" "$state/pending.json"; fi
+    fi
     rm -rf "$work/index-backup"
     # ident: the table as it was (the one it fetched goes).
     if [ -d "$work/ident-backup" ]; then

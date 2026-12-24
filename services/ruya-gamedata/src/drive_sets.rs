@@ -16,20 +16,26 @@
 //!
 //! **Locks.** All of this runs under `Shared::placing`, which nobody waits for, and with no other lock
 //! held: a drive that hangs holds up its own change alone. The plan is written before, under
-//! `Shared::job`, and that lock is let go; it is taken again for the index write. Meanwhile an import or
-//! an internal change can run: it keeps the drive's sets in the plan, and none of them changes where
-//! the index places an entry on a drive, which takes `Shared::placing`.
+//! `Shared::job`, and that lock is let go; it is taken again for the index write, and when an import or
+//! another change has it then, the change is taken back (`busy`). Such a one keeps the drive's sets in the
+//! plan, and changes nothing about where the index places an entry on a drive, which takes
+//! `Shared::placing`.
 //!
 //! **Settling** is the one end of every change on a drive, done, failed or cut short: a set the index
 //! places here goes back to its folder (put aside by a Delete, or moved by a SetSystem the index does not
 //! know of), a set it does not place here is removed, the file system is flushed, and then the plan drops
 //! the set. It can be done again at any step. What it cannot do now stays in the plan for the next look at
-//! the drive. Not when the index in memory may differ from the file (`Shared::index_is_sure`), and not for
-//! an entry the index left out: then nothing is moved or removed.
+//! the drive, and so does what [`SETTLE_TIME`] did not suffice for: those sets are not available
+//! meanwhile. The presence is told what was found ([`Work::end`]; a look does it at the attach), as the
+//! drive can have been listed while the change had a set aside. Not when the index in memory may differ
+//! from the file (`Shared::index_is_sure`), and not for an entry the index left out: then nothing is moved
+//! or removed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
+use std::sync::MutexGuard;
+use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
 
@@ -37,7 +43,7 @@ use crate::collection::Shared;
 use crate::fsio::{SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
-use crate::locations::{open_attached, plain, DriveSource, Mounted};
+use crate::locations::{open_attached, plain, DriveSource, Mounted, SETTLE_TIME};
 use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
 
@@ -56,6 +62,11 @@ impl<'a, S: DriveSource> DriveSets<'a, S> {
     /// `home` is the console's folder on the drive attached as `at`.
     pub(crate) fn new(drives: &'a S, at: Mounted, home: Dir) -> Self {
         DriveSets { drives, at, home }
+    }
+
+    /// The console's folder on the drive.
+    pub(crate) fn home(&self) -> &Dir {
+        &self.home
     }
 
     /// The drive attached as `at`, opened: `Unavailable` when it is not there, `Failed` when the
@@ -256,18 +267,37 @@ impl<S: DriveSource> Work<'_, S> {
             .or_else(|| failed().next())
     }
 
-    /// Settle the sets of the change on every drive, whatever became of it; whether a look at the
-    /// drives must do the rest.
-    pub(crate) fn settle(self, shared: &Shared, store: &mut dyn StateStore) -> bool {
+    /// The end of the change, whatever became of it: settle its sets on every drive, within
+    /// [`SETTLE_TIME`] in all, let go of the drives' lock `placing`, tell which games are available now
+    /// and are not, and ask for a look at the drives when that must do the rest.
+    pub(crate) fn end(
+        self,
+        shared: &Shared,
+        store: &mut dyn StateStore,
+        placing: Option<MutexGuard<'_, ()>>,
+    ) {
+        let begun = Instant::now();
+        let stop = || begun.elapsed() >= SETTLE_TIME;
         let mut again = false;
+        let mut news = Vec::new();
         for (place, ids) in &self.sets {
-            let fs = self.on.get(place).cloned();
-            again |= match fs.map(|at| DriveSets::open(self.drives, at)) {
-                Some(Ok(mut fs)) => settle(shared, store, place, &mut fs, Some(ids)).again,
-                _ => true,
+            let at = self.on.get(place).cloned();
+            let Some(Ok(mut fs)) = at.map(|at| DriveSets::open(self.drives, at)) else {
+                again = true;
+                continue;
             };
+            let settled = settle(shared, store, place, &mut fs, Some(ids), &stop);
+            again |= settled.again;
+            news.extend(shared.change_presence(|presence| {
+                presence.settled(place, &fs.at, &settled);
+                again |= presence.at(place).is_some_and(|at| at.in_doubt);
+            }));
         }
-        again
+        drop(placing);
+        news.into_iter().for_each(|news| shared.tell(news));
+        if again {
+            shared.look_again();
+        }
     }
 }
 
@@ -288,13 +318,15 @@ pub(crate) fn planned_at(store: &dyn StateStore, place: &str) -> bool {
 }
 
 /// Put the sets the plan names at `place`, on the drive `fs`, where the index says (module docs): of the
-/// entries `only`, or all of them. The caller holds `Shared::placing` and no other lock.
+/// entries `only`, or all of them; none is begun once `stop` says so. The caller holds `Shared::placing` and
+/// no other lock, and tells the presence.
 pub(crate) fn settle<S: DriveSource>(
     shared: &Shared,
     store: &mut dyn StateStore,
     place: &str,
     fs: &mut DriveSets<'_, S>,
     only: Option<&[String]>,
+    stop: &dyn Fn() -> bool,
 ) -> Settled {
     let mut settled = Settled::default();
     let Ok(plan) = Plan::read(&*store, "the drives") else {
@@ -316,11 +348,19 @@ pub(crate) fn settle<S: DriveSource>(
         return settled;
     };
     let mut over: HashSet<&str> = HashSet::new();
+    let mut late = 0;
     for (id, sets) in &planned {
         let Some(folder) = placed.get(id) else {
             eprintln!("ruya-gamedata: {id} on a drive: the index left it out; it stays as it is");
             continue;
         };
+        if stop() {
+            late += 1;
+            if folder.is_some() {
+                settled.gone.insert(id.clone());
+            }
+            continue;
+        }
         let there = match settle_set(fs, id, sets, folder.as_deref()) {
             Ok(there) => {
                 over.insert(id);
@@ -345,6 +385,12 @@ pub(crate) fn settle<S: DriveSource>(
             known.insert(id.clone());
         }
     }
+    if late > 0 {
+        eprintln!(
+            "ruya-gamedata: a drive is slow: {late} planned sets on it wait for the next look"
+        );
+        settled.again = true;
+    }
     if over.is_empty() {
         return settled;
     }
@@ -360,6 +406,10 @@ pub(crate) fn settle<S: DriveSource>(
         }
     };
     settled.again |= !forgotten;
+    if late > 0 && forgotten {
+        // At once, and as often as it takes: each time the plan has fewer sets.
+        shared.look_again();
+    }
     settled
 }
 
@@ -447,11 +497,12 @@ fn settle_set<S: DriveSource>(
 mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
 
     use super::*;
     use crate::locations::tests::{see, Drives, OTHER_UUID};
-    use crate::locations::{look, marker_text, Reach};
+    use crate::locations::{look, marker_text, News, Reach};
     use crate::manage::delete;
     use crate::pending::pending_text;
     use crate::set_system::{set_system, Filed, Reason};
@@ -611,6 +662,11 @@ mod tests {
         fn attach(&mut self) -> bool {
             self.drives.on_open(|_, _| ());
             see(&self.w.collection, &self.listed());
+            self.look()
+        }
+
+        /// The drives Devices1 listed last are looked at; whether another look is due.
+        fn look(&mut self) -> bool {
             look(&self.w.collection, &self.drives, &mut self.w.store, &|_| ())
         }
 
@@ -702,6 +758,15 @@ mod tests {
     }
 
     impl Call {
+        /// Ask for it for both games of `b`.
+        fn ask(self, b: &mut Bench) -> Result<(), Status> {
+            let (set, one) = (b.set.clone(), b.one.clone());
+            match self {
+                Call::Delete => b.delete(&[&set, &one]).map(|_| ()),
+                Call::File => b.file(&[&set, &one], "psx").map(|_| ()),
+            }
+        }
+
         /// Run it on both games of `b`; whether it did it to them (`false`: `unavailable`).
         fn run(self, b: &mut Bench) -> bool {
             let (set, one) = (b.set.clone(), b.one.clone());
@@ -820,6 +885,185 @@ mod tests {
         }
     }
 
+    /// An import, or another change, that takes the changes' lock while the drive is worked on is not
+    /// waited for: the change is `busy`, and every folder is where it was. The plan is ended by a later look.
+    #[test]
+    fn a_change_overtaken_by_an_import_is_busy_and_goes_back() {
+        for call in [Call::Delete, Call::File] {
+            let mut b = Bench::new();
+            let (set, one) = (b.set.clone(), b.one.clone());
+            let before = files(&b.root("STICK"));
+            let (end, ended) = mpsc::channel::<()>();
+            let (shared, ended) = (Arc::clone(&b.w.collection), Mutex::new(Some(ended)));
+            b.drives.on_open(move |_, n| {
+                if n == 2 {
+                    let shared = Arc::clone(&shared);
+                    let ended = ended.lock().unwrap().take().unwrap();
+                    let (began, has_begun) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _job = shared.job().unwrap();
+                        began.send(()).unwrap();
+                        // A change that waits for it goes on after a while, and fails the test.
+                        let _ = ended.recv_timeout(Duration::from_secs(5));
+                    });
+                    has_begun.recv().unwrap();
+                }
+            });
+            assert_eq!(call.ask(&mut b), Err(Status::Busy), "{call:?}");
+            assert_eq!(files(&b.root("STICK")), before, "{call:?}");
+            assert_eq!([&set, &one].map(|id| b.reach(id)), [Reach::Here; 2]);
+            assert_eq!(b.w.pending().len(), 2, "the import has the plan");
+            end.send(()).unwrap();
+            drop(b.w.collection.job().unwrap());
+            assert!(!b.look());
+            assert_eq!(sorted(b.agrees("later")), call.games(&b, false));
+        }
+    }
+
+    /// ruya-devices restarts during a change: its list is empty, then has the same mount, and a look lists
+    /// the drive while a game is put aside or moved. The game is available again when the change ends, with
+    /// no replug, and each change of `available` was told. (A SetSystem keeps the games that were listed as
+    /// gone by then.)
+    #[test]
+    fn a_drive_listed_during_a_change_has_its_games_after_it() {
+        for call in [Call::Delete, Call::File] {
+            let mut amid = 0;
+            for at in 1.. {
+                let what = format!("{call:?}, listed again at {at}");
+                let mut b = Bench::new();
+                let (set, one) = (b.set.clone(), b.one.clone());
+                // How often each game's `available` changed, by what was told.
+                let flips: Arc<Mutex<BTreeMap<String, usize>>> = Arc::default();
+                let count = |flips: &Mutex<BTreeMap<String, usize>>, news: News| {
+                    for id in news.entries.changed {
+                        *flips.lock().unwrap().entry(id).or_default() += 1;
+                    }
+                };
+                let told = Arc::clone(&flips);
+                b.w.collection
+                    .on_news(Box::new(move |news| count(&told, news)));
+                let (shared, state) = (Arc::clone(&b.w.collection), b.w.state.path().to_owned());
+                let (told, listed) = (Arc::clone(&flips), b.listed());
+                let was_gone = Arc::new(Mutex::new(None));
+                let seen_gone = Arc::clone(&was_gone);
+                b.drives.on_open(move |drives, n| {
+                    if n != at {
+                        return;
+                    }
+                    count(&told, see(&shared, &[]));
+                    count(&told, see(&shared, &listed));
+                    let mut store = crate::fsio::StateDir::open(&state).unwrap();
+                    look(&shared, drives, &mut store, &|news| count(&told, news));
+                    let c = shared.read().unwrap();
+                    let gone = c.presence().at(PLACE).unwrap().gone.len();
+                    *seen_gone.lock().unwrap() = Some(gone);
+                });
+                b.w.store.index_fails = call == Call::Delete;
+                match call {
+                    Call::Delete => assert_eq!(b.delete(&[&set, &one]), Err(Status::Failed)),
+                    Call::File => drop(call.run(&mut b)),
+                }
+                let Some(gone) = *was_gone.lock().unwrap() else {
+                    break;
+                };
+                amid += usize::from(gone > 0);
+                assert_eq!(b.agrees(&what).len(), 2, "{what}");
+                let flips = flips.lock().unwrap();
+                assert!(flips.values().all(|n| n % 2 == 0), "{what}: {flips:?}");
+            }
+            assert!(amid > 1, "{call:?}: no game was aside");
+        }
+    }
+
+    /// What was settled counts as done only when it is flushed: with the drive gone before the flush, or
+    /// before its answer is known to be this drive's, the plan stays, and the next attach ends it.
+    #[test]
+    fn a_settling_that_is_not_flushed_keeps_its_plan() {
+        let hidden = |b: &Bench| {
+            let system = b.home().join("nes");
+            std::fs::rename(system.join(&b.one), system.join(format!(".{}", b.one))).unwrap();
+            [set_at(PLACE, "nes", &b.one, None)]
+        };
+        let mut b = Bench::new();
+        let sets = hidden(&b);
+        b.plan(&sets);
+        b.drives.on_open(|_, _| ());
+        assert!(!b.look());
+        let opens = b.drives.opens.get();
+        b.agrees("flushed");
+        for at in [opens - 1, opens] {
+            let mut b = Bench::new();
+            let sets = hidden(&b);
+            b.plan(&sets);
+            b.drives.on_open(move |drives, n| {
+                if n == at {
+                    drives.mounts.borrow_mut().remove("STICK");
+                }
+            });
+            assert!(b.look(), "it is tried again");
+            assert!(b.home().join("nes").join(&b.one).exists(), "it was settled");
+            assert_eq!(b.w.pending(), sets, "not flushed at {at}");
+            b.drives.mounts.borrow_mut().insert("STICK".into(), 8);
+            assert!(!b.attach());
+            b.agrees("flushed later");
+        }
+    }
+
+    /// A settling that takes too long ends between two sets: the others stay planned and are not available,
+    /// and the next look, asked for at once when this one got anywhere, does them.
+    #[test]
+    fn a_settling_out_of_time_leaves_the_rest_to_the_next_look() {
+        for (done, asks) in [(0, 0), (1, 1)] {
+            let mut b = Bench::new();
+            let sets = [
+                set_at(PLACE, "nes", &b.one, None),
+                set_at(PLACE, "needs-system", &b.set, None),
+            ];
+            b.plan(&sets);
+            let asked = Arc::new(Mutex::new(0));
+            let ask = Arc::clone(&asked);
+            b.w.collection
+                .on_look(Box::new(move || *ask.lock().unwrap() += 1));
+            let at = Mounted {
+                folder: "STICK".into(),
+                mount: 7,
+            };
+            let mut fs = DriveSets::open(&b.drives, at).ok().unwrap();
+            let left = std::cell::Cell::new(done);
+            let stop = || left.replace(left.get().max(1) - 1) == 0;
+            let settled = settle(&b.w.collection, &mut b.w.store, PLACE, &mut fs, None, &stop);
+            assert!(settled.again);
+            assert_eq!((settled.there.len(), settled.gone.len()), (done, 2 - done));
+            assert_eq!(b.w.pending().len(), 2 - done);
+            assert_eq!(*asked.lock().unwrap(), asks);
+            assert!(!b.look());
+            b.agrees("the next look");
+        }
+    }
+
+    /// A drive that is there and does not read now is not away: its planned sets wait, and its games stay.
+    /// (Windows has such an error at hand: a file that is held open for one alone.)
+    #[cfg(windows)]
+    #[test]
+    fn a_known_drive_that_does_not_read_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut b = Bench::new();
+        let one = b.one.clone();
+        b.plan(&[set_at(PLACE, "nes", &one, None)]);
+        let marker = b.home().join(crate::locations::MARKER);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(marker)
+            .unwrap();
+        assert!(b.look(), "it is tried again");
+        assert_eq!(b.reach(&one), Reach::Here);
+        assert_eq!(b.w.pending().len(), 1);
+        drop(held);
+        assert!(!b.look());
+        b.agrees("read");
+    }
+
     /// What happens to the drive at a step.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Pull {
@@ -936,22 +1180,35 @@ mod tests {
                     })
                 })
                 .collect();
-            for index in [Some(0), Some(1), None] {
+            // Where the index has the entry: its folder here, nowhere, or under a system at another place.
+            let (here, inside) = (Some(PLACE), None);
+            for (listed, index) in [
+                (Some((0, here)), Some(0)),
+                (Some((1, here)), Some(1)),
+                (None, None),
+                (Some((0, Some(PLACE2))), None),
+                (Some((1, Some(PLACE2))), None),
+                (Some((0, inside)), None),
+            ] {
                 let mut b = Bench::new();
                 let id = set.clone();
                 b.edit_index(|doc| {
+                    let second =
+                        serde_json::json!({"id": PLACE2, "name": "TWO", "fs_uuid": OTHER_UUID});
+                    doc["locations"].as_array_mut().unwrap().push(second);
                     let entries = doc["entries"].as_array_mut().unwrap();
-                    match index {
-                        None => entries.retain(|e| e["id"] != id.as_str()),
-                        Some(at) => {
-                            for e in entries.iter_mut().filter(|e| e["id"] == id.as_str()) {
-                                e["system"] = ["", "psx"][at].into();
-                            }
+                    entries.retain(|e| listed.is_some() || e["id"] != id.as_str());
+                    for e in entries.iter_mut().filter(|e| e["id"] == id.as_str()) {
+                        let (system, place) = listed.unwrap();
+                        e["system"] = ["", "psx"][system].into();
+                        match place {
+                            Some(place) => e["location"] = place.into(),
+                            None => drop(e.as_object_mut().unwrap().remove("location")),
                         }
                     }
                 });
                 for there in 0..16_usize {
-                    let what = format!("plan {p}, index {index:?}, folders {there:04b}");
+                    let what = format!("plan {p}, index {listed:?}, folders {there:04b}");
                     for (dir, dot) in places {
                         let folder = b.home().join(dir).join(format!("{dot}{set}"));
                         let _ = std::fs::remove_dir_all(folder);
@@ -1227,18 +1484,13 @@ mod tests {
     fn an_index_that_is_not_written_or_not_known_keeps_the_games() {
         for call in [Call::Delete, Call::File] {
             let mut b = Bench::new();
-            let (set, one) = (b.set.clone(), b.one.clone());
-            let ask = |b: &mut Bench| match call {
-                Call::Delete => b.delete(&[&set, &one]).map(|_| ()),
-                Call::File => b.file(&[&set, &one], "psx").map(|_| ()),
-            };
             b.w.store.index_fails = true;
-            assert_eq!(ask(&mut b), Err(Status::Failed));
+            assert_eq!(call.ask(&mut b), Err(Status::Failed));
             b.w.store.index_fails = false;
             assert_eq!(sorted(b.agrees("not written")), call.games(&b, false));
 
             (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (true, true);
-            assert_eq!(ask(&mut b), Err(Status::Failed));
+            assert_eq!(call.ask(&mut b), Err(Status::Failed));
             (b.w.store.index_flush_fails, b.w.store.index_unreadable) = (false, false);
             let left = files(&b.root("STICK"));
             see(&b.w.collection, &[]);
@@ -1357,7 +1609,14 @@ mod tests {
             mount: 7,
         };
         let mut fs = DriveSets::open(&b.drives, at).ok().unwrap();
-        let settled = settle(&b.w.collection, &mut b.w.store, PLACE, &mut fs, None);
+        let settled = settle(
+            &b.w.collection,
+            &mut b.w.store,
+            PLACE,
+            &mut fs,
+            None,
+            &|| false,
+        );
         assert!(settled.there.is_empty() && settled.gone.is_empty() && !settled.again);
         assert_eq!(files(&b.root("STICK")), before);
         assert_eq!(b.w.pending().len(), 1);

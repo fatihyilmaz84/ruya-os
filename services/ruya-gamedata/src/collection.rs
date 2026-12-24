@@ -68,6 +68,9 @@ pub struct Shared {
     /// Asks the thread that looks for the locations' drives to look (`locations::run`); none until
     /// the service sets it ([`Shared::on_look`]).
     look: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Sends what a look, or the end of a change on a drive, changed of the presence; none until the
+    /// service sets it ([`Shared::on_news`]).
+    news: OnceLock<Box<dyn Fn(News) + Send + Sync>>,
 }
 
 /// The work the identification thread is woken for (ADR-056: one typed channel, one thread).
@@ -112,6 +115,7 @@ impl Shared {
             unsure: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
+            news: OnceLock::new(),
         }
     }
 
@@ -127,6 +131,21 @@ impl Shared {
     pub fn look_again(&self) {
         if let Some(look) = self.look.get() {
             look();
+        }
+    }
+
+    /// From now on [`Self::tell`] calls `tell`, which sends the signals; set once.
+    pub fn on_news(&self, tell: Box<dyn Fn(News) + Send + Sync>) {
+        if self.news.set(tell).is_err() {
+            eprintln!("ruya-gamedata: the locations' news are set already");
+        }
+    }
+
+    /// Announce `news` of a change that has no reply to carry them ([`Self::change_presence`]). Call it
+    /// with no lock held.
+    pub fn tell(&self, news: News) {
+        if let Some(tell) = self.news.get() {
+            tell(news);
         }
     }
 
@@ -254,14 +273,14 @@ impl Shared {
         self.collection.read().map_err(poisoned)
     }
 
-    /// The changes' lock for an import job: a second job waits for the first to end. And for the rest
-    /// of a change on a drive, which let go of it while it read and wrote there.
+    /// The changes' lock for an import job: a second job waits for the first to end.
     pub fn job(&self) -> Result<MutexGuard<'_, ()>, Status> {
         self.job.lock().map_err(poisoned)
     }
 
     /// The changes' lock for a Delete, a FixMatch or a SetSystem, which never wait: `Busy` while an import job
-    /// or another change holds it.
+    /// or another change holds it. A change on a drive lets go of it while it reads and writes there, and
+    /// takes it again, the same way, for the index write.
     pub fn try_job(&self) -> Result<MutexGuard<'_, ()>, Status> {
         try_lock(&self.job)
     }
@@ -302,23 +321,28 @@ impl Shared {
     /// the change added or replaced go to the wake ([`Shared::on_unidentified`]).
     pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let touched = unidentified_systems(change.added.iter().chain(&change.replaced));
-        let written = self.write_index(change, store);
-        match written {
-            IndexWrite::Written => {
-                self.unsure.store(false, Ordering::SeqCst);
-                self.wake_with(touched);
+        let written = {
+            let Ok(_writer) = self.writer.lock() else {
+                return IndexWrite::NotWritten("a lock is poisoned".to_owned());
+            };
+            let written = self.write_index(change, store);
+            // Under the writers' lock: of two writes the later one says whether the file is known.
+            match written {
+                IndexWrite::Written => self.unsure.store(false, Ordering::SeqCst),
+                IndexWrite::Unknown(_) => self.unsure.store(true, Ordering::SeqCst),
+                IndexWrite::NotWritten(_) => {}
             }
-            IndexWrite::Unknown(_) => self.unsure.store(true, Ordering::SeqCst),
-            IndexWrite::NotWritten(_) => {}
+            written
+        };
+        if written == IndexWrite::Written {
+            self.wake_with(touched);
         }
         written
     }
 
+    /// [`Self::write`]'s work, under the writers' lock.
     fn write_index(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let poisoned_lock = || IndexWrite::NotWritten("a lock is poisoned".to_owned());
-        let Ok(_writer) = self.writer.lock() else {
-            return poisoned_lock();
-        };
         let next = match self.read() {
             Ok(c) => c.with_change(change),
             Err(_) => return poisoned_lock(),
@@ -940,6 +964,7 @@ mod tests {
                     mount: 7,
                     read_only,
                     gone: gone.iter().cloned().collect(),
+                    in_doubt: false,
                 };
                 p.attach(&place, at);
             })

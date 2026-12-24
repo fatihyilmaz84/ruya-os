@@ -578,6 +578,7 @@ impl World {
                 mount: 7,
                 read_only: false,
                 gone: Default::default(),
+                in_doubt: false,
             };
             p.attach(PLACE, at);
         });

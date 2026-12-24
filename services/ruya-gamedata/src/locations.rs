@@ -22,7 +22,8 @@
 //! (`drive_sets::settle`: a Delete or a SetSystem that was cut short). A look that finds the drive still
 //! attached does the same for what is still planned. While another change of the drives is at work this
 //! waits for a later look, and the location is there all the same, without the sets that are not where
-//! the index says.
+//! the index says. That change may have just these aside, so the later look lists the drive again
+//! ([`Attached::in_doubt`]).
 //!
 //! **Presence** is the unique id of the drive's mount (`STATX_MNT_ID_UNIQUE`, `ruya_fs`), as it was when
 //! it was attached. Every open compares it ([`open_attached`]): another drive under the same name, and
@@ -68,6 +69,10 @@ pub const MAX_MARKER: u64 = 4096;
 pub const MAX_LISTED: usize = 100_000;
 /// How long the listings of one drive may take; what is not listed by then counts as there.
 pub const LIST_TIME: Duration = Duration::from_secs(30);
+/// How long settling the planned sets on one drive, or those of one change, may take
+/// (`drive_sets::settle`): no set is begun after it. The others stay planned for the next look, and are
+/// not available until then.
+pub const SETTLE_TIME: Duration = Duration::from_secs(30);
 
 /// When a drive that did not open or read is looked at again, each time after the look before.
 pub const RETRY_AFTER: [Duration; 3] = [
@@ -141,6 +146,9 @@ pub struct Attached {
     pub read_only: bool,
     /// The entries at the location whose folder was not on the drive.
     pub gone: HashSet<String>,
+    /// It was listed while a change of the drives was at work, which may have had a set of `gone` aside
+    /// for a moment: the next look lists it again.
+    pub in_doubt: bool,
 }
 
 impl Attached {
@@ -214,15 +222,26 @@ impl Presence {
     }
 
     /// [`Self::attach`] for a look. What it found gone may be older than what is known of the mount
-    /// (an AddLocation that listed the drive meanwhile): on the same mount that stays, but for the
-    /// sets that were `settled` now.
+    /// (an AddLocation that listed the drive meanwhile): on the same mount that stays, unless it is in
+    /// doubt, but for the sets that were `settled` now.
     fn attach_found(&mut self, id: &str, mut at: Attached, settled: &Settled) {
-        if let Some(known) = self.at(id).filter(|known| known.mount == at.mount) {
+        let known = self.at(id).filter(|known| known.mount == at.mount);
+        if let Some(known) = known.filter(|known| !known.in_doubt) {
             at.gone = known.gone.clone();
+            at.in_doubt = false;
+        }
+        let mounted = at.mounted();
+        self.attach(id, at);
+        self.settled(id, &mounted, settled);
+    }
+
+    /// What was `settled` at the location `id`, on the mount `on`: nothing when that is not the mount it
+    /// is attached on.
+    pub(crate) fn settled(&mut self, id: &str, on: &Mounted, settled: &Settled) {
+        if let Some(at) = self.attached.get_mut(id).filter(|at| at.mounted() == *on) {
             at.gone.retain(|id| !settled.there.contains(id));
             at.gone.extend(settled.gone.iter().cloned());
         }
-        self.attach(id, at);
     }
 
     /// The location `id` is not on the volume `seen` after all.
@@ -516,6 +535,7 @@ fn attach_on<'a>(
             mount: drive.mount,
             read_only: drive.read_only,
             gone: HashSet::new(),
+            in_doubt: false,
         },
         settled: Settled::default(),
         _placing: None,
@@ -524,17 +544,26 @@ fn attach_on<'a>(
     let is_known = known.is_some();
     if let Some(at) = known {
         found.at.gone = at.gone;
+        found.at.in_doubt = at.in_doubt;
     }
     let planned = drive_sets::planned_at(&*store, &place.id);
-    if is_known && !planned {
+    if is_known && !planned && !found.at.in_doubt {
         // The mount it was attached on: nothing on it is looked at again.
         return Ok(found);
     }
-    let its_home = || {
-        let home = drive.home().map_err(|e| Miss::of(HOME, &e))?;
-        check_marker(&home, &place.id).map(|()| home)
-    };
-    let home = match its_home() {
+    if planned || found.at.in_doubt {
+        // Before anything is read, so that no change of its sets runs from the marker to the attach.
+        found._placing = shared.try_placing().ok();
+        if found._placing.is_none() {
+            found.settled.again = true;
+            if is_known {
+                return Ok(found);
+            }
+        }
+    }
+    let home = drive.home().map_err(|e| Miss::of(HOME, &e));
+    let home = home.and_then(|home| check_marker(&home, &place.id).map(|()| home));
+    let home = match home {
         Err(Miss::Unread(why)) if is_known => {
             eprintln!("ruya-gamedata: the planned sets on a drive wait: {why}");
             found.settled.again = true;
@@ -542,18 +571,15 @@ fn attach_on<'a>(
         }
         home => home?,
     };
-    if planned {
-        match shared.try_placing() {
-            Ok(placing) => {
-                let home = its_home()?;
-                let mut fs = DriveSets::new(drives, found.at.mounted(), home);
-                found.settled = drive_sets::settle(shared, store, &place.id, &mut fs, None);
-                found._placing = Some(placing);
-            }
-            Err(_) => found.settled.again = true,
-        }
+    let mut fs = DriveSets::new(drives, found.at.mounted(), home);
+    let is_waiting = found.settled.again;
+    if planned && !is_waiting {
+        let begun = Instant::now();
+        let stop = || begun.elapsed() >= SETTLE_TIME;
+        found.settled = drive_sets::settle(shared, store, &place.id, &mut fs, None, &stop);
     }
-    if !is_known {
+    if !is_known || found.at.in_doubt {
+        found.at.in_doubt = is_waiting;
         // After the settling: what is not where the index says now is gone.
         let sets = shared
             .read()
@@ -561,7 +587,7 @@ fn attach_on<'a>(
             .map_err(|_| Miss::NotIt("the collection is not read".to_owned()))?;
         let there = || shared.read().is_ok_and(|c| c.presence().sees(seen));
         let stop = || begun.elapsed() >= LIST_TIME || !there();
-        found.at.gone = gone_from(&home, sets, MAX_LISTED, &stop);
+        found.at.gone = gone_from(fs.home(), sets, MAX_LISTED, &stop);
     }
     Ok(found)
 }
@@ -1012,6 +1038,7 @@ pub(crate) mod tests {
             mount,
             read_only: false,
             gone: gone.iter().cloned().collect(),
+            in_doubt: false,
         };
         c.change_presence(|p| p.attach(PLACE, at(7, &[id(2)])))
             .unwrap();
@@ -1022,6 +1049,43 @@ pub(crate) mod tests {
         c.change_presence(|p| p.attach_found(PLACE, at(8, &[]), &Settled::default()))
             .unwrap();
         assert_eq!(reach(&c, 2), Reach::Here);
+        // A first attach that was too slow to list the drive has what its settling found gone.
+        let settled = Settled {
+            gone: HashSet::from([id(2)]),
+            ..Settled::default()
+        };
+        see(&c, &[]);
+        see(&c, std::slice::from_ref(&stick));
+        c.change_presence(|p| p.attach_found(PLACE, at(8, &[]), &settled))
+            .unwrap();
+        assert_eq!(reach(&c, 2), Reach::Gone);
+    }
+
+    /// A drive that was listed while a change had a set aside is listed again by the next look, also when
+    /// the change ended, and told the presence, before the listing was taken in: nothing is planned then.
+    #[test]
+    fn a_listing_in_doubt_is_made_again() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let stick = volume("sdb1", PLACE_UUID, "STICK");
+        see(&c, std::slice::from_ref(&stick));
+        let at = Attached {
+            seen: Seen::of(&stick, Path::new(MEDIA)).unwrap(),
+            mount: 7,
+            read_only: false,
+            gone: HashSet::from([id(2)]),
+            in_doubt: true,
+        };
+        c.change_presence(|p| p.attach(PLACE, at)).unwrap();
+        let placing = c.try_placing().unwrap();
+        assert!(look(&c, &drives, &mut no_plan(), &|_| ()), "not yet");
+        assert_eq!(reach(&c, 2), Reach::Gone);
+        drop(placing);
+        let news = look_at(&c, &drives);
+        assert_eq!(news[0].entries, crate::testsupport::changed(&[id(2)]));
+        assert_eq!(reach(&c, 2), Reach::Here);
+        assert!(!c.read().unwrap().presence().at(PLACE).unwrap().in_doubt);
     }
 
     /// What is not read whole counts as there, so a slow or huge drive hides no game.

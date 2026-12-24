@@ -7,7 +7,15 @@
 //! **A set on a drive** names its location (ADR-048 A42 point 9). The start's sweep keeps it, as no
 //! drive is there yet, and `drive_sets::settle` carries it out when the drive is attached. Only a set
 //! of a location the index does not have any more leaves the plan here: its files are the player's.
-//! `pending.json` is read, changed and written under `Shared::job` alone, by whoever holds it.
+//!
+//! **Who holds what.** `pending.json` is changed and written under `Shared::job` alone, by whoever holds
+//! it, always from what was read under that same lock. Two read it without: `drive_sets::planned_at` and
+//! `drive_sets::settle`, which must not hold up an import while they work on a drive. That is safe: the
+//! file is replaced whole, so they read one state of it, and only a change that holds
+//! `Shared::placing`, as `settle`'s caller does, adds or drops a set of a location the index has; what others write
+//! meanwhile (an import's own sets) keeps those as they are. `planned_at` only decides whether to take
+//! `placing`; `settle` reads the plan again under it. To drop what is settled the plan is read anew under
+//! `job` (`Shared::try_job`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::io;

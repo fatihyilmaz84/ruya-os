@@ -437,6 +437,7 @@ fn add_by_steps(
         mount: drive.mount,
         read_only,
         gone,
+        in_doubt: false,
     };
     let mut news = shared
         .change_presence(|presence| presence.attach(&place.id, attached))

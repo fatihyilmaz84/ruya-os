@@ -16,11 +16,13 @@ const QString Service = QStringLiteral("org.ruyaos.GameData1");
 const QString Path = QStringLiteral("/org/ruyaos/GameData1");
 const QString Interface = QStringLiteral("org.ruyaos.GameData1");
 
-// AddLocation answers when the drive was listed and flushed. The listing ends after ruya-gamedata's LIST_TIME (its contract
-// test holds this number to it); a flush has no limit, so a slow drive gets a minute and a half. D-Bus's own 25 seconds
-// would say "failed" of a drive that is added.
+// D-Bus's own 25 seconds would say "failed" of a drive that is added, or of games that are deleted from a slow one.
+// AddLocation answers when the drive was listed and flushed, Delete when the games' folders were renamed, flushed,
+// removed and flushed again. The listing ends after ruya-gamedata's LIST_TIME, the removal after its SETTLE_TIME (its
+// contract test holds these numbers to them); renames and flushes have no limit, so a slow drive gets a minute and a half.
 constexpr int AddLocationListMs = 30000;
-constexpr int AddLocationFlushMs = 90000;
+constexpr int DeleteSettleMs = 30000;
+constexpr int DriveFlushMs = 90000;
 
 QDBusConnection chooseBus()
 {
@@ -82,7 +84,7 @@ void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
         if (status == QLatin1String("ok"))
             removed = reply.arguments().at(1).toStringList();
         emit deleteFinished(call, status, removed);
-    });
+    }, DeleteSettleMs + DriveFlushMs);
 }
 
 void DBusGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
@@ -287,7 +289,7 @@ void DBusGameDataBackend::addLocation(quint64 call, const QString &volume, const
     ask(m_bus, this, msg, 3, [this, call](const QString &status, const QDBusMessage &reply) {
         emit addLocationFinished(call, status,
                                  status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
-    }, AddLocationListMs + AddLocationFlushMs);
+    }, AddLocationListMs + DriveFlushMs);
 }
 
 void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)

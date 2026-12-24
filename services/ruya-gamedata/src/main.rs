@@ -143,7 +143,7 @@ fn announce_jobs(
 }
 
 /// Sends what a change of the drives changed (`GameDataIface::announce_locations`) from the thread
-/// that looks for them.
+/// that looks for them or changes the sets on one (`Shared::tell`).
 fn announce_locations(connection: &zbus::Connection, news: News) {
     match SignalEmitter::new(connection, OBJECT_PATH) {
         Ok(emitter) => {
@@ -175,10 +175,11 @@ fn look_for_locations(
         let _ = ask.send(());
     }));
     let connection = connection.clone();
+    shared.on_news(Box::new(move |news| announce_locations(&connection, news)));
     std::thread::Builder::new()
         .name("locations".into())
         .spawn(move || {
-            let announce = |news| announce_locations(&connection, news);
+            let announce = |news| shared.tell(news);
             let retry_after = &locations::RETRY_AFTER;
             locations::run(&asked, &shared, &drives, &mut store, retry_after, &announce);
         })?;

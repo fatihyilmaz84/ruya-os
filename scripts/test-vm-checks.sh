@@ -7713,7 +7713,10 @@ rm -rf "$rt/ntfs-disk" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS"
 
 #@@ section roms-drive-change uses roms-fake
 # RUY-2236: drive-change, games on an exFAT, a FAT and an NTFS drive are filed and deleted, and a cut Delete is mended.
-printf '{"version": 1, "entries": []}' > "$rt/state/index.json"; rm -f "$rt/state/pending.json"
+# The machine's own plan is put away meanwhile (every "the plan names no set") and is back afterwards.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+change_plan='{"version":1,"sets":[{"dir":"nes","id":"0000000000000000000000000000beef"}]}'
+printf '%s' "$change_plan" > "$rt/state/pending.json"
 out="$(roms drive-change)"
 for name in exFAT FAT "clean NTFS"; do
     for want in "$name, SetSystem files a game under snes" "$name, filed, the filed game is available" "$name, filed, its folder is snes's alone" \
@@ -7726,6 +7729,9 @@ for name in exFAT FAT "clean NTFS"; do
     done
 done
 expect_contains "roms drive-change: ends passed" "$out" "ALL CHECKS PASSED"
+[ "$(cat "$rt/state/pending.json")" = "$change_plan" ] \
+    && pass "roms drive-change: the machine's own plan is back" || fail "roms drive-change: the machine's own plan is '$(cat "$rt/state/pending.json" 2>&1)'"
+rm -f "$rt/state/pending.json"
 expect_lacks "roms drive-change: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
     && pass "roms drive-change: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-change: left the disk, the kept volume or its index"

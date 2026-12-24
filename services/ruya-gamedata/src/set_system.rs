@@ -22,7 +22,8 @@
 //! **A set on a drive** (ADR-048 A42, `drive_sets.rs`) is moved first: the plan names it with its
 //! location, its folder is renamed and the drive flushed, with the changes' lock let go; then, under that
 //! lock again, all ids are judged again, the internal sets are moved and the index is written once
-//! for all; last the plan drops the drive's sets. When the process dies, or the drive is pulled:
+//! for all; last the plan drops the drive's sets. When an import or another change has the lock by then it
+//! is not waited for: the folders go back, nothing is filed and the call is `busy`. When the process dies, or the drive is pulled:
 //!
 //! | After | On the drive | The index | At the next attach (`drive_sets::settle`) |
 //! |---|---|---|---|
@@ -106,7 +107,7 @@ enum Judged {
 
 /// File the entries `ids` under `system` (module docs). `InvalidArgument` for no id, more than
 /// `MAX_PAGE`, one that is not an entry id or is there twice, and a system not in systems.toml;
-/// `Busy` while another change runs; `Failed` when the index could not be read, or the plan, the
+/// `Busy` while another change runs, or came while a drive was worked on (nothing filed); `Failed` when the index could not be read, or the plan, the
 /// flush or the index could not be written (logged; nothing filed, or the next start or attach decides).
 pub fn set_system<C: SetFolders, S: DriveSource>(
     shared: &Shared,
@@ -155,7 +156,7 @@ pub fn set_system<C: SetFolders, S: DriveSource>(
     let mut work = drive_sets::work(shared, drives, &on_drives, |fs, s| {
         fs.move_set(from_of(s), &s.dir, &s.id)
     });
-    let done = shared.job().and_then(|_job| {
+    let done = shared.try_job().and_then(|_job| {
         work.check_attached(shared)?;
         // Again: an import or an internal change could run meanwhile.
         let mut now = judge(&*shared.read()?, ids, system)?;
@@ -176,11 +177,7 @@ pub fn set_system<C: SetFolders, S: DriveSource>(
         };
         file(shared, art, fs, store, ids, system, now, &on_drives)
     });
-    let again = work.settle(shared, store);
-    drop(placing);
-    if again {
-        shared.look_again();
-    }
+    work.end(shared, store, placing);
     done
 }
 

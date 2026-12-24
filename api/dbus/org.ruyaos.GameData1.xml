@@ -158,7 +158,8 @@
                         AddLocation: an empty owner
     "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs
                         (for an entry on a drive also an AddLocation, a RemoveLocation or the look at a
-                        drive that carries out what is left to do there); nothing was changed (ask
+                        drive that carries out what is left to do there), or one began while the drive
+                        was worked on; nothing was changed (ask
                         again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs; AddLocation, RemoveLocation: a job, another
                         of the two or another change of the collection runs; RemoveLocation: an
