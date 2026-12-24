@@ -1,0 +1,44 @@
+pragma Singleton
+import QtQuick
+
+// The words of a running import (GameData1's and Platform1's job record, ADR-048 A41), the same wherever one is shown:
+// the ROM Manager's job row and the shell's page of a port that waits for it (04 §5.6 "Import").
+//
+//   line(phase, done, total, rate, eta)      "Copying · 1.2 GB of 7.8 GB · 24 MB/s · 5 min left", "Looking at the drive…"
+//                                            (phase "scan") or "Adding to your library…" (phase "add"); a phase not
+//                                            known here is "Working…"
+//   figures(done, total, rate, eta)          the part after "Copying": the sizes, the rate and the time left, each only
+//                                            when the service knows it (0: not known)
+QtObject {
+    function line(phase, done, total, rate, eta) {
+        if (phase === "scan")
+            return qsTr("Looking at the drive…")
+        if (phase === "add")
+            return qsTr("Adding to your library…", "An import's last step: the copied games are put into the player's library")
+        if (phase !== "copy")
+            return qsTr("Working…", "An import is at a step this version has no words for")
+        return [qsTr("Copying")].concat(figures(done, total, rate, eta)).join(" · ")
+    }
+
+    function figures(done, total, rate, eta) {
+        const parts = []
+        if (total > 0)
+            parts.push(qsTr("%1 of %2", "Copy progress: the size copied, then the size of everything").arg(Format.bytes(done)).arg(Format.bytes(total)))
+        else if (done > 0)
+            parts.push(Format.bytes(done))
+        if (rate > 0)
+            parts.push(qsTr("%1/s", "A copy rate: a size per second").arg(Format.bytes(rate)))
+        if (eta > 0)
+            parts.push(leftText(eta))
+        return parts
+    }
+
+    // How long a job has left, in the largest unit that keeps it a small number.
+    function leftText(seconds) {
+        if (seconds < 60)
+            return qsTr("%n s left", "Time left of a job, seconds", seconds)
+        if (seconds < 3600)
+            return qsTr("%n min left", "Time left of a job, minutes", Math.ceil(seconds / 60))
+        return qsTr("%n h left", "Time left of a job, hours", Math.ceil(seconds / 3600))
+    }
+}

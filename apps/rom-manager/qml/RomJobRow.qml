@@ -11,9 +11,10 @@ import RuyaKit
 //             for a job that runs a `ProgressBar` (empty while the drive is still looked at)
 //   right     the percent `typeBody` DemiBold, while the job runs and its percent is known
 //
-// The line of a job that runs: "Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left" (rate and time left only when
-// the service knows them), "Looking at the drive…" while it scans or has copied nothing, then " · another profile
-// started it" for a job of another profile. A job that ended: "Done · 3.2 GB · 5 min ago", "Cancelled · yesterday",
+// The line of a job that runs is the kit's ImportWords ("Copying · 1.2 GB of 3.2 GB · 38 MB/s · 1 min left", "Looking
+// at the drive…" in the phase "scan", "Adding to your library…" in "add"), then " · another profile started it" for a
+// job of another profile. A job that ended: "Done · 3.2 GB · 5 min ago" (the size of the games it added; none when it
+// added nothing: what was refused or there already is no size of its own), "Cancelled · yesterday",
 // or for one that failed the named problem in one sentence (`problemOf`: the service's `reason`; a word this app
 // does not know reads as the stage that failed, never as the word itself).
 //
@@ -22,18 +23,18 @@ SettingControl {
     id: row
 
     // The entry of the page's row model: jobId, title, state, status, reason, phase, percent, bytesDone, bytesTotal,
-    // rate, eta, started, finished, mine (RomJobs.ofJob).
+    // rate, eta, started, finished, bytesAdded, mine (RomJobs.ofJob).
     required property var model
     // The jobs object, for the clock the ages read against.
     required property RomJobs jobs
 
     readonly property bool running: model.state === "running"
-    // The drive is still looked at: the scan, or nothing copied yet (the service says 0 until it knows).
-    readonly property bool scanning: running && (model.phase === "scan" || model.percent <= 0)
+    // The drive is still looked at.
+    readonly property bool scanning: running && model.phase === "scan"
     readonly property bool failed: !running && model.status !== "ok" && model.status !== "cancelled"
     // What the drive is called (the dialog says it too).
     readonly property string driveName: model.title !== "" ? model.title : qsTr("USB drive")
-    readonly property string percentText: running && !scanning ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
+    readonly property string percentText: running && !scanning && model.bytesTotal > 0 ? qsTr("%1 %", "A job's progress in percent").arg(model.percent) : ""
     readonly property string line: running ? runningLine() : endedLine()
     readonly property string glyph: running ? "usb" : failed ? "warning" : model.status === "ok" ? "check_circle" : "info"
 
@@ -52,40 +53,17 @@ SettingControl {
         }
     }
 
-    // How long a job has left, in the largest unit that keeps it a small number.
-    function leftText(seconds) {
-        if (seconds < 60)
-            return qsTr("%n s left", "Time left of a job, seconds", seconds)
-        if (seconds < 3600)
-            return qsTr("%n min left", "Time left of a job, minutes", Math.ceil(seconds / 60))
-        return qsTr("%n h left", "Time left of a job, hours", Math.ceil(seconds / 3600))
-    }
-
     function runningLine() {
-        const parts = []
-        if (scanning) {
-            parts.push(qsTr("Looking at the drive…"))
-        } else {
-            parts.push(qsTr("Copying"))
-            if (model.bytesTotal > 0)
-                parts.push(qsTr("%1 of %2", "Copy progress: the size copied, then the size of everything").arg(Format.bytes(model.bytesDone)).arg(Format.bytes(model.bytesTotal)))
-            if (model.rate > 0)
-                parts.push(qsTr("%1/s", "A copy rate: a size per second").arg(Format.bytes(model.rate)))
-            if (model.eta > 0)
-                parts.push(leftText(model.eta))
-        }
-        if (!model.mine)
-            parts.push(qsTr("another profile started it"))
-        return parts.join(" · ")
+        const line = ImportWords.line(model.phase, model.bytesDone, model.bytesTotal, model.rate, model.eta)
+        return model.mine ? line : [line, qsTr("another profile started it")].join(" · ")
     }
 
     function endedLine() {
         if (failed)
             return problemOf(model.reason)
         const parts = [model.status === "ok" ? qsTr("Done") : qsTr("Cancelled")]
-        const size = model.bytesTotal > 0 ? model.bytesTotal : model.bytesDone
-        if (model.status === "ok" && size > 0)
-            parts.push(Format.bytes(size))
+        if (model.status === "ok" && model.bytesAdded > 0)
+            parts.push(Format.bytes(model.bytesAdded))
         if (model.finished > 0)
             parts.push(jobs.ago(model.finished, jobs.now))
         return parts.join(" · ")

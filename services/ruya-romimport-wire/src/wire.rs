@@ -3,7 +3,7 @@
 //! little-endian; a string is `len u16` and that many bytes of UTF-8. Version 2 (ADR-048 A16) adds
 //! the scan and the import's wanted groups.
 //!
-//! **Request** (one message of at most [`MAX_REQUEST`] bytes), `version u8 = 2`, then `op u8`:
+//! **Request** (one message of at most [`MAX_REQUEST`] bytes), `version u8` ([`VERSION`]), then `op u8`:
 //! - `1` import (walk, unpack, recognise, hash, stage), with exactly two descriptors as
 //!   `SCM_RIGHTS`: the drive's folder first, then the job's staging folder `<job>/`. Then
 //!   `filter u8`: `0` every group, or `1` and `count u8` (1 to [`MAX_WANTED`]) groups, each a
@@ -16,14 +16,22 @@
 //!
 //! No path, no other argument.
 //!
-//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 3` then
+//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8` ([`VERSION`]) then
 //! `kind u8`:
 //! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as [`crate::names::shown`]
 //!   makes it), `inner` (in an archive, empty otherwise). Any number, as they happen.
 //! - `2` archive: `path`. Sent before an archive is opened: when the connection then ends
 //!   without `done` or `failed`, that archive ended the helper (its parser ran out of
 //!   `MemoryMax` or the clock), and the client records it as `bad-archive`.
-//! - `3` progress: `files u32` (staged so far), `bytes u64`. At most once a second.
+//! - `3` progress: `files u32` (staged so far), `bytes u64` (the bytes of the import's entries that
+//!   are behind it, by the sizes a scan's `scan-entry` gives them: what is written of the file being
+//!   copied or unpacked now counts, and an entry that was refused counts whole). The first before
+//!   anything is staged (until then the drive is only looked at), then at most once a second, also
+//!   while one large file is written. Of a drive that did not change it comes to the sum of the scan's
+//!   entries of the wanted groups; while an archive that holds a set is unpacked it can be ahead by
+//!   the files beside the set, and is lower again once the archive is done. Then `copied u64` (version
+//!   5): the bytes really written into the staging folder so far, whatever became of them; never lower
+//!   than before. A rate is this one's: a refused large file moves `bytes` by its whole size at once.
 //! - `4` entry: `kind u8` ([`EntryKind`]), `path`, `inner` (the descriptor's or the file's),
 //!   `primary u16` (an index into the members), `boot u16` and `boot_at u64` (the member its
 //!   signature is read in and the byte it is read from, ADR-048 A29 point 3: a cue's boot track at
@@ -73,7 +81,7 @@ pub const PEER_USER: &str = "ruya-gamedata";
 /// The helper's own user (its unit's `User=`): every file it stages is this user's, which
 /// ruya-gamedata's mover checks on each staged file (RUY-1310, RUY-1384).
 pub const HELPER_USER: &str = "ruya-romimport";
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 pub const OP_IMPORT: u8 = 1;
 pub const OP_SCAN: u8 = 2;
 /// The most groups an import names (its `count u8`).
@@ -274,6 +282,7 @@ pub enum Message {
     Progress {
         files: u32,
         bytes: u64,
+        copied: u64,
     },
     Entry(Entry),
     Done(Done),
@@ -373,10 +382,15 @@ pub fn encode(msg: &Message) -> Vec<u8> {
             out.push(K_ARCHIVE);
             put_str(&mut out, path, MAX_PATH);
         }
-        Message::Progress { files, bytes } => {
+        Message::Progress {
+            files,
+            bytes,
+            copied,
+        } => {
             out.push(K_PROGRESS);
             out.extend(files.to_le_bytes());
             out.extend(bytes.to_le_bytes());
+            out.extend(copied.to_le_bytes());
         }
         Message::Entry(e) => {
             out.extend([K_ENTRY, e.kind as u8]);
@@ -456,6 +470,7 @@ pub fn decode(bytes: &[u8]) -> Result<Message, WireError> {
         K_PROGRESS => Message::Progress {
             files: c.u32()?,
             bytes: c.u64()?,
+            copied: c.u64()?,
         },
         K_ENTRY => Message::Entry(decode_entry(&mut c)?),
         K_DONE => Message::Done(Done {
@@ -654,6 +669,7 @@ mod tests {
             Message::Progress {
                 files: 7,
                 bytes: 1 << 40,
+                copied: 3 << 30,
             },
             Message::Entry(entry(3)),
             Message::Done(Done {

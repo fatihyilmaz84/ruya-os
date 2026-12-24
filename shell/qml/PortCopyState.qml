@@ -194,9 +194,12 @@ Item {
         if (language === undefined)
             return ""
         const label = (running?.title ?? "") !== "" ? running.title : qsTr("USB drive")
-        // The service reports 0 while it does not know (GameData1.xml `percent`): only a real number is shown.
-        return (running?.percent ?? 0) > 0 ? TextTemplate.fill(qsTr("Importing from %1 · %2"), label, qsTr("%1 %").arg(running.percent))
-                                          : qsTr("Importing from %1").arg(label)
+        const from = qsTr("Importing from %1").arg(label)
+        // The step and the figures in the ROM Manager's words (ImportWords): the copy's are told by "Importing".
+        const step = running === null ? []
+            : running.phase === "copy" ? ImportWords.figures(running.bytesDone, running.bytesTotal, running.rateBps, running.etaS)
+                                       : [ImportWords.line(running.phase, 0, 0, 0, 0)]
+        return [from].concat(step).join(" · ")
     }
     // The line under the badges' row: what the page's state means.
     readonly property string statusText: {

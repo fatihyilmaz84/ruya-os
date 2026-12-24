@@ -127,7 +127,7 @@ SettingsPane {
     SettingNote {
         objectName: "notifDontInterruptNote"
         u: pane.u
-        text: qsTr("Over a game, only urgent notifications show.")
+        text: qsTr("Over a game or an app, only urgent notifications show. In RuyaOS apps, like ROM Manager, all of them do.")
     }
 
     ChoiceRow {

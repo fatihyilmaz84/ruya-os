@@ -37,6 +37,8 @@ pub enum Halt {
     Problem(Problem),
     /// The job ends.
     Failure(Failure),
+    /// The connection is gone (a progress message did not go out): the job ends without a word.
+    Gone(io::Error),
 }
 
 #[derive(Debug)]

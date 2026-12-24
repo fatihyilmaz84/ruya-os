@@ -10,13 +10,13 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>While %1 is being looked at, cancelling adds nothing.</source>
-        <translation>%1 sürücüsüne bakılırken iptal edilirse hiçbir şey eklenmez.</translation>
+        <source>If you cancel now, no game from %1 is added.</source>
+        <translation>Şimdi iptal ederseniz %1 sürücüsünden hiçbir oyun eklenmez.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>While the drive is being looked at, cancelling adds nothing.</source>
-        <translation>Sürücüye bakılırken iptal edilirse hiçbir şey eklenmez.</translation>
+        <source>If you cancel now, no game from the drive is added.</source>
+        <translation>Şimdi iptal ederseniz sürücüden hiçbir oyun eklenmez.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -231,12 +231,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+339"/>
+        <location line="+337"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-331"/>
+        <location line="-329"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -266,7 +266,7 @@
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+311"/>
+        <location line="+309"/>
         <source>Not identified</source>
         <translation>Tanınmadı</translation>
     </message>
@@ -292,12 +292,12 @@
         <translation>Sil…</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+25"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+45"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Bu setteki dosyalar</translation>
@@ -358,19 +358,19 @@
 <context>
     <name>RomJobRow</name>
     <message>
-        <location filename="../qml/RomJobRow.qml" line="+35"/>
+        <location filename="../qml/RomJobRow.qml" line="+36"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+79"/>
+        <location line="+56"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
         <translation>%%1</translation>
     </message>
     <message>
-        <location line="-70"/>
+        <location line="-47"/>
         <source>The import was interrupted. Start it again.</source>
         <translation>İçe aktarma yarıda kesildi. Yeniden başlatın.</translation>
     </message>
@@ -399,59 +399,13 @@
         <source>Some files could not be copied. Try again.</source>
         <translation>Bazı dosyalar kopyalanamadı. Yeniden deneyin.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>%n s left</source>
-        <comment>Time left of a job, seconds</comment>
-        <translation>
-            <numerusform>%n sn kaldı</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>%n min left</source>
-        <comment>Time left of a job, minutes</comment>
-        <translation>
-            <numerusform>%n dk kaldı</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>%n h left</source>
-        <comment>Time left of a job, hours</comment>
-        <translation>
-            <numerusform>%n sa kaldı</numerusform>
-        </translation>
-    </message>
     <message>
         <location line="+6"/>
-        <source>Looking at the drive…</source>
-        <translation>Sürücüye bakılıyor…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Copying</source>
-        <translation>Kopyalanıyor</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>%1 of %2</source>
-        <comment>Copy progress: the size copied, then the size of everything</comment>
-        <translation>%2’ın %1’ı</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>%1/s</source>
-        <comment>A copy rate: a size per second</comment>
-        <translation>%1/sn</translation>
-    </message>
-    <message>
-        <location line="+5"/>
         <source>another profile started it</source>
         <translation>başka bir profil başlattı</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>
@@ -464,7 +418,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+120"/>
+        <location filename="../qml/RomJobs.qml" line="+115"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -996,7 +950,7 @@
 <context>
     <name>RomSheet</name>
     <message>
-        <location filename="../qml/RomSheet.qml" line="+180"/>
+        <location filename="../qml/RomSheet.qml" line="+181"/>
         <source>Working…</source>
         <translation>Çalışıyor…</translation>
     </message>

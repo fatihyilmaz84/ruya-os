@@ -587,10 +587,10 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
-# The ROM import helper's wire, version 4 (services/ruya-romimport-wire/src/wire.rs) and its codes
+# The ROM import helper's wire, version 5 (services/ruya-romimport-wire/src/wire.rs) and its codes
 # (services/ruya-romimport-wire/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds
 # these tables and the version to the crate's).
-ROMIMPORT_VERSION = 4
+ROMIMPORT_VERSION = 5
 ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
 PROBLEMS = {
     1: "unreadable",
@@ -670,7 +670,7 @@ def romimport_line(msg):
     if kind == 2:
         return f"ARCHIVE {w.str()}", False
     if kind == 3:
-        return f"PROGRESS files={w.num('I', 4)} bytes={w.num('Q', 8)}", False
+        return f"PROGRESS files={w.num('I', 4)} bytes={w.num('Q', 8)} copied={w.num('Q', 8)}", False
     if kind == 4:
         ek = ENTRY_KINDS.get(w.u8(), "?")
         path, inner = w.str(), w.str()

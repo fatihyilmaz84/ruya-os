@@ -238,6 +238,21 @@ FocusScope {
         return (own.id !== undefined ? own : itemOfRun(run)).kind === "game"
     }
 
+    // What is in front, for the toasts (`Notifications.front`, 02 §5.1): "app" a game or an app, which they keep away from,
+    // and the launch or closing splash of one; "own" one of the console's own apps (RUY-1877, `Library.consoleApps`: the ROM
+    // Manager), where they show as over the shell; "" the shell. An own app that plays a ROM is that game. Until Session1 has
+    // named a window's instance it goes by the app id the window gives itself (`instanceOfWindow`): enough for toasts, no
+    // rule for a permission. One expression, so that no step of a change shows a state in between.
+    readonly property string toastFront: {
+        const kind = own => own ? "own" : "app"
+        if (launchState !== null)
+            return kind(launchState.item === "" && Library.consoleApps.includes("flatpak:" + launchState.appId))
+        if (closeState !== null)
+            return kind(closeState.own)
+        const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
+        return appOpen ? kind(run !== undefined && Library.consoleApps.includes(run.item)) : ""
+    }
+
     // An app the Hub froze stays frozen until the player resumes it (T-464): it is never the front app
     // by itself, or HubPause would thaw it behind the window that took the screen. A frozen app the Hub
     // did not freeze (its profile left and ruya-session froze it, T-165; a shell restart) is thawed by
@@ -1031,7 +1046,7 @@ FocusScope {
                 root.sayBusy(appId)
                 return
             }
-            root.launchApp(appId, item.title ?? id, root.splashPicture(item), rom)
+            root.launchApp(appId, item.title ?? id, root.splashArt(item), rom)
         }
         // PlayWith's answer for the ROM being launched (the facade passes the signed-in profile's only): its
         // app gets the pads, then LaunchItem; no app chosen, or no answer, ends the launch as Session1 would.
@@ -1137,16 +1152,20 @@ FocusScope {
         return launchState !== null && launchState !== before
     }
 
-    // The picture a game starts and closes with (04 §5.1): the one behind its page when that is open, else the one behind Home.
-    function splashPicture(item) {
+    // The picture a game starts and closes with (04 §5.1), { picture, pixelArt }: the one behind its page when that is open,
+    // else the one behind Home.
+    function splashArt(item) {
         const page = topPage as AppDetailPage
-        const open = page && page.item.id !== undefined && page.item.id === item.id ? page.artwork.picture : ""
-        return open || ArtRoles.behind(item).picture
+        if (page && page.item.id !== undefined && page.item.id === item.id && page.artwork.picture !== "")
+            return { picture: page.artwork.picture, pixelArt: page.artwork.pixelArt }
+        const behind = ArtRoles.behind(item)
+        return { picture: behind.picture, pixelArt: behind.kind === "pixel" }
     }
 
+    // `art`: the splash's picture, as splashArt() gives it, or nothing.
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
     // omitted otherwise.
-    function launchApp(appId, title, picture, item) {
+    function launchApp(appId, title, art, item) {
         if (!signedIn || launchState)
             return
         if (appId !== "" && closingAppIds.includes(appId)) {    // T-458: nothing to resume or start until it has ended
@@ -1166,7 +1185,8 @@ FocusScope {
             focusApp(open.item)
             return
         }
-        launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
+        launchState = { appId: appId, item: rom, title: title, picture: art?.picture ?? "", pixelArt: art?.pixelArt ?? false,
+                        profile: Profiles.activeProfile,
                         ok: false, instance: "", slow: false, restore: playersItem(), started: false,
                         fromHome: fromHome, place: playersPlace() }
         launchStillTimer.restart()
@@ -1496,14 +1516,16 @@ FocusScope {
         }
         const run = Session.running.find(r => r.instance === instance)
         const app = quickMenuApp
-        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? splashPicture(Library.item(app.itemId)) : "")
+        startClose(instance, run ? run.appId : (app ? app.appId : ""), app ? app.title : "", app ? splashArt(Library.item(app.itemId)) : null)
         sendAppsHome()                  // Home behind the closing screen, the focus held by the screen
     }
 
     // The part of Close game both ways in share (the Hub's, and the Options menu's on a card): the closing
     // screen's state, the instance marked as closing and the stop asked of the service.
-    function startClose(instance, appId, title, picture) {
-        closeState = { instance: instance, appId: appId, title: title, picture: picture, stuck: false, killing: false }
+    function startClose(instance, appId, title, art) {
+        const run = Session.running.find(r => r.instance === instance)
+        closeState = { instance: instance, appId: appId, title: title, picture: art?.picture ?? "", pixelArt: art?.pixelArt ?? false,
+                       stuck: false, killing: false, own: run !== undefined && Library.consoleApps.includes(run.item) }
         closingInstances = closingInstances.includes(instance) ? closingInstances : closingInstances.concat([instance])
         // The pads the route holds for this game stay until it has exited (the stop hold, RUY-611); a game
         // whose pads are not held now (not frozen behind Home) has none to keep. Held before the Stop: Home
@@ -1516,7 +1538,7 @@ FocusScope {
     // Close game / Close app from a card's Options menu (02 §1.7): the same flow as the Hub's, over the
     // screen the card is on (Home or a page), which keeps the focus on the card. A card whose app has no
     // instance of the signed-in profile (it ended meanwhile) stops nothing and says so.
-    function closeCardApp(appId, title, picture) {
+    function closeCardApp(appId, title, art) {
         const run = runOfApp(appId)
         if (!run) {
             Notifications.showNamed(NamedToasts.couldNotClose, title, "warning")
@@ -1524,7 +1546,7 @@ FocusScope {
         }
         if (home.shown)
             homeSavedFocus = Window.activeFocusItem         // the card, back from the closing screen
-        startClose(run.instance, appId, title, picture)
+        startClose(run.instance, appId, title, art)
         focusCurrent()                  // the closing screen takes the focus
     }
 
@@ -1538,7 +1560,7 @@ FocusScope {
     // the Stop. `closingInstances` are the instances Close asked to stop. A game the service reports
     // "killed" that is still listed after `killCheckMs` did not close: a warning, and the card is
     // Running again.
-    // { instance, appId, title, picture, stuck, killing } while the screen is up: `stuck` once
+    // { instance, appId, title, picture, pixelArt, stuck, killing } while the screen is up: `stuck` once
     // `forceQuitAfterMs` has passed, `killing` from Force quit until the end (or the next offer).
     property var closeState: null
     property var closingInstances: []
@@ -1797,18 +1819,20 @@ FocusScope {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
             const run = runOfApp(appId)
-            Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info")
+            Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info", "", "", "",
+                                    { answersPlayer: true })     // over an app: the player pressed its card in the Hub
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
         systemPanel.open = false
     }
 
-    // While an app (or the launch splash) has the screen only some toasts are drawn (Notifications.qml).
+    // While a game or an app that is not the console's own (or its splash) has the screen only some toasts are drawn
+    // (Notifications.qml).
     Binding {
         target: Notifications
-        property: "appInFront"
-        value: root.appOpen || root.launching || root.closingScreen
+        property: "front"
+        value: root.toastFront
     }
     // The Hub (or "Who's playing?") over the app: its answers are not held back by "Don't interrupt games".
     Binding {
@@ -1865,7 +1889,7 @@ FocusScope {
             return
         notificationSheet.close()
         systemPanel.open = false            // an app opens: the Hub leaves too (RUY-414), as its own launches do
-        launchApp(item.appId, titleOfApp(item.appId), "")
+        launchApp(item.appId, titleOfApp(item.appId), null)
     }
 
     // A screen mode waiting for the owner (T-198): after the restart on a new mode the shell finds
@@ -1985,7 +2009,7 @@ FocusScope {
                 readonly property bool seeThrough: blank && opacity > 0
                 anchors.fill: parent
                 radius: 0
-                clip: false
+                clip: pixelArt
                 monogram: false
                 shimmer: false
                 // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
@@ -2008,7 +2032,7 @@ FocusScope {
             ArtLayer { id: artA; objectName: "heroArtA"; u: root.u; opacity: heroArt.showB ? 0 : 1 }
             ArtLayer { id: artB; objectName: "heroArtB"; u: root.u; opacity: heroArt.showB ? 1 : 0 }
 
-            // Neither layer is where it is going yet; `queued` is what was asked for meanwhile ({ id, name, picture }, or null).
+            // Neither layer is where it is going yet; `queued` is what was asked for meanwhile ({ id, name, picture, pixelArt }, or null).
             readonly property bool fading: artA.opacity !== (showB ? 0 : 1) || artB.opacity !== (showB ? 1 : 0)
             property var queued: null
             // Later in this turn: the last step of a fade may not start the next one from within.
@@ -2033,8 +2057,9 @@ FocusScope {
 
             function show(item) {
                 const known = item && item.id
+                const behind = ArtRoles.behind(known ? item : null)
                 const next = { id: known ? item.id : "", name: known ? (item.title ?? "") : "",
-                               picture: known ? ArtRoles.behind(item).picture : "" }
+                               picture: behind.picture, pixelArt: behind.kind === "pixel" }
                 if (fading)
                     queued = next
                 else
@@ -2052,6 +2077,7 @@ FocusScope {
                 to.blank = false
                 to.appId = next.id
                 to.appName = next.name
+                to.pixelArt = next.pixelArt
                 to.picture = next.picture
                 showB = !showB
             }
@@ -2089,16 +2115,19 @@ FocusScope {
     // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
     // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
     // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
-    // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the visible crop; `scrimmed`: Home's left scrim lies over it).
+    // and `box`: where that lies, in fractions of the screen (none: over all of it), so ArtPalette measures what is seen of it;
+    // `scrimmed`: Home's left scrim lies over it).
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
             if (front.blank && !wallpaperLayer.has)
                 return { kind: "backdrop", source: "", aspect: 0 }
             // A fitted picture (RUY-1823) is a colour ground with the picture inside the safe area: not measured, as a placeholder.
-            if (front.picture.length > 0 && !front.fitted)
-                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height), scrimmed: true,
-                         ready: front.pictureReady }
+            if (front.picture.length > 0 && !front.fitted) {
+                const drawn = front.imageRect, w = Math.max(1, front.width), h = Math.max(1, front.height)
+                return { kind: "art", source: front.picture, aspect: drawn.width / Math.max(1, drawn.height), scrimmed: true,
+                         box: Qt.rect(drawn.x / w, drawn.y / h, drawn.width / w, drawn.height / h), ready: front.pictureReady }
+            }
             if (front.fitted || !wallpaperLayer.has)
                 return { kind: "unknown", source: "", aspect: 0 }
         }
@@ -2894,7 +2923,7 @@ FocusScope {
             acceptItem(id)
             break
         case "close":
-            closeCardApp(run ? run.appId : appId, item.title, splashPicture(item))
+            closeCardApp(run ? run.appId : appId, item.title, splashArt(item))
             break
         case "details":
             openPage("appDetail", { id: id })
@@ -3805,6 +3834,7 @@ FocusScope {
         appId: root.launchState ? (root.launchState.item !== "" ? "" : root.launchState.appId)
                                 : (root.closeState ? root.closeState.appId : "")
         title: root.launchState ? root.launchState.title : (root.closeState ? root.closeState.title : "")
+        pixelArt: (root.launchState ?? root.closeState)?.pixelArt ?? false
         picture: root.launchState ? root.launchState.picture : (root.closeState ? root.closeState.picture : "")
         started: root.launchState ? root.launchState.ok : false
         slow: root.launchState ? root.launchState.slow : false

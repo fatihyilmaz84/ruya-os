@@ -1278,7 +1278,7 @@ Consequences: a port that does nothing about its library gets a status it can sh
 
 *As built (RUY-2164):* `roms::open_end` answers `too-many-fds` after the grant was read again and the instance was found alive, so a withdrawal while the set was opened stays `not-allowed`; the members' fds and the call's place go as on every error path and nothing is recorded as held open. `max_fds` 0 is refused with a malformed id, before GameData1 is asked. The launcher of an installed `.play` is the image's (`/usr/lib/ruyaos/play/launcher`, linked in as the `org.ruyaos.Play.Launcher` extension), so it changes with the door in one update and `METADATA_GENERATION` stays. `samples/rom-reader`'s `make test-libraries` runs libdbus and QtDBus against the mock's door and a cue with 20 tracks.
 
-**A35. A library's artwork: one connection for many pictures, an index in memory, and the picture behind a ROM** (answers RUY-1442 and RUY-1952; amends A14.2, A14.3, A14.5 and A14.6; wins where they differ). *Accepted (architect, 2026-12-23). as built by RUY-1442 for points 1 to 9 and the quota of point 11 (below), by RUY-1952 for points 10 to 13 (A40; the shell does not draw the picture yet)*
+**A35. A library's artwork: one connection for many pictures, an index in memory, and the picture behind a ROM** (answers RUY-1442 and RUY-1952; amends A14.2, A14.3, A14.5 and A14.6; wins where they differ). *Accepted (architect, 2026-12-23). as built by RUY-1442 for points 1 to 9 and the quota of point 11 (below), by RUY-1952 for points 10 to 13 (A40) and the shell's side: `ArtRoles.behind` reads `snap` and `title`, `FillImage` draws them (04 §5.16)*
 
 Context: each cover costs one helper process and one TLS handshake. Each store also lists and stats the whole art folder, each miss rewrites the missed file, and each arrival makes ruya-library read the whole collection, so a large library costs the square of its size. A network error ends the run until the next wake. A ROM has no picture for the background of its page.
 
@@ -1399,6 +1399,22 @@ Context: A35.10 asks no snap while a cover is wanted, and A38.1 draws the reques
 Rejected: drawing from the covers only (point 1); set-aside covers before the snaps (point 2); a snap's arrival in `changed`, for which a manager app would list again and read covers it has (point 4).
 
 *As built (RUY-1952, with A35 points 10 to 13; host-tested, VM checks pending: `vm-roms-check.sh art`, `vm-romfetch-check.sh art` and `offline`):* `ruya_ids::ArtRole` and the file names; `covers.rs` `Covers::wants` says what an entry lacks, `schedule.rs` `Queue::behind` holds the snaps and title pictures. A title picture joins the queue when its snap is missed, also when another entry of the same match found that out. After a refusal for room, and once files were removed, a snap or title picture is asked for an entry that a wake names (just identified, or given another match: `Work::Art`), for that entry only, and all of them by the next wake for everything (`Work::ArtAll`: artwork turned on, DeleteArtwork), the next try, when one is due, or the next start; a removal alone starts none. An art file of the old name form (no role) is no art any more: the start's sweep removes it and the cover is fetched again.
+
+**A41. An import job says how far it is while it copies** (answers RUY-1877; amends A12.1.4's job record, A16 point 6 and the cancel rule of A5's job; wins where they differ). *Accepted (lead, 2026-12-23), built RUY-1877*
+
+Context: a job's bytes moved only when a whole file was staged, its phase said "scan" until then, and its percent was 0 until the end. For the one large file of an owner's drive that was "Looking at the drive…" for minutes, then done.
+
+1. **Three phases.** `scan`: the drive is walked, nothing is copied. `copy`: from the helper's first `progress`, which it sends when it opens the first file. `add`: the helper is done and the mover files the games. A job never goes back.
+2. **The total.** An Import that names a scan (`scan`) knows its bytes before it starts: the sum of the chosen groups' files as the scan counted them. It is `bytes_total` from the first record and never shrinks (`add` raises it when the games found are larger than that). An Import without a scan has `bytes_total` 0 (not known) and `percent` 0 until `add`, where the total is the bytes of the games found, or `bytes_done` when that is more.
+3. **What counts.** The helper counts in the scan's sizes: a file that is refused, skipped or not chosen from an archive counts whole when it is settled, so the bytes reach the scan's sum whatever became of the files. gamedata caps `bytes_done` at the total. `percent` is their share, at most 99 until the job ended ok.
+4. **The rate.** `rate_bps` and `eta_s` are ruya-jobs' own, over the last seconds as for every other job; 0 until known and outside `copy`. They come from the bytes really written into the staging folder, a second figure of the helper's `progress` (`copied`, wire version 5), not from the bytes behind the job: a refused 7.8 GB file is behind it at once, and would read as a thousand MB/s and a few seconds left.
+5. **Pace.** The helper sends one `progress` a second at most; a phase change goes out at once.
+6. **Cancel.** `CancelJob` stops a job in `scan` and in `copy`: the staged files go and nothing is added. In `add` it is too late and it changes nothing. (Before, a job in `copy` was one the mover worked on.)
+7. **What came in.** A finished job says `bytes_added`, the bytes of the files of the games it `added`: `bytes_total` holds refused files and duplicates too, so "Done · 7.8 GB" would be said of an import that added nothing.
+
+Rejected: a pass over the drive by the job to learn the total (it reads the folders twice, and the sheet has just scanned them); the total growing with what was read (the bar would jump back).
+
+Consequences: no signature changes; `phase` gains the word `add` and the record the key `bytes_added` in GameData1 and in Platform1's ManageJob.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
@@ -1741,7 +1757,7 @@ Amends ADR-020 (1): `Paths` is not built for saves and states.
 
 **Consequences.** `RegisterSaves` is not built. Two implementations of one format (C for games, Rust for the console) share one set of case files. A game can write a wrong `slot.json`. That harms only itself, except for ADR-068's hand-over, which has its own rule.
 
-### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); to be measured by RUY-136, built by SV-3a to SV-5 of `08-saves.md`*
+### ADR-067 — `ruya-saves` admits and queues, an agent as the profile user does the file work, ruya-session runs it — *Accepted (architect and lead, 2026-12-23; RUY-135); measured by RUY-136 (2026-12-24), to be built by SV-3a to SV-5 of `08-saves.md`*
 
 Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 
@@ -1754,13 +1770,15 @@ Amends ADR-045 (a helper that writes) and ADR-063 point 1.
 4. The Saves app is a manager app with a door of its own, `Platform1.SavesManage`. `manager-apps` names the door per id; no manager app opens another's door. This is the second entry of ADR-022's first-party exception (the lead's default, told to the owner 2026-12-23; `08-saves.md` §11, O-1).
 5. What can be undone inside the profile acts at once; the rest goes through the shell's card.
 6. `ruya-artvet` gets a second peer: one socket, 0660 with a group for its two clients; the helper maps the peer's uid to its roles.
-7. An interrupted change is finished or undone before the app starts again. When it can be neither, the launch fails with a status of its own; a game never starts on half its saves.
+7. An interrupted change is finished or undone before the app starts again; a game never starts on half its saves. *Accepted (architect, 2026-12-24), RUY-136:* (a) The listing run at sign-in reports each app that has a journal, and `ruya-saves` queues `recover` for it before anything else, so a launch rarely meets one. (b) `ruya-session app-run` looks for the journal with one `stat` before it starts anything. Only "not there" lets the launch go on by itself. Any other answer starts `ruya-saves-agent recover` in a unit of its own, with the sandbox of a restore. `ExecStartPre=` is not used: it has no sandbox and carries no code. (c) That unit may run 20 s, and app-run waits at most 25 s, then stops it by name. (d) The app starts only when the agent says that the journal is gone. "Can be neither finished nor undone" ends the launch with `launch.saves_damaged`; every other failure ends it with `launch.saves_not_ready`, and the journal stays for the next try. (e) All writing runs of one app use one unit name, so systemd refuses a second. An app that is starting counts as running for `TakeRun`.
 
 **Why a new service.** `ruya-gamedata` owns the shared collection and holds no private data (ADR-056); `ruya-session` is root and parses nothing; `ruya-platform` is reachable by every sandbox; ADR-028 already counts a saves manager.
 
 **Rejected.** The work in `ruya-store` as root (the old RUY-75). A daemon per profile: a process for each profile for work that happens when a game ends. Watching files: a run at the end of a game and at sign-in finds every change.
 
-**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and one launch failure. The fd rule moves to a shared crate. The spike measures what a home property of a user manager really does (RUY-1102), reflink between the two mounts and the exchange inside one.
+**Consequences.** One new service, user, unit and policy, one signal to `Session1`, one new `Launch` status and two launch failure codes. The fd rule moves to a shared crate.
+
+**Measured (RUY-136, Dell, 2026-12-24; [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md)): points 2 and 3 are confirmed.** Point 2 holds with `ProtectHome=tmpfs`, the app's folder bound and `StateDirectory=` for its store, which moves the store to `~/.local/state/ruyaos/saves/<app-id>`; `ReadOnlyPaths=` of the home does nothing. Reflink works between the two mounts, rename and exchange do not (`EXDEV`), and the exchange works inside the app's folder. A version of 1000 MiB takes 2.7 to 6.0 s, most of it SHA-256, and at most about 1 MiB of space. A waiting launch held up no other call. `ExecStartPre=` proved unfit for point 7, which now says how. The other points were not the spike's.
 
 ### ADR-068 — One ROM in two apps: the console hands over a copy, two apps never write one file — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by RUY-148*
 

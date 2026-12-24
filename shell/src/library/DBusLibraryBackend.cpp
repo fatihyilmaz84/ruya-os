@@ -220,7 +220,9 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
         emit itemsChanged(); // the facade reads the list and the signed-in profile's Home
         listRunners();
+        listImageApps();
     });
+    m_bus.connect(Service, Path, Interface, QStringLiteral("InstalledAppsChanged"), this, SLOT(listImageApps()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("ItemsChanged"), this, SIGNAL(itemsChanged()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("RunnerChoiceChanged"), this,
                   SIGNAL(runnerChoiceChanged(QString, QString, QString)));
@@ -263,6 +265,29 @@ void DBusLibraryBackend::listRunners()
             return;
         }
         deliverRunners(request, records<LibraryRunner>(out.constFirst(), toRunner));
+    });
+}
+
+void DBusLibraryBackend::listImageApps()
+{
+    const quint64 request = beginImageAppsRequest();
+    call(QStringLiteral("InstalledApps"), {}, 2, [this, request](bool ok, const QVariantList &out) {
+        // Not "ok": nothing new is known, and what is known stays.
+        if (!ok || out.at(0).toString() != QLatin1String("ok"))
+            return;
+        QStringList apps;
+        const auto rows = out.at(1).value<QDBusArgument>(); // a(ssss): id, installation, commit, maker
+        rows.beginArray();
+        while (!rows.atEnd()) {
+            QString id, installation, commit, maker;
+            rows.beginStructure();
+            rows >> id >> installation >> commit >> maker;
+            rows.endStructure();
+            if (installation == QLatin1String("image"))
+                apps.append(id);
+        }
+        rows.endArray();
+        deliverImageApps(request, apps);
     });
 }
 

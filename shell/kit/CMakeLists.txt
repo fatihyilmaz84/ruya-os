@@ -48,7 +48,7 @@ else()
     qt_add_library(ruyakit STATIC)
 endif()
 
-set_source_files_properties(qml/Theme.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/Glyphs.qml qml/CapsText.qml qml/BackKey.qml qml/ControlState.qml qml/GlareGate.qml qml/LiquidGate.qml qml/ItemOffset.qml qml/CoverArt.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/Glyphs.qml qml/CapsText.qml qml/BackKey.qml qml/ControlState.qml qml/GlareGate.qml qml/LiquidGate.qml qml/ItemOffset.qml qml/CoverArt.qml qml/ImportWords.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyakit
     URI RuyaKit
@@ -83,6 +83,7 @@ qt_add_qml_module(ruyakit
         qml/BackKey.qml
         qml/ControlState.qml
         qml/ItemOffset.qml
+        qml/ImportWords.qml
         qml/SmoothMask.qml
         qml/GlassLayers.qml
         qml/GlassRim.qml
@@ -115,6 +116,7 @@ qt_add_qml_module(ruyakit
         qml/BarChart.qml
         qml/AppArt.qml
         qml/BlurredCopy.qml
+        qml/FillImage.qml
         qml/PictureFade.qml
         qml/PageArtwork.qml
         qml/CardFacts.qml

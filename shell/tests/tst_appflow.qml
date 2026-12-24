@@ -980,8 +980,9 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             compare(find("hubCardTitle").text, "Block Puzzle")
+            // The strip is a ListView: its tiles are made with the next frame, not with the key.
+            tryVerify(() => find("quickMenuItem_to:org.example.Racer"), 2000, "the other running app is listed")
             const item = find("quickMenuItem_to:org.example.Racer")
-            verify(item, "the other running app is listed")
             compare(item.label, "Switch to Turbo Racer")
             verify(!find("quickMenuItem_to:org.example.Puzzle"), "the app in front is not")
             keyClick(Qt.Key_Down)                            // Home | Close game

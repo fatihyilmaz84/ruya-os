@@ -54,7 +54,7 @@ Item {
         function cleanup() {
             Update.mockAnnounceRestart(0)
             Notifications.durationMs = Theme.toastMs
-            Notifications.appInFront = false
+            Notifications.front = ""
             Notifications.overlayOpen = false
             IdleClock.stage = "active"
             DeviceSettings.language = "en"
@@ -619,7 +619,7 @@ Item {
         }
 
         function test_dont_interrupt_games() {
-            Notifications.appInFront = true
+            Notifications.front = "app"
             const cues = SoundPlayer.notificationCount + SoundPlayer.warningCount
             Notifications.show("Sound moved to TV", "info")
             Notifications.show("Could not switch the audio output.", "warning")
@@ -644,7 +644,7 @@ Item {
             Notifications.show("Just info", "info")
             compare(Notifications.model.count, 1)
             compare(Notifications.model.get(0).text, "Could not resume the game.")
-            Notifications.appInFront = false
+            Notifications.front = ""
             tryVerify(() => Notifications.model.count === 2, 2000, "the info shows when the shell is in front")
             NotificationCentre.setDontInterruptGames(true)
             tryCompare(NotificationCentre, "dontInterruptGames", true)
@@ -653,7 +653,7 @@ Item {
         // RUY-1772: a toast that answers the player's own action shows at once over a game, not as critical; an
         // ordinary warning still waits.
         function test_a_toast_that_answers_the_player_shows_over_a_game() {
-            Notifications.appInFront = true
+            Notifications.front = "app"
             Notifications.show("Could not switch the audio output.", "warning")
             compare(Notifications.model.count, 0, "an ordinary warning waits")
             Notifications.show("Saved for this time only", "warning", "", "", "", { answersPlayer: true })
@@ -665,7 +665,7 @@ Item {
 
         // The only controller's low battery is critical; with two pads it is not.
         function test_low_battery_of_the_only_controller_is_critical() {
-            Notifications.appInFront = true
+            Notifications.front = "app"
             Batteries.mockClear()
             Batteries.mockSet("pad-1", 30, "discharging", "controller", "Pad One")
             Batteries.mockSet("pad-1", 10, "discharging", "controller", "Pad One")

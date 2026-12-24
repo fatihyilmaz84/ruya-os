@@ -42,7 +42,7 @@ Item {
 
         function cleanup() {
             Notifications.durationMs = Theme.toastMs
-            Notifications.appInFront = false
+            Notifications.front = ""
             DeviceSettings.reducedMotion = false
             DeviceSettings.language = "en"
             while (Notifications.model.count > 0)
@@ -197,7 +197,7 @@ Item {
             Notifications.show("Info toast", "info")
             Notifications.show("Warn toast", "warning", "", "", "with a detail")
             compare(list.width, 600 * layer.u)
-            Notifications.appInFront = true
+            Notifications.front = "app"
             tryCompare(Notifications.model, "count", 1, 2000, "only the warning stays")
             compare(Notifications.pendingCount, 1)
             compare(list.width, 480 * layer.u)
@@ -206,24 +206,24 @@ Item {
             compare(child(t, "toastBadge").width, 48 * layer.u)
             verify(!child(t, "toastDetail").visible, "title only")
             compare(find("toastOverflow").visible, false, "no chip over an app")
-            Notifications.appInFront = false
+            Notifications.front = ""
             compare(list.width, 600 * layer.u)
             tryCompare(Notifications.model, "count", 2)
             tc.cleanup()
             NotificationCentre.setDontInterruptGames(false)
             tryCompare(NotificationCentre, "dontInterruptGames", false)
             Notifications.showSticky("s", "Sticky", "warning", "", "detail", "Press any button to wait", "A")
-            Notifications.appInFront = true
+            Notifications.front = "app"
             tryCompare(Notifications.model, "count", 1)
             tryVerify(() => child(toastItem(0), "toastFooter").visible, 2000, "a sticky toast keeps its footer over an app")
             compare(child(toastItem(0), "toastDetail").visible, false)
-            Notifications.appInFront = false
+            Notifications.front = ""
         }
 
         function test_toast_turkish_restart_notice_is_whole_over_an_app() {
             DeviceSettings.language = "tr"
             Update.mockAnnounceRestart(Math.floor(Date.now() / 1000) + 120)
-            Notifications.appInFront = true
+            Notifications.front = "app"
             tryCompare(Notifications.model, "count", 1)
             const t = toastItem(0)
             tryVerify(() => child(t, "toastFooter").visible)
@@ -232,7 +232,7 @@ Item {
             verify(!child(t, "toastFooterText").truncated, "the footer is not cut")
             compare(child(t, "toastFooter").x, t.pad, "the footer spans the card")
             Update.mockAnnounceRestart(0)
-            Notifications.appInFront = false
+            Notifications.front = ""
         }
 
         function test_toast_overflow_chip() {
@@ -353,11 +353,11 @@ Item {
             NotificationCentre.setDontInterruptGames(false)       // the compact error: the rule with it off
             tryCompare(NotificationCentre, "dontInterruptGames", false)
             Notifications.show(texts[7], "error", "", "", texts[8])
-            Notifications.appInFront = true
+            Notifications.front = "app"
             tryVerify(() => listSettled([texts[7]]) && find("toastList").width === 480 * find("toastLayer").u, 5000, "the compact error is at rest")
             grabImage(tc.shell).save(shotsDir + "/14b-toast-over-app" + suffix + ".png")
             tc.clearToasts()
-            Notifications.appInFront = false
+            Notifications.front = ""
             NotificationCentre.setDontInterruptGames(true)
             tryCompare(NotificationCentre, "dontInterruptGames", true)
             tryVerify(() => listSettled([]), 5000, "the error is gone")
@@ -366,10 +366,10 @@ Item {
             const restart = Notifications.model.get(0).text
             tryVerify(() => listSettled([restart]) && find("toastList").width === 600 * find("toastLayer").u, 5000, "the restart notice is at rest")
             grabImage(tc.shell).save(shotsDir + "/14c-toast-restart-notice" + suffix + ".png")
-            Notifications.appInFront = true
+            Notifications.front = "app"
             tryVerify(() => listSettled([restart]) && find("toastList").width === 480 * find("toastLayer").u, 5000, "the compact restart notice is at rest")
             grabImage(tc.shell).save(shotsDir + "/14d-toast-restart-notice-over-app" + suffix + ".png")
-            Notifications.appInFront = false
+            Notifications.front = ""
             Update.mockAnnounceRestart(0)
             tc.clearToasts()
         }

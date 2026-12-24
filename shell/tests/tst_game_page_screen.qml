@@ -640,12 +640,12 @@ Item {
             Library.resetMockForTests("play")
             start()
             const item = Library.item(tc.hopper)
-            compare(tc.shell.splashPicture(item), ArtRoles.behind(item).picture)
+            compare(tc.shell.splashArt(item).picture, ArtRoles.behind(item).picture)
             verify(ArtRoles.behind(item).picture !== "")
             open({ id: tc.hopper })
             tryVerify(() => find("detailArtwork").has, 2000)
             // Two rules that differ: a game with only a cover and a screenshot; and the page's own picture before the item's.
-            compare(tc.shell.splashPicture({ id: "x", kind: "game", art: { cover: "cover" }, playScreenshots: ["shot"] }), "shot")
+            compare(tc.shell.splashArt({ id: "x", kind: "game", art: { cover: "cover" }, playScreenshots: ["shot"] }).picture, "shot")
             find("detailArtwork").picture = item.art.cover
             verify(item.art.cover !== ArtRoles.behind(item).picture)
             const picture = find("detailArtwork").picture

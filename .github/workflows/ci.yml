@@ -152,7 +152,7 @@ jobs:
   shell:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt

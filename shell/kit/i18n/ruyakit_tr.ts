@@ -303,6 +303,67 @@
     </message>
 </context>
 <context>
+    <name>ImportWords</name>
+    <message>
+        <location filename="../qml/ImportWords.qml" line="+15"/>
+        <source>Looking at the drive…</source>
+        <translation>Sürücüye bakılıyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Adding to your library…</source>
+        <comment>An import&apos;s last step: the copied games are put into the player&apos;s library</comment>
+        <translation>Kitaplığınıza ekleniyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Working…</source>
+        <comment>An import is at a step this version has no words for</comment>
+        <translation>Çalışıyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Copying</source>
+        <translation>Kopyalanıyor</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>%1 of %2</source>
+        <comment>Copy progress: the size copied, then the size of everything</comment>
+        <translation>%2’ın %1’ı</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1/s</source>
+        <comment>A copy rate: a size per second</comment>
+        <translation>%1/sn</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n s left</source>
+        <comment>Time left of a job, seconds</comment>
+        <translation>
+            <numerusform>%n sn kaldı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min left</source>
+        <comment>Time left of a job, minutes</comment>
+        <translation>
+            <numerusform>%n dk kaldı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n h left</source>
+        <comment>Time left of a job, hours</comment>
+        <translation>
+            <numerusform>%n sa kaldı</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>MovingBadge</name>
     <message>
         <location filename="../qml/MovingBadge.qml" line="+19"/>

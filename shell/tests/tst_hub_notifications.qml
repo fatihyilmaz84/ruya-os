@@ -92,7 +92,7 @@ Item {
         }
 
         function cleanup() {
-            Notifications.appInFront = false
+            Notifications.front = ""
             Notifications.overlayOpen = false
             DeviceSettings.language = "en"
             NotificationCentre.mockReset()
