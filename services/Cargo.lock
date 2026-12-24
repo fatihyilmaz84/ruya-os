@@ -1686,6 +1686,7 @@ dependencies = [
  "ruya-keyfile",
  "ruya-platform-identify",
  "ruya-profiles-client",
+ "ruya-saves-format",
  "ruya-seqpacket",
  "ruya-systems",
  "ruya-users",

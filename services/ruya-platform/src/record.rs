@@ -18,8 +18,9 @@ pub trait RecordValue: Send + Sized {
     fn duplicate(&self) -> Option<Self>;
 }
 
-/// A served record's table: each key with its D-Bus signature. Records are flat: no table holds
-/// an `a{sv}` or `aa{sv}` value (A12.2 point 2).
+/// A served record's table: each key with its D-Bus signature. The ROM doors' records are flat: none of their
+/// tables holds an `a{sv}` or `aa{sv}` value (A12.2 point 2). A saved version has one list of records, which the
+/// saves door rebuilds from a table of its own (`saves_manage::served_version`).
 pub type Table = &'static [(&'static str, &'static str)];
 
 /// The record `record` as the door serves it: only the keys of `table`, each with its signature

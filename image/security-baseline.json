@@ -90,7 +90,7 @@
   },
   "public_bus_doors": {
     "_comment": "The only bus names whose policy may allow anything in the default context (ADR-022: a sandboxed app's one door), and the interfaces it may open there: send (method_call) to them and receive their signals, nothing else. Every listed interface must have every element tagged org.ruyaos.Stability in api/dbus/<name>.xml. Read by scripts/lint-bus-policies.ps1 (host) and vm-security-check.sh busrecv (the policy as installed).",
-    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage"]
+    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]
   },
   "service_signals": [
     {
@@ -108,6 +108,22 @@
       "interface": "org.ruyaos.Saves1",
       "member": "RunUnwanted",
       "reason": "The same for a run that is no longer wanted: Forget (the app's data goes) stops the app's run. ruya-session follows it with RunWanted (RUY-146)."
+    },
+    {
+      "user": "ruya-saves",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/Saves1",
+      "interface": "org.ruyaos.Saves1",
+      "member": "GamesChanged",
+      "reason": "The saves door follows Saves1.GamesChanged(profile, games) and sends SavesManage.GamesChanged (opaque ids only, at most 500, else none) to the admitted Saves app of that profile alone, never as a broadcast (ADR-067 point 4, RUY-2208). ruya-saves runs as its own user, so Platform1's default deny would drop the broadcast."
+    },
+    {
+      "user": "ruya-saves",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/Saves1",
+      "interface": "org.ruyaos.Saves1",
+      "member": "JobChanged",
+      "reason": "The saves door follows Saves1.JobChanged(profile, job) and sends SavesManage.JobChanged, paced and rebuilt from its key table, to the admitted Saves app of that profile alone (RUY-2208)."
     },
     {
       "user": "ruya-library",
@@ -241,7 +257,7 @@
       "methods": []
     },
     "ruya-platform": {
-      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow), the two GameData1 methods the ROM door forwards (RUY-1153; its caller in ruya-platform is RUY-1155) and the six GameData1 reads, the FixMatch and SetSystem (ADR-048 A36, RUY-1872) and the jobs' ListJobs, CancelJob and ImportAvailable the manager door forwards (ADR-048 A12.2, RUY-1366, RUY-1399, RUY-1677) and the box art's OpenArt and DeleteArtwork the two doors forward (RUY-1796, RUY-1798; never a method GameData1.xml marks org.ruyaos.Caller); RUY-1154 adds its members here. Of Library1 it calls InstalledApps (ADR-064, RUY-2146) and PlayWithCandidates (ADR-048 A17.3, RUY-1817), and nothing else. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity), and so is GameData1.ListSystems (vm-roms-check.sh policy).",
+      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow), the two GameData1 methods the ROM door forwards (RUY-1153; its caller in ruya-platform is RUY-1155) and the six GameData1 reads, the FixMatch and SetSystem (ADR-048 A36, RUY-1872) and the jobs' ListJobs, CancelJob and ImportAvailable the manager door forwards (ADR-048 A12.2, RUY-1366, RUY-1399, RUY-1677) and the box art's OpenArt and DeleteArtwork the two doors forward (RUY-1796, RUY-1798; never a method GameData1.xml marks org.ruyaos.Caller); RUY-1154 adds its members here. Of Library1 it calls InstalledApps (ADR-064, RUY-2146), PlayWithCandidates (ADR-048 A17.3, RUY-1817) and AppNames (RUY-2208), and nothing else. Of Saves1 it calls the seven methods the saves door forwards (ADR-067 point 4, RUY-2208), each with the profile the door identified the caller as; not DeleteVersion, which cannot be undone and is the shell's. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity), and so is GameData1.ListSystems (vm-roms-check.sh policy).",
       "methods": [
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListProfiles", "reason": "ruya_profiles_client::fetch: the kept profiles' ids (a removed profile's permissions go, RUY-1098). Answers id, display name, avatar colour, role and whether a PIN is set: never the PIN or its hash." },
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListGuests", "reason": "ruya_profiles_client::fetch: the live temporary guests' ids (answers id, avatar colour and number)." },
@@ -263,7 +279,15 @@
         { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "OpenArt", "reason": "ADR-048 A14 (RUY-1796; RUY-1450's decisions): the box art of up to 32 entries (ADR-048 A33) for the ROM door's OpenRomArt (forwarded by RUY-1798) and the manager door's OpenArt (forwarded by RUY-1834), as OpenEntry: read-only fds opened through gamedata's read-only view of the art folder by the same opener and fd rule, never a path." },
         { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "DeleteArtwork", "reason": "ADR-048 A14.4 (RUY-1796): the manager door's DeleteArtwork, an admin's (the door's role gate runs before it forwards, RUY-1834; GameData1 trusts this caller for it), removes every box art file and nothing else (no entry, match or table). Answers a status only." },
         { "destination": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledApps", "reason": "ADR-064 points 3 and 4 (RUY-2146): which commit of each app is installed and who made it, so a stored permission counts only for the build or the maker it was given for. Answers app ids, installation, commit and maker; no path, no profile's data. No reply to a sandbox carries any of it." },
-        { "destination": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "PlayWithCandidates", "reason": "ADR-048 A17.3, A22, A31 (RUY-1817): the manager door's HasApp (item rom:<id>), DefaultApp and ChooseDefaultApp's check (item system:<id>), only for an admitted manager app, with the profile the door identified the caller as, never a value of the app's. Answers the apps that play the item (app id, title, kind, whether it is the default); of it the door tells whether there is one, and a system's default by title and whether it was chosen: no app id, no kind, no count, no port. A read: it stores nothing." }
+        { "destination": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "PlayWithCandidates", "reason": "ADR-048 A17.3, A22, A31 (RUY-1817): the manager door's HasApp (item rom:<id>), DefaultApp and ChooseDefaultApp's check (item system:<id>), only for an admitted manager app, with the profile the door identified the caller as, never a value of the app's. Answers the apps that play the item (app id, title, kind, whether it is the default); of it the door tells whether there is one, and a system's default by title and whether it was chosen: no app id, no kind, no count, no port. A read: it stores nothing." },
+        { "destination": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "AppNames", "reason": "08-saves.md section 4.2 (RUY-2208): the names of the apps whose saves the saves door lists, one call for all of them, only for an admitted manager app. Answers the library's title of each app id asked for; no other app, no profile's data." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "ListGames", "reason": "ADR-067 point 4 (RUY-2208): the saves door's ListGames, only for an admitted manager app, with the profile the door identified the caller as, never a value of the app's; Saves1 answers no-profile when another one is signed in. Each record is rebuilt from its key table: opaque ids, app ids, counts and the app's own checked texts; no path." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "ListSlots", "reason": "As ListGames, for the slots of one game: names, titles, progress, times and sizes; no save's bytes." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "ListVersions", "reason": "As ListGames, for the older versions of one game." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "ListDamaged", "reason": "As ListGames, for the versions of one app whose record cannot be read." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "ListJobs", "reason": "As ListGames, for the profile's jobs (keep, set-kept, delete-version)." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "Keep", "reason": "ADR-067 point 4 (RUY-2208): the saves door's Keep: a version of one game of the caller's own profile that the console does not clear. Undone by SetKept; writes the store of older versions only, never an app's saves." },
+        { "destination": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "SetKept", "reason": "As Keep: whether the console keeps one version. Undone by itself." }
       ]
     }
   },
@@ -287,10 +311,12 @@
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's paced RomsManage.JobChanged (RUY-1677)" },
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.ImportAvailableChanged (RUY-1677)" },
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "LocationsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.LocationsChanged (RUY-2234)" },
-      { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "library1::follow_library: the stored permissions go along with an app's update and end with the app (ADR-064 point 6, RUY-2146)" }
+      { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "library1::follow_library: the stored permissions go along with an app's update and end with the app (ADR-064 point 6, RUY-2146)" },
+      { "sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "GamesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "saves_manage_dbus::watch_saves: the saves door tells the admitted Saves app of the profile named which games are another now (ADR-067 point 4, RUY-2208). Opaque ids." },
+      { "sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "saves_manage_dbus::watch_saves: the same for a job of the profile, rebuilt from its key table and paced (RUY-2208)" }
     ],
     "not_followers": [
-      { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow the signals of Platform1.Lifecycle, Platform1.Roms and Platform1.RomsManage as apps do, through the public door (public_bus_doors; RomsManage since RUY-1390)" }
+      { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow the signals of Platform1.Lifecycle, Platform1.Roms, Platform1.RomsManage and Platform1.SavesManage as apps do, through the public door (public_bus_doors; RomsManage since RUY-1390, SavesManage since RUY-2208)" }
     ]
   },
   "no_exec": [

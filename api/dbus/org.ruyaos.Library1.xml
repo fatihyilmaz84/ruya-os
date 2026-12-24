@@ -489,6 +489,18 @@
          the shell and ruya-platform receive it. -->
     <signal name="InstalledAppsChanged"/>
 
+    <!-- The names of `apps` (at most 1000 Flatpak application ids), as ListItems titles them, from what
+         the service holds in memory: nothing is read and nothing is waited for. An app that is not
+         in the library has no entry. "ok", or "invalid" (more ids, or one that is no
+         application id) or "failed" with none. For ruya-platform, whose saves door (Platform1.SavesManage) tells the Saves
+         app whose saves it shows; it learns the names of the apps it asks for and nothing else of the
+         library. The bus policy lets root, the shell and ruya-platform call it. -->
+    <method name="AppNames">
+      <arg name="apps" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="names" type="a{ss}" direction="out"/>
+    </method>
+
     <!-- Root only (ruya-session): the Steam items of `profile`, a JSON v1 document (above). The
          profile's list is replaced by the document's items; ItemsChanged follows when the list
          differs, and when this ends the profile's first read. `data` "" says the reader failed: the

@@ -15,7 +15,7 @@ There is no sample (ADR-048 A12.2 point 7): a sample would be an app the door re
 On every member, in this order, before any argument is read:
 
 1. The caller is a sandboxed app (else `not-an-app`) of the signed-in profile, within its call rate (a burst, then `rate-limited`, as for the other interfaces).
-2. Its app id is listed in the image's `/usr/share/ruyaos/platform/manager-apps` (one id per line; today `org.ruyaos.RomManager`). An app cannot add itself.
+2. Its app id is listed in the image's `/usr/share/ruyaos/platform/manager-apps` with this door, `roms.manage` (one app id and its door per line; for this door today `org.ruyaos.RomManager`). An app cannot add itself, and an app listed for another door ([The saves door](saves-manager-door.md)) is not admitted here.
 3. The console launched this instance: at the time of the call there is a live launch record of that app id for its profile and instance. That record is the binding; a run the console did not start is refused whatever its files say. After a restart of the service a manager is refused until the session service grants its runs again.
 4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no extension the image did not ship, neither of the runtime nor of the app's own extension points such as `org.ruyaos.Platform`).
 5. The profile is no guest.

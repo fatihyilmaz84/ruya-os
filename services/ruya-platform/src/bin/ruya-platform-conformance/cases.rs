@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ruya_flatpak::scope::instance_scope;
-use ruya_platform::capabilities::ROMS_MANAGE;
+use ruya_platform::capabilities::{ROMS_MANAGE, SAVES_MANAGE};
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
@@ -25,6 +25,8 @@ use zbus::Connection;
 
 use crate::docs::Docs;
 use crate::peer::{Peer, PATIENCE};
+
+mod saves;
 
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
 const MOCK: &str = "org.ruyaos.Platform1Mock";
@@ -86,10 +88,12 @@ const ANSWER_MANAGE: &str = "org.ruyaos.Platform1.Manage.AnswerManage";
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 240;
+const APPS: usize = 300;
 /// How many instances of the image's manager app the scenario has (`Ctx::manager`; no case takes
 /// more than two).
 const MANAGERS: usize = 64;
+/// How many instances of the image's Saves app the scenario has (`Ctx::saves_app`; no case takes more than two).
+const SAVES_APPS: usize = 32;
 /// A process name the scenario lacks: an unsandboxed caller.
 const UNSANDBOXED: &str = "unsandboxed";
 
@@ -127,6 +131,18 @@ fn manager_of(n: usize) -> ScenarioApp {
     ScenarioApp {
         app_id: manager_id(ROMS_MANAGE),
         instance: (5000 + n).to_string(),
+    }
+}
+
+/// The scenario's Saves app instance number `n`.
+fn saves_app_name(n: usize) -> String {
+    format!("saves{n}")
+}
+
+fn saves_app_of(n: usize) -> ScenarioApp {
+    ScenarioApp {
+        app_id: manager_id(SAVES_MANAGE),
+        instance: (6000 + n).to_string(),
     }
 }
 
@@ -337,6 +353,7 @@ pub fn scenario() -> Scenario {
         apps: (1..=APPS)
             .map(|n| (app_name(n), app_of(n)))
             .chain((1..=MANAGERS).map(|n| (manager_name(n), manager_of(n))))
+            .chain((1..=SAVES_APPS).map(|n| (saves_app_name(n), saves_app_of(n))))
             .collect(),
         entries: entries(),
     }
@@ -347,6 +364,11 @@ pub struct Case {
     /// The public elements this case calls or receives ("<interface>.<member>").
     pub covers: &'static [&'static str],
     pub run: fn(&mut Ctx) -> Result<(), String>,
+}
+
+/// Every case, in the order they run.
+pub fn all() -> impl Iterator<Item = &'static Case> {
+    CASES.iter().chain(saves::CASES)
 }
 
 /// The public elements of `org.ruyaos.Platform1.xml` in an apis.json (lint-dev-docs.ps1) that no
@@ -367,8 +389,7 @@ pub fn coverage(apis_json: &str) -> Result<Vec<String>, String> {
         };
         public.insert(format!("{i}.{m}"));
     }
-    let covered: BTreeSet<String> = CASES
-        .iter()
+    let covered: BTreeSet<String> = all()
         .flat_map(|c| c.covers.iter().map(|s| (*s).to_owned()))
         .collect();
     let mut problems: Vec<String> = public
@@ -389,6 +410,7 @@ pub struct Ctx {
     docs: Docs,
     next_app: usize,
     next_manager: usize,
+    next_saves_app: usize,
 }
 
 /// One app of the scenario, run as a peer process.
@@ -434,6 +456,7 @@ impl Ctx {
                 docs,
                 next_app: 1,
                 next_manager: 1,
+                next_saves_app: 1,
             })
         })
     }
@@ -459,10 +482,8 @@ impl Ctx {
     /// comes for every run), its connection 0 open: its `hash` and `pick` requests reach the
     /// player at once (ADR-048 A24).
     fn launched(&mut self) -> Result<App, String> {
-        let mut app = self.app()?;
-        self.launch(&app, "", Status::Ok)?;
-        app.peer.open()?;
-        Ok(app)
+        let app = self.app()?;
+        self.launched_app(app)
     }
 
     /// A fresh app that asked by the hash of [`ONE`] on its connection 0 before its launch record
@@ -487,22 +508,54 @@ impl Ctx {
         App::spawn(manager_name(n), manager_of(n))
     }
 
-    /// A fresh manager instance the console launched (no ROM: `Launch` first, as Session1's
-    /// GrantLaunch comes for every run), its connection 0 open.
+    /// A fresh manager instance the console launched, its connection 0 open.
     fn launched_manager(&mut self) -> Result<App, String> {
-        let mut app = self.manager()?;
+        let app = self.manager()?;
+        self.launched_app(app)
+    }
+
+    /// `app` once the console launched it (no ROM: `Launch` first, as Session1's GrantLaunch comes for every
+    /// run), its connection 0 open.
+    fn launched_app(&self, mut app: App) -> Result<App, String> {
         self.launch(&app, "", Status::Ok)?;
         app.peer.open()?;
         Ok(app)
     }
 
-    /// A launched manager whose connection 0 is registered for its lifecycle events, the opt-in
-    /// for RomsManage's signals.
-    fn registered_manager(&mut self) -> Result<App, String> {
-        let mut app = self.launched_manager()?;
+    /// `app` with its connection 0 registered for its lifecycle events, the opt-in for a manager door's signals.
+    fn registered_app(&self, mut app: App) -> Result<App, String> {
         let got = app.peer.call(0, "Register")?;
         self.expect(REGISTER, &got, Status::Ok)?;
         Ok(app)
+    }
+
+    /// A fresh instance of the image's Saves app (RUY-2208), not launched yet.
+    fn saves_app(&mut self) -> Result<App, String> {
+        let n = self.next_saves_app;
+        if n > SAVES_APPS {
+            return Err(format!("the scenario has only {SAVES_APPS} Saves apps"));
+        }
+        self.next_saves_app += 1;
+        App::spawn(saves_app_name(n), saves_app_of(n))
+    }
+
+    /// As [`Self::launched_manager`], of the Saves app.
+    fn launched_saves_app(&mut self) -> Result<App, String> {
+        let app = self.saves_app()?;
+        self.launched_app(app)
+    }
+
+    /// As [`Self::registered_manager`], of the Saves app.
+    fn registered_saves_app(&mut self) -> Result<App, String> {
+        let app = self.launched_saves_app()?;
+        self.registered_app(app)
+    }
+
+    /// A launched manager whose connection 0 is registered for its lifecycle events, the opt-in
+    /// for RomsManage's signals.
+    fn registered_manager(&mut self) -> Result<App, String> {
+        let app = self.launched_manager()?;
+        self.registered_app(app)
     }
 
     /// `got` must be `want`, and both must be statuses the XML documents for `element`.
@@ -743,7 +796,7 @@ impl Ctx {
         self.signal(app, 0, &want)
     }
 
-    /// A Roms or RomsManage command of the app on its connection 0, whose reply starts with a
+    /// A Roms, RomsManage or SavesManage command of the app on its connection 0, whose reply starts with a
     /// status: that status checked against `element`'s, the rest returned.
     fn roms(
         &self,
@@ -1295,7 +1348,7 @@ const MANAGE_PLANNED: &[(&str, &str)] = &[
     (REMOVE_LOCATION, "RemoveLocation"),
 ];
 
-pub const CASES: &[Case] = &[
+const CASES: &[Case] = &[
     Case {
         name: "register-ok-and-again",
         covers: &[REGISTER],
@@ -1517,6 +1570,7 @@ pub const CASES: &[Case] = &[
                 s("roms.<system>", "ask", false),
                 s("roms.all", "ask", false),
                 s("roms.manage", "allow", true),
+                s("saves.manage", "allow", false),
             ];
             if caps != want {
                 return Err(format!("ListCapabilities: {caps:?}, expected {want:?}"));
@@ -3428,7 +3482,7 @@ pub const CASES: &[Case] = &[
 /// The elements each case covers, by name.
 #[cfg(test)]
 fn covered() -> std::collections::BTreeMap<&'static str, &'static [&'static str]> {
-    CASES.iter().map(|c| (c.name, c.covers)).collect()
+    all().map(|c| (c.name, c.covers)).collect()
 }
 
 #[cfg(test)]
@@ -3489,11 +3543,20 @@ mod tests {
         JOB_CHANGED,
         LOCATIONS_CHANGED,
         IMPORT_AVAILABLE_CHANGED,
+        saves::LIST_GAMES,
+        saves::LIST_SLOTS,
+        saves::LIST_VERSIONS,
+        saves::LIST_DAMAGED,
+        saves::LIST_SAVES_JOBS,
+        saves::KEEP,
+        saves::SET_KEPT,
+        saves::GAMES_CHANGED,
+        saves::SAVES_JOB_CHANGED,
         OPEN_ART,
     ];
 
     #[test]
-    fn every_lifecycle_roms_and_roms_manage_element_has_a_case() {
+    fn every_public_element_the_runner_knows_has_a_case() {
         assert_eq!(coverage(&apis(ALL)), Ok(Vec::new()));
     }
 
@@ -3749,24 +3812,27 @@ mod tests {
     fn the_scenario_parses_and_every_case_has_its_apps() {
         let json = serde_json::to_string(&scenario()).expect("serialises");
         let s = Scenario::parse(&json).expect("a valid scenario");
-        assert_eq!(s.apps.len(), APPS + MANAGERS);
+        assert_eq!(s.apps.len(), APPS + MANAGERS + SAVES_APPS);
         assert!(!s.apps.contains_key(UNSANDBOXED));
         // registered() and app() each take one; no case takes more than three.
-        assert!(CASES.len() * 3 <= APPS, "{} cases", CASES.len());
+        assert!(all().count() * 3 <= APPS, "{} cases", all().count());
         // The manager instances are the image's manager app, one source (RUY-1390); no case
         // takes more than two.
         let manager = manager_id(ROMS_MANAGE);
         assert!(!manager.is_empty(), "the image lists a manager app");
         let managers = s.apps.values().filter(|a| a.app_id == manager).count();
         assert_eq!(managers, MANAGERS);
-        let manager_cases = CASES
-            .iter()
+        let manager_cases = all()
             .filter(|c| c.covers.iter().any(|e| e.contains(".RomsManage.")))
             .count();
         assert!(
             manager_cases * 2 <= MANAGERS,
             "{manager_cases} manager cases"
         );
+        // So of the Saves app and its door's cases.
+        let saves_app = manager_id(SAVES_MANAGE);
+        assert!(!saves_app.is_empty(), "the image lists the Saves app");
+        assert!(saves::CASES.len() * 2 <= SAVES_APPS);
         // The first profile is the admin the manager cases take; the second is standard.
         assert_eq!(s.admins, [PROFILE.to_owned()].into());
         assert!(s.profiles.iter().any(|p| p == OTHER_PROFILE));
@@ -3781,6 +3847,6 @@ mod tests {
 
     #[test]
     fn case_names_are_unique() {
-        assert_eq!(covered().len(), CASES.len());
+        assert_eq!(covered().len(), all().count());
     }
 }

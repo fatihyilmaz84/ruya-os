@@ -5,7 +5,7 @@
 //! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory and
 //! `RUYA_PLATFORM_SYSTEMS` the systems file (`/usr/share/ruyaos/systems.toml`) that decides which
 //! `roms.<system>` keys exist, and `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
-//! door (`/usr/share/ruyaos/platform/manager-apps`). The image's installation
+//! doors (`/usr/share/ruyaos/platform/manager-apps`). The image's installation
 //! (`/usr/lib/ruyaos/flatpak`) and its reserved refs (`/usr/share/ruyaos/flatpak/reserved-refs`),
 //! which a manager app's extensions are compared with, are read once at start; unreadable, the
 //! manager door admits nobody.
@@ -36,6 +36,7 @@ use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
 use ruya_platform::roms_manage_dbus::{follow_gamedata, watch_gamedata, RomsManageIface};
+use ruya_platform::saves_manage_dbus::{follow_saves, watch_saves, SavesClient, SavesManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -155,6 +156,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .await?;
         // GameData1 is called on this same connection, so the objects are served once it exists.
         let gd = Arc::new(GameDataClient::new(connection.clone()));
+        let library = Arc::new(LibraryClient::new(connection.clone()));
         // The builds the stored permissions are compared with (ADR-064).
         let apps = Arc::new(app_list(connection.clone()));
         let (opened, wake) = async_channel::bounded(1);
@@ -195,12 +197,27 @@ fn run() -> Result<(), Box<dyn Error>> {
                 RomsManageIface::new(
                     core.clone(),
                     gd.clone(),
-                    Arc::new(LibraryClient::new(connection.clone())),
+                    library.clone(),
                     after.clone(),
                     opened,
                 ),
             )
             .await?;
+        // The saves door, open to the image's Saves app, and its one follower of Saves1 (ADR-067 point 4, RUY-2208).
+        let saves = Arc::new(SavesClient::new(connection.clone()));
+        server
+            .at(
+                OBJECT_PATH,
+                SavesManageIface::new(core.clone(), saves, library),
+            )
+            .await?;
+        let (announce, announced) = async_channel::unbounded();
+        after
+            .spawn(watch_saves(connection.clone(), announce))
+            .detach();
+        after
+            .spawn(follow_saves(connection.clone(), core.clone(), announced))
+            .detach();
         let (announce, announced) = async_channel::unbounded();
         after
             .spawn(watch_gamedata(connection.clone(), announce))

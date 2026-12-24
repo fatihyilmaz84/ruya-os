@@ -6,8 +6,9 @@
   DRAFT, developer tooling only: never on a console, never in the image. `ruya-platform-mock`
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
-  org.ruyaos.Platform1 objects (Lifecycle, Manage, Roms and RomsManage, the same code as the
-  service; Roms and RomsManage over
+  org.ruyaos.Platform1 objects (Lifecycle, Manage, Roms, RomsManage and SavesManage, the same code as the
+  service; SavesManage over the saves of services/ruya-platform/src/mock/saves.rs, which the scenario file's
+  "profile" has and no other; Roms and RomsManage over
   the mock collection of the scenario file's "entries", RUY-1357 and RUY-1307: each entry's members
   written into the mock's state folder 0444, their SHA-1s computed from those bytes, its systems
   the image's systems.toml, or "" for an entry that needs a system, which ListRoms never lists;
@@ -237,7 +238,8 @@
     </method>
 
     <!-- Library1 does not answer (true) or answers again (false, as at the start): HasApp,
-         DefaultApp and ChooseDefaultApp are "failed" meanwhile. "ok". -->
+         DefaultApp and ChooseDefaultApp are "failed" meanwhile, and SavesManage.ListGames gives no
+         `app_name`. "ok". -->
     <method name="StopLibrary">
       <arg name="stopped" type="b" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -247,6 +249,12 @@
          (EntriesChanged with all three arrays empty, "list again"; LocationsChanged;
          ImportAvailableChanged; every job again through JobChanged's pacing). The mock's collection and jobs stay. "ok". -->
     <method name="RestartGameData">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Saves1's name gets a new owner, as when ruya-saves starts again after a change of profile: the saves door
+         sends GamesChanged with no ids ("read everything again"). The mock's saves and jobs stay. "ok". -->
+    <method name="RestartSaves">
       <arg name="status" type="s" direction="out"/>
     </method>
   </interface>

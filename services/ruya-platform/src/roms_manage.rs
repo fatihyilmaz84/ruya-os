@@ -1422,7 +1422,7 @@ pub(crate) mod tests {
         pub(crate) core: Arc<Mutex<Platform>>,
         gd: FakeManage,
         library: Library,
-        now: Instant,
+        pub(crate) now: Instant,
         _dir: tempfile::TempDir,
     }
 
@@ -1521,12 +1521,12 @@ pub(crate) mod tests {
         }
 
         /// `Manage.EndLaunch` of the instance `instance` of `app` in the profile of `n`.
-        fn end_launch(&self, n: u32, app: &str, instance: &str) {
+        pub(crate) fn end_launch(&self, n: u32, app: &str, instance: &str) {
             let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
             assert_eq!(self.door().end_launch(&profile_of(n), &scope), Ok(false));
         }
 
-        fn active(&self, profile: &str) {
+        pub(crate) fn active(&self, profile: &str) {
             let now = self.now;
             self.door().follow_profiles(profiles(), profile, now);
         }

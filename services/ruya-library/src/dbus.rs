@@ -85,6 +85,9 @@ fn scan(sources: &Sources) -> Scan {
     )
 }
 
+/// The most ids one AppNames takes.
+const MAX_NAMES: usize = 1000;
+
 /// A row of InstalledApps: app id, installation, commit, maker.
 type InstalledRow = (String, String, String, String);
 
@@ -761,6 +764,22 @@ impl LibraryIface {
 
     /// `ListItems`' rule: the games `profile` ("" is nobody) sees, `reading` while they may be
     /// incomplete because a first read has not ended; `invalid` with none for a malformed id.
+    /// `AppNames`: the title of each of `apps` that is in the library.
+    fn names_of(&self, apps: &[String]) -> Result<HashMap<String, String>, Status> {
+        if apps.len() > MAX_NAMES || !apps.iter().all(|id| ruya_flatpak::valid_app_id(id)) {
+            return Err(Status::Invalid);
+        }
+        let asked: BTreeSet<&str> = apps.iter().map(String::as_str).collect();
+        let view = self.view.lock().map_err(|_| Status::Failed)?;
+        let named = view.flatpak().iter().filter_map(|item| {
+            let id = item.id.strip_prefix(ruya_ids::FLATPAK_ITEM)?;
+            asked
+                .contains(id)
+                .then(|| (id.to_owned(), item.title.clone()))
+        });
+        Ok(named.collect())
+    }
+
     pub fn list(&self, profile: &str, now: Instant) -> (Status, Vec<Dict>) {
         let choices = if profile.is_empty() {
             GameChoices::default()
@@ -1176,6 +1195,14 @@ impl LibraryIface {
             }
             None => (Status::Failed.as_str().to_owned(), Vec::new()),
         }
+    }
+
+    fn app_names(&self, apps: Vec<String>) -> (String, HashMap<String, String>) {
+        let (status, names) = match self.names_of(&apps) {
+            Ok(names) => (Status::Ok, names),
+            Err(status) => (status, HashMap::new()),
+        };
+        (status.as_str().to_owned(), names)
     }
 
     #[zbus(signal)]

@@ -79,7 +79,7 @@ fn coverage(path: &str) -> ExitCode {
         Ok(problems) if problems.is_empty() => {
             println!(
                 "conformance coverage: every public Platform1 element has a case ({} cases)",
-                cases::CASES.len()
+                cases::all().count()
             );
             ExitCode::SUCCESS
         }
@@ -138,7 +138,7 @@ fn run(args: &[String]) -> ExitCode {
         );
     }
     let mut passed = 0;
-    for case in cases::CASES {
+    for case in cases::all() {
         match ctx.run(case) {
             Ok(()) => {
                 passed += 1;
@@ -150,7 +150,7 @@ fn run(args: &[String]) -> ExitCode {
             }
         }
     }
-    println!("CONFORMANCE: {passed}/{}", cases::CASES.len());
+    println!("CONFORMANCE: {passed}/{}", cases::all().count());
     if failed {
         ExitCode::FAILURE
     } else {

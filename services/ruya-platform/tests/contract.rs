@@ -2,7 +2,7 @@
 //! and the developer mock's control interface the one in org.ruyaos.Platform1Mock.xml (RUY-158).
 //! RUY-1357: the ROM door's Roms and its Manage members, their records and their statuses.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use ruya_contract_test::{
@@ -28,6 +28,9 @@ use ruya_platform::roms_manage::{
 use ruya_platform::roms_manage_dbus::{
     manage_request_record, BusManage, ManageRecord, RomsManageIface,
 };
+use ruya_platform::saves::{Games, Page, Saves, SavesRecord, SavesStatus};
+use ruya_platform::saves_manage::{self, AppNames};
+use ruya_platform::saves_manage_dbus::{SavesClient, SavesManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::{Platform, Status};
 
@@ -37,6 +40,7 @@ const MOCK_FILE: &str = "org.ruyaos.Platform1Mock.xml";
 const ROMS: &str = "org.ruyaos.Platform1.Roms";
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
 const ROMS_MANAGE: &str = "org.ruyaos.Platform1.RomsManage";
+const SAVES_MANAGE: &str = "org.ruyaos.Platform1.SavesManage";
 
 /// What the door serves but does not build here: zvariant has no fd type off Unix, so the host
 /// build serves no OpenRom and no OpenRomArt (the Linux build, CI and the image, compares both).
@@ -192,6 +196,49 @@ fn the_services_door(core: Shared, conn: zbus::Connection) -> impl zbus::object_
     roms_manage(core, Arc::new(GameDataClient::new(conn)), library)
 }
 
+/// The service's own saves door over its Saves1 client, as [`the_services_door`].
+#[allow(dead_code)]
+fn the_services_saves_door(
+    core: Shared,
+    conn: zbus::Connection,
+) -> impl zbus::object_server::Interface {
+    let names = Arc::new(LibraryClient::new(conn.clone()));
+    SavesManageIface::new(core, Arc::new(SavesClient::new(conn)), names)
+}
+
+/// A Saves1 and a Library1 that answer nothing: the interface's shape does not depend on them.
+struct NoSaves;
+
+impl Saves for NoSaves {
+    async fn list_games(&self, _: &str, _: u32, _: u32) -> Result<Games, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn list_slots(&self, _: &str, _: &str, _: u32, _: u32) -> Result<Page, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn list_versions(&self, _: &str, _: &str, _: u32, _: u32) -> Result<Page, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn list_damaged(&self, _: &str, _: &str, _: u32, _: u32) -> Result<Page, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn list_jobs(&self, _: &str) -> Result<Vec<SavesRecord>, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn keep(&self, _: &str, _: &str) -> Result<String, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+    async fn set_kept(&self, _: &str, _: &str, _: bool) -> Result<String, SavesStatus> {
+        Err(SavesStatus::Failed)
+    }
+}
+
+impl AppNames for NoSaves {
+    async fn app_names(&self, _: &[String]) -> Option<HashMap<String, String>> {
+        None
+    }
+}
+
 #[test]
 fn platform1_matches_the_contract() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -215,12 +262,20 @@ fn platform1_matches_the_contract() {
     assert_serves(FILE, &roms(core.clone()), roms_not_built());
     assert_serves(
         FILE,
-        &roms_manage(core, Arc::new(NoGameData), NoLibrary),
+        &roms_manage(core.clone(), Arc::new(NoGameData), NoLibrary),
         roms_manage_not_built(),
     );
+    let saves = SavesManageIface::new(core, Arc::new(NoSaves), Arc::new(NoSaves));
+    assert_serves(FILE, &saves, &[]);
     assert_interfaces_are(
         FILE,
-        &["org.ruyaos.Platform1.Lifecycle", ROMS, ROMS_MANAGE, MANAGE],
+        &[
+            "org.ruyaos.Platform1.Lifecycle",
+            ROMS,
+            ROMS_MANAGE,
+            SAVES_MANAGE,
+            MANAGE,
+        ],
     );
 }
 
@@ -279,6 +334,13 @@ fn every_served_table_equals_its_record_block() {
         ("KeptEntry", KEPT_KEYS),
         ("ManageJob", JOB_KEYS),
         ("Entry", ROM_KEYS),
+        ("SavedGame", saves_manage::GAME_KEYS),
+        ("SavesApp", saves_manage::APP_KEYS),
+        ("SavesSummary", saves_manage::SUMMARY_KEYS),
+        ("SaveSlot", saves_manage::SLOT_KEYS),
+        ("SaveVersion", saves_manage::VERSION_KEYS),
+        ("VersionSlot", saves_manage::VERSION_SLOT_KEYS),
+        ("SavesJob", saves_manage::JOB_KEYS),
     ] {
         assert_eq!(block(FILE, name), pairs(table), "{name}");
     }
@@ -301,6 +363,84 @@ fn every_served_table_equals_its_record_block() {
             "GameData1 {name}"
         );
     }
+}
+
+/// What Saves1 serves is what the saves door keeps: each of its tables is Saves1's block, but for the app's name,
+/// which the door adds, and the keys of a job that always say the same.
+#[test]
+fn the_saves_doors_tables_are_saves1s_records() {
+    for (name, table) in [
+        ("Game", saves_manage::GAME_KEYS),
+        ("App", saves_manage::APP_KEYS),
+        ("Summary", saves_manage::SUMMARY_KEYS),
+        ("Slot", saves_manage::SLOT_KEYS),
+        ("Version", saves_manage::VERSION_KEYS),
+        ("VersionSlot", saves_manage::VERSION_SLOT_KEYS),
+        ("Job", saves_manage::JOB_KEYS),
+    ] {
+        let (theirs, ours) = (block("org.ruyaos.Saves1.xml", name), pairs(table));
+        let keys = |a: &BTreeSet<(String, String)>, b| -> Vec<String> {
+            a.difference(b).map(|(key, _)| key.clone()).collect()
+        };
+        let added: &[&str] = if name == "App" { &["app_name"] } else { &[] };
+        assert_eq!(keys(&ours, &theirs), added, "{name}");
+        let left: &[&str] = if name == "Job" {
+            &[
+                "bytes_done",
+                "bytes_total",
+                "eta_s",
+                "phase",
+                "rate_bps",
+                "resumable",
+                "source",
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(keys(&theirs, &ours), left, "{name}");
+    }
+}
+
+/// Every element of the saves door is tagged, it has the members the door serves today and no other, and none
+/// takes or tells a profile.
+#[test]
+fn the_saves_door_is_tagged_and_names_no_profile() {
+    let xml = read_contract(FILE);
+    let members = &parse(&xml).expect("the contract parses")[SAVES_MANAGE];
+    let names: Vec<&str> = members.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "method Keep",
+            "method ListDamaged",
+            "method ListGames",
+            "method ListJobs",
+            "method ListSlots",
+            "method ListVersions",
+            "method SetKept",
+            "signal GamesChanged",
+            "signal JobChanged",
+        ]
+    );
+    for (tag, value) in [("Stability", "experimental"), ("Since", "0")] {
+        let tags = member_annotations(&xml, &format!("org.ruyaos.{tag}")).expect("parses");
+        for name in &names {
+            let member = name.split_once(' ').expect("kind name").1;
+            let element = format!("{SAVES_MANAGE}.{member}");
+            assert_eq!(
+                tags.get(&element).map(String::as_str),
+                Some(value),
+                "{element}"
+            );
+        }
+    }
+    let door = xml
+        .split(&format!("<interface name=\"{SAVES_MANAGE}\">"))
+        .nth(1);
+    let door = door
+        .and_then(|d| d.split("</interface>").next())
+        .expect("the door");
+    assert!(!door.contains("<arg name=\"profile\""));
 }
 
 /// No record key either contract documents names a path, a mount, a volume, a directory or a drive's
@@ -724,7 +864,8 @@ fn every_rom_member_documents_its_statuses() {
         ("ListLocations", with(&[])),
         ("GetSettings", with(&[])),
         ("SetSetting", with(&[InvalidArgument])),
-        ("ListJobs", with(&[])),
+        // Its "running" is a state of a job, never its status.
+        ("ListJobs", with(&[Running])),
         ("CancelJob", with(&[InvalidArgument, NotFound])),
         ("ImportAvailable", with(&[])),
         ("OpenArt", with(&[InvalidArgument, Busy])),
@@ -743,6 +884,35 @@ fn every_rom_member_documents_its_statuses() {
             ],
         ),
     ];
+    // SavesManage (docs/specs/08-saves.md section 4.2): the same gate. The last statuses of ListJobs are reasons
+    // of a job, never its own.
+    let of_a_game = || with(&[InvalidArgument, NotFound]);
+    let saves: Vec<(&str, Vec<Status>)> = vec![
+        ("ListGames", with(&[InvalidArgument])),
+        ("ListSlots", of_a_game()),
+        ("ListVersions", of_a_game()),
+        ("ListDamaged", of_a_game()),
+        (
+            "ListJobs",
+            with(&[NotFound, Running, TooLarge, Unreadable, Interrupted]),
+        ),
+        (
+            "Keep",
+            with(&[
+                InvalidArgument,
+                NotFound,
+                Running,
+                TooLarge,
+                Unreadable,
+                Interrupted,
+                Busy,
+            ]),
+        ),
+        (
+            "SetKept",
+            with(&[InvalidArgument, NotFound, Interrupted, Busy]),
+        ),
+    ];
     let table: Vec<(&str, &str, &[Status])> = table
         .iter()
         .copied()
@@ -750,6 +920,11 @@ fn every_rom_member_documents_its_statuses() {
             manage
                 .iter()
                 .map(|(member, want)| (ROMS_MANAGE, *member, want.as_slice())),
+        )
+        .chain(
+            saves
+                .iter()
+                .map(|(member, want)| (SAVES_MANAGE, *member, want.as_slice())),
         )
         .collect();
     let comments = member_comments(&read_contract(FILE)).expect("the contract parses");
@@ -834,6 +1009,7 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     assert_serves(FILE, &objects.manage, &[]);
     assert_serves(FILE, &objects.roms, roms_not_built());
     assert_serves(FILE, &objects.roms_manage, roms_manage_not_built());
+    assert_serves(FILE, &objects.saves_manage, &[]);
     assert_serves(MOCK_FILE, &objects.control, &[]);
     assert_interfaces_are(MOCK_FILE, &["org.ruyaos.Platform1Mock"]);
 
@@ -850,24 +1026,65 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     );
 }
 
+/// The rows of the baseline table `rows` whose `of` is `service` (and, of `signal_followers`, whose follower is
+/// ruya-platform): their members.
+fn members(rows: &serde_json::Value, of: &str, service: &str) -> Vec<String> {
+    let rows = rows.as_array().expect("a table").iter();
+    rows.filter(|row| row[of] == service && (of != "name" || row["follower"] == "ruya-platform"))
+        .map(|row| row["member"].as_str().expect("a member").to_owned())
+        .collect()
+}
+
+fn baseline() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap()
+}
+
+/// ADR-067 point 4: of Saves1 the door calls the seven methods it forwards and hears two signals. Not
+/// DeleteVersion, which cannot be undone, nor what only root or the shell may call.
+#[test]
+fn of_the_saves_the_door_calls_what_it_forwards_and_never_deletes() {
+    const SAVES1: &str = "org.ruyaos.Saves1";
+    let baseline = baseline();
+    let methods = &baseline["method_callers"]["ruya-platform"]["methods"];
+    let methods = members(methods, "destination", SAVES1);
+    assert_eq!(
+        methods,
+        [
+            "ListGames",
+            "ListSlots",
+            "ListVersions",
+            "ListDamaged",
+            "ListJobs",
+            "Keep",
+            "SetKept"
+        ]
+    );
+    let marked =
+        member_annotations(&read_contract("org.ruyaos.Saves1.xml"), "org.ruyaos.Caller").unwrap();
+    for member in methods {
+        assert!(
+            !marked.contains_key(&format!("{SAVES1}.{member}")),
+            "{member}"
+        );
+    }
+    let followers = &baseline["signal_followers"]["followers"];
+    assert_eq!(
+        members(followers, "name", SAVES1),
+        ["GamesChanged", "JobChanged"]
+    );
+}
+
 /// ADR-064 point 3 and ADR-048 A17.3: of Library1 the door every sandbox talks to calls these
 /// methods and hears this signal, and nothing else (`lint-bus-policies.ps1` holds the bus policy to
 /// the two tables, this holds the tables).
 #[test]
-fn of_the_library_the_door_reads_the_installed_apps_and_who_plays_only() {
+fn of_the_library_the_door_reads_the_apps_who_plays_and_their_names_only() {
     const LIBRARY1: &str = "org.ruyaos.Library1";
-    let baseline: serde_json::Value =
-        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
-    let members = |rows: &serde_json::Value, of: &str, follower: Option<&str>| -> Vec<String> {
-        let rows = rows.as_array().expect("a table").iter();
-        rows.filter(|row| row[of] == LIBRARY1 && row["follower"].as_str() == follower)
-            .map(|row| row["member"].as_str().expect("a member").to_owned())
-            .collect()
-    };
+    let baseline = baseline();
     let methods = &baseline["method_callers"]["ruya-platform"]["methods"];
     assert_eq!(
-        members(methods, "destination", None),
-        ["InstalledApps", "PlayWithCandidates"]
+        members(methods, "destination", LIBRARY1),
+        ["InstalledApps", "PlayWithCandidates", "AppNames"]
     );
     // Launching and storing a choice stay the shell's (ADR-048 A12.1, A17.3).
     let all = methods.as_array().expect("a table");
@@ -876,7 +1093,7 @@ fn of_the_library_the_door_reads_the_installed_apps_and_who_plays_only() {
         .all(|row| row["destination"] != "org.ruyaos.Session1"));
     let followers = &baseline["signal_followers"]["followers"];
     assert_eq!(
-        members(followers, "name", Some("ruya-platform")),
+        members(followers, "name", LIBRARY1),
         ["InstalledAppsChanged"]
     );
 }

@@ -25,6 +25,10 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 form has the four counts of what an import did as u and a boolean mine, RUY-1960), `Delete=<id>` (also prints the request id after the status),
                 `HasApp=<id>` ("manage HasApp <status> <has_app>") and `DefaultApp=<system>` ("manage DefaultApp
                 <status> <chosen> <installed> <name>"), booleans as true or false (RUY-1817),
+                `saves` and `saves-invalid` (every served member of the saves door, org.ruyaos.Platform1.SavesManage,
+                with arguments of their form and with others, SAVES below; RUY-2208), `heard=<seconds>` (each signal of
+                Platform1 that arrives, "signal <interface>.<member>", until a Lifecycle.Resume: "resume <value_ms>",
+                or "resume none"; register first),
                 `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
                 <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
                 `OpenArt=<id>[,<id>...]` (RUY-1834, a batch since ADR-048 A33: "art <ids> <answer>", the answer as
@@ -411,6 +415,19 @@ INVALID = [
     ("DeleteArtwork", "", ()),
 ]
 PACE = 0.6
+SAVES_MANAGE = "org.ruyaos.Platform1.SavesManage"
+NO_ID = "f" * 32   # of the form of a game's and a version's id, and nobody's
+# Every served member of SavesManage, held to the XML by test-vm-checks.sh: (member, signature, arguments of their form,
+# arguments that are not; the same when it takes none).
+SAVES = [
+    ("ListGames", "uu", (0, 40), (0, 4000)),
+    ("ListSlots", "suu", (NO_ID, 0, 40), (TOO_LONG, 0, 4000)),
+    ("ListVersions", "suu", (NO_ID, 0, 40), (TOO_LONG, 0, 4000)),
+    ("ListDamaged", "suu", ("org.example.Nobody", 0, 40), (TOO_LONG, 0, 4000)),
+    ("ListJobs", "", (), ()),
+    ("Keep", "s", (NO_ID,), (TOO_LONG,)),
+    ("SetKept", "sb", (NO_ID, True), (TOO_LONG, True)),
+]
 
 
 def manage_call(rp, conn, iface, member, sig, args):
@@ -474,6 +491,12 @@ def manage(sock, words):
         elif word.startswith("OpenArt="):
             ids = word.split("=", 1)[1]
             print("art %s %s" % (ids, open_art(rp, conn, ids, ROMS_MANAGE, "OpenArt")), flush=True)
+        elif word in ("saves", "saves-invalid"):
+            for member, sig, good, other in SAVES:
+                args = good if word == "saves" else other
+                print(manage_line(member, manage_call(rp, conn, SAVES_MANAGE, member, sig, args)), flush=True)
+        elif word.startswith("heard="):
+            heard(conn, float(word[len("heard="):]))
         elif word.startswith("response="):
             print(response(conn, request, float(word[len("response="):])), flush=True)
         elif word.startswith("entries="):
@@ -495,6 +518,24 @@ def response(conn, request, seconds):
     except OSError:
         pass  # nothing more within the time
     return "response none"
+
+
+def heard(conn, seconds):
+    """Prints every signal of Platform1 that arrives on `conn` until a Resume, the fence of who asked, or the time is up."""
+    end = time.monotonic() + seconds
+    try:
+        while time.monotonic() < end:
+            conn.sock.settimeout(max(0.1, end - time.monotonic()))
+            m = conn.next()
+            if m["type"] != 4 or not str(m["f"].get(2)).startswith(DEST + "."):
+                continue
+            if m["f"][2] == LIFECYCLE and m["f"].get(3) == "Resume":
+                print("resume %s" % m["args"][0], flush=True)
+                return
+            print("signal %s.%s" % (m["f"][2], m["f"].get(3)), flush=True)
+    except OSError:
+        pass  # nothing more within the time
+    print("resume none", flush=True)
 
 
 def entries_changed(conn, seconds):
