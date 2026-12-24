@@ -35,9 +35,18 @@ fn answer(out: Out) -> io::Result<()> {
     }
     let started = Instant::now();
     let clock = move || started.elapsed();
-    let Some(id) = request.app() else {
+    if let Request::List { skip } = &request {
         let apps = AppFolders::apps(home.as_deref());
-        return run::list(&apps, &AppFolders::stores(home.as_deref()), &clock, out);
+        return run::list(
+            &apps,
+            &AppFolders::stores(home.as_deref()),
+            skip,
+            &clock,
+            out,
+        );
+    }
+    let Some(id) = request.app() else {
+        return run::refuse(Status::BadRequest, out);
     };
     let state = std::env::var_os("STATE_DIRECTORY");
     let store = match DiskStore::open(state.as_deref(), id) {
@@ -48,17 +57,6 @@ fn answer(out: Out) -> io::Result<()> {
             return run::refuse(Status::NoStore, out);
         }
     };
-    let app = match &request {
-        Request::Version { .. } => AppFolders::apps(home.as_deref()).open(id),
-        _ => Ok(None),
-    };
-    let app = match app {
-        Ok(app) => app,
-        Err(e) => {
-            eprintln!("ruya-saves-agent: {id}: its folder: {:?}", e.to_string());
-            return run::stop(Status::Failed, id, &store, out);
-        }
-    };
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     let time = time.map_or(0, |t| t.as_secs() as i64);
     let day = |time| ruya_calendar::day_of(time, ruya_calendar::system_utc_offset_secs(time));
@@ -67,6 +65,17 @@ fn answer(out: Out) -> io::Result<()> {
         trusted: request.clock_trusted(),
         day: &day,
         clock: &clock,
+    };
+    let app = match &request {
+        Request::Version { .. } => AppFolders::apps(home.as_deref()).open(id),
+        _ => Ok(None),
+    };
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("ruya-saves-agent: {id}: its folder: {:?}", e.to_string());
+            return run::stop(Status::Failed, id, &store, &now, out);
+        }
     };
     run::write(&request, &store, app.as_ref(), &now, out)
 }
