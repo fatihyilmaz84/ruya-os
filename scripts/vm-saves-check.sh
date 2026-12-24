@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# modes: check unit bus life versions cut after
-# needs: profile versions cut after
+# modes: check unit bus life versions uninstall cut after
+# needs: profile versions uninstall cut after
 # Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243), and the runs ruya-session makes for it
-# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last three modes need a
+# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last four modes need a
 # signed-in profile and install two test apps of their own, whose data and versions they remove; no other save is
 # written. Modes:
 #   check  (default) unit, bus and life
@@ -16,6 +16,9 @@
 #   versions  a game that ends gets a version (played, crashed), one that runs or is paused gets none; a launch stops the
 #          version run of its own app, by its unit; what that run can write; a restarted ruya-saves is told who is
 #          signed in; Steam's folder is not opened
+#   uninstall  "Also delete saved data" (RUY-2244): ruya-store's uninstall without it leaves an app's data and versions; with
+#          it, right after the game ended, they are gone in two homes, one of them without a folder of the app, and none
+#          comes back; another app's versions stay. The second home is a folder that this mode makes and removes
 #   cut    a power cut during a game, first half: a game with one version is started again and saves, then THE MACHINE GOES
 #          OFF without a sync (sysrq o), 3 s after the result. QEMU ends; boot the same disk again, without a snapshot,
 #          and run the second half. On any other machine (its DMI vendor is not QEMU) it changes nothing and exits 2:
@@ -43,6 +46,8 @@ game=${fixture_ns}.TestSavesGame    # saves at every start, and again when it is
 other=${fixture_ns}.TestSavesOther  # the same, for "another app"
 rt=${fixture_ns}.TestSavesRuntime
 remote=ruyaos-saves-test
+second=ruya-saves-check  # the second home of `uninstall`, of a user id that nobody has
+second_uid=61999
 work="${SAVES_WORK:-/var/lib/ruya-saves-test}"
 homes="${SAVES_HOMES:-/var/home}"
 cgroups="${SAVES_CGROUPS:-/sys/fs/cgroup}"
@@ -51,6 +56,8 @@ proc="${SAVES_PROC:-/proc}"
 sysrq="${SAVES_SYSRQ:-/proc/sysrq-trigger}"
 vendor="${SAVES_VENDOR:-/sys/class/dmi/id/sys_vendor}"
 steam=com.valvesoftware.Steam
+stores=.local/state/ruyaos/saves
+deploys="${SAVES_DEPLOYS:-/var/lib/flatpak/app}"
 fail=0
 pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -209,7 +216,10 @@ EOF
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     done
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || return 1
-    flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$game" "$other" > "$work/install.log" 2>&1 \
+    add_games "$rt" "$game" "$other"
+}
+add_games() { # <ref...>: from the check's own remote
+    flatpak install --system -y --noninteractive --or-update "$remote" "$@" > "$work/install.log" 2>&1 \
         || { tail -n 5 "$work/install.log"; return 1; }
 }
 forget_games() { # their data and versions, of the signed-in profile
@@ -228,6 +238,7 @@ remove_games() {
     flatpak uninstall --system -y --noninteractive "$game" "$other" "$rt" >/dev/null 2>&1 || bad "the test apps are still installed"
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     [ -z "${made_steam:-}" ] || rm -rf "${home:?}/.var/app/$steam"
+    [ -z "${made_second:-}" ] || rm -rf "${homes:?}/$second"
     forget_games
     rm -rf "${work:?}"
 }
@@ -379,6 +390,67 @@ while True:
 EOF
 }
 
+store() { as_shell busctl --system --json=short call org.ruyaos.Store1 /org/ruyaos/Store1 org.ruyaos.Store1 "$@" 2>&1 | tr -d '\r'; }
+installed() { [ -d "$deploys/$1" ]; }
+# job_ended <job>: whether the Store is done with it
+job_ended() {
+    store ListJobs | python3 -I -c 'import json, sys
+jobs = json.load(sys.stdin)["data"][0]
+sys.exit(not any(j["id"]["data"] == sys.argv[1] and j["state"]["data"] == "finished" for j in jobs))' "$1" 2>/dev/null
+}
+# uninstall <app> <true|false>: by ruya-store, with or without its data, to the end of the job
+uninstall() {
+    local job
+    # The Store learns of an app that flatpak installed from this call.
+    store ListInstalled >/dev/null
+    job="$(store Uninstall sb "$1" "$2" | sed -n 's/.*"data":\["ok","\([^"]*\)"\].*/\1/p')"
+    [ -n "$job" ] && wait_for "$run_s" job_ended "$job" && ! installed "$1"
+}
+# left <app>: what of it is in the two homes, a word each
+left() {
+    [ ! -e "$home/.var/app/$1" ] || echo data
+    [ ! -e "$home/$stores/$1" ] || echo versions
+    [ ! -e "$homes/$second/$stores/$1" ] || echo second
+}
+all_left() { [ "$(left "$1" | tr '\n' ' ')" = "data versions second " ]; }
+none_left() { [ -z "$(left "$1")" ]; }
+
+check_uninstall() {
+    local id before
+    echo "--- uninstall: without the switch all stays"
+    prepare || return
+    [ ! -e "$homes/$second" ] || { bad "$homes/$second is there already"; return; }
+    made_second=yes
+    for id in "$game" "$other"; do
+        start_game "$id" || { bad "$id did not start"; return; }
+        stop_game
+        wait_for "$run_s" has_versions "$id" 1 || { bad "$id has no version after its end"; return; }
+        mkdir -p "$homes/$second/$stores/$id/versions"
+        cp -r "$home/$stores/$id/versions/." "$homes/$second/$stores/$id/versions/"
+    done
+    chown -R "$second_uid:$second_uid" "$homes/$second"
+    chmod 700 "$homes/$second"
+    if all_left "$game" && all_left "$other"; then pass "two homes have versions, one of them no folder of the app"; else bad "before the uninstall there is only '$(left "$game" | tr '\n' ' ')'"; return; fi
+    before="$(reasons "$game")"
+    if uninstall "$game" false; then pass "the game is uninstalled"; else bad "the game was not uninstalled"; return; fi
+    if all_left "$game" && [ "$(reasons "$game")" = "$before" ]; then pass "its data and its versions stay"; else bad "without the switch only '$(left "$game" | tr '\n' ' ')' is left"; fi
+
+    echo "--- uninstall: with the switch, right after the game ended"
+    add_games "$game" || { bad "cannot install the game again"; return; }
+    start_game "$game" || { bad "the game did not start again"; return; }
+    # Big enough that its version is still being made when its data goes.
+    setpriv --reuid="$puser" --regid="$puser" --init-groups head -c "$big" /dev/urandom > "$home/.var/app/$game/data/big.dat"
+    session Stop s "$inst" >/dev/null
+    wait_for "$run_s" runs_not "$inst"
+    if uninstall "$game" true; then pass "the game is uninstalled again"; else bad "the game was not uninstalled the second time"; return; fi
+    if none_left "$game"; then pass "no data and no version is left in either home"; else bad "with the switch this is left: '$(left "$game" | tr '\n' ' ')'"; fi
+    if wait_for "$run_s" known && ! call ruya-shell ListGames suu "$pid1" 0 40 | grep -qF "$game"; then pass "ruya-saves does not list it"; else bad "ruya-saves still lists it"; fi
+    # A run that came late would have made its version by now.
+    sleep 3
+    if none_left "$game"; then pass "and nothing of it comes back"; else bad "it came back: '$(left "$game" | tr '\n' ' ')'"; fi
+    if all_left "$other" && has_versions "$other" 1; then pass "the other app's data and versions stay"; else bad "of the other app only '$(left "$other" | tr '\n' ' ')' is left"; fi
+}
+
 check_cut() {
     local maker
     maker="$(cat "$vendor" 2>/dev/null)"
@@ -414,13 +486,14 @@ check_after() {
 }
 
 case "$mode" in
-check|unit|bus|life|versions|cut|after) ;;
-*) echo "usage: $0 [check|unit|bus|life|versions|cut|after]"; exit 2 ;;
+check|unit|bus|life|versions|uninstall|cut|after) ;;
+*) echo "usage: $0 [check|unit|bus|life|versions|uninstall|cut|after]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = unit ] && check_unit
 [ "$mode" = check ] || [ "$mode" = bus ] && check_bus
 [ "$mode" = check ] || [ "$mode" = life ] && check_life
 [ "$mode" = versions ] && check_versions
+[ "$mode" = uninstall ] && check_uninstall
 [ "$mode" = cut ] && check_cut
 [ "$mode" = after ] && check_after
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi

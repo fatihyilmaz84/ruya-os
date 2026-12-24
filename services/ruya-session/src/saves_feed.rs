@@ -17,12 +17,12 @@ use zbus::{Connection, MatchRule, Message, MessageStream};
 use crate::apps::{AppTable, APPS_DIR};
 use crate::bounded::{run_bounded, run_bounded_status, run_watched};
 use crate::dbus::{lock, owner_rule, Shared};
-use crate::runner_choice::ask_within;
 use crate::saves_runs::{Ended, Feed, Gate, Host, Run, RunKind, Service, Taken, Trigger};
 use crate::spawner::{
     list_saves_units_command, saves_run_command, saves_state_command, saves_unit_works,
     saves_units, stop_saves_command, EXIT_NAMESPACE,
 };
+use ruya_bus::call::ask_within;
 
 const SAVES_NAME: &str = "org.ruyaos.Saves1";
 const SAVES_PATH: &str = "/org/ruyaos/Saves1";

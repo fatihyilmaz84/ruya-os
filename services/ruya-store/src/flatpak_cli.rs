@@ -16,6 +16,7 @@ use crate::flatpak::{
     AvailableUpdate, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready,
     RemoteApp, RemoteInfo, NO_KEY,
 };
+use crate::saved_data::{self, Console, Home};
 use ruya_flatpak::valid_app_id;
 
 pub struct FlatpakCli {
@@ -178,13 +179,7 @@ impl Flatpak for FlatpakCli {
         ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError> {
         crate::transaction::run(op, cancel, progress, ready)?;
-        if let Operation::Uninstall {
-            id,
-            delete_data: true,
-        } = op
-        {
-            self.delete_user_data(id);
-        }
+        saved_data::finish(op, self);
         Ok(())
     }
 
@@ -264,24 +259,33 @@ impl Flatpak for FlatpakCli {
     }
 }
 
-impl FlatpakCli {
-    /// Removes `~/.var/app/<id>` of every profile. Done as the owner of each home, so a
-    /// symlink a profile planted can only lead to what that profile may delete anyway.
-    fn delete_user_data(&self, id: &str) {
-        let Ok(entries) = fs::read_dir(&self.homes) else {
-            return;
+impl Console for FlatpakCli {
+    fn forget(&self, id: &str) -> Result<String, String> {
+        futures_lite::future::block_on(saved_data::forget(zbus::Connection::system(), id))
+    }
+
+    fn homes(&self) -> Vec<Home> {
+        let entries = match fs::read_dir(&self.homes) {
+            Ok(entries) => entries,
+            Err(err) => {
+                eprintln!("ruya-store: {}: {err}", self.homes.display());
+                return Vec::new();
+            }
         };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_dir() || meta.uid() == 0 {
-                continue;
-            }
-            let data: PathBuf = entry.path().join(".var").join("app").join(id);
-            if fs::symlink_metadata(&data).is_err() {
-                continue;
-            }
-            remove_as(&data, meta.uid(), meta.gid());
-        }
+        // Of the entry itself: a link is no home.
+        let homes = entries.flatten().filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            (meta.is_dir() && meta.uid() != 0).then(|| Home {
+                path: entry.path(),
+                uid: meta.uid(),
+                gid: meta.gid(),
+            })
+        });
+        homes.collect()
+    }
+
+    fn remove(&self, path: &Path, home: &Home) {
+        remove_as(path, home.uid, home.gid);
     }
 }
 
@@ -312,4 +316,67 @@ fn read_appstream(active: &Path) -> Option<String> {
         return Some(xml);
     }
     fs::read_to_string(active.join("appstream.xml")).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruya_saves_format::{APPS, STORES};
+    use std::os::unix::fs::{chown, symlink, PermissionsExt};
+
+    const APP: &str = "org.example.Game";
+
+    /// Changing the user needs root, as the service is. CI's tests run as another user: run this one in WSL, as root.
+    #[test]
+    fn saved_data_is_removed_as_the_owner_of_each_home() {
+        if fs::metadata("/proc/self").unwrap().uid() != 0 {
+            return eprintln!("not run: needs root");
+        }
+        let top = tempfile::tempdir().unwrap();
+        let open = |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+        open(top.path()).unwrap();
+        let make = |path: PathBuf, uid: u32, mode: u32| {
+            fs::create_dir(&path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            chown(&path, Some(uid), Some(uid)).unwrap();
+            path
+        };
+        let home = |name: &str, uid| make(top.path().join(name), uid, 0o700);
+        let below = |home: &Path, rel: &str, uid| {
+            let mut path = home.to_owned();
+            for part in rel.split('/') {
+                path.push(part);
+                if !path.exists() {
+                    make(path.clone(), uid, 0o700);
+                }
+            }
+            path
+        };
+        let version = format!("{STORES}/{APP}/versions/1-x");
+        // p2 has no app folder; p3 planted a link to the stores of p4, which is root's and so no home.
+        let (p1, p2) = (home("p1", 61001), home("p2", 61002));
+        let (p3, p4) = (home("p3", 61003), home("p4", 0));
+        let root = below(&p4, &version, 0);
+        let data = below(&p1, &format!("{APPS}/{APP}/data"), 61001);
+        let gone = [below(&p1, &version, 61001), below(&p2, &version, 61002)];
+        let state = below(&p3, ".local/state/ruyaos", 61003);
+        symlink(p4.join(STORES), state.join("saves")).unwrap();
+        symlink(&p1, top.path().join("p5")).unwrap();
+
+        let cli = FlatpakCli {
+            homes: top.path().to_owned(),
+            ..FlatpakCli::system()
+        };
+        let mut homes: Vec<u32> = cli.homes().iter().map(|h| h.uid).collect();
+        homes.sort_unstable();
+        assert_eq!(homes, [61001, 61002, 61003]);
+        for home in cli.homes() {
+            for folder in [APPS, STORES] {
+                cli.remove(&home.path.join(folder).join(APP), &home);
+            }
+        }
+        assert!(!data.exists() && !gone.iter().any(|path| path.exists()));
+        assert!(p1.join(STORES).exists(), "the folder of all stores stays");
+        assert!(root.exists(), "p3 may not remove it, so its link does not");
+    }
 }

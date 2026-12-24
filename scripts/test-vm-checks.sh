@@ -8305,7 +8305,7 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
 done
 expect_contains "saves: an unknown mode prints the usage" "$(saves other)" "usage:"
 #@@ section saves-runs
-# RUY-146: vm-saves-check.sh versions, cut and after against a fake of ruya-session, ruya-saves and the agent: one Python
+# RUY-146, RUY-2244: vm-saves-check.sh versions, uninstall, cut and after against a fake of ruya-session, ruya-saves and the agent: one Python
 # file over every tool the check calls, which keeps the home, the cgroups and /proc in a temp folder. FAKE_BUG breaks one
 # fact. The manifests are real files and the inotify watch is the check's own.
 echo "== vm-saves-check.sh versions, cut, after: the runs of the saves agent (RUY-146) =="
@@ -8317,7 +8317,8 @@ world = os.environ["FAKE_WORLD"]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 tool, args = sys.argv[1], sys.argv[2:]
 home = world + "/homes/ruya-p1"
-apps, stores = home + "/.var/app/", home + "/.local/state/ruyaos/saves/"
+saved = ".local/state/ruyaos/saves/"
+apps, stores = home + "/.var/app/", home + "/" + saved
 units = world + "/cgroup/user.slice/user-1500.slice/user@1500.service/app.slice/"
 state_file = world + "/state.json"
 try:
@@ -8342,6 +8343,29 @@ def held_unit(app):
 def ended(app, reason):
     if "none" not in bugs:
         version(app, "found" if "reason" in bugs else reason)
+
+def store(method, rest):  # Store1
+    if method == "ListJobs":
+        print('{"type":"aa{sv}","data":[[{"state":{"type":"s","data":"finished"},"id":{"type":"s","data":"job-1"}}]]}')
+    if method != "Uninstall":
+        return
+    app, delete = rest[1], rest[2] == "true"
+    print('{"type":"ss","data":["ok","job-1"]}')
+    if "stuck" not in bugs:
+        shutil.rmtree(world + "/deploys/" + app)
+    first, last = home + "/", world + "/homes/ruya-saves-check/"
+    gone = [first + ".var/app/", first + saved, last + saved] if delete else []
+    if delete and "kept" in bugs:
+        gone = gone[:1]
+    if delete and "onehome" in bugs:
+        gone = gone[:2]
+    if not delete and "always" in bugs:
+        gone = [first + saved]
+    for folder in gone:
+        shutil.rmtree(folder + app)
+        if "greedy" in bugs:
+            shutil.rmtree(folder + "@FIXTURE_NS@.TestSavesOther", ignore_errors=True)
+    state["back"] = delete and "back" in bugs
 
 def session(method, rest):
     if method == "ListRunning":
@@ -8386,6 +8410,9 @@ if tool == "busctl":
     elif "org.ruyaos.Session1" in args:
         at = args.index("call") + 4
         session(args[at], args[at + 2:])
+    elif "org.ruyaos.Store1" in args:
+        at = args.index("call") + 4
+        store(args[at], args[at + 1:])
     else:  # ListGames, which starts the service: it is told who is signed in, and lists
         if not state["service"]:
             state["service"] = True
@@ -8395,7 +8422,10 @@ if tool == "busctl":
             for app in os.listdir(apps):
                 if app != "com.valvesoftware.Steam" or "walks" in bugs:
                     os.listdir(apps + app + "/data")
-        print('suaa{sv}aa{sv}a{sv} "ok" 0 0 0 1 "known" b %s' % ("false" if "untold" in bugs else "true"))
+        print('suaa{sv}aa{sv}a{sv} "ok" 0 0 0 1 "known" b %s%s' % ("false" if "untold" in bugs else "true",
+                                                                   ' "@FIXTURE_NS@.TestSavesGame"' if "listed" in bugs else ""))
+        if state.pop("back", False):  # a run that came late
+            version("@FIXTURE_NS@.TestSavesGame", "played")
 elif tool == "systemctl":
     if "stop" in args:
         state["service"] = False
@@ -8419,6 +8449,10 @@ elif tool == "nsenter":
 elif tool == "flatpak":
     if args[0] == "install" and "noinstall" in bugs:
         sys.exit("error: no space")
+    if args[0] == "install":
+        for app in args:
+            if "TestSaves" in app:
+                os.makedirs(world + "/deploys/" + app, exist_ok=True)
 elif tool == "sync":  # how many versions there are, and what is flushed
     made = os.path.join(stores, "@FIXTURE_NS@.TestSavesGame", "versions")
     with open(world + "/syncs", "a", encoding="utf-8", newline="\n") as f:
@@ -8449,7 +8483,7 @@ cp "$sr/bin/setpriv" "$sr/bin/runuser"
 chmod +x "$sr/bin/"*
 saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
     FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
-        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
         SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
 }
 fresh_world() {
@@ -8485,6 +8519,30 @@ for case in "noinstall:FAIL: cannot install the test apps" "none:FAIL: no versio
     expect_contains "saves versions: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "saves versions: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+fresh_world
+out="$(saves_runs uninstall)"
+for want in "PASS: two homes have versions, one of them no folder of the app" "PASS: the game is uninstalled" "PASS: its data and its versions stay" \
+    "PASS: the game is uninstalled again" "PASS: no data and no version is left in either home" "PASS: ruya-saves does not list it" \
+    "PASS: and nothing of it comes back" "PASS: the other app's data and versions stay" "ALL CHECKS PASSED"; do
+    expect_contains "saves uninstall: $want" "$out" "$want"
+done
+expect_lacks "saves uninstall: no FAIL when all is well" "$out" "FAIL"
+left="$(find "$sr/world/homes" "$sr/world/work" -mindepth 1 2>/dev/null | grep -E 'TestSaves|ruya-saves-check|/work')"
+expect_contains "saves uninstall: it leaves nothing behind" "left:$left." "left:."
+for case in "none:FAIL: @FIXTURE_NS@.TestSavesGame has no version after its end" "stuck:FAIL: the game was not uninstalled" \
+    "always:FAIL: without the switch only 'data second ' is left" "kept:FAIL: with the switch this is left: 'versions second '" \
+    "onehome:FAIL: with the switch this is left: 'second '" "listed:FAIL: ruya-saves still lists it" "back:FAIL: it came back: 'versions '" \
+    "greedy:FAIL: of the other app only '' is left"; do
+    fresh_world
+    out="$(FAKE_BUG="${case%%:*}" saves_runs uninstall)"
+    want="${case#*:}"
+    expect_contains "saves uninstall: ${case%%:*} FAILs" "$out" "${want//@FIXTURE_NS@/$fixture_ns}"
+    expect_contains "saves uninstall: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+fresh_world
+mkdir -p "$sr/world/homes/ruya-saves-check/mine"
+expect_contains "saves uninstall: a second home that is there is not touched" "$(saves_runs uninstall)$(ls "$sr/world/homes/ruya-saves-check")" "is there already"
+[ -d "$sr/world/homes/ruya-saves-check/mine" ] && pass "saves uninstall: and it stays" || fail "saves uninstall: it removed a home it did not make"
 fresh_world
 expect_contains "saves versions: nobody signed in is not run" "$(FAKE_BUG=nobody saves_runs versions)" "SAVES CHECK NOT RUN: nobody is signed in"
 expect_contains "saves after: without a cut it is not run" "$(saves_runs after)" "SAVES CHECK NOT RUN: run 'cut' first"

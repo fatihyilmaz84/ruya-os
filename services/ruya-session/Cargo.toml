@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ruya-bus = { path = "../ruya-bus" }  # call::ask_within, the one limit of a call to another service (RUY-2244)
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
 ruya-users = { path = "../ruya-users" }  # the one user-database lookup (RUY-1098)
 ruya-calendar = { path = "../ruya-calendar" }  # day numbers and YYYY-MM-DD of the usage ledger (RUY-29)

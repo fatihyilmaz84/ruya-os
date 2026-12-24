@@ -149,15 +149,12 @@ mod linux {
     /// `fstatvfs` of the folder itself.
     struct FdStage {
         dir: Dir,
-        fd: OwnedFd,
     }
 
     impl FdStage {
         fn new(fd: OwnedFd) -> io::Result<FdStage> {
-            let second = fd.try_clone()?;
             Ok(FdStage {
                 dir: Dir::from_fd(fd)?,
-                fd: second,
             })
         }
     }
@@ -172,8 +169,7 @@ mod linux {
         }
 
         fn free_bytes(&self) -> io::Result<u64> {
-            let st = rustix::fs::fstatvfs(&self.fd)?;
-            Ok(st.f_bavail.saturating_mul(st.f_frsize))
+            Ok(self.dir.space()?.free)
         }
     }
 }
