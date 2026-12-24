@@ -21,6 +21,7 @@ async-io = "2"  # timers; already in the tree through zbus
 blocking = "1"  # runs the blocking NetworkManager calls off the executor; already in the tree through zbus
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ruya-users = { path = "../ruya-users" }  # the gid of ruya-media (getgrnam_r), the one copy of the NSS calls
 libc = "0.2"  # statvfs: free space of a mounted volume (already in the tree through ruya-update)
 
 [dev-dependencies]

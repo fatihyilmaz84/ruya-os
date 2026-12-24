@@ -3874,7 +3874,7 @@ pub(crate) mod tests {
     }
 
     /// Every forwarded record is rebuilt from its table (A12.2 point 2): a planted `path`,
-    /// `mount_point`, `volume_id` or `dir` and a key of another signature never reach the app; the
+    /// `mount_point`, `volume_id`, `fs_uuid` or `dir` and a key of another signature never reach the app; the
     /// optional `region` may be absent; a full record keeps every key.
     #[test]
     fn every_forwarded_record_keeps_only_its_tables_keys() {
@@ -3899,6 +3899,7 @@ pub(crate) mod tests {
                 ("path", "/var/lib/ruyaos/roms/snes/x"),
                 ("mount_point", "/run/media/ruya-p1/USB"),
                 ("volume_id", "vol-1"),
+                ("fs_uuid", "6257-3969"),
                 ("dir", "snes"),
             ] {
                 r.insert(k.into(), FakeValue::Text(v.into()));

@@ -13,8 +13,8 @@ Group=ruya-gamedata
 # The collection, /var/lib/ruyaos/roms/<system>/<entry-id>/<member> (folders 0700, files 0644,
 # ADR-048 A8; made at boot by tmpfiles.d/ruyaos.conf, because the other root units hide it), and
 # the index of its entries, /var/lib/ruyaos/gamedata/index.json. With the staging and box art
-# folders below, the only places it may write: only the mover (import, RUY-1156) writes through the
-# first two.
+# folders and the drives below, the only places it may write: only the mover (import, RUY-1156)
+# writes through the first two.
 StateDirectory=ruyaos/roms ruyaos/gamedata
 StateDirectoryMode=0700
 # The read-only view every handed-out fd is opened through (ADR-048 A10 point 1): the fd carries
@@ -30,7 +30,12 @@ BindReadOnlyPaths=/var/lib/ruyaos/roms:/run/ruya-gamedata/ro /var/lib/ruyaos/rom
 # (RUY-1796; 2750 ruya-gamedata:ruya-shell): it writes each art file 0640, the setgid folder giving
 # it the group ruya-shell, which reads it. Not StateDirectory=, which would take either folder
 # over as 0700 ruya-gamedata and cut the helper, or the shell, off.
-ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart
+# And the drives the shell mounts (ADR-048 A42.3, RUY-2233): without this ProtectSystem=strict makes
+# a drive that was plugged in before the service started read-only for it. What it may change there
+# is the drive's own modes: the folders of the group ruya-media, never the media folder itself
+# (search only). tmpfiles.d/ruyaos.conf makes the folder at boot; "-" keeps the service starting
+# without it.
+ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart -/run/media/ruya-shell
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

@@ -73,6 +73,8 @@ mod tests {
 
     /// ruya-gamedata's own uid as sysusers gives it (a system uid).
     const GAMEDATA: u32 = 980;
+    /// ruya-shell's, who owns every file of a FAT, exFAT or NTFS drive (ADR-048 A42.3).
+    const SHELL: u32 = 972;
 
     fn file(mode: u32, uid: u32) -> FileStat {
         FileStat {
@@ -83,12 +85,13 @@ mod tests {
     }
 
     #[test]
-    fn the_collections_own_files_leave() {
+    fn the_collections_own_files_and_a_drives_leave() {
         for (mode, uid) in [
             (0o644, GAMEDATA),
             (0o444, GAMEDATA),
             (0o600, GAMEDATA),
             (0o644, 0),
+            (0o644, SHELL),
             (0o755, 65534),
         ] {
             assert_eq!(may_leave(&file(mode, uid)), Ok(()), "{mode:o} {uid}");

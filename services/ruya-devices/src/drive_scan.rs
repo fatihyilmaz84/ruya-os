@@ -1309,6 +1309,7 @@ mod tests {
             drive: "/d".to_owned(),
             label: "STICK".to_owned(),
             filesystem: "exfat",
+            fs_uuid: String::new(),
             size_bytes: 16_000_000_000,
             free_bytes: 8_000_000_000,
             removable: true,
