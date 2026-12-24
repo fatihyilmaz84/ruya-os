@@ -580,6 +580,15 @@ fn what_stays_and_the_new_one_must_fit_together() {
         let answer = ask(&store, &app, &in_room(reason, 2 * bytes), NOON);
         assert_eq!(made(&answer), ["ok"], "{reason}");
         assert_eq!(numbers(&answer), [6, 5], "{reason}");
+        // The next one takes the place of that one, and of nothing else.
+        assert_eq!(answer["stays"], json!(2 * bytes), "{reason}");
+        save(&app, "save", "main", "slot1", 9, "123");
+        let small = ask(&store, &app, &in_room(reason, 2 * bytes - 1), NOON);
+        assert_eq!(made(&small), ["saves-full"], "{reason}");
+        assert_eq!(numbers(&small), [6, 5], "{reason}");
+        let answer = ask(&store, &app, &in_room(reason, 2 * bytes), NOON);
+        assert_eq!(made(&answer), ["ok"], "{reason}");
+        assert_eq!(numbers(&answer), [7, 5], "{reason}");
     }
     // What the player keeps is there for good: nothing is copied to find that out.
     let (app, store, bytes) = five();
@@ -1385,7 +1394,8 @@ fn the_only_whole_copy_of_a_slot_stays() {
 }
 
 /// The newest version left slot1 out, and only its manifest says so. While that cannot be read the last whole
-/// copy of slot1 stays, in a `trim` and in a run that makes a version of another game.
+/// copy of slot1 stays, in a `trim` and in a run that makes a version of another game. The version before it
+/// says nothing of slot1: the player had removed it, and brought it back since.
 #[test]
 fn the_only_whole_copy_stays_when_a_manifest_cannot_be_read() {
     let app = FakeFiles::new();
@@ -1395,24 +1405,27 @@ fn the_only_whole_copy_stays_when_a_manifest_cannot_be_read() {
     save(&app, "save", "main", "slot1", 1, "only");
     save(&app, "save", "main", "slot2", 2, "two");
     ask(&store, &app, &in_room("crashed", ROOM), NOON);
+    app.take_away("data/saves/main/slot1");
+    ask(&store, &app, &in_room("crashed", ROOM), NOON);
+    save(&app, "save", "main", "slot1", 1, "only");
     app.file("data/saves/main/slot1/data-1", b"ONLY");
     save(&app, "save", "main", "slot2", 3, "three");
     let answer = ask(&store, &app, &in_room("played", ROOM), NOON);
-    assert_eq!(numbers(&answer), [3, 2, 1]);
+    assert_eq!(numbers(&answer), [4, 3, 2, 1]);
     assert_eq!(answer["versions"][0]["slots_left_out"], 1);
     let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
     let of_other = version(r#""reason":"kept","game":"other""#).replace(&ROOM.to_string(), "0");
     save(&app, "save", "other", "slot1", 1, "1");
     for request in [trim, of_other] {
         let store = FakeStore::on(&store.seen);
-        let newest = format!("{}/manifest.json", folder(&store, 3));
+        let newest = format!("{}/manifest.json", folder(&store, 4));
         store.seen.close(&newest);
         let answer = ask(&store, &app, &request, NOON);
         assert_eq!(answer["status"], "ok", "{request}");
         assert!(numbers(&answer).contains(&2), "{request}: {answer}");
         store.seen.mend(&newest);
         let answer = ask(&store, &app, &request, NOON);
-        assert!(numbers(&answer).ends_with(&[3, 2]), "{request}: {answer}");
+        assert!(numbers(&answer).ends_with(&[4, 2]), "{request}: {answer}");
     }
 }
 
@@ -1487,6 +1500,8 @@ fn the_last_whole_write_of_a_damaged_slot_is_never_lost() {
         damaged: bool,
         /// The last write any version held.
         held: Option<u64>,
+        /// It was removed and brought back, and no version was made since: none says that it is there again.
+        back: bool,
     }
     let asked = std::env::var("SAVES_HISTORIES").ok();
     let histories = asked.map_or(HISTORIES, |n| n.parse().expect("a number"));
@@ -1513,6 +1528,10 @@ fn the_last_whole_write_of_a_damaged_slot_is_never_lost() {
                             app.take_away(&format!("{at}/data-{}", truth.last - 1));
                         }
                         truth.damaged = true;
+                    }
+                    1..=5 if !truth.there && truth.last > 0 => {
+                        save(&app, "save", game, slot, truth.last, "123");
+                        (truth.there, truth.back) = (true, true);
                     }
                     _ => {
                         truth.last += 1;
@@ -1564,7 +1583,10 @@ fn the_last_whole_write_of_a_damaged_slot_is_never_lost() {
             refused += u32::from(answer["made"].to_string().contains("saves-full"));
             cleared += answer["cleared"].as_array().map_or(0, Vec::len);
             for ((game, slot), truth) in SLOTS.iter().zip(&mut slots) {
-                if !truth.there {
+                let made = answer["made"].as_array().expect("made").iter();
+                let is_new = |m: &Value| m["game"] == *game && m["status"] == "ok";
+                truth.back &= !made.into_iter().any(is_new);
+                if !truth.there || truth.back {
                     continue;
                 }
                 let held = writes_held(&store, game, slot);
