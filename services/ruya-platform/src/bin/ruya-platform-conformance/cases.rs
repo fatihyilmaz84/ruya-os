@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ruya_flatpak::scope::instance_scope;
+use ruya_platform::capabilities::ROMS_MANAGE;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
@@ -104,12 +105,16 @@ fn app_of(n: usize) -> ScenarioApp {
     }
 }
 
-/// The app id the manager door admits: the image's manager-apps file's first, the one source
-/// (`mock::IMAGE_MANAGER_APPS`); "" when the file lists none, which the scenario refuses.
-fn manager_id() -> String {
+/// The app id the manager door `door` ([`ROMS_MANAGE`]) admits, from the image's
+/// manager-apps file, the one source (`mock::IMAGE_MANAGER_APPS`); "" when the file lists none, which the
+/// scenario refuses.
+fn manager_id(door: &str) -> String {
     ManagerApps::parse(IMAGE_MANAGER_APPS)
         .ok()
-        .and_then(|apps| apps.ids().next().map(str::to_owned))
+        .and_then(|apps| {
+            let mut listed = apps.iter();
+            listed.find_map(|(id, d)| (d == door).then(|| id.to_owned()))
+        })
         .unwrap_or_default()
 }
 
@@ -120,7 +125,7 @@ fn manager_name(n: usize) -> String {
 
 fn manager_of(n: usize) -> ScenarioApp {
     ScenarioApp {
-        app_id: manager_id(),
+        app_id: manager_id(ROMS_MANAGE),
         instance: (5000 + n).to_string(),
     }
 }
@@ -3679,12 +3684,8 @@ mod tests {
         assert!(CASES.len() * 3 <= APPS, "{} cases", CASES.len());
         // The manager instances are the image's manager app, one source (RUY-1390); no case
         // takes more than two.
-        let manager = manager_id();
+        let manager = manager_id(ROMS_MANAGE);
         assert!(!manager.is_empty(), "the image lists a manager app");
-        assert!(ManagerApps::parse(IMAGE_MANAGER_APPS)
-            .expect("parses")
-            .ids()
-            .any(|id| id == manager));
         let managers = s.apps.values().filter(|a| a.app_id == manager).count();
         assert_eq!(managers, MANAGERS);
         let manager_cases = CASES

@@ -75,7 +75,6 @@ use crate::Status;
 use {
     crate::{capabilities::State, manager::*},
     ruya_flatpak::reserved::{ImageExtensions, ReservedRefs},
-    std::path::Path,
 };
 
 pub const INTERFACE: &str = "org.ruyaos.Platform1.RomsManage";
@@ -1407,6 +1406,8 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     pub(crate) const MANAGER: &str = "org.ruyaos.RomManager";
+    /// The image's admission list as these tests need it.
+    const LIST: &str = "org.ruyaos.RomManager roms.manage\norg.ruyaos.Saves saves.manage\n";
 
     /// The door with both ROM doors registered and `MANAGER` admitted: p1 an admin (active), p2
     /// standard, p3 a kept profile with the guest role, g1 a temporary guest.
@@ -1475,7 +1476,7 @@ pub(crate) mod tests {
         let f = w.door();
         let mut door = f
             .door
-            .with_manager_apps(ManagerApps::parse(MANAGER).expect("parses"));
+            .with_manager_apps(ManagerApps::parse(LIST).expect("parses"));
         if let Some(image) = image {
             door = door.with_image_extensions(image);
         }
@@ -1594,48 +1595,6 @@ pub(crate) mod tests {
     }
 
     // ---- the admission file ----
-
-    #[test]
-    fn the_admission_file_takes_app_ids_and_comments_and_fails_closed() {
-        let apps =
-            ManagerApps::parse("# first-party\n\norg.ruyaos.RomManager\n  org.ruyaos.Other  \n")
-                .expect("parses");
-        assert!(apps.contains("org.ruyaos.RomManager"));
-        assert!(apps.contains("org.ruyaos.Other"));
-        assert!(!apps.contains("org.example.Racer"));
-        for bad in [
-            "org.ruyaos.RomManager\n/usr/bin/x\n",
-            "org.ruyaos.RomManager # inline\n",
-            "RomManager\n",
-        ] {
-            assert!(
-                ManagerApps::parse(bad).is_err(),
-                "{bad:?}: the whole file fails"
-            );
-        }
-        let dir = tempfile::tempdir().expect("temp dir");
-        assert!(
-            ManagerApps::read(&dir.path().join("manager-apps")).is_err(),
-            "a missing file is an error"
-        );
-        let file = dir.path().join("apps");
-        std::fs::write(&file, "org.ruyaos.RomManager\n").expect("writes");
-        assert_eq!(ManagerApps::read(&file), ManagerApps::parse(MANAGER));
-    }
-
-    /// The image's own file (one source: the developer mock reads it too) parses, names the ROM
-    /// Manager and only first-party ids (owner 2026-11-29; 10-stores 3.2 keeps `org.ruyaos.*` out
-    /// of third-party stores).
-    #[test]
-    fn the_images_admission_file_lists_first_party_apps_only() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
-        let apps = ManagerApps::read(&file).expect("the image's file parses");
-        assert!(apps.contains(MANAGER));
-        for id in apps.ids() {
-            assert!(id.starts_with("org.ruyaos."), "{id} is not first-party");
-        }
-    }
 
     /// Without the file read (a door with no admission list) nobody is admitted.
     #[test]

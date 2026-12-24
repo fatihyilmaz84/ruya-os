@@ -120,7 +120,7 @@ pub struct Platform {
     /// (`capabilities::known_system`); `None` until [`Platform::with_systems`]: those keys are
     /// refused.
     systems: Option<Systems>,
-    /// The app ids the manager door admits (`manager::ManagerApps`); empty until
+    /// The apps the manager doors admit (`manager::ManagerApps`); empty until
     /// [`Platform::with_manager_apps`]: then it admits nobody.
     manager_apps: ManagerApps,
     /// What a manager app's extensions are compared with (`manager::instance_keys_refusal`,
@@ -181,15 +181,15 @@ impl Platform {
         self.image_extensions.as_ref()
     }
 
-    /// The door that admits `apps` to the manager door (the admission file read at start).
+    /// The door that admits `apps` to the manager doors (the admission file read at start).
     pub fn with_manager_apps(mut self, apps: ManagerApps) -> Platform {
         self.manager_apps = apps;
         self
     }
 
-    /// Is `app_id` one the manager door admits (ADR-048 A12.1)?
-    pub fn is_manager_app(&self, app_id: &str) -> bool {
-        self.manager_apps.contains(app_id)
+    /// Does the admission list give `app_id` the manager door of `capability` (ADR-048 A12.1, ADR-067)?
+    pub fn is_manager_app(&self, app_id: &str, capability: &str) -> bool {
+        self.manager_apps.admits(app_id, capability)
     }
 
     /// The next place among both ROM doors' requests: `ListAccessRequests` lists them oldest
@@ -502,7 +502,7 @@ impl Platform {
     }
 
     /// Is `profile` a temporary guest (Profiles1's ListGuests)? A guest keeps nothing: the ROM
-    /// door turns its Always into Only this time.
+    /// door turns its Always into Only this time, and the saves door refuses it.
     pub fn is_guest(&self, profile: &str) -> bool {
         self.profiles
             .as_ref()
@@ -510,7 +510,7 @@ impl Platform {
     }
 
     /// Does `profile` play as a guest: a temporary guest, or a kept profile with the guest role?
-    /// The manager door refuses both (ADR-048 A12.1). Unknown before Profiles1 answered: then
+    /// The ROM Manager's door refuses both (ADR-048 A12.1). Unknown before Profiles1 answered: then
     /// nobody is identified anyway.
     pub fn plays_as_guest(&self, profile: &str) -> bool {
         self.profiles
@@ -1197,6 +1197,7 @@ pub(crate) mod tests {
                 s("roms.<system>", "ask", false),
                 s("roms.all", "ask", false),
                 s("roms.manage", "allow", true),
+                s("saves.manage", "allow", false),
             ]
         );
     }

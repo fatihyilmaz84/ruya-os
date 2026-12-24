@@ -1,9 +1,9 @@
 //! The gate of the manager doors: the interfaces of Platform1 that serve the image's own apps alone
-//! (`roms_manage.rs`). Each door says what it asks of a caller ([`Door`]); who gets in is decided here,
+//! (`roms_manage.rs`, `saves_manage.rs`). Each door says what it asks of a caller ([`Door`]); who gets in is decided here,
 //! in this order on every call:
 //!
 //! 1. the caller's identity and rate (`Platform::identify_caller`, the active profile only);
-//! 2. the admission list (the app ids of [`MANAGER_APPS_FILE`], [`ManagerApps`]);
+//! 2. the admission list ([`MANAGER_APPS_FILE`], [`ManagerApps`]): the app's line names this door;
 //! 3. the launch: a live launch record of that app for the instance's (profile, scope),
 //!    `Grants::launched` (the binding, ADR-048 A15.5 and amendment k.6), and the instance's `[Instance]`
 //!    keys ([`instance_keys_refusal`]: the image's installation, the console's context options, no
@@ -16,7 +16,7 @@
 //! it sent. Every refusal is `not-allowed`. The same gate, its rate aside, runs again for every signal
 //! at send time ([`recipients`]).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -24,13 +24,13 @@ use std::time::Instant;
 use ruya_flatpak::reserved::{extensions_admissible, ExtensionsKey, ImageExtensions, ReservedRefs};
 use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 
-use crate::capabilities::State;
+use crate::capabilities::{State, ROMS_MANAGE, SAVES_MANAGE};
 use crate::door::{with, Gate, Platform};
 use crate::identity::{parse_flatpak_info, Caller, Identity, InstanceKeys};
 use crate::Status;
 
-/// The image's admission list: one app id per line, `#` comments (owner 2026-11-29: first-party
-/// apps only in v1).
+/// The image's admission list: an app id and its door per line, `#` comments (owner 2026-11-29:
+/// first-party apps only in v1).
 pub const MANAGER_APPS_FILE: &str = "/usr/share/ruyaos/platform/manager-apps";
 
 /// The image's read-only Flatpak installation's apps (`/etc/flatpak/installations.d/ruyaos.conf`,
@@ -44,24 +44,38 @@ pub const IMAGE_RUNTIMES: &str = "/usr/lib/ruyaos/flatpak/runtime";
 
 // ---- the admission list ----
 
-/// The app ids the manager door admits.
+/// The doors an app of the list may have, each by its capability.
+const DOORS: [&str; 2] = [ROMS_MANAGE, SAVES_MANAGE];
+
+/// The apps the manager doors admit, each to its one door.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ManagerApps(BTreeSet<String>);
+pub struct ManagerApps(BTreeMap<String, &'static str>);
 
 impl ManagerApps {
-    /// The file's text: one app id per line, blank lines and `#` lines skipped. Any other line
-    /// that is not an app id fails the whole file (fail closed: the caller admits nobody).
+    /// The file's text: `<app id> <door>` per line, blank lines and `#` lines skipped. Any other line, a
+    /// door that is none of [`DOORS`] and an app that is named twice fail the whole file (fail closed: the
+    /// caller admits nobody).
     pub fn parse(text: &str) -> Result<ManagerApps, String> {
-        let mut apps = BTreeSet::new();
+        let mut apps = BTreeMap::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            if !valid_app_id(line) {
-                return Err(format!("line {}: not an app id", n + 1));
+            let wrong = |what: &str| Err(format!("line {}: {what}", n + 1));
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let [app_id, door] = words[..] else {
+                return wrong("not an app id and its door");
+            };
+            if !valid_app_id(app_id) {
+                return wrong("not an app id");
             }
-            apps.insert(line.to_owned());
+            let Some(door) = DOORS.into_iter().find(|d| *d == door) else {
+                return wrong("no such door");
+            };
+            if apps.insert(app_id.to_owned(), door).is_some() {
+                return wrong("the app is named twice");
+            }
         }
         Ok(ManagerApps(apps))
     }
@@ -74,13 +88,14 @@ impl ManagerApps {
         ManagerApps::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    pub fn contains(&self, app_id: &str) -> bool {
-        self.0.contains(app_id)
+    /// Does the list give `app_id` the door of `capability`?
+    pub fn admits(&self, app_id: &str, capability: &str) -> bool {
+        self.0.get(app_id).is_some_and(|door| *door == capability)
     }
 
-    /// The listed app ids, sorted.
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
+    /// The listed (app id, door), by app id.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        self.0.iter().map(|(app_id, door)| (app_id.as_str(), *door))
     }
 }
 
@@ -266,12 +281,14 @@ pub fn image_launch_info(
 pub enum Guests {
     /// Neither kind.
     Refused,
+    /// A kept profile with the guest role; no temporary guest.
+    Kept,
 }
 
 /// What one manager door asks of a caller beside what every one does.
 #[derive(Debug, Clone, Copy)]
 pub struct Door {
-    /// Its capability (`capabilities.rs`).
+    /// Its capability (`capabilities.rs`), which is also its word in the admission list.
     pub capability: &'static str,
     pub guests: Guests,
 }
@@ -288,12 +305,13 @@ pub fn admits(
     if who.profile != door.active() {
         return Err(Status::NotAllowed);
     }
-    if !door.is_manager_app(&who.app_id) || !launched_from_image(door, who) {
+    if !door.is_manager_app(&who.app_id, asks.capability) || !launched_from_image(door, who) {
         return Err(Status::NotAllowed);
     }
     // Before the key: with its default allow a guest would pass it.
     let refused = match asks.guests {
         Guests::Refused => door.plays_as_guest(&who.profile),
+        Guests::Kept => door.is_guest(&who.profile),
     };
     if refused {
         return Err(Status::NotAllowed);
@@ -354,11 +372,82 @@ pub fn recipients(door: &mut Platform, asks: &Door) -> Vec<Recipient> {
         .into_iter()
         .filter_map(|name| {
             let who = door.identity_of(&name)?;
-            if !door.is_manager_app(&who.app_id) || admits(door, who, asks, false).is_err() {
+            if !door.is_manager_app(&who.app_id, asks.capability)
+                || admits(door, who, asks, false).is_err()
+            {
                 return None;
             }
             let profile = who.profile.clone();
             Some(Recipient { name, profile })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROMS: &str = "org.ruyaos.RomManager";
+    const SAVES: &str = "org.ruyaos.Saves";
+
+    /// Each app has its one door. A line that is not exactly an app id and a door that exists, or an app named
+    /// a second time, fails the whole file.
+    #[test]
+    fn the_admission_file_gives_each_app_one_door_and_fails_closed() {
+        let text = "# first-party\n\norg.ruyaos.RomManager roms.manage\n  org.ruyaos.Saves\tsaves.manage  \n";
+        let apps = ManagerApps::parse(text).expect("parses");
+        let listed: Vec<_> = apps.iter().collect();
+        assert_eq!(listed, [(ROMS, ROMS_MANAGE), (SAVES, SAVES_MANAGE)]);
+        for (app, door, admitted) in [
+            (ROMS, ROMS_MANAGE, true),
+            (ROMS, SAVES_MANAGE, false),
+            (SAVES, SAVES_MANAGE, true),
+            (SAVES, ROMS_MANAGE, false),
+            ("org.example.Racer", ROMS_MANAGE, false),
+            (ROMS, "lifecycle", false),
+        ] {
+            assert_eq!(apps.admits(app, door), admitted, "{app} {door}");
+        }
+        let good = "org.ruyaos.RomManager roms.manage\n";
+        for bad in [
+            "org.ruyaos.Saves",
+            "/usr/bin/x saves.manage",
+            "Saves saves.manage",
+            "org.ruyaos.Saves lifecycle",
+            "org.ruyaos.Saves roms.all",
+            "org.ruyaos.Saves Saves.manage",
+            "org.ruyaos.Saves saves.manage # inline",
+            "org.ruyaos.Saves roms.manage saves.manage",
+            "org.ruyaos.RomManager saves.manage",
+            "org.ruyaos.RomManager roms.manage",
+        ] {
+            let file = format!("{good}{bad}\n");
+            assert!(ManagerApps::parse(&file).is_err(), "{bad:?} passed");
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("apps");
+        assert!(ManagerApps::read(&file).is_err(), "a missing file");
+        std::fs::write(&file, text).expect("writes");
+        assert_eq!(ManagerApps::read(&file), Ok(apps));
+    }
+
+    /// Every door's word is its capability, so the list and the permissions speak of the same thing.
+    #[test]
+    fn every_door_is_a_capability() {
+        for door in DOORS {
+            let family = crate::capabilities::family(door).expect("a capability");
+            assert_eq!(family.key, door);
+        }
+    }
+
+    /// The image's own file (one source: the developer mock reads it too) parses and names first-party apps
+    /// only (owner 2026-11-29; 10-stores 3.2 keeps `org.ruyaos.*` out of third-party stores).
+    #[test]
+    fn the_images_admission_file_gives_two_first_party_apps_their_doors() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
+        let apps = ManagerApps::read(&file).expect("the image's file parses");
+        let listed: Vec<_> = apps.iter().collect();
+        assert_eq!(listed, [(ROMS, ROMS_MANAGE), (SAVES, SAVES_MANAGE)]);
+    }
 }

@@ -34,7 +34,7 @@
 #       group- or world-writable, setuid or setgid, exactly the refs of the file <refs> installed, each
 #       app's runtime installed; with an org.ruyaos.Platform ref, its two QML modules and libraries,
 #       and every app's extension point and empty /app/ruyaos mountpoint; every id of <manager-apps>
-#       installed; <reserved-refs> is exactly what the tree makes (re-derived, never read back).
+#       installed (an app of NOT_BUILT must not be: its line goes with the app's ticket); <reserved-refs> is exactly what the tree makes (re-derived, never read back).
 #
 # The reserved refs (ADR-048 A15 amendment (l).6 and (m), RUY-1668; read by ruya_flatpak::reserved,
 # which ruya-store holds every deploy to): sorted LF lines, made from the tree. `name <id>` for every
@@ -54,6 +54,8 @@ umask 022
 CONF="${RUYA_FLATPAK_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 INSTALLATION=ruyaos
 EXTENSION=org.ruyaos.Platform
+# Apps of manager-apps whose door is built and which are not in the image yet: the Saves app (RUY-2214).
+NOT_BUILT="org.ruyaos.Saves"
 # Where the console reads the reserved refs (ruya_flatpak::reserved::RESERVED_REFS).
 RESERVED_REFS=/usr/share/ruyaos/flatpak/reserved-refs
 TAB="$(printf '\t')"
@@ -151,8 +153,8 @@ installed_refs() {
     done | LC_ALL=C sort
 }
 
-# ids_of <manager-apps>: the ids (lines that are not blank and not comments).
-ids_of() { grep -Ev '^(#.*|[[:space:]]*)$' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true; }
+# ids_of <manager-apps>: the ids, the first word of each line that is not blank and no comment.
+ids_of() { awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$1"; }
 
 # shared_points <baseline>: security-baseline.json's flatpak_shared_extension_points, one per line.
 shared_points() {
@@ -238,7 +240,11 @@ assert_installation() {
     if [ -n "$apps" ]; then
         [ -f "$apps" ] || die "$apps: no such file"
         while read -r id; do
-            [ -f "$root/app/$id/current/active/metadata" ] || problems+=("$id (in $(basename "$apps")) is not installed")
+            if [ -f "$root/app/$id/current/active/metadata" ]; then
+                case " $NOT_BUILT " in *" $id "*) problems+=("$id is installed: take it off NOT_BUILT") ;; esac
+            else
+                case " $NOT_BUILT " in *" $id "*) ;; *) problems+=("$id (in $(basename "$apps")) is not installed") ;; esac
+            fi
         done < <(ids_of "$apps")
     fi
     if [ -n "$reserved" ]; then

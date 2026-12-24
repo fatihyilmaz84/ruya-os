@@ -43,7 +43,7 @@
 #   - vm-platform-check.sh (RUY-1129) the `identity` and `deputy` modes against fakes: the door's capability sets,
 #                          the helper's socket (active, 0600 root), its configured and live bounding set, its answer
 #                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
-#                          can FAIL; (RUY-1154) the `perms` mode: the five families, set/list/clear as the shell,
+#                          can FAIL; (RUY-1154) the `perms` mode: the six families, set/list/clear as the shell,
 #                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, the launch
 #                          record (RUY-1455) sent, bound, never swapped, never another instance's, dropped at the
 #                          end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode: no-app with no candidate
@@ -8581,8 +8581,8 @@ state_file = os.environ["FAKE_STATE"]
 shell = bool(os.environ.get("FAKE_AS_USER"))
 APP_A = "@FIXTURE_NS@.TestPlatformA"
 SCOPE = "app-flatpak-@FIXTURE_NS@.TestPlatformA-4242.scope"
-FAMILIES = ('sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
-            '"roms.all" "ask" false "roms.manage" "allow" true')
+FAMILIES = ('sa(ssb) "ok" 6 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
+            '"roms.all" "ask" false "roms.manage" "allow" true "saves.manage" "allow" false')
 def load():
     try:
         return json.load(open(state_file))
@@ -8685,7 +8685,7 @@ perms() { # FAKE_BUG and FAKE_ROLE in the environment
         bash "$here/vm-platform-check.sh" perms 2>&1
 }
 out="$(perms)"
-for want in "ListCapabilities as the shell: the five families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
+for want in "ListCapabilities as the shell: the six families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
     "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
     "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
@@ -10754,7 +10754,7 @@ mk_inst() { # <root>
 }
 fr="$fi_/inst"
 printf '%s\n' runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0 app/org.ruyaos.RomManager/x86_64/stable > "$fi_/want"
-printf '# the manager door\n\norg.ruyaos.RomManager\n' > "$fi_/manager-apps"
+printf '# the manager doors\n\norg.ruyaos.RomManager roms.manage\n org.ruyaos.Saves saves.manage\n' > "$fi_/manager-apps"
 mk_inst "$fr"
 out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
 [ "$rc" = 0 ] && expect_contains "build-installation: a clean installation passes assert" "$out" "3 ref(s), no remote" || fail "build-installation: a clean installation: exit $rc, $out"
@@ -10783,10 +10783,14 @@ assert_case "an app host that needs QtMultimedia (RUY-2220)" "lib/libruyaapphost
     "echo 'elf libQt6Core.so.6 libQt6Multimedia.so.6' > \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
 assert_case "an extension without the app host's cues" "no share/sounds/dreamglass/theme.json" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/share/sounds\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
-printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
+printf 'org.ruyaos.RomManager roms.manage\n%s.Other saves.manage\n' "$fixture_ns" > "$fi_/manager-apps2"
 mk_inst "$fr"
 out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps2")"; rc=$?
 [ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a manager-apps id that is not installed" "$out" "$fixture_ns.Other (in manager-apps2) is not installed" || fail "build-installation: a missing manager app passed: $out"
+# The Saves app is listed and may be missing (NOT_BUILT, RUY-2214); once it is installed the exception must go.
+mk_inst "$fr"; mkdir -p "$fr/app/org.ruyaos.Saves/current/active"; echo x > "$fr/app/org.ruyaos.Saves/current/active/metadata"
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on an installed app of NOT_BUILT" "$out" "org.ruyaos.Saves is installed: take it off NOT_BUILT" || fail "build-installation: an installed app of NOT_BUILT passed: $out"
 # Modes: only a filesystem that keeps group and world write bits can hold this fixture (the Linux CI; NTFS under Git Bash
 # shows every file 0644), so the check runs where the bits stick and says so where they do not.
 mk_inst "$fr"; chmod 0666 "$fr/repo/config"

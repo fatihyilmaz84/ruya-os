@@ -32,7 +32,7 @@
 #   - the player turns lifecycle off for A: NotifyLifecycle answers "not-registered", a new instance of A
 #     is refused ("not-allowed"); turned back on at the end;
 #   - Session1.Stop of A sends Stopping and A's SaveDone answers it (the stop waits for it).
-# Mode `perms` (RUY-1154, ADR-048 A3 and A10): ListCapabilities as the shell lists the five families
+# Mode `perms` (RUY-1154, ADR-048 A3 and A10): ListCapabilities as the shell lists the six families
 # (a(ssb)); as the shell a ROM key is set, listed, cleared and gone from the list, and a key of no family
 # (bios.psx) is invalid-argument; a roms.<system> key is checked against the image's systems.toml (roms.nes
 # is ok, roms.zzzzz is invalid-argument, RUY-1295); roms.manage as the shell is not-allowed unless the signed-in profile is
@@ -581,14 +581,14 @@ setup_apps() {
 role_of() { busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$1\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/'; }
 
 # The families as ListCapabilities lists them (busctl's text of a(ssb)).
-families='sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "allow" true'
+families='sa(ssb) "ok" 6 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "allow" true "saves.manage" "allow" false'
 
 # RUY-1154: three states, the key families and the admin-only key, as the shell and as root.
 check_perm_calls() {
     local out key role
     echo "--- permissions v2: families, set and clear, roms.manage (RUY-1154)"
     out="$(manage_as_shell ListCapabilities)"
-    [ "$out" = "$families" ] && ok "ListCapabilities as the shell: the five families, ROM access ones ask, roms.manage allows and is admin only" \
+    [ "$out" = "$families" ] && ok "ListCapabilities as the shell: the six families, ROM access ones ask, roms.manage and saves.manage allow, the first is admin only" \
         || bad "ListCapabilities as the shell: $out"
     key="rom.0123456789abcdef0123456789abcdef01234567"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" "$key" true)"
@@ -1960,6 +1960,8 @@ image_app=org.ruyaos.RomManager
 image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"
 image_conf="${PLAT_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 manager_apps="${PLAT_MANAGER_APPS:-/usr/share/ruyaos/platform/manager-apps}"
+# Listed with a door that is built, not in the image yet (NOT_BUILT of image/flatpak/build-installation.sh; RUY-2214).
+not_built=org.ruyaos.Saves
 run_user="${PLAT_RUN_USER:-/run/user}"
 plat_bin="${PLAT_BIN:-/usr/bin/ruya-platform}"
 # The refs of the runtimes the installation holds (image/flatpak/pins, shell/kit/org.ruyaos.Platform.json) and the
@@ -2039,7 +2041,7 @@ Priority=10"
     [ "$got" = 0 ] && ok "its repo/config names no remote" || bad "$image_root/repo/config: $got remote section(s)"
     [ ! -e "$image_root/overrides" ] && ok "it ships no overrides/ (no global override is read from it)" || bad "$image_root/overrides exists: $(ls -A "$image_root/overrides" 2>&1 | tr '\n' ' ')"
     # `flatpak list --columns=ref` prints id/arch/branch with no app/ or runtime/ prefix (RUY-1667): drop it from image_refs.
-    want="$({ for id in $(active_lines "$manager_apps"); do echo "$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "${p#*/}"; done; } | sort)"
+    want="$({ for id in $(active_lines "$manager_apps" | awk -v not="$not_built" '$1 != not { print $1 }'); do echo "$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "${p#*/}"; done; } | sort)"
     got="$(flatpak list --installation=ruyaos --all --columns=ref 2>&1 | sort)"
     [ "$got" = "$want" ] && ok "it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: $(echo $want)" \
         || bad "flatpak list --installation=ruyaos: '$(echo $got)', want '$(echo $want)'"
@@ -2928,7 +2930,7 @@ out="$(runuser -u nobody -- busctl --system call "$dest" "$opath" "$manage" List
 echo "$out" | grep -qi "access denied\|AccessDenied" && ok "nobody cannot call Manage" || bad "nobody calling Manage.ListPermissions: $out"
 
 out="$(busctl --system call "$dest" "$opath" "$manage" ListCapabilities 2>&1)"
-[ "$out" = "$families" ] && ok "ListCapabilities as root: the five families, lifecycle allowed while unset" || bad "ListCapabilities as root: $out"
+[ "$out" = "$families" ] && ok "ListCapabilities as root: the six families, lifecycle allowed while unset" || bad "ListCapabilities as root: $out"
 
 echo "--- unicast Lifecycle signals"
 sa="$(scope_of "$appa")"; sb="$(scope_of "$appb")"
