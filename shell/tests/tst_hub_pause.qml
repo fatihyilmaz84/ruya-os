@@ -1406,6 +1406,42 @@ Item {
             verifyItRunsOn(run)
         }
 
+        // A game that was starting gets a window of its own under Steam's Hub: it is paused there too. (An X11 one is not,
+        // RUY-2267: its window counts as Steam's.)
+        function test_a_starting_steam_game_is_paused_under_the_open_hub() {
+            start()
+            const steamId = "com.valvesoftware.Steam"
+            Session.launch(steamId, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === steamId && r.state === "running"), 2000)
+            const steam = Session.running.find(r => r.appId === steamId).instance
+            const app = steamWindow(steam)
+            tryVerify(() => app.activeFocus, 2000)
+            openHub()
+            wait(200)
+            const game = Session.mockStartChild(steam, "steam:70")
+            tryVerify(() => recordOf(game) !== undefined && recordOf(game).state === "running", 2000)
+            const win = steamWindow(game)
+            tryVerify(() => recordOf(game).frozen, 2000, "paused under the Hub")
+            keyClick(Qt.Key_Escape)
+            verifyItRunsOn({ steam: steam, game: game, app: win })
+        }
+
+        // The Resume of a Steam game is timed by the answer that comes: its Thaw is asked for Steam.
+        function test_the_resume_of_a_steam_game_is_timed_data() { return steamWindows() }
+        function test_the_resume_of_a_steam_game_is_timed(data) {
+            start()
+            const run = steamGame(data.own)
+            tryVerify(() => run.app.activeFocus, 2000)
+            const frames = fakeFrames()
+            const probe = find("hubProbe")
+            openHub()
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+            const lines = probe.lineCount
+            keyClick(Qt.Key_Return)
+            presentUntil(frames, probe, lines + 1)
+            verify(/^hub-resume thawReply=\d+ firstFrame=\d+ status=ok$/.test(probe.lastLine), probe.lastLine)
+        }
+
         // Two games with windows of their own: Resume of one brings Steam back under it, also when a change of profile froze Steam.
         function test_two_steam_games_that_slept_behind_home_come_back_together() {
             start()

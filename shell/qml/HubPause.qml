@@ -99,7 +99,7 @@ QtObject {
     // Thaws `instance` if it was frozen here.
     function release(instance) {
         if (holds(instance)) {
-            resuming(instance)
+            resuming(whole(instance))           // whose Thaw is answered
             thaw(instance)
         }
     }
@@ -152,14 +152,19 @@ QtObject {
         }
     }
 
-    // The app in front, under the open Hub, is paused.
+    // The app in front, under the open Hub, is paused: also a game that was starting when the Hub paused its Steam, once its
+    // own window comes (that Freeze did not reach it).
     function pauseFront() {
-        if (overlayOpen && pauseOn && front !== "" && !holds(front)) {
-            const all = whole(front)
+        if (!overlayOpen || !pauseOn || front === "")
+            return
+        const all = whole(front)
+        const missed = front !== all && Session.running.some(r => r.instance === front && r.frozen !== true)
+        if (holds(front) && !missed)
+            return
+        if (!holds(front))
             asked = asked.concat([all])
-            freezing = freezing.concat([all])
-            Session.freeze(all)
-        }
+        freezing = freezing.concat([all])
+        Session.freeze(all)
     }
 
     onOverlayOpenChanged: {
