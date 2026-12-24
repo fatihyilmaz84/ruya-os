@@ -311,6 +311,42 @@ Item {
             verify(!find("detailUninstall").visible)
         }
 
+        // The console does not give what the app asks for (RUY-2227): the page says so and does not offer Install again.
+        function test_refused_install_is_not_offered_again() {
+            Store.mockSetRefused("org.example.Racer")
+            openStore()
+            openApp("org.example.Racer")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 5000)
+            compare(find("detailError").text, "This app asks for folders in a way RuyaOS can't give. Its maker has to fix it.")
+            compare(find("page_appDetail").primaryKind, "")
+            compare(find("page_appDetail").secondaryKeys, "", "no Try again")
+            verify(!find("detailDownload").visible, "no size of a download that cannot be")
+            tryVerify(() => find("page_appDetail").stopRows()[0][0].activeFocus, 2000, "the first stop left has the focus")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_appDetail") === null, 2000, "Back leaves the page")
+        }
+
+        // A refused update leaves the installed version as it is, and the update goes from the page and the list.
+        function test_refused_update_is_not_offered_again() {
+            Store.mockSetRefused("org.example.Editor")
+            openStore()
+            openApp("org.example.Editor")
+            const update = page => page.primaryKind === "update" ? "detailPrimary" : "detail_update"
+            tryVerify(() => find("page_appDetail").hasUpdate, 2000)
+            find(update(find("page_appDetail"))).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 5000)
+            compare(find("detailError").text, "This update can't be installed: it asks for folders in a way RuyaOS can't give. The version you have keeps working.")
+            tryVerify(() => !find("page_appDetail").hasUpdate, 2000)
+            verify(find("page_appDetail").installed)
+            verify(!find("page_appDetail").secondaryKeys.includes("update"))
+            verify(find("page_appDetail").primaryKind !== "update")
+            verify(!find("detailUpdateReady").visible)
+            verify(!Store.app("org.example.Editor").updateAvailable)
+            tryVerify(() => find("page_appDetail").stopRows()[0][0].activeFocus, 2000)
+        }
+
         function test_high_risk_flagged() {
             openStore()
             openApp("org.example.Stream")

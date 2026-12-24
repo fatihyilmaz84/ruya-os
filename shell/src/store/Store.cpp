@@ -650,6 +650,12 @@ void Store::mockSetUpdateAvailable(const QString &appId, bool available)
         mock->setUpdateAvailable(appId, available);
 }
 
+void Store::mockSetRefused(const QString &appId)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->setRefused(appId);
+}
+
 void Store::mockSearchReplyDelay(int ms)
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))

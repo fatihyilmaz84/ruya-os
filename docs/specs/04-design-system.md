@@ -1128,6 +1128,13 @@ Owner, 2026-12-22: "we also need a design session for updating the game page wit
 
 **Follows.** The Store's app page is this page. The ROM Manager's game page gets it through the kit's `GameHeader`. The package page takes the artwork, the cover and the text column, and keeps its trust row between the facts and the buttons (its summary moves to About).
 
+**Copy, a refused app** (RUY-2227, `GamePageText.describe`; no "try again", as it would not help):
+
+| Where | English | Turkish |
+|---|---|---|
+| An install | This app asks for folders in a way RuyaOS can't give. Its maker has to fix it. | Bu uygulama klasörleri RuyaOS'un veremeyeceği bir şekilde istiyor. Bunu yapımcısının düzeltmesi gerekiyor. |
+| An update | This update can't be installed: it asks for folders in a way RuyaOS can't give. The version you have keeps working. | Bu güncelleme yüklenemiyor: klasörleri RuyaOS'un veremeyeceği bir şekilde istiyor. Sahip olduğunuz sürüm çalışmaya devam eder. |
+
 **Copy** (one new string): Information's first row on a `.play` game, **"Made by" / "Yapımcı"**. Its value is the glyph, the signer's name and the tier in the words of §5.4: "Fernway · Official" / "Fernway · Resmi", "Fernway · Developer" / "Fernway · Geliştirici"; no signer: "Unverified" / "Doğrulanmamış"; a changed or removed package: that badge's words in place of the tier. A glyph alone does not say "not official" from the sofa. The name elides, the tier stays whole. Accept opens the signer sheet (RUY-2156).
 
 **Additions (§8), approved with RUY-2151 and RUY-2152.** (1) The text bed above, a part of a `PageArtwork` component in the kit (artwork, shade, blurred copy, veil) (*built*, RUY-2151; §5 "Page artwork"); Home's hero uses the same bed (*built*, RUY-2218; §5 "Text bed", §5.7). (2) `pageArtVeil`: `background` at 80 %, derived, not themeable (*built*, RUY-2151). (3) `GameHeader` takes a cover instead of the 704 x 396 picture (*built*, RUY-2152).

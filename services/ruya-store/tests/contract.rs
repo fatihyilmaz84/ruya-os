@@ -265,6 +265,35 @@ fn store1_job_record_is_served_unchanged() {
     );
 }
 
+/// RUY-2227: the statuses a job can end with are the ones the contract lists.
+#[test]
+fn store1_lists_every_job_status() {
+    let xml = ruya_contract_test::read_contract("org.ruyaos.Store1.xml");
+    let listed: Vec<&str> = xml
+        .split_once("JobFinished statuses")
+        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .expect("Store1.xml lists the JobFinished statuses")
+        .0
+        .lines()
+        .filter_map(|l| l.strip_prefix("    \"")?.split_once('"'))
+        .map(|(status, _)| status)
+        .collect();
+    let served = [
+        JobStatus::Ok,
+        JobStatus::Failed,
+        JobStatus::Network,
+        JobStatus::Signature,
+        JobStatus::MissingRuntime,
+        JobStatus::DiskFull,
+        JobStatus::Refused,
+        JobStatus::Cancelled,
+    ];
+    assert_eq!(listed, served.map(JobStatus::as_str));
+    for status in served {
+        assert_eq!(JobStatus::parse(status.as_str()), Some(status));
+    }
+}
+
 /// RUY-1504: GetPermissions answers its four lists in this order (`assert_serves` checks the
 /// signature, not the names, so a swap of two `as` lists would pass it), and the header lists the
 /// status the permission calls answer for a console key under the service's own spelling.

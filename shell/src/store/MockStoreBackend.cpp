@@ -247,6 +247,7 @@ void MockStoreBackend::reset()
     jobBook().forgetAll();
     m_finishedJobs.clear();
     m_dataDeleted.clear();
+    m_refused.clear();
     m_searchReplyMs = 0;
     m_catalogueFails = false;
     m_permissionsAdmin = true;
@@ -641,7 +642,16 @@ void MockStoreBackend::step()
     job.bytes = std::max(job.bytes, job.total * qulonglong(std::min(job.percent, 50)) / 50);
     jobBook().onChanged(recordOf(job, QStringLiteral("running"), 0));
 
-    if (job.id == Broken && job.kind == Job::Install && job.percent >= 60) {
+    if (job.kind != Job::Uninstall && m_refused.contains(job.id)) {
+        // Before the first byte, as the service's check of the resolved transaction.
+        Job done = m_jobs.takeFirst();
+        done.bytes = 0;
+        AppInfo &a = m_apps[indexOf(done.id)];
+        a.updateAvailable = false;
+        a.newPermissions.clear();
+        finish(done, QStringLiteral("refused"), QString(), done.kind == Job::Update);
+        announceQueue();
+    } else if (job.id == Broken && job.kind == Job::Install && job.percent >= 60) {
         const Job done = m_jobs.takeFirst();
         finish(done, QStringLiteral("failed"));
         announceQueue();

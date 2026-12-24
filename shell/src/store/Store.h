@@ -189,6 +189,8 @@ public:
     Q_INVOKABLE void mockSetMinApiLevel(const QString &appId, int level);
     // An update the Store's record reports for an installed app, until mockReset (RUY-1244).
     Q_INVOKABLE void mockSetUpdateAvailable(const QString &appId, bool available);
+    // An install or an update of this app ends "refused", until mockReset (RUY-2227).
+    Q_INVOKABLE void mockSetRefused(const QString &appId);
     // Every later search answers after ms, until mockReset (T-377: the Store page before the
     // service's answer to its filter).
     Q_INVOKABLE void mockSearchReplyDelay(int ms);

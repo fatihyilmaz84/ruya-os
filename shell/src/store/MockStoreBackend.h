@@ -92,6 +92,9 @@ public:
     // Tests only: an update the Store's record reports for an installed app (RUY-1244: a .play app is never offered
     // it), until reset(); then InstalledChanged and CatalogChanged.
     void setUpdateAvailable(const QString &id, bool available);
+    // Tests only: an install or an update of this app ends "refused", as for one that asks for folders the console
+    // does not give, until reset(); a refused update is then no longer offered, as the service does (RUY-2227).
+    void setRefused(const QString &id) { m_refused.insert(id); }
 
     // The console's override, as the service keeps it (RUY-744): network, home-files, host-files and
     // all-devices can be withdrawn from an installed app that asks for them, all-devices keeping the
@@ -180,6 +183,7 @@ private:
     int m_pendingJobLists = 0;
     int m_pendingReplies = 0; // installed list and search replies not delivered yet
     QSet<QString> m_dataDeleted;
+    QSet<QString> m_refused;
     QTimer m_timer;
     int m_stepMs = 100;
     int m_searchCount = 0;

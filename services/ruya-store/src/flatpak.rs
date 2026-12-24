@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::app::JobStatus;
+use crate::refused::RefusedFor;
 use ruya_flatpak::reserved::{ref_id, Reserved, ReservedRefs, SHARED_POINT_REMOTE};
 
 /// An app a remote offers.
@@ -282,6 +283,8 @@ pub enum FlatpakError {
     Signature(String),
     MissingRuntime(String),
     DiskFull(String),
+    /// Not Flatpak's: the ready hook refused what the app asks for.
+    Refused(RefusedFor, String),
     /// The transaction stopped because `Cancel::cancel` was called (a pause or a cancel).
     Cancelled,
     Other(String),
@@ -295,6 +298,7 @@ impl FlatpakError {
             FlatpakError::Signature(_) => JobStatus::Signature,
             FlatpakError::MissingRuntime(_) => JobStatus::MissingRuntime,
             FlatpakError::DiskFull(_) => JobStatus::DiskFull,
+            FlatpakError::Refused(..) => JobStatus::Refused,
             FlatpakError::Other(_) => JobStatus::Failed,
         }
     }
@@ -307,6 +311,7 @@ impl FlatpakError {
             | FlatpakError::Signature(text)
             | FlatpakError::MissingRuntime(text)
             | FlatpakError::DiskFull(text)
+            | FlatpakError::Refused(_, text)
             | FlatpakError::Other(text) => {
                 if text.trim().is_empty() {
                     SILENT
@@ -375,6 +380,30 @@ pub struct ResolvedOp {
     pub skipped: bool,
     /// The metadata it is about to deploy, as keyfile text; `None` when libflatpak has none.
     pub metadata: Option<String>,
+    /// The commit it is about to deploy, in full; "" when libflatpak names none.
+    pub commit: String,
+}
+
+/// The version of the job's app a transaction is about to deploy ([`deploys_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deploy {
+    pub metadata: String,
+    pub commit: String,
+}
+
+/// An installed app a remote has a newer commit for (`Flatpak::updates`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvailableUpdate {
+    pub id: String,
+    /// The newer commit as `flatpak remote-ls` prints it: its first digits ("" when not printed).
+    pub commit: String,
+}
+
+impl AvailableUpdate {
+    /// Whether it is the commit `full`.
+    pub fn is_commit(&self, full: &str) -> bool {
+        !self.commit.is_empty() && full.starts_with(&self.commit)
+    }
 }
 
 /// The first deploy of a resolved transaction that the image's reserved refs forbid (ADR-048 A15
@@ -425,12 +454,12 @@ pub fn reserved_refusal(
     Ok(())
 }
 
-/// The metadata the sandbox floor of `app` is written from before a transaction for it deploys
-/// (ADR-048 A15 amendment (b)), one text per app operation that deploys: the job's own app only.
+/// What the sandbox floor of `app` is written from before a transaction for it deploys (ADR-048
+/// A15 amendment (b)): the version of each app operation that deploys, its metadata read: the job's own app only.
 /// A runtime, an extension and an uninstall deploy no app. A skipped operation deploys nothing and
 /// is passed over. An app operation without metadata, or one for another app, is an error: the
 /// transaction must not deploy an app whose floor nobody wrote.
-pub fn metadata_to_check(app: &str, ops: &[ResolvedOp]) -> Result<Vec<String>, String> {
+pub fn deploys_of(app: &str, ops: &[ResolvedOp]) -> Result<Vec<Deploy>, String> {
     let mut out = Vec::new();
     for op in ops.iter().filter(|o| o.deploys) {
         let Some(id) = op
@@ -450,7 +479,10 @@ pub fn metadata_to_check(app: &str, ops: &[ResolvedOp]) -> Result<Vec<String>, S
             continue;
         }
         match &op.metadata {
-            Some(text) => out.push(text.clone()),
+            Some(metadata) => out.push(Deploy {
+                metadata: metadata.clone(),
+                commit: op.commit.clone(),
+            }),
             None => {
                 return Err(format!(
                     "the metadata of {} cannot be read before it is deployed",
@@ -462,18 +494,18 @@ pub fn metadata_to_check(app: &str, ops: &[ResolvedOp]) -> Result<Vec<String>, S
     Ok(out)
 }
 
-/// What a transaction calls with each metadata text of [`metadata_to_check`] before anything is
-/// deployed; an error stops the transaction, and its text is the job's failure (`ruya-store`:
-/// the app's override with its sandbox floor, `Store::floor_before_deploy`).
-pub type Ready<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
+/// What a transaction calls with each version of [`deploys_of`] before anything is deployed; an
+/// error stops the transaction and is the job's failure (`ruya-store`: the app's override with its
+/// sandbox floor, `Store::floor_before_deploy`).
+pub type Ready<'a> = dyn FnMut(&Deploy) -> Result<(), FlatpakError> + 'a;
 
 /// Everything the store does to Flatpak. Blocking; the caller keeps it off the async executor.
 pub trait Flatpak: Send + Sync {
     /// The apps the enabled remotes offer.
     fn remote_apps(&self) -> Result<Vec<RemoteApp>, String>;
     fn installed(&self) -> Result<Vec<InstalledApp>, String>;
-    /// Ids of the installed apps a newer commit exists for.
-    fn updates(&self) -> Result<Vec<String>, String>;
+    /// The installed apps a newer commit exists for.
+    fn updates(&self) -> Result<Vec<AvailableUpdate>, String>;
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String>;
     fn appstream(&self, remote: &str) -> Option<Appstream>;
     /// The Flatpak `metadata` file of an app in a remote (its permissions).
@@ -485,8 +517,8 @@ pub trait Flatpak: Send + Sync {
     /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed. Once the transaction
     /// is resolved and before it downloads or deploys anything, the resolved operations are held
     /// to the image's reserved refs ([`reserved_refusal`]), then `ready` is called on the caller's
-    /// thread with each metadata of [`metadata_to_check`]; the first error ends the run as
-    /// `FlatpakError::Other` with that text.
+    /// thread with each version of [`deploys_of`]; the first error ends the run. A refused ref is a
+    /// `FlatpakError::Other`, the hook's own error comes back as it is.
     fn run(
         &self,
         op: &Operation,
@@ -636,9 +668,14 @@ pub fn parse_installed(output: &str) -> Vec<InstalledApp> {
         .collect()
 }
 
-/// One id per line (`--columns=application`).
-pub fn parse_ids(output: &str) -> Vec<String> {
-    rows(output).map(|row| row[0].to_owned()).collect()
+/// `flatpak remote-ls --app --updates --columns=application,commit`.
+pub fn parse_updates(output: &str) -> Vec<AvailableUpdate> {
+    rows(output)
+        .map(|row| AvailableUpdate {
+            id: row[0].to_owned(),
+            commit: row.get(1).copied().unwrap_or("").to_owned(),
+        })
+        .collect()
 }
 
 /// `flatpak remotes --columns=name,title,options`; `options` is a comma list ("system",
@@ -674,7 +711,8 @@ struct FakeState {
     remotes: Vec<RemoteInfo>,
     available: Vec<RemoteApp>,
     installed: Vec<InstalledApp>,
-    updates: Vec<String>,
+    /// The newer commit of each app that has an update, in full.
+    updates: BTreeMap<String, String>,
     appstream: HashMap<String, Appstream>,
     /// What `update_appstream` fetches, per remote.
     appstream_fresh: HashMap<String, Appstream>,
@@ -684,6 +722,7 @@ struct FakeState {
     installed_metadata: HashMap<String, String>,
     fail_next: Option<FlatpakError>,
     installed_fails: bool,
+    updates_fail: bool,
     /// How many times `installed()` (`flatpak list`) was read.
     installed_reads: usize,
     /// Runs once, right after the next `installed()` read, with the state unlocked.
@@ -838,8 +877,15 @@ impl FakeFlatpak {
     }
 
     pub fn with_update(self, id: &str) -> Self {
-        self.state().updates.push(id.to_owned());
+        self.publish_update(id, FAKE_UPDATE);
         self
+    }
+
+    /// The remote's newest commit of an installed app is `commit` now.
+    pub fn publish_update(&self, id: &str, commit: &str) {
+        self.state()
+            .updates
+            .insert(id.to_owned(), commit.to_owned());
     }
 
     pub fn with_appstream(self, remote: &str, xml: &str) -> Self {
@@ -962,6 +1008,11 @@ impl FakeFlatpak {
         self.state().installed_fails = fails;
     }
 
+    /// Whether `updates()` (`flatpak remote-ls --updates`) fails from now on, as without a network.
+    pub fn set_updates_fail(&self, fails: bool) {
+        self.state().updates_fail = fails;
+    }
+
     /// Runs `hook` once after the next `installed()` returned its list: lets a test play out
     /// what else happens while `flatpak list` runs.
     pub fn after_next_installed(&self, hook: impl FnOnce() + Send + 'static) {
@@ -989,7 +1040,7 @@ impl FakeFlatpak {
     pub fn remove_installed(&self, id: &str) {
         let mut state = self.state();
         state.installed.retain(|a| a.id != id);
-        state.updates.retain(|u| u != id);
+        state.updates.remove(id);
     }
 
     pub fn ran(&self) -> Vec<Operation> {
@@ -1067,16 +1118,16 @@ impl FakeFlatpak {
             }
             Operation::Uninstall { id, .. } => {
                 state.installed.retain(|a| a.id != *id);
-                state.updates.retain(|u| u != id);
+                state.updates.remove(id);
             }
             Operation::Update { id } => {
-                state.updates.retain(|u| u != id);
+                state.updates.remove(id);
                 for app in state.installed.iter_mut().filter(|a| a.id == *id) {
                     app.commit = format!("{}u", app.commit);
                 }
             }
             Operation::Rollback { id, commit } => {
-                state.updates.retain(|u| u != id);
+                state.updates.remove(id);
                 for app in state.installed.iter_mut().filter(|a| a.id == *id) {
                     app.commit.clone_from(commit);
                 }
@@ -1148,6 +1199,9 @@ impl FakeFlatpak {
 
 /// The machine the fake installs for.
 const FAKE_ARCH: &str = "x86_64";
+
+/// The commit an update of the fake brings (`with_update`).
+const FAKE_UPDATE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 
 /// An app as the fake installs it: branch `stable`, its first commit `c1`.
 fn fake_installed(remote: &str, id: &str, size: u64) -> InstalledApp {
@@ -1243,8 +1297,17 @@ impl Flatpak for FakeFlatpak {
         Ok(list)
     }
 
-    fn updates(&self) -> Result<Vec<String>, String> {
-        Ok(self.state().updates.clone())
+    fn updates(&self) -> Result<Vec<AvailableUpdate>, String> {
+        let state = self.state();
+        if state.updates_fail {
+            return Err("Unable to connect".to_owned());
+        }
+        // As `flatpak remote-ls` prints a commit: its first 12 digits.
+        let listed = |(id, commit): (&String, &String)| AvailableUpdate {
+            id: id.clone(),
+            commit: commit.chars().take(12).collect(),
+        };
+        Ok(state.updates.iter().map(listed).collect())
     }
 
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {
@@ -1346,6 +1409,10 @@ impl Flatpak for FakeFlatpak {
                         deploys: true,
                         skipped,
                         metadata,
+                        commit: match op {
+                            Operation::Rollback { commit, .. } => commit.clone(),
+                            _ => state.updates.get(id).cloned().unwrap_or_default(),
+                        },
                     }];
                     ops.extend(state.related.iter().filter(|(app, ..)| app == id).map(
                         |(_, reference, remote)| ResolvedOp {
@@ -1354,6 +1421,7 @@ impl Flatpak for FakeFlatpak {
                             deploys: true,
                             skipped: false,
                             metadata: None,
+                            commit: String::new(),
                         },
                     ));
                     ops
@@ -1376,8 +1444,8 @@ impl Flatpak for FakeFlatpak {
         };
         reserved_refusal(reserved.as_ref().map_err(String::as_str), &resolved)
             .map_err(FlatpakError::Other)?;
-        for metadata in metadata_to_check(op.app(), &resolved).map_err(FlatpakError::Other)? {
-            ready(&metadata).map_err(FlatpakError::Other)?;
+        for deploy in deploys_of(op.app(), &resolved).map_err(FlatpakError::Other)? {
+            ready(&deploy)?;
         }
         if let Some(hook) = hook {
             cancel.on_cancel(hook);
@@ -1524,6 +1592,7 @@ mod tests {
             deploys,
             skipped,
             metadata: metadata.map(str::to_owned),
+            commit: "c2".to_owned(),
         }
     }
 
@@ -1545,13 +1614,14 @@ mod tests {
                 Some("[Context]\n"),
             ),
         ];
-        assert_eq!(
-            metadata_to_check(app, &ops),
-            Ok(vec!["[Context]\n".to_owned()])
-        );
+        let deploy = Deploy {
+            metadata: "[Context]\n".to_owned(),
+            commit: "c2".to_owned(),
+        };
+        assert_eq!(deploys_of(app, &ops), Ok(vec![deploy]));
         // An uninstall deploys nothing, metadata or not.
         let gone = [op("app/org.example.Game/x86_64/stable", false, false, None)];
-        assert_eq!(metadata_to_check(app, &gone), Ok(vec![]));
+        assert_eq!(deploys_of(app, &gone), Ok(vec![]));
     }
 
     /// The image's reserved refs as the build writes them (ADR-048 A15 amendment (m)).
@@ -1667,9 +1737,9 @@ mod tests {
     fn a_skipped_operation_passes_and_a_missing_metadata_fails() {
         let app = "org.example.Game";
         let skipped = [op("app/org.example.Game/x86_64/stable", true, true, None)];
-        assert_eq!(metadata_to_check(app, &skipped), Ok(vec![]));
+        assert_eq!(deploys_of(app, &skipped), Ok(vec![]));
         let missing = [op("app/org.example.Game/x86_64/stable", true, false, None)];
-        let err = metadata_to_check(app, &missing).unwrap_err();
+        let err = deploys_of(app, &missing).unwrap_err();
         assert!(err.contains("metadata") && err.contains(app), "{err}");
     }
 
@@ -1679,7 +1749,7 @@ mod tests {
             op("app/org.example.Game/x86_64/stable", true, false, Some("")),
             op("app/org.example.Gamex/x86_64/stable", true, false, Some("")),
         ];
-        let err = metadata_to_check("org.example.Game", &ops).unwrap_err();
+        let err = deploys_of("org.example.Game", &ops).unwrap_err();
         assert!(err.contains("org.example.Gamex"), "{err}");
     }
 
@@ -1961,10 +2031,14 @@ mod tests {
     fn installed_ids_and_remotes() {
         let apps = parse_installed("org.a.One\tstable\truya\t3 MB\n");
         assert_eq!(apps[0].remote, "ruya");
-        assert_eq!(
-            parse_ids("org.a.One\norg.a.Two\n\n"),
-            ["org.a.One", "org.a.Two"]
-        );
+        // The second column is the commit's first digits; a row without it is still an update.
+        let updates = parse_updates("org.a.One\t0123456789ab\norg.a.Two\n\n");
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].id, "org.a.One");
+        assert!(updates[0].is_commit("0123456789abcdef"));
+        assert!(!updates[0].is_commit("1123456789abcdef"));
+        assert_eq!(updates[1].id, "org.a.Two");
+        assert!(!updates[1].is_commit("0123456789abcdef"), "not known");
         let remotes = parse_remotes(
             "ruya\tRuyaOS\tsystem\nflathub\t\tsystem,disabled\nraw\tRaw\tsystem,no-gpg-verify\n",
         );

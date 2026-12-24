@@ -3254,7 +3254,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamePageJob</name>
     <message>
-        <location filename="../qml/GamePageJob.qml" line="+31"/>
+        <location filename="../qml/GamePageJob.qml" line="+33"/>
         <source>Waiting…</source>
         <translation>Waiting…</translation>
     </message>
@@ -3473,7 +3473,7 @@ This can&apos;t be undone.</translation>
         <translation>Last played %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>No network connection. Check it and try again.</source>
         <translation>No network connection. Check it and try again.</translation>
     </message>
@@ -3491,6 +3491,16 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>There is not enough space on this device.</source>
         <translation>There is not enough space on this device.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This update can&apos;t be installed: it asks for folders in a way RuyaOS can&apos;t give. The version you have keeps working.</source>
+        <translation>This update can&apos;t be installed: it asks for folders in a way RuyaOS can&apos;t give. The version you have keeps working.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This app asks for folders in a way RuyaOS can&apos;t give. Its maker has to fix it.</source>
+        <translation>This app asks for folders in a way RuyaOS can&apos;t give. Its maker has to fix it.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3619,7 +3629,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+246"/>
+        <location filename="../qml/HomeColumn.qml" line="+249"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, row %2 of %3</translation>
@@ -4364,29 +4374,29 @@ This can&apos;t be undone.</translation>
     <name>LaunchSplash</name>
     <message>
         <location filename="../qml/LaunchSplash.qml" line="+45"/>
-        <location line="+223"/>
+        <location line="+244"/>
         <source>Force quit</source>
         <translation>Force quit</translation>
     </message>
     <message>
-        <location line="-223"/>
+        <location line="-244"/>
         <source>Wait at Home</source>
         <translation>Wait at Home</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+214"/>
+        <location line="+235"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-161"/>
-        <location line="+113"/>
+        <location line="-171"/>
+        <location line="+119"/>
         <source>%1 is not responding</source>
         <translation>%1 is not responding</translation>
     </message>
     <message>
-        <location line="-112"/>
+        <location line="-118"/>
         <source>Force quitting %1</source>
         <translation>Force quitting %1</translation>
     </message>
@@ -4406,7 +4416,7 @@ This can&apos;t be undone.</translation>
         <translation>Closing %1</translation>
     </message>
     <message>
-        <location line="+112"/>
+        <location line="+118"/>
         <source>Force quitting %1…</source>
         <translation>Force quitting %1…</translation>
     </message>
@@ -4426,7 +4436,7 @@ This can&apos;t be undone.</translation>
         <translation>Starting…</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Force quit loses unsaved progress.</translation>
     </message>
@@ -5329,7 +5339,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+60"/>
+        <location filename="../qml/OptionsMenu.qml" line="+66"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5345,7 +5355,7 @@ This can&apos;t be undone.</translation>
         <translation>Options for %1</translation>
     </message>
     <message>
-        <location line="+286"/>
+        <location line="+306"/>
         <source>No options for this yet.</source>
         <translation>No options for this yet.</translation>
     </message>
@@ -7826,7 +7836,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+529"/>
+        <location line="+526"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7844,7 +7854,7 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1002"/>
+        <location line="+1005"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
@@ -7874,7 +7884,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1183"/>
+        <location line="+1180"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -7979,7 +7989,7 @@ This can&apos;t be undone.</translation>
         <translation>Hide row</translation>
     </message>
     <message>
-        <location line="+149"/>
+        <location line="+151"/>
         <source>Show it again in Settings &gt; Home.</source>
         <translation>Show it again in Settings &gt; Home.</translation>
     </message>
@@ -7990,7 +8000,7 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+669"/>
+        <location line="+670"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8007,7 +8017,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+234"/>
+        <location line="+243"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8017,7 +8027,7 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-295"/>
+        <location line="-304"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -8043,13 +8053,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1308"/>
+        <location line="+1305"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+944"/>
+        <location line="+947"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -8061,7 +8071,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+230"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
@@ -9466,7 +9476,7 @@ This can&apos;t be undone.</translation>
         <translation>%1% left</translation>
     </message>
     <message numerus="yes">
-        <location line="+374"/>
+        <location line="+342"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>
@@ -9474,7 +9484,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-333"/>
+        <location line="-301"/>
         <source>Safe to remove</source>
         <translation>Safe to remove</translation>
     </message>
