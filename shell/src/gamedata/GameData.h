@@ -22,8 +22,8 @@ class Profiles;
 //
 // Every call returns its number and its result signal repeats it, so a caller finds its own answer
 // (the manager requests and the import sheet share this singleton). A status is the XML's: "ok",
-// "invalid-argument", "not-found", "not-allowed", "busy" or "failed" (a call that fails on the bus
-// is "failed").
+// "invalid-argument", "not-found", "not-allowed", "busy", "unavailable" (an entry's drive is absent)
+// or "failed" (a call that fails on the bus is "failed").
 class GameData : public QObject
 {
     Q_OBJECT

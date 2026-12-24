@@ -11,8 +11,8 @@
 // Transport behind the GameData QML singleton: org.ruyaos.GameData1 over D-Bus
 // (api/dbus/org.ruyaos.GameData1.xml), or an in-memory mock. Results arrive asynchronously through
 // signals, so QML code behaves the same with either. Status strings: see the XML ("ok",
-// "invalid-argument", "not-found", "not-allowed", "busy", "failed"; a call that fails on the bus is
-// "failed").
+// "invalid-argument", "not-found", "not-allowed", "busy", "unavailable", "failed"; a call that fails
+// on the bus is "failed").
 //
 // Each call carries a number the facade chose, and its result signal repeats it: a caller knows
 // which of its calls an answer is (the same facade serves the manager requests and the import

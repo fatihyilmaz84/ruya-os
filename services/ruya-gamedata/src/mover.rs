@@ -1402,8 +1402,16 @@ mod tests {
             let e = c.index().unwrap().get(&moved.added[0]).unwrap();
             let served = format!(
                 "{:?} {:?}",
-                crate::dbus::entry_record(e, &crate::art::Tokens::default()),
-                crate::dbus::manage_record(e, &crate::art::Tokens::default())
+                crate::dbus::entry_record(
+                    e,
+                    &crate::art::Tokens::default(),
+                    crate::locations::Reach::Here,
+                ),
+                crate::dbus::manage_record(
+                    e,
+                    &crate::art::Tokens::default(),
+                    crate::locations::Reach::Here,
+                )
             );
             assert!(served.contains(&read(512).1), "{served}");
             assert!(!served.contains(&read(0).1), "{served}");
@@ -1532,6 +1540,27 @@ mod tests {
             ["ok", "duplicate"]
         );
         assert_eq!(w.reread().len(), 3);
+    }
+
+    /// ADR-048 A42 point 6: a set on a drive that is away is known: the same dump is a duplicate, not
+    /// a second copy, and an import leaves the entry at its location.
+    #[test]
+    fn a_game_on_an_absent_drive_is_a_duplicate() {
+        let (mut w, set, one) = crate::testsupport::planted();
+        w.on_a_drive(&[&set, &one]);
+        let again = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let new = w.stage.entry(0, &[("New.nes", b"new")]);
+        w.draws = vec![[9; ENTRY_ID_BYTES]];
+        assert_eq!(
+            problems(&w.run(&[again, new]).unwrap()),
+            ["duplicate", "ok"]
+        );
+        let index = w.reread();
+        assert_eq!(index.all().len(), 3);
+        assert_eq!(index.places().len(), 1);
+        for (id, place) in [(&set, true), (&one, true), (&id(9), false)] {
+            assert_eq!(index.get(id).unwrap().place().is_some(), place, "{id}");
+        }
     }
 
     /// RUY-1911 (A18 point 7): the same disc imported once as `""` (needs a system) and once under

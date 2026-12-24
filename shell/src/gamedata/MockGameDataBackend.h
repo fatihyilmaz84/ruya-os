@@ -42,7 +42,7 @@ public:
     void listLocations(quint64 call) override;
 
     // Tests only. Every call after this answers `status` and changes nothing ("busy", "failed",
-    // "invalid-argument"); "" is the service answering normally again.
+    // "invalid-argument", "unavailable"); "" is the service answering normally again.
     void setFault(const QString &status) { m_fault = status; }
     // Replies arrive after `ms` (0: next turn); the number still on their way.
     void setReplyDelay(int ms) { m_delay = ms; }

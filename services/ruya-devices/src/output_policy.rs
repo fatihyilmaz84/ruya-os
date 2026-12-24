@@ -318,8 +318,10 @@ mod tests {
     fn test_tone_is_capped_at_80_percent() {
         let w = tone_wav();
         let peak = w[44..]
-            .chunks_exact(2)
-            .map(|b| i32::from(i16::from_le_bytes([b[0], b[1]])).abs())
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| i32::from(i16::from_le_bytes(*b)).abs())
             .max()
             .unwrap();
         assert!(

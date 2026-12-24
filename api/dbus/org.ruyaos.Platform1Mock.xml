@@ -229,8 +229,8 @@
     </method>
 
     <!-- GameData1's name gets a new owner, as when ruya-gamedata restarts: the door re-reads
-         (EntriesChanged with all three arrays empty, "list again"; ImportAvailableChanged; every
-         job again through JobChanged's pacing). The mock's collection and jobs stay. "ok". -->
+         (EntriesChanged with all three arrays empty, "list again"; LocationsChanged;
+         ImportAvailableChanged; every job again through JobChanged's pacing). The mock's collection and jobs stay. "ok". -->
     <method name="RestartGameData">
       <arg name="status" type="s" direction="out"/>
     </method>

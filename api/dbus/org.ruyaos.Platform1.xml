@@ -153,9 +153,9 @@
                         this game) is empty; narrower than Session1's "no-app" (which also covers an
                         app the player has not chosen)
     "unavailable"       Roms.OpenRom: a held id whose drive is absent; declared, not returned.
-                        ManageResponse of Play (no other request's): a member of the entry is on a
-                        drive that is absent. Today the whole collection is on the console
-                        ("internal"), so a console sends neither; a mock can send the second.
+                        ManageResponse of Play and of Delete (no other request's): an entry is on a
+                        drive that is absent; a Delete then deleted nothing. No location on a drive
+                        can be added yet, so a console sends neither; a mock can send the second.
                         In-place locations are planned (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission: an allow for an app that
@@ -345,7 +345,8 @@
                                 a gdi set); at least 1 and never more than its members after the
                                 playlist. The import counted them; never derived from the names
            available  b         the entry can be opened now; always true for the internal
-                                collection (a drive's entries are later, RUY-1420)
+                                collection, false for an entry on a drive that is not connected
+                                or no longer has it (no location on a drive can be added yet, RUY-1420)
            identified b         it matched a row of its system's identification table; false:
                                 the title is the file's stem and region is absent
            art        s         the version token of the entry's box art (1 to 16 characters of
@@ -561,8 +562,9 @@
            match       s          that row's id, its sha1 (40 lowercase hex); "" when
                                   unidentified
            added       t          when it was imported, seconds since the epoch
-           missing     as         the names of the members that cannot be found (empty when
-                                  available)
+           missing     as         the names of the members that cannot be found: every member of
+                                  an entry whose folder is gone from its drive; empty when
+                                  available, and when the drive is not there (nothing was looked for)
 
          "ok", "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
     <method name="ListEntries">
@@ -638,8 +640,8 @@
            reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
                           same member sha1s, as they are under `system`, whatever the file names; of two such entries in `ids`
                           the first is filed and the second is its duplicate, or takes its reason
-                          when the first fails), "not-found" (no such entry) or "failed" (it could
-                          not be moved: it is where it was)
+                          when the first fails), "not-found" (no such entry), "unavailable" (its
+                          drive is not there) or "failed" (it could not be moved: it is where it was)
            twin        s  the id of that other entry, the lowest when several; absent unless
                           `reason` is "duplicate"
            twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
@@ -701,11 +703,13 @@
            name     s  a drive's label; "" for "internal", which the app names itself
            kind     s  "internal" or "drive"
            present  b  it can be read now
+           read_only b  nothing can be written there now; its games can be played
            entries  u  how many entries there have a system (the games)
            needs_system u  how many entries there need one (ADR-048 A20 point 8); every entry is
                        one or the other
            bytes    t  how many bytes the members of both hold
-           free     t  the bytes still usable there ("internal": after a 2 GiB reserve)
+           free     t  the bytes still usable there ("internal": after a 2 GiB reserve; a drive: 0
+                       while it is read-only or not present)
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ListLocations">
@@ -960,7 +964,8 @@
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
-         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play only) or "failed". `job` is the import
+         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" (Play and Delete: a drive is
+         absent, and nothing was deleted) or "failed". `job` is the import
          job's id for an "ok" StartImport, else "". A "cancelled" after the profile left the
          active seat (a switch or a lock) does not say the action did not run: a confirmed
          delete may have finished, a started import may still run; list the entries again
@@ -992,8 +997,9 @@
       <arg name="job" type="a{sv}"/>
     </signal>
 
-    <!-- The locations changed: list them again. Declared; not sent while "internal" is the only
-         location. -->
+    <!-- List the locations again: the `present` or `read_only` of one changed, as its drive came or
+         went, or the console's collection service started again (then also while "internal" is the
+         only location, which it is until one can be added). -->
     <signal name="LocationsChanged">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

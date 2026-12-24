@@ -521,6 +521,65 @@ impl World {
     }
 }
 
+/// The media folder the volumes of [`volume`] are in.
+pub(crate) const MEDIA: &str = "/run/media/ruya-shell";
+/// The location of [`World::on_a_drive`], and the UUID of its drive.
+pub(crate) const PLACE: &str = "00000000000000000000000000000abc";
+pub(crate) const PLACE_UUID: &str = "6257-3969";
+
+/// A mounted removable volume of Devices1 at `folder` of the media folder.
+pub(crate) fn volume(id: &str, fs_uuid: &str, folder: &str) -> crate::volume::Volume {
+    crate::volume::Volume {
+        id: id.to_owned(),
+        fs_uuid: fs_uuid.to_owned(),
+        label: "STICK".to_owned(),
+        removable: true,
+        mounted: true,
+        mount_point: format!("{MEDIA}/{folder}"),
+    }
+}
+
+impl World {
+    /// The entries `ids` are on the drive [`PLACE`], which is away: the index file says so, the
+    /// service starts with it, and their folders are not in the internal collection.
+    pub(crate) fn on_a_drive(&mut self, ids: &[&String]) {
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&self.store.read_index().unwrap().unwrap()).unwrap();
+        doc["locations"] =
+            serde_json::json!([{"id": PLACE, "name": "STICK", "fs_uuid": PLACE_UUID}]);
+        for e in doc["entries"].as_array_mut().unwrap() {
+            if ids.iter().any(|id| e["id"] == id.as_str()) {
+                e["location"] = PLACE.into();
+                let folder = layout::folder_of(e["system"].as_str().unwrap()).to_owned();
+                let set = self.path(&format!("{folder}/{}", e["id"].as_str().unwrap()));
+                std::fs::remove_dir_all(set).unwrap();
+            }
+        }
+        self.store.write_index(&doc.to_string()).unwrap();
+        self.restart();
+    }
+
+    /// The drive of [`Self::on_a_drive`] is attached, with every set on it.
+    pub(crate) fn plug_in(&self) {
+        let v = volume("sdb1", PLACE_UUID, "STICK");
+        let news = self.collection.change_presence(|p| {
+            p.see(std::slice::from_ref(&v), Path::new(MEDIA));
+            let at = crate::locations::Attached {
+                seen: crate::locations::Seen {
+                    volume: v.id.clone(),
+                    fs_uuid: v.fs_uuid.clone(),
+                    folder: "STICK".to_owned(),
+                },
+                mount: 7,
+                read_only: false,
+                gone: Default::default(),
+            };
+            p.attach(PLACE, at);
+        });
+        assert!(news.unwrap().locations);
+    }
+}
+
 pub(crate) fn id(n: u8) -> String {
     ruya_ids::entry_id_from([n; ENTRY_ID_BYTES])
 }

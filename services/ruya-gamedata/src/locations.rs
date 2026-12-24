@@ -1,0 +1,1106 @@
+//! The locations on drives (ADR-048 A42 points 1, 4 to 7, RUY-2234): which are there now, and how an
+//! entry on one is opened. The index keeps which locations exist (`index::Place`: the id, the name, the
+//! UUID of the drive's file system) and which entry is at which; whether a drive is there is kept here,
+//! in memory alone ([`Presence`], part of the collection), and [`Presence::reach`] is the one place that
+//! says whether an entry can be opened: every record, filter and call asks it.
+//!
+//! **On the drive** a location is the folder [`HOME`], laid out as the internal collection
+//! (`layout.rs`), with the marker [`MARKER`]: `{"version": 1, "id": "<32 hex>"}`. A drive is hostile
+//! input: it can be changed elsewhere, copied, or pulled at any moment. Nothing on it is ever run.
+//!
+//! **Attaching** ([`look`], on a thread of its own: a slow drive holds up no call). Devices1's volumes
+//! are taken in by [`Presence::see`], at once, on the thread that follows them: a location whose volume
+//! is not in them is away. Then each location of the index that is away and whose file system UUID a
+//! volume has is looked at: the drive opened and checked (`volume::open_drive`; exFAT, vfat or NTFS), its
+//! marker read (a regular file of at most [`MAX_MARKER`] bytes, never through a link) and compared with
+//! the location's id, and one bounded listing made of each system folder the index has entries in, for
+//! the sets that are gone. A drive with no such UUID is never opened (ADR-020 (6)), so one that was
+//! formatted again is not either. Of two drives with one UUID (a byte for byte copy) the first attached
+//! keeps the location.
+//!
+//! **Presence** is the unique id of the drive's mount (`STATX_MNT_ID_UNIQUE`, `ruya_fs`), as it was when
+//! it was attached. Every open compares it ([`open_attached`]): another drive under the same name, and
+//! the same drive mounted again, have another one. Without such ids (before Linux 6.8) no drive is
+//! attached; there is no fallback, as the older ids are given out again. An open that finds another
+//! mount asks for a new look (`Shared::look_again`), and so does every change of the volumes. A drive
+//! that Devices1 lists and that did not open or read is looked at again after [`RETRY_AFTER`], and then
+//! not until something asks: a passing fault does not keep a location away, a broken drive is not
+//! polled.
+//!
+//! **What a drive holds is not logged**: a message says which check failed ([`Miss`]), and an error
+//! that may carry a name of the drive is escaped and cut ([`plain`]).
+//!
+//! **No fd stays open** on a drive between calls: each call opens the drive by its name and closes it.
+
+use std::collections::{BTreeMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+
+use ruya_fd_door::open::{open_below, Below, Opener, ViewFd, ViewOpener};
+use ruya_fs::Dir;
+
+use crate::changes::ChangedIds;
+use crate::collection::Shared;
+use crate::index::{Entry, Index, Place};
+use crate::layout;
+use crate::volume::Volume;
+
+/// The console's folder on a drive: the one folder of it the console writes in.
+pub const HOME: &str = "RuyaOS/ROMs";
+/// The marker in it, which says which location it is.
+pub const MARKER: &str = "ruyaos-location.json";
+/// The largest marker read, in bytes.
+pub const MAX_MARKER: u64 = 4096;
+/// The most names one listing of a system folder reads. A folder with more is not read whole: its
+/// sets count as there, and an open decides.
+pub const MAX_LISTED: usize = 100_000;
+/// How long the listings of one drive may take; what is not listed by then counts as there.
+pub const LIST_TIME: Duration = Duration::from_secs(30);
+
+/// When a drive that did not open or read is looked at again, each time after the look before.
+pub const RETRY_AFTER: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+];
+/// The most characters of an error with a drive's names in it that are logged.
+const MAX_TOLD: usize = 256;
+
+/// `text`, which may hold names of a drive, as it may be logged: escaped, on one line, and cut.
+fn plain(text: &str) -> String {
+    text.escape_debug().take(MAX_TOLD).collect()
+}
+
+/// Whether an entry can be opened now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Yes: in the internal collection, or on a drive that is attached.
+    Here,
+    /// Its drive is not attached, or the index does not have its location.
+    Away,
+    /// Its drive is attached, and its folder was not on it.
+    Gone,
+}
+
+impl Reach {
+    /// The records' `available`.
+    pub fn is_here(self) -> bool {
+        self == Reach::Here
+    }
+}
+
+/// A volume that may hold a location: importable by its record (`Volume::media_name`) and with a UUID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// The Devices1 volume id.
+    pub volume: String,
+    pub fs_uuid: String,
+    /// The name of its mount point in the media folder.
+    pub folder: String,
+}
+
+/// The mount a location was attached on: what an open finds again, or refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mounted {
+    /// The name of the mount point in the media folder.
+    pub folder: String,
+    /// The unique id of the mount.
+    pub mount: u64,
+}
+
+/// A location that is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attached {
+    pub seen: Seen,
+    pub mount: u64,
+    pub read_only: bool,
+    /// The entries at the location whose folder was not on the drive.
+    pub gone: HashSet<String>,
+}
+
+impl Attached {
+    pub fn mounted(&self) -> Mounted {
+        Mounted {
+            folder: self.seen.folder.clone(),
+            mount: self.mount,
+        }
+    }
+}
+
+/// Which locations are there (module docs).
+#[derive(Debug, Default)]
+pub struct Presence {
+    /// The volumes a location may be on, as Devices1 listed them last.
+    seen: Vec<Seen>,
+    /// By location id.
+    attached: BTreeMap<String, Attached>,
+}
+
+impl Presence {
+    /// Devices1 lists `volumes` now (none: it is not there): a location whose volume is not among
+    /// them, or is mounted elsewhere, is away from now on.
+    pub fn see(&mut self, volumes: &[Volume], media: &Path) {
+        self.seen = volumes
+            .iter()
+            .filter(|v| !v.fs_uuid.is_empty())
+            .filter_map(|v| {
+                Some(Seen {
+                    volume: v.id.clone(),
+                    fs_uuid: v.fs_uuid.clone(),
+                    folder: v.media_name(media)?.to_owned(),
+                })
+            })
+            .collect();
+        let seen = &self.seen;
+        self.attached.retain(|_, at| seen.contains(&at.seen));
+    }
+
+    /// Whether Devices1 still listed `seen` when it was asked last.
+    pub fn sees(&self, seen: &Seen) -> bool {
+        self.seen.contains(seen)
+    }
+
+    /// The volumes to look for `place` on: the one it is attached on first, then the others with its
+    /// UUID in Devices1's order. A look ends at the first that has it, so a location stays where it
+    /// is while that drive is there, and its twin waits.
+    fn candidates(&self, place: &Place) -> Vec<Seen> {
+        let its = |s: &&Seen| s.fs_uuid == place.fs_uuid;
+        let mut candidates: Vec<Seen> = self.seen.iter().filter(its).cloned().collect();
+        let on = self.attached.get(&place.id).map(|at| &at.seen);
+        candidates.sort_by_key(|s| Some(s) != on);
+        candidates
+    }
+
+    /// The location `id` is on the drive of `at`; nothing when Devices1 no longer lists that volume
+    /// (the look at it took longer than it was there).
+    pub fn attach(&mut self, id: &str, at: Attached) {
+        if self.sees(&at.seen) {
+            self.attached.insert(id.to_owned(), at);
+        }
+    }
+
+    /// The location `id` is not on the volume `seen` after all.
+    pub fn detach(&mut self, id: &str, seen: &Seen) {
+        if self.attached.get(id).is_some_and(|a| a.seen == *seen) {
+            self.attached.remove(id);
+        }
+    }
+
+    /// The location `id`, when it is there.
+    pub fn at(&self, id: &str) -> Option<&Attached> {
+        self.attached.get(id)
+    }
+
+    /// The one answer to whether `e` can be opened now (module docs).
+    pub fn reach(&self, e: &Entry) -> Reach {
+        match e.place().map(|id| self.at(id)) {
+            None => Reach::Here,
+            Some(None) => Reach::Away,
+            Some(Some(at)) if at.gone.contains(&e.id) => Reach::Gone,
+            Some(Some(_)) => Reach::Here,
+        }
+    }
+}
+
+/// What a change of the presence changed ([`Shared::change_presence`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct News {
+    /// The entries whose `available` changed, as `EntriesChanged`'s `changed`.
+    pub entries: ChangedIds,
+    /// The `present` or `read_only` of a location changed: `LocationsChanged`.
+    pub locations: bool,
+}
+
+/// A drive opened for one call.
+pub struct OpenDrive {
+    /// The root of its file system.
+    pub root: Dir,
+    /// The unique id of the mount `root` is on.
+    pub mount: u64,
+    pub read_only: bool,
+}
+
+impl OpenDrive {
+    /// The console's folder on it, never through a link nor on another mount than the drive's.
+    fn home(&self) -> io::Result<Dir> {
+        self.root.walk_on_mount(Path::new(HOME))
+    }
+}
+
+/// Opens the drives of the media folder ([`MediaDrives`]; a folder in tests).
+pub trait DriveSource {
+    /// The drive mounted at the name `folder`, checked on its handle.
+    fn open(&self, folder: &str) -> io::Result<OpenDrive>;
+}
+
+/// The drives the shell mounted (`volume.rs`).
+#[derive(Debug, Clone)]
+pub struct MediaDrives {
+    /// The shell's media folder.
+    pub media: PathBuf,
+    /// The internal collection's folder: a drive is never on its device.
+    pub collection: PathBuf,
+}
+
+impl DriveSource for MediaDrives {
+    #[cfg(target_os = "linux")]
+    fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+        use crate::volume;
+        use rustix::fs::{fstatfs, fstatvfs, StatVfsMountFlags};
+        let var_dev = volume::device_of(&self.collection)?;
+        let root = volume::open_drive(&self.media, folder, var_dev)?;
+        #[allow(clippy::unnecessary_cast)] // f_type's type differs by architecture
+        if !volume::keeps_locations(fstatfs(&root)?.f_type as u64) {
+            let why = "its file system keeps no location";
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
+        Ok(OpenDrive {
+            mount: root.unique_mount_id()?,
+            read_only: fstatvfs(&root)?.f_flag.contains(StatVfsMountFlags::RDONLY),
+            root,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{folder}: no drive is opened off Linux"),
+        ))
+    }
+}
+
+/// The drive a location was attached on, opened again: refused when what is mounted under its name
+/// now is another mount (module docs).
+pub fn open_attached(drives: &impl DriveSource, at: &Mounted) -> Result<OpenDrive, String> {
+    let drive = drives
+        .open(&at.folder)
+        .map_err(|e| format!("the drive does not open: {}", plain(&e.to_string())))?;
+    if drive.mount != at.mount {
+        return Err("another mount than the one that was attached is there".to_owned());
+    }
+    Ok(drive)
+}
+
+/// The bytes free on the drive of `at`; `None` (logged) when it cannot be asked.
+pub fn free_on(drives: &impl DriveSource, at: &Mounted) -> Option<u64> {
+    let free = open_attached(drives, at)
+        .and_then(|drive| {
+            let space = drive.root.space();
+            space.map_err(|e| plain(&e.to_string()))
+        })
+        .map(|space| space.free);
+    free.map_err(|why| eprintln!("ruya-gamedata: ListLocations: no free space is known: {why}"))
+        .ok()
+}
+
+/// Why no fd of an entry on a drive is handed out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriveFault {
+    /// The drive that was attached is not there: `unavailable`.
+    Away(String),
+    /// It is, and a member does not open or is not what the index says: `failed`.
+    Member(String),
+}
+
+/// Opens the members of an entry, all of them or none (`collection::ToOpen::open`).
+pub trait Doors {
+    /// What one opened member is.
+    type Fd;
+    /// In the internal collection: the files at these paths below it.
+    fn inside(&self, paths: &[PathBuf]) -> Result<Vec<Self::Fd>, String>;
+    /// On the drive attached as `at`: the files below [`HOME`].
+    fn on_drive(&self, at: &Mounted, members: &[Below]) -> Result<Vec<Self::Fd>, DriveFault>;
+}
+
+/// The service's doors: its read-only view of the internal collection, and the drives.
+pub struct EntryDoors<V, S> {
+    pub view: V,
+    pub drives: S,
+}
+
+impl<V: std::ops::Deref<Target = ViewOpener>, S: DriveSource> Doors for EntryDoors<V, S> {
+    type Fd = ViewFd;
+
+    fn inside(&self, paths: &[PathBuf]) -> Result<Vec<ViewFd>, String> {
+        self.view.open_all(paths)
+    }
+
+    fn on_drive(&self, at: &Mounted, members: &[Below]) -> Result<Vec<ViewFd>, DriveFault> {
+        let drive = open_attached(&self.drives, at).map_err(DriveFault::Away)?;
+        let home = drive
+            .home()
+            .map_err(|e| DriveFault::Member(format!("{HOME}: {}", plain(&e.to_string()))))?;
+        open_below(&home, members).map_err(|why| DriveFault::Member(plain(&why)))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // the marker: version and id
+struct MarkerDoc {
+    version: u32,
+    id: String,
+}
+
+/// Why a volume with a location's UUID does not have the location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Miss {
+    /// It did not open or read, which can pass: worth another look.
+    Unread(String),
+    /// What is on it is not the location.
+    NotIt(String),
+}
+
+impl Miss {
+    /// `e`, of reading `what` on an open drive: what is not there or is not of its form stays so.
+    fn of(what: &str, e: &io::Error) -> Miss {
+        use io::ErrorKind::{InvalidData, InvalidInput, NotFound, Unsupported};
+        let why = format!("{what}: {}", plain(&e.to_string()));
+        match e.kind() {
+            NotFound | InvalidInput | InvalidData | Unsupported => Miss::NotIt(why),
+            _ => Miss::Unread(why),
+        }
+    }
+}
+
+/// The marker in `home` is that of the location `id`.
+fn check_marker(home: &Dir, id: &str) -> Result<(), Miss> {
+    let bytes = home
+        .read(Path::new(MARKER), MAX_MARKER)
+        .map_err(|e| Miss::of(MARKER, &e))?;
+    // serde's message can quote the file.
+    let why = match serde_json::from_slice::<MarkerDoc>(&bytes) {
+        Err(_) => "it is no marker (JSON with a version and an id alone)",
+        Ok(doc) if doc.version != 1 => "its version is not 1",
+        Ok(doc) if !ruya_ids::valid_entry_id(&doc.id) => "its id is not 32 lowercase hex digits",
+        Ok(doc) if doc.id != id => "it is another location's",
+        Ok(_) => return Ok(()),
+    };
+    Err(Miss::NotIt(format!("{MARKER}: {why}")))
+}
+
+/// The entries of `index` at `place`, by their system's folder.
+fn sets_at(index: &Index, place: &str) -> BTreeMap<String, Vec<String>> {
+    let mut sets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for e in index.all().iter().filter(|e| e.place() == Some(place)) {
+        let folder = layout::folder_of(&e.system).to_owned();
+        sets.entry(folder).or_default().push(e.id.clone());
+    }
+    sets
+}
+
+/// Which of `sets` are not in `home`, by one listing of at most `max` names per system folder. What
+/// was not read whole (too many, `stop`, a read that failed) counts as there.
+fn gone_from(
+    home: &Dir,
+    sets: BTreeMap<String, Vec<String>>,
+    max: usize,
+    stop: &dyn Fn() -> bool,
+) -> HashSet<String> {
+    let mut gone = HashSet::new();
+    for (folder, ids) in sets {
+        // A listing asks only every so many names, and a drive can have many short ones.
+        if stop() {
+            eprintln!("ruya-gamedata: a drive was not read whole; its other games count as there");
+            break;
+        }
+        let listed = home
+            .walk_on_mount(Path::new(&folder))
+            .and_then(|dir| dir.list(Path::new(""), max, stop));
+        match listed {
+            Ok(listing) if listing.is_whole() => {
+                let there: HashSet<String> = listing.names.into_iter().collect();
+                gone.extend(ids.into_iter().filter(|id| !there.contains(id)));
+            }
+            Ok(_) => eprintln!(
+                "ruya-gamedata: a drive's {folder}/ was not read whole; its games count as there"
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => gone.extend(ids),
+            Err(e) => eprintln!(
+                "ruya-gamedata: a drive's {folder}/ is not read; its games count as there: {}",
+                plain(&e.to_string())
+            ),
+        }
+    }
+    gone
+}
+
+/// Look for `place` on the volume `seen` (module docs): what to attach, or why it is not there.
+fn attach_on(
+    shared: &Shared,
+    drives: &impl DriveSource,
+    place: &Place,
+    seen: &Seen,
+) -> Result<Attached, Miss> {
+    let begun = Instant::now();
+    // Devices1 lists it as mounted, so whatever keeps it from opening can pass.
+    let drive = drives
+        .open(&seen.folder)
+        .map_err(|e| Miss::Unread(format!("it does not open: {}", plain(&e.to_string()))))?;
+    let unusable = |_| Miss::NotIt("the collection is not read".to_owned());
+    let (before, sets) = {
+        let c = shared.read().map_err(unusable)?;
+        let before = c.presence().at(&place.id).cloned();
+        (before, sets_at(c.index().map_err(unusable)?, &place.id))
+    };
+    let gone = match before {
+        // The mount it was attached on: nothing on it is looked at again.
+        Some(at) if at.mount == drive.mount => at.gone,
+        _ => {
+            let home = drive.home().map_err(|e| Miss::of(HOME, &e))?;
+            check_marker(&home, &place.id)?;
+            let there = || shared.read().is_ok_and(|c| c.presence().sees(seen));
+            let stop = || begun.elapsed() >= LIST_TIME || !there();
+            gone_from(&home, sets, MAX_LISTED, &stop)
+        }
+    };
+    Ok(Attached {
+        seen: seen.clone(),
+        mount: drive.mount,
+        read_only: drive.read_only,
+        gone,
+    })
+}
+
+/// Look at every location of the index on the volumes Devices1 listed last (module docs), and tell
+/// `announce` what changed, once for each drive; whether a drive did not open or read, so that another
+/// look may find it. Blocking, for as long as a drive takes; no lock is held meanwhile.
+pub fn look(shared: &Shared, drives: &impl DriveSource, announce: &dyn Fn(News)) -> bool {
+    let mut unread = false;
+    let places = match shared.read() {
+        Ok(c) => c.index().map(|i| i.places().to_vec()).unwrap_or_default(),
+        Err(_) => return false,
+    };
+    for place in &places {
+        let candidates = match shared.read() {
+            Ok(c) => c.presence().candidates(place),
+            Err(_) => return false,
+        };
+        for seen in &candidates {
+            let found = attach_on(shared, drives, place, seen);
+            if let Err(miss) = &found {
+                let volume = plain(&seen.volume);
+                let why = match miss {
+                    Miss::Unread(why) => {
+                        unread = true;
+                        why
+                    }
+                    Miss::NotIt(why) => why,
+                };
+                eprintln!(
+                    "ruya-gamedata: location {} is not on {volume}: {why}",
+                    place.id
+                );
+            }
+            let attached = found.is_ok();
+            let news = shared.change_presence(|presence| match found {
+                Ok(at) => presence.attach(&place.id, at),
+                Err(_) => presence.detach(&place.id, seen),
+            });
+            if let Ok(news) = news {
+                announce(news);
+            }
+            if attached {
+                break;
+            }
+        }
+    }
+    unread
+}
+
+/// The loop of the thread that looks: once for each time it was asked, however often it was asked
+/// while it looked, and after each of the times `retry_after` for as long as a drive that is listed
+/// did not open or read. It ends with the sender.
+pub fn run(
+    asked: &std::sync::mpsc::Receiver<()>,
+    shared: &Shared,
+    drives: &impl DriveSource,
+    retry_after: &[Duration],
+    announce: &dyn Fn(News),
+) {
+    use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    let mut waits = retry_after.iter();
+    let mut wait: Option<&Duration> = None;
+    loop {
+        let asked_again = match wait {
+            None => asked.recv().map_err(|_| Disconnected),
+            Some(wait) => asked.recv_timeout(*wait),
+        };
+        match asked_again {
+            Ok(()) => {
+                while asked.try_recv().is_ok() {}
+                waits = retry_after.iter();
+            }
+            Err(Timeout) => {}
+            Err(Disconnected) => return,
+        }
+        let unread = look(shared, drives, announce);
+        wait = if unread { waits.next() } else { None };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::{mpsc, Arc};
+
+    use super::*;
+    use crate::changes::MAX_SIGNAL_IDS;
+    use crate::collection::Collection;
+    use crate::index::tests::{doc_with, entry_json, id, place_json, placed};
+    use crate::status::Status;
+    use crate::testsupport::{systems, volume, MEDIA, PLACE, PLACE_UUID};
+
+    const OTHER_UUID: &str = "D3F0-0001";
+
+    /// The media folder: a folder of a temporary one for each mounted drive, and its mount's id.
+    struct Drives {
+        dir: tempfile::TempDir,
+        mounts: RefCell<BTreeMap<String, u64>>,
+        read_only: bool,
+        opened: RefCell<Vec<String>>,
+    }
+
+    impl Drives {
+        fn new() -> Drives {
+            Drives {
+                dir: tempfile::tempdir().unwrap(),
+                mounts: RefCell::default(),
+                read_only: false,
+                opened: RefCell::default(),
+            }
+        }
+
+        /// Mount a drive at `folder`: a location's home with `marker`, and these set folders in it.
+        fn mount(&self, folder: &str, mount: u64, marker: &str, sets: &[(&str, String)]) {
+            let home = self.home(folder);
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join(MARKER), marker).unwrap();
+            for (system, id) in sets {
+                std::fs::create_dir_all(home.join(system).join(id)).unwrap();
+            }
+            self.mounts.borrow_mut().insert(folder.to_owned(), mount);
+        }
+
+        fn home(&self, folder: &str) -> PathBuf {
+            self.dir.path().join(folder).join(HOME)
+        }
+
+        /// The names opened since the last time.
+        fn opened(&self) -> Vec<String> {
+            self.opened.take()
+        }
+    }
+
+    impl DriveSource for Drives {
+        fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+            self.opened.borrow_mut().push(folder.to_owned());
+            let mount = self.mounts.borrow().get(folder).copied();
+            Ok(OpenDrive {
+                mount: mount.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
+                root: Dir::open(&self.dir.path().join(folder))?,
+                read_only: self.read_only,
+            })
+        }
+    }
+
+    fn marker(id: &str) -> String {
+        format!(r#"{{"version": 1, "id": "{id}"}}"#)
+    }
+
+    /// A collection with one internal game (1) and the games `on_drive` of [`PLACE`].
+    fn shared(on_drive: &[String]) -> Shared {
+        let mut entries = vec![entry_json(1, "nes", "Inside", 1)];
+        entries.extend(on_drive.iter().map(|e| placed(e, PLACE)));
+        let places = [place_json(PLACE, "STICK", PLACE_UUID)];
+        let (index, left_out) = Index::parse(&doc_with(&places, &entries), &systems()).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        Shared::new(Collection::new(systems(), Ok(index)))
+    }
+
+    fn game() -> Vec<String> {
+        vec![entry_json(2, "nes", "On the drive", 1)]
+    }
+
+    fn see(shared: &Shared, volumes: &[Volume]) -> News {
+        shared
+            .change_presence(|p| p.see(volumes, Path::new(MEDIA)))
+            .unwrap()
+    }
+
+    /// One look: every news of it.
+    fn look_at(shared: &Shared, drives: &Drives) -> Vec<News> {
+        let news = RefCell::new(Vec::new());
+        look(shared, drives, &|n| news.borrow_mut().push(n));
+        news.into_inner()
+    }
+
+    /// The Devices1 volume the location is on.
+    fn on(shared: &Shared) -> Option<String> {
+        let c = shared.read().unwrap();
+        c.presence().at(PLACE).map(|at| at.seen.volume.clone())
+    }
+
+    fn reach(shared: &Shared, n: u8) -> Reach {
+        let c = shared.read().unwrap();
+        c.reach(c.index().unwrap().get(&id(n)).unwrap())
+    }
+
+    /// ADR-048 A42 points 4 and 6: the drive with the location's UUID and marker is attached, the
+    /// sets that are not on it are gone, and what changed is told once.
+    #[test]
+    fn a_drive_is_attached_by_its_uuid_and_marker() {
+        let games = [2, 3, 4].map(|n| entry_json(n, if n == 4 { "psx" } else { "nes" }, "B", 1));
+        let c = shared(&games);
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        assert!(look_at(&c, &drives).is_empty(), "no volume is listed");
+        assert_eq!(
+            see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]),
+            News::default()
+        );
+        let news = look_at(&c, &drives);
+        assert_eq!(news.len(), 1);
+        assert!(news[0].locations);
+        assert_eq!(news[0].entries, crate::testsupport::changed(&[id(2)]));
+        assert_eq!(on(&c).as_deref(), Some("sdb1"));
+        assert_eq!([1, 2, 3, 4].map(|n| reach(&c, n)), {
+            use Reach::{Gone, Here};
+            [Here, Here, Gone, Gone]
+        });
+        // Looked at again: the same mount, nothing changed and nothing told.
+        assert_eq!(look_at(&c, &drives), [News::default()]);
+        let left = see(&c, &[]);
+        assert!(left.locations);
+        assert_eq!(left.entries, crate::testsupport::changed(&[id(2)]));
+        assert_eq!(reach(&c, 2), Reach::Away);
+    }
+
+    /// ADR-020 (6), A42 point 4: a drive with another UUID is never opened, so neither is the
+    /// location's own after it was formatted, whatever its marker says.
+    #[test]
+    fn a_drive_with_another_uuid_is_never_opened() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let unlisted = Volume {
+            removable: false,
+            ..volume("sdc1", PLACE_UUID, "STICK")
+        };
+        for other in [
+            volume("sdb1", OTHER_UUID, "STICK"),
+            volume("sdb1", "", "STICK"),
+            unlisted,
+        ] {
+            see(&c, &[other]);
+            assert!(look_at(&c, &drives).is_empty());
+            assert_eq!((drives.opened(), on(&c)), (vec![], None));
+        }
+        // Attached, then formatted while it stays mounted under its name.
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        look_at(&c, &drives);
+        assert_eq!(on(&c).as_deref(), Some("sdb1"));
+        drives.opened();
+        assert!(see(&c, &[volume("sdb1", OTHER_UUID, "STICK")]).locations);
+        look_at(&c, &drives);
+        assert_eq!((drives.opened(), on(&c)), (vec![], None));
+    }
+
+    /// A42 point 4: of two drives with one UUID and one marker the first attached keeps the
+    /// location, whatever order Devices1 lists them in; when it leaves, the other one has it.
+    #[test]
+    fn a_twin_waits_until_the_first_leaves() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        drives.mount("STICK1", 8, &marker(PLACE), &[]);
+        let first = volume("sdc1", PLACE_UUID, "STICK");
+        let twin = volume("sdb1", PLACE_UUID, "STICK1");
+        see(&c, std::slice::from_ref(&first));
+        look_at(&c, &drives);
+        see(&c, &[twin.clone(), first]);
+        look_at(&c, &drives);
+        assert_eq!(on(&c).as_deref(), Some("sdc1"));
+        assert_eq!(reach(&c, 2), Reach::Here);
+        see(&c, &[twin]);
+        look_at(&c, &drives);
+        assert_eq!(on(&c).as_deref(), Some("sdb1"));
+        assert_eq!(reach(&c, 2), Reach::Gone);
+    }
+
+    /// A42 point 4: a marker that is not one, or names another location, attaches nothing.
+    #[test]
+    fn a_bad_marker_attaches_nothing() {
+        let too_big = format!("{}{}", marker(PLACE), " ".repeat(MAX_MARKER as usize));
+        let c = shared(&game());
+        for (what, text) in [
+            ("empty", String::new()),
+            ("no JSON", "location".into()),
+            ("too big", too_big),
+            ("another version", marker(PLACE).replace('1', "2")),
+            ("another location", marker(&id(9))),
+            ("no id", marker("../../x")),
+            (
+                "another key",
+                marker(PLACE).replace('}', r#", "path": "/"}"#),
+            ),
+        ] {
+            let drives = Drives::new();
+            drives.mount("STICK", 7, &text, &[("nes", id(2))]);
+            see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+            assert_eq!(look_at(&c, &drives), [News::default()], "{what}");
+            assert_eq!(on(&c), None, "{what}");
+        }
+        let drives = Drives::new();
+        drives.mount("STICK", 7, "", &[]);
+        std::fs::remove_file(drives.home("STICK").join(MARKER)).unwrap();
+        look_at(&c, &drives);
+        assert_eq!(on(&c), None, "no marker");
+        std::fs::create_dir(drives.home("STICK").join(MARKER)).unwrap();
+        look_at(&c, &drives);
+        assert_eq!(on(&c), None, "a folder");
+    }
+
+    /// Neither the marker nor a folder on the way to it is followed through a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_no_marker_and_no_home() {
+        use std::os::unix::fs::symlink;
+        let c = shared(&game());
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let home = drives.home("STICK");
+        std::fs::rename(home.join(MARKER), home.join("real")).unwrap();
+        symlink("real", home.join(MARKER)).unwrap();
+        look_at(&c, &drives);
+        assert_eq!(on(&c), None, "the marker is a link");
+        std::fs::remove_file(home.join(MARKER)).unwrap();
+        std::fs::rename(home.join("real"), home.join(MARKER)).unwrap();
+        let aside = home.with_file_name("aside");
+        std::fs::rename(&home, &aside).unwrap();
+        symlink("aside", &home).unwrap();
+        look_at(&c, &drives);
+        assert_eq!(on(&c), None, "the folder is a link");
+        std::fs::remove_file(&home).unwrap();
+        std::fs::rename(&aside, &home).unwrap();
+        look_at(&c, &drives);
+        assert!(on(&c).is_some());
+    }
+
+    /// A42 point 5: a drive mounted under the name of the attached one is another mount: no open and
+    /// no figure is of it, and the next look reads its marker.
+    #[test]
+    fn another_drive_at_the_same_name_is_not_the_attached_one() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        look_at(&c, &drives);
+        let at = c.read().unwrap().presence().at(PLACE).unwrap().mounted();
+        assert_eq!(open_attached(&drives, &at).map(|d| d.mount), Ok(7));
+        drives.mount("STICK", 8, &marker(&id(9)), &[]);
+        assert!(open_attached(&drives, &at).is_err());
+        assert_eq!(free_on(&drives, &at), None);
+        let news = look_at(&c, &drives);
+        assert!(news[0].locations);
+        assert_eq!(reach(&c, 2), Reach::Away);
+        // The same drive mounted again: attached anew, its sets listed again.
+        drives.mount("STICK", 9, &marker(PLACE), &[("nes", id(2))]);
+        look_at(&c, &drives);
+        assert_eq!(reach(&c, 2), Reach::Here);
+        std::fs::remove_dir(drives.home("STICK").join("nes").join(id(2))).unwrap();
+        drives.mount("STICK", 10, &marker(PLACE), &[]);
+        let news = look_at(&c, &drives);
+        assert_eq!(news[0].entries, crate::testsupport::changed(&[id(2)]));
+        assert_eq!(reach(&c, 2), Reach::Gone);
+    }
+
+    /// The write lock of a drive is a location's `read_only`, told without a word for its entries.
+    #[test]
+    fn a_read_only_drive_is_there() {
+        let c = shared(&game());
+        let mut drives = Drives::new();
+        drives.read_only = true;
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        look_at(&c, &drives);
+        assert!(c.read().unwrap().presence().at(PLACE).unwrap().read_only);
+        assert_eq!(reach(&c, 2), Reach::Here);
+        drives.read_only = false;
+        let news = look_at(&c, &drives);
+        assert!(news[0].locations && news[0].entries.is_empty());
+    }
+
+    /// The over-500 rule (A12.2 point 5) once for a drive with 2000 games over many systems' folders:
+    /// one change, sent with nothing named, as it comes and as it goes.
+    #[test]
+    fn two_thousand_games_are_told_once_and_empty() {
+        let entry = |n: u32| {
+            let system = if n.is_multiple_of(2) { "nes" } else { "psx" };
+            entry_json(2, system, "G", 1).replacen(&id(2), &format!("{n:032x}"), 1)
+        };
+        let games: Vec<String> = (0x1000..0x1000 + 2000).map(entry).collect();
+        let c = shared(&games);
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[]);
+        for n in 0x1000..0x1000 + 2000u32 {
+            let system = if n.is_multiple_of(2) { "nes" } else { "psx" };
+            let set = drives.home("STICK").join(system).join(format!("{n:032x}"));
+            std::fs::create_dir_all(set).unwrap();
+        }
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        let mut news = look_at(&c, &drives);
+        assert_eq!(news.len(), 1);
+        let came = news.remove(0).entries;
+        assert!(came.changed.len() == 2000 && 2000 > MAX_SIGNAL_IDS);
+        assert_eq!(came.signal(), Some(ChangedIds::default()));
+        assert_eq!(see(&c, &[]).entries.signal(), Some(ChangedIds::default()));
+    }
+
+    /// What is not read whole counts as there, so a slow or huge drive hides no game.
+    #[test]
+    fn sets_that_were_not_listed_count_as_there() {
+        let drives = Drives::new();
+        drives.mount("STICK", 7, "", &[("nes", id(2)), ("nes", id(3))]);
+        std::fs::write(drives.home("STICK").join("psx"), "a file").unwrap();
+        let home = Dir::open(&drives.home("STICK")).unwrap();
+        let gone = |system: &str, max, stop| {
+            let sets = BTreeMap::from([(system.to_owned(), vec![id(2), id(4)])]);
+            gone_from(&home, sets, max, &|| stop)
+        };
+        assert_eq!(gone("nes", 10, false), HashSet::from([id(4)]));
+        assert_eq!(gone("nes", 1, false), HashSet::new(), "too many names");
+        assert_eq!(gone("nes", 10, true), HashSet::new(), "no time left");
+        assert_eq!(gone("psx", 10, false), HashSet::new(), "not a folder");
+        assert_eq!(gone("snes", 10, false).len(), 2, "no such folder");
+    }
+
+    /// A drive that answers only when it is told to.
+    struct Slow {
+        drives: Drives,
+        opening: mpsc::Sender<()>,
+        go: mpsc::Receiver<()>,
+    }
+
+    impl DriveSource for Slow {
+        fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+            self.opening.send(()).unwrap();
+            self.go.recv().unwrap();
+            self.drives.open(folder)
+        }
+    }
+
+    struct Inside;
+
+    impl Doors for Inside {
+        type Fd = ();
+        fn inside(&self, paths: &[PathBuf]) -> Result<Vec<()>, String> {
+            Ok(vec![(); paths.len()])
+        }
+        fn on_drive(&self, _: &Mounted, _: &[Below]) -> Result<Vec<()>, DriveFault> {
+            panic!("no drive is attached")
+        }
+    }
+
+    /// The lead's rule: a drive that does not answer holds nobody up. While it is looked at, an
+    /// internal game opens, the lists are read, and the drive can leave, after which what the look
+    /// found is not taken in.
+    #[test]
+    fn a_slow_drive_holds_nobody_up() {
+        let c = Arc::new(shared(&game()));
+        let (ask, asked) = mpsc::channel();
+        c.on_look(Box::new(move || ask.send(()).unwrap()));
+        let (opening, opens) = mpsc::channel();
+        let (go, gone) = mpsc::channel();
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let slow = Slow {
+            drives,
+            opening,
+            go: gone,
+        };
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        let (tell, told) = mpsc::channel();
+        let looking = Arc::clone(&c);
+        std::thread::spawn(move || run(&asked, &looking, &slow, &[], &|n| tell.send(n).unwrap()));
+        c.look_again();
+        opens.recv().unwrap();
+        assert_eq!(c.open_entry(&Inside, &id(1)).map(|m| m.len()), Ok(1));
+        assert_eq!(c.open_entry(&Inside, &id(2)), Err(Status::Unavailable));
+        assert_eq!(reach(&c, 2), Reach::Away);
+        assert_eq!(see(&c, &[]), News::default());
+        go.send(()).unwrap();
+        assert_eq!(told.recv().unwrap(), News::default(), "it had left");
+        assert_eq!(reach(&c, 2), Reach::Away);
+        // It is back, and answers: the next look has it.
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        c.look_again();
+        opens.recv().unwrap();
+        go.send(()).unwrap();
+        assert!(told.recv().unwrap().locations);
+        assert_eq!(reach(&c, 2), Reach::Here);
+    }
+
+    /// A drive whose open fails the first `failing` times.
+    struct Flaky {
+        drives: Drives,
+        failing: usize,
+        opening: mpsc::Sender<()>,
+    }
+
+    impl DriveSource for Flaky {
+        fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+            let drive = self.drives.open(folder);
+            self.opening.send(()).unwrap();
+            if self.drives.opened.borrow().len() <= self.failing {
+                return Err(io::Error::other("a passing fault"));
+            }
+            drive
+        }
+    }
+
+    /// The looks at a drive that fails the first `failing` times, asked for once, until the loop
+    /// waits to be asked again and ends: how often the drive was opened, and whether it is there.
+    fn looks_at_a_flaky_drive(failing: usize, listed: bool) -> (usize, bool) {
+        let c = Arc::new(shared(&game()));
+        let (ask, asked) = mpsc::channel();
+        let (opening, opens) = mpsc::channel();
+        let (tell, told) = mpsc::channel();
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let flaky = Flaky {
+            drives,
+            failing,
+            opening,
+        };
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        ask.send(()).unwrap();
+        let looking = Arc::clone(&c);
+        let thread = std::thread::spawn(move || {
+            let after = [Duration::from_millis(1); 3];
+            run(&asked, &looking, &flaky, &after, &|n| {
+                if !listed {
+                    see(&looking, &[]);
+                }
+                tell.send(n).unwrap()
+            });
+        });
+        let looks = if listed { failing.min(3) + 1 } else { 1 };
+        for _ in 0..looks {
+            told.recv_timeout(Duration::from_secs(20)).expect("a look");
+        }
+        let more = told.recv_timeout(Duration::from_millis(50));
+        assert!(more.is_err(), "{failing} failing: {more:?}");
+        // The loop has nothing to wait for but the next ask: it ends with the sender.
+        drop(ask);
+        thread.join().unwrap();
+        (opens.iter().count(), on(&c).is_some())
+    }
+
+    /// A drive that fails once is there after the next look, with nothing plugged in or asked; one
+    /// that always fails is looked at four times and then left alone, and one that left not again.
+    #[test]
+    fn a_passing_fault_does_not_keep_a_drive_away() {
+        assert_eq!(looks_at_a_flaky_drive(0, true), (1, true));
+        assert_eq!(looks_at_a_flaky_drive(1, true), (2, true));
+        assert_eq!(looks_at_a_flaky_drive(3, true), (4, true));
+        assert_eq!(looks_at_a_flaky_drive(usize::MAX, true), (4, false));
+        assert_eq!(looks_at_a_flaky_drive(usize::MAX, false), (1, false));
+    }
+
+    /// Only what can pass is looked at again: a drive that is not the location is not.
+    #[test]
+    fn a_drive_that_is_not_the_location_is_not_looked_at_again() {
+        let c = shared(&game());
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        let drives = Drives::new();
+        assert!(look(&c, &drives, &|_| ()), "it does not open");
+        drives.mount("STICK", 7, &marker(&id(9)), &[]);
+        assert!(!look(&c, &drives, &|_| ()), "another marker");
+        std::fs::remove_dir_all(drives.home("STICK")).unwrap();
+        assert!(!look(&c, &drives, &|_| ()), "no folder of the console");
+        let hung = io::Error::from_raw_os_error(5);
+        assert!(matches!(Miss::of(MARKER, &hung), Miss::Unread(_)));
+    }
+
+    /// Nothing a marker holds is in the message, and a name of the drive is escaped and cut.
+    #[test]
+    fn what_a_drive_holds_is_not_told() {
+        let drives = Drives::new();
+        for text in [
+            r#"{"version": 1, "id": "x", "SECRET\u001b\n": 1}"#,
+            r#"{"version": "SECRET", "id": "x"}"#,
+            r#"{"version": 73, "id": "x"}"#,
+            r#"{"version": 1, "id": "SECRET"}"#,
+            &marker(&id(0x73)),
+            "SECRET",
+        ] {
+            drives.mount("STICK", 7, text, &[]);
+            let home = Dir::open(&drives.home("STICK")).unwrap();
+            let Err(Miss::NotIt(why)) = check_marker(&home, PLACE) else {
+                panic!("{text}");
+            };
+            assert!(why.starts_with(MARKER), "{why}");
+            assert!(!why.contains("SECRET") && !why.contains("73"), "{why}");
+        }
+        let named = format!("a\nb\u{1b}[2J\u{202e}{}", "x".repeat(9999));
+        let told = plain(&named);
+        assert!(told.starts_with(r"a\nb\u{1b}[2J\u{202e}x"), "{told}");
+        assert_eq!(told.chars().count(), MAX_TOLD);
+        let Miss::Unread(why) = Miss::of(HOME, &io::Error::other(named)) else {
+            panic!("it can pass");
+        };
+        assert!(!why.contains('\n') && why.len() < 300, "{why}");
+    }
+
+    /// No fd on a drive outlives a call: not a look's, not a refused open's, not a figure's; an
+    /// open's are the members it hands out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_fd_is_kept_on_a_drive() {
+        let c = shared(&game());
+        let drives = Drives::new();
+        drives.mount("STICK", 7, &marker(PLACE), &[("nes", id(2))]);
+        let file = drives.home("STICK").join("nes").join(id(2)).join("m0.nes");
+        std::fs::write(file, "").unwrap();
+        let root = drives.dir.path().canonicalize().unwrap();
+        let held = || -> usize {
+            let fds = std::fs::read_dir("/proc/self/fd").unwrap();
+            fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+                .filter(|to| to.starts_with(&root))
+                .count()
+        };
+        see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
+        look_at(&c, &drives);
+        assert_eq!(reach(&c, 2), Reach::Here);
+        assert_eq!(held(), 0, "after a look");
+        let at = c.read().unwrap().presence().at(PLACE).unwrap().mounted();
+        assert!(free_on(&drives, &at).is_some());
+        assert_eq!(held(), 0, "after ListLocations");
+        let kept = open_attached(&drives, &at).unwrap();
+        assert_eq!(held(), 1, "the count sees an open one");
+        drop(kept);
+        // OpenEntry's own door, on a file that was changed elsewhere (0 bytes, not the 5 known) and
+        // on another mount.
+        let doors = EntryDoors {
+            view: Arc::new(ViewOpener::new(&root)),
+            drives,
+        };
+        let member = Below {
+            path: layout::member_path(&systems(), "nes", &id(2), "m0.nes").unwrap(),
+            size: 5,
+        };
+        let opened = |fault: Result<Vec<ViewFd>, DriveFault>| fault.map(|_| ()).unwrap_err();
+        let changed = opened(doors.on_drive(&at, std::slice::from_ref(&member)));
+        assert!(matches!(changed, DriveFault::Member(_)), "{changed:?}");
+        assert_eq!(held(), 0, "after a member that is not the one known");
+        doors.drives.mounts.borrow_mut().insert("STICK".into(), 8);
+        let away = opened(doors.on_drive(&at, &[member]));
+        assert!(matches!(away, DriveFault::Away(_)), "{away:?}");
+        assert_eq!(held(), 0, "after a refused open");
+    }
+}

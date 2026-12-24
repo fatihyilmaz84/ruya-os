@@ -21,11 +21,13 @@ use ruya_gamedata::dbus::{
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::jobs::PHASES;
+use ruya_gamedata::locations::Reach;
 use ruya_gamedata::refusals::NamedProblem;
 use ruya_gamedata::scan::{Counts, Summary, SystemRow};
 use ruya_gamedata::set_system::{Kept, Reason};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
+use ruya_gamedata::volume::Volume;
 use ruya_romimport_wire::problem::REASONS;
 use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
 use ruya_romimport_wire::Problem;
@@ -39,6 +41,18 @@ const ENTRY_A: &str = "0123456789abcdef0123456789abcdef";
 const ENTRY_B: &str = "fedcba9876543210fedcba9876543210";
 /// An entry that needs a system (system ""): the manager's calls list it, ListEntries does not.
 const ENTRY_C: &str = "00112233445566778899aabbccddeeff";
+
+/// The volume the scans here are of.
+fn stick() -> Volume {
+    Volume {
+        id: "v1".to_owned(),
+        fs_uuid: "6257-3969".to_owned(),
+        label: "STICK".to_owned(),
+        removable: true,
+        mounted: true,
+        mount_point: "/run/media/ruya-shell/STICK".to_owned(),
+    }
+}
 
 /// The index file of the three entries.
 fn index_text() -> String {
@@ -129,7 +143,7 @@ fn entry_records_have_the_documented_keys() {
     let page = c.entries(&Filter::default(), 0, 10).unwrap();
     let records: Vec<_> = page
         .iter()
-        .map(|e| entry_record(e, &Tokens::default()))
+        .map(|e| entry_record(e, &Tokens::default(), Reach::Here))
         .collect();
     let samples: Vec<(&str, _)> = vec![
         ("an entry with a region", record_signatures(&records[0])),
@@ -165,8 +179,8 @@ fn the_records_serve_the_header_the_index_keeps() {
         assert!(left_out.is_empty(), "{left_out:?}");
         let e = index.get(ENTRY_B).unwrap();
         for record in [
-            entry_record(e, &Tokens::default()),
-            manage_record(e, &Tokens::default()),
+            entry_record(e, &Tokens::default(), Reach::Here),
+            manage_record(e, &Tokens::default(), Reach::Here),
         ] {
             assert_eq!(u32::try_from(&*record["header"]).unwrap(), want);
         }
@@ -199,7 +213,7 @@ fn the_entry_record_says_whether_it_was_identified() {
         .entries(&Filter::default(), 0, 10)
         .unwrap()
         .into_iter()
-        .map(|e| entry_record(e, &Tokens::default()))
+        .map(|e| entry_record(e, &Tokens::default(), Reach::Here))
         .collect();
     let identified = |r: &Dict| bool::try_from(&*r["identified"]).unwrap();
     let title = |r: &Dict| <&str>::try_from(&*r["title"]).unwrap().to_owned();
@@ -420,6 +434,7 @@ fn the_manager_records_have_the_documented_keys() {
             twin_title: "Plain".into(),
         },
         Reason::NotFound,
+        Reason::Unavailable,
         Reason::Failed,
     ];
     let named: Vec<&str> = reasons.iter().map(Reason::as_str).collect();
@@ -471,7 +486,7 @@ fn the_manager_serves_the_v1_values() {
     // Each ManageEntry holds its Entry record, value for value, but the pictures behind it.
     let c = collection();
     let served = c.entries(&Filter::default(), 0, 10).unwrap();
-    let mut entry = entry_record(served[0], &Tokens::default());
+    let mut entry = entry_record(served[0], &Tokens::default(), Reach::Here);
     entry.retain(|key, _| !["art_snap", "art_title"].contains(&key.as_str()));
     for (key, value) in entry {
         assert_eq!(page[1][&key], value, "{key}");
@@ -483,6 +498,7 @@ fn the_manager_serves_the_v1_values() {
         ("internal".into(), String::new(), "internal".into())
     );
     assert!(bool::try_from(&*l["present"]).unwrap());
+    assert!(!bool::try_from(&*l["read_only"]).unwrap());
     assert_eq!(u32::try_from(&*l["entries"]).unwrap(), 2, "the games");
     assert_eq!(
         u32::try_from(&*l["needs_system"]).unwrap(),
@@ -505,17 +521,35 @@ fn the_manager_serves_the_v1_values() {
         name: "USB".into(),
         kind: LocationKind::Drive,
         present: false,
+        read_only: true,
         entries: 4,
         needs_system: 7,
         bytes: 5,
         free: 6,
     };
     assert_eq!(text(&location_record(&drive), "kind"), "drive");
+    assert!(bool::try_from(&*location_record(&drive)["read_only"]).unwrap());
     assert_eq!(
         u32::try_from(&*location_record(&drive)["needs_system"]).unwrap(),
         7
     );
-    assert_eq!(manage_record(served[0], &Tokens::default()).len(), 15);
+    assert_eq!(
+        manage_record(served[0], &Tokens::default(), Reach::Here).len(),
+        15
+    );
+    // An entry on a drive (ADR-048 A42 point 6): not available when the drive is away, when nothing
+    // was looked for, nor when its folder is gone, when every member is missing.
+    for (reach, missing) in [
+        (Reach::Away, vec![]),
+        (Reach::Gone, vec!["Disc.cue", "Disc (Track 1).bin"]),
+    ] {
+        let record = manage_record(served[0], &Tokens::default(), reach);
+        assert!(!bool::try_from(&*record["available"]).unwrap(), "{reach:?}");
+        let named = Vec::<String>::try_from(record["missing"].try_clone().unwrap()).unwrap();
+        assert_eq!(named, missing, "{reach:?}");
+        let entry = entry_record(served[0], &Tokens::default(), reach);
+        assert!(!bool::try_from(&*entry["available"]).unwrap(), "{reach:?}");
+    }
 }
 
 /// The manage filter as the bus brings it: its four keys, each of its type.
@@ -608,8 +642,8 @@ fn the_manager_refuses_what_is_not_of_its_form() {
     assert!(!bool::try_from(&*settings["artwork"]).unwrap());
 }
 
-/// No record the manager serves holds a path, a mount, a volume or a dir key (ADR-048 A12 point
-/// 2, A12.1 point 6), looked at in what is served, not only in the contract.
+/// No record the manager serves holds a path, a mount, a volume, a dir or a UUID key (ADR-048 A12
+/// point 2, A12.1 point 6, A42.1), looked at in what is served, not only in the contract.
 #[test]
 fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     let state = tempfile::tempdir().unwrap();
@@ -639,7 +673,8 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
                 !(k.contains("path")
                     || k.starts_with("mount")
                     || k.starts_with("volume")
-                    || k.starts_with("dir")),
+                    || k.starts_with("dir")
+                    || k.contains("uuid")),
                 "{key}"
             );
         }
@@ -1379,7 +1414,7 @@ fn the_scan_records_have_the_documented_keys() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let now = std::time::Instant::now();
-    let (running, _) = iface.scans().start("v1", now).unwrap();
+    let (running, _) = iface.scans().start(&stick(), now).unwrap();
     let (status, scan, systems, incomplete, problems) = iface.scan_result_reply(&running);
     assert_eq!(status, "ok");
     assert!(systems.is_empty() && incomplete.is_empty() && problems.is_empty());
@@ -1453,7 +1488,10 @@ fn the_scan_records_have_the_documented_keys() {
     {
         for key in record.keys() {
             assert!(
-                !(key.contains("path") || key.starts_with("mount") || key.starts_with("volume")),
+                !(key.contains("path")
+                    || key.starts_with("mount")
+                    || key.starts_with("volume")
+                    || key.contains("uuid")),
                 "{key}"
             );
         }
@@ -1503,7 +1541,7 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
     let now = std::time::Instant::now();
     let check = |args: &HashMap<String, OwnedValue>| iface.import_check("v1", "p1", args);
     let invalid = Err(Status::InvalidArgument);
-    let (scan, _) = iface.scans().start("v1", now).unwrap();
+    let (scan, _) = iface.scans().start(&stick(), now).unwrap();
     let with = |systems: Vec<&str>| {
         let systems: Vec<String> = systems.into_iter().map(str::to_owned).collect();
         dict(&[
@@ -1560,7 +1598,7 @@ fn import_takes_a_held_scan_and_its_chosen_systems() {
     assert_eq!(iface.scan_result_reply(&scan).0, "not-found");
     assert_eq!(check(&with(vec!["psx"])).err(), Some(Status::NotFound));
     // A scan that ended failed is no preview to import.
-    let (failed, _) = iface.scans().start("v1", now).unwrap();
+    let (failed, _) = iface.scans().start(&stick(), now).unwrap();
     iface
         .scans()
         .finish(&failed, Summary::ended("failed", "helper-failed"), now);

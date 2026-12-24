@@ -22,17 +22,20 @@ pub enum GameDataStatus {
     NotAllowed,
     /// FixMatch, SetSystem: an import or another change of the collection runs (RUY-1399).
     Busy,
+    /// OpenEntry: the entry is on a drive that is not there (ADR-048 A42 point 7).
+    Unavailable,
     Failed,
 }
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 6] = [
+    pub const ALL: [GameDataStatus; 7] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
         GameDataStatus::Busy,
+        GameDataStatus::Unavailable,
         GameDataStatus::Failed,
     ];
 
@@ -43,6 +46,7 @@ impl GameDataStatus {
             GameDataStatus::NotFound => "not-found",
             GameDataStatus::NotAllowed => "not-allowed",
             GameDataStatus::Busy => "busy",
+            GameDataStatus::Unavailable => "unavailable",
             GameDataStatus::Failed => "failed",
         }
     }
