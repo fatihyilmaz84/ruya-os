@@ -63,8 +63,23 @@ QtObject {
             asked = asked.filter(i => i !== instance)
     }
 
+    // `run` is `instance`, or a game of it: Session1 freezes and thaws a parent's games with it (ADR-041 point 7). Nothing is
+    // of "" (no app in front).
+    function isOf(run, instance) {
+        return instance !== "" && (run === instance || Session.running.some(r => r.instance === run && r.parent === instance))
+    }
+
+    // `instance`, or a game of it, was asked to be frozen: what its Thaw brings back. The sleep marks only the game, as the
+    // Steam client is never frozen (ADR-042), while an X11 game's window counts as Steam's own (its X server's process):
+    // the instance in front can be either of the two (RUY-2258).
+    function holds(instance) {
+        return asked.some(i => isOf(i, instance))
+    }
+
+    // The Thaw brings the games of `instance` back with it: none of them stays in `asked`, or the belt would freeze it again.
     function thaw(instance) {
-        forget(instance)
+        if (holds(instance))
+            asked = asked.filter(i => !isOf(i, instance))
         if (!thawing.includes(instance))
             thawing = thawing.concat([instance])
         Session.thaw(instance)
@@ -72,7 +87,7 @@ QtObject {
 
     // Thaws `instance` if it was frozen here.
     function release(instance) {
-        if (instance !== "" && asked.includes(instance)) {
+        if (holds(instance)) {
             resuming(instance)
             thaw(instance)
         }
@@ -97,7 +112,7 @@ QtObject {
     function adopt(instance) {
         if (!asked.includes(instance))
             asked = asked.concat([instance])
-        if (!overlayOpen && instance === front)
+        if (!overlayOpen && isOf(instance, front))
             sleptInFront(instance)
     }
 

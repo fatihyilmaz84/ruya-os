@@ -178,7 +178,10 @@ private:
     // Sets the record's `frozen`, and its `frozenBy` to `by` ("pause" | "profile" | "sleep"; "" when thawed),
     // with FrozenChanged; a record frozen already keeps its reason.
     void setFrozen(int index, bool frozen, const QString &by);
-    // Freezes (for "pause") or thaws the running children of `parentInstance`, each logged ("freeze <child>").
+    // The Steam client itself, which runs on while its games are frozen (`freeze = never`, ADR-042).
+    bool neverFrozen(int index) const;
+    // Freezes (for "pause") or thaws the running children of `parentInstance`, each that changes logged
+    // ("freeze <child>").
     void setChildrenFrozen(const QString &parentInstance, bool frozen);
 
     ProfileCheck m_knownProfile;

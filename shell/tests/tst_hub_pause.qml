@@ -1304,6 +1304,36 @@ Item {
             wakeAndResume(run, ["freeze " + run.instance])
         }
 
+        // RUY-2258: the sleep freezes a Steam game and never Steam (ADR-042). An X11 game's window counts as Steam's own, a
+        // Wayland game's as the game: both wake to the Hub, and Resume brings the game back for good.
+        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes_data() {
+            return [{ tag: "x11", own: false }, { tag: "wayland", own: true }]
+        }
+        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes(data) {
+            start()
+            const steamId = "com.valvesoftware.Steam"
+            Session.launch(steamId, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === steamId && r.state === "running"), 2000)
+            const steam = Session.running.find(r => r.appId === steamId).instance
+            const game = Session.mockStartChild(steam, "steam:70")
+            tryVerify(() => recordOf(game) !== undefined && recordOf(game).state === "running", 2000)
+            const front = data.own ? game : steam
+            const app = createTemporaryObject(pidAppComponent, host, { appId: steamId, pid: Session.mockPidOf(front) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus && tc.shell.recordOf(app).instance === front, 2000, "the game's window is in front")
+
+            Session.mockSleep()
+            tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000, "the Hub opens over it, on Resume")
+            verify(recordOf(game).frozen && !recordOf(steam).frozen, "the game alone is frozen")
+            verify(tc.shell.appFrozen(tc.shell.recordOf(app)), "its window is a paused game's")
+            Session.mockWake()
+            keyClick(Qt.Key_Return)                          // Resume
+            tryVerify(() => app.activeFocus && !recordOf(game).frozen, 2000, "Resume brings the game back")
+            wait(300)                                        // the belt's turns
+            verify(!recordOf(game).frozen, "and it is not frozen again")
+            compare(Session.mockCalls(), ["freeze " + game, "thaw " + game])
+        }
+
         // A page or Home in front (the Power page's suspend): the game behind it sleeps frozen, no Hub opens,
         // and its Running card resumes it after the wake.
         function test_a_game_behind_home_sleeps_frozen_and_its_card_resumes_it() {

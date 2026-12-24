@@ -273,7 +273,7 @@ FocusScope {
     // brings the game back in front. A game the sleep froze (ADR-051) is adopted into `asked`: frozen here too.
     function appFrozen(record) {
         const run = instanceOfWindow(record)
-        return run ? hubPause.asked.includes(run.instance) : false
+        return run ? hubPause.holds(run.instance) : false
     }
 
     // The app that takes the screen when the front one goes away: the newest shown app that is not
