@@ -174,13 +174,16 @@ QtObject {
     // The shade over it, as Shell draws it under the text bed. Shares of the screen.
     readonly property var homeArt: ({
         scrimClear: 0.75,       // the left-to-right `heroScrim`: clear from here on
-        fadeFrom: 0.55          // the bottom fade, `artCaptionFade` at the foot, starts here
+        fadeFrom: 0.55,         // the bottom fade, `artCaptionFade` at the foot, starts here
+        titleLead: 16           // the bed's top line stands so far over the title's line box, in design px: accents rise out of it
     })
+    // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`.
+    function homeScrimAt(scrim, x) { return scrim.a * Math.max(0, 1 - x / homeArt.scrimClear) }
     // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `past` and `below` as
     // textBedAt. `t` is a theme snapshot.
     function homeShaded(t, art, x, y, past, below) {
         const layer = (c, share) => Qt.rgba(c.r, c.g, c.b, c.a * Math.max(0, share))
-        const scrim = layer(t.heroScrim, 1 - x / homeArt.scrimClear)
+        const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, homeScrimAt(t.heroScrim, x))
         const fade = layer(t.artCaptionFade, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
         const bed = Qt.rgba(t.background.r, t.background.g, t.background.b, textBedAt(past, below))
         return over(bed, over(fade, over(scrim, art)))

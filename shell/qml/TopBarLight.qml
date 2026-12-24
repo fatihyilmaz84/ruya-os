@@ -18,16 +18,13 @@ Item {
     // The wallpaper's dim layer (the theme's ground at the wallpaper's effective dim).
     property real wallpaperDim: 0
 
-    // The hero's left scrim: `heroScrim` at the screen's left edge, clear from this share of its width on.
-    property real scrimWidth: 0
     // The bed under Home's words (HomeBed): with the rows up its upper end reaches the bar.
     property HomeBed bed: null
 
     property int measured: 0          // bumped when ArtPalette has measured the picture behind the bar
 
-    function scrimAt(x) {
-        return scrimWidth > 0 ? Theme.heroScrim.a * Math.max(0, 1 - x / scrimWidth) : 0
-    }
+    // The strength of the hero's left scrim.
+    function scrimAt(x) { return ThemeMath.homeScrimAt(Theme.heroScrim, x) }
 
     // The bed's strength at a place of the frame, where the bed is when nothing moves.
     function bedAt(x, y) {

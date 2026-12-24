@@ -2152,7 +2152,6 @@ FocusScope {
         frame: root
         behind: root.trayBackground()
         wallpaperDim: wallpaperLayer.effectiveDim
-        scrimWidth: ThemeMath.homeArt.scrimClear
         bed: homeBed
     }
     // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own

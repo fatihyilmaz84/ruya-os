@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // The text bed of Home (04 §5.7 "Shade on the artwork", RUY-2218): the kit's TextBed at the words that stand on Home's
-// artwork. Its top is the hero's, its right end that of what the hero draws or of the current row's title, whichever is
+// artwork. Its top line stands a little over the hero's, as accented capitals rise out of the title's line box; its right end that of what the hero draws or of the current row's title, whichever is
 // further. It moves with the column. Where the hero fades out in the rows, the bed goes down to the row's title, which
 // stays.
 TextBed {
@@ -26,7 +26,7 @@ TextBed {
 
     // Its place with the column `lift` of the way up.
     function topAt(lift) {
-        return column.slotAt(lift) - rowLead - (column.heroRoom - rowLead) * column.heroOpacityAt(lift)
+        return column.slotAt(lift) - rowLead - (column.heroRoom + ThemeMath.homeArt.titleLead * u - rowLead) * column.heroOpacityAt(lift)
     }
     function rightAt(lift, heroEnd, rowEnd) {
         return rowEnd + Math.max(0, heroEnd - rowEnd) * column.heroOpacityAt(lift)

@@ -100,18 +100,19 @@ Item {
             DeviceSettings.overscan = data.overscan
             start("", data.h * 16 / 9, data.h)
             const hero = find("heroBlock")
-            checkBed(() => Math.max(heroEnd(), rowEnd()), topOf(hero), "at rest")
+            const heroTop = () => topOf(hero) - 16 * tc.shell.u         // over the title's line box: accents rise out of it
+            checkBed(() => Math.max(heroEnd(), rowEnd()), heroTop(), "at rest")
             keyClick(Qt.Key_Down)
             tryVerify(() => column().lift === 1)
             compare(hero.opacity, data.hero ? 1 : 0)
             if (data.hero)
-                checkBed(() => Math.max(heroEnd(), rowEnd()), topOf(hero), "in the rows")
+                checkBed(() => Math.max(heroEnd(), rowEnd()), heroTop(), "in the rows")
             else
                 checkBed(rowEnd, topOf(find("homeRow_continue")) - 134 * tc.shell.u, "in the rows, the hero gone")
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             tryVerify(() => column().lift === 0)
-            checkBed(() => Math.max(heroEnd(), rowEnd()), topOf(hero), "at rest again")
+            checkBed(() => Math.max(heroEnd(), rowEnd()), heroTop(), "at rest again")
         }
 
         function test_the_bed_ends_with_the_words() {
@@ -119,13 +120,13 @@ Item {
             const hero = find("heroBlock")
             for (const title of ["Go", "Ashen Odyssey", "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"]) {
                 hero.title = title
-                checkBed(() => Math.max(heroEnd(), rowEnd()), topOf(hero), title)
+                checkBed(() => Math.max(heroEnd(), rowEnd()), topOf(hero) - 16 * tc.shell.u, title)
             }
             verify(find("heroTitle").truncated)
             hero.title = "Go"
             find("homeRow_continue").title = "A row whose title is much longer than the hero's buttons are"
             verify(rowEnd() > heroEnd())
-            checkBed(rowEnd, topOf(hero), "the row's title is wider")
+            checkBed(rowEnd, topOf(hero) - 16 * tc.shell.u, "the row's title is wider")
         }
 
         // For another game the bed goes with the fade of the art, it does not jump.
