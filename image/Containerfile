@@ -47,6 +47,7 @@ RUN cd /src/services \
     && install -Dm755 target/release/ruya-romimport /out/usr/libexec/ruya-romimport \
     && install -Dm755 target/release/ruya-romfetch /out/usr/libexec/ruya-romfetch \
     && install -Dm755 target/release/ruya-artvet /out/usr/libexec/ruya-artvet \
+    && install -Dm755 target/release/ruya-saves-agent /out/usr/libexec/ruya-saves-agent \
     && install -Dm755 target/release/ruya-play /out/usr/bin/ruya-play
 # The .play launcher (ADR-038): a static program (glibc with crt-static, static-pie), so the
 # freedesktop runtime branch an app runs on does not matter. It must not use NSS, iconv or dlopen

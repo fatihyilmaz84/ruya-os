@@ -1959,6 +1959,8 @@ dependencies = [
  "ruya-keyfile",
  "ruya-play-format",
  "ruya-play-launch",
+ "ruya-saves",
+ "ruya-saves-format",
  "ruya-seqpacket",
  "ruya-users",
  "ruya-vdf",

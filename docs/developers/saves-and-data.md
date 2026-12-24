@@ -89,7 +89,7 @@ A **slot** is a place that holds one save and is written over: "Slot 1", "Autosa
 
 **Your load screen.** `ruya_saves_list` gives the slots, newest first, without reading their data. Show one with `fits` 0 dimmed, "Made by another version", and one with `damaged` 1 as damaged. `picture_path` is good until that slot is written again.
 
-**Deleting.** `ruya_saves_remove` is final for a save made since your game started: the console will keep older versions only from after a run (**planned**). So ask the player first, with Cancel focused.
+**Deleting.** `ruya_saves_remove` is final for a save made since your game started: the console keeps older versions only from after a run (the Saves app that shows them is **planned**). So ask the player first, with Cancel focused.
 
 **Errors.** Every call returns a negative errno and then leaves the pointer it was to fill NULL.
 
@@ -232,7 +232,8 @@ Apps survive suspend (the console does not stop them): they are frozen right bef
 - **Updates** never touch it. The OS can be updated or rolled back without losing a save.
 - **Uninstall** keeps it by default: the Store's uninstall has an "Also delete my data" switch that starts off, so reinstalling finds the player's progress again. Deleting the data is an explicit choice, and removes only your app's directory (of every profile; the "Keep saves?" wording and a per-profile choice are **planned**, T-215).
 - **Deleting a profile** removes that profile's whole home, including your data in it.
-- **Older versions and a Saves app** (**planned**, [the saves spec](../specs/08-saves.md)): the console will keep the last few versions of your game's saves by itself and show your slots by name and picture. An app whose `data/` is above 1 GiB will get no older versions at first; its slots do not have this limit.
+- **Older versions** ([the saves spec](../specs/08-saves.md)): after your app has ended, the console keeps a version of its changed saves by itself, and the last few of them. Of an app with slots only the slots count, each game by itself: its saves and states together up to 256 MiB, above that its saves alone. Of any other app everything in `data/` and `config/` counts. Above 1 GiB no version is made, nor while space is short.
+- **A Saves app** (**planned**): it will show your slots by name and picture, and the older versions.
 - **Backup and restore to a USB drive** (**planned**, RUY-75): the console will copy `data/` and `config/` of your app (never `cache/`) for a profile into a `.tar.zst` archive with a `manifest.json` (app id, app version, profile name, time, sizes, SHA-256) on the player's drive, and restore it later; it restores only into an installed app and keeps the previous data aside first.
 - **Cloud saves:** not provided by the console. If your game has its own cloud sync, it works over the normal network permission.
 

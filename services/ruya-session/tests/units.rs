@@ -18,3 +18,11 @@ fn the_profile_users_app_slice_carries_the_app_limits() {
         .find(|l| !l.is_empty() && !l.starts_with('#'));
     assert_eq!(header, Some("[Slice]"));
 }
+
+/// The saves agent is run from where the image has it (RUY-146).
+#[test]
+fn the_image_installs_the_saves_agent_where_its_runs_start_it() {
+    let program = ruya_session::spawner::SAVES_AGENT_PROGRAM;
+    let install = format!("install -Dm755 target/release/ruya-saves-agent /out{program}");
+    assert!(repo_file("image/Containerfile").contains(&install));
+}

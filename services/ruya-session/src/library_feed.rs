@@ -127,7 +127,7 @@ fn scan(profile: &str) -> Option<String> {
         "ruya-session: the Steam reader of {profile} took {} ms",
         started.elapsed().as_millis()
     );
-    Some(ran.out)
+    Some(ran.text())
 }
 
 /// Library1's new owners (`NameOwnerChanged`) and its `ProfileScanWanted`, as triggers.

@@ -14,6 +14,7 @@ use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapsho
 use crate::profile_scan::Trigger;
 use crate::rom_play::{ask_play_with, RomLauncher};
 use crate::runner_choice::{ask_within, runner_args_from_library, ASK_LIMIT};
+use crate::saves_runs::{Gate, Launching, STOP_WAIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
 };
@@ -75,6 +76,19 @@ pub async fn wait_while_stopping(
     bound: Duration,
 ) -> bool {
     wait_while(session, bound, |s| s.is_stopping(app_id, profile)).await
+}
+
+/// No version of `app_id`'s saves is made from now on, until the answer is dropped; one that is being made is stopped
+/// and waited for (`saves_runs::STOP_WAIT` at most).
+async fn launching(gate: &Arc<Gate>, app_id: &str, profile: &str) -> Launching {
+    let launching = gate.launching(profile, app_id);
+    if !launching.wait(STOP_WAIT).await {
+        eprintln!(
+            "ruya-session: the version run of {app_id} is still there after {} s, the launch goes on",
+            STOP_WAIT.as_secs()
+        );
+    }
+    launching
 }
 
 /// A change of a running record to announce: it entered `stopping` (`AppStopping`, RUY-1235) or
@@ -623,6 +637,8 @@ pub struct SessionIface {
     /// its checks through its spawn (RUY-1414): a second launch of the same app sees the first
     /// one's run and is "already-running".
     launch_turn: LaunchTurn,
+    /// Keeps the saves agent from reading an app that starts (RUY-146); none in `--session`.
+    saves: Option<Arc<Gate>>,
 }
 
 /// The turns of the freezer, shared by `SessionIface` and `watch_active_profile`.
@@ -638,7 +654,14 @@ impl SessionIface {
             system,
             freezer_turn: Arc::new(async_lock::Mutex::new(())),
             launch_turn: Arc::new(async_lock::Mutex::new(())),
+            saves: None,
         }
+    }
+
+    /// Every launch goes through `gate`: the saves agent makes no version of an app that starts.
+    pub fn with_saves(mut self, gate: Arc<Gate>) -> Self {
+        self.saves = Some(gate);
+        self
     }
 
     /// The freezer's turns, for `watch_active_profile`.
@@ -690,13 +713,14 @@ impl SessionIface {
     /// What every launch does before the core decides: the profiles are read again (system
     /// mode; `Err` when they cannot be, the call's "failed"), and a launch right after a `Stop` of
     /// `app_id` (the app itself, or Steam for a Steam game) waits for the old unit instead of
-    /// failing on its name.
+    /// failing on its name. The version run of its saves is stopped and waited for as well, and none
+    /// begins until the answer is dropped: keep it until the core has the instance.
     async fn before_launch(
         &self,
         app_id: &str,
         profile: &str,
         connection: &Connection,
-    ) -> Result<(), ()> {
+    ) -> Result<Option<Launching>, ()> {
         if self.system {
             match fetch_profile_ids(connection).await {
                 Ok(ids) => lock(&self.session).directory_mut().set(ids),
@@ -707,7 +731,10 @@ impl SessionIface {
             }
         }
         wait_while_stopping(&self.session, app_id, profile, LAUNCH_WAIT).await;
-        Ok(())
+        Ok(match &self.saves {
+            Some(gate) => Some(launching(gate, app_id, profile).await),
+            None => None,
+        })
     }
 
     /// `before_launch`, then the launch arguments: a .play game's runner choice, asked of
@@ -718,13 +745,14 @@ impl SessionIface {
         app_id: &str,
         profile: &str,
         connection: &Connection,
-    ) -> Result<Vec<String>, ()> {
-        self.before_launch(app_id, profile, connection).await?;
-        Ok(if self.system {
+    ) -> Result<(Vec<String>, Option<Launching>), ()> {
+        let launching = self.before_launch(app_id, profile, connection).await?;
+        let args = if self.system {
             runner_args_from_library(connection, profile, app_id).await
         } else {
             Vec::new()
-        })
+        };
+        Ok((args, launching))
     }
 
     /// `Launch(app_id, profile)`, and `LaunchItem` of a Flatpak item: the one launch path
@@ -735,7 +763,8 @@ impl SessionIface {
         profile: &str,
         connection: &Connection,
     ) -> (String, String) {
-        let Ok(launch_args) = self.ready_to_launch(app_id, profile, connection).await else {
+        let ready = self.ready_to_launch(app_id, profile, connection).await;
+        let Ok((launch_args, _launching)) = ready else {
             return ("failed".to_owned(), String::new());
         };
         let _turn = self.launch_turn.lock().await;
@@ -756,6 +785,9 @@ impl SessionIface {
         if !valid_profile_id(profile) {
             return ("invalid".to_owned(), String::new());
         }
+        // Held until the launch is over.
+        let launching = Mutex::new(None);
+        let launching = &launching;
         let launcher = RomLauncher {
             session: &self.session,
             turn: &self.launch_turn,
@@ -767,7 +799,11 @@ impl SessionIface {
                 profile,
                 unix_now(),
                 |item| async move { ask_play_with(connection, profile, &item).await },
-                |app| async move { self.ready_to_launch(&app, profile, connection).await },
+                |app| async move {
+                    let (args, starts) = self.ready_to_launch(&app, profile, connection).await?;
+                    *launching.lock().unwrap_or_else(|e| e.into_inner()) = starts;
+                    Ok(args)
+                },
             )
             .await;
         (status.as_str().to_owned(), instance)
@@ -809,13 +845,10 @@ impl SessionIface {
         match parse_item(item) {
             Some(ItemId::Flatpak(app_id)) => self.launch_app(app_id, profile, connection).await,
             Some(ItemId::Steam(appid)) => {
-                if self
-                    .before_launch(STEAM_APP_ID, profile, connection)
-                    .await
-                    .is_err()
-                {
+                let ready = self.before_launch(STEAM_APP_ID, profile, connection).await;
+                let Ok(_launching) = ready else {
                     return ("failed".to_owned(), String::new());
-                }
+                };
                 let _turn = self.launch_turn.lock().await;
                 let (status, instance) = lock(&self.session).launch_steam_game(
                     appid,
@@ -1095,13 +1128,14 @@ pub fn owner_rule(name: &'static str) -> zbus::Result<MatchRule<'static>> {
 /// announced (`FrozenChanged`). This covers a switch from the Hub or the picker, a sign-out and
 /// the idle lock alike. The signal is only the trigger: the value is read in the freezer's turn
 /// (`follow_active`), and again after `PROFILE_RETRIES` while it cannot be, outside the turn. Every
-/// change, the first value included, also goes to the Steam reader's planner (`scans`, RUY-1056), before
-/// anything is frozen. Runs forever.
+/// change, the first value included, also goes to the Steam reader's planner (`scans`, RUY-1056) and to the
+/// saves agent's gate (`saves`, RUY-146), before anything is frozen. Runs forever.
 pub async fn watch_active_profile(
     connection: Connection,
     session: Shared,
     turn: FreezerTurn,
     scans: Option<Sender<Trigger>>,
+    saves: Option<Arc<Gate>>,
 ) {
     let signals = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -1129,6 +1163,9 @@ pub async fn watch_active_profile(
     let scan = |active: &str| {
         if let Some(scans) = &scans {
             let _ = scans.try_send(Trigger::Active(active.to_owned()));
+        }
+        if let Some(gate) = &saves {
+            gate.signed_in(active);
         }
     };
     // The announcement is made in the turn (`emit`), like Freeze and Thaw do.
@@ -2342,5 +2379,69 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(sessions.is_empty(), "{sessions:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// RUY-146: a Launch stops the version run of its app before anything of the app starts, and no version begins
+    /// until the app has its instance.
+    #[test]
+    fn a_launch_goes_through_the_saves_gate() {
+        use crate::saves_runs::{Ended, Place, RunKind, Trigger as SavesTrigger};
+        use ruya_contract_test::pair::{served, within_a_minute};
+        let (gate, heard) = Gate::new();
+        gate.signed_in("p1");
+        let spawner: DynSpawner = Box::new(FakeSpawner::new().with_app(APP));
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let session = Session::new(spawner, dir, Vec::new()).with_saves(gate.triggers());
+        let shared: Shared = Arc::new(Mutex::new(session));
+        let root = tempfile::tempdir().expect("a folder");
+        let store = FileStore::new(root.path());
+        let usage: SharedUsage = Arc::new(Mutex::new(Tracker::new(store, SystemZone)));
+        let iface = SessionIface::new(shared.clone(), usage, false).with_saves(gate.clone());
+        let place = Place {
+            run: "1".to_owned(),
+            from: ":1.1".to_owned(),
+            profile: "p1".to_owned(),
+            kind: RunKind::Version,
+            app: APP.to_owned(),
+        };
+        let runs = || lock(&shared).running_apps("p1").iter().any(|a| a == APP);
+        let version = gate.begin(place.clone(), runs).expect("nothing runs");
+        within_a_minute(async {
+            let (_service, client) = served(OBJECT_PATH, iface).await;
+            let call = async {
+                let name = Some(BUS_NAME);
+                let reply = client
+                    .call_method(None::<&str>, OBJECT_PATH, name, "Launch", &(APP, "p1"))
+                    .await
+                    .expect("an answer");
+                reply.body().deserialize::<(String, String)>().expect("two")
+            };
+            let agent = async {
+                while !version.is_cancelled() {
+                    async_io::Timer::after(Duration::from_millis(5)).await;
+                }
+                // Its unit still ends: nothing of the app is there before it has.
+                async_io::Timer::after(Duration::from_millis(100)).await;
+                assert!(!runs(), "the app started beside the agent");
+                version.finish(Ended::Cancelled, Vec::new());
+            };
+            let (answer, ()) = futures_lite::future::zip(call, agent).await;
+            assert_eq!(answer.0, "ok");
+        });
+        assert!(runs());
+        assert_eq!(gate.begin(place, runs).err(), Some(Ended::Running));
+        let app = || (("p1".to_owned()), APP.to_owned());
+        let started = || {
+            let (profile, app) = app();
+            SavesTrigger::Started { profile, app }
+        };
+        let (profile, app) = app();
+        let heard: Vec<_> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+        // The stopped run is told with its reason before it, and the launch's end last, when the app is there.
+        assert_eq!(heard[0], SavesTrigger::Active("p1".to_owned()));
+        assert_eq!(heard[1], started());
+        assert!(matches!(heard[2], SavesTrigger::Finished { .. }));
+        assert_eq!(heard[3], started());
+        assert_eq!(heard[4], SavesTrigger::Released { profile, app });
     }
 }

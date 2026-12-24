@@ -16,6 +16,7 @@ use ruya_flatpak::valid_session_app_id;
 use ruya_ids::{valid_entry_id, MAX_PAGE};
 use ruya_jobs::record::Dict;
 use ruya_saves_format::answer::{read_done, read_list};
+use ruya_saves_format::run::Ended;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::OwnedValue;
@@ -320,11 +321,12 @@ enum Of<'a> {
 /// What came of a run, by ruya-session's word and what the agent printed; `None` for a word that is none, or data that
 /// goes with no other word than "done". The data is read off the bus's executor: it may be 32 MiB.
 async fn read_outcome(word: &str, kind: RunKind, data: Vec<u8>) -> Option<Outcome> {
-    if word != "done" && !data.is_empty() {
+    let ended = Ended::from_word(word)?;
+    if ended != Ended::Done && !data.is_empty() {
         return None;
     }
-    Some(match word {
-        "done" => {
+    Some(match ended {
+        Ended::Done => {
             let read = move || match kind {
                 RunKind::List => read_list(&data).map(|list| Outcome::List(Box::new(list))),
                 _ => read_done(&data).map(|done| Outcome::Done(Box::new(done))),
@@ -338,12 +340,11 @@ async fn read_outcome(word: &str, kind: RunKind, data: Vec<u8>) -> Option<Outcom
                 Outcome::Refused
             })
         }
-        "no-data" => Outcome::NoData,
-        "running" => Outcome::Running,
-        "cancelled" => Outcome::Cancelled,
-        "busy" => Outcome::Busy,
-        "failed" => Outcome::Failed,
-        _ => return None,
+        Ended::NoData => Outcome::NoData,
+        Ended::Running => Outcome::Running,
+        Ended::Cancelled => Outcome::Cancelled,
+        Ended::Busy => Outcome::Busy,
+        Ended::Failed => Outcome::Failed,
     })
 }
 
