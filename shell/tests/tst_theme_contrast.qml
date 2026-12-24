@@ -313,6 +313,15 @@ Item {
             }
 
             homeRows(rows, t, ends)
+            // The names below the cards of Home's rows, right of the scrim and the bed (RUY-2229): their top is between y 650 (200 %,
+            // 10 % safe area) and y 925 (100 %, no safe area). The name of a card that the edge cuts is a peek row's text.
+            for (const [name, art] of ends) {
+                for (const y of [650, 710, 775, 830, 868, 925]) {
+                    const ground = ThemeMath.homeShaded(t, art, 1, y / 1080, 0, 0, ThemeMath.homeRowsShade(t.artCaptionFade, y / 1080))
+                    row(rows, "a card's name at y " + y + " over " + name + " art", t.text, ground, 4.5)
+                    row(rows, "a cut card's name at y " + y + " over " + name + " art", faded(t.text, Theme.peekOpacity), ground, 3)
+                }
+            }
 
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {

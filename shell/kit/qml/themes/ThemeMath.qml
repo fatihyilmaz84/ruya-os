@@ -183,18 +183,29 @@ QtObject {
     readonly property var homeArt: ({
         scrimClear: 0.75,       // the left-to-right `heroScrim`: clear from here on
         fadeFrom: 0.55,         // the bottom fade, `artCaptionFade` at the foot, starts here
+        namesGround: 0.69,      // how much of the art the bottom fade and the rows' shade cover together under the names
         titleLead: 16           // the bed's top line stands so far over the title's line box, in design px: accents rise out of it
     })
     // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`.
     function homeScrimAt(scrim, x) { return scrim.a * Math.max(0, 1 - x / homeArt.scrimClear) }
+    // The alpha of the shade that comes with the rows (`background`, RowsShade), from the names below the cards down: what the
+    // bottom fade (`fade`: a theme's `artCaptionFade`) leaves to do for names whose top is at `names`, a share of the screen.
+    function homeRowsShade(fade, names) {
+        const faded = fade.a * Math.max(0, (names - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
+        return Math.max(0, 1 - (1 - homeArt.namesGround) / (1 - faded))
+    }
+    // The same at `y`: it is clear at `title`, the top of the row's title, and whole from `names` on.
+    function homeRowsShadeAt(fade, y, title, names) {
+        return homeRowsShade(fade, names) * Math.max(0, Math.min(1, (y - title) / (names - title)))
+    }
     // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `right` and `below` as
-    // textBedAt. `t` is a theme snapshot.
-    function homeShaded(t, art, x, y, right, below) {
+    // textBedAt, `rows` the alpha of the rows' shade there (homeRowsShadeAt; 0 at rest). `t` is a theme snapshot.
+    function homeShaded(t, art, x, y, right, below, rows) {
         const layer = (c, share) => Qt.rgba(c.r, c.g, c.b, c.a * Math.max(0, share))
         const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, homeScrimAt(t.heroScrim, x))
         const fade = layer(t.artCaptionFade, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
-        const bed = Qt.rgba(t.background.r, t.background.g, t.background.b, textBedAt(x, right, below))
-        return over(bed, over(fade, over(scrim, art)))
+        const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
+        return over(ground(textBedAt(x, right, below)), over(ground(rows ?? 0), over(fade, over(scrim, art))))
     }
 
     // The edge of a ring that lies on a picture (04 §4 "The ring on art"): of the two inks, the one further from the ring.

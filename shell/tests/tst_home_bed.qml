@@ -5,7 +5,7 @@ import RuyaShell
 // The text bed under Home's words (RUY-2218, 04 §5.7 "Shade on the artwork"): the kit's `TextBed`, the one of the game page
 // (tst_page_artwork), at the hero's title, buttons and row title wherever they stand. Its places and what makes it move are
 // here, the contrast in tst_theme_contrast, the top bar's light over it in tst_tray_ink. That the pixels are those sums is
-// measured in `dev.ps1 shots`. Signs in as "Ada" (p2, no PIN).
+// measured in `dev.ps1 shots`. The rows' shade under the names below the cards (RUY-2229) is here too. Signs in as "Ada" (p2, no PIN).
 Item {
     id: host
     width: 1920
@@ -129,6 +129,56 @@ Item {
             checkBed(rowEnd, topOf(hero) - 16 * tc.shell.u, "the row's title is wider")
         }
 
+        // ---- the names below the cards (RUY-2229) ----
+
+        // Every name that shows, where it really stands, to the last card the screen's edge cuts: 4.5:1 over the brightest and the
+        // darkest art on every theme; a card the safe area cuts is drawn at `peekOpacity`, and its name keeps the 3:1 of a peek row.
+        function test_the_names_read_over_any_picture_data() {
+            const rows = []
+            for (const ui of [100, 125, 150, 200])
+                for (const overscan of [0, 0.05, 0.1])
+                    rows.push({ tag: ui + " %, safe area " + overscan * 100 + " %", ui: ui, overscan: overscan })
+            return rows
+        }
+        function test_the_names_read_over_any_picture(data) {
+            Display.setUiScale(data.ui)
+            DeviceSettings.overscan = data.overscan
+            start()
+            const shade = find("homeRowsShade"), bed = find("homeBed"), row = find("homeRow_continue"), list = find("homeCards_continue")
+            compare(shade.visible, false, "nothing of it at rest")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1 && bed.textRight === bed.settledRight)
+            waitForRendering(tc.shell)
+            compare(shade.opacity, 1)
+            const w = tc.shell.width, h = tc.shell.height, u = tc.shell.u
+            const cards = list.contentItem.children.filter(c => c instanceof CoverCard && c.visible && rightOf(c, 0) < w && rightOf(c, c.width) > 0)
+            verify(cards.length >= 4, "cards: " + cards.length)
+            const titleTop = topOf(row) / h
+            const weak = []
+            for (const card of cards) {
+                const label = findChild(card, "artCardTitle"), y = topOf(label) / h
+                verify(y * h >= shade.namesTop - 0.5 || card.focused, "the shade is whole at the names")
+                const cut = card.opacity < 1
+                for (const x of [Math.max(0, rightOf(label, 0)), Math.min(w, rightOf(label, label.width))]) {
+                    for (const key of Themes.keys) {
+                        const t = Themes.snapshot(Themes.byKey(key))
+                        for (const art of [Qt.rgba(1, 1, 1, 1), Qt.rgba(0, 0, 0, 1)]) {
+                            const rows = ThemeMath.homeRowsShadeAt(t.artCaptionFade, y, titleTop, shade.namesTop / h)
+                            const ground = ThemeMath.homeShaded(t, art, x / w, y, bed.textRight / w, (y * h - bed.textTop) / u, rows)
+                            const ratio = ThemeMath.contrast(Qt.alpha(t.text, cut ? Theme.peekOpacity : 1), ground)
+                            if (ratio < (cut ? 3 : 4.5))
+                                weak.push(ratio.toFixed(2) + " on " + key + " at x " + Math.round(x))
+                        }
+                    }
+                }
+            }
+            compare(weak.join("; "), "")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => column().lift === 0)
+            compare(shade.visible, false, "it goes with the rows")
+        }
+
         // For another game the bed goes with the fade of the art, it does not jump.
         function test_the_bed_changes_as_the_art_fades() {
             start()
@@ -173,14 +223,15 @@ Item {
         function test_zz_screenshots_data() {
             const rows = []
             for (const [picture, theme] of [["snapwhite", "aurora"], ["snapblack", "daylight"], ["playhero", "dreamglass"]])
-                for (const [w, h] of [[1920, 1080], [3840, 2160]])
-                    rows.push({ tag: picture + "-" + theme + "-" + h + "p", picture: picture, theme: theme, w: w, h: h })
+                for (const [w, h, ui] of [[1920, 1080, 100], [3840, 2160, 100], [1920, 1080, 125], [1920, 1080, 200]])
+                    rows.push({ tag: picture + "-" + theme + "-" + h + "p" + (ui > 100 ? "-" + ui : ""), picture: picture, theme: theme, w: w, h: h, ui: ui })
             return rows
         }
         function test_zz_screenshots(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.theme = data.theme
+            Display.setUiScale(data.ui)
             start("covers:" + artFixtures, data.w / Screen.devicePixelRatio, data.h / Screen.devicePixelRatio)
             tryCompare(Theme, "mix", 1, 3000)
             find("heroBlock").title = "Ashen Odyssey"
@@ -191,7 +242,13 @@ Item {
                 showArt(data.picture)
                 wait(900)
                 grabImage(tc.shell).save(shotsDir + "/home-bed-" + place + data.tag + ".png")
-                if (place === "") {         // the same without the bed, to compare
+                if (place !== "") {         // the same without the rows' shade, to compare
+                    const shade = find("homeRowsShade")
+                    shade.visible = false
+                    wait(100)
+                    grabImage(tc.shell).save(shotsDir + "/home-names-none-" + data.tag + ".png")
+                    shade.visible = true
+                } else {                    // the same without the bed, to compare
                     const bed = find("homeBed")
                     bed.opacity = 0
                     wait(100)
@@ -225,11 +282,12 @@ Item {
                 image.save(shotsDir + "/home-bed-shade-" + place + "-" + data.tag + ".png")
                 // Clear of the top bar and its shadow, and of the hint shade.
                 for (const x of [20, 60, 700, 1000, 1300, 1500, 1880]) {
-                    for (const y of [20, 230, 300, 420, 500, 640, 720]) {
+                    for (const y of [20, 230, 300, 420, 500, 640, 720, 860]) {
                         const px = Math.floor(x * k), py = Math.floor(y * k)
                         const cx = (px + 0.5) / image.width, cy = (py + 0.5) / image.height
                         const right = bed.textRight / tc.shell.width, below = (cy * tc.shell.height - bed.textTop) / tc.shell.u
-                        const want = ThemeMath.homeShaded(Theme, art, cx, cy, right, below), got = image.pixel(px, py)
+                        const rows = place === "rows" ? ThemeMath.homeRowsShadeAt(Theme.artCaptionFade, cy, column().rowsTop / tc.shell.height, find("homeRowsShade").namesTop / tc.shell.height) : 0
+                        const want = ThemeMath.homeShaded(Theme, art, cx, cy, right, below, rows), got = image.pixel(px, py)
                         verify(Math.abs(got.r - want.r) < 0.012 && Math.abs(got.g - want.g) < 0.012 && Math.abs(got.b - want.b) < 0.012,
                                place + " at " + x + "," + y + ": " + got + ", wanted " + want)
                         fuzzyCompare(light.bedAt(cx, cy), ThemeMath.textBedAt(cx, right, below), 0.0001)

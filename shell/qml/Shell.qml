@@ -2086,9 +2086,14 @@ FocusScope {
                 showB = !showB
             }
 
-            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1), and the bed
-            // under the words (04 §5.7). ThemeMath.homeShaded is their sum, for the contrast gate.
+            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1), the shade
+            // that comes with the rows for the names, and the bed under the words (04 §5.7). ThemeMath.homeShaded is their sum, for the contrast gate.
             HeroShade { anchors.fill: parent }
+            RowsShade {
+                objectName: "homeRowsShade"
+                anchors.fill: parent
+                column: homeColumn
+            }
             HomeBed {
                 id: homeBed
                 objectName: "homeBed"

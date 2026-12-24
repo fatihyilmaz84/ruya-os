@@ -46,6 +46,7 @@ Item {
         }
         function cleanup() {
             Display.setUiScale(100)
+            DeviceSettings.theme = "dreamglass"
             DeviceSettings.overscan = 0.05
             DeviceSettings.language = "en"
             DeviceSettings.reducedMotion = false
@@ -746,6 +747,30 @@ Item {
             for (let i = 0; i < 20 && !part(name).activeFocus; ++i)
                 keyClick(Qt.Key_Down)
             verify(part(name).activeFocus, name)
+        }
+
+        // The longest name over the hardest pictures and an ordinary one (RUY-2232).
+        function test_zz_screenshots_words_data() {
+            const rows = []
+            for (const [picture, theme] of [["snapwhite", "aurora"], ["snapblack", "daylight"], ["playhero", "dreamglass"]])
+                for (const ui of [100, 125, 150, 200])
+                    rows.push({ tag: picture + "-" + theme + "-" + ui, picture: artFixtures + "/" + picture + ".png", theme: theme, ui: ui })
+            return rows
+        }
+        function test_zz_screenshots_words(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = data.theme
+            Display.setUiScale(data.ui)
+            start()
+            tryCompare(Theme, "mix", 1, 3000)
+            open({ appId: "org.example.Racer" })
+            part("detailHeader").title = "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
+            const artwork = find("detailArtwork")
+            artwork.picture = data.picture
+            tryVerify(() => findChild(artwork, "pageArtPictures").shown === CoverArt.urlOf(data.picture) && artwork.presence === 1, 20000)
+            wait(1100)
+            grabImage(tc.shell).save(shotsDir + "/game-words-" + data.tag + ".png")
         }
 
         function test_zz_screenshots_data() {

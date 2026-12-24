@@ -235,6 +235,7 @@ qt_add_qml_module(ruyashell
         qml/HomeBed.qml
         qml/HomeColumn.qml
         qml/HomeRow.qml
+        qml/RowsShade.qml
         qml/HomeRowModel.qml
         qml/HomeReorder.qml
         qml/HomePane.qml
