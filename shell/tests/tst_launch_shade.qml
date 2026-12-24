@@ -55,13 +55,22 @@ Item {
             tryVerify(() => findChild(tc.shell, "homePlay").activeFocus, 2000, "Play takes the focus after sign-in")
         }
         // The launch splash as Shell.launchApp() sets it up; it stays, as no window comes.
-        function launch(title, picture) {
-            tc.shell.launchState = { appId: "org.example.Racer", item: "", title: title, picture: picture, pixelArt: false,
+        function launch(title, picture, pixelArt) {
+            tc.shell.launchState = { appId: "org.example.Racer", item: "", title: title, picture: picture, pixelArt: pixelArt,
                                      profile: "p2", ok: true, instance: "", slow: false, restore: null, started: false }
             const splash = findChild(tc.shell, "launchSplash")
             tryCompare(splash, "opacity", 1, 5000)
             tryVerify(() => findChild(splash, "launchArt").pictureReady, tc.decodeMs)
             return splash
+        }
+
+        // The closing screen in its place, as Shell.startClose() sets it up; it stays, as no game ends.
+        function close(title, picture, pixelArt, stuck) {
+            tc.shell.closeState = { instance: "", appId: "org.example.Racer", title: title, picture: picture, pixelArt: pixelArt,
+                                    stuck: stuck, killing: false }
+            tc.shell.launchState = null
+            const splash = findChild(tc.shell, "launchSplash")
+            tryVerify(() => splash.closing && splash.opacity === 1 && splash.offersForceQuit === stuck)
         }
 
         // The states of a launch and of a close, from the fewest lines to the most.
@@ -141,12 +150,9 @@ Item {
         function test_the_splash_fades_out_as_it_was(data) {
             start()
             const picture = artFixtures + "/playhero.png"
-            const splash = launch("Ashen Odyssey", picture)
-            if (data.closing) {
-                tc.shell.startClose("no-such-instance", "", "Ashen Odyssey", { picture: picture, pixelArt: false })
-                tc.shell.launchState = null
-                tryVerify(() => splash.closing && splash.opacity === 1)
-            }
+            const splash = launch("Ashen Odyssey", picture, false)
+            if (data.closing)
+                close("Ashen Odyssey", picture, false, false)
             const bed = findChild(splash, "launchBed"), status = findChild(splash, "launchStatus")
             const now = () => [splash.title, splash.picture, status.text, bed.textRight, bed.textTop].join()
             const was = now()
@@ -181,13 +187,11 @@ Item {
             start()
             tryCompare(Theme, "mix", 1, 3000)
             const picture = artFixtures + "/" + data.picture + ".png"
-            const splash = launch("Ashen Odyssey", picture)
+            const pixelArt = data.picture.startsWith("snap")        // over the whole screen; a wide file of one colour is not at hand
+            launch("Ashen Odyssey", picture, pixelArt)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/launch-shade-" + data.tag + ".png")
-            tc.shell.startClose("no-such-instance", "", "The Extraordinarily Long Adventures of the Lighthouse Keeper", { picture: picture, pixelArt: false })
-            tc.shell.launchState = null
-            tc.shell.closeState = Object.assign({}, tc.shell.closeState, { stuck: true })
-            tryVerify(() => splash.offersForceQuit)
+            close("The Extraordinarily Long Adventures of the Lighthouse Keeper", picture, pixelArt, true)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/launch-shade-stuck-" + data.tag + ".png")
         }
