@@ -53,7 +53,7 @@ public:
     void cancel(const QString &key) override;
     void readDeveloperMode() override;
     void requestDeveloperMode(bool on, bool adminApproved) override;
-    void listJobs() override;
+    void listJobs() override { listJobsDelayed(0); }
 
     // Tests only.
     void reset();
@@ -80,6 +80,9 @@ public:
     void failNext() { m_failNext = true; }
     // The service went away: running and queued jobs vanish without a JobFinished.
     void loseService();
+    // A ListJobs answered (the table as it is now) after `ms`, and one that fails.
+    void listJobsDelayed(int ms);
+    void listJobsFailing();
     // The service is back: read the sources and the job table again.
     void regainService();
     // The shell restarted: its own bookkeeping of jobs is gone, the service's jobs run on, and the
@@ -122,6 +125,8 @@ private:
     static QString manifestIdOf(const QString &appId);
     const Fixture *fixtureOf(const QString &manifestId) const;
     QList<StoreJob> jobTable() const;
+    // The record of the unfinished job at `index` of m_jobs.
+    StoreJob recordAt(int index) const;
 
     QList<Job> m_jobs; // the first runs
     QList<StoreJob> m_finishedJobs;

@@ -39,7 +39,7 @@ public:
     // The request failed. A failure is an outcome too: a reply to an older request after it is stale.
     void listFailed(quint64 request)
     {
-        m_seq.accept(request);
+        m_seq.fail(request);
         end(request);
     }
 
@@ -58,6 +58,13 @@ public:
         end(request);
         return fresh;
     }
+
+    // The service went away with its table: an answer still on its way is stale.
+    void lose() { m_seq.lose(); }
+
+    // Whether the newest request was answered (RequestSequence::known), and whether that changed since last asked.
+    bool known() const { return m_seq.known(); }
+    bool takeKnownChange() { return m_seq.takeKnownChange(); }
 
 private:
     struct Logged

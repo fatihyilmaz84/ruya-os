@@ -25,6 +25,13 @@ class Session : public SessionSignals
     QML_SINGLETON
 
     Q_PROPERTY(QVariantList running READ running NOTIFY runningChanged)
+    // Whether `running` is what the service says: true when the newest read of the list was answered; false before the
+    // first answer, while a read is open, after a failed one and when the service is lost (`running` keeps its records).
+    Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
+    // `known` is false only because the shell reads a known list again after an app started or exited: the answer is on
+    // its way, and a surface need not say that it does not know. False again when that read ends: with its answer, or with
+    // its failure, also when another one was sent meanwhile (a service that hangs: the D-Bus call's own timeout, 25 s), and from a refresh() on.
+    Q_PROPERTY(bool catchingUp READ isCatchingUp NOTIFY knownChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
 public:
@@ -34,7 +41,12 @@ public:
     static Session *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
     QVariantList running() const { return m_running; }
+    bool isKnown() const { return m_known; }
+    bool isCatchingUp() const { return m_catchingUp; }
     bool isMock() const { return m_backend->isMock(); }
+
+    // Reads the running list again (ListRunning); `known` says when it is answered.
+    Q_INVOKABLE void refresh();
 
     // Results arrive with launchFinished / stopFinished; the app itself with appStarted.
     Q_INVOKABLE void launch(const QString &appId, const QString &profile);
@@ -100,6 +112,12 @@ public:
     // A ListRunning reply computed now reaches this client after `ms` (RUY-1238): the race of a reply that
     // crosses a stop, whose "running" overwrites the "stopping" AppStopping set until the next refresh.
     Q_INVOKABLE void mockListRunningLate(int ms);
+    // Every ListRunning from now on fails after `ms` (a service that hangs, or refuses at once with 0); a negative number:
+    // it answers again (also after mockReset).
+    Q_INVOKABLE void mockListRunningTimesOut(int ms);
+    // The service's name goes (its apps run on) and comes back.
+    Q_INVOKABLE void mockServiceLost();
+    Q_INVOKABLE void mockServiceRegained();
     // logind's PrepareForSleep(true) as ruya-session follows it (ADR-051): every running app is frozen
     // ("freeze <instance>", FrozenChanged(instance, true, "sleep")); Thaw, Launch and LaunchItem answer
     // "sleeping" until mockWake (PrepareForSleep(false)), which thaws nothing. mockReset wakes it too.
@@ -114,12 +132,21 @@ signals:
     // The Session1 signals (launchFinished ... appExited) are SessionSignals', declared once for the backend
     // and this facade (RUY-1242).
     void runningChanged();
+    // `known` or `catchingUp` changed.
+    void knownChanged();
 
 private:
     // Sets `values` (key: value) of the running record of `instance` in place, all at once (one
     // runningChanged when any changed).
     void setRecordValues(const QString &instance, const QVariantMap &values);
 
+    // Reads the list again after an app started or exited (`catchingUp`).
+    void catchUp();
+    void syncKnown();
+
     std::unique_ptr<SessionBackend> m_backend;
     QVariantList m_running;
+    bool m_known = false;
+    bool m_catchingUp = false;
+    bool m_followUp = false; // the open read is a catchUp() after a known list
 };

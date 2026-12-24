@@ -125,6 +125,9 @@ public:
     quint64 listSent();
     void listFailed(quint64 request);
     void listAnswered(quint64 request, QList<StoreJob> jobs);
+    // Whether the newest ListJobs was answered: false before the first answer, while one is open, after a failure and
+    // after lose().
+    bool known() const { return m_list.known(); }
 
 signals:
     // A tracked job that is not finished changed (queued, running, paused; its numbers moved).
@@ -133,6 +136,8 @@ signals:
     void recordChanged(const StoreJob &record);
     void jobFinished(const QString &appId, const QString &status);
     void jobsListed(const QList<StoreJob> &jobs);
+    // known() changed; after a list, once its jobs are announced.
+    void knownChanged();
 
 private:
     struct Signal
@@ -145,6 +150,7 @@ private:
 
     void replay(const QString &job, const QString &app);
     void endCall();
+    void announceKnown();
 
     QHash<QString, QString> m_apps;             // tracked job id -> app id
     QHash<QString, QList<Signal>> m_early;      // signals of unknown jobs while a call is unanswered

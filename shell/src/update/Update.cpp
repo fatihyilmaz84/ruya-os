@@ -12,24 +12,34 @@ Update::Update(std::unique_ptr<UpdateBackend> backend, QObject *parent)
         const bool becameStaged = status.state == QLatin1String("staged") && m_status.state != status.state;
         const bool pendingChanged = (status.restartAt > 0) != (m_status.restartAt > 0);
         m_status = status;
-        m_known = true;
+        m_ready = true;
         emit statusChanged();
         if (pendingChanged)
             emit restartPendingChanged();
         if (becameStaged)
             emit stagedReady(status.staged);
     });
-    connect(m_backend.get(), &UpdateBackend::jobChanged, this, [this](const QVariantMap &job) {
-        if (job == m_job)
-            return;
-        m_job = job;
-        emit jobChanged();
-    });
+    connect(m_backend.get(), &UpdateBackend::jobChanged, this, &Update::setJob);
+    connect(m_backend.get(), &UpdateBackend::jobKnownChanged, this, &Update::knownChanged);
+    connect(m_backend.get(), &UpdateBackend::serviceLost, this, [this] { setJob({}); });
     connect(m_backend.get(), &UpdateBackend::requestFinished, this, &Update::requestFinished);
     m_backend->refresh();
 }
 
 Update::~Update() = default;
+
+void Update::setJob(const QVariantMap &job)
+{
+    if (job == m_job)
+        return;
+    m_job = job;
+    emit jobChanged();
+}
+
+void Update::refreshJob()
+{
+    m_backend->refreshJob();
+}
 
 Update *Update::create(QQmlEngine *, QJSEngine *)
 {
@@ -101,6 +111,30 @@ void Update::mockRefreshDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockUpdateBackend *>(m_backend.get()))
         mock->refreshDelayed(ms);
+}
+
+void Update::mockRefreshJobDelayed(int ms)
+{
+    if (auto *mock = qobject_cast<MockUpdateBackend *>(m_backend.get()))
+        mock->refreshJobDelayed(ms);
+}
+
+void Update::mockRefreshJobFailing()
+{
+    if (auto *mock = qobject_cast<MockUpdateBackend *>(m_backend.get()))
+        mock->refreshJobFailing();
+}
+
+void Update::mockServiceLost()
+{
+    if (auto *mock = qobject_cast<MockUpdateBackend *>(m_backend.get()))
+        mock->loseService();
+}
+
+void Update::mockServiceRegained()
+{
+    if (auto *mock = qobject_cast<MockUpdateBackend *>(m_backend.get()))
+        mock->regainService();
 }
 
 int Update::mockPendingReplies() const

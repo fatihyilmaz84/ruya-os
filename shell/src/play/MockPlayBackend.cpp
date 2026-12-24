@@ -428,6 +428,7 @@ void MockPlayBackend::startJob(const QString &op, const QString &key, const QStr
     m_jobs.append(job);
     jobBook().track(job.jobId, key); // as the D-Bus client does once the call is answered
     answerLater(op, key, QStringLiteral("ok"));
+    jobBook().onChanged(recordAt(int(m_jobs.size()) - 1)); // the service says so when a job is queued
     if (!m_paused && !m_timer.isActive())
         m_timer.start();
 }
@@ -687,22 +688,34 @@ void MockPlayBackend::finish(const Job &job, const QString &status, const QStrin
 QList<StoreJob> MockPlayBackend::jobTable() const
 {
     QList<StoreJob> out = m_finishedJobs;
-    for (int i = 0; i < m_jobs.size(); ++i) {
-        const Job &j = m_jobs.at(i);
-        const bool running = i == 0 && !m_paused;
-        const bool started = j.percent > 0;
-        out.append({j.jobId, j.key, j.kind, running || started ? QStringLiteral("running") : QStringLiteral("queued"),
-                    QString(), QString(), uint(j.percent), started ? phaseOf(j) : QString(), j.name,
-                    QStringLiteral("play")});
-    }
+    for (int i = 0; i < m_jobs.size(); ++i)
+        out.append(recordAt(i));
     return out;
 }
 
-void MockPlayBackend::listJobs()
+StoreJob MockPlayBackend::recordAt(int index) const
+{
+    const Job &j = m_jobs.at(index);
+    const bool running = j.percent > 0; // the service starts a job a moment after it queued it
+    StoreJob record{j.jobId, j.key, j.kind, running ? QStringLiteral("running") : QStringLiteral("queued"),
+                    QString(), QString(), uint(j.percent), running ? phaseOf(j) : QString(), j.name,
+                    QStringLiteral("play")};
+    if (!running)
+        record.position = uint(index + (m_jobs.first().percent > 0 ? 0 : 1));
+    return record;
+}
+
+void MockPlayBackend::listJobsDelayed(int ms)
 {
     const quint64 request = jobBook().listSent();
     const QList<StoreJob> table = jobTable();
-    QTimer::singleShot(0, this, [this, request, table] { jobBook().listAnswered(request, table); });
+    QTimer::singleShot(ms, this, [this, request, table] { jobBook().listAnswered(request, table); });
+}
+
+void MockPlayBackend::listJobsFailing()
+{
+    const quint64 request = jobBook().listSent();
+    QTimer::singleShot(0, this, [this, request] { jobBook().listFailed(request); });
 }
 
 void MockPlayBackend::pauseJobs(bool paused)

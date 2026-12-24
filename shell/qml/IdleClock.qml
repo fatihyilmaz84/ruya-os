@@ -9,8 +9,8 @@ import RuyaShell
 //   - `idleSeconds`: time since the last input. What the update service's report, the controller
 //     idle rule and the play ledger are based on.
 //   - `quietSeconds`: the same, but time during which something holds the console awake (an
-//     `IdleInhibit` reason: an app's Wayland idle-inhibitor, a Store job, an update being fetched,
-//     audio playing) counts as activity. The countdown of the stages below runs on this one, so
+//     `IdleInhibit` reason: an app's Wayland idle-inhibitor, a job of the Store,
+//     of a `.play` package or of a ROM import, an update being fetched, audio playing) counts as activity. The countdown of the stages below runs on this one, so
 //     "nothing idles while something is going on" is a single rule. One exception (RUY-562):
 //     audio holds "screen off" and "sleep" but not the saver, which runs on its own countdown
 //     (`lastSaverBusyMs`) that every holder but audio keeps at zero.
@@ -301,13 +301,13 @@ QtObject {
 
     // ---- what holds the console awake (other than apps' idle-inhibitors, which the compositor adds) ----
     function syncHolds() {
-        IdleInhibit.setHeld("job", Object.keys(Store.jobs).length > 0)
+        IdleInhibit.setHeld("job", RunningWork.jobs.some(j => j.service !== "update"))
         IdleInhibit.setHeld("update", Update.state === "checking" || Update.state === "downloading")
         IdleInhibit.setHeld("audio", Audio.playing)
     }
 
-    readonly property Connections storeWatch: Connections {
-        target: Store
+    readonly property Connections workWatch: Connections {
+        target: RunningWork
         function onJobsChanged() { clock.syncHolds() }
     }
     readonly property Connections updateWatch: Connections {

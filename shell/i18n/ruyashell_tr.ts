@@ -6378,7 +6378,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+50"/>
         <source>Power</source>
         <translation>Güç</translation>
     </message>
@@ -7363,6 +7363,96 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>RunningWork</name>
+    <message>
+        <location filename="../qml/RunningWork.qml" line="+60"/>
+        <source>Something may still be running.</source>
+        <translation>Hâlâ çalışan bir şey olabilir.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+13"/>
+        <source>%n apps are open. Unsaved progress may be lost.</source>
+        <translation>
+            <numerusform>%n uygulama açık. Kaydedilmemiş ilerleme kaybolabilir.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>An app is open. Unsaved progress may be lost.</source>
+        <translation>Açık bir uygulama var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Another profile has an app open. Unsaved progress may be lost.</source>
+        <translation>Başka bir profilin açık uygulaması var. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 is open. Unsaved progress may be lost.</source>
+        <translation>%1 açık. Kaydedilmemiş ilerleme kaybolabilir.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Several tasks are running. They wait until the console wakes.</source>
+        <translation>Birkaç iş sürüyor. Konsol uyanana kadar beklerler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Several tasks are running and have to start again.</source>
+        <translation>Süren birkaç işin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>A download is running. It waits until the console wakes.</source>
+        <translation>Bir indirme sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A download is running and has to start again.</source>
+        <translation>Süren indirmenin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An installation is running. It waits until the console wakes.</source>
+        <translation>Bir kurulum sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An installation is running and has to start again.</source>
+        <translation>Süren kurulumun baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An import is running. It waits until the console wakes.</source>
+        <translation>Bir içe aktarma sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An import is running and has to start again.</source>
+        <translation>Süren içe aktarmanın baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An update is downloading. It waits until the console wakes.</source>
+        <translation>Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An update is downloading. It goes on later.</source>
+        <translation>Bir güncelleme indiriliyor. Daha sonra devam eder.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>A task is running. It waits until the console wakes.</source>
+        <translation>Bir iş sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A task is running and has to start again.</source>
+        <translation>Süren bir işin baştan başlaması gerekecek.</translation>
+    </message>
+</context>
+<context>
     <name>ScreenSaver</name>
     <message>
         <location filename="../qml/ScreenSaver.qml" line="+57"/>
@@ -7781,7 +7871,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1068"/>
+        <location filename="../qml/Shell.qml" line="+1086"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7998,7 +8088,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+262"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -8008,7 +8098,7 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-325"/>
+        <location line="-326"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -8052,7 +8142,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+248"/>
+        <location line="+249"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>

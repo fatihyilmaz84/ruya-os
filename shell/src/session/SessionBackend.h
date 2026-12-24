@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RequestSequence.h"
 #include "SessionSignals.h"
 
 #include <QList>
@@ -61,7 +62,45 @@ public:
     // The running instance a process (a window's client) belongs to (T-459).
     virtual void instanceOfPid(int pid) = 0;
 
+    // Whether the newest refresh() was answered and the service is still there.
+    bool runningKnown() const { return m_listSeq.known(); }
+    // Whether a refresh() has no answer yet, with none failed since the last answer.
+    bool runningAwaited() const { return m_listSeq.open() && !m_listSeq.failed(); }
+
 signals:
     // The list of running apps (the Session1 signals are SessionSignals').
     void runningListed(const QList<RunningApp> &apps);
+    // A ListRunning was sent, answered or failed, or the service was lost: runningKnown() and runningAwaited() may differ
+    // (after runningListed).
+    void listingChanged();
+
+protected:
+    // ListRunning's replies can arrive out of order: each request is numbered when it is sent, and only the newest
+    // outcome so far counts (RequestSequence.h).
+    quint64 beginListing()
+    {
+        const quint64 request = m_listSeq.begin();
+        emit listingChanged();
+        return request;
+    }
+    void deliverListing(quint64 request, const QList<RunningApp> &apps)
+    {
+        if (m_listSeq.accept(request))
+            emit runningListed(apps);
+        emit listingChanged();
+    }
+    void failListing(quint64 request)
+    {
+        m_listSeq.fail(request);
+        emit listingChanged();
+    }
+    // The service's bus name lost its owner: what it said is no longer known. The apps may well run on.
+    void loseListing()
+    {
+        m_listSeq.lose();
+        emit listingChanged();
+    }
+
+private:
+    RequestSequence m_listSeq;
 };

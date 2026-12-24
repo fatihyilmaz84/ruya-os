@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JobQueue.h"
 #include "PlayBackend.h"
 
 #include <QHash>
@@ -31,6 +32,14 @@ class Play : public QObject
     // jobFinished(key, "failed"); when it is back, its job table replaces this map and a job that
     // ended otherwise gets a second jobFinished with the real result (as the Store does).
     Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
+    // Every job the service has queued or running, whoever started it: the running one first, then the queued ones by
+    // position. The records are the Store's `queue`'s (StoreJob::toVariant; `appId` is the job's key), emptied when the
+    // service is lost and replaced by its job table when it is back.
+    Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
+    // Whether `jobs` and `queue` are what the service says: true when the newest read of its job table was answered;
+    // false before the first answer, while a read is open, after a failed one and when the service is lost.
+    // (`available` follows the sources too.)
+    Q_PROPERTY(bool known READ isKnown NOTIFY knownChanged)
     // The keys (path or app id) of this session's calls that are not over: sent and not answered yet, or accepted
     // and their job not finished. A page offers no second call for a key in it (a job reports progress only later).
     Q_PROPERTY(QStringList inFlight READ inFlight NOTIFY inFlightChanged)
@@ -48,6 +57,8 @@ public:
 
     QVariantList sources() const { return m_sources; }
     QVariantMap jobs() const { return m_jobs; }
+    QVariantList queue() const { return m_queue.toVariant(); }
+    bool isKnown() const { return m_backend->jobsKnown(); }
     QStringList inFlight() const;
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
@@ -75,6 +86,8 @@ public:
     Q_INVOKABLE bool isPlayApp(const QString &appId) const;
     Q_INVOKABLE void cancel(const QString &key);
     Q_INVOKABLE void refreshSources();
+    // Reads the job table again (ListJobs); `known` says when it is answered.
+    Q_INVOKABLE void refreshJobs();
     // answered("developer-mode", "", status): "ok", "forbidden" (adminApproved false) or "failed".
     Q_INVOKABLE void setDeveloperMode(bool on, bool adminApproved);
 
@@ -96,6 +109,9 @@ public:
     Q_INVOKABLE void mockFailNext();
     Q_INVOKABLE void mockServiceLost();
     Q_INVOKABLE void mockServiceRegained();
+    // A read of the job table whose answer (the table as it is now) comes after `ms`, and one that fails.
+    Q_INVOKABLE void mockListJobsDelayed(int ms);
+    Q_INVOKABLE void mockListJobsFailing();
     // The shell restarted while jobs ran: the facade forgets which job is whose and reads the service's table.
     Q_INVOKABLE void mockRestartShell();
     // The mock drive's path of a fixture ("starhopper", "pixelforest.play.zip", ...).
@@ -104,6 +120,8 @@ public:
 signals:
     void sourcesChanged();
     void jobsChanged();
+    void queueChanged();
+    void knownChanged();
     void inFlightChanged();
     void availableChanged();
     void developerModeChanged();
@@ -137,6 +155,7 @@ private:
     QHash<QString, JobInfo> m_listed;
     QVariantList m_sources;
     QVariantMap m_jobs;
+    JobQueue m_queue; // every job not finished (`queue`)
     // Keys whose job was given up as failed when the service was lost -> the service's job id.
     QHash<QString, QString> m_lost;
     bool m_available = false;

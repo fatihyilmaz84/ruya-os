@@ -80,7 +80,30 @@ void MockUpdateBackend::resume()
 void MockUpdateBackend::refresh()
 {
     publish();
-    publishJob();
+    refreshJob();
+}
+
+void MockUpdateBackend::refreshJobDelayed(int ms)
+{
+    const quint64 request = beginJobRequest();
+    const QVariantMap copy = jobRecord();
+    QTimer::singleShot(ms, this, [this, request, copy] { deliverJob(request, copy); });
+}
+
+void MockUpdateBackend::refreshJobFailing()
+{
+    const quint64 request = beginJobRequest();
+    QTimer::singleShot(0, this, [this, request] { failJob(request); });
+}
+
+void MockUpdateBackend::loseService()
+{
+    m_timer.stop();
+    if (m_jobState == JobRunning)
+        m_jobState = JobPaused;
+    if (isRunning())
+        m_status.state = IdleState;
+    UpdateBackend::loseService();
 }
 
 bool MockUpdateBackend::isRunning() const
@@ -138,9 +161,7 @@ QVariantMap MockUpdateBackend::jobRecord() const
 
 void MockUpdateBackend::publishJob()
 {
-    const quint64 request = beginJobRequest();
-    const QVariantMap copy = jobRecord();
-    QTimer::singleShot(0, this, [this, request, copy] { deliverJob(request, copy); });
+    QTimer::singleShot(0, this, [this, copy = jobRecord()] { signalJob(copy); });
 }
 
 void MockUpdateBackend::finish(const QString &method, const QString &status)

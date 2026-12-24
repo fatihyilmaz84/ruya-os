@@ -55,9 +55,15 @@ UpdateStatus toStatus(const QVariantMap &d)
 DBusUpdateBackend::DBusUpdateBackend(QObject *parent)
     : UpdateBackend(parent)
     , m_bus(chooseBus())
-    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
+    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this)
 {
-    connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refresh(); });
+    connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &oldOwner, const QString &newOwner) {
+        if (!oldOwner.isEmpty())
+            loseService();
+        if (!newOwner.isEmpty())
+            refresh();
+    });
     m_bus.connect(Service, Path, Interface, QStringLiteral("StatusChanged"), this, SLOT(onStatusChanged()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("JobChanged"), this,
                   SLOT(onJobChanged(QDBusMessage)));
@@ -104,14 +110,14 @@ void DBusUpdateBackend::refreshJob()
     const quint64 request = beginJobRequest();
     getRecord(
         QStringLiteral("GetDownloadJob"), 1, [this, request](const QVariantMap &d) { deliverJob(request, d); },
-        [this, request] { acceptJob(request); });
+        [this, request] { failJob(request); });
 }
 
 void DBusUpdateBackend::onJobChanged(const QDBusMessage &message)
 {
     if (message.arguments().isEmpty())
         return;
-    deliverJob(beginJobRequest(), parseDict(message.arguments().at(0).value<QDBusArgument>()));
+    signalJob(parseDict(message.arguments().at(0).value<QDBusArgument>()));
 }
 
 void DBusUpdateBackend::onStatusChanged()

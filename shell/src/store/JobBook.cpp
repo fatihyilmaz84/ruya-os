@@ -39,6 +39,8 @@ QHash<QString, QString> JobBook::lose()
 {
     const QHash<QString, QString> tracked = std::exchange(m_apps, {});
     m_early.clear();
+    m_list.lose();
+    announceKnown();
     return tracked;
 }
 
@@ -78,12 +80,21 @@ void JobBook::onFinished(const QString &job, const QString &status)
 
 quint64 JobBook::listSent()
 {
-    return m_list.listSent();
+    const quint64 request = m_list.listSent();
+    announceKnown();
+    return request;
 }
 
 void JobBook::listFailed(quint64 request)
 {
     m_list.listFailed(request);
+    announceKnown();
+}
+
+void JobBook::announceKnown()
+{
+    if (m_list.takeKnownChange())
+        emit knownChanged();
 }
 
 void JobBook::listAnswered(quint64 request, QList<StoreJob> jobs)
@@ -123,4 +134,5 @@ void JobBook::listAnswered(quint64 request, QList<StoreJob> jobs)
     emit jobsListed(jobs);
     for (const auto &e : std::as_const(ended))
         emit jobFinished(e.first, e.second);
+    announceKnown();
 }

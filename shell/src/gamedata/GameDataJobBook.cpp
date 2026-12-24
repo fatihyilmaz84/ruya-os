@@ -52,6 +52,18 @@ bool GameDataJobBook::listAnswered(quint64 request, const QList<GameDataJob> &jo
     return true;
 }
 
+void GameDataJobBook::lose()
+{
+    m_list.lose();
+    for (GameDataJob &job : m_jobs) {
+        if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("finished"))
+            continue;
+        job.record.insert(QStringLiteral("state"), QStringLiteral("finished"));
+        job.record.insert(QStringLiteral("status"), QStringLiteral("failed"));
+        job.record.insert(QStringLiteral("reason"), QStringLiteral("interrupted"));
+    }
+}
+
 void GameDataJobBook::changed(const GameDataJob &job)
 {
     m_list.signalled(job);

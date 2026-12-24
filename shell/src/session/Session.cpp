@@ -17,23 +17,24 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
         m_running = list;
         emit runningChanged();
     });
+    connect(m_backend.get(), &SessionBackend::listingChanged, this, &Session::syncKnown);
     connect(m_backend.get(), &SessionBackend::launchFinished, this,
             [this](const QString &appId, const QString &profile, const QString &status, const QString &instance) {
                 if (status == QLatin1String("ok"))
-                    m_backend->refresh();
+                    catchUp();
                 emit launchFinished(appId, profile, status, instance);
             });
     connect(m_backend.get(), &SessionBackend::launchItemFinished, this,
             [this](const QString &item, const QString &profile, const QString &status, const QString &instance) {
                 if (status == QLatin1String("ok"))
-                    m_backend->refresh();
+                    catchUp();
                 emit launchItemFinished(item, profile, status, instance);
             });
     // The pure forwards: the backend's signal is Session's own (SessionSignals).
     connect(m_backend.get(), &SessionSignals::stopFinished, this, &SessionSignals::stopFinished);
     connect(m_backend.get(), &SessionBackend::killFinished, this, [this](const QString &instance, const QString &status) {
         if (status == QLatin1String("ok"))
-            m_backend->refresh();       // the record is "stopping" now
+            refresh();       // the record is "stopping" now
         emit killFinished(instance, status);
     });
     connect(m_backend.get(), &SessionSignals::freezeFinished, this, &SessionSignals::freezeFinished);
@@ -56,18 +57,41 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
         setRecordValues(instance, {{QStringLiteral("state"), QStringLiteral("stopping")}});
     });
     connect(m_backend.get(), &SessionBackend::appStarted, this, [this](const QString &instance, const QString &appId) {
-        m_backend->refresh();
+        catchUp();
         emit appStarted(instance, appId);
     });
     connect(m_backend.get(), &SessionBackend::appExited, this,
             [this](const QString &instance, const QString &appId, int exitCode, const QString &reason) {
-                m_backend->refresh();
+                catchUp();
                 emit appExited(instance, appId, exitCode, reason);
             });
     m_backend->refresh();
 }
 
 Session::~Session() = default;
+
+void Session::syncKnown()
+{
+    const bool known = m_backend->runningKnown();
+    m_followUp = m_followUp && m_backend->runningAwaited();
+    if (known == m_known && m_followUp == m_catchingUp)
+        return;
+    m_known = known;
+    m_catchingUp = m_followUp;
+    emit knownChanged();
+}
+
+void Session::catchUp()
+{
+    m_followUp = m_followUp || m_known;
+    m_backend->refresh();
+}
+
+void Session::refresh()
+{
+    m_followUp = false;
+    m_backend->refresh();
+}
 
 void Session::setRecordValues(const QString &instance, const QVariantMap &values)
 {
@@ -291,6 +315,24 @@ void Session::mockListRunningLate(int ms)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
         mock->listRunningLate(ms);
+}
+
+void Session::mockListRunningTimesOut(int ms)
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->setListTimeout(ms);
+}
+
+void Session::mockServiceLost()
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->loseService();
+}
+
+void Session::mockServiceRegained()
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->regainService();
 }
 
 QStringList Session::mockCalls() const

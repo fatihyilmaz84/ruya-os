@@ -61,9 +61,15 @@ QList<RunningApp> parseRunning(const QDBusArgument &arg)
 DBusSessionBackend::DBusSessionBackend(QObject *parent)
     : SessionBackend(parent)
     , m_bus(chooseBus())
-    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
+    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this)
 {
-    connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refresh(); });
+    connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &oldOwner, const QString &newOwner) {
+        if (!oldOwner.isEmpty())
+            loseListing();
+        if (!newOwner.isEmpty())
+            refresh();
+    });
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppStarted"), this, SIGNAL(appStarted(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppStopping"), this, SIGNAL(appStopping(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("LaunchFailed"), this,
@@ -76,16 +82,18 @@ DBusSessionBackend::DBusSessionBackend(QObject *parent)
 
 void DBusSessionBackend::refresh()
 {
+    const quint64 request = beginListing();
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListRunning"));
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         const QDBusMessage reply = w->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-            qWarning("ruya-shell: Session1 ListRunning failed: %s", qPrintable(reply.errorMessage()));
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            deliverListing(request, parseRunning(reply.arguments().constFirst().value<QDBusArgument>()));
             return;
         }
-        emit runningListed(parseRunning(reply.arguments().constFirst().value<QDBusArgument>()));
+        qWarning("ruya-shell: Session1 ListRunning failed: %s", qPrintable(reply.errorMessage()));
+        failListing(request);
     });
 }
 
