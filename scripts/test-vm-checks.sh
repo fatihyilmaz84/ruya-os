@@ -9236,7 +9236,7 @@ expect_contains "rom-tile: without the built sample it is SKIPPED" "$out" "SKIPP
 expect_contains "rom-tile: without the built sample it exits 2" "$out" "exit 2"
 # The real sample against the same judges: the fake chip8 above must not be kinder than it.
 if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 libsystemd 2>/dev/null; then
-    cp -r "$here/../samples/chip8" "$ti/chip8" && make -C "$ti/chip8" chip8 > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
+    cp -r "$here/../samples/chip8" "$here/../samples/ruya-saves" "$ti/" && make -C "$ti/chip8" chip8 > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
     out="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
     expect_contains "rom-tile: the real samples/chip8 passes the port's judge" "$out" "start 5: the port read the ROM through its fd"
     expect_contains "rom-tile: the real samples/chip8: no FAIL" "$out" "fail=0"

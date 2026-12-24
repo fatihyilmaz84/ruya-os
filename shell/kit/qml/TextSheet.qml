@@ -130,46 +130,64 @@ FocusScope {
                 NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
             }
 
-            Text {
-                objectName: "textSheetDescription"
+            LineBox {
+                line: descriptionText
                 width: parent.width
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                lineHeight: sheet.lineHeight
-                lineHeightMode: Text.FixedHeight
-                text: sheet.description
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * sheet.u
+
+                Text {
+                    id: descriptionText
+                    objectName: "textSheetDescription"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    lineHeight: sheet.lineHeight
+                    lineHeightMode: Text.FixedHeight
+                    text: sheet.description
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * sheet.u
+                }
             }
             Item {
                 width: 1
                 height: sheet.lineHeight
                 visible: sheet.notes !== ""
             }
-            Text {
-                objectName: "textSheetNotesTitle"
+            LineBox {
+                line: notesTitleText
                 width: parent.width
                 visible: sheet.notes !== ""
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                lineHeight: sheet.lineHeight
-                lineHeightMode: Text.FixedHeight
-                text: sheet.notesTitle
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * sheet.u
-                font.weight: Theme.weightDemiBold
+
+                Text {
+                    id: notesTitleText
+                    objectName: "textSheetNotesTitle"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    lineHeight: sheet.lineHeight
+                    lineHeightMode: Text.FixedHeight
+                    text: sheet.notesTitle
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * sheet.u
+                    font.weight: Theme.weightDemiBold
+                }
             }
-            Text {
-                objectName: "textSheetNotes"
+            LineBox {
+                line: notesText
                 width: parent.width
                 visible: sheet.notes !== ""
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                lineHeight: sheet.lineHeight
-                lineHeightMode: Text.FixedHeight
-                text: sheet.notes
-                color: Theme.text
-                font.pixelSize: Theme.typeBody * sheet.u
+
+                Text {
+                    id: notesText
+                    objectName: "textSheetNotes"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    lineHeight: sheet.lineHeight
+                    lineHeightMode: Text.FixedHeight
+                    text: sheet.notes
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * sheet.u
+                }
             }
         }
     }

@@ -906,21 +906,26 @@ pub(crate) mod tests {
         <&str>::try_from(&*d[key]).unwrap().to_owned()
     }
 
+    /// A helper that told once of `bytes` behind it, `copied` of them, and then of two files.
+    fn two_files(bytes: u64, copied: u64) -> Fake {
+        Fake::new(vec![
+            msg(&Message::Progress {
+                files: 1,
+                bytes,
+                copied,
+            }),
+            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
+            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
+            done(2),
+        ])
+    }
+
     /// A job the helper finished: the mover copies the sets in, the refused one is a problem of
     /// the job, it ends ok with its final state announced last; phases scan, copy, add. Without a
     /// scan its total is 0 until the helper is done, then what the sets hold.
     #[test]
     fn a_job_scans_copies_and_ends_ok() {
-        let mut fake = Fake::new(vec![
-            msg(&Message::Progress {
-                files: 1,
-                bytes: 10,
-                copied: 10,
-            }),
-            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
-            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
-            done(2),
-        ]);
+        let mut fake = two_files(10, 10);
         let (record, seen) = run_job(&mut fake);
         assert_eq!(fake.copied, Some(2));
         assert_eq!(word(&record, "status"), "ok");
@@ -1045,16 +1050,7 @@ pub(crate) mod tests {
     /// back when most of it was refused (1000 bytes behind it, 20 of them in its sets).
     #[test]
     fn a_job_without_a_scan_never_takes_bytes_back() {
-        let mut fake = Fake::new(vec![
-            msg(&Message::Progress {
-                files: 1,
-                bytes: 1000,
-                copied: 20,
-            }),
-            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
-            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
-            done(2),
-        ]);
+        let mut fake = two_files(1000, 20);
         let (record, seen) = run_job(&mut fake);
         let done: Vec<u64> = seen.iter().map(|c| figures(&c.record)[1]).collect();
         assert!(done.is_sorted(), "{done:?}");
