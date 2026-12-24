@@ -5128,7 +5128,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+121"/>
         <location line="+17"/>
         <source>Notifications</source>
         <translation>Notifications</translation>

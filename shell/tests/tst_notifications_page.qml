@@ -201,6 +201,19 @@ Item {
             verify(part("centreEmptyTitle").mapToItem(page, 0, 0).y >= quiet.mapToItem(page, 0, quiet.height).y, "under Quiet mode")
         }
 
+        // An item that arrives while the list is at its top is in view, above the focused one.
+        function test_an_arrival_is_in_view_at_the_top() {
+            start(plain(9))
+            openPage()
+            const list = part("centreList"), focused = view().focusId
+            NotificationCentre.post({ title: "Arrived", kind: "info", source: "system" })
+            tryCompare(list, "count", 10)
+            tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).visible, 2000)
+            compare(list.itemAtIndex(0).item.title, "Arrived")
+            compare(list.contentY, list.originY)
+            compare(view().focusId, focused, "the focus stays on its item")
+        }
+
         // Rows that go from a list scrolled to its end leave no empty place while more lie above.
         function test_a_scrolled_list_follows_when_rows_go() {
             start(plain(8))

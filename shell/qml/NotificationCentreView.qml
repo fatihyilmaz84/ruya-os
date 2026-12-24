@@ -187,14 +187,7 @@ FocusScope {
             NotificationCentre.markRead()
         }
         const old = ids
-        const atTop = list.contentY <= list.originY + 1
         syncIds()
-        if (atTop) {
-            // A list view keeps its rows where they are, so an item arriving at the top would be out of view.
-            list.forceLayout()
-            list.contentY = list.originY
-            list.reveal()
-        }
         if (focusId === "" || old.join() === ids.join())
             return
         const was = old.indexOf(focusId)

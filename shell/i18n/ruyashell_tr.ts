@@ -5093,7 +5093,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+121"/>
         <location line="+17"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
