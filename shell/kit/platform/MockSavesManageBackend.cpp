@@ -293,8 +293,8 @@ QString MockSavesManageBackend::handle(const QString &name, const QVariantList &
     if (!known)
         return NotFound;
     if (name == QLatin1String("ListDamaged")) {
-        const bool known = std::any_of(m_games.cbegin(), m_games.cend(), [&](const QVariantMap &g) { return text(g, "app") == of; });
-        return known ? page(versionsOf("app", of, true)) : NotFound;
+        const bool there = std::any_of(m_games.cbegin(), m_games.cend(), [&](const QVariantMap &g) { return text(g, "app") == of; });
+        return there ? page(versionsOf("app", of, true)) : NotFound;
     }
     if (name == QLatin1String("SetKept")) {
         QVariantMap *v = find(m_versions, of);
