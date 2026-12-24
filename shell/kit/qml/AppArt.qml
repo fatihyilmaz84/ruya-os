@@ -77,6 +77,9 @@ Rectangle {
     // reads it). Not the Image's status alone: it describes `picture` only once showPicture() has handed it over.
     readonly property bool pictureReady: picture.length > 0 && image.shows === picture && image.status === Image.Ready
 
+    // Nothing is still being read: what the art shows now is what it stays.
+    readonly property bool ready: !pending && (pictureReady || icon.length === 0 || iconImage.status !== Image.Loading)
+
     // The picture's shape, known once it has loaded: its aspect is the file's whatever `decodeSize` asks (the size is not:
     // Qt scales it to cover the size asked for).
     readonly property size naturalSize: pictureReady ? Qt.size(image.implicitWidth, image.implicitHeight) : Qt.size(0, 0)

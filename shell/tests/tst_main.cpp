@@ -208,6 +208,7 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     // The two shapes a 2:3 cover card crops most (04 §5.9, RUY-1954): a US SNES box (1.43) and a Super Famicom box (0.55).
     scene("boxwide", 512, 358, QColor(60, 80, 200), QColor(20, 30, 90), QColor(160, 220, 255), 1);
     scene("boxtall", 283, 512, QColor(200, 150, 40), QColor(110, 60, 10), QColor(255, 250, 210), 2);
+    scene("boxsquare", 512, 512, QColor(30, 140, 150), QColor(10, 50, 80), QColor(255, 240, 200), 1);
     // Narrower than 0.75 x a cover card's own 2:3 (0.4): only `cropKeep` 0 keeps it from being fitted there.
     scene("boxslim", 200, 500, QColor(90, 90, 100), QColor(30, 30, 40), QColor(255, 180, 180), 2);
     scene("widehd", 1920, 1080, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
