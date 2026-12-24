@@ -120,6 +120,7 @@ DialogCard {
     }
 
     fitToScreen: true
+    fitAboveHints: true                     // its buttons are never under the hint bar's shade
     panel.objectName: "powerConfirmPanel"
 
     Text {

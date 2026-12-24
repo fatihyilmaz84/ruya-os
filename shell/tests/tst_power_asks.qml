@@ -81,6 +81,7 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
             Display.setUiScale(0)
+            DeviceSettings.overscan = 0.05
             Session.mockReset()
             Store.mockReset()
             GameData.mockFault("")
@@ -333,6 +334,7 @@ Item {
             verify(!tc.shell.launching, "no splash")
             wait(100)
             compare(Session.running.length, 0)
+            compare(tc.shell.gameReturn, null, "nothing to come back from")
             verify(find("homePlay").activeFocus, "the focus stays")
             Power.mockGoesDown(false)                   // it woke, or logind gave it up
             keyClick(Qt.Key_Return)
@@ -563,8 +565,31 @@ Item {
             const from = panel.mapToItem(host, 0, 0)
             const to = panel.mapToItem(host, panel.width, panel.height)
             verify(from.x >= host.width * Theme.safeArea && to.x <= host.width * (1 - Theme.safeArea), "inside the safe area: x " + from.x + " to " + to.x)
-            verify(from.y >= host.height * Theme.safeArea && to.y <= host.height * (1 - Theme.safeArea), "inside the safe area: y " + from.y + " to " + to.y)
+            verify(from.y >= host.height * Theme.safeArea - 0.5 && to.y <= Theme.bandBottom(host.height, question.u) + 0.5,
+                   "between the safe area and the hint bar: y " + from.y + " to " + to.y)
             verify(onCancel(question), "Cancel has the focus")
+        }
+
+        // The widest screen edge at the biggest size: the card is made smaller, and its buttons stay above the hint bar.
+        function test_the_card_ends_above_the_hint_bar_at_the_widest_edge() {
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = "tr"
+            DeviceSettings.overscan = 0.10
+            sized(200)
+            longNamed()
+            downloads()
+            press("card", "restart")
+            const question = questionOf("card")
+            tryVerify(() => onCancel(question), 2000)
+            tryCompare(question, "opacity", 1)
+            compare(Theme.safeArea, 0.10)
+            const panel = findChild(question, "powerConfirmPanel")
+            const from = panel.mapToItem(host, 0, 0)
+            const to = panel.mapToItem(host, panel.width, panel.height)
+            verify(from.y >= 108 - 0.5 && to.y <= Theme.bandBottom(host.height, question.u) + 0.5, "y " + from.y + " to " + to.y)
+            verify(from.x >= 192 - 0.5 && to.x <= 1920 - 192 + 0.5, "x " + from.x + " to " + to.x)
+            question.cancel()
         }
 
         // The other questions of the same card carry names from outside in the title (a profile, a device).
