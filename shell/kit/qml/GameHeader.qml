@@ -44,7 +44,7 @@ import RuyaKit
 //   status    [{ text, name, tone, bold, shown, reason, keep }]: the lines above the buttons, the latest last; the latest two show. `tone`
 //             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line,
 //             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`). `keep` true, only for the latest: it says
-//             what nothing else can (there is no button to press), so "Room" never takes it; where it has no room the buttons go lower
+//             what nothing else can (there is no button to press), so "Room" never takes it (a red badge or an item of the owner beside it is not counted yet); where it has no room the buttons go lower
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
 //             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
 //
