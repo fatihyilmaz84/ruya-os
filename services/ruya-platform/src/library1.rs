@@ -1,9 +1,10 @@
-//! What ruya-platform reads of ruya-library, by the two methods of it that it may call and the one
+//! What ruya-platform reads of ruya-library, by the three methods of it that it may call and the one
 //! signal it may receive (image/security-baseline.json `method_callers` and `signal_followers`):
 //! - the installed apps: `InstalledApps` and `InstalledAppsChanged` (ADR-064 point 3);
 //! - which apps play an item: `PlayWithCandidates`, for the manager door's HasApp, DefaultApp and
 //!   ChooseDefaultApp (ADR-048 A17.3, A31). Library1 alone decides it. Of its answer the door keeps
 //!   what those members tell ([`PlayApps`]): an app id, a kind or a port's title is never taken in.
+//! - what apps are called: `AppNames`, for the saves door's list (docs/specs/08-saves.md section 4.2).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,6 +18,7 @@ use zbus::{Connection, MatchRule, Message, MessageStream};
 
 use crate::builds::AppList;
 use crate::dbus::Shared;
+use crate::saves_manage::AppNames;
 
 pub const LIBRARY_NAME: &str = "org.ruyaos.Library1";
 pub const LIBRARY_PATH: &str = "/org/ruyaos/Library1";
@@ -159,6 +161,26 @@ impl PlayWith for LibraryClient {
         play_apps_of(&status, &records)
             .inspect_err(|_| eprintln!("ruya-platform: Library1.{MEMBER} {item}: {status}"))
     }
+}
+
+impl AppNames for LibraryClient {
+    async fn app_names(&self, apps: &[String]) -> Option<HashMap<String, String>> {
+        const MEMBER: &str = "AppNames";
+        let failed = |err: zbus::Error| eprintln!("ruya-platform: Library1.{MEMBER}: {err}");
+        let reply = call(&self.connection, MEMBER, &(apps,)).await;
+        let reply = reply.map_err(failed).ok()?;
+        let (status, names) = reply.body().deserialize().map_err(failed).ok()?;
+        app_names_of(status, names)
+    }
+}
+
+/// The names of an `AppNames` answer; `None` unless it is `ok`.
+fn app_names_of(status: String, names: HashMap<String, String>) -> Option<HashMap<String, String>> {
+    if status != "ok" {
+        eprintln!("ruya-platform: Library1.AppNames: {status}");
+        return None;
+    }
+    Some(names)
 }
 
 /// What says that the installed apps may have changed: InstalledAppsChanged, and Library1's name

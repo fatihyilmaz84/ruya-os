@@ -5,16 +5,9 @@
 //! apps of the image's manager-apps file get past `admit` (A12.2 points 6 and 7, A15.5; opened
 //! by RUY-1390).
 //!
-//! - **Who gets in**, in this order on every call: the caller's identity and rate
-//!   (`Platform::identify_caller`, the active profile only), the admission list (the app ids of
-//!   [`MANAGER_APPS_FILE`], [`ManagerApps`]), the launch (a live launch record of that app for the
-//!   instance's (profile, scope), `Grants::launched`: the binding, ADR-048 A15.5 and amendment
-//!   k.6) and the instance's `[Instance]` keys ([`instance_keys_refusal`]: the image's
-//!   installation, the console's context options, no `--app-path` and the like; amendment l),
-//!   never a guest (temporary, or a kept profile with the guest role), then `roms.manage` (allowed while unset; an admin may deny it per
-//!   profile), then the role ([`Op::admin_only`]), and only then the arguments: an app that is not
-//!   admitted learns nothing of what it sent. Every refusal is `not-allowed`. The same gate, its
-//!   rate aside, runs again for every signal at send time ([`recipients`]).
+//! - **Who gets in** is the manager doors' one gate (`manager.rs`) with this door's [`DOOR`]: never a
+//!   guest (temporary, or a kept profile with the guest role), `roms.manage` (allowed while unset; an
+//!   admin may deny it per profile), and an admin for what [`Op::admin_only`] says.
 //! - **Requests** ([`request`], [`request_default_app`]): `start-import`, `delete`, `play` and
 //!   `choose-default-app` return `(status, request)` at once; the shell shows its card over the app
 //!   (none for `play`: it starts the Library item `rom:<id>` through its own launch path; its
@@ -50,28 +43,26 @@
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ruya_flatpak::reserved::{extensions_admissible, ExtensionsKey, ImageExtensions, ReservedRefs};
-use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 use ruya_ids::{art_ids, valid_entry_id};
 use ruya_systems::Systems;
 
 use crate::builds::within_limit;
-use crate::capabilities::{State, ROMS_MANAGE};
+use crate::capabilities::ROMS_MANAGE;
 use crate::door::{arg, with, Gate, Manager, Platform};
 use crate::gamedata::{
-    Actor, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Record, RecordValue,
-    Setting, SystemCount,
+    Actor, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting, SystemCount,
 };
-use crate::identity::{parse_flatpak_info, Caller, Identity, InstanceKeys};
+use crate::identity::{Caller, Identity};
 use crate::library1::{LibraryRefusal, PlayApps, PlayWith};
 use crate::limits::{
     MAX_CANDIDATES, MAX_JOB_ID, MAX_MATCH, MAX_PAGE, MAX_QUERY, MAX_REQUEST, MAX_ROM_ID,
     MAX_SETTING, REQUEST_FOR,
 };
+use crate::manager::{self, Guests, Recipient};
+use crate::record::{copy_of, served_all, served_record, Record, RecordValue, Table};
 use crate::registry::Handler;
 use crate::roms::{
     self, instance, system_form, system_id, ArgValue, Args, EndedBy, Instance, OpenedArt, Outbox,
@@ -79,29 +70,19 @@ use crate::roms::{
 };
 use crate::Status;
 
+// The tests of this door look at the gate through it.
+#[cfg(test)]
+use {
+    crate::{capabilities::State, manager::*},
+    ruya_flatpak::reserved::{ImageExtensions, ReservedRefs},
+};
+
 pub const INTERFACE: &str = "org.ruyaos.Platform1.RomsManage";
-
-/// The image's admission list: one app id per line, `#` comments (owner 2026-11-29: first-party
-/// apps only in v1).
-pub const MANAGER_APPS_FILE: &str = "/usr/share/ruyaos/platform/manager-apps";
-
-/// The image's read-only Flatpak installation's apps (`/etc/flatpak/installations.d/ruyaos.conf`,
-/// `ruya_flatpak::IMAGE_ROOT`): a manager app is admitted only when its instance runs from
-/// `<this>/<its id>/` (ADR-048 A15 amendment l.4).
-pub const IMAGE_APPS: &str = "/usr/lib/ruyaos/flatpak/app";
-
-/// The image's installation's runtimes: a manager app's instance must run with a runtime from
-/// below it (ADR-048 A15 amendment l.4).
-pub const IMAGE_RUNTIMES: &str = "/usr/lib/ruyaos/flatpak/runtime";
 
 /// The console's own collection, the one location of v1 (A12.1 point 1).
 pub const INTERNAL: &str = "internal";
 
 // ---- the records' tables (A12.8, A12.1, A12.2); each equals its block of Platform1.xml ----
-
-/// A served record's table: each key with its D-Bus signature. Records are flat: no table holds
-/// an `a{sv}` or `aa{sv}` value (A12.2 point 2).
-pub type Table = &'static [(&'static str, &'static str)];
 
 /// ManageEntry (`ListEntries`): the ROM record (`roms::ROM_KEYS`, every key with its signature)
 /// and the manager's keys.
@@ -159,25 +140,6 @@ pub use ruya_jobs::record::ROM_JOB_KINDS as JOB_KINDS;
 /// by the door itself.
 pub const MANAGE_REQUEST_KEYS: &[&str] = &["request", "profile", "app", "action", "args"];
 
-/// The record `record` as the door serves it: only the keys of `table`, each with its signature
-/// there; every other key, and a key of another signature, is dropped (A12.2 point 2). Both ROM
-/// doors build every forwarded record with it, so a GameData1 bug that served a `path` reaches no
-/// app.
-pub fn served_record<V, R>(table: Table, record: impl IntoIterator<Item = (String, V)>) -> R
-where
-    V: RecordValue,
-    R: FromIterator<(String, V)>,
-{
-    record
-        .into_iter()
-        .filter(|(key, value)| {
-            table
-                .iter()
-                .any(|(k, sig)| k == key && value.signature() == *sig)
-        })
-        .collect()
-}
-
 /// A job record as the door serves it to `profile`: a job of a served kind ([`JOB_KINDS`]),
 /// rebuilt from [`JOB_KEYS`], with `mine` the door's own (its `owner` is `profile`; a `mine` of
 /// GameData1's is dropped, A12.2 point 1). `None` for a job of another kind.
@@ -203,48 +165,6 @@ pub fn served_job<V: RecordValue>(
 
 /// `ListEntries`' `state` filter.
 const ENTRY_STATES: &[&str] = &["unidentified", "needs-system", "unavailable"];
-
-// ---- the admission list ----
-
-/// The app ids the manager door admits.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ManagerApps(BTreeSet<String>);
-
-impl ManagerApps {
-    /// The file's text: one app id per line, blank lines and `#` lines skipped. Any other line
-    /// that is not an app id fails the whole file (fail closed: the caller admits nobody).
-    pub fn parse(text: &str) -> Result<ManagerApps, String> {
-        let mut apps = BTreeSet::new();
-        for (n, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if !valid_app_id(line) {
-                return Err(format!("line {}: not an app id", n + 1));
-            }
-            apps.insert(line.to_owned());
-        }
-        Ok(ManagerApps(apps))
-    }
-
-    /// The file at `path`; unreadable or invalid is an error (the caller logs it once and admits
-    /// nobody).
-    pub fn read(path: &Path) -> Result<ManagerApps, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-        ManagerApps::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
-    }
-
-    pub fn contains(&self, app_id: &str) -> bool {
-        self.0.contains(app_id)
-    }
-
-    /// The listed app ids, sorted.
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
-    }
-}
 
 // ---- roles and actions ----
 
@@ -491,212 +411,25 @@ impl Setting {
 
 // ---- the gate ----
 
-/// Why the `[Instance]` keys of an instance of `app_id` do not admit it to the manager door, the
-/// name of the first key that fails; `None` when they all pass (ADR-048 A15.5 as amended by l.2-4).
-/// Strings only, never a look at the file system: `app-path` lies under
-/// [`IMAGE_APPS`]`/<app_id>/` and `runtime-path` under [`IMAGE_RUNTIMES`]`/` (both without `..`,
-/// `identity.rs`); `original-app-path` and `original-runtime-path` are absent (an empty value is
-/// there); `extra-args` is what a console launch records (`ruya_flatpak::launch_extra_args`);
-/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` and every
-/// `app-extensions` entry is the image's own at its deployed commit or a shared point's
-/// (`ruya_flatpak::reserved::extensions_admissible` against `image`, amendment (m).5 and ADR-053;
-/// an absent `app-extensions` passes only for an app whose image metadata declares no extension
-/// point; `None`, the image's extensions could not be read, refuses). Defence in depth: a plain
-/// `flatpak run --installation=ruyaos --device=input <id>` passes every one of them, and only
-/// its missing launch record refuses it ([`admits`]).
-pub fn instance_keys_refusal(
-    app_id: &str,
-    keys: &InstanceKeys,
-    image: Option<&ImageExtensions>,
-) -> Option<&'static str> {
-    let app_root = format!("{IMAGE_APPS}/{app_id}/");
-    let runtime_root = format!("{IMAGE_RUNTIMES}/");
-    let under = |path: &Option<String>, root: &str| {
-        path.as_deref().is_some_and(|path| path.starts_with(root))
-    };
-    let unset = |flag: &Option<String>| matches!(flag.as_deref(), None | Some("false"));
-    let admissible = |key: ExtensionsKey<'_>, recorded: &Option<String>| {
-        image.is_some_and(|image| extensions_admissible(key, recorded.as_deref(), image))
-    };
-    if !under(&keys.app_path, &app_root) {
-        Some("app-path")
-    } else if !under(&keys.runtime_path, &runtime_root) {
-        Some("runtime-path")
-    } else if keys.original_app_path.is_some() {
-        Some("original-app-path")
-    } else if keys.original_runtime_path.is_some() {
-        Some("original-runtime-path")
-    } else if !launch_extra_args(keys.extra_args.as_deref()) {
-        Some("extra-args")
-    } else if !unset(&keys.devel) {
-        Some("devel")
-    } else if !unset(&keys.build) {
-        Some("build")
-    } else if !unset(&keys.sandbox) {
-        Some("sandbox")
-    } else if !admissible(ExtensionsKey::Runtime, &keys.runtime_extensions) {
-        Some(ExtensionsKey::Runtime.name())
-    } else if !admissible(ExtensionsKey::App(app_id), &keys.app_extensions) {
-        Some(ExtensionsKey::App(app_id).name())
-    } else {
-        None
-    }
-}
+/// What this door asks of a caller: no guest of either kind.
+const DOOR: manager::Door = manager::Door {
+    capability: ROMS_MANAGE,
+    guests: Guests::Refused,
+};
 
-/// Is the instance `who` one the console launched from the image's installation (ADR-048 A15.5
-/// as amended by l and m)? A live launch record of its app for its (profile, scope)
-/// (`Grants::launched`: the binding), and its `[Instance]` keys ([`instance_keys_refusal`]).
-fn launched_from_image(door: &Platform, who: &Identity) -> bool {
-    door.grants().launched(who)
-        && instance_keys_refusal(&who.app_id, &who.instance, door.image_extensions()).is_none()
-}
-
-/// `ruya-platform --check-instance` (vm-platform-check.sh imageinst, ADR-048 A15 amendment l.5):
-/// the `.flatpak-info` `info` judged by the manager door's own key rule against the image's
-/// extensions `image` (`None`: unreadable), without the launch record. One line per key the rule
-/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args`, `runtime-extensions` and
-/// `app-extensions` as written, ADR-053) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
-/// verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
-pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, bool) {
-    let Some(info) = parse_flatpak_info(info) else {
-        return ("keys: refused (flatpak-info)\n".to_owned(), false);
-    };
-    let k = &info.instance;
-    let mut out = format!("app={}\ninstance-id={}\n", info.app_id, info.instance_id);
-    for (key, value) in [
-        ("app-path", &k.app_path),
-        ("runtime-path", &k.runtime_path),
-        ("original-app-path", &k.original_app_path),
-        ("original-runtime-path", &k.original_runtime_path),
-        ("extra-args", &k.extra_args),
-        ("devel", &k.devel),
-        ("build", &k.build),
-        ("sandbox", &k.sandbox),
-        ("runtime-extensions", &k.runtime_extensions),
-        ("app-extensions", &k.app_extensions),
-    ] {
-        out.push_str(&format!("{key}={}\n", value.as_deref().unwrap_or("(none)")));
-    }
-    let refusal = instance_keys_refusal(&info.app_id, k, image);
-    match refusal {
-        None => out.push_str("keys: admitted\n"),
-        Some(key) => out.push_str(&format!("keys: refused ({key})\n")),
-    }
-    (out, refusal.is_none())
-}
-
-/// The extension and its commit [`image_launch_info`] records: the image runtime's GL driver.
-pub const IMAGE_LAUNCH_EXTENSION: (&str, &str) = (
-    "org.fedoraproject.Platform.GL.default",
-    "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
-);
-
-/// The extension and its commit [`image_launch_info`] records in `app-extensions`: the Platform
-/// extension every image app declares a point for (ADR-053).
-pub const IMAGE_LAUNCH_APP_EXTENSION: (&str, &str) = (
-    "org.ruyaos.Platform",
-    "decaf000decaf000decaf000decaf000decaf000decaf000decaf000decaf000",
-);
-
-/// The image's extensions that admit [`image_launch_info`]'s record: [`IMAGE_LAUNCH_EXTENSION`]
-/// and [`IMAGE_LAUNCH_APP_EXTENSION`] deployed, every app with an extension point (as every
-/// image app has), nothing reserved (the developer mock and the tests; the console reads its
-/// own, `ImageExtensions::read`).
-pub fn image_launch_extensions() -> ImageExtensions {
-    ImageExtensions::new(
-        [IMAGE_LAUNCH_EXTENSION, IMAGE_LAUNCH_APP_EXTENSION]
-            .map(|(id, commit)| (id.to_owned(), commit.to_owned())),
-        [],
-        ReservedRefs::default(),
-    )
-}
-
-/// The app's commit [`image_launch_info`] records in `app-path`.
-pub const IMAGE_LAUNCH_COMMIT: &str =
-    "facade00facade00facade00facade00facade00facade00facade00facade00";
-
-/// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
-/// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
-/// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
-/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`],
-/// `app-extensions` of [`IMAGE_LAUNCH_APP_EXTENSION`], nothing else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
-/// mock serves it (with no change, and [`image_launch_extensions`]) and the tests start from it;
-/// never a judge, that is [`instance_keys_refusal`].
-pub fn image_launch_info(
-    app_id: &str,
-    instance_id: &str,
-    changes: &[(&str, Option<&str>)],
-) -> String {
-    let mut keys: Vec<(String, String)> = vec![
-        ("instance-id".into(), instance_id.into()),
-        (
-            "app-path".into(),
-            format!("{IMAGE_APPS}/{app_id}/x86_64/stable/{IMAGE_LAUNCH_COMMIT}/files"),
-        ),
-        (
-            "runtime-path".into(),
-            format!("{IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files"),
-        ),
-        ("extra-args".into(), recorded_extra_args(RUN_CONTEXT_ARGS)),
-        (
-            "runtime-extensions".into(),
-            format!("{}={}", IMAGE_LAUNCH_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1),
-        ),
-        (
-            "app-extensions".into(),
-            format!(
-                "{}={}",
-                IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_APP_EXTENSION.1
-            ),
-        ),
-    ];
-    for (key, value) in changes {
-        keys.retain(|(k, _)| k != key);
-        if let Some(value) = value {
-            keys.push(((*key).to_owned(), (*value).to_owned()));
-        }
-    }
-    let mut text = format!("[Application]\nname={app_id}\n\n[Instance]\n");
-    for (key, value) in keys {
-        text.push_str(&format!("{key}={value}\n"));
-    }
-    text
-}
-
-/// Is the identified caller `who` admitted for `op` (`None`: a read, `CancelJob` or a signal)?
-/// Everything of the gate but the identity and its rate, which a signal at send time does not
-/// spend ([`recipients`]). The order is the module's.
+/// Is the identified caller `who` admitted for `op` (`None`: a read, `CancelJob`)?
 fn admits(door: &Platform, who: &Identity, op: Option<Op>) -> Result<(), Status> {
-    if who.profile != door.active() {
-        return Err(Status::NotAllowed);
-    }
-    if !door.is_manager_app(&who.app_id) || !launched_from_image(door, who) {
-        return Err(Status::NotAllowed);
-    }
-    // Before the key: with its default allow a guest would pass it.
-    if door.plays_as_guest(&who.profile) {
-        return Err(Status::NotAllowed);
-    }
-    if door.use_states(who, &[ROMS_MANAGE])?[0] != State::Allow {
-        return Err(Status::NotAllowed);
-    }
-    if op.is_some_and(Op::admin_only) && !door.is_admin(&who.profile) {
-        return Err(Status::NotAllowed);
-    }
-    Ok(())
+    manager::admits(door, who, &DOOR, op.is_some_and(Op::admin_only))
 }
 
-/// Is the caller admitted for `op`: its identity and rate (the active profile only), then
-/// [`admits`].
+/// Is the caller admitted for `op`: its identity and rate, then [`admits`].
 fn admit(
     door: &mut Platform,
     caller: &Caller<'_>,
     op: Option<Op>,
     now: Instant,
 ) -> Result<Identity, Status> {
-    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    admits(door, &who, op)?;
-    Ok(who)
+    manager::admit(door, caller, &DOOR, op.is_some_and(Op::admin_only), now)
 }
 
 // ---- the request machine ----
@@ -1080,8 +813,7 @@ fn forwarded(status: GameDataStatus) -> Status {
     }
 }
 
-/// The gate, then `check` on the door with who called (the arguments, a seat), under the core's
-/// lock; never across the GameData1 call that follows.
+/// The gate for `op`, then `check` on the door with who called ([`manager::begin`]).
 fn begin<T>(
     core: &Mutex<Platform>,
     caller: &Caller<'_>,
@@ -1089,19 +821,14 @@ fn begin<T>(
     now: Instant,
     check: impl FnOnce(&mut Platform, &Identity) -> Result<T, Status>,
 ) -> Result<T, Status> {
-    with(core, |door| {
-        let who = admit(door, caller, op, now)?;
-        check(door, &who)
-    })
-    .ok_or(Status::Failed)?
-}
-
-/// Each of `records` rebuilt from `table` ([`served_record`]).
-fn served_all<V: RecordValue>(table: Table, records: Vec<Record<V>>) -> Vec<Record<V>> {
-    records
-        .into_iter()
-        .map(|record| served_record(table, record))
-        .collect()
+    manager::begin(
+        core,
+        caller,
+        &DOOR,
+        op.is_some_and(Op::admin_only),
+        now,
+        check,
+    )
 }
 
 // ---- which apps play (Library1, ADR-048 A17 and A31) ----
@@ -1388,31 +1115,9 @@ pub async fn list_locations<G: GameDataManage>(
 
 // ---- the signals (A12.2 point 5) ----
 
-/// A connection a RomsManage signal goes to: its unique name and its profile (a job's `mine`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Recipient {
-    pub name: String,
-    pub profile: String,
-}
-
-/// Who a RomsManage signal goes to now: every connection registered for its lifecycle events
-/// (`Lifecycle.Register`, the opt-in) whose instance passes the gate again ([`admits`], the rate
-/// aside): a listed app the console launched from the image's installation, of the active
-/// profile, no guest, its `roms.manage` allowed. An app that is not listed, or whose launch has
-/// ended, costs no permission read.
+/// Who a RomsManage signal goes to now ([`manager::recipients`]).
 pub fn recipients(door: &mut Platform) -> Vec<Recipient> {
-    let names = crate::lifecycle::registered(door);
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let who = door.identity_of(&name)?;
-            if !door.is_manager_app(&who.app_id) || admits(door, who, None).is_err() {
-                return None;
-            }
-            let profile = who.profile.clone();
-            Some(Recipient { name, profile })
-        })
-        .collect()
+    manager::recipients(door, &DOOR)
 }
 
 /// `EntriesChanged(added, removed, changed)` as the door sends it, from GameData1's: only entry
@@ -1541,15 +1246,6 @@ enum Told<V> {
     Job(String, Record<V>),
     ImportAvailable(bool),
     Locations,
-}
-
-/// `record` with every value copied ([`RecordValue::duplicate`]; a value that cannot be copied is
-/// left out).
-fn copy_of<V: RecordValue>(record: &Record<V>) -> Record<V> {
-    record
-        .iter()
-        .filter_map(|(k, v)| Some((k.clone(), v.duplicate()?)))
-        .collect()
 }
 
 /// Each of `told` as the signals to send now: to [`recipients`], read once, and nothing at all
@@ -1717,6 +1413,8 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     pub(crate) const MANAGER: &str = "org.ruyaos.RomManager";
+    /// The image's admission list as these tests need it.
+    const LIST: &str = "org.ruyaos.RomManager roms.manage\norg.ruyaos.Saves saves.manage\n";
 
     /// The door with both ROM doors registered and `MANAGER` admitted: p1 an admin (active), p2
     /// standard, p3 a kept profile with the guest role, g1 a temporary guest.
@@ -1724,7 +1422,7 @@ pub(crate) mod tests {
         pub(crate) core: Arc<Mutex<Platform>>,
         gd: FakeManage,
         library: Library,
-        now: Instant,
+        pub(crate) now: Instant,
         _dir: tempfile::TempDir,
     }
 
@@ -1785,7 +1483,7 @@ pub(crate) mod tests {
         let f = w.door();
         let mut door = f
             .door
-            .with_manager_apps(ManagerApps::parse(MANAGER).expect("parses"));
+            .with_manager_apps(ManagerApps::parse(LIST).expect("parses"));
         if let Some(image) = image {
             door = door.with_image_extensions(image);
         }
@@ -1811,6 +1509,12 @@ pub(crate) mod tests {
         (t, made)
     }
 
+    /// Profiles1 says that `profile` is signed in now.
+    pub(crate) fn sign_in(core: &Mutex<Platform>, profile: &str, now: Instant) {
+        let mut door = core.lock().expect("core");
+        door.follow_profiles(profiles(), profile, now);
+    }
+
     impl T {
         fn door(&self) -> std::sync::MutexGuard<'_, Platform> {
             self.core.lock().expect("core")
@@ -1823,14 +1527,13 @@ pub(crate) mod tests {
         }
 
         /// `Manage.EndLaunch` of the instance `instance` of `app` in the profile of `n`.
-        fn end_launch(&self, n: u32, app: &str, instance: &str) {
+        pub(crate) fn end_launch(&self, n: u32, app: &str, instance: &str) {
             let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
             assert_eq!(self.door().end_launch(&profile_of(n), &scope), Ok(false));
         }
 
-        fn active(&self, profile: &str) {
-            let now = self.now;
-            self.door().follow_profiles(profiles(), profile, now);
+        pub(crate) fn active(&self, profile: &str) {
+            sign_in(&self.core, profile, self.now);
         }
 
         /// A request as the adapter runs it: the call, then its reply sent (`replied`).
@@ -1904,48 +1607,6 @@ pub(crate) mod tests {
     }
 
     // ---- the admission file ----
-
-    #[test]
-    fn the_admission_file_takes_app_ids_and_comments_and_fails_closed() {
-        let apps =
-            ManagerApps::parse("# first-party\n\norg.ruyaos.RomManager\n  org.ruyaos.Other  \n")
-                .expect("parses");
-        assert!(apps.contains("org.ruyaos.RomManager"));
-        assert!(apps.contains("org.ruyaos.Other"));
-        assert!(!apps.contains("org.example.Racer"));
-        for bad in [
-            "org.ruyaos.RomManager\n/usr/bin/x\n",
-            "org.ruyaos.RomManager # inline\n",
-            "RomManager\n",
-        ] {
-            assert!(
-                ManagerApps::parse(bad).is_err(),
-                "{bad:?}: the whole file fails"
-            );
-        }
-        let dir = tempfile::tempdir().expect("temp dir");
-        assert!(
-            ManagerApps::read(&dir.path().join("manager-apps")).is_err(),
-            "a missing file is an error"
-        );
-        let file = dir.path().join("apps");
-        std::fs::write(&file, "org.ruyaos.RomManager\n").expect("writes");
-        assert_eq!(ManagerApps::read(&file), ManagerApps::parse(MANAGER));
-    }
-
-    /// The image's own file (one source: the developer mock reads it too) parses, names the ROM
-    /// Manager and only first-party ids (owner 2026-11-29; 10-stores 3.2 keeps `org.ruyaos.*` out
-    /// of third-party stores).
-    #[test]
-    fn the_images_admission_file_lists_first_party_apps_only() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
-        let apps = ManagerApps::read(&file).expect("the image's file parses");
-        assert!(apps.contains(MANAGER));
-        for id in apps.ids() {
-            assert!(id.starts_with("org.ruyaos."), "{id} is not first-party");
-        }
-    }
 
     /// Without the file read (a door with no admission list) nobody is admitted.
     #[test]

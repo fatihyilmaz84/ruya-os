@@ -274,6 +274,7 @@ mod serve {
     };
     use ruya_platform::roms_dbus::watch_requests;
     use ruya_platform::roms_manage_dbus::follow_gamedata;
+    use ruya_platform::saves_manage_dbus::follow_saves;
     use ruya_platform::store::Store;
     use zbus::fdo::DBusProxy;
     use zbus::names::BusName;
@@ -337,6 +338,7 @@ mod serve {
         let announced = gd.announced();
         let objects = mock::Objects::new(core.clone(), scenario.clone(), gd.clone(), after.clone());
         let opened = objects.opened;
+        let saves_announced = objects.saves.announced();
 
         futures_lite::future::block_on(after.run(async {
             let connection = zbus::connection::Builder::session()?
@@ -345,6 +347,7 @@ mod serve {
                 .serve_at(OBJECT_PATH, objects.manage)?
                 .serve_at(OBJECT_PATH, objects.roms)?
                 .serve_at(OBJECT_PATH, objects.roms_manage)?
+                .serve_at(OBJECT_PATH, objects.saves_manage)?
                 .serve_at(MOCK_PATH, objects.control)?
                 .build()
                 .await?;
@@ -396,7 +399,11 @@ mod serve {
                     // announcements (RUY-1677).
                     follow_gamedata(connection.clone(), core.clone(), gd.clone(), announced),
                 ),
-                watch_requests(connection.clone(), core, gd, after.clone(), opened),
+                // And its one follower of Saves1, over the mock's saves (RUY-2208).
+                futures_lite::future::zip(
+                    follow_saves(connection.clone(), core.clone(), saves_announced),
+                    watch_requests(connection.clone(), core, gd, after.clone(), opened),
+                ),
             )
             .await;
             Ok::<(), Box<dyn Error>>(())

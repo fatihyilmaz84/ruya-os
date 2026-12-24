@@ -8,9 +8,9 @@
 
 #include <memory>
 
-// Transport behind one Platform1 interface's facade (Lifecycle, RomsManage): org.ruyaos.Platform1 over
+// Transport behind one Platform1 interface's facade (Lifecycle, RomsManage, SavesManage): org.ruyaos.Platform1 over
 // D-Bus (DBusDoorBackend, every member by the table of Platform1Members.h), or an in-memory mock that
-// answers as the service does (MockLifecycleBackend, MockRomsManageBackend). Answers arrive
+// answers as the service does (MockLifecycleBackend, MockRomsManageBackend, MockSavesManageBackend). Answers arrive
 // asynchronously, as signals.
 class DoorBackend : public QObject
 {
@@ -53,14 +53,15 @@ private:
                                const QVariantList &values)
     {
         using namespace ruya::platform1;
-        const Record *rec = record(member.record);
+        QStringList names = recordNames(member);
         QVariantList out;
         for (qsizetype i = 0; i < argList.size(); ++i) {
             const QString &sig = argList.at(i).signature;
             QVariant v = i < values.size() ? values.at(i) : emptyValue(sig);
+            const Record *rec = carriesRecords(sig) && !names.isEmpty() ? record(names.takeFirst()) : nullptr;
             if (rec && sig == QLatin1String("a{sv}")) {
                 v = servedRecord(*rec, v.toMap());
-            } else if (rec && sig == QLatin1String("aa{sv}")) {
+            } else if (rec) {
                 QVariantList list;
                 for (const QVariant &item : v.toList())
                     list.append(servedRecord(*rec, item.toMap()));

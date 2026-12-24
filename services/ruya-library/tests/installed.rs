@@ -344,6 +344,48 @@ fn the_signal_follows_a_change_of_the_answer_and_a_half_read_is_tried_again() {
     );
 }
 
+/// AppNames says the library's title of each app it is asked for that is there, and nothing of the others.
+#[test]
+fn app_names_are_the_librarys_titles_of_the_apps_asked_for() {
+    let state = tempfile::tempdir().unwrap();
+    let lib = LibraryIface::new(Sources {
+        lister: Box::new(FixtureLister::new(
+            "org.example.Racer\tTurbo Racer\tflathub\norg.example.Game\tThe Game\tflathub\n",
+        )),
+        play_root: "/nonexistent".into(),
+        play_runners: "/nonexistent".into(),
+        choices_dir: state.path().to_path_buf(),
+        systems: None,
+    });
+    type Answer = (String, std::collections::HashMap<String, String>);
+    futures_lite::future::block_on(async {
+        let (_server, client) = served(lib).await;
+        let ask = async |apps: Vec<String>| {
+            let reply = client
+                .call_method(
+                    None::<&str>,
+                    OBJECT_PATH,
+                    Some("org.ruyaos.Library1"),
+                    "AppNames",
+                    &(apps,),
+                )
+                .await
+                .unwrap();
+            reply.body().deserialize::<Answer>().unwrap()
+        };
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let racer = ("org.example.Racer".to_owned(), "Turbo Racer".to_owned());
+        assert_eq!(
+            ask(ids(&["org.example.Racer", "org.example.Gone"])).await,
+            ("ok".to_owned(), [racer].into())
+        );
+        let invalid = ("invalid".to_owned(), Default::default());
+        assert_eq!(ask(ids(&["org.example.Racer", "../x"])).await, invalid);
+        assert_eq!(ask(vec!["org.example.Racer".into(); 1000]).await.0, "ok");
+        assert_eq!(ask(vec!["org.example.Racer".into(); 1001]).await, invalid);
+    });
+}
+
 #[test]
 fn installed_apps_over_the_bus() {
     let Some(c) = Console::new() else { return };

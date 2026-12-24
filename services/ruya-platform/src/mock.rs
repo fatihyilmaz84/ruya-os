@@ -48,14 +48,14 @@ use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::library1::{DefaultApp, LibraryRefusal, PlayApps, PlayWith};
 use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
+use crate::manager::{
+    image_launch_extensions, image_launch_info, ManagerApps, IMAGE_LAUNCH_COMMIT,
+};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms::ArgValue;
 use crate::roms_dbus::{run_lookup, send_pending, BusFd, Dict, RomsIface};
-use crate::roms_manage::{
-    self, image_launch_extensions, image_launch_info, Announced, ManagerApps, IMAGE_LAUNCH_COMMIT,
-    INTERNAL,
-};
+use crate::roms_manage::{self, Announced, INTERNAL};
 use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
@@ -64,6 +64,10 @@ use ruya_jobs::record::{
     STATUS_OK,
 };
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
+
+pub mod saves;
+use crate::saves_manage_dbus::SavesManageIface;
+use saves::MockSaves;
 
 pub const MOCK_BUS_NAME: &str = "org.ruyaos.Platform1Mock";
 pub const MOCK_PATH: &str = "/org/ruyaos/Platform1Mock";
@@ -598,7 +602,7 @@ impl Processes for LinuxProcesses {
     }
 }
 
-/// The image's admission list of the manager door, the one source (`roms_manage::ManagerApps`):
+/// The image's admission list of the manager door, the one source (`manager::ManagerApps`):
 /// the mock admits what the image admits.
 pub const IMAGE_MANAGER_APPS: &str =
     include_str!("../../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
@@ -606,7 +610,7 @@ pub const IMAGE_MANAGER_APPS: &str =
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
 /// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
 /// image's systems and the image's manager apps, and the image extensions its launch records name
-/// (`roms_manage::image_launch_extensions`).
+/// (`manager::image_launch_extensions`).
 pub fn core(
     scenario: Arc<Instances>,
     processes: Box<dyn Processes>,
@@ -1735,7 +1739,7 @@ impl GameData for MockGameData {
 }
 
 /// The scenario's apps as Library1.InstalledApps would list them: each in the build its
-/// `.flatpak-info` names (`roms_manage::image_launch_info`), an app of the image.
+/// `.flatpak-info` names (`manager::image_launch_info`), an app of the image.
 fn installed_apps(scenario: &Instances) -> AppList {
     let apps: Apps = scenario
         .apps
@@ -1880,16 +1884,19 @@ impl PlayWith for MockLibrary {
 
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
 /// interface sets), the service's own Manage (unchecked, as its `--session`), Roms and RomsManage
-/// over the mock's collection at `/org/ruyaos/Platform1`, and the control interface at
+/// over the mock's collection and SavesManage over its saves at `/org/ruyaos/Platform1`, and the control interface at
 /// [`MOCK_PATH`]. One constructor, so the contract test checks exactly what the binary serves.
 /// `opened` is for `roms_dbus::watch_requests`, which the binary runs, as it runs the door's one
-/// follower of GameData1 over the collection's announcements (`MockGameData::announced`).
+/// follower of GameData1 over the collection's announcements (`MockGameData::announced`) and that of Saves1 over
+/// `saves` (`MockSaves::announced`).
 pub struct Objects {
     pub lifecycle: MockLifecycle,
     pub manage: ManageIface<MockGameData>,
     pub roms: RomsIface<MockGameData>,
     pub roms_manage: RomsManageIface<MockGameData, MockLibrary>,
+    pub saves_manage: SavesManageIface<MockSaves, MockLibrary>,
     pub control: MockIface,
+    pub saves: Arc<MockSaves>,
     pub opened: async_channel::Receiver<()>,
 }
 
@@ -1909,6 +1916,7 @@ impl Objects {
         let (wake, opened) = async_channel::bounded(1);
         let apps = Arc::new(installed_apps(&scenario));
         let library = Arc::new(MockLibrary::new(gd.clone()));
+        let saves = Arc::new(MockSaves::new(&scenario.profile));
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
             manage: ManageIface::new(
@@ -1926,7 +1934,9 @@ impl Objects {
                 after,
                 wake,
             ),
-            control: MockIface::new(core, scenario, faults, gd, library),
+            saves_manage: SavesManageIface::new(core.clone(), saves.clone(), library.clone()),
+            control: MockIface::new(core, scenario, faults, gd, library, saves.clone()),
+            saves,
             opened,
         }
     }
@@ -1939,6 +1949,7 @@ pub struct MockIface {
     faults: Faults,
     gd: Arc<MockGameData>,
     library: Arc<MockLibrary>,
+    saves: Arc<MockSaves>,
 }
 
 impl MockIface {
@@ -1948,6 +1959,7 @@ impl MockIface {
         faults: Faults,
         gd: Arc<MockGameData>,
         library: Arc<MockLibrary>,
+        saves: Arc<MockSaves>,
     ) -> MockIface {
         MockIface {
             core,
@@ -1955,6 +1967,7 @@ impl MockIface {
             faults,
             gd,
             library,
+            saves,
         }
     }
 
@@ -2292,6 +2305,15 @@ impl MockIface {
     async fn restart_game_data(&self) -> String {
         self.gd.restart();
         Status::Ok.as_str().to_owned()
+    }
+
+    async fn restart_saves(&self) -> String {
+        self.saves.restart();
+        Status::Ok.as_str().to_owned()
+    }
+
+    async fn set_saves_state(&self, state: &str, on: bool) -> String {
+        self.saves.set_state(state, on).as_str().to_owned()
     }
 }
 
@@ -2634,7 +2656,8 @@ mod tests {
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
         let gd = Arc::new(collection(dir));
         let library = Arc::new(MockLibrary::new(gd.clone()));
-        MockIface::new(core, scenario, Faults::default(), gd, library)
+        let saves = Arc::new(MockSaves::new(&scenario.profile));
+        MockIface::new(core, scenario, Faults::default(), gd, library, saves)
     }
 
     /// RUY-1817: the mock's Library1 keeps Library1's rule. A game has its system's apps and its own

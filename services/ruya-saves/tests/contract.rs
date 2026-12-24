@@ -228,10 +228,16 @@ fn the_images_tables_name_what_is_called_and_sent() {
     let sent: Vec<_> = sent
         .map(|s| format!("{} {}", s["destination"], s["member"]))
         .collect();
-    let to_session = ["RunWanted", "RunUnwanted"];
+    // To the session what it runs, to the saves door what the Saves app hears (RUY-2208).
+    let want = [
+        ("Session1", "RunWanted"),
+        ("Session1", "RunUnwanted"),
+        ("Platform1", "GamesChanged"),
+        ("Platform1", "JobChanged"),
+    ];
     assert_eq!(
         sent,
-        to_session.map(|m| format!("\"org.ruyaos.Session1\" \"{m}\""))
+        want.map(|(to, m)| format!("\"org.ruyaos.{to}\" \"{m}\""))
     );
 }
 

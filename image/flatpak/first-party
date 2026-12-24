@@ -4,7 +4,7 @@
 # bundled extension (its add-extensions entry has "bundle": true; the module is
 # shell/kit/org.ruyaos.Platform.json), because Flatpak builds an extension only inside an installed app
 # that declares its extension point (docs/image-packages.md, "The ruyaos Flatpak installation").
-# A new app is a new line here, and its id in manager-apps if it manages ROMs; the Containerfile stays.
+# A new app is a new line here, and its id with its door in manager-apps if it is a manager app; the Containerfile stays.
 # A second app builds against the extension with add-build-extensions, which needs the extension
 # installed in the pre-stage first: build-installation.sh does not do that yet (one app today).
 apps/rom-manager/org.ruyaos.RomManager.json

@@ -196,6 +196,32 @@ impl LifecycleIface {
     }
 }
 
+/// Runs the async `$body` for the message's sender (`$caller`, its credentials from the bus),
+/// then settles its name (`AppCall::settle`); `$refused(not-an-app)` without credentials.
+macro_rules! for_app {
+    ($self:ident, $header:expr, $conn:expr, $refused:expr, |$caller:ident| $body:expr) => {{
+        match AppCall::of($header, $conn).await {
+            None => $refused(Status::NotAnApp),
+            Some(app) => {
+                let $caller = app.caller();
+                let answer = $body.await;
+                app.settle(&$self.core, $conn).await;
+                answer
+            }
+        }
+    }};
+}
+
+pub(crate) use for_app;
+
+/// A status and a value, the shape of most members: the value's default unless `ok`.
+pub(crate) fn answered<T: Default>(answer: Result<T, Status>) -> (String, T) {
+    match answer {
+        Ok(value) => (Status::Ok.as_str().to_owned(), value),
+        Err(status) => (status.as_str().to_owned(), T::default()),
+    }
+}
+
 /// Declares `org.ruyaos.Platform1.Lifecycle` on `$ty`, the one copy of the interface: a struct
 /// with a `core: Shared` field and a `fn reply(&self, member: &str, status: Status) -> String`
 /// that turns each method's status into its answer. The service's [`LifecycleIface`] answers the

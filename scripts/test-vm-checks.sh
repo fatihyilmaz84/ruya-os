@@ -43,7 +43,7 @@
 #   - vm-platform-check.sh (RUY-1129) the `identity` and `deputy` modes against fakes: the door's capability sets,
 #                          the helper's socket (active, 0600 root), its configured and live bounding set, its answer
 #                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
-#                          can FAIL; (RUY-1154) the `perms` mode: the five families, set/list/clear as the shell,
+#                          can FAIL; (RUY-1154) the `perms` mode: the six families, set/list/clear as the shell,
 #                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, the launch
 #                          record (RUY-1455) sent, bound, never swapped, never another instance's, dropped at the
 #                          end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode: no-app with no candidate
@@ -466,6 +466,7 @@ printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' 
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
 # RUY-1384, RUY-2196: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged and Connected (the shipped Devices1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
+# RUY-2208: ruya-platform, the saves door, hears Saves1's GamesChanged and JobChanged (the shipped Saves1.conf).
 cat > "$sec/baseline.json" <<'JSONEOF'
 {"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
            "ruya-platform.service": {"max_exposure": 1.5, "user": "ruya-platform", "reason": "t"},
@@ -481,6 +482,8 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "LocationsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "GamesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Network", "member": "Connected", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
@@ -488,7 +491,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
  "accounts": [{"name": "root", "reason": "t"}],
  "xwayland_domains": [{"domain": "xserver_t", "reason": "t"}],
- "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage"]}}
+ "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]}}
 JSONEOF
 cat > "$sec/bin/systemd-analyze" <<'SHIMEOF'
 #!/bin/sh
@@ -623,6 +626,9 @@ expect_contains "the shipped Devices1 policy: root, ruya-shell and the two signa
 # RUY-2146 (ADR-064): of Library1 ruya-platform hears InstalledAppsChanged only.
 expect_contains "the shipped Library1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
     "PASS: busrecv: org.ruyaos.Library1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Library1.InstalledAppsChanged"
+# RUY-2208 (ADR-067): of Saves1 it hears the two the saves door passes on.
+expect_contains "the shipped Saves1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Saves1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Saves1.GamesChanged, ruya-platform org.ruyaos.Saves1.JobChanged"
 # RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows;
 # ruya-library the one it follows (ADR-062).
 expect_contains "the shipped Profiles1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
@@ -691,7 +697,7 @@ sed 's/"public_bus_doors": {[^}]*}/"public_bus_doors": {}/' "$sec/baseline.json"
 out="$(SEC_BASELINE="$sec/baseline-nodoor.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a default receive allow for a name that is no door: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"
 # RUY-1390: the manager door's receive allow is an interface the baseline must list (the door before it opened)
-sed 's/, "org.ruyaos.Platform1.RomsManage"\]/]/' "$sec/baseline.json" > "$sec/baseline-nomanage.json"
+sed 's/, "org.ruyaos.Platform1.RomsManage"//' "$sec/baseline.json" > "$sec/baseline-nomanage.json"
 out="$(SEC_BASELINE="$sec/baseline-nomanage.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a RomsManage receive allow the door list lacks: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"
 mutate_bus doormanage org.ruyaos.Platform1.conf 's|receive_interface="org.ruyaos.Platform1.Lifecycle"|receive_interface="org.ruyaos.Platform1.Manage"|'
@@ -8447,6 +8453,10 @@ elif tool == "systemd-analyze":
 elif tool == "busctl":
     # --system call <dest> <path> <interface> <method> <signature> <arguments...>
     method, first = args[5], args[7]
+    door = method in ("ListGames", "ListSlots", "ListVersions", "ListDamaged", "ListJobs", "Keep", "SetKept")
+    if who == "ruya-platform" and "door_shut" not in bugs and (door or "door_wide" in bugs):
+        print('s "no-profile"' if door else 's "ok"')
+        sys.exit(0)
     if who not in ("root", "ruya-shell") and "open" not in bugs or who == "ruya-shell" and method != "ListGames" and "shell_in" not in bugs:
         print("Call failed: Access denied")
         sys.exit(1)
@@ -8486,7 +8496,8 @@ out="$(saves check)"
 for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit has User=ruya-saves" "PASS: the unit has CapabilityBoundingSet=" \
     "PASS: the unit has PrivateNetwork=yes" "PASS: the unit has UnitFileState=static" "PASS: its exposure is at most 1.6" \
     "PASS: ruya-shell may read" "PASS: ruya-shell may not call SignedIn" "PASS: ruya-shell may not call PutResult" "PASS: ruya-shell may not call Forget" \
-    "PASS: ruya-library may not call it" "PASS: ruya-platform may not call it" "PASS: nobody may not call it" \
+    "PASS: ruya-library may not call it" "PASS: nobody may not call it" "PASS: ruya-platform may call ListGames" "PASS: ruya-platform may call SetKept" \
+    "PASS: ruya-platform may not call DeleteVersion" "PASS: ruya-platform may not call SignedIn" \
     "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
     "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
     "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "PASS: ruya-session runs again" "ALL CHECKS PASSED"; do
@@ -8497,7 +8508,7 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
     "unit:caps:FAIL: the unit lacks CapabilityBoundingSet=" "unit:net:FAIL: the unit lacks PrivateNetwork=yes" \
     "unit:writes:FAIL: the unit lacks ReadWritePaths=" "unit:enabled:FAIL: the unit lacks UnitFileState=static" \
     "unit:exposed:FAIL: its exposure is over 1.6" "unit:unmeasured:FAIL: its exposure is over 1.6, or not known" \
-    "bus:open:FAIL: nobody may not call it" "bus:shell_in:FAIL: ruya-shell may not call TakeRun" \
+    "bus:open:FAIL: nobody may not call it" "bus:door_shut:FAIL: ruya-platform may call Keep" "bus:door_wide:FAIL: ruya-platform may not call DeleteVersion" "bus:shell_in:FAIL: ruya-shell may not call TakeRun" \
     "life:stays:FAIL: with nobody signed in it still runs" "life:keeps:FAIL: which knows nothing of the first" \
     "life:limit:FAIL: switch" "life:cut:FAIL: switch 1: Call failed: Remote peer disconnected" "life:crash:FAIL: the unit's result is 'exit-code'"; do
     sv_mode="${case%%:*}"; case="${case#*:}"
@@ -8783,8 +8794,8 @@ state_file = os.environ["FAKE_STATE"]
 shell = bool(os.environ.get("FAKE_AS_USER"))
 APP_A = "@FIXTURE_NS@.TestPlatformA"
 SCOPE = "app-flatpak-@FIXTURE_NS@.TestPlatformA-4242.scope"
-FAMILIES = ('sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
-            '"roms.all" "ask" false "roms.manage" "allow" true')
+FAMILIES = ('sa(ssb) "ok" 6 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
+            '"roms.all" "ask" false "roms.manage" "allow" true "saves.manage" "allow" false')
 def load():
     try:
         return json.load(open(state_file))
@@ -8887,7 +8898,7 @@ perms() { # FAKE_BUG and FAKE_ROLE in the environment
         bash "$here/vm-platform-check.sh" perms 2>&1
 }
 out="$(perms)"
-for want in "ListCapabilities as the shell: the five families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
+for want in "ListCapabilities as the shell: the six families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
     "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
     "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
@@ -10956,7 +10967,7 @@ mk_inst() { # <root>
 }
 fr="$fi_/inst"
 printf '%s\n' runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0 app/org.ruyaos.RomManager/x86_64/stable > "$fi_/want"
-printf '# the manager door\n\norg.ruyaos.RomManager\n' > "$fi_/manager-apps"
+printf '# the manager doors\n\norg.ruyaos.RomManager roms.manage\n org.ruyaos.Saves saves.manage\n' > "$fi_/manager-apps"
 mk_inst "$fr"
 out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
 [ "$rc" = 0 ] && expect_contains "build-installation: a clean installation passes assert" "$out" "3 ref(s), no remote" || fail "build-installation: a clean installation: exit $rc, $out"
@@ -10985,10 +10996,14 @@ assert_case "an app host that needs QtMultimedia (RUY-2220)" "lib/libruyaapphost
     "echo 'elf libQt6Core.so.6 libQt6Multimedia.so.6' > \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
 assert_case "an extension without the app host's cues" "no share/sounds/dreamglass/theme.json" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/share/sounds\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
-printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
+printf 'org.ruyaos.RomManager roms.manage\n%s.Other saves.manage\n' "$fixture_ns" > "$fi_/manager-apps2"
 mk_inst "$fr"
 out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps2")"; rc=$?
 [ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a manager-apps id that is not installed" "$out" "$fixture_ns.Other (in manager-apps2) is not installed" || fail "build-installation: a missing manager app passed: $out"
+# The Saves app is listed and may be missing (NOT_BUILT, RUY-2214); once it is installed the exception must go.
+mk_inst "$fr"; mkdir -p "$fr/app/org.ruyaos.Saves/current/active"; echo x > "$fr/app/org.ruyaos.Saves/current/active/metadata"
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on an installed app of NOT_BUILT" "$out" "org.ruyaos.Saves is installed: take it off NOT_BUILT" || fail "build-installation: an installed app of NOT_BUILT passed: $out"
 # Modes: only a filesystem that keeps group and world write bits can hold this fixture (the Linux CI; NTFS under Git Bash
 # shows every file 0644), so the check runs where the bits stick and says so where they do not.
 mk_inst "$fr"; chmod 0666 "$fr/repo/config"
@@ -11832,11 +11847,11 @@ grep -q '"org.ruyaos.Platform": {' "$here/../apps/rom-manager/org.ruyaos.RomMana
     && pass "platform imageinst: the extension's version and the apps' branch are the manifests'" || fail "platform imageinst: the extension ref or the apps' branch differ from the manifests"
 
 # The judge is the door's own rule (ADR-048 A15 amendment l.5): the script asks ruya-platform --check-instance and keeps
-# no expected string of its own; the binary answers with roms_manage::check_instance.
+# no expected string of its own; the binary answers with manager::check_instance.
 grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh" && ! grep -q 'usb-list' "$here/vm-platform-check.sh" \
     && grep -q 'check_instance(&info, image.as_ref())' "$here/../services/ruya-platform/src/main.rs" \
     && grep -q 'ImageExtensions::read(Path::new(IMAGE_ROOT), Path::new(RESERVED_REFS))' "$here/../services/ruya-platform/src/main.rs" && grep -q 'const CHECK_INSTANCE: &str = "--check-instance";' "$here/../services/ruya-platform/src/main.rs" \
-    && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
+    && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (manager::check_instance), no string of the script's own" \
     || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
 #@@ shared door-fake
@@ -11959,6 +11974,35 @@ def list_units():
     for i in st["inst"].values():
         if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
             print(scope(i) + " loaded active running app")
+def fixture_tools(prefix, remote, uid, kept=None):
+    """flatpak and systemctl for a mode with fixture apps (their ids start with `prefix`) from its own remote: what is
+    installed and whether the remote is there (st["installed"], st["remote"]), the scopes that run and their stop. An
+    uninstall leaves `kept`. Exits when the tool is one of the two."""
+    if tool == "flatpak":
+        verb = args[0]
+        if verb == "install":
+            st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith(prefix)})
+        elif verb == "uninstall":
+            st["installed"] = [a for a in st["installed"] if a not in args or a == kept]
+        elif verb == "remote-add" and remote in args:
+            st["remote"] = True
+        elif verb == "remote-delete" and remote in args:
+            st["remote"] = False
+        elif verb == "remotes" and st["remote"]:
+            print(remote)
+        elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
+            sys.exit(1)
+    elif tool == "systemctl":
+        if "stop" in args:
+            for i in list(st["inst"].values()):
+                if scope(i) in args or "ruya-app-*.service" in args:
+                    drop_instance(i, uid)
+        elif "list-units" in args:
+            list_units()
+    else:
+        return
+    save()
+    sys.exit(0)
 def common_tool():
     """date +%s (a clock that goes up by one at each call), journalctl --since @<t> (the journal's lines from then on) and
     tick's land_later (a fake with its own tick, the kit's, goes on to it)."""
@@ -12594,34 +12638,10 @@ if tool == "probe":
             name = "" if not there else EMU if "app_id" in bugs else "Test Platform Emu"
             print("manage DefaultApp ok %s %s" % (low(chosen and "chosen_lost" not in bugs, there or "installed_always" in bugs), name))
     sys.exit(0)
-if tool == "flatpak":
-    verb = args[0]
-    if verb == "install":
-        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
-    elif verb == "uninstall":
-        st["installed"] = [a for a in st["installed"] if a not in args or (a == EMU and "emu_kept" in bugs)]
-    elif verb == "build-export" and os.path.basename(args[2]) == EMU:
-        meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
-        st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
-    elif verb == "remote-add" and REMOTE in args:
-        st["remote"] = True
-    elif verb == "remote-delete" and REMOTE in args:
-        st["remote"] = False
-    elif verb == "remotes" and st["remote"]:
-        print(REMOTE)
-    elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
-        sys.exit(1)
-    save()
-    sys.exit(0)
-if tool == "systemctl":
-    if "stop" in args:
-        for i in list(st["inst"].values()):
-            if scope(i) in args or "ruya-app-*.service" in args:
-                drop_instance(i, UID)
-    elif "list-units" in args:
-        list_units()
-    save()
-    sys.exit(0)
+if tool == "flatpak" and args[0] == "build-export" and os.path.basename(args[2]) == EMU:
+    meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
+    st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
+fixture_tools("@FIXTURE_NS@.", REMOTE, UID, EMU if "emu_kept" in bugs else None)
 # busctl; the door's user reaches it through setpriv (asdoor), as the bus policy of Library1 sees it.
 door = tool == "asdoor"
 if args[1] == "get-property":
@@ -12757,6 +12777,136 @@ done
 out="$(cat "$dax/bug-port_skip.out")"
 expect_contains "roms default-app: without the built sample the port step says SKIP" "$out" "SKIP: the port step: no chip8 at /root/chip8"
 expect_contains "roms default-app: and the rest of the mode still passes" "$out" "ALL CHECKS PASSED"
+
+#@@ section saves-door uses door-fake
+# RUY-2208: vm-saves-check.sh door: one fake door and Session1, as for roms-default-app above; FAKE_BUG breaks one fact.
+echo "== vm-saves-check.sh door: who is refused at the saves door (RUY-2208) =="
+svd="$tmp/savesdoor"; mkdir -p "$svd/bin"
+door_fake_lib "$svd"
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$svd/fake.py" <<'PYEOF'
+import re
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, launch_instance, ...
+MANAGER, A, B, REMOTE, UID = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@FIXTURE_NS@.TestPlatformB", "ruya-platform-test", 1001
+MEMBERS = ["ListGames", "ListSlots", "ListVersions", "ListDamaged", "ListJobs", "Keep", "SetKept"]
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "restarted": False, "resumed": {}})
+common_tool()
+def blog():
+    return "%s/.var/app/%s/data/platform.log" % (home, B)
+if tool == "probe":
+    m = re.search(r"/proc/(\d+)/root", args[2].replace("\\", "/"))
+    who = next((x for x in st["inst"].values() if m and x["apid"] == m.group(1)), None)
+    if not who:
+        print("manage connect FileNotFoundError")
+        sys.exit(0)
+    for word in args[3:]:
+        if word == "register":
+            print("manage Register ok", flush=True)
+        elif word == "ListSystems":
+            print("manage ListSystems ok")
+        elif word in ("saves", "saves-invalid"):
+            for member in MEMBERS[1:] if "short" in bugs else MEMBERS:
+                status = "not-allowed"
+                if "rom_in" in bugs and who["app"] == MANAGER and word == "saves":
+                    status = "ok" if member == "ListGames" else "not-found"
+                elif "arguments_first" in bugs and who["app"] == A and word == "saves-invalid":
+                    status = "invalid-argument"
+                print("manage %s %s" % (member, status))
+        elif word.startswith("heard="):
+            while scope(who) not in load()["resumed"]:   # vmt-wait: RUY-2208 the mode always sends the fence
+                time.sleep(0.05)
+            if "rom_hears" in bugs and st["restarted"]:
+                print("signal org.ruyaos.Platform1.SavesManage.GamesChanged")
+            print("resume none" if "no_fence" in bugs else "resume " + st["resumed"][scope(who)])
+    sys.exit(0)
+if tool == "systemctl" and args[0] == "restart":
+    st["restarted"] = args[1] == "ruya-saves.service"
+    if "b_hears" in bugs:
+        open(blog(), "a").write("signal org.ruyaos.Platform1.SavesManage.GamesChanged \n")
+fixture_tools("@FIXTURE_NS@.", REMOTE, UID, A if "kept" in bugs else None)
+# busctl
+if args[1] == "get-property":
+    print('s ""' if "nobody" in bugs else 's "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if method == "Launch":
+    app = rest[1]
+    iid, cpid, apid = new_ids()
+    i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "unit": "ruya-app-ruya-p1-%s.service" % app}
+    launch_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    save()
+    if app == B:
+        rule = open(os.path.dirname(blog()) + "/match").read().strip()
+        open(blog(), "w").write("match ok %s\nlistening\n" % rule)
+    print('ss "ok" "%s"' % i["unit"])
+elif method == "NotifyLifecycle":
+    st["resumed"][rest[2]] = rest[4]
+    save()
+    if "TestPlatformB" in rest[2]:
+        open(blog(), "a").write("signal org.ruyaos.Platform1.Lifecycle.Resume %s\n" % rest[4])
+    print('s "ok"')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak systemctl journalctl busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$svd/fake.py" "$t" > "$svd/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$svd/bin/ldd"
+door_sleep "$svd/bin" "$svd/fake.py"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$svd/fake.py" > "$svd/bin/date"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$svd/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$svd/bin/id"
+cat > "$svd/bin/runuser" <<SHIMEOF
+#!/bin/sh
+u=""
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift; done
+shift
+case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$svd/fake.py" probe "\$u" "\$@" ;; esac
+exec "\$@"
+SHIMEOF
+chmod +x "$svd/bin/"*
+printf 'org.ruyaos.RomManager roms.manage\n' > "$svd/manager-apps"
+: > "$vmt_deadlines"
+svd_run() { # <run folder>, FAKE_BUG in the environment
+    local rd="$1"
+    mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" PLAT_MANAGER_APPS="$svd/manager-apps" \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" VMT_DEADLINES="$vmt_deadlines" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$svd/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" door > "$rd.out" 2>&1
+    echo "exit $?" >> "$rd.out"
+}
+svd_run "$svd/good" &
+for b in rom_in arguments_first short rom_hears b_hears no_fence kept nobody; do FAKE_BUG="$b" svd_run "$svd/bug-$b" & done
+wait
+out="$(cat "$svd/good.out")"
+for want in "PASS: the ROM Manager is admitted at its own door: ListSystems is ok" "PASS: B has a match rule for the door's signals" \
+    "PASS: ruya-saves started again" "PASS: the ROM Manager: each of the 7 members is not-allowed, twice" \
+    "PASS: a third-party app: each of the 7 members is not-allowed, twice" "PASS: the ROM Manager heard no signal of the saves door" \
+    "PASS: a third-party app with a match rule heard no signal of the saves door" "PASS: the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "saves door: $want" "$out" "$want"
+done
+expect_lacks "saves door: no FAIL when all is well" "$out" "FAIL"
+for case in "rom_in:FAIL: the ROM Manager: 'manage ListGames ok" "arguments_first:FAIL: a third-party app: 'manage ListGames not-allowed" \
+    "short:FAIL: a third-party app: 'manage ListSlots not-allowed" "rom_hears:FAIL: the ROM Manager heard" "b_hears:FAIL: B heard" \
+    "no_fence:FAIL: the ROM Manager heard 'manage Register ok resume none" "kept:FAIL: left on the VM after the mode: ${fixture_ns}.TestPlatformA" \
+    "nobody:FAIL: nobody is signed in"; do
+    out="$(cat "$svd/bug-${case%%:*}.out" 2>&1)"
+    expect_contains "saves door: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "saves door: ${case%%:*} ends failed" "$out" "exit 1"
+done
+# The probe's table is the contract's: every member of SavesManage once, with its signature.
+out="$("$realpy" -I - "$here" <<'PYEOF'
+import re, sys
+here = sys.argv[1]
+src = open(here + "/vm-platform-probe.py", encoding="utf-8").read()
+probe = re.findall(r'^    \("(\w+)", "([^"]*)",', src.split("\nSAVES = [", 1)[1].split("\n]", 1)[0], re.M)
+xml = open(here + "/../api/dbus/org.ruyaos.Platform1.xml", encoding="utf-8").read()
+iface = xml.split('<interface name="org.ruyaos.Platform1.SavesManage">', 1)[1].split("</interface>", 1)[0]
+served = [(name, "".join(re.findall(r'type="([^"]+)" direction="in"', body)))
+          for name, body in re.findall(r'<method name="(\w+)">(.*?)</method>', iface, re.S)]
+print("probe", probe == served, len(served))
+PYEOF
+)"
+expect_contains "saves door: the probe's SAVES table is every member with its XML signature" "$out" "probe True 7"
 
 #@@ section rom-manager uses door-fake
 # RUY-1662: vm-rom-manager-check.sh play (ADR-048 A12): the real RomManager, launched by Session1, asks the manager door to

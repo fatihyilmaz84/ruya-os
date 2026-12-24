@@ -20,3 +20,4 @@ org.ruyaos.RomManager    the first-party app the image's ruyaos installation shi
 org.ruyaos.Platform      the first-party runtime extension (org.ruyaos.Platform, ref runtime/org.ruyaos.Platform/x86_64/0) the same installation ships (RUY-1643)
 org.ruyaos.SpikeGamedata a system bus name of the RUY-1152 ROM-fd spike's stand-in (policy in scripts/spikes/rom-fd/spike-check.sh), served by vm-roms-probe.py: a bus name, not an app id
 org.ruyaos.SpikeDoor     the same spike's second stand-in bus name
+org.ruyaos.Saves         the first-party Saves app, listed in manager-apps with saves.manage before it is built (RUY-2208; the app: RUY-2214): the installation fixtures and the two manager door checks name it
