@@ -26,7 +26,7 @@ GameHeader {
         // A .play app is installed by Play1 only; one it removed is still in the catalogue (the local remote keeps the
         // commit) and the Store refuses to install it (play-managed, RUY-1244).
         if (!about.installed)
-            return about.hasRecord && !about.isPlay ? "install" : ""
+            return about.hasRecord && !about.isPlay && !jobs.refused ? "install" : ""
         if (about.isPort && about.portCopy.match === "needs")
             return about.portCopy.button     // "import", or "" for a guest (no button)
         if (about.noLaunch)
@@ -144,10 +144,10 @@ GameHeader {
         { name: "detailPortNote", shown: about.isPort && about.portCopy.noteText !== "", tone: about.portCopy.noteTone, text: about.portCopy.noteText },
         // A game installed more than once says which installation Play uses (RUY-137).
         { name: "detailInstallations", shown: about.installations.length > 1, text: InstallationText.playUses(about.installations) },
-        { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed, text: downloadLine },
+        { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed && !jobs.refused, text: downloadLine },
         { name: "detailUpdateReady", shown: about.hasUpdate && !jobs.working,
           text: (about.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(about.app.version) : qsTr("Update ready") },
-        { name: "detailAdminNote", shown: about.needsAdminPin,
+        { name: "detailAdminNote", shown: about.needsAdminPin && !jobs.refused,
           text: about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
         // After the PIN line, so that it is the one that stays where there is room for one (the PIN pad says itself what it is for).
         { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",

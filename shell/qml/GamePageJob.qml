@@ -25,6 +25,8 @@ Item {
     readonly property bool working: requested || about.job !== null
     property string kind: ""       // "install" | "update" | "uninstall" | "rollback" while requested
     property string errorText: ""
+    // The Store refused this app for good (`refused`): the page does not offer Install again.
+    property bool refused: false
 
     function phaseText() {
         if (!jobs.about.job)
@@ -188,7 +190,8 @@ Item {
             if (id !== jobs.about.appId)
                 return
             jobs.requested = false
-            jobs.errorText = status === "ok" ? "" : GamePageText.describe(status)
+            jobs.refused = status === "refused" && !jobs.about.installed
+            jobs.errorText = status === "ok" ? "" : GamePageText.describe(status, jobs.about.installed, Store.endReason(id))
             // A removed .play app has no Store record to fall back to: its page is over (the Flatpak page shows Install).
             // Only the page that is on top can go: one covered by another page (Your activity, say) goes the moment it is
             // uncovered, before the player sees it.

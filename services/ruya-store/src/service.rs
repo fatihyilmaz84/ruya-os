@@ -9,15 +9,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLoc
 use crate::app::{valid_commit, valid_remote_name, App, JobStatus, Status};
 use crate::appstream::{self, Component};
 use crate::flatpak::{
-    Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
+    Cancel, Deploy, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
 };
 use crate::jobs::{self, JobInfo, JobKind, JobState, Reason};
-use crate::overrides::{self, Context, Permissions, Refusal};
+use crate::overrides::{self, Context, DeployError, Permissions, Refusal};
 use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
+use crate::refused::{RefusedFor, RefusedUpdates};
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
 use ruya_jobs::rate::{eta_s, Rate};
-use ruya_jobs::table::TableFile;
+use ruya_jobs::table::{StateFile, TableFile};
 use ruya_systems::Systems;
 
 /// The download stats are written at most this often while bytes come in (and at every job
@@ -101,6 +102,8 @@ struct State {
     /// The app the running job is about to deploy, and the metadata of that version: from the
     /// ready hook's write to the end of the job. Changed only under the override lock.
     next: Option<(String, String)>,
+    /// The updates this console refused: not offered (`refresh`).
+    refused: RefusedUpdates,
     /// Bytes and finished jobs per day (`GetDownloadStats`).
     ledger: Ledger,
     /// Why the kept ledger could not be read ("" when it could): it is then neither counted into
@@ -177,6 +180,8 @@ pub struct Store<F: Flatpak> {
     device_input: OnceLock<bool>,
     /// Where the download stats are kept (beside the job table); `None` keeps them in memory.
     stats_file: Option<PathBuf>,
+    /// Where the refused updates are kept (beside the job table); `None` keeps them in memory.
+    refused_file: Option<StateFile>,
     clock: Box<dyn Clock>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
@@ -234,6 +239,7 @@ impl<F: Flatpak> Store<F> {
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
             stats_file: None,
+            refused_file: None,
             clock: Box::new(SystemClock),
             boot: String::new(),
         }
@@ -271,6 +277,13 @@ impl<F: Flatpak> Store<F> {
     /// `refresh`: the catalogue is built with it.
     pub fn with_systems(mut self, systems: Option<Systems>) -> Self {
         self.systems = systems;
+        self
+    }
+
+    /// Sets the console's version: the updates another version refused are offered again (its rules
+    /// may have been others).
+    pub fn with_console(self, version: &str) -> Self {
+        self.state().refused.on_console(version);
         self
     }
 
@@ -318,9 +331,11 @@ impl<F: Flatpak> Store<F> {
                 (Ledger::default(), problem)
             }
         };
+        let (refused_file, refused) = RefusedUpdates::beside(&path);
         Store {
             flatpak,
             state: Mutex::new(State {
+                refused,
                 queue,
                 jobs,
                 stale,
@@ -334,6 +349,7 @@ impl<F: Flatpak> Store<F> {
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
             stats_file: Some(stats_file),
+            refused_file: Some(refused_file),
             clock: Box::new(SystemClock),
             boot: String::new(),
         }
@@ -366,7 +382,7 @@ impl<F: Flatpak> Store<F> {
         let available = self.flatpak.remote_apps()?;
         let installed = self.flatpak.installed()?;
         // No network is not a reason to lose the catalogue: updates are optional knowledge.
-        let updates = self.flatpak.updates().unwrap_or_default();
+        let updates = self.flatpak.updates();
 
         let mut components: HashMap<String, Vec<Component>> = HashMap::new();
         let mut known: Vec<&str> = Vec::new();
@@ -418,21 +434,25 @@ impl<F: Flatpak> Store<F> {
                 catalogue.push(unoffered_app(app, self.api_level));
             }
         }
-        for app in &mut catalogue {
-            if let Some(i) = installed.iter().find(|i| i.id == app.id) {
-                app.update_available = updates.contains(&app.id);
-                mark_installed(app, i);
-            }
-        }
         catalogue.sort_by_key(|a| a.name.to_lowercase());
 
         let mut state = self.state();
-        let now = owned_signature(&catalogue);
-        let changed = state.announced != now;
-        state.announced = now;
+        // A refusal lasts as long as its app is installed and the remote still has that commit.
+        self.keep_refused(&mut state, |id, commit| {
+            installed.iter().any(|i| i.id == id)
+                && updates.as_ref().map_or(true, |updates| {
+                    updates.iter().any(|u| u.id == id && u.is_commit(commit))
+                })
+        });
+        for app in &mut catalogue {
+            if let Some(i) = installed.iter().find(|i| i.id == app.id) {
+                app.update_available = updates.iter().flatten().any(|update| update.id == app.id);
+                mark_installed(app, i, &state.refused);
+            }
+        }
         state.generation += 1;
         state.catalogue = catalogue;
-        Ok(changed)
+        Ok(announce_installed(&mut state))
     }
 
     pub fn search(&self, query: &str, options: &SearchOptions) -> Vec<App> {
@@ -563,9 +583,13 @@ impl<F: Flatpak> Store<F> {
             state.catalogue.extend(unlisted);
             state.catalogue.sort_by_key(|a| a.name.to_lowercase());
         }
-        for app in &mut state.catalogue {
+        self.keep_refused(&mut state, |id, _| installed.iter().any(|i| i.id == id));
+        let State {
+            catalogue, refused, ..
+        } = &mut *state;
+        for app in catalogue {
             match installed.iter().find(|i| i.id == app.id) {
-                Some(i) => mark_installed(app, i),
+                Some(i) => mark_installed(app, i, refused),
                 None => {
                     app.installed = false;
                     app.update_available = false;
@@ -574,10 +598,64 @@ impl<F: Flatpak> Store<F> {
                 }
             }
         }
-        let now = owned_signature(&state.catalogue);
-        let changed = state.announced != now;
-        state.announced = now;
-        changed
+        announce_installed(&mut state)
+    }
+
+    /// Drops the refusals `keep` does not name (app id, refused commit) and writes the rest down.
+    fn keep_refused(&self, state: &mut State, keep: impl FnMut(&str, &str) -> bool) {
+        if state.refused.retain(keep) {
+            self.write_refused(state);
+        }
+    }
+
+    /// A failing write is logged: after a restart the update is offered, and refused, once more.
+    fn write_refused(&self, state: &State) {
+        let Some(file) = &self.refused_file else {
+            return;
+        };
+        if let Err(err) = state.refused.save(file) {
+            eprintln!(
+                "ruya-store: writing {} failed: {err}",
+                file.path().display()
+            );
+        }
+    }
+
+    /// The update job of `id` ended without its update: when the hook refused it, and no restore or
+    /// reset made room since, it is no longer offered.
+    fn withdraw_refused(&self, id: &str, emit: &mut dyn FnMut(Event)) {
+        let state = self.state();
+        if state.refused.contains(id) {
+            self.offer_update(state, id, false, emit);
+        }
+    }
+
+    /// The override of `id` was written anew and may be shorter: an update refused for its length
+    /// is offered again.
+    fn room_made(&self, id: &str, emit: &mut dyn FnMut(Event)) {
+        let mut state = self.state();
+        if state.refused.room_made(id) {
+            self.write_refused(&state);
+            self.offer_update(state, id, true, emit);
+        }
+    }
+
+    /// Sets the update flag of the installed app `id`, telling the clients when it changed.
+    fn offer_update(
+        &self,
+        mut state: MutexGuard<'_, State>,
+        id: &str,
+        offered: bool,
+        emit: &mut dyn FnMut(Event),
+    ) {
+        for app in state.catalogue.iter_mut().filter(|a| a.id == id) {
+            app.update_available = offered && app.installed;
+        }
+        let changed = announce_installed(&mut state);
+        drop(state);
+        if changed {
+            emit(Event::InstalledChanged);
+        }
     }
 
     /// `sync_installed`, telling the clients through `emit` when it corrected something.
@@ -965,9 +1043,13 @@ impl<F: Flatpak> Store<F> {
         is_admin: bool,
         emit: &mut dyn FnMut(Event),
     ) -> Status {
-        self.change_key(id, key, is_admin, emit, |sandbox| {
+        let status = self.change_key(id, key, is_admin, emit, |sandbox| {
             self.restore_in(id, key, sandbox)
-        })
+        });
+        if status == Status::Ok {
+            self.room_made(id, emit);
+        }
+        status
     }
 
     /// `restore_permission`'s change, under the override lock.
@@ -1011,7 +1093,10 @@ impl<F: Flatpak> Store<F> {
             Err(status) => return status,
         };
         match self.write_whole(id, &sandbox.metadata, &sandbox.over_text, &[]) {
-            Ok(()) => Status::Ok,
+            Ok(()) => {
+                self.room_made(id, emit);
+                Status::Ok
+            }
             Err(err) => {
                 eprintln!("ruya-store: resetting the permissions of {id} failed: {err}");
                 Status::Failed
@@ -1065,21 +1150,47 @@ impl<F: Flatpak> Store<F> {
     ///
     /// An app that asks for a folder it keeps and for something below it is refused, both entries
     /// named (amendment (o) point 6): what it writes below would be lost without an error.
-    fn floor_before_deploy(&self, id: &str, metadata: &str, running: &str) -> Result<(), String> {
-        if !valid_app_id(id) {
-            return Err(format!("refused app id {id:?}"));
-        }
-        if let Some(refusal) = nested_refusal(id, metadata)? {
-            return Err(refusal);
-        }
+    ///
+    /// A refused update is remembered here, still under the lock: a restore or reset that makes
+    /// room comes after it and takes it back (`room_made`), however long the job takes to end.
+    fn floor_before_deploy(
+        &self,
+        op: &Operation,
+        deploy: &Deploy,
+        running: &str,
+    ) -> Result<(), FlatpakError> {
         let _held = self.overrides_held();
-        let over = self
-            .flatpak
-            .show_override(id)
-            .map_err(|e| format!("the override of {id} cannot be read: {e}"))?;
-        overrides::render_for_deploy(metadata, running, &over)
-            .and_then(|keyfile| self.write_rendered(id, &over, keyfile))
-            .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))?;
+        let written = self.write_floor(op.app(), &deploy.metadata, running);
+        if let (Operation::Update { id }, Err(FlatpakError::Refused(why, _))) = (op, &written) {
+            let mut state = self.state();
+            state.refused.add(id, &deploy.commit, *why);
+            self.write_refused(&state);
+        }
+        written
+    }
+
+    /// `floor_before_deploy`'s check and write, under the override lock.
+    fn write_floor(&self, id: &str, metadata: &str, running: &str) -> Result<(), FlatpakError> {
+        if !valid_app_id(id) {
+            return Err(FlatpakError::Other(format!("refused app id {id:?}")));
+        }
+        if let Some(why) = nested_refusal(id, metadata).map_err(FlatpakError::Other)? {
+            return Err(FlatpakError::Refused(RefusedFor::Folders, why));
+        }
+        let over = self.flatpak.show_override(id).map_err(|e| {
+            FlatpakError::Other(format!("the override of {id} cannot be read: {e}"))
+        })?;
+        let not_written =
+            |e: &dyn std::fmt::Display| format!("the sandbox floor of {id} cannot be written: {e}");
+        let keyfile =
+            overrides::render_for_deploy(metadata, running, &over).map_err(|e| match e {
+                DeployError::TooLong(_) => {
+                    FlatpakError::Refused(RefusedFor::Length, not_written(&e))
+                }
+                DeployError::Unreadable(_) => FlatpakError::Other(not_written(&e)),
+            })?;
+        self.write_rendered(id, &over, keyfile)
+            .map_err(|e| FlatpakError::Other(not_written(&e)))?;
         // Still under the override lock: no change comes between the write and this.
         self.state().next = Some((id.to_owned(), metadata.to_owned()));
         Ok(())
@@ -1532,7 +1643,7 @@ impl<F: Flatpak> Store<F> {
             &job.op,
             &cancel,
             &mut |p| self.note_progress(&job.id, p),
-            &mut |metadata| self.floor_before_deploy(job.op.app(), metadata, &running),
+            &mut |deploy| self.floor_before_deploy(&job.op, deploy, &running),
         );
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
@@ -1633,6 +1744,9 @@ impl<F: Flatpak> Store<F> {
                 Ok(false) => {}
                 Err(err) => eprintln!("ruya-store: reading Flatpak failed: {err}"),
             }
+        }
+        if let Operation::Update { id } = &job.op {
+            self.withdraw_refused(id, emit);
         }
         if let Ending::Finished(status) = ending {
             emit(Event::Finished {
@@ -1811,19 +1925,24 @@ fn unoffered_app(installed: &InstalledApp, api_level: u32) -> App {
 
 /// What `flatpak list` says of an installed app: the installed flag, its size, version and origin
 /// (`refresh` and `sync_installed` both apply it, so the origin is never older than the flag).
-fn mark_installed(app: &mut App, installed: &InstalledApp) {
+/// The app comes with the update flag of the remote's list; a refused update is taken out of the
+/// offer, but the installed version is then still not the newest one.
+fn mark_installed(app: &mut App, installed: &InstalledApp, refused: &RefusedUpdates) {
+    let refused = refused.contains(&app.id);
+    let newer = app.update_available || refused;
+    app.update_available &= !refused;
     app.installed = true;
     app.installed_size = app.installed_size.max(installed.installed_size);
     app.origin = installed.remote.clone();
-    set_installed_version(app, &installed.version);
+    set_installed_version(app, &installed.version, newer);
 }
 
 /// What flatpak says is installed; an app with no update is at the catalogue's newest release
 /// when flatpak names no version.
-fn set_installed_version(app: &mut App, flatpak_version: &str) {
+fn set_installed_version(app: &mut App, flatpak_version: &str, newer: bool) {
     app.installed_version = if !flatpak_version.is_empty() {
         flatpak_version.to_owned()
-    } else if !app.update_available {
+    } else if !newer {
         app.version.clone()
     } else {
         String::new()
@@ -1833,6 +1952,15 @@ fn set_installed_version(app: &mut App, flatpak_version: &str) {
 /// "org.example.TurboRacer" -> "TurboRacer" for an app AppStream does not describe.
 fn fallback_name(id: &str) -> String {
     id.rsplit('.').next().unwrap_or(id).to_owned()
+}
+
+/// Records what the clients are told about the installed apps now; whether it differs from what they
+/// were told last (`InstalledChanged` is due).
+fn announce_installed(state: &mut State) -> bool {
+    let now = owned_signature(&state.catalogue);
+    let changed = state.announced != now;
+    state.announced = now;
+    changed
 }
 
 /// What `InstalledChanged` is about: which apps are installed and which have an update.
@@ -2231,6 +2359,10 @@ mod tests {
             (
                 FlatpakError::DiskFull("no space".into()),
                 JobStatus::DiskFull,
+            ),
+            (
+                FlatpakError::Refused(RefusedFor::Folders, "two folders".into()),
+                JobStatus::Refused,
             ),
             (FlatpakError::Other("boom".into()), JobStatus::Failed),
             (FlatpakError::Other(" \n".into()), JobStatus::Failed),
@@ -5302,7 +5434,7 @@ directory=launcher
         );
         let job = s.install(ESCAPER, &mut none);
         let (status, detail) = job_end(&s, job);
-        assert_eq!(status, Some(JobStatus::Failed));
+        assert_eq!(status, Some(JobStatus::Refused));
         assert!(
             detail.contains("~/Games:ro") && detail.contains("home/Games/Heroic"),
             "both entries: {detail}"
@@ -5312,10 +5444,227 @@ directory=launcher
 
         let s = nested_store(NESTED, NESTED_FLOOR, pair);
         let job = s.update(ESCAPER, &mut none);
-        assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
         assert!(s.get_app(ESCAPER).1.installed);
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
         assert!(s.flatpak.override_writes().is_empty());
+    }
+
+    // ---- A refused update is not offered again (RUY-2227) ----
+
+    /// What the detail of a refusal for the length says: a restore makes room as well, and the other
+    /// withdrawals stay.
+    #[test]
+    fn a_restore_makes_room_for_a_long_update_and_keeps_the_other_withdrawals() {
+        let old: String = (0..overrides::DEPLOY_MAX / 12)
+            .map(|i| format!("!~/.old{i:06};"))
+            .collect();
+        let asks = "[Context]\nshared=network;\ndevices=all;\nfilesystems=~/Games/Heroic;\n";
+        let over = format!("[Context]\nshared=!network;\ndevices=!all;\nfilesystems={old}\n");
+        let s = nested_store(asks, &over, asks);
+        let job = s.update(ESCAPER, &mut none);
+        let named = job.1.clone();
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
+        let jobs = s.list_jobs();
+        let ended = jobs.iter().find(|j| j.id == named).unwrap();
+        assert_eq!(ended.reason, Reason::OverrideFull);
+        assert!(!offered(&s));
+        let restored = s.restore_permission(ESCAPER, "network", true, &mut none);
+        assert_eq!(restored, Status::Ok);
+        assert!(offered(&s));
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        let (_, p) = s.get_permissions(ESCAPER, &mut none);
+        assert_eq!(p.withdrawn, strings(&["all-devices"]));
+    }
+
+    /// A restore between the refusal and the job's end: the update stays offered.
+    #[test]
+    fn a_restore_before_the_refused_job_ends_is_not_missed() {
+        let old: String = (0..overrides::DEPLOY_MAX / 12)
+            .map(|i| format!("!~/.old{i:06};"))
+            .collect();
+        let asks = "[Context]\nshared=network;\nfilesystems=~/Games/Heroic;\n";
+        let over = format!("[Context]\nshared=!network;\nfilesystems={old}\n");
+        let s = nested_store(asks, &over, asks);
+        let during = s.clone();
+        s.flatpak.after_refusal(move || {
+            let restored = during.restore_permission(ESCAPER, "network", true, &mut none);
+            assert_eq!(restored, Status::Ok);
+        });
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
+        assert!(offered(&s));
+        s.refresh().unwrap();
+        assert!(offered(&s));
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
+    /// `~/Games` and a folder below it: refused.
+    const PAIR: &str = "[Context]\nfilesystems=~/Games;~/Games/Heroic;\n";
+    const NEXT_COMMIT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// ESCAPER installed, with an update to a version that asks for PAIR; its job table in `file`.
+    fn pair_store(file: &std::path::Path) -> Store<FakeFlatpak> {
+        file_store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_installed_metadata(ESCAPER, NESTED)
+                .with_metadata(ESCAPER, PAIR)
+                .with_override(ESCAPER, NESTED_FLOOR),
+            file,
+        )
+    }
+
+    fn offered(s: &Store<FakeFlatpak>) -> bool {
+        let list = s.list_installed(&mut none);
+        list.iter().any(|a| a.id == ESCAPER && a.update_available)
+    }
+
+    #[test]
+    fn a_refused_update_is_not_offered_until_the_app_has_another_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let s = pair_store(&file);
+        assert!(offered(&s));
+        assert_eq!(s.update(ESCAPER, &mut none).0, Status::Ok);
+        // The clients hear that the update is gone, then how the job ended.
+        let events = drain(&s);
+        let ends: Vec<&Event> = events.iter().rev().take(2).collect();
+        assert!(
+            matches!(
+                ends[..],
+                [
+                    Event::Finished {
+                        status: JobStatus::Refused,
+                        ..
+                    },
+                    Event::InstalledChanged
+                ]
+            ),
+            "{ends:?}"
+        );
+        assert!(!offered(&s));
+        assert_eq!(s.update(ESCAPER, &mut none).0, Status::NoUpdate);
+        assert!(!s.refresh().unwrap(), "still that commit: nothing changed");
+        assert!(!offered(&s));
+        // A remote that cannot be read says nothing about the commit.
+        s.flatpak.set_updates_fail(true);
+        s.refresh().unwrap();
+        s.flatpak.set_updates_fail(false);
+        s.refresh().unwrap();
+        assert!(!offered(&s));
+
+        // After a restart too.
+        let s = pair_store(&file);
+        assert!(!offered(&s));
+        s.flatpak.publish_update(ESCAPER, NEXT_COMMIT);
+        assert!(s.refresh().unwrap());
+        assert!(offered(&s), "another commit is offered");
+        s.flatpak.set_metadata(ESCAPER, NESTED);
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
+    #[test]
+    fn the_queue_goes_on_past_a_refused_update() {
+        const NEXT: &str = "org.ruya.Next";
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_metadata(ESCAPER, PAIR)
+                .with_app("ruyaos", NEXT, 1)
+                .with_installed("ruyaos", NEXT, 1)
+                .with_update(NEXT)
+                .with_metadata(NEXT, "[Context]\n"),
+        );
+        s.update(ESCAPER, &mut none);
+        s.update(NEXT, &mut none);
+        drain(&s);
+        let ends: Vec<_> = s
+            .list_jobs()
+            .iter()
+            .map(|j| (j.app.clone(), j.status))
+            .collect();
+        assert!(
+            ends.contains(&(ESCAPER.to_owned(), Some(JobStatus::Refused))),
+            "{ends:?}"
+        );
+        assert!(
+            ends.contains(&(NEXT.to_owned(), Some(JobStatus::Ok))),
+            "{ends:?}"
+        );
+    }
+
+    #[test]
+    fn another_version_of_the_console_offers_a_refused_update_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let s = pair_store(&file).with_console("0.0.70");
+        s.update(ESCAPER, &mut none);
+        drain(&s);
+        let again = |version: &str| {
+            let s = pair_store(&file).with_console(version);
+            s.refresh().unwrap();
+            offered(&s)
+        };
+        assert!(!again("0.0.70"));
+        assert!(again("0.0.71"));
+    }
+
+    /// Only the maker can change what the app asks for: an admin's change of its permissions does not
+    /// bring that update back. A new installation of the app starts with none refused.
+    #[test]
+    fn a_refused_pair_outlasts_a_reset_but_not_the_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = pair_store(&dir.path().join("jobs"));
+        s.update(ESCAPER, &mut none);
+        drain(&s);
+        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        assert!(!offered(&s));
+        s.flatpak.remove_installed(ESCAPER);
+        s.list_installed(&mut none);
+        s.flatpak.add_installed("ruyaos", ESCAPER, 1);
+        s.flatpak.publish_update(ESCAPER, NEXT_COMMIT);
+        s.refresh().unwrap();
+        assert!(offered(&s));
+    }
+
+    /// The newest release is not what is installed, though no update is offered.
+    #[test]
+    fn a_refused_update_never_passes_for_the_installed_version() {
+        let xml = format!(
+            r#"<components origin="ruyaos"><component type="desktop-application"><id>{ESCAPER}</id>
+               <name>E</name><releases><release version="2.0"/></releases></component></components>"#
+        );
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_installed_version(ESCAPER, "")
+                .with_update(ESCAPER)
+                .with_metadata(ESCAPER, PAIR)
+                .with_appstream("ruyaos", &xml),
+        );
+        s.update(ESCAPER, &mut none);
+        drain(&s);
+        for _ in 0..2 {
+            let app = s.list_installed(&mut none).remove(0);
+            assert_eq!(
+                (app.version.as_str(), app.installed_version.as_str()),
+                ("2.0", "")
+            );
+            s.refresh().unwrap();
+        }
+        // Nor while the remote cannot be read.
+        s.flatpak.set_updates_fail(true);
+        s.refresh().unwrap();
+        assert_eq!(s.get_app(ESCAPER).1.installed_version, "");
     }
 
     #[test]
@@ -5397,14 +5746,25 @@ directory=launcher
         let s = nested_store(NESTED, &over, NESTED);
         let job = s.update(ESCAPER, &mut none);
         let (status, detail) = job_end(&s, job);
-        assert_eq!(status, Some(JobStatus::Failed));
-        assert!(detail.contains("before a deploy"), "{detail}");
+        assert_eq!(status, Some(JobStatus::Refused));
+        assert!(
+            detail.contains("before a deploy") && detail.contains("restoring one withdrawn"),
+            "{detail}"
+        );
+        assert_eq!(s.update(ESCAPER, &mut none).0, Status::NoUpdate);
         assert!(s.get_app(ESCAPER).1.installed);
         let kept = s.flatpak.override_of(ESCAPER);
         assert!(kept.contains("!~/.old000000;"), "nothing is taken back");
         assert_eq!(overrides::bring_up(NESTED, None, &kept), Ok(None));
 
-        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        // The reset makes room, so the update is offered again, and the clients hear it.
+        let mut events = Vec::new();
+        let reset = s.reset_permissions(ESCAPER, true, &mut |e| events.push(e));
+        assert_eq!(reset, Status::Ok);
+        assert!(
+            matches!(events[..], [Event::InstalledChanged]),
+            "{events:?}"
+        );
         let job = s.update(ESCAPER, &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
@@ -5765,7 +6125,7 @@ directory=launcher
                 s.restore_permission(id, "network", true, &mut none),
                 Status::Invalid
             );
-            assert!(s.floor_before_deploy(id, ESCAPER_META, "").is_err());
+            assert!(s.write_floor(id, ESCAPER_META, "").is_err());
         }
         assert!(s.flatpak.override_writes().is_empty());
         assert!(s.flatpak.override_runs().is_empty());

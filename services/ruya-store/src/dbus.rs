@@ -13,8 +13,8 @@ use zbus::{fdo, interface, Connection};
 
 use crate::app::{App, Screenshot};
 use crate::flatpak::{
-    Appstream, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready, RemoteApp,
-    RemoteInfo,
+    Appstream, AvailableUpdate, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress,
+    Ready, RemoteApp, RemoteInfo,
 };
 use crate::jobs::JobInfo;
 use crate::service::{Event, SearchOptions, Store};
@@ -32,7 +32,7 @@ impl Flatpak for DynFlatpak {
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
         (**self).installed()
     }
-    fn updates(&self) -> Result<Vec<String>, String> {
+    fn updates(&self) -> Result<Vec<AvailableUpdate>, String> {
         (**self).updates()
     }
     fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {
@@ -678,7 +678,7 @@ mod tests {
         fn installed(&self) -> Result<Vec<InstalledApp>, String> {
             self.0.installed()
         }
-        fn updates(&self) -> Result<Vec<String>, String> {
+        fn updates(&self) -> Result<Vec<AvailableUpdate>, String> {
             self.0.updates()
         }
         fn remotes(&self) -> Result<Vec<RemoteInfo>, String> {

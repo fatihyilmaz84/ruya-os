@@ -82,10 +82,14 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
         }
     });
     connect(m_backend.get(), &StoreBackend::recordChanged, this, [this](const StoreJob &record) {
-        if (record.state == QLatin1String("finished"))
+        if (record.state == QLatin1String("finished")) {
             m_queue.remove(record.id);
-        else
+            if (!record.reason.isEmpty())
+                m_endReasons.insert(record.appId, record.reason);
+        } else {
             m_queue.insert(record.id, record);
+            m_endReasons.remove(record.appId);
+        }
         emit queueChanged();
     });
     connect(m_backend.get(), &StoreBackend::jobActionDone, this, &Store::jobActionDone);
@@ -498,6 +502,7 @@ void Store::mockReset()
         return;
     mock->reset();
     m_lost.clear();
+    m_endReasons.clear();
     m_getOnly.clear();
     m_permissions.clear();
     m_withdrawnCounts.clear();
@@ -648,6 +653,12 @@ void Store::mockSetUpdateAvailable(const QString &appId, bool available)
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
         mock->setUpdateAvailable(appId, available);
+}
+
+void Store::mockSetRefused(const QString &appId, const QString &reason)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->setRefused(appId, reason);
 }
 
 void Store::mockSearchReplyDelay(int ms)

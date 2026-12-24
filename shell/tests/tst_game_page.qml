@@ -1128,6 +1128,34 @@ Item {
             host.height = 720
         }
 
+        // The Store refused an app and an update for their folders (RUY-2227).
+        function test_zz_screenshots_refused() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                for (const [appId, name] of [["org.example.Racer", "install"], ["org.example.Chess", "update"]]) {
+                    Library.resetMockForTests("chess")
+                    Session.mockReset()
+                    Store.mockReset()
+                    start(11, true)
+                    Store.mockSetRefused(appId)
+                    tc.shell.openPage("appDetail", { appId: appId })
+                    tryCompare(tc.shell, "currentPage", "appDetail")
+                    tryVerify(() => page() !== null && page().detailsReady, 3000)
+                    const button = page().primaryKind === name ? "detailPrimary" : "detail_update"
+                    tryVerify(() => find(button) !== null, 2000)
+                    find(button).forceActiveFocus()
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => find("detailError").visible, 5000)
+                    settle()
+                    grabImage(tc.shell).save(shotsDir + "/" + "115-game-page-refused-" + name + "-" + lang + ".png")
+                    tc.shell.destroy()
+                    wait(100)
+                }
+            }
+        }
+
         // A running app with the Store down: the widest button row of the page, Resume, Close app and Try again (RUY-1596).
         function test_zz_screenshots_app_running_store_down() {
             if (!shotsDir)

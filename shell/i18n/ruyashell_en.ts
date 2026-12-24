@@ -3254,7 +3254,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamePageJob</name>
     <message>
-        <location filename="../qml/GamePageJob.qml" line="+31"/>
+        <location filename="../qml/GamePageJob.qml" line="+33"/>
         <source>Waiting…</source>
         <translation>Waiting…</translation>
     </message>
@@ -3473,7 +3473,7 @@ This can&apos;t be undone.</translation>
         <translation>Last played %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>No network connection. Check it and try again.</source>
         <translation>No network connection. Check it and try again.</translation>
     </message>
@@ -3491,6 +3491,21 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>There is not enough space on this device.</source>
         <translation>There is not enough space on this device.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This update can&apos;t be installed: it asks for folder access that isn&apos;t allowed. The version you have keeps working.</source>
+        <translation>This update can&apos;t be installed: it asks for folder access that isn&apos;t allowed. The version you have keeps working.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed.</source>
+        <translation>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed. Only its maker can fix this.</source>
+        <translation>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed. Only its maker can fix this.</translation>
     </message>
     <message>
         <location line="+1"/>

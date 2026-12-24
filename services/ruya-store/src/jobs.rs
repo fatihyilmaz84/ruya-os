@@ -11,6 +11,7 @@
 
 use crate::app::{valid_branch, valid_remote_name, JobStatus};
 use crate::flatpak::{FlatpakError, Operation, Phase};
+use crate::refused::RefusedFor;
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::record::{JobRecord, REASON_INTERRUPTED, REASON_PLAYING};
 use ruya_jobs::table::{job_number, Line, TableFile};
@@ -101,6 +102,9 @@ pub enum Reason {
     Playing,
     /// Paused in an earlier boot: the objects it fetched are gone, Resume starts over.
     Restarted,
+    /// Refused because the app's override would pass its cap (`refused::RefusedFor::Length`), not
+    /// for what the app asks.
+    OverrideFull,
 }
 
 impl Reason {
@@ -110,6 +114,7 @@ impl Reason {
             Reason::Interrupted => REASON_INTERRUPTED,
             Reason::Playing => REASON_PLAYING,
             Reason::Restarted => "restarted",
+            Reason::OverrideFull => "override-full",
         }
     }
 
@@ -119,6 +124,7 @@ impl Reason {
             "interrupted" => Reason::Interrupted,
             "playing" => Reason::Playing,
             "restarted" => Reason::Restarted,
+            "override-full" => Reason::OverrideFull,
             _ => return None,
         })
     }
@@ -263,6 +269,9 @@ impl JobInfo {
     /// The job ends because Flatpak failed it: `finish` with the failure's status and its words.
     pub fn fail(&mut self, error: &FlatpakError, now: i64) {
         self.finish(error.job_status(), now);
+        if let FlatpakError::Refused(RefusedFor::Length, _) = error {
+            self.reason = Reason::OverrideFull;
+        }
         self.detail = one_line(error.detail(), DETAIL_MAX);
     }
 }

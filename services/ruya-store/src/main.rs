@@ -72,6 +72,13 @@ fn boot_id() -> String {
         .unwrap_or_default()
 }
 
+/// The image's version ("" where there is none): the updates another version refused are offered again.
+fn console_version() -> String {
+    std::fs::read_to_string("/usr/lib/ruyaos/version")
+        .map(|version| version.trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// The systems (the one systems file, `RUYA_STORE_SYSTEMS` overrides its path), read once. Without
 /// a readable file (logged) no app's `systems` names one: the Store's filter by system finds none.
 fn systems() -> Option<Systems> {
@@ -100,8 +107,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),
     };
-    let store: Arc<Store<DynFlatpak>> =
-        Arc::new(store.with_systems(systems()).with_boot(&boot_id()));
+    let store: Arc<Store<DynFlatpak>> = Arc::new(
+        store
+            .with_systems(systems())
+            .with_boot(&boot_id())
+            .with_console(&console_version()),
+    );
     let (events, receiver) = async_channel::unbounded();
     spawn_ticker(store.clone(), events.clone());
     // The first read of the catalogue can take a while (remotes are asked over the network):

@@ -3241,7 +3241,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamePageJob</name>
     <message>
-        <location filename="../qml/GamePageJob.qml" line="+31"/>
+        <location filename="../qml/GamePageJob.qml" line="+33"/>
         <source>Waiting…</source>
         <translation>Bekleniyor…</translation>
     </message>
@@ -3458,7 +3458,7 @@ Bu geri alınamaz.</translation>
         <translation>Son oynama: %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>No network connection. Check it and try again.</source>
         <translation>Ağ bağlantısı yok. Kontrol edip tekrar deneyin.</translation>
     </message>
@@ -3476,6 +3476,21 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>There is not enough space on this device.</source>
         <translation>Bu cihazda yeterli alan yok.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This update can&apos;t be installed: it asks for folder access that isn&apos;t allowed. The version you have keeps working.</source>
+        <translation>Bu güncelleme yüklenemiyor: RuyaOS&apos;un izin veremeyeceği bir klasör erişimi istiyor. Yüklü sürüm çalışmaya devam eder.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed.</source>
+        <translation>Bu uygulama, RuyaOS&apos;un izin veremeyeceği bir klasör erişimi istiyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed. Only its maker can fix this.</source>
+        <translation>Bu uygulama, RuyaOS&apos;un izin veremeyeceği bir klasör erişimi istiyor. Bunu yalnızca yapımcısı düzeltebilir.</translation>
     </message>
     <message>
         <location line="+1"/>
