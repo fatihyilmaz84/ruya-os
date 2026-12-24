@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+78"/>
+        <location filename="../qml/CardBase.qml" line="+82"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -41,7 +41,7 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+66"/>
+        <location filename="../qml/ControlState.qml" line="+67"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, unavailable</translation>

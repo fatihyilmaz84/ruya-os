@@ -448,7 +448,8 @@ if(RUYA_BUILD_TESTS)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml). Multimedia: PlayerSound.h.
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
     target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store kit/src kit/tests)   # CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; Audio.h (the ui sound gain's clamp, RUY-1794)
-    target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        RUYA_DBUS_API_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../api/dbus")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")
 endif()

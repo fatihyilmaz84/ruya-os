@@ -13,6 +13,8 @@ FocusScope {
     // disabledOpacity, the focus ring does not, and Accept emits `blocked()` in place of `accepted()` (as
     // SecondaryButton does): the screen says why.
     property bool dimmed: false
+    // Dimmed, and Accept says a reason that stands nowhere on the screen now: the hint bar keeps its A (ControlState.resolveHints).
+    property bool answers: false
     // Accept is handled by the owner (AcceptHold: on release, with a long press): the button then lets the
     // key through instead of acting on the press, dimmed or not (HeroBlock, RUY-16); the owner's tap calls
     // `ControlState.activate(button)`, which emits `accepted()`, or `blocked()` while dimmed.

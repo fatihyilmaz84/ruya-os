@@ -81,6 +81,27 @@ QtObject {
         return isApp ? qsTr("Last used %1").arg(date) : qsTr("Last played %1").arg(date)
     }
 
+    // What a job is doing, by its record's phase: every word Store1 and Play1 list for it (`jobPhases` in the tests reads both contracts);
+    // "" is a job that waits. Play's steps are told in full on the package's own page (PlayCopy.phaseWords); a button has room for one word.
+    function jobPhase(phase) {
+        if (language === undefined)
+            return ""
+        switch (phase) {
+        case "": return qsTr("Waiting…")
+        case "download": return qsTr("Downloading…")
+        case "staging": return qsTr("Copying…")
+        case "verifying":
+        case "vetting-art": return qsTr("Checking…")
+        case "install":
+        case "committing":
+        case "installing": return qsTr("Installing…")
+        case "update": return qsTr("Updating…")
+        case "remove":
+        case "removing": return qsTr("Removing…")
+        }
+        return qsTr("Working…")
+    }
+
     // `installed`: whether the app is on the console, where the words differ (a refused update leaves the version there running).
     // `reason`: the job record's; "override-full" is not its maker's to fix.
     function describe(status, installed, reason) {

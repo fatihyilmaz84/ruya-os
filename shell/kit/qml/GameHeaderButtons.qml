@@ -10,6 +10,8 @@ Item {
     property real u: 1
     // [{key, text, primary, icon, dimmed, name}], as GameHeader takes them; `key` is required and unique.
     property var actions: []
+    // Accept on a dimmed primary button says a reason that is not on the page (GameHeader's `unseenReason`).
+    property bool answers: false
     // The width the row may take.
     property real room: 0
 
@@ -84,6 +86,7 @@ Item {
                 u: row.u
                 text: action.text ?? ""
                 dimmed: action.dimmed === true
+                answers: dimmed && row.answers
                 onAccepted: row.actionAccepted(action.key)
                 onBlocked: row.actionBlocked(action.key)
                 onActiveFocusChanged: if (activeFocus) row.actionFocused(primary)

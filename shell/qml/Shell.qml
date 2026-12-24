@@ -120,10 +120,11 @@ FocusScope {
         if (slots.length > 0)
             slots[slots.length - 1].shown = true
         focusCurrent()
+        const seen = gone.opacity > 0           // else it is one of several that close at once: no cover flies from it
         const layers = [gone, slots[slots.length - 1] ?? home]
         for (const layer of layers)
             layer.standing = true           // measured where they stand
-        coverMove.back(coverMove.cardOf(playersItem(), gone.page.params), gone.page)
+        coverMove.back(seen ? coverMove.cardOf(playersItem(), gone.page.params) : null, gone.page)
         for (const layer of layers)
             layer.standing = coverMove.flying
     }
@@ -2251,13 +2252,20 @@ FocusScope {
     }
 
     // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
-    // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
-    // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
+    // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page its
+    // artwork (04 §5.16), else the wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
     // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
     // and `box`: where that lies, in fractions of the screen (none: over all of it), so ArtPalette measures what is seen of it;
-    // `scrimmed`: Home's left scrim and text bed lie over it).
+    // `scrimmed`: Home's left scrim and text bed lie over it; `page`: the PageArtwork whose shade or veil does). Of a page's
+    // artwork it is where it is going, not where a fade is: one measurement for each picture, none for a frame.
     function trayBackground() {
-        if (!root.pageOpen) {
+        const page = root.slots.length > 0 ? root.slots[root.slots.length - 1].page : null
+        if (page?.artwork?.has) {
+            const drawn = page.artwork.drawn
+            return drawn ? { kind: "art", source: drawn.source, aspect: drawn.aspect, box: drawn.box, ready: true, page: page.artwork }
+                         : { kind: "unknown", source: "", aspect: 0 }
+        }
+        if (page === null) {
             const front = heroArt.showB ? artB : artA
             if (front.blank && !wallpaperLayer.has)
                 return { kind: "backdrop", source: "", aspect: 0 }
@@ -2272,7 +2280,7 @@ FocusScope {
         }
         if (wallpaperLayer.has)
             return { kind: "wallpaper", source: wallpaperLayer.target, aspect: wallpaperLayer.width / Math.max(1, wallpaperLayer.height),
-                     scrimmed: !root.pageOpen }
+                     scrimmed: page === null }
         return { kind: "backdrop", source: "", aspect: 0 }
     }
 
@@ -2306,253 +2314,6 @@ FocusScope {
         objectName: "clockInk"
         light: barLight
         under: clock
-    }
-
-    // The status tray (device batteries, profile, clock) top right, flat on the page like a console's status line
-    // (RUY-955, 04 §5.5): no container and no shade, one row centred on the nav, the clock's right edge on the safe area,
-    // each item's words and glyphs in the ink of the art behind it (RUY-1136). Shown on Home and on pages. The download pill (RUY-30)
-    // goes before the battery chips; nothing is reserved for it until it exists.
-    Item {
-        id: statusTray
-        objectName: "statusTray"
-        // Fades out when an app takes the screen or a page that is the whole screen, and is not drawn once settled (T-376).
-        readonly property bool away: root.appOpen || (root.topPage?.ownScreen ?? false)
-        opacity: away ? 0 : 1
-        visible: root.signedIn && (!away || opacity > 0)
-        Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-        height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
-        width: statusRow.width
-        x: root.width - root.marginX - width
-        y: root.marginY
-
-        // Room in the top bar (04 §5.5, RUY-2177): the nav, the bell and the tray never overlap. `navRoom` is what the nav
-        // may take: the line less the bell, the gaps and the least the tray needs (avatar, widest clock, "+N"), so it does
-        // not change with the minute or a pad that connects. It leaves the shortest name and the other players' chips
-        // their place while every section shows beside them; else those give way (`fit`), and what is still short scrolls.
-        readonly property real playersWidth: otherPlayers.length * (Theme.statusAvatarSize + Theme.spaceS) * root.u
-        readonly property real leastWidth: (Theme.statusAvatarSize + 2 * Theme.spaceL) * root.u + probeClock.implicitWidth + probeCompact2.implicitWidth
-        readonly property real navRoom: {
-            const most = root.width - 2 * root.marginX - sectionNav.bellWidth - 2 * Theme.spaceM * root.u - leastWidth
-            const beside = most - playersWidth - Theme.spaceS * root.u - nameMin
-            return beside >= sectionNav.compactWidth ? beside : Math.min(most, sectionNav.compactWidth)
-        }
-        // The tray takes what the nav leaves: the profile name elides (never under about six characters), the battery
-        // chips are as many as fit (the rest collapse into "+N"), then the name goes, then the other players. Counted
-        // with the nav and the clock at their widest, so nothing comes or goes with the section or the minute.
-        readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.widestWidth + Theme.spaceM * root.u)
-                                     - (sectionNav.bellWidth + Theme.spaceM * root.u)
-        // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
-        // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
-        // three full pads are not pushed out by a mouse at 5 % (that one shows in Settings and in its toast).
-        readonly property var batteryDevices: Batteries.chips.concat(Batteries.more)
-            .map((d, i) => ({ device: d, order: i, rank: statusTray.rankOf(d) }))
-            .sort((a, b) => a.rank - b.rank || a.order - b.order)
-            .map(x => x.device)
-        function rankOf(device) {
-            return device.kind === "controller" || device.kind === "headset" ? 0 : 1
-        }
-        readonly property real nameFull: profileName.implicitWidth
-        readonly property real nameMin: Math.min(nameFull, probeName.implicitWidth)
-        // The seated players in seat order (Input.players, RUY-121); player 1's chip stands for the active
-        // profile, the other players follow the name, at most three (four seats). RUY-629.
-        readonly property var seated: Input.players.slice().sort((a, b) => a.slot - b.slot)
-        readonly property var firstSeat: seated.find(p => p.slot === 1) ?? null
-        readonly property var otherPlayers: seated.filter(p => p.slot !== 1).slice(0, 3)
-        readonly property bool manyPlayers: seated.length >= 2
-        // Avatar, clock and the gap between them, and the other players' chips while they show.
-        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
-        // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
-        // other players have a place.
-        readonly property var fit: fitTray()
-        readonly property bool showsName: fit.name
-        readonly property bool showsPlayers: fit.players
-        readonly property int chipCount: fit.chips
-        readonly property bool moreCompact: fit.compact
-        // The pill stops growing here however much room there is (T-312): the name elides.
-        readonly property real nameCap: 220 * root.u
-        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap, room - fixedWidth - Theme.spaceS * root.u - batteryWidth(chipCount, moreCompact)))
-
-        // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
-        // digit (8) for its number of digits, the "+N" the same, and the name's minimum is six wide
-        // letters, so the budget only errs on the side of fewer chips. The "N more" chip is measured by
-        // itself (same component, in the translated language), at one and at two digits.
-        Text { id: probePercent1; visible: false; text: "8%"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probePercent2; visible: false; text: "88%"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probePercent3; visible: false; text: "888%"; font.pixelSize: Theme.typeBody * root.u }
-        BatteryMore { id: probeMore1; visible: false; count: 8; u: root.u }
-        BatteryMore { id: probeMore2; visible: false; count: 88; u: root.u }
-        BatteryMore { id: probeCompact1; visible: false; count: 8; compact: true; u: root.u }
-        BatteryMore { id: probeCompact2; visible: false; count: 88; compact: true; u: root.u }
-        Text { id: probeName; visible: false; text: "nnnnnn"; font.pixelSize: Theme.typeBody * root.u }
-        Text { id: probeClock; visible: false; text: clock.text.replace(/[0-9]/g, "8"); font: clock.font }
-        Icon { id: iconProbe; visible: false; name: "battery_full"; u: root.u }
-
-        function chipBudget(device) {
-            const text = device.percent >= 100 ? probePercent3 : device.percent >= 10 ? probePercent2 : probePercent1
-            return 2 * iconProbe.width + 2 * Theme.spaceXs * root.u + text.implicitWidth
-        }
-        // The width of the battery group with `n` chips and an "N more" chip for the rest (without its
-        // words when `compact`), with its gap to the profile.
-        function batteryWidth(n, compact) {
-            const all = statusTray.batteryDevices
-            if (all.length === 0)
-                return 0
-            let w = 0
-            for (let i = 0; i < n; ++i)
-                w += chipBudget(all[i]) + (i > 0 ? Theme.spaceM * root.u : 0)
-            if (all.length > n) {   // the "N more" chip for the rest
-                const two = all.length - n >= 10
-                const probe = compact ? (two ? probeCompact2 : probeCompact1) : (two ? probeMore2 : probeMore1)
-                w += (n > 0 ? Theme.spaceM * root.u : 0) + probe.implicitWidth
-            }
-            return w + Theme.spaceL * root.u
-        }
-        // What fits in the room, best first: everything, then without the name, then without the other players too. Each
-        // time the most chips that fit with the "N more" chip: at least one if it fits in any form, first with the words
-        // "N more", then without them; if none fits, the "N more" chip alone, with its words if they fit, else without.
-        function fitTray() {
-            const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
-            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth
-            const counts = Array.from({ length: most }, (_, i) => most - i)
-            const forms = counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
-                                                                                [{ chips: 0, compact: false }, { chips: 0, compact: true }])
-            for (const [name, players] of [[true, true], [false, true], [false, false]]) {
-                const rest = room - base - (name ? Theme.spaceS * root.u + nameMin : 0) - (players ? playersWidth : 0)
-                const form = forms.find(f => batteryWidth(f.chips, f.compact) <= rest + 0.5)
-                if (form)
-                    return { chips: form.chips, compact: form.compact, name: name, players: players }
-            }
-            return { chips: 0, compact: true, name: false, players: false }
-        }
-
-        // The tray's items, each in its own ink and its own layer for the glyph halo (busy art under it, 04 §5.5).
-        Row {
-            id: statusRow
-            objectName: "statusRow"
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spaceL * root.u
-
-            // The battery of each wireless device (Batteries, UPower behind it), lowest first: up to
-            // three chips and a "+N" for the rest; nothing without a device that needs one (T-223).
-            Row {
-                id: batteryStatus
-                objectName: "batteryStatus"
-                visible: statusTray.batteryDevices.length > 0
-                spacing: Theme.spaceM * root.u
-                anchors.verticalCenter: parent.verticalCenter
-                layer.enabled: batteryInk.halo
-                layer.effect: GlyphHalo {
-                    u: root.u
-                    haloColor: batteryInk.haloColor
-                }
-                // The ids, not the entries: the delegates are kept while a level changes.
-                readonly property var chipIds: statusTray.batteryDevices.slice(0, statusTray.chipCount).map(d => d.id)
-                readonly property var overflow: statusTray.batteryDevices.slice(statusTray.chipCount)
-                Repeater {
-                    model: batteryStatus.chipIds
-                    BatteryChip {
-                        required property string modelData
-                        objectName: "batteryChip_" + modelData
-                        deviceId: modelData
-                        u: root.u
-                        ink: batteryInk.color
-                        warningInk: batteryInk.warningColor
-                    }
-                }
-                // The devices without a chip of their own: one chip the pad can reach (Right from the last
-                // nav pill); Accept lists them (BatteryListModal).
-                BatteryMore {
-                    id: batteryMore
-                    objectName: "batteryMore"
-                    visible: batteryStatus.overflow.length > 0
-                    enabled: root.navShown && !systemPanel.open && !batteryList.shown && !notificationSheet.shown
-                    anchors.verticalCenter: parent.verticalCenter
-                    u: root.u
-                    count: batteryStatus.overflow.length
-                    compact: statusTray.moreCompact
-                    devices: batteryStatus.overflow
-                    ink: batteryInk.color
-                    onActivated: batteryList.open()
-                    onLeftRequested: {           // back to the bell, the nav's last pill, at the tray's left
-                        Sfx.navigate()
-                        sectionNav.currentIndex = sectionNav.keys.length - 1
-                        sectionNav.forceActiveFocus()
-                    }
-                    onDownRequested: { Sfx.navigate(); root.leaveNavDown() }
-                    onBackRequested: {
-                        if (root.pageOpen) {
-                            Sfx.back()
-                            root.closePage()
-                        }
-                    }
-                    onStepRequested: direction => root.stepSection(direction)
-                    // Lost with the chip (nothing hidden any more): the focus goes to the nav, not nowhere.
-                    onActiveFocusChanged: if (!activeFocus) Qt.callLater(root.rescueFocus)
-                    onVisibleChanged: if (!visible && activeFocus) Qt.callLater(root.rescueFocus)   // a hidden item keeps the focus
-                }
-            }
-            // The profile: the first seat's avatar, its name and the other players' avatars, one item of the bar.
-            Row {
-                id: profileGroup
-                objectName: "profileGroup"
-                spacing: Theme.spaceS * root.u
-                anchors.verticalCenter: parent.verticalCenter
-                layer.enabled: profileInk.halo
-                layer.effect: GlyphHalo {
-                    u: root.u
-                    haloColor: profileInk.haloColor
-                }
-                PlayerChip {
-                    objectName: "playerChip_1"
-                    anchors.verticalCenter: parent.verticalCenter
-                    u: root.u
-                    profileId: statusTray.firstSeat ? statusTray.firstSeat.profile : Profiles.activeProfile
-                    slot: 1
-                    held: statusTray.firstSeat ? statusTray.firstSeat.held === true : false
-                    showNumber: statusTray.manyPlayers
-                    ring: profileInk.color
-                }
-                Text {
-                    id: profileName
-                    objectName: "activeProfileName"
-                    visible: statusTray.showsName
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: Profiles.active.name ?? ""
-                    width: Math.min(implicitWidth, statusTray.nameWidth)   // the full name unless the room is short
-                    elide: Text.ElideRight
-                    color: profileInk.color
-                    font.pixelSize: Theme.typeBody * root.u
-                }
-                Repeater {
-                    model: statusTray.showsPlayers ? statusTray.otherPlayers : []
-                    PlayerChip {
-                        required property var modelData
-                        objectName: "playerChip_" + modelData.slot
-                        u: root.u
-                        profileId: modelData.profile
-                        slot: modelData.slot
-                        held: modelData.held === true
-                        showNumber: statusTray.manyPlayers
-                        ring: profileInk.color
-                    }
-                }
-            }
-            Text {
-                id: clock
-                anchors.verticalCenter: parent.verticalCenter
-                color: clockInk.color
-                layer.enabled: clockInk.halo
-                layer.effect: GlyphHalo {
-                    u: root.u
-                    haloColor: clockInk.haloColor
-                }
-                font.pixelSize: Theme.typeHeadline * root.u
-                font.weight: Theme.weightDemiBold
-                objectName: "statusClock"
-                text: TimeZone.clockText     // the console's time zone (T-213), ticking in the singleton
-            }
-        }
     }
 
     ProfilePicker {
@@ -3272,13 +3033,20 @@ FocusScope {
 
     // Opens a section from the nav or LB/RB. From Home, "home" just brings focus to Play. On a
     // section page the open pages are closed first (Back from the new one lands on Home, where
-    // it started); "home" then stays there, and the page's own pill returns focus to its content.
+    // it started); "home" then stays there, and the page's own pill returns focus to its content. The marked section of a page
+    // opened from it closes the pages above it, as Back does.
     function openSection(key) {
         if (key !== "home" && key !== navSection)
             pageProbe.begin(key)            // the time to close the pages below counts too
         if (pageOpen) {
-            if (key === navSection) {
+            if (key === currentPage) {
                 leaveNavDown()
+                return
+            }
+            if (key === navSection) {           // back to it: only the pages opened from it go
+                Sfx.page()
+                while (pageOpen && currentPage !== key)
+                    closePage()
                 return
             }
             while (pageOpen)
@@ -3390,20 +3158,16 @@ FocusScope {
     readonly property bool coverComesIn: slots.length === 1 && slots[0].withCover && (coverMove.flying || !slots[0].settled)
 
     // The section nav (04 §5): one instance in the top layer, so it stays put when Home gives way
-    // to a section page. Shown on Home and on the section pages (a key of `sectionNav.keys` on top
-    // of the stack); a detail page, a running app, the picker and the wizard hide it, and the
-    // Guide overlay disables it.
-    readonly property bool navShown: signedIn && !appOpen
-        && (!pageOpen || sectionNav.keys.indexOf(currentPage) >= 0)
-    // The section on screen: the top section page, else Home. A detail page keeps the last one
-    // (the nav fades out with it).
-    property string navSection: "home"
-    onCurrentPageChanged: {
-        if (currentPage === "")       // not pageOpen: that binding may not have updated yet
-            navSection = "home"
-        else if (sectionNav.keys.indexOf(currentPage) >= 0)
-            navSection = currentPage
+    // to a section page. Shown on Home, on the section pages (a key of `sectionNav.keys` on top of the stack) and on a page
+    // that asks for it (`Page.wholeBar`, the game page); any other page, a running app, the picker and the wizard hide it,
+    // and the Guide overlay disables it. All of it is read from `slots`: `pageStack` changes a step later, and one false
+    // moment in between would disable the nav and drop its focus.
+    readonly property bool navShown: {
+        const top = slots.length > 0 ? slots[slots.length - 1] : null
+        return signedIn && !appOpen && (top === null || sectionNav.keys.includes(top.key) || (top.page?.wholeBar ?? false))
     }
+    // The section the player is in: the highest section page of the stack, else Home.
+    readonly property string navSection: slots.map(slot => slot.key).filter(key => sectionNav.keys.includes(key)).pop() ?? "home"
     // The focus ring follows a section page; going back to Home leaves it on the pill that opened
     // the page (Back lands on it).
     onNavSectionChanged: {
@@ -3445,6 +3209,254 @@ FocusScope {
             if (root.pageOpen) {
                 Sfx.back()
                 root.closePage()
+            }
+        }
+    }
+
+    // The status tray (device batteries, profile, clock) top right, flat on the page like a console's status line
+    // (RUY-955, 04 §5.5): no container and no shade, one row centred on the nav, the clock's right edge on the safe area,
+    // each item's words and glyphs in the ink of the art behind it (RUY-1136). Shown on Home and on every page, over the pages and
+    // the cover that flies between them. The download pill (RUY-30)
+    // goes before the battery chips; nothing is reserved for it until it exists.
+    Item {
+        id: statusTray
+        objectName: "statusTray"
+        // Fades out when an app takes the screen, and is not drawn once settled (T-376).
+        readonly property bool away: root.appOpen
+        opacity: away ? 0 : 1
+        visible: root.signedIn && (!away || opacity > 0)
+        Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+        height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
+        width: statusRow.width
+        x: root.width - root.marginX - width
+        y: root.marginY
+
+        // Room in the top bar (04 §5.5, RUY-2177): the nav, the bell and the tray never overlap. `navRoom` is what the nav
+        // may take: the line less the bell, the gaps and the least the tray needs (avatar, widest clock, "+N"), so it does
+        // not change with the minute or a pad that connects. It leaves the shortest name and the other players' chips
+        // their place while every section shows beside them; else those give way (`fit`), and what is still short scrolls.
+        readonly property real playersWidth: otherPlayers.length * (Theme.statusAvatarSize + Theme.spaceS) * root.u
+        readonly property real leastWidth: (Theme.statusAvatarSize + 2 * Theme.spaceL) * root.u + probeClock.implicitWidth + probeCompact2.implicitWidth
+        readonly property real navRoom: {
+            const most = root.width - 2 * root.marginX - sectionNav.bellWidth - 2 * Theme.spaceM * root.u - leastWidth
+            const beside = most - playersWidth - Theme.spaceS * root.u - nameMin
+            return beside >= sectionNav.compactWidth ? beside : Math.min(most, sectionNav.compactWidth)
+        }
+        // The tray takes what the nav leaves: the profile name elides (never under about six characters), the battery
+        // chips are as many as fit (the rest collapse into "+N"), then the name goes, then the other players. Counted
+        // with the nav and the clock at their widest, so nothing comes or goes with the section or the minute.
+        readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.widestWidth + Theme.spaceM * root.u)
+                                     - (sectionNav.bellWidth + Theme.spaceM * root.u)
+        // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
+        // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
+        // three full pads are not pushed out by a mouse at 5 % (that one shows in Settings and in its toast).
+        readonly property var batteryDevices: Batteries.chips.concat(Batteries.more)
+            .map((d, i) => ({ device: d, order: i, rank: statusTray.rankOf(d) }))
+            .sort((a, b) => a.rank - b.rank || a.order - b.order)
+            .map(x => x.device)
+        function rankOf(device) {
+            return device.kind === "controller" || device.kind === "headset" ? 0 : 1
+        }
+        readonly property real nameFull: profileName.implicitWidth
+        readonly property real nameMin: Math.min(nameFull, probeName.implicitWidth)
+        // The seated players in seat order (Input.players, RUY-121); player 1's chip stands for the active
+        // profile, the other players follow the name, at most three (four seats). RUY-629.
+        readonly property var seated: Input.players.slice().sort((a, b) => a.slot - b.slot)
+        readonly property var firstSeat: seated.find(p => p.slot === 1) ?? null
+        readonly property var otherPlayers: seated.filter(p => p.slot !== 1).slice(0, 3)
+        readonly property bool manyPlayers: seated.length >= 2
+        // Avatar, clock and the gap between them, and the other players' chips while they show.
+        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
+        // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
+        // other players have a place.
+        readonly property var fit: fitTray()
+        readonly property bool showsName: fit.name
+        readonly property bool showsPlayers: fit.players
+        readonly property int chipCount: fit.chips
+        readonly property bool moreCompact: fit.compact
+        // The pill stops growing here however much room there is (T-312): the name elides.
+        readonly property real nameCap: 220 * root.u
+        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap, room - fixedWidth - Theme.spaceS * root.u - batteryWidth(chipCount, moreCompact)))
+
+        // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
+        // digit (8) for its number of digits, the "+N" the same, and the name's minimum is six wide
+        // letters, so the budget only errs on the side of fewer chips. The "N more" chip is measured by
+        // itself (same component, in the translated language), at one and at two digits.
+        Text { id: probePercent1; visible: false; text: "8%"; font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probePercent2; visible: false; text: "88%"; font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probePercent3; visible: false; text: "888%"; font.pixelSize: Theme.typeBody * root.u }
+        BatteryMore { id: probeMore1; visible: false; count: 8; u: root.u }
+        BatteryMore { id: probeMore2; visible: false; count: 88; u: root.u }
+        BatteryMore { id: probeCompact1; visible: false; count: 8; compact: true; u: root.u }
+        BatteryMore { id: probeCompact2; visible: false; count: 88; compact: true; u: root.u }
+        Text { id: probeName; visible: false; text: "nnnnnn"; font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probeClock; visible: false; text: clock.text.replace(/[0-9]/g, "8"); font: clock.font }
+        Icon { id: iconProbe; visible: false; name: "battery_full"; u: root.u }
+
+        function chipBudget(device) {
+            const text = device.percent >= 100 ? probePercent3 : device.percent >= 10 ? probePercent2 : probePercent1
+            return 2 * iconProbe.width + 2 * Theme.spaceXs * root.u + text.implicitWidth
+        }
+        // The width of the battery group with `n` chips and an "N more" chip for the rest (without its
+        // words when `compact`), with its gap to the profile.
+        function batteryWidth(n, compact) {
+            const all = statusTray.batteryDevices
+            if (all.length === 0)
+                return 0
+            let w = 0
+            for (let i = 0; i < n; ++i)
+                w += chipBudget(all[i]) + (i > 0 ? Theme.spaceM * root.u : 0)
+            if (all.length > n) {   // the "N more" chip for the rest
+                const two = all.length - n >= 10
+                const probe = compact ? (two ? probeCompact2 : probeCompact1) : (two ? probeMore2 : probeMore1)
+                w += (n > 0 ? Theme.spaceM * root.u : 0) + probe.implicitWidth
+            }
+            return w + Theme.spaceL * root.u
+        }
+        // What fits in the room, best first: everything, then without the name, then without the other players too. Each
+        // time the most chips that fit with the "N more" chip: at least one if it fits in any form, first with the words
+        // "N more", then without them; if none fits, the "N more" chip alone, with its words if they fit, else without.
+        function fitTray() {
+            const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
+            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth
+            const counts = Array.from({ length: most }, (_, i) => most - i)
+            const forms = counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
+                                                                                [{ chips: 0, compact: false }, { chips: 0, compact: true }])
+            for (const [name, players] of [[true, true], [false, true], [false, false]]) {
+                const rest = room - base - (name ? Theme.spaceS * root.u + nameMin : 0) - (players ? playersWidth : 0)
+                const form = forms.find(f => batteryWidth(f.chips, f.compact) <= rest + 0.5)
+                if (form)
+                    return { chips: form.chips, compact: form.compact, name: name, players: players }
+            }
+            return { chips: 0, compact: true, name: false, players: false }
+        }
+
+        // The tray's items, each in its own ink and its own layer for the glyph halo (busy art under it, 04 §5.5).
+        Row {
+            id: statusRow
+            objectName: "statusRow"
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spaceL * root.u
+
+            // The battery of each wireless device (Batteries, UPower behind it), lowest first: up to
+            // three chips and a "+N" for the rest; nothing without a device that needs one (T-223).
+            Row {
+                id: batteryStatus
+                objectName: "batteryStatus"
+                visible: statusTray.batteryDevices.length > 0
+                spacing: Theme.spaceM * root.u
+                anchors.verticalCenter: parent.verticalCenter
+                layer.enabled: batteryInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: batteryInk.haloColor
+                }
+                // The ids, not the entries: the delegates are kept while a level changes.
+                readonly property var chipIds: statusTray.batteryDevices.slice(0, statusTray.chipCount).map(d => d.id)
+                readonly property var overflow: statusTray.batteryDevices.slice(statusTray.chipCount)
+                Repeater {
+                    model: batteryStatus.chipIds
+                    BatteryChip {
+                        required property string modelData
+                        objectName: "batteryChip_" + modelData
+                        deviceId: modelData
+                        u: root.u
+                        ink: batteryInk.color
+                        warningInk: batteryInk.warningColor
+                    }
+                }
+                // The devices without a chip of their own: one chip the pad can reach (Right from the last
+                // nav pill); Accept lists them (BatteryListModal).
+                BatteryMore {
+                    id: batteryMore
+                    objectName: "batteryMore"
+                    visible: batteryStatus.overflow.length > 0
+                    enabled: root.navShown && !systemPanel.open && !batteryList.shown && !notificationSheet.shown
+                    anchors.verticalCenter: parent.verticalCenter
+                    u: root.u
+                    count: batteryStatus.overflow.length
+                    compact: statusTray.moreCompact
+                    devices: batteryStatus.overflow
+                    ink: batteryInk.color
+                    onActivated: batteryList.open()
+                    onLeftRequested: {           // back to the bell, the nav's last pill, at the tray's left
+                        Sfx.navigate()
+                        sectionNav.currentIndex = sectionNav.keys.length - 1
+                        sectionNav.forceActiveFocus()
+                    }
+                    onDownRequested: { Sfx.navigate(); root.leaveNavDown() }
+                    onBackRequested: {
+                        if (root.pageOpen) {
+                            Sfx.back()
+                            root.closePage()
+                        }
+                    }
+                    onStepRequested: direction => root.stepSection(direction)
+                    // Lost with the chip (nothing hidden any more): the focus goes to the nav, not nowhere.
+                    onActiveFocusChanged: if (!activeFocus) Qt.callLater(root.rescueFocus)
+                    onVisibleChanged: if (!visible && activeFocus) Qt.callLater(root.rescueFocus)   // a hidden item keeps the focus
+                }
+            }
+            // The profile: the first seat's avatar, its name and the other players' avatars, one item of the bar.
+            Row {
+                id: profileGroup
+                objectName: "profileGroup"
+                spacing: Theme.spaceS * root.u
+                anchors.verticalCenter: parent.verticalCenter
+                layer.enabled: profileInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: profileInk.haloColor
+                }
+                PlayerChip {
+                    objectName: "playerChip_1"
+                    anchors.verticalCenter: parent.verticalCenter
+                    u: root.u
+                    profileId: statusTray.firstSeat ? statusTray.firstSeat.profile : Profiles.activeProfile
+                    slot: 1
+                    held: statusTray.firstSeat ? statusTray.firstSeat.held === true : false
+                    showNumber: statusTray.manyPlayers
+                    ring: profileInk.color
+                }
+                Text {
+                    id: profileName
+                    objectName: "activeProfileName"
+                    visible: statusTray.showsName
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: Profiles.active.name ?? ""
+                    width: Math.min(implicitWidth, statusTray.nameWidth)   // the full name unless the room is short
+                    elide: Text.ElideRight
+                    color: profileInk.color
+                    font.pixelSize: Theme.typeBody * root.u
+                }
+                Repeater {
+                    model: statusTray.showsPlayers ? statusTray.otherPlayers : []
+                    PlayerChip {
+                        required property var modelData
+                        objectName: "playerChip_" + modelData.slot
+                        u: root.u
+                        profileId: modelData.profile
+                        slot: modelData.slot
+                        held: modelData.held === true
+                        showNumber: statusTray.manyPlayers
+                        ring: profileInk.color
+                    }
+                }
+            }
+            Text {
+                id: clock
+                anchors.verticalCenter: parent.verticalCenter
+                color: clockInk.color
+                layer.enabled: clockInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: clockInk.haloColor
+                }
+                font.pixelSize: Theme.typeHeadline * root.u
+                font.weight: Theme.weightDemiBold
+                objectName: "statusClock"
+                text: TimeZone.clockText     // the console's time zone (T-213), ticking in the singleton
             }
         }
     }

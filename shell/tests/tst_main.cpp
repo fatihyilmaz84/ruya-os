@@ -32,6 +32,7 @@
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QEventLoop>
+#include <QFile>
 #include <QFont>
 #include <QHash>
 #include <QHostAddress>
@@ -41,6 +42,7 @@
 #include <QPainter>
 #include <QPolygonF>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -893,6 +895,21 @@ static QString checkOverlayPersistence()
     return problem.trimmed();
 }
 
+// The phases a service's job record can have, as its contract lists them (the key `phase` of the Job record: the texts it quotes,
+// on its line and the deeper ones after it). Exposed to the tests as `jobPhases`; empty when the contract does not say.
+static QStringList jobPhasesOf(const QString &contract)
+{
+    QFile file(QStringLiteral(RUYA_DBUS_API_DIR "/") + contract);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    static const QRegularExpression key(QStringLiteral("^( +)phase +s +(.*(?:\\r?\\n\\1 +.*)*)"), QRegularExpression::MultilineOption);
+    static const QRegularExpression quoted(QStringLiteral("\"([^\"]*)\""));
+    QStringList phases;
+    for (const QRegularExpressionMatch &m : quoted.globalMatch(key.match(QString::fromUtf8(file.readAll())).captured(2)))
+        phases.append(m.captured(1));
+    return phases;
+}
+
 // A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
 // the first url(). "/a.png", "/glow.png", "/before.png", "/after.png" and "/plain.png" are a red 160 x 90
 // PNG, "/big.png" a red PNG padded past ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture
@@ -1077,6 +1094,10 @@ public slots:
         // ui.json's writer gets this file system in tst_kit_ui_json.qml: a fresh temporary folder per engine.
         engine->rootContext()->setContextProperty(QStringLiteral("kitUiFs"), new TestKitUiFs(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);
+        engine->rootContext()->setContextProperty(
+            QStringLiteral("jobPhases"),
+            QVariantMap{{QStringLiteral("store"), jobPhasesOf(QStringLiteral("org.ruyaos.Store1.xml"))},
+                        {QStringLiteral("play"), jobPhasesOf(QStringLiteral("org.ruyaos.Play1.xml"))}});
         engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("keySender"), new KeySender(engine));

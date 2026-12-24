@@ -50,13 +50,14 @@ QtObject {
     // The one resolver of the hint bar (ADR-054, 04 section 5 "dimmed"; Shell.hintList is its only caller): what `hints`
     // (a page, a row, a modal) show for the focus on `item`. The nearest control at or above `item` that has `dimmed`
     // decides: while it is dimmed, Accept only says why (`blocked()` or the owner's toast), so no A verb and no Left/Right
-    // adjust is shown; Back, Start Options, Sections and the rest stay. A component declares `hints` and `dimmed` and
+    // adjust is shown; Back, Start Options, Sections and the rest stay. A button whose reason stands nowhere on the screen
+    // (`answers`) keeps its A: only pressing it tells why. A component declares `hints` and `dimmed` and
     // never a filtered copy of its own (scripts/lint-hint-resolver.ps1 refuses one).
     function resolveHints(item, hints) {
         for (let p = item; p; p = p.parent) {
             if (p.dimmed === undefined)
                 continue
-            return p.dimmed ? hints.filter(h => h.action !== "accept" && !(h.actions ?? []).includes("left")) : hints
+            return p.dimmed ? hints.filter(h => (h.action !== "accept" || p.answers === true) && !(h.actions ?? []).includes("left")) : hints
         }
         return hints
     }

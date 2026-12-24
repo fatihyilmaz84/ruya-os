@@ -107,6 +107,13 @@ pub enum Phase {
 }
 
 impl Phase {
+    pub const ALL: [Phase; 4] = [
+        Phase::Download,
+        Phase::Install,
+        Phase::Update,
+        Phase::Remove,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Phase::Download => "download",

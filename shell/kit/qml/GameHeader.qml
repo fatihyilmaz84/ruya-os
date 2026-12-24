@@ -11,7 +11,13 @@ import RuyaKit
 // the screen's (from the page's left edge) while the column is at rest. The page says where things may stand:
 //
 //   topEdge     required: nothing rises above this y: the safe area's top + 24 u
+//   spareTop    room above `topEdge` (the gap under a top bar) that the words may use when nothing else can give way: "Room".
+//               0, as a rule: nothing uses it, and the status line never goes
 //   shadeTop    required: the y where the hint shade starts; the cover ends far enough above it for the first block to show
+//   coverLeast  the height the cover keeps where there is no room for it and the first block's content (design px, 300): smaller
+//               on a page whose focus starts in that block
+//   leastStep   the step "Room" starts at (0): a page that needs the room under the header lets that much go anyway. It may follow
+//               `coverShown`, not `textTop`
 //   width       to be set, the page's content width: whether the cover has room beside the text follows from it
 //   overlay     a rectangle of the page that lies over the header now (a tab bar that has the focus), in the header's
 //               coordinates; empty for none. While it would lie over the title or the badges, those two fade out over
@@ -35,8 +41,10 @@ import RuyaKit
 //             why in a status line or a toast. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
-//   status    [{ text, name, tone, bold, shown }]: the lines above the buttons, the latest last; the latest two show. `tone`
-//             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line
+//   status    [{ text, name, tone, bold, shown, reason, keep }]: the lines above the buttons, the latest last; the latest two show. `tone`
+//             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line,
+//             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`). `keep` true, only for the latest: it says
+//             what nothing else can (there is no button to press), so "Room" never takes it (a red badge or an item of the owner beside it is not counted yet); where it has no room the buttons go lower
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
 //             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
 //
@@ -48,6 +56,9 @@ import RuyaKit
 //   textRight     the right end of the widest line, the buttons too: an x of the header, so add where the page puts the header
 //   textTop       the top of the highest line: a y of the screen, as all of the header's
 //   textWidth     how wide a line may be
+//
+//   lostStatus    the entry of `status` that went for want of room ("Room", 7), else null: the page says it another way
+//   unseenReason  the `reason` entry of `status` while "Room" leaves it out, else null: Accept on the dimmed button has to say it
 //
 //   coverAway     the cover is drawn somewhere else for the moment (the shell's CoverMove): its place stays, nothing is drawn
 //   glideParts    what fades out one by one at the top of a scrolled GlideColumn
@@ -64,6 +75,9 @@ Item {
 
     property real u: 1
     required property real topEdge
+    property real spareTop: 0
+    property real coverLeast: 300 // token-ok: component-local, 04 §5.16
+    property int leastStep: 0
     required property real shadeTop
     property rect overlay
 
@@ -94,14 +108,22 @@ Item {
 
     // ---- the cover (04 §5.16 "Cover", "Larger UI") ----
 
-    // Up to UI size 150 % there is room under it for the first block's heading and 75 of its content; above that it keeps 300 as
-    // long as the buttons stay clear of the shade. Whether it shows is decided by this size. Without it
+    // Up to UI size 150 % there is room under it for the first block's heading and 75 of its content; above that it keeps `coverLeast`
+    // as long as the buttons stay clear of the shade. Whether it shows is decided by this size. Without it
     // the buttons stand lower where that heading (88 with the gap over it) does not fit above the shade anyway.
-    readonly property real coverFoot: Math.max(shadeTop - 196 * u, Math.min(topEdge + 300 * u, shadeTop - 28 * u)) // token-ok: component-local, 04 §5.16
+    readonly property real coverFoot: Math.max(shadeTop - 196 * u, Math.min(topEdge + coverLeast * u, shadeTop - 28 * u)) // token-ok: component-local, 04 §5.16
     readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, Math.round(coverFoot) - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
     readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 840 * u // token-ok: component-local, 04 §5.16 (the whole text column: the longest row of buttons needs it)
-    readonly property real coverBottom: Math.round(coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
+    readonly property real coverBottom: Math.round((coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) + keptDrop) // token-ok: component-local, 04 §5.16
+    // How much lower the buttons stand for a `keep` line that has no room beside the title in one line: into the shade's clear top.
+    readonly property real keptDrop: {
+        const kept = status.findIndex(s => s.keep === true && s.shown !== false)
+        if (coverShown || kept < 0 || actions.length === 0)
+            return 0
+        const needed = smallTitleLine + statusHeight([kept]) + Theme.spaceM * u + buttons.height
+        return Math.max(0, needed - (shadeTop - 28 * u - topEdge + spareTop)) // token-ok: component-local, 04 §5.16
+    }
     readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
 
     readonly property real textX: coverShown ? coverWidth + Theme.spaceXl * u : 0
@@ -118,7 +140,8 @@ Item {
     // ---- room (04 §5.16 "Room"): what gives way when the lines would rise above `topEdge` ----
 
     // 1 the summary, 2 the title takes one line of its small step, 3 the facts line, 4 the older status line, 5 the badges that
-    // are not red. A page whose lost facts matter says them in a block too.
+    // are not red. A page with `spareTop` goes on: 6 that room is used, 7 the last status line goes (`lostStatus`).
+    // A page whose lost facts matter says them in a block too.
     // Heights, not implicit heights: the first read of a Text's implicit size lays it out and announces it, inside this binding.
     readonly property int roomStep: {
         const lineRoom = (actions.length > 0 ? buttons.y - Theme.spaceM * u : coverBottom) - topEdge
@@ -127,11 +150,11 @@ Item {
             + (step < 3 && factsText.text !== "" ? factsBox.height : 0)
             + (step < 1 && summary !== "" ? summaryBox.height : 0)
             + extrasBox.height + statusHeight(latestLines(step))
-        for (let step = 0; step < 5; ++step) {
+        for (let step = leastStep; step < 5; ++step) {
             if (needed(step) <= lineRoom + 0.5)
                 return step
         }
-        return 5
+        return spareTop <= 0 || needed(5) <= lineRoom + 0.5 ? 5 : needed(5) <= lineRoom + spareTop + 0.5 ? 6 : 7
     }
 
     function badgeShows(entry, step) {
@@ -140,11 +163,13 @@ Item {
     // The badges' order: the red ones first.
     readonly property var badgeOrder: badges.map((b, i) => i).sort((a, b) => (badges[b].kind === "error") - (badges[a].kind === "error") || a - b)
 
-    // The status lines that show, by index: the latest two, or one.
+    // The status lines that show, by index: the latest two, or one, or none.
     function latestLines(step) {
-        return status.map((s, i) => i).filter(i => status[i].shown !== false).slice(step < 4 ? -2 : -1)
+        return step < 7 ? status.map((s, i) => i).filter(i => status[i].shown !== false).slice(step < 4 ? -2 : -1) : []
     }
+    readonly property var lostStatus: roomStep < 7 ? null : status.filter(s => s.shown !== false).pop() ?? null
     readonly property var latest: latestLines(roomStep)
+    readonly property var unseenReason: status.find((s, i) => s.reason === true && s.shown !== false && !latest.includes(i)) ?? null
     function statusHeight(indexes) {
         let sum = 0
         for (const i of indexes)
@@ -406,6 +431,7 @@ Item {
         u: header.u
         room: header.width - x
         actions: header.actions
+        answers: header.unseenReason !== null
         onActionAccepted: key => header.actionAccepted(key)
         onActionBlocked: key => header.actionBlocked(key)
         onActionFocused: item => header.actionFocused(item)

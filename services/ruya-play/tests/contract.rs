@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_lines, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, quoted_values, read_contract,
+    record_lines, record_signatures,
 };
 use ruya_play::dbus::{inspect_record, job_record, PlayIface};
 use ruya_play::service::Environment;
@@ -83,6 +84,16 @@ fn play1_job_records_have_the_documented_keys() {
         .collect();
     assert_eq!(samples.len(), 2);
     assert_record_served("org.ruyaos.Play1.xml", "Job", &samples);
+}
+
+/// RUY-2255: the phases a job reports are the ones the record lists (the shell has words for each),
+/// then a queued job's "".
+#[test]
+fn play1_lists_every_job_phase() {
+    let listed = quoted_values(&read_contract("org.ruyaos.Play1.xml"), "Job", "phase").unwrap();
+    let mut served = ruya_play::Phase::ALL.map(|p| p.as_str()).to_vec();
+    served.push(ruya_play::Phase::None.as_str());
+    assert_eq!(listed.expect("the key is documented"), served);
 }
 
 /// RUY-1312: the whole served Job record (every key, its signature and its value) of a queued
