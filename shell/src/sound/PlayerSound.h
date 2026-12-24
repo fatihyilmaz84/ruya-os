@@ -10,6 +10,7 @@
 
 #include <memory>
 
+class SoundQueue;
 class SoundStream;
 
 // The sound of a MediaPlayer, in place of QtMultimedia's AudioOutput (RUY-2201): the player only decodes, and the
@@ -61,6 +62,7 @@ private:
     qreal m_volume = 1.0;
     bool m_muted = false;
     bool m_complete = true;
-    std::unique_ptr<SoundStream> m_stream;          // null while there is no player, or muted
-    std::unique_ptr<QAudioBufferOutput> m_decoded;  // with it: the player's output, which fills its queue
+    std::shared_ptr<SoundQueue> m_queue;            // null while there is no player, or muted
+    std::unique_ptr<SoundStream> m_stream;          // with it: plays the queue
+    std::unique_ptr<QAudioBufferOutput> m_decoded;  // the player's output, which fills the queue
 };

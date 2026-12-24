@@ -10087,6 +10087,8 @@ assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo
 assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
 assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
 assert_case "an extension without libruyaapphost.so" "no lib/libruyaapphost.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
+assert_case "an app host that needs QtMultimedia (RUY-2220)" "lib/libruyaapphost.so needs libQt6Multimedia" \
+    "echo 'elf libQt6Core.so.6 libQt6Multimedia.so.6' > \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
 assert_case "an extension without the app host's cues" "no share/sounds/dreamglass/theme.json" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/share/sounds\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
 printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
@@ -12797,29 +12799,6 @@ grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-sess
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
-#@@ section sounds-qt
-# RUY-2200: vm-sounds-check.sh's NOTE when both Qts have the fix that lets QSoundEffect come back (ADR-015's A4.3 amendment).
-echo "== vm-sounds-check.sh: the note about QSoundEffect's return (RUY-2200) =="
-sq="$tmp/sounds-qt"
-sqnote() { # <image's version or -> <runtime's version or ->
-    local d v
-    rm -rf "$sq"; mkdir -p "$sq/image" "$sq/runtime"
-    for d in image runtime; do
-        v="$1"; shift
-        [ "$v" = - ] || touch "$sq/$d/libQt6Multimedia.so.$v" "$sq/$d/libQt6Multimedia.so.6" "$sq/$d/libQt6MultimediaQuick.so.6.99.0"
-    done
-    bash -c "$(sed -n '/^qt_multimedia() /p; /^qt_has_fix() /p; /^qsoundeffect_note() {/,/^}/p' "$here/vm-sounds-check.sh"); qsoundeffect_note \"\$@\"" _ "$sq/image" "$sq/runtime"
-}
-expect_contains "sounds: both 6.12.2: a NOTE names the amendment" "$(sqnote 6.12.2 6.12.2)" "NOTE: the image's Qt 6.12.2 and the app runtime's Qt 6.12.2 both have the fix of QTBUG-151895: ADR-015's A4.3 amendment"
-expect_contains "sounds: both newer (compared as versions): a NOTE" "$(sqnote 6.12.10 7.0.0)" "NOTE:"
-for pair in "6.11.3 6.11.2" "6.12.2 6.12.1" "6.9.9 6.12.2" "6.12.2 -" "- 6.12.2"; do
-    out="$(sqnote $pair)"
-    expect_lacks "sounds: $pair: no NOTE" "$out" "NOTE"
-    expect_contains "sounds: $pair: both versions are named" "$out" "image $(echo "${pair% *}" | sed 's/^-$/not found/'), app runtime $(echo "${pair#* }" | sed 's/^-$/not found/')"
-done
-grep -q '^qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64$' "$here/vm-sounds-check.sh" \
-    && pass "sounds: the check asks for the image's and the shipped runtime's folder" || fail "sounds: vm-sounds-check.sh does not look at both folders"
-
 #@@ section sounds-restart
 # RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the
 # level, whether the server was killed (yes or no), the shell's pid; the variant is what goes wrong.
@@ -12827,17 +12806,21 @@ echo "== vm-sounds-check.sh: the bed over a restart of the sound server (RUY-220
 sr="$tmp/sounds-restart"; mkdir -p "$sr/bin"
 cat > "$sr/bin/pw-dump" <<'EOF'
 #!/usr/bin/env bash
-name="Ambient sound"; state=running
+node() { # <state> <media.name>
+    printf '{"type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}, ' "$1" "$2"
+}
+state=running; bed=yes; cues=yes
 [ "$SR_VARIANT" != idle ] || state=idle
-[ "$SR_VARIANT" != cue-only ] || name="QtmPulseStream-7-1"
-if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then echo '[]'; exit; fi
-if [ "$(cat "$SR/killed")" = yes ] && [ "$SR_VARIANT" = silent ]; then echo '[]'; exit; fi
-printf '[{"id": 9, "type": "PipeWire:Interface:Node", "info": {"state": "%s", "props": {"media.class": "Stream/Output/Audio", "application.process.binary": "ruya-shell", "node.name": "Ruya OS", "media.name": "%s"}}}]' "$state" "$name"
+[ "$SR_VARIANT" != cue-only ] || bed=no
+if [ "$(cat "$SR/level")" = 0 ] && [ "$SR_VARIANT" != stays ]; then bed=no; fi
+if [ "$(cat "$SR/killed")" = yes ]; then [ "$SR_VARIANT" != silent ] || bed=no; [ "$SR_VARIANT" != no-cues-after ] || cues=no; fi
+[ "$SR_VARIANT" != no-cues ] || cues=no
+printf '['; [ $bed = no ] || node $state "Ambient sound"; [ $cues = no ] || node running "UI sounds"; printf '{"type": "x"}]'
 EOF
 chmod +x "$sr/bin/pw-dump"
 srun() { # <variant> <function>
     echo no > "$sr/killed"; echo 40 > "$sr/level"; echo 7 > "$sr/pid"
-    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^bed_streams() /p; /^bed_running() /p; /^bed_gone() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
+    SR="$sr" SR_VARIANT="$1" PATH="$sr/bin:$PATH" bash -c "$(sed -n '/^nodes() {/,/^}/p; /^streams_named() /p; /^bed_running() /p; /^bed_gone() /p; /^cues_there() /p; /^bed_over_a_restart() {/,/^}/p' "$here/vm-sounds-check.sh")"'
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; as_shell() { "$@"; }
         wait_for() { shift; "$@"; }
         shell_pid() { cat "$SR/pid"; }
@@ -12850,10 +12833,13 @@ srun() { # <variant> <function>
 out="$(srun good bed_over_a_restart)"
 expect_contains "sounds restart: the bed comes back" "$out" "PASS: the bed sounds again after its sound server was killed"
 expect_contains "sounds restart: the same shell" "$out" "PASS: the shell lived through it (pid 7)"
+expect_contains "sounds restart: the cues have a stream again" "$out" "PASS: the UI cues have their stream again"
 expect_lacks "sounds restart: nothing fails" "$out" "FAIL"
 [ "$(cat "$sr/killed") $(cat "$sr/level")" = "yes 40" ] && pass "sounds restart: the server was killed and the level is back" || fail "sounds restart: no kill, or the level is not back"
 expect_contains "sounds restart: a shell that died" "$(srun dies bed_over_a_restart)" "FAIL: the shell did not live through it: pid 7 is now '8'"
 expect_contains "sounds restart: a bed that stays silent" "$(srun silent bed_over_a_restart)" "FAIL: no running ambient stream 20 s after"
+expect_contains "sounds restart: cues without a stream afterwards" "$(srun no-cues-after bed_over_a_restart)" "FAIL: the UI cues have no stream after the sound server was killed"
+expect_contains "sounds restart: cues without a stream before" "$(srun no-cues bed_over_a_restart)" "FAIL: the UI cues have no stream (is the UI sounds level"
 expect_contains "sounds restart: no server to kill" "$(srun no-server bed_over_a_restart)" "FAIL: there was no pipewire-pulse to kill"
 expect_contains "sounds restart: a level of 0 is no bed" "$(srun level-0 bed_over_a_restart)" "FAIL: the Ambient level is '0'"
 expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_over_a_restart)" "FAIL: the bed still has a stream with its level at 0"
@@ -12861,6 +12847,7 @@ expect_contains "sounds restart: a bed that does not stop" "$(srun stays bed_ove
 expect_contains "sounds: the bed is found by its name" "$(srun good 'bed_running && echo yes')" "yes"
 for variant in idle cue-only; do expect_lacks "sounds: $variant is no running bed" "$(srun $variant 'bed_running && echo yes')" "yes"; done
 grep -q 'name: "Ambient sound"' "$here/../shell/qml/AmbientLoop.qml" && pass "sounds: the bed has that name in AmbientLoop.qml" || fail "sounds: AmbientLoop.qml names its stream otherwise"
+grep -q 'QStringLiteral("UI sounds")' "$here/../shell/kit/cues/CueOutput.cpp" && pass "sounds: the cues have that name in CueOutput.cpp" || fail "sounds: CueOutput.cpp names its stream otherwise"
 
 #@@ section linux-bash
 # RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and

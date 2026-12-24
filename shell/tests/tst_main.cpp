@@ -1,7 +1,7 @@
 #include "Audio.h"
-#include "CueOutput.h"
+#include "CueMixer.h"
+#include "CueWav.h"
 #include "DeviceSettings.h"
-#include "FakeCueStream.h"
 #include "FakeSoundServer.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
@@ -706,8 +706,8 @@ static QString checkAudioUiSoundGain()
     return problem.trimmed();
 }
 
-// SoundCue.play() reaches the output, at its volume, and a muted one does not (RUY-2198). The output is a
-// FakeCueStream that serves itself on the cue thread. Returns "" or what went wrong; tst_sounds.qml asserts it.
+// SoundCue.play() reaches the sound server once, at its volume, and a muted one connects to nothing (RUY-2198,
+// RUY-2220). Returns "" or what went wrong; tst_sounds.qml asserts it.
 static QString checkSoundCue()
 {
     QTemporaryDir dir;
@@ -718,30 +718,25 @@ static QString checkSoundCue()
     file.write(cueWav(QList<qint16>(480, 16384), 1, 48000));        // 10 ms at 0.5
     file.close();
 
-    const auto heard = std::make_shared<std::atomic<int>>(0);       // samples at 0.25: the file at half volume
-    const std::shared_ptr<CueOutput> output = CueOutput::shared([heard](const QAudioDevice &) {
-        auto stream = std::make_unique<FakeCueStream>();
-        QObject::connect(&stream->mixer(), &QIODevice::readyRead, stream.get(), [heard, s = stream.get()] {
-            s->serve();
-            *heard += int(s->heard.count(0.25f));
-            s->heard.clear();
-        });
-        return stream;
-    });
-
+    FakeSoundWorld world;
+    const std::shared_ptr<SoundConnection> connection = SoundConnection::shared(world.opener());
+    if (!world.server)
+        return QStringLiteral("something holds a connection already");
     SoundCue muted;
     muted.setMuted(true);
     muted.setVolume(0.5);
     muted.setSource(QUrl::fromLocalFile(path));
     muted.play();
+    if (world.attempts != 0)
+        return QStringLiteral("a muted cue connected");
     SoundCue cue;
     cue.setVolume(0.5);
     cue.setSource(QUrl::fromLocalFile(path));
     cue.play();
-    const int once = 480 * CueMixer::Channels;
-    if (!QTest::qWaitFor([&] { return *heard >= once; }))
+    if (!QTest::qWaitFor([&] { world.serve(); return !world.heard.isEmpty(); }))
         return QStringLiteral("play() was not heard");
-    return *heard == once ? QString() : QStringLiteral("%1 samples heard, not %2").arg(int(*heard)).arg(once);
+    return world.heard == QList<float>(480 * CueMixer::Channels, 0.25f)
+        ? QString() : QStringLiteral("%1 samples heard, not the file at half volume").arg(world.heard.size());
 }
 
 // A player's sound reaches the sound server at its level, ends with the player, and is there again after the server was

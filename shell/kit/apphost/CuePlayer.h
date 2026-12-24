@@ -27,11 +27,11 @@ public:
 
 // The default player: the console's own (RuyaKitCues, shell/kit/cues; CueOutput.h says why it is not
 // QSoundEffect). Each file is read once per process, off the GUI thread, and the cues that sound at once are mixed
-// into one stream, which goes to the profile's pulse server (ADR-010) through the runtime's QtMultimedia (A4.2):
-// the extension bundles no player. The output is opened by the first preload().
+// into one stream, which goes to the profile's pulse server (ADR-010) through the runtime's libpulse: the
+// extension bundles no player and needs no QtMultimedia. The output is opened by the first preload().
 //
-// It ends on aboutToQuit: the stream and its thread need the application object, and a child of the application
-// dies after it. A cue asked for later is silent.
+// It ends on aboutToQuit: its timers need the application object, and a child of the application dies after it.
+// A cue asked for later is silent.
 class MixedCuePlayer : public CuePlayer
 {
     Q_OBJECT
@@ -43,8 +43,8 @@ public:
     void preload(const QUrl &file) override;        // a local file; nothing else
     void play(const QUrl &file, qreal gain) override;
 
-    // The object on the player's thread, null before the first preload() and after the end (tests).
-    QObject *worker() const;
+    // Null before the first preload() and after the end (tests).
+    QObject *output() const;
 
 private:
     std::shared_ptr<CueOutput> m_output;

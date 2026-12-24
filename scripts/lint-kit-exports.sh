@@ -3,7 +3,8 @@
 # in their symbol tables is called in place of an app's own class of the same name, or the other way round, and the
 # app crashes. The kit is built with hidden visibility (shell/kit/CMakeLists.txt), so only what the source marks
 # comes out; this reads the built libraries (nm) and fails on every name that is not on the list below. Linux only:
-# CI's kit step and scripts/ci-shell-linux.sh run it on the kit they built.
+# CI's kit step and scripts/ci-shell-linux.sh run it on the kit they built. It also refuses a library that needs
+# QtMultimedia: Qt's sound output aborts an app after a sound server restart (ADR-015 A4.3, RUY-2220).
 #   bash scripts/lint-kit-exports.sh <the kit's build folder>
 #   bash scripts/lint-kit-exports.sh --self-test     (needs g++)
 # Exit code 0 = clean, 1 = findings, or a library or nm is missing.
@@ -41,6 +42,7 @@ check() { # <build folder>
         if ! names="$(nm -D --defined-only -C "$path")" || [ -z "$names" ]; then echo "    $lib: nm shows no symbol"; bad=1; continue; fi
         # shellcheck disable=SC2086
         if ! out="$(strangers ${allowed[$lib]} <<<"$names")"; then echo "    $lib: its names could not be read (awk or sort failed)"; bad=1; continue; fi
+        if grep -aq libQt6Multimedia "$path"; then echo "    $lib needs libQt6Multimedia: the kit plays on its own connection (shell/kit/cues)"; bad=1; fi
         if [ -n "$out" ]; then
             n="$(wc -l <<<"$out")"
             echo "    $lib exports $n names that are not on the list (an app's class of the same name would clash):"
@@ -48,7 +50,7 @@ check() { # <build folder>
             bad=1
         fi
     done
-    [ "$bad" = 0 ] && echo "    ok: the kit's libraries export only what is on the list"
+    [ "$bad" = 0 ] && echo "    ok: the kit's libraries export only what is on the list and need no QtMultimedia"
     return "$bad"
 }
 
@@ -77,12 +79,15 @@ self_test() {
     build hidden "-fvisibility=hidden -fvisibility-inlines-hidden" && build open "" || { echo "    self-test: g++ made no library"; return 1; }
     want "a private class that is not exported" 0 "ok: the kit's libraries export only" hidden
     want "an exported private class" 1 "CueMixer::mix()" open
+    cp -r "$tmp/hidden" "$tmp/player"
+    echo libQt6Multimedia.so.6 >> "$tmp/player/libruyaapphost.so"
+    want "a library that needs QtMultimedia" 1 "libruyaapphost.so needs libQt6Multimedia" player
     awk() { return 2; }
     want "an awk that fails" 1 "names could not be read" hidden
     unset -f awk
     rm "$tmp/hidden/libruyakit.so"
     want "a missing library" 1 "libruyakit.so: not found" hidden
-    [ "$fails" = 0 ] && echo "    kit exports self-test: ok (an exported private class, a missing library and a failing awk are caught)"
+    [ "$fails" = 0 ] && echo "    kit exports self-test: ok (an exported private class, a need for QtMultimedia, a missing library and a failing awk are caught)"
     return "$fails"
 }
 
