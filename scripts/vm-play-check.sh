@@ -283,10 +283,12 @@ since="$(date '+%Y-%m-%d %H:%M:%S')"
 
 # RUY-1014: .play art is WebP (05); Qt decodes it only with qt6-qtimageformats. The plugin file is there
 # and the shell's journal since boot has no "Unsupported image format" (WEBP_PLUGIN: a host fixture's path).
+# Left out: the covers vm-roms-check.sh and vm-romfetch-check.sh plant for their own entries (ids c0ffee..., no real
+# id starts so by chance), which are no pictures and which the shell may ask for in the same boot.
 webp_checks() {
     local plugin="${WEBP_PLUGIN:-/usr/lib64/qt6/plugins/imageformats/libqwebp.so}" bad_img
     [ -f "$plugin" ] && ok "the Qt WebP image plugin is installed" || bad "the Qt WebP image plugin is missing: $plugin"
-    bad_img="$(journalctl -b -o cat 2>/dev/null | grep -a 'Unsupported image format' | head -3)"
+    bad_img="$(journalctl -b -o cat 2>/dev/null | grep -a 'Unsupported image format' | grep -av '/romart/c0ffee' | head -3)"
     [ -z "$bad_img" ] && ok "no Unsupported image format in the journal since boot"         || bad "the shell could not decode an image: $bad_img"
 }
 

@@ -97,7 +97,7 @@ pub fn valid_session_app_id(id: &str) -> bool {
     id.len() <= MAX_SESSION_APP_ID && valid_app_id(id)
 }
 
-/// `flatpak override` without `--reset` or `--show`: the arguments around the withdraw arguments
+/// `flatpak override` without `--reset`: the arguments around the withdraw arguments
 /// (the arguments after `flatpak`).
 pub fn override_command(id: &str, args: &[String]) -> Vec<String> {
     let mut out = vec!["override".to_owned(), "--system".to_owned()];
@@ -111,13 +111,6 @@ pub fn override_command(id: &str, args: &[String]) -> Vec<String> {
 /// so no withdrawal outlives its app.
 pub fn reset_command(id: &str) -> Vec<String> {
     ["override", "--system", "--reset", id]
-        .map(str::to_owned)
-        .to_vec()
-}
-
-/// `flatpak override --system --show <id>`: the override keyfile, empty without one.
-pub fn show_command(id: &str) -> Vec<String> {
-    ["override", "--system", "--show", id]
         .map(str::to_owned)
         .to_vec()
 }
@@ -618,13 +611,5 @@ mod tests {
             "--share=network"
         ]))));
         assert!(!launch_extra_args(Some(&recorded_extra_args(&[]))));
-    }
-
-    #[test]
-    fn show_command_is_fixed() {
-        assert_eq!(
-            show_command("org.example.Racer"),
-            args(&["override", "--system", "--show", "org.example.Racer"])
-        );
     }
 }

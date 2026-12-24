@@ -5442,6 +5442,10 @@ out="$(FAKE_JOURNAL='shell started' webp_run "$wp/libqwebp.so")"
 expect_contains "webp: plugin and a clean journal" "$out" "PASS: the Qt WebP image plugin is installed"
 expect_contains "webp: clean journal passes" "$out" "PASS: no Unsupported image format"
 expect_lacks "webp: no FAIL when all is well" "$out" "FAIL"
+out="$(FAKE_JOURNAL='Error decoding: file:///var/lib/ruyaos/romart/c0ffee00000000000000000000000017-cover-c0ffee02.webp: Unsupported image format' webp_run "$wp/libqwebp.so")"
+expect_contains "webp: a cover another check planted is no finding" "$out" "PASS: no Unsupported image format"
+out="$(FAKE_JOURNAL='Error decoding: file:///var/lib/ruyaos/romart/0123456789abcdef0123456789abcdef-cover-01234567.webp: Unsupported image format' webp_run "$wp/libqwebp.so")"
+expect_lacks "webp: a real cover that does not decode is one" "$out" "PASS: no Unsupported image format"
 out="$(FAKE_JOURNAL='qt.gui: card-540.webp: Unsupported image format' webp_run "$wp/libqwebp.so")"
 expect_contains "webp: the journal line fails" "$out" "FAIL: the shell could not decode an image"
 out="$(FAKE_JOURNAL='' webp_run "$wp/missing.so")"
@@ -5733,6 +5737,18 @@ def index_load():
         open(loaded, "w").write(open(ip).read())
     elif os.path.exists(loaded):
         os.remove(loaded)
+def ident_table():
+    # RUY-1418 (ident): the helper's table of one row, written as ruya_romfetch_wire::table encodes it, and the service's line.
+    import struct
+    title = "Check Game (World)".encode()
+    row = ("ab" * 20).encode() + bytes([0]) + struct.pack("<I", 0) + struct.pack("<H", len(title)) + title
+    row += struct.pack("<H", 5) + b"World" + struct.pack("<H", 0)
+    open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
+    open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: table of 1 rows\n")
+def ident_waiting():
+    import json
+    ip = os.path.join(rt, "state", "index.json")
+    return os.path.exists(ip) and any(e["system"] == "nes" and "match" not in e for e in json.load(open(ip, encoding="utf-8"))["entries"])
 if tool == "systemctl":
     gamedata = args[-1:] == ["ruya-gamedata.service"]
     if gamedata and args[0] == "stop":
@@ -5777,7 +5793,14 @@ if tool == "systemctl":
         # RUY-1418 (ident): the start's offline match of the kept table, as ident.rs makes it.
         import json, struct
         tp, ip = os.path.join(rt, "state", "dat-nes.table"), os.path.join(rt, "state", "index.json")
-        if os.path.exists(tp) and os.path.exists(ip) and "ident_nomatch" in bugs:
+        art = os.path.join(rt, "artwork")
+        if not os.path.exists(tp) and os.path.exists(art) and open(art).read() == "false" and ident_waiting():
+            # Artwork off: the start's pass fetches nothing and says so (ident_fetch_off: it fetches the table).
+            if "ident_fetch_off" in bugs:
+                ident_table()
+            else:
+                open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
+        elif os.path.exists(tp) and os.path.exists(ip) and "ident_nomatch" in bugs:
             # the pass matches nothing and says nothing: the line the check waits for is withheld (ADR-058)
             open(os.path.join(rt, "ident-log"), "a").write("withheld: ruya-gamedata: identification: nes: 1 entries identified\n")
         elif os.path.exists(tp) and os.path.exists(ip):
@@ -5857,6 +5880,10 @@ if tool == "busctl":
     if args[0] == "get-property" or "get-property" in args:
         print('s "p1"')
         sys.exit(0)
+    if "call" in args and "org.ruyaos.GameData1" in args and os.path.exists(os.path.join(rt, "stopped")):
+        # Between the check's stop and its restart nobody owns the name, and no unit file activates it.
+        print("Call failed: The name is not activatable")
+        sys.exit(1)
     # RUY-1384: import over the bus. Devices1 lists one stick (the folder STICK of the media folder) unless
     # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its seven entries
     # the ids below.
@@ -6293,23 +6320,13 @@ if tool == "busctl":
             print('s "failed"')
         elif member == "SetSetting" and "artwork" in args:
             open(os.path.join(rt, "artwork"), "w").write(args[-1])
-            # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
-            # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
-            import json, struct
-            on = args[-1] == "true"
-            log = open(os.path.join(rt, "ident-log"), "a")
-            ip = os.path.join(rt, "state", "index.json")
-            waiting = os.path.exists(ip) and any(e["system"] == "nes" and "match" not in e for e in json.load(open(ip, encoding="utf-8"))["entries"])
-            if (on or "ident_fetch_off" in bugs) and waiting and "ident_nofetch" not in bugs:
-                title = "Check Game (World)".encode()
-                row = ("ab" * 20).encode() + bytes([0]) + struct.pack("<I", 0) + struct.pack("<H", len(title)) + title
-                row += struct.pack("<H", 5) + b"World" + struct.pack("<H", 0)
-                open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
-                log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
-            elif on and waiting:   # ident_nofetch: the helper's fetch failed, as the service says it
-                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); asked again later\n")
-            elif not on:
-                log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
+            # RUY-1418 (ident): on, the helper's table is kept when an nes entry waits (ident.rs's wake); off, the next
+            # start says that it fetches nothing.
+            if args[-1] == "true" and ident_waiting():
+                if "ident_nofetch" in bugs:   # the helper's fetch failed, as the service says it
+                    open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: no table (ident_nofetch); asked again later\n")
+                else:
+                    ident_table()
             print('s "ok"')
         elif member == "FixMatch":
             import json, shutil
@@ -9948,6 +9965,10 @@ override Blank filesystems !~/RuyaGrantsKept/blank ;
 override Blank persistent RuyaGrantsKept;
 override Drive filesystems !/run/media/ruya-p1/RUYAGRANTS/sub;
 override Sys filesystems !/sys;
+old shared !network;
+old filesystems !xdg-documents/ruya-grants;!~/RuyaGrantsFresh/sub;!~/RuyaGrantsThere/sub;
+old persistent Documents;RuyaGrantsFresh;RuyaGrantsThere;
+old not written again
 control One plain end
 control One session end
 control Two plain end
@@ -10021,6 +10042,10 @@ the read-only /sys opens the cgroup|s,^SysRo freeze there,&\nSysRo freeze opens,
 the app with /sys does not run|/^Sys end/d|Sys: Sys freeze absent
 the read-only /sys shows no cgroup|s,^SysRo freeze there,SysRo freeze absent,|/sys:ro does not show the app its own cgroup
 the kept folder is negated|s,^override Roots filesystems ,&!~/RuyaGrantsKept;,|the override of Roots names the kept ~/RuyaGrantsKept
+an old floor stays old|/^old filesystems/d|after a restart of ruya-store the old override of Roots is 'shared !network; persistent
+an old override gets no private folders|/^old persistent/d|after a restart of ruya-store the old override of Roots is 'shared !network; filesystems
+the admin's withdrawal is lost|/^old shared/d|the admin's withdrawal is gone from the old override
+the override is written at every start|s,^old not written again,old written again,|a second restart wrote the override of Roots again
 a private folder is missing|s,persistent Documents;,persistent ,|the private folders of Roots are 'RuyaGrantsFresh RuyaGrantsThere '
 the kept folder is private too|s,persistent Documents;,&RuyaGrantsKept;,|the private folders of Roots are 'Documents RuyaGrantsFresh RuyaGrantsKept RuyaGrantsThere '
 the drive has a private folder|s,^control One plain end,override Drive persistent sub;\n&,|the override of Drive has the private folder sub
