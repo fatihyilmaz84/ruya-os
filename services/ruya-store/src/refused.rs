@@ -7,10 +7,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
 use serde::{Deserialize, Serialize};
 
 /// The file's name, beside the job table.
 pub const REFUSED_FILE: &str = "refused.json";
+
+const FORMAT: u64 = 1;
+
+/// The most the file may hold: thousands of apps, an entry being a few hundred bytes.
+const MAX_BYTES: u64 = 1024 * 1024;
 
 /// What the console does not give an app, as far as it matters for offering the update again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,31 +35,56 @@ struct Update {
 }
 
 /// The refused commit of each app, by app id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedUpdates {
-    #[serde(default)]
+    format: u64,
     console: String,
     apps: BTreeMap<String, Update>,
 }
 
+/// The file's format, read first.
+#[derive(Deserialize)]
+struct Format {
+    format: u64,
+}
+
+impl Default for RefusedUpdates {
+    fn default() -> Self {
+        RefusedUpdates {
+            format: FORMAT,
+            console: String::new(),
+            apps: BTreeMap::new(),
+        }
+    }
+}
+
 impl RefusedUpdates {
-    /// What `path` holds; none without the file. An unreadable one is none too, with the reason
-    /// logged: each of its updates is then offered, and refused, once more.
-    pub fn load(path: &Path) -> Self {
-        let read = match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.to_string()),
+    /// The file beside the job table `jobs`, and what it holds: none without the file, and none from
+    /// a damaged one, moved aside (`StateFile`): each of its updates is then offered, and refused,
+    /// once more.
+    pub fn beside(jobs: &Path) -> (StateFile, Self) {
+        let path = jobs.with_file_name(REFUSED_FILE);
+        let mut file = StateFile::new(path, MAX_BYTES, "ruya-store: refused updates");
+        let refused = match file.load(Self::decode) {
+            StateRead::Parsed(refused) => refused,
+            StateRead::Absent | StateRead::Quarantined | StateRead::LeftAlone => Self::default(),
         };
-        read.unwrap_or_else(|err| {
-            eprintln!("ruya-store: {} is not read: {err}", path.display());
-            Self::default()
-        })
+        (file, refused)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
-        ruya_fs::write_atomic(path, text.as_bytes()).map_err(|e| e.to_string())
+    fn decode(bytes: &[u8]) -> Result<Self, Unreadable> {
+        // The holder reads one byte past the cap, so a longer file shows here.
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(Unreadable::Corrupt(format!("it is over {MAX_BYTES} bytes")));
+        }
+        let corrupt = |e: serde_json::Error| Unreadable::Corrupt(e.to_string());
+        let read: Format = serde_json::from_slice(bytes).map_err(corrupt)?;
+        check_format(read.format, FORMAT)?;
+        serde_json::from_slice(bytes).map_err(corrupt)
+    }
+
+    pub fn save(&self, file: &StateFile) -> std::io::Result<()> {
+        file.save(&serde_json::to_vec(self)?)
     }
 
     /// This console's version: what another version refused is forgotten.
@@ -94,22 +125,33 @@ mod tests {
     #[test]
     fn the_file_keeps_them_for_this_version_of_the_console_only() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(REFUSED_FILE);
-        assert_eq!(RefusedUpdates::load(&path), RefusedUpdates::default());
+        let jobs = dir.path().join("jobs");
+        let read = || RefusedUpdates::beside(&jobs).1;
+        let (file, none) = RefusedUpdates::beside(&jobs);
+        assert_eq!(none, RefusedUpdates::default());
 
         let mut refused = RefusedUpdates::default();
         refused.on_console("0.0.70");
         refused.add("org.a.B", "0123", RefusedFor::Folders);
-        refused.save(&path).unwrap();
-        let mut read = RefusedUpdates::load(&path);
-        assert_eq!(read, refused);
-        read.on_console("0.0.70");
-        assert!(read.contains("org.a.B"));
-        read.on_console("0.0.71");
-        assert!(!read.contains("org.a.B"));
+        refused.save(&file).unwrap();
+        let mut kept = read();
+        assert_eq!(kept, refused);
+        kept.on_console("0.0.70");
+        assert!(kept.contains("org.a.B"));
+        kept.on_console("0.0.71");
+        assert!(!kept.contains("org.a.B"));
 
-        std::fs::write(&path, "not json").unwrap();
-        assert_eq!(RefusedUpdates::load(&path), RefusedUpdates::default());
+        // A damaged file, and one over the cap, hold none and are moved aside.
+        let over = format!(
+            "{}{}",
+            serde_json::to_string(&refused).unwrap(),
+            " ".repeat(MAX_BYTES as usize)
+        );
+        for damaged in ["not json", over.as_str()] {
+            std::fs::write(file.path(), damaged).unwrap();
+            assert_eq!(read(), RefusedUpdates::default());
+            assert!(!file.path().exists());
+        }
     }
 
     #[test]

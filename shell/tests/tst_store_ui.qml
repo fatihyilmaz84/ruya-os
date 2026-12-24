@@ -318,13 +318,28 @@ Item {
             openApp("org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => find("detailError").visible, 5000)
-            compare(find("detailError").text, "This app asks for folders in a way RuyaOS can't give. Its maker has to fix it.")
+            compare(find("detailError").text, "RuyaOS can't install this app: it asks for folder access that isn't allowed. Only its maker can fix this.")
             compare(find("page_appDetail").primaryKind, "")
             compare(find("page_appDetail").secondaryKeys, "", "no Try again")
             verify(!find("detailDownload").visible, "no size of a download that cannot be")
             tryVerify(() => find("page_appDetail").stopRows()[0][0].activeFocus, 2000, "the first stop left has the focus")
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("page_appDetail") === null, 2000, "Back leaves the page")
+        }
+
+        // Refused because the console's own file for the app is full: that is not its maker's to fix.
+        function test_refused_for_a_full_override_does_not_blame_the_maker() {
+            Store.mockSetRefused("org.example.Racer", "override-full")
+            openStore()
+            openApp("org.example.Racer")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 5000)
+            compare(find("detailError").text, "RuyaOS can't install this app: it asks for folder access that isn't allowed.")
+            // The app's next job does not inherit the reason.
+            Store.mockSetRefused("org.example.Racer", "")
+            Store.install("org.example.Racer")
+            tryVerify(() => Store.endReason("org.example.Racer") === "", 2000)
+            tryVerify(() => find("detailError").text.includes("Only its maker"), 5000)
         }
 
         // A refused update leaves the installed version as it is, and the update goes from the page and the list.
@@ -337,7 +352,7 @@ Item {
             find(update(find("page_appDetail"))).forceActiveFocus()
             keyClick(Qt.Key_Return)
             tryVerify(() => find("detailError").visible, 5000)
-            compare(find("detailError").text, "This update can't be installed: it asks for folders in a way RuyaOS can't give. The version you have keeps working.")
+            compare(find("detailError").text, "This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working.")
             tryVerify(() => !find("page_appDetail").hasUpdate, 2000)
             verify(find("page_appDetail").installed)
             verify(!find("page_appDetail").secondaryKeys.includes("update"))

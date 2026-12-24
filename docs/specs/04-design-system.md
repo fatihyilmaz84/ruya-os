@@ -1132,8 +1132,9 @@ Owner, 2026-12-22: "we also need a design session for updating the game page wit
 
 | Where | English | Turkish |
 |---|---|---|
-| An install | This app asks for folders in a way RuyaOS can't give. Its maker has to fix it. | Bu uygulama klasörleri RuyaOS'un veremeyeceği bir şekilde istiyor. Bunu yapımcısının düzeltmesi gerekiyor. |
-| An update | This update can't be installed: it asks for folders in a way RuyaOS can't give. The version you have keeps working. | Bu güncelleme yüklenemiyor: klasörleri RuyaOS'un veremeyeceği bir şekilde istiyor. Sahip olduğunuz sürüm çalışmaya devam eder. |
+| An install | RuyaOS can't install this app: it asks for folder access that isn't allowed. Only its maker can fix this. | Bu uygulama, RuyaOS'un izin veremeyeceği bir klasör erişimi istiyor. Bunu yalnızca yapımcısı düzeltebilir. |
+| An install whose override would be too long (`reason` `override-full`): not the maker's to fix | RuyaOS can't install this app: it asks for folder access that isn't allowed. | Bu uygulama, RuyaOS'un izin veremeyeceği bir klasör erişimi istiyor. |
+| An update | This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working. | Bu güncelleme yüklenemiyor: RuyaOS'un izin veremeyeceği bir klasör erişimi istiyor. Yüklü sürüm çalışmaya devam eder. |
 
 **Copy** (one new string): Information's first row on a `.play` game, **"Made by" / "Yapımcı"**. Its value is the glyph, the signer's name and the tier in the words of §5.4: "Fernway · Official" / "Fernway · Resmi", "Fernway · Developer" / "Fernway · Geliştirici"; no signer: "Unverified" / "Doğrulanmamış"; a changed or removed package: that badge's words in place of the tier. A glyph alone does not say "not official" from the sofa. The name elides, the tier stays whole. Accept opens the signer sheet (RUY-2156).
 

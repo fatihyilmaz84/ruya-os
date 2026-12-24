@@ -191,7 +191,7 @@ Item {
                 return
             jobs.requested = false
             jobs.refused = status === "refused" && !jobs.about.installed
-            jobs.errorText = status === "ok" ? "" : GamePageText.describe(status, jobs.about.installed)
+            jobs.errorText = status === "ok" ? "" : GamePageText.describe(status, jobs.about.installed, Store.endReason(id))
             // A removed .play app has no Store record to fall back to: its page is over (the Flatpak page shows Install).
             // Only the page that is on top can go: one covered by another page (Your activity, say) goes the moment it is
             // uncovered, before the player sees it.

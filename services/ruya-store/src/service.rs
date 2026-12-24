@@ -9,16 +9,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLoc
 use crate::app::{valid_commit, valid_remote_name, App, JobStatus, Status};
 use crate::appstream::{self, Component};
 use crate::flatpak::{
-    Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
+    Cancel, Deploy, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
 };
 use crate::jobs::{self, JobInfo, JobKind, JobState, Reason};
 use crate::overrides::{self, Context, DeployError, Permissions, Refusal};
 use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
-use crate::refused::{RefusedFor, RefusedUpdates, REFUSED_FILE};
+use crate::refused::{RefusedFor, RefusedUpdates};
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
 use ruya_jobs::rate::{eta_s, Rate};
-use ruya_jobs::table::TableFile;
+use ruya_jobs::table::{StateFile, TableFile};
 use ruya_systems::Systems;
 
 /// The download stats are written at most this often while bytes come in (and at every job
@@ -181,7 +181,7 @@ pub struct Store<F: Flatpak> {
     /// Where the download stats are kept (beside the job table); `None` keeps them in memory.
     stats_file: Option<PathBuf>,
     /// Where the refused updates are kept (beside the job table); `None` keeps them in memory.
-    refused_file: Option<PathBuf>,
+    refused_file: Option<StateFile>,
     clock: Box<dyn Clock>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
@@ -331,11 +331,11 @@ impl<F: Flatpak> Store<F> {
                 (Ledger::default(), problem)
             }
         };
-        let refused_file = path.with_file_name(REFUSED_FILE);
+        let (refused_file, refused) = RefusedUpdates::beside(&path);
         Store {
             flatpak,
             state: Mutex::new(State {
-                refused: RefusedUpdates::load(&refused_file),
+                refused,
                 queue,
                 jobs,
                 stale,
@@ -434,12 +434,6 @@ impl<F: Flatpak> Store<F> {
                 catalogue.push(unoffered_app(app, self.api_level));
             }
         }
-        for app in &mut catalogue {
-            if let Some(i) = installed.iter().find(|i| i.id == app.id) {
-                app.update_available = updates.iter().flatten().any(|update| update.id == app.id);
-                mark_installed(app, i, app.update_available);
-            }
-        }
         catalogue.sort_by_key(|a| a.name.to_lowercase());
 
         let mut state = self.state();
@@ -451,7 +445,10 @@ impl<F: Flatpak> Store<F> {
                 })
         });
         for app in &mut catalogue {
-            app.update_available &= !state.refused.contains(&app.id);
+            if let Some(i) = installed.iter().find(|i| i.id == app.id) {
+                app.update_available = updates.iter().flatten().any(|update| update.id == app.id);
+                mark_installed(app, i, &state.refused);
+            }
         }
         state.generation += 1;
         state.catalogue = catalogue;
@@ -592,10 +589,7 @@ impl<F: Flatpak> Store<F> {
         } = &mut *state;
         for app in catalogue {
             match installed.iter().find(|i| i.id == app.id) {
-                Some(i) => {
-                    let newer = app.update_available || refused.contains(&app.id);
-                    mark_installed(app, i, newer);
-                }
+                Some(i) => mark_installed(app, i, refused),
                 None => {
                     app.installed = false;
                     app.update_available = false;
@@ -616,26 +610,24 @@ impl<F: Flatpak> Store<F> {
 
     /// A failing write is logged: after a restart the update is offered, and refused, once more.
     fn write_refused(&self, state: &State) {
-        let Some(path) = &self.refused_file else {
+        let Some(file) = &self.refused_file else {
             return;
         };
-        if let Err(err) = state.refused.save(path) {
-            eprintln!("ruya-store: writing {} failed: {err}", path.display());
+        if let Err(err) = state.refused.save(file) {
+            eprintln!(
+                "ruya-store: writing {} failed: {err}",
+                file.path().display()
+            );
         }
     }
 
-    /// The update of `id` to `commit` was refused: it is no longer offered.
-    fn remember_refused(
-        &self,
-        id: &str,
-        commit: &str,
-        why: RefusedFor,
-        emit: &mut dyn FnMut(Event),
-    ) {
-        let mut state = self.state();
-        state.refused.add(id, commit, why);
-        self.write_refused(&state);
-        self.offer_update(state, id, false, emit);
+    /// The update job of `id` ended without its update: when the hook refused it, and no restore or
+    /// reset made room since, it is no longer offered.
+    fn withdraw_refused(&self, id: &str, emit: &mut dyn FnMut(Event)) {
+        let state = self.state();
+        if state.refused.contains(id) {
+            self.offer_update(state, id, false, emit);
+        }
     }
 
     /// The override of `id` was written anew and may be shorter: an update refused for its length
@@ -1158,19 +1150,33 @@ impl<F: Flatpak> Store<F> {
     ///
     /// An app that asks for a folder it keeps and for something below it is refused, both entries
     /// named (amendment (o) point 6): what it writes below would be lost without an error.
+    ///
+    /// A refused update is remembered here, still under the lock: a restore or reset that makes
+    /// room comes after it and takes it back (`room_made`), however long the job takes to end.
     fn floor_before_deploy(
         &self,
-        id: &str,
-        metadata: &str,
+        op: &Operation,
+        deploy: &Deploy,
         running: &str,
     ) -> Result<(), FlatpakError> {
+        let _held = self.overrides_held();
+        let written = self.write_floor(op.app(), &deploy.metadata, running);
+        if let (Operation::Update { id }, Err(FlatpakError::Refused(why, _))) = (op, &written) {
+            let mut state = self.state();
+            state.refused.add(id, &deploy.commit, *why);
+            self.write_refused(&state);
+        }
+        written
+    }
+
+    /// `floor_before_deploy`'s check and write, under the override lock.
+    fn write_floor(&self, id: &str, metadata: &str, running: &str) -> Result<(), FlatpakError> {
         if !valid_app_id(id) {
             return Err(FlatpakError::Other(format!("refused app id {id:?}")));
         }
         if let Some(why) = nested_refusal(id, metadata).map_err(FlatpakError::Other)? {
             return Err(FlatpakError::Refused(RefusedFor::Folders, why));
         }
-        let _held = self.overrides_held();
         let over = self.flatpak.show_override(id).map_err(|e| {
             FlatpakError::Other(format!("the override of {id} cannot be read: {e}"))
         })?;
@@ -1632,17 +1638,12 @@ impl<F: Flatpak> Store<F> {
                 .unwrap_or_default(),
             JobKind::Install | JobKind::Remove => String::new(),
         };
-        // The commit the hook was asked about last: the one a refusal is about.
-        let mut asked = String::new();
         // No lock is held while Flatpak runs: the ready hook takes the override lock itself.
         let result = self.flatpak.run(
             &job.op,
             &cancel,
             &mut |p| self.note_progress(&job.id, p),
-            &mut |deploy| {
-                asked.clone_from(&deploy.commit);
-                self.floor_before_deploy(job.op.app(), &deploy.metadata, &running)
-            },
+            &mut |deploy| self.floor_before_deploy(&job.op, deploy, &running),
         );
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
@@ -1744,8 +1745,8 @@ impl<F: Flatpak> Store<F> {
                 Err(err) => eprintln!("ruya-store: reading Flatpak failed: {err}"),
             }
         }
-        if let (Operation::Update { id }, Err(FlatpakError::Refused(why, _))) = (&job.op, &result) {
-            self.remember_refused(id, &asked, *why, emit);
+        if let Operation::Update { id } = &job.op {
+            self.withdraw_refused(id, emit);
         }
         if let Ending::Finished(status) = ending {
             emit(Event::Finished {
@@ -1924,8 +1925,12 @@ fn unoffered_app(installed: &InstalledApp, api_level: u32) -> App {
 
 /// What `flatpak list` says of an installed app: the installed flag, its size, version and origin
 /// (`refresh` and `sync_installed` both apply it, so the origin is never older than the flag).
-/// `newer`: the remote has a newer commit, offered or refused.
-fn mark_installed(app: &mut App, installed: &InstalledApp, newer: bool) {
+/// The app comes with the update flag of the remote's list; a refused update is taken out of the
+/// offer, but the installed version is then still not the newest one.
+fn mark_installed(app: &mut App, installed: &InstalledApp, refused: &RefusedUpdates) {
+    let refused = refused.contains(&app.id);
+    let newer = app.update_available || refused;
+    app.update_available &= !refused;
     app.installed = true;
     app.installed_size = app.installed_size.max(installed.installed_size);
     app.origin = installed.remote.clone();
@@ -5458,7 +5463,11 @@ directory=launcher
         let over = format!("[Context]\nshared=!network;\ndevices=!all;\nfilesystems={old}\n");
         let s = nested_store(asks, &over, asks);
         let job = s.update(ESCAPER, &mut none);
+        let named = job.1.clone();
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
+        let jobs = s.list_jobs();
+        let ended = jobs.iter().find(|j| j.id == named).unwrap();
+        assert_eq!(ended.reason, Reason::OverrideFull);
         assert!(!offered(&s));
         let restored = s.restore_permission(ESCAPER, "network", true, &mut none);
         assert_eq!(restored, Status::Ok);
@@ -5467,6 +5476,29 @@ directory=launcher
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
         let (_, p) = s.get_permissions(ESCAPER, &mut none);
         assert_eq!(p.withdrawn, strings(&["all-devices"]));
+    }
+
+    /// A restore between the refusal and the job's end: the update stays offered.
+    #[test]
+    fn a_restore_before_the_refused_job_ends_is_not_missed() {
+        let old: String = (0..overrides::DEPLOY_MAX / 12)
+            .map(|i| format!("!~/.old{i:06};"))
+            .collect();
+        let asks = "[Context]\nshared=network;\nfilesystems=~/Games/Heroic;\n";
+        let over = format!("[Context]\nshared=!network;\nfilesystems={old}\n");
+        let s = nested_store(asks, &over, asks);
+        let during = s.clone();
+        s.flatpak.after_refusal(move || {
+            let restored = during.restore_permission(ESCAPER, "network", true, &mut none);
+            assert_eq!(restored, Status::Ok);
+        });
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Refused));
+        assert!(offered(&s));
+        s.refresh().unwrap();
+        assert!(offered(&s));
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
     }
 
     /// `~/Games` and a folder below it: refused.
@@ -5629,6 +5661,10 @@ directory=launcher
             );
             s.refresh().unwrap();
         }
+        // Nor while the remote cannot be read.
+        s.flatpak.set_updates_fail(true);
+        s.refresh().unwrap();
+        assert_eq!(s.get_app(ESCAPER).1.installed_version, "");
     }
 
     #[test]
@@ -6089,7 +6125,7 @@ directory=launcher
                 s.restore_permission(id, "network", true, &mut none),
                 Status::Invalid
             );
-            assert!(s.floor_before_deploy(id, ESCAPER_META, "").is_err());
+            assert!(s.write_floor(id, ESCAPER_META, "").is_err());
         }
         assert!(s.flatpak.override_writes().is_empty());
         assert!(s.flatpak.override_runs().is_empty());

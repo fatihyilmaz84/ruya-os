@@ -85,6 +85,9 @@ public:
     // Reads one app's permissions (and what its update adds) from the service and merges them into
     // the records held; answers with appLoaded or appLoadFailed. The app page calls it when it opens.
     Q_INVOKABLE void loadApp(const QString &appId);
+    // Why the app's last job ended as it did, in the job record's words (Store1 `reason`), "" for most; known when
+    // jobFinished arrives.
+    Q_INVOKABLE QString endReason(const QString &appId) const { return m_endReasons.value(appId); }
     // The record of an app from the catalogue, or an empty object. A hash lookup, cheap enough for
     // every card of a page (T-377).
     Q_INVOKABLE QVariantMap app(const QString &appId) const;
@@ -190,7 +193,7 @@ public:
     // An update the Store's record reports for an installed app, until mockReset (RUY-1244).
     Q_INVOKABLE void mockSetUpdateAvailable(const QString &appId, bool available);
     // An install or an update of this app ends "refused", until mockReset (RUY-2227).
-    Q_INVOKABLE void mockSetRefused(const QString &appId);
+    Q_INVOKABLE void mockSetRefused(const QString &appId, const QString &reason = QString());
     // Every later search answers after ms, until mockReset (T-377: the Store page before the
     // service's answer to its filter).
     Q_INVOKABLE void mockSearchReplyDelay(int ms);
@@ -258,6 +261,7 @@ private:
     // Apps whose job was given up as failed when the service was lost -> the service's name for
     // that job ("" if unknown). An app leaves it once a later job of it is reported.
     QHash<QString, QString> m_lost;
+    QHash<QString, QString> m_endReasons; // app id -> the reason its last job ended with, when it has one
     QHash<QString, QStringList> m_added; // app id -> what its update adds, from loadApp
     QHash<QString, QVariantMap> m_getOnly; // app id -> screenshots and releaseNotes, from loadApp (lists carry none)
     QHash<QString, QVariantMap> m_permissions; // app id -> the last GetPermissions answer (permissions())

@@ -649,7 +649,7 @@ void MockStoreBackend::step()
         AppInfo &a = m_apps[indexOf(done.id)];
         a.updateAvailable = false;
         a.newPermissions.clear();
-        finish(done, QStringLiteral("refused"), QString(), done.kind == Job::Update);
+        finish(done, QStringLiteral("refused"), m_refused.value(done.id), done.kind == Job::Update);
         announceQueue();
     } else if (job.id == Broken && job.kind == Job::Install && job.percent >= 60) {
         const Job done = m_jobs.takeFirst();

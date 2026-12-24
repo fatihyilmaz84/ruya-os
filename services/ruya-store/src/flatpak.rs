@@ -723,6 +723,7 @@ struct FakeState {
     fail_next: Option<FlatpakError>,
     installed_fails: bool,
     updates_fail: bool,
+    after_refusal: Option<Box<dyn FnOnce() + Send>>,
     /// How many times `installed()` (`flatpak list`) was read.
     installed_reads: usize,
     /// Runs once, right after the next `installed()` read, with the state unlocked.
@@ -1006,6 +1007,11 @@ impl FakeFlatpak {
     /// Whether `installed()` (`flatpak list`) fails from now on.
     pub fn set_installed_fails(&self, fails: bool) {
         self.state().installed_fails = fails;
+    }
+
+    /// Runs `hook` once when the ready hook has refused a version, before the transaction ends.
+    pub fn after_refusal(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().after_refusal = Some(Box::new(hook));
     }
 
     /// Whether `updates()` (`flatpak remote-ls --updates`) fails from now on, as without a network.
@@ -1445,7 +1451,13 @@ impl Flatpak for FakeFlatpak {
         reserved_refusal(reserved.as_ref().map_err(String::as_str), &resolved)
             .map_err(FlatpakError::Other)?;
         for deploy in deploys_of(op.app(), &resolved).map_err(FlatpakError::Other)? {
-            ready(&deploy)?;
+            if let Err(refusal) = ready(&deploy) {
+                let hook = self.state().after_refusal.take();
+                if let Some(hook) = hook {
+                    hook();
+                }
+                return Err(refusal);
+            }
         }
         if let Some(hook) = hook {
             cancel.on_cancel(hook);

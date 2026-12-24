@@ -82,7 +82,8 @@ QtObject {
     }
 
     // `installed`: whether the app is on the console, where the words differ (a refused update leaves the version there running).
-    function describe(status, installed) {
+    // `reason`: the job record's; "override-full" is not its maker's to fix.
+    function describe(status, installed, reason) {
         if (language === undefined)
             return ""
         switch (status) {
@@ -91,8 +92,9 @@ QtObject {
         case "missing-runtime": return qsTr("A part this app needs could not be found.")
         case "disk-full": return qsTr("There is not enough space on this device.")
         // Nothing the player does here helps (Store1 `refused`): no "try again".
-        case "refused": return installed ? qsTr("This update can't be installed: it asks for folders in a way RuyaOS can't give. The version you have keeps working.")
-                                         : qsTr("This app asks for folders in a way RuyaOS can't give. Its maker has to fix it.")
+        case "refused": return installed ? qsTr("This update can't be installed: it asks for folder access that isn't allowed. The version you have keeps working.")
+                                         : reason === "override-full" ? qsTr("RuyaOS can't install this app: it asks for folder access that isn't allowed.")
+                                         : qsTr("RuyaOS can't install this app: it asks for folder access that isn't allowed. Only its maker can fix this.")
         case "busy": return qsTr("Another change is running. Try again in a moment.")
         case "incompatible": return qsTr("Needs a newer RuyaOS")
         case "play-managed": return qsTr("This game is managed by the Play service, not the Store.")

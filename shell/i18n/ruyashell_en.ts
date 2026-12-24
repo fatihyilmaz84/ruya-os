@@ -3473,7 +3473,7 @@ This can&apos;t be undone.</translation>
         <translation>Last played %1</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>No network connection. Check it and try again.</source>
         <translation>No network connection. Check it and try again.</translation>
     </message>
@@ -3494,13 +3494,18 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>This update can&apos;t be installed: it asks for folders in a way RuyaOS can&apos;t give. The version you have keeps working.</source>
-        <translation>This update can&apos;t be installed: it asks for folders in a way RuyaOS can&apos;t give. The version you have keeps working.</translation>
+        <source>This update can&apos;t be installed: it asks for folder access that isn&apos;t allowed. The version you have keeps working.</source>
+        <translation>This update can&apos;t be installed: it asks for folder access that isn&apos;t allowed. The version you have keeps working.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>This app asks for folders in a way RuyaOS can&apos;t give. Its maker has to fix it.</source>
-        <translation>This app asks for folders in a way RuyaOS can&apos;t give. Its maker has to fix it.</translation>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed.</source>
+        <translation>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed. Only its maker can fix this.</source>
+        <translation>RuyaOS can&apos;t install this app: it asks for folder access that isn&apos;t allowed. Only its maker can fix this.</translation>
     </message>
     <message>
         <location line="+1"/>
