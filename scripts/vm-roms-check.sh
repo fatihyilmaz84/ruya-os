@@ -346,6 +346,8 @@ put_helpers() {
 }
 
 answers() { call ListSystems | grep -q '"ok"'; }
+# now: this moment for journalctl --since, to the microsecond: what happened earlier in the same second is not since then.
+now() { date '+%Y-%m-%d %H:%M:%S.%6N'; }
 # journal_says <since> <unit> <extended regex>: the unit's journal since then has a matching line (a fake's "withheld:
 # <the line>" matches too: it ends a wait, and the check's verdict reads what it checks itself).
 journal_says() { journalctl -u "$2" --since "$1" -o cat --no-pager 2>&1 | grep -qE "$3"; }
@@ -582,7 +584,7 @@ check_fd() {
     write_index "$coll" "$good:good.nes" "$set3:disc.cue,track01.bin,track02.bin" "$wr:wr.nes" "$own:own.nes" \
         "$guest:guest.nes" "$link:link.nes" "$fifo:fifo.nes" "$big:$names" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     restart_unit || { bad "$unit did not answer after the restart with the planted index"; return; }
     expect "the entry of 129 members is left out of the index" "$(journal_since)" "left out .*$big.*129 members, not 1 to 128"
     out="$(probe gd-open "$good" nobody)"; echo "$out" | sed 's/^/    /'
@@ -654,7 +656,7 @@ check_xdev() {
     file "$coll" "$xd_file" y.nes
     write_index "$coll" "$xd_dir:x.nes" "$xd_file:y.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     # After the start, as a drive would come: the binds propagate into the service's view.
     mount --bind "$outside" "$coll/$sys/$xd_dir" || { bad "cannot bind $outside onto $coll/$sys/$xd_dir"; return; }
@@ -927,7 +929,7 @@ check_ident() {
     { entry "$coll" "$id_unknown" && file "$coll" "$id_unknown" unknown.nes; } || { bad "cannot make the ident entry"; return; }
     write_index "$coll" "$id_unknown:unknown.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     # The fence: the start's pass of $sys says what it did (fetched nothing, or a table); no table before that proves nothing.
     wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: "
@@ -956,7 +958,7 @@ check_ident() {
     python3 -I -c 'import json, sys; p, i, s = sys.argv[1:]; d = json.load(open(p)); [(e.update(header=8), [m.update(sha1=s) for m in e["members"]]) for e in d["entries"] if e["id"] == i]; json.dump(d, open(p, "w"))' "$index" "$id_known" "$sha" \
         || { bad "cannot plant the known sha1"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     # The offline match writes the index, then says so (a pass that matched nothing says nothing: a fake withholds the line).
     wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: [0-9]+ entries identified"
@@ -1097,7 +1099,7 @@ check_import() {
     job="$romstage/check-$$"
     rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$work" "$drive"
     { import_drive "$drive" && track_sets "$drive" && dump="$(headered_smc "$drive")"; } || { bad "cannot make the fixture drive"; return; }
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
     expect "the loose file is one entry of one disc" "$out" '^ENTRY file path=good\.nes inner= members=1 discs=1 '
@@ -1151,7 +1153,7 @@ check_scan() {
     # Two files that are no game (A16 point 3): counted, never an entry, never a problem.
     printf 'read me\n' > "$drive/README.txt"; printf 'jpg' > "$drive/cover.jpg"; chmod 0644 "$drive/README.txt" "$drive/cover.jpg"
     before="$(ls -A "$romstage" 2>&1 | tr -d '\r' | sort)"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|INCOMPLETE|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
     expect "the loose file is one entry of its system, its size from the drive" "$out" '^SCANENTRY file group=nes members=1 discs=1 unchecked=0 bytes=256 names=good\.nes$'
@@ -1419,7 +1421,7 @@ check_zips() {
     zips_drive "$drive" || { bad "cannot write the zip profile's drive at $drive"; rm -rf "$drive"; return; }
     sync
     expect "the zip is a TorrentZip: its end record's comment" "$(tail -c 22 "$drive/Goku.zip" | tr -d '\0')" '^TORRENTZIPPED-[0-9A-F]{8}$'
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
     expect "the scan lists the TorrentZip's gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 unchecked=0 bytes=262144 names=Goku \(TorrentZip\)\.gba$'
@@ -1618,6 +1620,7 @@ for v in volumes:
 ' "$ram_label"
 }
 ram_listed() { [ -n "$(ram_volume)" ]; }
+ram_unlisted() { ! ram_listed; }
 # ram_name <kind>: the volume's file system in words; ram_format <kind> <image>: such a volume is made in the image.
 ram_name() { case "$1" in exfat) echo exFAT ;; saved) echo saved ;; vfat) echo FAT ;; *) echo "$1 NTFS" ;; esac; }
 ram_format() {
@@ -1674,6 +1677,8 @@ ram_unplug() {
     wait_for "$roms_wait" ram_module_off
     [ -z "$ram_held" ] || { bad "scsi_debug stays loaded ($ram_held); ${disk:-its disk}: $(ram_holders "${disk:-/dev/none}")"; return 1; }
     ram_loaded=0
+    # Devices1 lists it, unmounted, until it has heard of its going: the next volume of this label must not be taken for it.
+    wait_for "$roms_wait" ram_unlisted || { bad "Devices1 still lists the volume that went: '$(ram_volume)'"; return 1; }
 }
 
 # ram_ready <kind> [<MiB>]: such a volume (ram_plug) plugged in and listed mounted, its id in ram_vid, its fs_uuid in ram_uuid and its mount point in ram_mp;
@@ -1952,7 +1957,7 @@ check_scan_bus() {
     rm -rf "$dir"; sync
     # The unplug: the stick unmounted under the service (as root); Devices1 no longer lists it mounted.
     src="$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mp" 2>&1 | tr -d '\r' | tail -1)"
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    since="$(now)"
     if umount "$mp"; then
         # The drop is the event: ScanResult not-found, or the service's "scan <id>: dropped" line.
         wait_for "$imp_wait" scan_dropped "$s4" "$since"
