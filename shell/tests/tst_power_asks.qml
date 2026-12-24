@@ -21,6 +21,7 @@ Item {
         }
     }
 
+    Component { id: appComponent; FocusScope { property string appId; anchors.fill: parent } }
     Component { id: doneSpy; SignalSpy { target: Power; signalName: "done" } }
     Component { id: busySpy; SignalSpy { target: Power; signalName: "busyChanged" } }
 
@@ -317,6 +318,51 @@ Item {
             tryCompare(Power, "actionCount", 2, 2000, "the same row acts again")
             tryCompare(answers, "count", 2)
             compare(answers.signalArguments[1][1], true)
+        }
+
+        // ---- what lies beneath -----------------------------------------------------------------------------------
+
+        // The card has gone, so the next A is Home's Play: nothing starts while the console goes down.
+        function test_play_starts_nothing_once_it_goes_down_data() { return [{ tag: "suspend" }, { tag: "restart" }, { tag: "poweroff" }] }
+        function test_play_starts_nothing_once_it_goes_down(data) {
+            Power.mockGoesDown(true)
+            press("card", data.tag)
+            tryVerify(() => find("homePlay").activeFocus, 2000, "not " + focusItem())
+            verify(Power.busy)
+            keyClick(Qt.Key_Return)
+            verify(!tc.shell.launching, "no splash")
+            wait(100)
+            compare(Session.running.length, 0)
+            verify(find("homePlay").activeFocus, "the focus stays")
+            Power.mockGoesDown(false)                   // it woke, or logind gave it up
+            keyClick(Qt.Key_Return)
+            verify(tc.shell.launching, "Play starts again")
+            tryVerify(() => Session.running.length === 1, 3000)
+        }
+        function test_play_starts_after_a_refused_action_data() { return test_play_starts_nothing_once_it_goes_down_data() }
+        function test_play_starts_after_a_refused_action(data) {
+            Power.mockRefuseNext()
+            press("card", data.tag)
+            tryVerify(() => find("homePlay").activeFocus && !Power.busy, 2000)
+            compare(Power.actionCount, 1)
+            keyClick(Qt.Key_Return)
+            verify(tc.shell.launching, "Play starts")
+            tryVerify(() => Session.running.length === 1, 3000)
+        }
+        // An app that runs still comes to the front (a Resume as the console wakes).
+        function test_an_open_app_comes_back_while_it_goes_down() {
+            runs(racer, "p2")
+            const app = createTemporaryObject(appComponent, host, { appId: racer })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
+            Power.mockGoesDown(true)
+            tc.shell.sendAppsHome()
+            press("card", "suspend")
+            tryVerify(() => Power.busy && !card().shown && !app.activeFocus, 2000)
+            verify(!tc.shell.launchApp("org.example.Platformer", "Platformer", null), "nothing new")
+            verify(!app.activeFocus)
+            verify(tc.shell.launchApp(racer, "Turbo Racer", null), "the open one")
+            tryVerify(() => app.activeFocus, 2000, "not " + focusItem())
         }
 
         // ---- the question is open --------------------------------------------------------------------------------

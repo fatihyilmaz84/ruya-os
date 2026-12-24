@@ -1296,7 +1296,8 @@ FocusScope {
     // `art`: the splash's picture, as splashArt() gives it, or nothing.
     // `item`: a ROM's id, with appId "" (PlayWith names the app, onPlayWithAnswered) or, while it runs, its app; "" or
     // omitted otherwise.
-    // True when it starts or comes to the front; false when it may not now (another launch, an app that is closing).
+    // True when it starts or comes to the front; false when it may not now (another launch, an app that is closing, a console
+    // that goes down).
     function launchApp(appId, title, art, item) {
         if (!signedIn || launchState)
             return false
@@ -1304,15 +1305,18 @@ FocusScope {
             sayStillClosing(title)
             return false
         }
+        // Already on screen behind Home or the menu: it is brought back. A ROM that does not run has no app here: its app's
+        // window may be playing another ROM, and LaunchItem's "already-running" tells (launchAnswered).
+        // Nothing new starts once the console goes down (02 §1.4b).
+        const open = windowOf(appId)
+        if (!open && Power.busy)
+            return false
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
         // From the Hub or over another app the place stays: the game started from Home may come in front again.
         const fromHome = !systemPanel.open && !focusedApp
         if (fromHome)
             gameReturn = homePlaceOf({ item: rom, appId: appId })
-        // Already on screen behind Home or the menu: bring it back. A ROM that does not run has no app here: its app's
-        // window may be playing another ROM, and LaunchItem's "already-running" tells (launchAnswered).
-        const open = windowOf(appId)
         if (open) {
             focusApp(open.item)
             return true
