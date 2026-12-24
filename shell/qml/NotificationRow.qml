@@ -27,6 +27,9 @@ Item {
     // The item has an Options menu, and it is open: the row keeps `selectedFill` without the ring.
     property bool hasOptions: false
     property bool anchored: false
+    // A is held for that menu: the Hold ring at the right end, as on a Setting row (04 §5 "Hold ring").
+    property bool holdShown: false
+    property real holdProgress: 0
 
     readonly property string kind: item.kind ?? "info"
     readonly property bool pinned: item.pinned === true
@@ -36,6 +39,13 @@ Item {
     readonly property var entry: (item.appId ?? "") !== "" && Library.items.length > 0 ? Library.itemForApp(item.appId) : ({})
     readonly property bool hasCover: entry.id !== undefined
 
+    readonly property string glyph: (item.icon ?? "") !== "" ? item.icon : Notifications.kindGlyph(kind)
+    // The same picture large (SideCover).
+    readonly property var face: hasCover
+        ? ({ key: String(item.id), itemId: entry.id, title: entry.title ?? "", art: entry.art, game: entry.kind === "game" })
+        : ({ key: String(item.id), glyph: glyph, accent: glyph === "usb" ? "store" : "settings" })
+
+    readonly property real cornerRadius: Theme.radiusL * u
     readonly property bool ringed: focused && !anchored
     readonly property real pad: Theme.spaceM * u
     readonly property real slot: 64 * u             // token-ok: the badge, 04 §5.5
@@ -65,7 +75,7 @@ Item {
         id: card
         objectName: "notificationCard"
         anchors.fill: parent
-        radius: Theme.radiusL * row.u
+        radius: row.cornerRadius
         color: row.anchored ? Theme.selectedFill
                : row.focused ? Theme.focusFill
                : row.onPanel || Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque     // no blur behind a page: opaque, as a Setting row
@@ -77,7 +87,7 @@ Item {
         anchors.fill: parent
         u: row.u
         visible: !row.onPanel
-        radius: card.radius
+        radius: row.cornerRadius
         grain: false
         rim: !row.ringed        // the ring stands in for it
     }
@@ -124,7 +134,7 @@ Item {
                 objectName: "notificationGlyph"
                 anchors.centerIn: parent
                 u: row.u
-                name: (row.item.icon ?? "") !== "" ? row.item.icon : Notifications.kindGlyph(row.kind)
+                name: row.glyph
                 color: Theme.toastColor(row.kind)
             }
         }
@@ -161,6 +171,7 @@ Item {
             id: timeLabel
             objectName: "notificationTime"
             anchors.right: parent.right
+            opacity: row.holdShown ? 0 : 1          // the Hold ring lies there
             y: row.textTop
             height: row.lineStep
             verticalAlignment: Text.AlignVCenter
@@ -210,6 +221,7 @@ Item {
             readonly property real lineCentre: row.textTop + row.detailLine / 2
                                                + (row.hasBody ? (bodyText.lineCount - 1) * (row.lineStep - row.detailLine) : 0)
             anchors { right: parent.right; verticalCenter: parent.bottom; verticalCenterOffset: -lineCentre }
+            opacity: timeLabel.opacity
             spacing: 12 * row.u         // token-ok: component-local, 04 §5.5
             Icon {
                 objectName: "notificationPin"
@@ -241,5 +253,13 @@ Item {
                 }
             }
         }
+    }
+
+    HoldRing {
+        objectName: "notificationHoldRing"
+        anchors { right: parent.right; rightMargin: Theme.spaceXs * row.u; verticalCenter: parent.verticalCenter }
+        u: row.u
+        shown: row.holdShown
+        progress: row.holdProgress
     }
 }

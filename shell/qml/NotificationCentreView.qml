@@ -2,52 +2,56 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The notification centre's content (RUY-413, 02 §1 System UI, 04 §5 "Centre sheet"): one copy, shown as the bell's
-// section page (NotificationsPage, RUY-1136) and in the sheet the Hub's Notifications panel opens (NotificationSheet).
+// The notification centre's content (RUY-2138, 02 §1.6 "Notifications: one list", 04 §5.5 "Notifications page"): one copy, shown
+// as the bell's section page (NotificationsPage) and in the sheet the Hub's Notifications panel opens (NotificationSheet).
 //
-// Top to bottom: the title (`showTitle`; a page has its own) with "N new" and Clear all (hidden when only pinned items
-// are left), the Quiet mode row, then the groups "Pinned until resolved", "New" (the items that were unread when it
-// opened, and those that arrive while it is `active`) and "Earlier", each under a caption. A row is a
-// NotificationRow. `begin()` (the host's opening) marks everything read (the badge empties) and puts the focus on the
-// first row (a pinned one, if any), else on Quiet mode. Up from the first row reaches Quiet mode, then Clear all; Up
-// from there is not taken (a page hands it to the nav). On a row: A runs its first action (and the item goes, unless
-// pinned), Start (the options button) clears the item (not a pinned one). Back is the host's. A row
-// without actions opens its app on A when it has one; otherwise A does nothing and has no hint. When the focused row
-// goes (cleared here or by its source) the focus moves to the next row, else the previous one, else Quiet mode. A
-// long list scrolls with the focus in rows; on an opaque surface (`opaque`, the sheet) with fades at an edge that
-// hides rows, on a page with the Settings pane's scroll cue (T-185): while more lies beyond the first / last row in
-// view, that row (never the focused one) is drawn at `peekOpacity`. The focus moves inside with `focus = true` only, so a covered page never pulls it (PATTERNS.md, T-356).
+// One list: the Quiet mode row, which scrolls away with it, then every item, pinned ones first, then newest first, with no
+// captions (NotificationRow). `begin()` (the host's opening) marks everything read (the badge empties) and puts the focus on
+// the first item, else on Quiet mode; the items that were unread then, and those that arrive while it is `active`, keep their
+// dot until the next opening. Up from Quiet mode is not taken (a page hands it to the nav).
+//
+// On an item A does its first action (`actionsOf`), named in the hint bar; one without an action has no A. The options button,
+// or holding A, asks the host for its Options menu (`optionsRequested`, whose rows are `surfaceOptions`): the actions, then
+// Clear and Clear all. A pinned item has only its actions, and no menu when that is one or none. When the focused item goes, the focus
+// goes to the one now at its place, else the one before, else Quiet mode. Back is the host's.
+//
+// On an opaque panel (`opaque`, the sheet) the list has fades at an edge that hides rows. On a page it scrolls by whole rows:
+// one that does not fit is not drawn, and while more lies beyond the first or last row in view, that row (never the focused
+// one) is drawn at `peekOpacity`. The focus moves inside with `focus = true` only, so a covered page never pulls it
+// (PATTERNS.md, T-356).
 FocusScope {
     id: view
 
     property real u: 1
     // The host is showing it (the sheet is open, the page is on top): items that arrive now are new and seen.
     property bool active: false
-    // The title line's own title (the sheet's); a page shows its own title instead.
+    // The title line (the sheet's); a page shows its own title instead.
     property bool showTitle: true
-    // On an opaque panel (the sheet): `textDim` for the secondary words and the fades at the list's edges in
-    // `glassOpaque`. On a page (the blurred backdrop) the words are `text` and the list has no fades (04 §3.1).
+    // On an opaque panel (the sheet) and not on a page (the blurred backdrop).
     property bool opaque: true
+    // The width the empty state is centred in: a page's whole place, wider than the list.
+    property real placeWidth: width
     // The Back hint's verb ("Close" in the sheet, "Back" on a page).
     property string backText: ""
+    // The id of the item whose Options menu is open, set by the host; "" for none.
+    property string optionsOpenFor: ""
 
     // The ids that were unread when the centre opened, and those that arrived while it was active.
     property var freshIds: []
-    // "N new" in the title: the unread count at the opening.
-    property int newCount: 0
     // The clock the times are read against: set at the opening and each minute while active.
     property double nowMs: 0
-    // The list's model: keys only ("cap:pinned" | "cap:new" | "cap:earlier" | "n:<id>").
-    property var keys: []
-    // Where the focus is: "clear" | "quiet" | "row" (then `focusKey` is the row).
-    property string stop: "quiet"
-    property string focusKey: ""
+    // The ids of the items as the list shows them.
+    property var ids: []
+    // The focused item's id; "" while the focus is on Quiet mode.
+    property string focusId: ""
 
-    // An action of an item (Shell.runNotificationAction decides what it does: an app's action goes
-    // back to the app; the console's own run in the shell, a restart after a confirmation).
+    // An action of an item (Shell.runNotificationAction decides what it does: an app's action goes back to the app; the
+    // console's own run in the shell, a restart after a confirmation).
     signal actionRequested(var item, string action)
-    // A at a row without actions whose item has an app: open that app.
+    // Open, the action of an item that has none of its own but an app: its app opens.
     signal openRequested(var item)
+    // The Options menu of an item: the host opens it beside `anchor` with the rows of `surfaceOptions`.
+    signal optionsRequested(string id, Item anchor)
     // The signed-in profile changed under it (a lock, a switch): another profile's list is never shown.
     signal profileLeft()
 
@@ -55,115 +59,124 @@ FocusScope {
     readonly property var byId: {
         const m = {}
         for (let i = 0; i < items.length; ++i)
-            m["n:" + items[i].id] = items[i]
+            m[String(items[i].id)] = items[i]
         return m
     }
-    // "N new" as it stands: the opening's unread items that are still in the list (Clear all empties it, so 0 then).
-    readonly property int newShown: Math.min(newCount, freshIds.filter(id => byId["n:" + id] !== undefined).length)
-    readonly property bool hasClearable: items.some(i => !i.pinned)
-    readonly property var currentItem: stop === "row" && focusKey !== "" ? (byId[focusKey] ?? null) : null
-    readonly property var currentActions: currentItem ? (currentItem.actions ?? []) : []
-    readonly property color dimText: opaque ? Theme.textDim : Theme.text
+    readonly property var currentItem: focusId !== "" ? (byId[focusId] ?? null) : null
+    readonly property NotificationRow currentRow: focusId !== "" ? (list.currentItem as NotificationRow) : null
 
-    // What the hint bar says for the focused stop (the sheet's `modalHints`, the page's `hints`).
+    // ---- what can be done to an item ----
+
+    // Its actions as { id, label, icon }, the first is A's: its own (at most two), else Open when it has an app.
+    function actionsOf(item) {
+        const own = item?.actions ?? []
+        if (own.length === 0)
+            return (item?.appId ?? "") === "" ? [] : [{ id: "", label: qsTr("Open"), icon: "play_arrow" }]
+        // An app's action has no glyph: only its words say what it does.
+        const glyph = id => item.source === "app" ? "" : id === "restart" ? "restart_alt" : id.startsWith("settings:") ? "settings" : ""
+        return own.map(a => ({ id: a.id, label: a.label, icon: glyph(a.id) }))
+    }
+    function runAction(item, index) {
+        const action = actionsOf(item)[index]
+        if (!action)
+            return
+        if ((item.actions ?? []).length === 0)
+            openRequested(item)
+        else
+            actionRequested(item, action.id)
+    }
+    // The rows of its Options menu; [] when it has none.
+    function menuRows(item) {
+        if (!item)
+            return []
+        const rows = actionsOf(item).map((a, i) => ({ id: "action:" + i, label: a.label, icon: a.icon }))
+        if (item.pinned)
+            return rows.length > 1 ? rows : []
+        rows.push({ id: "clear", label: qsTr("Clear"), icon: "close", divider: rows.length > 0 },
+                  { id: "clearAll", label: qsTr("Clear all"), icon: "clear_all" })
+        return rows
+    }
+    // The contract of `Page.surfaceOptions`; the id is the item's, as a string.
+    readonly property var surfaceOptions: ({
+        rows: id => view.menuRows(view.byId[id]),
+        title: id => view.byId[id]?.title ?? "",
+        note: id => "",
+        exists: id => view.byId[id] !== undefined,
+        run: (id, action) => {
+            const item = view.byId[id]
+            if (!item)
+                return
+            if (action === "clear")
+                NotificationCentre.dismiss(item.id)
+            else if (action === "clearAll")
+                view.clearAll()
+            else
+                view.runAction(item, Number(action.slice(7)))       // "action:<index>"
+        }
+    })
+    // Every item but the pinned ones. The focus goes first: to the first pinned item, else to Quiet mode.
+    function clearAll() {
+        if (items.length > 0 && items[0].pinned)
+            focusItem(ids.indexOf(String(items[0].id)))
+        else
+            focusQuiet()
+        NotificationCentre.dismissAll()
+    }
+
+    // What the hint bar says for the focused row (the sheet's `modalHints`, the page's `hints`).
     readonly property var hints: {
         const back = { action: "back", text: backText }
-        if (stop === "clear")
-            return [{ action: "accept", text: qsTr("Clear all") }, back]
-        if (stop === "quiet")
-            return [{ action: "accept", text: qsTr("Toggle") }, back]
-        const it = currentItem
-        if (!it)
-            return [back]
+        if (!currentItem)
+            return focusId === "" ? [{ action: "accept", text: qsTr("Toggle") }, back] : [back]
         const out = []
-        if (currentActions.length > 0)
-            out.push({ action: "accept", text: Notifications.named(currentActions[0].label) })   // an app's own words
-        else if ((it.appId ?? "") !== "")
-            out.push({ action: "accept", text: qsTr("Open") })
-        if (!it.pinned)
-            out.push({ action: "options", text: qsTr("Clear") })
+        const actions = actionsOf(currentItem)
+        if (actions.length > 0)
+            out.push({ action: "accept", text: Notifications.named(actions[0].label) })      // may be an app's own words
+        if (menuRows(currentItem).length > 0)
+            out.push({ action: "options", text: qsTr("Options") })
         out.push(back)
         return out
     }
 
-    // "Just now", "2 min ago", the local time today (T-213), "Yesterday", "3 days ago".
-    function timeText(ms) {
-        return Notifications.ageText(ms, nowMs)
-    }
+    // ---- the list and the focus ----
 
-    // The host opens the centre: the list as it is now, everything read, the focus on the first row.
+    // The host opens the centre: the list as it is now, everything read, the focus on the first item.
     function begin() {
         nowMs = NotificationCentre.nowMs()
         freshIds = items.filter(i => i.unread).map(i => i.id)
-        newCount = freshIds.length
         NotificationCentre.markRead()
-        keys = buildKeys()
-        focusFirst()
-        // Then from the list's top, its first caption included (the ListView brings a new current item to the view's
-        // top, which left the caption above the first row out of view), as far as the focused row stays whole.
-        list.positionViewAtBeginning()
-        list.reveal()
+        syncIds()
+        if (ids.length > 0)
+            focusItem(0)
+        else
+            focusQuiet()
     }
 
-    function buildKeys() {
-        const out = []
-        const pinned = items.filter(i => i.pinned)
-        const fresh = items.filter(i => !i.pinned && freshIds.indexOf(i.id) >= 0)
-        const earlier = items.filter(i => !i.pinned && freshIds.indexOf(i.id) < 0)
-        if (pinned.length > 0)
-            out.push("cap:pinned")
-        pinned.forEach(i => out.push("n:" + i.id))
-        if (fresh.length > 0)
-            out.push("cap:new")
-        fresh.forEach(i => out.push("n:" + i.id))
-        if (earlier.length > 0)
-            out.push("cap:earlier")
-        earlier.forEach(i => out.push("n:" + i.id))
-        return out
+    function syncIds() {
+        const pinned = items.filter(i => i.pinned)      // each part is newest first already (Notifications1)
+        ids = pinned.concat(items.filter(i => !i.pinned)).map(i => String(i.id))
+        idModel.sync(ids)
     }
 
-    function firstRow() {
-        return keys.findIndex(k => k.startsWith("n:"))
-    }
-
-    function focusRow(at) {
-        stop = "row"
-        focusKey = keys[at]
+    function focusItem(at) {
+        focusId = ids[at]
         list.currentIndex = at
+        if (list.headerItem)
+            list.headerItem.focus = false
         list.focus = true
         list.reveal()
     }
 
     function focusQuiet() {
-        stop = "quiet"
-        focusKey = ""
-        quietRow.focus = true
+        focusId = ""
+        list.currentIndex = -1          // else the view gives its current row the focus back when the rows change
+        list.focus = true
+        if (list.headerItem)
+            list.headerItem.focus = true
+        list.reveal()
     }
 
-    function focusFirst() {
-        const at = firstRow()
-        if (at >= 0)
-            focusRow(at)
-        else
-            focusQuiet()
-    }
-
-    // The row to take the focus when `gone` left the list: the next row of the old order that is
-    // still there, else the previous one; "" when none is.
-    function neighbour(old, gone, next) {
-        for (let i = gone + 1; i < old.length; ++i) {
-            if (old[i].startsWith("n:") && next.indexOf(old[i]) >= 0)
-                return old[i]
-        }
-        for (let i = gone - 1; i >= 0; --i) {
-            if (old[i].startsWith("n:") && next.indexOf(old[i]) >= 0)
-                return old[i]
-        }
-        return ""
-    }
-
-    // The items changed: the rows follow, and the focus stays on its row, or moves on from a row
-    // that went (and from Clear all when nothing is left to clear).
+    // The items changed: the rows follow, and the focus stays on its item, or moves on from one that went.
     function rebuild() {
         if (!active)
             return
@@ -173,94 +186,62 @@ FocusScope {
             freshIds = freshIds.concat(arrived)
             NotificationCentre.markRead()
         }
-        const old = keys
-        const next = buildKeys()
-        if (old.join("|") === next.join("|"))
-            return
-        let target = focusKey
-        if (stop === "row" && next.indexOf(target) < 0)
-            target = neighbour(old, old.indexOf(focusKey), next)
-        keys = next
-        if (stop === "row") {
-            if (target === "")
-                focusQuiet()
-            else
-                focusRow(next.indexOf(target))
-        } else if (stop === "clear" && !hasClearable) {
-            focusFirst()
+        const old = ids
+        const atTop = list.contentY <= list.originY + 1
+        syncIds()
+        if (atTop) {
+            // A list view keeps its rows where they are, so an item arriving at the top would be out of view.
+            list.forceLayout()
+            list.contentY = list.originY
+            list.reveal()
         }
+        if (focusId === "" || old.join() === ids.join())
+            return
+        const was = old.indexOf(focusId)
+        const stays = id => ids.indexOf(id) >= 0
+        const next = old.slice(was).find(stays) ?? old.slice(0, was).reverse().find(stays)
+        if (next === undefined)
+            focusQuiet()
+        else
+            focusItem(ids.indexOf(next))
     }
     onActiveChanged: rebuild()
 
-    // Up: the row above, then Quiet mode, then Clear all. False at the top (nothing moved).
-    function moveUp() {
-        if (stop === "row") {
-            for (let i = list.currentIndex - 1; i >= 0; --i) {
-                if (keys[i].startsWith("n:")) {
-                    Sfx.navigate()
-                    focusRow(i)
-                    return true
-                }
-            }
-            Sfx.navigate()
+    // One row up or down, Quiet mode above the first item. False when there is none.
+    function move(step) {
+        const at = (focusId === "" ? -1 : list.currentIndex) + step
+        if (at < -1 || at >= ids.length)
+            return false
+        Sfx.navigate()
+        if (at < 0)
             focusQuiet()
-            return true
-        } else if (stop === "quiet" && hasClearable) {
-            Sfx.navigate()
-            stop = "clear"
-            focusKey = ""
-            clearAll.focus = true
-            return true
-        }
-        return false
-    }
-
-    function moveDown() {
-        if (stop === "clear") {
-            Sfx.navigate()
-            focusQuiet()
-        } else if (stop === "quiet") {
-            const at = firstRow()
-            if (at >= 0) {
-                Sfx.navigate()
-                focusRow(at)
-            }
-        } else {
-            for (let i = list.currentIndex + 1; i < keys.length; ++i) {
-                if (keys[i].startsWith("n:")) {
-                    Sfx.navigate()
-                    focusRow(i)
-                    return
-                }
-            }
-        }
+        else
+            focusItem(at)
+        return true
     }
 
     function activate() {
-        const it = currentItem
-        if (!it)
-            return
-        if (currentActions.length > 0) {
-            Sfx.select()
-            view.actionRequested(it, currentActions[0].id)
-        } else if ((it.appId ?? "") !== "") {
-            Sfx.select()
-            view.openRequested(it)
-        }
-    }
-
-    function clearCurrent() {
-        const it = currentItem
-        if (!it || it.pinned)
+        if (actionsOf(currentItem).length === 0)
             return
         Sfx.select()
-        NotificationCentre.dismiss(it.id)
+        runAction(currentItem, 0)
     }
 
-    function clearEverything() {
-        Sfx.select()
-        NotificationCentre.dismissAll()
+    function askOptions() {
+        if (currentRow && currentRow.hasOptions)
+            optionsRequested(focusId, currentRow)
     }
+
+    // A acts on release, so that holding it can open the menu; on a row without one it acts at once. A hold belongs to one item.
+    AcceptHold {
+        id: hold
+        objectName: "centreHold"
+        active: view.currentRow !== null && view.currentRow.hasOptions
+        onTapped: view.activate()
+        onLongPressed: view.askOptions()
+    }
+    onFocusIdChanged: hold.cancel()
+    onActiveFocusChanged: if (!activeFocus) hold.cancel()
 
     Connections {
         target: NotificationCentre
@@ -275,68 +256,23 @@ FocusScope {
         onTriggered: view.nowMs = NotificationCentre.nowMs()
     }
 
-    // The title, "N new" and Clear all.
-    Item {
-        id: header
+    Text {
+        id: titleText
+        objectName: "centreTitle"
+        visible: view.showTitle
         width: parent.width
-        height: Math.max(titleText.implicitHeight, clearAll.height)
-        Text {
-            id: titleText
-            objectName: "centreTitle"
-            visible: view.showTitle
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Notifications")
-            color: Theme.text
-            font.pixelSize: Theme.typeTitle * view.u
-            font.weight: Theme.weightDemiBold
-            width: view.showTitle ? Math.min(implicitWidth, header.width - (clearAll.visible ? clearAll.width + Theme.spaceM * view.u : 0)) : 0
-            elide: Text.ElideRight
-        }
-        // Shown only where it fits whole before Clear all (a long language can leave no room: Turkish
-        // "Tümünü temizle" at 100 %); the New caption and the dots still say which items are new.
-        Text {
-            objectName: "centreNewCount"
-            readonly property real room: (clearAll.visible ? clearAll.x - Theme.spaceM * view.u : header.width) - x
-            visible: view.newShown > 0 && implicitWidth <= room
-            anchors { left: titleText.right; leftMargin: view.showTitle ? Theme.spaceS * view.u : 0; baseline: titleText.baseline }
-            text: qsTr("%n new", "", view.newShown)
-            color: view.dimText
-            font.pixelSize: Theme.typeBody * view.u
-        }
-        SecondaryButton {
-            id: clearAll
-            objectName: "centreClearAll"
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            visible: view.hasClearable
-            // `spaceL` padding instead of the button's `spaceXl`: the header shares one line of 800 u
-            // with the title and "N new".
-            width: implicitWidth - 2 * (Theme.spaceXl - Theme.spaceL) * view.u
-            u: view.u
-            text: qsTr("Clear all")
-            onAccepted: view.clearEverything()
-        }
+        text: qsTr("Notifications")
+        color: Theme.text
+        font.pixelSize: Theme.typeTitle * view.u
+        font.weight: Theme.weightDemiBold
+        elide: Text.ElideRight
     }
 
-    ToggleRow {
-        id: quietRow
-        objectName: "centreQuiet"
-        anchors.top: header.bottom
-        anchors.topMargin: Theme.spaceM * view.u
-        width: parent.width
-        u: view.u
-        label: qsTr("Quiet mode")
-        iconName: "notifications_paused"
-        onToggled: on => NotificationCentre.setQuiet(on)
-    }
-    Binding { target: quietRow; property: "checked"; value: NotificationCentre.quiet }
-
-    // The rows, or the empty state. The list scrolls by rows with the Hub's fades (QuickMenu.qml).
     Item {
         id: listBox
         objectName: "centreListBox"
-        anchors { top: quietRow.bottom; topMargin: Theme.spaceM * view.u }
-        width: parent.width
-        height: view.height - y
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                  top: view.showTitle ? titleText.bottom : parent.top; topMargin: view.showTitle ? Theme.spaceM * view.u : 0 }
 
         ListView {
             id: list
@@ -346,98 +282,118 @@ FocusScope {
             anchors.fill: parent
             spacing: Theme.spaceS * view.u
             interactive: false
-            keyNavigationEnabled: false     // the view moves between rows and skips the captions
+            keyNavigationEnabled: false     // the view moves the focus, Quiet mode included
             activeFocusOnTab: false
             clip: true
-            highlightMoveDuration: 0
-            model: view.keys
+            highlightFollowsCurrentItem: false      // reveal() is the only one that scrolls
+            currentIndex: -1
+            model: IdModel { id: idModel }
 
-            // Brings the current row into view and keeps it clear of the fade at the edge that hides
-            // rows (`spaceL` high, on the opaque sheet only; the page has no fades, so no margin): the Hub's
-            // reveal (QuickMenu.qml, T-450).
-            function reveal() {
-                // Not laid out yet (the page opening): nothing to bring into view, and Contain in a view 0 high would
-                // scroll the row's caption away; onHeightChanged reveals again.
-                if (currentIndex < 0 || height <= 0)
-                    return
-                positionViewAtIndex(currentIndex, ListView.Contain)
-                const item = itemAtIndex(currentIndex)
-                if (!item || contentHeight <= height)
-                    return
-                const fade = view.opaque ? Theme.spaceL * view.u : 0
-                if (item.y - contentY < fade)
-                    contentY = Math.max(originY, item.y - fade)
-                else if (item.y + item.height - contentY > height - fade)
-                    contentY = Math.min(originY + contentHeight - height, item.y + item.height + fade - height)
-            }
-            // The focused row grows with its text: put it clear of the fades again.
-            onHeightChanged: reveal()
-            onContentHeightChanged: reveal()
+            // Room to have a row's top at the list's top at the end too: without it the view goes back to its foot.
+            bottomMargin: view.opaque ? 0 : height
+            readonly property real foot: originY + contentHeight       // the end of the last row
 
-            // The scroll cue on a page (the Settings pane's, T-185, 04 §5): the index of the first (`top`) or last row
-            // in view, even in part, while more lies beyond that edge; -1 when nothing is beyond it, and on the sheet
-            // (its fades are the cue there).
-            function edgeRow(top) {
-                if (view.opaque)
-                    return -1
-                const more = top ? contentY > originY + 1 : contentY + height < originY + contentHeight - 1
-                if (!more)
-                    return -1
-                let found = -1
-                for (let i = 0; i < count; ++i) {
-                    const it = itemAtIndex(i)
-                    if (!it || it.y + it.height <= contentY + 0.5 || it.y >= contentY + height - 0.5)
-                        continue
-                    if (top)
-                        return i
-                    found = i
-                }
-                return found
-            }
-            readonly property int peekAbove: { void contentY; void height; void contentHeight; void count; return edgeRow(true) }
-            readonly property int peekBelow: { void contentY; void height; void contentHeight; void count; return edgeRow(false) }
-
-            delegate: Item {
-                id: entry
-                required property string modelData
-                required property int index
-                readonly property bool caption: modelData.startsWith("cap:")
-                objectName: caption ? "centreCaption_" + modelData.slice(4) : "centreRow_" + modelData.slice(2)
+            header: FocusScope {
+                objectName: "centreQuietRow"
                 width: ListView.view.width
-                height: caption ? captionText.implicitHeight + Theme.spaceXs * view.u : rowItem.implicitHeight
-                // The scroll cue: the peek row at `peekOpacity`, never the focused one; eased like a Settings row.
-                readonly property bool peek: (index === list.peekAbove || index === list.peekBelow) && !rowItem.focused
+                height: quietRow.height + Theme.spaceS * view.u
+                visible: list.opaqueOrWhole(y, quietRow.height)
+                ToggleRow {
+                    id: quietRow
+                    objectName: "centreQuiet"
+                    focus: true
+                    height: Theme.buttonHeight * view.u
+                    u: view.u
+                    label: qsTr("Quiet mode")
+                    iconName: "notifications_paused"
+                    onToggled: on => NotificationCentre.setQuiet(on)
+                }
+                Binding { target: quietRow; property: "checked"; value: NotificationCentre.quiet }
+            }
+
+            // On a page only whole rows are drawn.
+            function opaqueOrWhole(top, height) {
+                return view.opaque || (top >= contentY - 0.5 && top + height <= contentY + list.height + 0.5)
+            }
+
+            // Brings the focused row into view: on the sheet clear of the fade at the edge that hides rows (`spaceL` high,
+            // the Hub's reveal, T-450); on a page with a row's top at the list's top. The first item brings Quiet mode along.
+            function reveal() {
+                if (height <= 0)
+                    return              // not laid out yet (the page opening): onHeightChanged reveals again
+                if (currentIndex < 0) {
+                    contentY = originY
+                    return
+                }
+                positionViewAtIndex(currentIndex, ListView.Contain)
+                forceLayout()           // the rows that came into view with it
+                const row = itemAtIndex(currentIndex)
+                if (!row)
+                    return
+                const end = row.y + row.height
+                if (currentIndex === 0 && end - originY <= height + 0.5) {
+                    contentY = originY
+                } else if (view.opaque) {
+                    const fade = Theme.spaceL * view.u
+                    if (row.y - contentY < fade)
+                        contentY = Math.max(originY, row.y - fade)
+                    else if (end - contentY > height - fade)
+                        contentY = Math.max(originY, Math.min(foot - height, end + fade - height))
+                } else {
+                    if (foot - contentY < height)       // rows went: no empty place under the last one while more lie above
+                        contentY = Math.max(originY, foot - height)
+                    if (contentY <= originY + 0.5)
+                        return
+                    forceLayout()
+                    // The first row that is whole; the focused one itself when it alone fills the list.
+                    let top = row.y
+                    for (let i = currentIndex - 1; i >= 0; --i) {
+                        const above = itemAtIndex(i)
+                        if (!above || above.y < contentY - 0.5)
+                            break
+                        top = above.y
+                    }
+                    contentY = top
+                }
+            }
+            onHeightChanged: reveal()
+            onContentHeightChanged: reveal()        // the focused row grows with its text, and its row above shrinks
+
+            readonly property bool moreAbove: contentY > originY + 1
+            readonly property bool moreBelow: contentY + height < foot - 1
+
+            delegate: NotificationRow {
+                id: entry
+                required property string itemId
+                required property int index
+                objectName: "centreRow_" + itemId
+                width: ListView.view.width
+                height: implicitHeight
+                visible: list.opaqueOrWhole(y, height)
+                u: view.u
+                item: view.byId[itemId] ?? ({})
+                anchored: view.optionsOpenFor === itemId
+                focused: (list.activeFocus || anchored) && itemId === view.focusId
+                fresh: view.freshIds.indexOf(item.id) >= 0
+                onPanel: view.opaque
+                hasOptions: view.menuRows(item).length > 0
+                holdShown: focused && hold.ringShown
+                holdProgress: hold.ringProgress
+                timeText: Notifications.ageText(item.time ?? 0, view.nowMs)
+                // The scroll cue on a page (on the sheet it is the fades): the first whole row, which stands at the list's top,
+                // while more lies above, and the last one, whose next does not fit, while more lies below.
+                readonly property real nextHeight: list.count > index + 1 ? (list.itemAtIndex(index + 1)?.height ?? restHeight) : 0
+                readonly property bool peek: !view.opaque && !focused
+                                             && (list.moreAbove && Math.abs(y - list.contentY) < 1
+                                                 || list.moreBelow && !list.opaqueOrWhole(y + height + list.spacing, nextHeight))
                 opacity: peek ? Theme.peekOpacity : 1
                 Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }   // instant under reduced motion
-                Text {
-                    id: captionText
-                    visible: entry.caption
-                    anchors.bottom: parent.bottom
-                    text: entry.modelData === "cap:pinned" ? qsTr("Pinned until resolved")
-                        : entry.modelData === "cap:new" ? qsTr("New") : qsTr("Earlier")
-                    color: Theme.text
-                    font.pixelSize: Theme.typeCaption * view.u
-                    font.weight: Theme.weightDemiBold
-                }
-                NotificationRow {
-                    id: rowItem
-                    objectName: "notificationRow"
-                    visible: !entry.caption
-                    width: parent.width
-                    u: view.u
-                    item: entry.caption ? ({}) : (view.byId[entry.modelData] ?? ({}))
-                    focused: list.activeFocus && entry.modelData === view.focusKey
-                    fresh: !entry.caption && view.freshIds.indexOf(item.id) >= 0
-                    onPanel: view.opaque
-                    timeText: entry.caption ? "" : view.timeText(item.time ?? 0)
-                }
             }
         }
 
         Rectangle {
             objectName: "centreMoreAbove"
-            readonly property bool needed: list.contentY > list.originY + 1
-            visible: view.opaque && needed
+            visible: view.opaque && list.moreAbove
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: Theme.spaceL * view.u
             gradient: Gradient {
@@ -447,8 +403,7 @@ FocusScope {
         }
         Rectangle {
             objectName: "centreMoreBelow"
-            readonly property bool needed: list.contentY + list.height < list.originY + list.contentHeight - 1
-            visible: view.opaque && needed
+            visible: view.opaque && list.moreBelow
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: Theme.spaceL * view.u
             gradient: Gradient {
@@ -457,60 +412,71 @@ FocusScope {
             }
         }
 
-        // Nothing kept.
-        Column {
+        // Nothing kept: in the middle of what Quiet mode leaves, on a page clear of the shade over the hint bar.
+        Item {
+            id: empty
             objectName: "centreEmpty"
-            visible: view.keys.length === 0
-            anchors.centerIn: parent
-            width: parent.width
-            spacing: Theme.spaceS * view.u
-            Icon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                u: view.u
-                size: Theme.iconL
-                name: "notifications"
-                color: view.dimText
-            }
-            Text {
-                objectName: "centreEmptyTitle"
+            visible: view.ids.length === 0
+            anchors { top: parent.top; topMargin: (Theme.buttonHeight + Theme.spaceS) * view.u
+                      bottom: parent.bottom; bottomMargin: view.opaque ? 0 : Theme.spaceXxl * view.u }
+            width: view.placeWidth
+            Column {
+                anchors.centerIn: parent
                 width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: qsTr("No notifications")
-                color: Theme.text
-                font.pixelSize: Theme.typeHeadline * view.u
-                font.weight: Theme.weightDemiBold
-                wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: qsTr("New ones show up here.")
-                color: view.dimText
-                font.pixelSize: Theme.typeBody * view.u
-                wrapMode: Text.Wrap
+                spacing: Theme.spaceM * view.u
+                Icon {
+                    objectName: "centreEmptyGlyph"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    // Only the words where there is no room for it (200 %).
+                    visible: empty.height >= emptyTitle.height + emptyText.height + (Theme.iconL + 2 * Theme.spaceM) * view.u
+                    u: view.u
+                    size: Theme.iconL
+                    name: "notifications"
+                    color: Theme.text
+                }
+                Text {
+                    id: emptyTitle
+                    objectName: "centreEmptyTitle"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("No notifications")
+                    color: Theme.text
+                    font.pixelSize: Theme.typeHeadline * view.u
+                    font.weight: Theme.weightDemiBold
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    id: emptyText
+                    objectName: "centreEmptyText"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("New ones show up here.")
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * view.u
+                    wrapMode: Text.Wrap
+                }
             }
         }
     }
 
-    // The centre's keys; Back and anything not taken here are the host's (a page: Up at the top goes to the nav,
-    // LB/RB step the section). Return on Clear all and on Quiet mode is the control's own.
+    // The centre's keys; Back and anything not taken here are the host's (a page: Up at the top goes to the nav, LB/RB step
+    // the section). A on Quiet mode is the control's own.
     Keys.onPressed: event => {
         const k = event.key
         if (k === Qt.Key_Up) {
-            event.accepted = view.moveUp()
+            event.accepted = view.move(-1)
         } else if (k === Qt.Key_Down) {
-            view.moveDown()
+            view.move(1)
             event.accepted = true
         } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
             event.accepted = true           // nothing to the sides of a list
-        } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
-            if (!event.isAutoRepeat)
-                view.activate()
+        } else if (hold.isAcceptKey(k)) {
+            if (!hold.press(event))
+                ControlState.once(event, view.activate)
             event.accepted = true
-        } else if (k === Qt.Key_Menu || k === Qt.Key_Delete) {
-            if (!event.isAutoRepeat)
-                view.clearCurrent()
-            event.accepted = true
+        } else if (k === Qt.Key_Menu) {
+            ControlState.once(event, view.askOptions)
         }
     }
+    Keys.onReleased: event => event.accepted = hold.release(event)
 }

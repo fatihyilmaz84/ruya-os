@@ -116,7 +116,30 @@ Item {
         // The row with that title has the focus (the list has it and the row is the focused one).
         function rowFocused(title) {
             const s = sheet()
-            return part("centreList").activeFocus && s.stop === "row" && s.focusKey === "n:" + idOf(title)
+            return part("centreList").activeFocus && s.focusId === String(idOf(title))
+        }
+        function quietFocused() { return part("centreQuiet").activeFocus && sheet().focusId === "" }
+
+        // ---- the Options menu ----
+        function menu() { return find("optionsMenu") }
+        function menuIds() { return menu().rows.map(r => r.id).join() }
+        function menuLabels() { return menu().rows.map(r => r.label).join() }
+        function openMenu() {
+            keyClick(Qt.Key_Menu)
+            tryVerify(() => menu().shown && menu().activeFocus, 2000, "the options button opens the menu")
+        }
+        // Chooses the row `id` of the open menu.
+        function choose(id) {
+            const at = menu().rows.findIndex(r => r.id === id)
+            verify(at >= 0, id + " is in the menu: " + menuIds())
+            for (let i = 0; i < at; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu().currentId, id)
+            keyClick(Qt.Key_Return)
+        }
+        function clearFocused() {
+            openMenu()
+            choose("clear")
         }
         function hintText() {
             return find("hintBar").hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join(", ")
@@ -232,12 +255,23 @@ Item {
             tryCompare(NotificationCentre, "unreadCount", 0)
             compare(NotificationCentre.mockCalls("markread"), calls + 1)
             verify(!find("bellBadge").visible, "the badge empties")
-            compare(findChild(sheet(), "centreNewCount").text, "2 new")
-            verify(findChild(sheet(), "centreNewCount").visible, "it fits before Clear all in English")
-            verify(findChild(rowTitled("Update ready"), "notificationDot").visible, "a new item keeps its dot")
+            // The dots stay until the page is left: over a move, the menu and an arrival, which has one too.
+            const dot = title => findChild(rowTitled(title), "notificationDot").visible
+            verify(dot("Update ready") && dot("Drive inserted"), "new items keep their dot")
+            keyClick(Qt.Key_Down)
+            openMenu()
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => rowFocused("Drive inserted"), 2000, "Back closes the menu, the focus is on its row")
+            post("Arrived", tc.t0 + 1000)
+            tryCompare(NotificationCentre, "unreadCount", 0, 2000, "seen as it arrives")
+            verify(rowFocused("Drive inserted"), "an arrival does not move the focus")
+            verify(dot("Arrived") && dot("Update ready") && dot("Drive inserted"), "all three")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !centreOpen())
             tryVerify(() => bellFocused(), 2000, "Back goes Home, the focus on the bell")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => rowFocused("Arrived"), 2000)
+            verify(!dot("Arrived") && !dot("Update ready") && !dot("Drive inserted"), "read by the next opening")
         }
 
         function test_list_order_and_pinning() {
@@ -256,22 +290,19 @@ Item {
                     "pinned first, then newest first")
             verify(NotificationCentre.items[0].pinned)
             openCentre()
-            const keys = sheet().keys
-            compare(keys[0], "cap:pinned")
-            compare(keys[1], "n:" + idOf("Restarting in 2 minutes"))
-            compare(keys[2], "cap:new")
+            compare(sheet().ids, NotificationCentre.items.map(i => String(i.id)), "one list, every entry an item")
             tryVerify(() => rowFocused("Restarting in 2 minutes"), 2000, "the focus lands on the first pinned item")
             const pinned = rowTitled("Restarting in 2 minutes")
             verify(findChild(pinned, "notificationPin").visible, "a pinned item shows the pin")
             verify(!findChild(pinned, "notificationDot").visible)
-            verify(hintText().indexOf("Clear") < 0, "no Clear on a pinned item: " + hintText())
+            compare(hintText(), "accept Restart now, back Back, tabPrev_tabNext Sections", "one action, no Clear: no menu")
+            verify(!findChild(pinned, "notificationOptionsMark").visible, "and no mark of one")
             compare(findChild(rowTitled("Just now"), "notificationTime").text, "Just now")
             compare(findChild(rowTitled("Two minutes ago"), "notificationTime").text, "2 min ago")
             compare(findChild(rowTitled("Three hours ago"), "notificationTime").text, TimeZone.formatClock(tc.t0 - 3 * 3600000))
             compare(findChild(rowTitled("Yesterday's"), "notificationTime").text, "Yesterday")
-            // The pinned item cannot be cleared: Start does nothing to it.
             keyClick(Qt.Key_Menu)
-            wait(50)
+            verify(!menu().shown, "the options button does nothing on it")
             compare(NotificationCentre.count, 5)
             verify(rowFocused("Restarting in 2 minutes"))
             // The source ends it: it goes, and the focus moves on to the next row.
@@ -285,7 +316,7 @@ Item {
             post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] }, "STICK")
             openCentre()
             tryVerify(() => rowFocused("Drive inserted"))
-            compare(hintText(), "accept Open Settings, options Clear, back Back, tabPrev_tabNext Sections")
+            compare(hintText(), "accept Open Settings, options Options, back Back, tabPrev_tabNext Sections")
             const invoked = NotificationCentre.mockCalls("invoke")
             keyClick(Qt.Key_Return)
             tryVerify(() => !centreOpen(), 2000, "an action that leaves closes the centre")
@@ -373,12 +404,12 @@ Item {
             dropToasts()                                         // the toasts only: the keyed state stays
             openCentre()
             tryVerify(() => rowFocused(longTitle))
-            const pinned = findChild(rowTitled(longTitle), "notificationRow")
+            const pinned = rowTitled(longTitle)
             const title = findChild(pinned, "notificationTitle")
             tryVerify(() => title.lineCount === 2, 2000, "two lines: " + title.lineCount)
             verify(!title.truncated, "a pinned title is not cut")
             verify(pinned.height > 112 * tc.shell.u, "the row grew: " + pinned.height)
-            const plainTitle = findChild(findChild(rowTitled("Plain " + longTitle), "notificationRow"), "notificationTitle")
+            const plainTitle = findChild(rowTitled("Plain " + longTitle), "notificationTitle")
             compare(plainTitle.lineCount, 1, "an ordinary row stays one line")
             verify(plainTitle.truncated, "and elides")
         }
@@ -398,7 +429,7 @@ Item {
             clearToasts()
             openCentre()
             tryVerify(() => rowFocused("Match found"))
-            compare(hintText(), "accept Join, options Clear, back Back, tabPrev_tabNext Sections", "A is its first action")
+            compare(hintText(), "accept Join, options Options, back Back, tabPrev_tabNext Sections", "A is its first action")
             keyClick(Qt.Key_Right)
             verify(rowFocused("Match found"), "Left and Right do nothing in the list")
             keyClick(Qt.Key_Return)
@@ -407,46 +438,139 @@ Item {
             tryVerify(() => rowFocused("Older"), 2000, "the focus moves to the next row")
         }
 
-        function test_x_clears_one_and_the_focus_moves() {
-            post("C", tc.t0 - 3000)
-            post("B", tc.t0 - 2000)
+        // Where the focus goes when its item is cleared from the menu: the one now at its place, else the one before, else
+        // Quiet mode.
+        function test_the_focus_after_clearing_data() {
+            return [
+                { tag: "the first", down: 0, cleared: "A", next: "B" },
+                { tag: "a middle one", down: 1, cleared: "B", next: "C" },
+                { tag: "the last", down: 2, cleared: "C", next: "B" },
+                { tag: "the only one", down: 0, cleared: "A", next: "", only: true }
+            ]
+        }
+        function test_the_focus_after_clearing(data) {
+            if (!data.only) {
+                post("C", tc.t0 - 3000)
+                post("B", tc.t0 - 2000)
+            }
             post("A", tc.t0 - 1000)
             openCentre()
-            tryVerify(() => rowFocused("A"))
-            keyClick(Qt.Key_Down)
-            tryVerify(() => rowFocused("B"), 2000, "Down: the next row")
-            keyClick(Qt.Key_Menu)                    // Start clears
-            tryVerify(() => itemTitled("B") === undefined, 2000, "Start clears the focused item")
-            tryVerify(() => rowFocused("C"), 2000, "the focus moves to the next row")
-            keyClick(Qt.Key_Menu)
-            tryVerify(() => itemTitled("C") === undefined)
-            tryVerify(() => rowFocused("A"), 2000, "no next row: the previous one")
-            keyClick(Qt.Key_Menu)
-            tryVerify(() => NotificationCentre.count === 0)
-            tryVerify(() => part("centreQuiet").activeFocus, 2000, "no row left: Quiet mode")
-            verify(findChild(sheet(), "centreEmpty").visible, "the empty state")
-            verify(!part("centreClearAll").visible)
-            keyClick(Qt.Key_Escape)
+            for (let i = 0; i < data.down; ++i)
+                keyClick(Qt.Key_Down)
+            tryVerify(() => rowFocused(data.cleared))
+            clearFocused()
+            tryVerify(() => itemTitled(data.cleared) === undefined, 2000, "Clear clears the focused item")
+            if (data.next !== "") {
+                tryVerify(() => rowFocused(data.next), 2000, "the focus is on " + data.next)
+                keyClick(Qt.Key_Escape)
+            } else {
+                tryVerify(() => quietFocused(), 2000, "no row left: Quiet mode")
+                verify(part("centreEmpty").visible, "the empty state")
+                compare(hintText(), "accept Toggle, back Back, tabPrev_tabNext Sections")
+                keyClick(Qt.Key_Escape)
+            }
             tryVerify(() => !centreOpen() && bellFocused(), 2000, "Back closes, the bell has the focus")
+            compare(tc.shell.focusRepairs, 0)
         }
 
-        // An emptied list says no "N new" (RUY-1159): Clear all clears what was new, so the title stands alone over the
-        // empty state; with a pinned item left, the count is of what is still there (none of the new ones).
-        function test_no_new_count_over_an_empty_list() {
+        // Clear and Clear all are in the menu only: no key clears by itself.
+        function test_no_key_clears() {
+            post("Older", tc.t0 - 60000)
+            post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] })
+            openCentre()
+            tryVerify(() => rowFocused("Drive inserted"))
+            for (const key of [Qt.Key_Menu, Qt.Key_X, Qt.Key_Y, Qt.Key_Delete, Qt.Key_Left, Qt.Key_Right]) {
+                keyClick(key)
+                if (menu().shown)
+                    keyClick(Qt.Key_Escape)
+                compare(NotificationCentre.count, 2)
+            }
+            tryVerify(() => rowFocused("Drive inserted"))
+            openMenu()
+            compare(menuLabels(), "Open Settings,Clear,Clear all")
+            compare(menu().title, "Drive inserted")
+            compare(menu().rows.map(r => r.icon), ["settings", "close", "clear_all"])
+            compare(menu().rows.map(r => r.divider === true), [false, true, false], "a line before Clear")
+            verify(rowTitled("Drive inserted").anchored, "the row keeps its look under the menu")
+        }
+
+        // A on an item with nothing to do is silent, and has no hint; its menu still has Clear.
+        function test_an_item_without_an_action() {
+            post("Wallpaper added", tc.t0)
+            openCentre()
+            tryVerify(() => rowFocused("Wallpaper added"))
+            compare(hintText(), "options Options, back Back, tabPrev_tabNext Sections", "no A")
+            const invoked = NotificationCentre.mockCalls("invoke")
+            keyClick(Qt.Key_Return)
+            compare(NotificationCentre.mockCalls("invoke"), invoked)
+            verify(centreOpen() && rowFocused("Wallpaper added") && !menu().shown)
+            openMenu()
+            compare(menuIds(), "clear,clearAll")
+        }
+
+        // Every action of an item is in its menu, the one A does not reach too.
+        function test_the_second_action_is_in_the_menu() {
+            NotificationCentre.mockSetNow(tc.t0)
+            NotificationCentre.mockAppNotify({ appId: "org.example.Game", title: "Match found", body: "",
+                                                 actions: [{ id: "accept", label: "Join" }, { id: "later", label: "Later" }] })
+            tryVerify(() => itemTitled("Match found") !== undefined)
+            clearToasts()
+            openCentre()
+            tryVerify(() => rowFocused("Match found"))
+            openMenu()
+            compare(menuLabels(), "Join,Later,Clear,Clear all")
+            const got = []
+            const record = (item, action) => got.push(action)
+            sheet().actionRequested.connect(record)
+            choose("action:1")
+            compare(got, ["later"])
+            tryVerify(() => itemTitled("Match found") === undefined, 2000, "it ran and cleared the item")
+        }
+
+        // Holding A opens the menu, with the ring on the row; a tap acts on its release.
+        function test_holding_a_opens_the_menu() {
+            post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] })
+            openCentre()
+            tryVerify(() => rowFocused("Drive inserted"))
+            const ring = findChild(rowTitled("Drive inserted"), "notificationHoldRing")
+            keyPress(Qt.Key_Return)
+            verify(centreOpen(), "nothing on the press")
+            tryVerify(() => ring.shown, 2000, "the ring")
+            tryVerify(() => menu().shown, 2000, "the menu")
+            keyRelease(Qt.Key_Return)
+            verify(menu().shown && centreOpen(), "the release does nothing")
+            verify(!ring.shown)
+            compare(NotificationCentre.count, 1)
+        }
+
+        // The item goes while its menu is open (its source withdrew it): the menu goes with it, the focus moves on.
+        function test_an_item_that_goes_under_its_menu() {
+            post("Older", tc.t0 - 60000)
+            post("Newer", tc.t0)
+            openCentre()
+            tryVerify(() => rowFocused("Newer"))
+            openMenu()
+            NotificationCentre.dismiss(idOf("Newer"))
+            tryVerify(() => !menu().shown, 2000, "the menu closes")
+            tryVerify(() => rowFocused("Older"), 2000, "the focus is on the next item")
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+
+        function test_clear_all_empties_the_list() {
             post("One", tc.t0 - 2000)
             post("Two", tc.t0 - 1000)
             openCentre()
             tryVerify(() => rowFocused("Two"))
-            compare(part("centreNewCount").text, "2 new")
-            keyClick(Qt.Key_Up)
-            keyClick(Qt.Key_Up)
-            tryVerify(() => part("centreClearAll").activeFocus, 2000, "Clear all")
-            keyClick(Qt.Key_Return)
+            verify(!part("centreEmpty").visible)
+            openMenu()
+            choose("clearAll")
             tryVerify(() => NotificationCentre.count === 0, 2000, "Clear all clears")
             tryVerify(() => part("centreEmpty").visible, 2000, "the empty state")
-            verify(!part("centreNewCount").visible, "no \"2 new\" over an empty list")
-            compare(sheet().newShown, 0)
+            tryVerify(() => quietFocused(), 2000)
+            compare(tc.shell.focusRepairs, 0)
         }
+
 
         function test_clear_all_keeps_pinned() {
             post("One", tc.t0 - 2000)
@@ -456,20 +580,34 @@ Item {
             tryVerify(() => itemTitled("The console is too hot") !== undefined)
             openCentre()
             tryVerify(() => rowFocused("The console is too hot"))
-            keyClick(Qt.Key_Up)
-            tryVerify(() => part("centreQuiet").activeFocus, 2000, "Up from the first row: Quiet mode")
-            keyClick(Qt.Key_Up)
-            tryVerify(() => part("centreClearAll").activeFocus, 2000, "then Clear all")
-            compare(hintText(), "accept Clear all, back Back, tabPrev_tabNext Sections")
-            keyClick(Qt.Key_Return)
+            compare(hintText(), "back Back, tabPrev_tabNext Sections", "a pinned item without an action")
+            keyClick(Qt.Key_Menu)
+            verify(!menu().shown)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => rowFocused("One"))
+            openMenu()
+            choose("clearAll")
             tryVerify(() => NotificationCentre.count === 1, 2000, "Clear all clears")
             compare(NotificationCentre.items[0].title, "The console is too hot", "the pinned item stays")
-            tryVerify(() => !part("centreClearAll").visible, 2000, "only pinned items left: no Clear all")
-            tryVerify(() => rowFocused("The console is too hot"), 2000, "the focus moves to the first row")
+            tryVerify(() => rowFocused("The console is too hot"), 2000, "and has the focus")
             Notifications.remove("thermal-critical")
             tryVerify(() => NotificationCentre.count === 0)
-            tryVerify(() => part("centreQuiet").activeFocus, 2000, "the last row went: Quiet mode")
+            tryVerify(() => quietFocused(), 2000, "the last row went: Quiet mode")
         }
+
+        // A pinned item with two actions has a menu, of those two alone.
+        function test_a_pinned_item_offers_no_clear() {
+            Notifications.keep("two", "Two ways", "warning", "", "",
+                               { pinned: true, actions: [{ id: "restart", label: "Restart now" }, { id: "settings:updates", label: "Open Settings" }] })
+            tryVerify(() => itemTitled("Two ways") !== undefined)
+            openCentre()
+            tryVerify(() => rowFocused("Two ways"))
+            compare(hintText(), "accept Restart now, options Options, back Back, tabPrev_tabNext Sections")
+            openMenu()
+            compare(menuIds(), "action:0,action:1")
+        }
+
 
         function test_caps_50_and_7_days() {
             Notifications.keep("pin", "Pinned", "warning", "", "", { pinned: true })
@@ -683,13 +821,13 @@ Item {
             keyClick(Qt.Key_Down)
             verify(part("centreQuiet").activeFocus, "no rows: Down stays")
             keyClick(Qt.Key_Up)
-            tryVerify(() => bellFocused(), 2000, "nothing to clear: Up goes to the nav, on the bell")
+            tryVerify(() => bellFocused(), 2000, "Up goes to the nav, on the bell")
             verify(centreOpen(), "the page stays")
             keyClick(Qt.Key_Down)
             tryVerify(() => part("centreQuiet").activeFocus, 2000, "Down: back into the page where it was")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !centreOpen() && bellFocused(), 2000, "Back from Quiet mode: Home, on the bell")
-            // With rows: the newest has the focus; Up, Up, Down, Down walks Quiet mode and Clear all.
+            // With rows: the newest has the focus; Up from it is Quiet mode, then the nav.
             post("Old", tc.t0 - 1000)
             post("New", tc.t0)
             keyClick(Qt.Key_Return)
@@ -702,9 +840,7 @@ Item {
             keyClick(Qt.Key_Up)
             tryVerify(() => rowFocused("New"))
             keyClick(Qt.Key_Up)
-            tryVerify(() => part("centreQuiet").activeFocus)
-            keyClick(Qt.Key_Up)
-            tryVerify(() => part("centreClearAll").activeFocus)
+            tryVerify(() => quietFocused(), 2000, "above the first item: Quiet mode")
             keyClick(Qt.Key_Up)
             tryVerify(() => bellFocused(), 2000, "the top: Up goes to the nav")
             keyClick(Qt.Key_Escape)
@@ -725,15 +861,41 @@ Item {
             compare(tc.shell.focusRepairs, 0)
         }
 
-        // The indexes of the list's entries drawn dimmed (opacity under 1), as JSON.
+        // The indexes of the list's rows drawn dimmed (opacity under 1), as JSON.
         function dimmedRows(list) {
             const out = []
             for (let i = 0; i < list.count; ++i) {
                 const it = list.itemAtIndex(i)
-                if (it && it.opacity < 1)
+                if (it && it.visible && it.opacity < 1)
                     out.push(i)
             }
             return JSON.stringify(out)
+        }
+
+        // The indexes of the rows drawn.
+        function wholeRows(list) {
+            const out = []
+            for (let i = 0; i < list.count; ++i) {
+                if (list.itemAtIndex(i)?.visible)
+                    out.push(i)
+            }
+            return out
+        }
+
+        // Every row drawn is whole, the focused one among them, and a row stands at the top of the list.
+        function verifyWholeRows(list) {
+            const top = list.contentY
+            let first = null
+            for (let i = 0; i < list.count; ++i) {
+                const row = list.itemAtIndex(i)
+                if (!row || !row.visible)
+                    continue
+                first = first ?? row
+                verify(row.y >= top - 0.5 && row.y + row.height <= top + list.height + 0.5, "row " + i + " is whole")
+            }
+            verify(list.itemAtIndex(list.currentIndex).visible, "the focused row is drawn")
+            if (top > list.originY + 0.5)
+                fuzzyCompare(first.y, top, 0.5, "a row's top is at the list's top")
         }
 
         // A long list on the page has the Settings pane's scroll cue (T-185): while more lies beyond the first / last row
@@ -745,20 +907,21 @@ Item {
             tryVerify(() => rowFocused("Item 13"), 2000, "the newest row")
             const list = part("centreList")
             verify(list.contentHeight > list.height + 1, "the list is longer than its place")
-            compare(list.contentY, list.originY, "the list opens at its top, its first caption in view")
-            compare(list.peekAbove, -1, "nothing above the top")
-            verify(list.peekBelow > 0, "the last row in view peeks")
-            tryVerify(() => dimmedRows(list) === JSON.stringify([list.peekBelow]), 2000, "only it: " + dimmedRows(list))
-            tryCompare(list.itemAtIndex(list.peekBelow), "opacity", Theme.peekOpacity, 2000)
+            compare(list.contentY, list.originY, "the list opens at its top, Quiet mode in view")
+            const last = wholeRows(list).pop()
+            verify(last > 0 && last < 13)
+            tryVerify(() => dimmedRows(list) === JSON.stringify([last]), 2000, "only the last in view: " + dimmedRows(list))
+            tryCompare(list.itemAtIndex(last), "opacity", Theme.peekOpacity, 2000)
             // Down to the last row: the cue moves to the top, and the focused row is never dimmed.
             for (let i = 12; i >= 0; --i) {
                 keyClick(Qt.Key_Down)
                 tryVerify(() => rowFocused("Item " + i), 2000, "Down to Item " + i)
-                tryCompare(list.itemAtIndex(list.currentIndex), "opacity", 1, 2000, "the focused row is whole: Item " + i)
+                tryCompare(list.itemAtIndex(list.currentIndex), "opacity", 1, 2000, "the focused row is not dimmed: Item " + i)
+                verifyWholeRows(list)
             }
-            compare(list.peekBelow, -1, "nothing below the last row")
-            verify(list.peekAbove >= 0, "the first row in view peeks")
-            tryVerify(() => dimmedRows(list) === JSON.stringify([list.peekAbove]), 2000, "only it: " + dimmedRows(list))
+            const first = wholeRows(list)[0]
+            verify(first > 0 && first < 13)
+            tryVerify(() => dimmedRows(list) === JSON.stringify([first]), 2000, "only the first in view: " + dimmedRows(list))
         }
 
         // The bell is in the nav on the section pages too: Up from Settings reaches the gear, Right the bell, A its page.
@@ -847,7 +1010,7 @@ Item {
             tryVerify(() => rowFocused("First"))
             NotificationCentre.mockRefreshDelayed(400)            // an answer with both items, held back
             compare(NotificationCentre.mockPendingReplies() > 0, true)
-            keyClick(Qt.Key_Menu)
+            clearFocused()
             tryVerify(() => itemTitled("First") === undefined, 2000, "the newer list (without First) arrived")
             tryVerify(() => rowFocused("Second"))
             tryVerify(() => NotificationCentre.mockPendingReplies() === 0, 3000, "the late reply has landed")

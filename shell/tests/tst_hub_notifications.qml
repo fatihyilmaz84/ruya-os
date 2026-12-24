@@ -316,6 +316,17 @@ Item {
             tryCompare(menu(), "panelId", "")
         }
 
+        // Down to Clear in the menu of the sheet's focused item, an app-less one without an action: its first row.
+        function clearInSheet() {
+            keyClick(Qt.Key_Menu)
+            const options = find("centreOptions")
+            tryVerify(() => options.shown && options.activeFocus, 2000, "the item's menu, over the sheet")
+            compare(hintText(), "accept Select, back Close")
+            compare(options.currentId, "clear")
+            keyClick(Qt.Key_Return)
+            verify(!options.shown)
+        }
+
         function test_back_from_the_sheet_returns_to_see_all() {
             start()
             post("One", tc.t0 - 60000)
@@ -326,8 +337,8 @@ Item {
             goTo("notifications:all")
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
-            // Clear the focused item in the sheet (Start): the Hub's rows are rebuilt under it.
-            keyClick(Qt.Key_Menu)
+            // Clear the focused item from its menu, the sheet's own: the Hub's rows are rebuilt under it.
+            clearInSheet()
             tryCompare(NotificationCentre, "count", 1)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !sheet().shown, 2000)
@@ -337,7 +348,7 @@ Item {
             // Clear the rest in the sheet: See all itself goes, the focus lands on a row that exists.
             keyClick(Qt.Key_Return)
             tryVerify(() => sheet().shown && find("centreList").activeFocus, 2000)
-            keyClick(Qt.Key_Menu)
+            clearInSheet()
             tryCompare(NotificationCentre, "count", 0)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !sheet().shown, 2000)

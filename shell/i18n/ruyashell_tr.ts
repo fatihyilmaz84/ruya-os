@@ -5068,66 +5068,48 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationCentreView.qml" line="+72"/>
-        <location line="+243"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+96"/>
         <source>Clear all</source>
         <translation>Tümünü temizle</translation>
     </message>
     <message>
-        <location line="-241"/>
+        <location line="+34"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="-56"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+21"/>
         <source>Clear</source>
         <translation>Temizle</translation>
     </message>
     <message>
-        <location line="+204"/>
-        <location line="+57"/>
+        <location line="+41"/>
+        <source>Options</source>
+        <translation>Seçenekler</translation>
+    </message>
+    <message>
+        <location line="+128"/>
+        <location line="+17"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
     </message>
-    <message numerus="yes">
-        <location line="-43"/>
-        <source>%n new</source>
-        <translation>
-            <numerusform>%n yeni</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+25"/>
+        <location line="+26"/>
         <source>Quiet mode</source>
         <translation>Sessiz mod</translation>
     </message>
     <message>
-        <location line="+89"/>
-        <source>Pinned until resolved</source>
-        <translation>Çözülene kadar sabit</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>New</source>
-        <translation>Yeni</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Earlier</source>
-        <translation>Daha önce</translation>
-    </message>
-    <message>
-        <location line="+61"/>
+        <location line="+135"/>
         <source>No notifications</source>
         <translation>Bildirim yok</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>New ones show up here.</source>
         <translation>Yenileri burada görünür.</translation>
     </message>
@@ -5135,7 +5117,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationRow</name>
     <message>
-        <location filename="../qml/NotificationRow.qml" line="+62"/>
+        <location filename="../qml/NotificationRow.qml" line="+72"/>
         <source>Pinned</source>
         <translation>Sabitlendi</translation>
     </message>
@@ -5148,7 +5130,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationSheet</name>
     <message>
-        <location filename="../qml/NotificationSheet.qml" line="+111"/>
+        <location filename="../qml/NotificationSheet.qml" line="+112"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
@@ -5188,7 +5170,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NotificationsPage</name>
     <message>
-        <location filename="../qml/NotificationsPage.qml" line="+16"/>
+        <location filename="../qml/NotificationsPage.qml" line="+14"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
     </message>
@@ -5198,7 +5180,7 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+31"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -5310,7 +5292,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+59"/>
+        <location filename="../qml/OptionsMenu.qml" line="+60"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5326,7 +5308,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 seçenekleri</translation>
     </message>
     <message>
-        <location line="+283"/>
+        <location line="+286"/>
         <source>No options for this yet.</source>
         <translation>Bunun için henüz seçenek yok.</translation>
     </message>
