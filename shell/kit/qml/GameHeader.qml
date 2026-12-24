@@ -111,7 +111,7 @@ Item {
     readonly property real textRight: textX + Math.max(badgeRow.visible ? badgeRow.width : 0, titleWidth,
         factsText.visible ? factsText.contentWidth : 0, summaryText.visible ? summaryText.contentWidth : 0,
         extrasSlot.implicitHeight > 0 ? extrasSlot.implicitWidth : 0, actions.length > 0 ? buttons.width : 0,
-        ...latest.map(i => (statusLines.itemAt(i) as Text)?.contentWidth ?? 0))
+        ...latest.map(i => (statusLines.itemAt(i) as LineBox)?.line.contentWidth ?? 0))
 
     // ---- room (04 §5.16 "Room"): what gives way when the lines would rise above `topEdge` ----
 
@@ -122,8 +122,8 @@ Item {
         const lineRoom = (actions.length > 0 ? buttons.y - Theme.spaceM * u : coverBottom) - topEdge
         const needed = step => (badges.some(b => badgeShows(b, step)) ? badgeRow.height : 0)
             + (step >= 2 ? smallTitleLine : titleLines * titleLine)
-            + (step < 3 && factsText.text !== "" ? factsText.height : 0)
-            + (step < 1 && summary !== "" ? summaryText.height : 0)
+            + (step < 3 && factsText.text !== "" ? factsBox.height : 0)
+            + (step < 1 && summary !== "" ? summaryBox.height : 0)
             + extrasBox.height + statusHeight(latestLines(step))
         for (let step = 0; step < 5; ++step) {
             if (needed(step) <= lineRoom + 0.5)
@@ -300,38 +300,49 @@ Item {
             }
         }
 
-        Text {
-            id: factsText
-            objectName: "gameHeaderFacts"
-            visible: text !== "" && header.roomStep < 3
+        LineBox {
+            id: factsBox
+            line: factsText
             width: parent.width
-            height: topPadding + lineHeight
-            topPadding: Theme.spaceXs * header.u
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            maximumLineCount: 1
-            lineHeightMode: Text.FixedHeight
-            lineHeight: 36 * header.u // token-ok: component-local, 04 §5.16 "Facts line" (line box)
-            text: header.facts.filter(f => (f ?? "") !== "").join(" · ")
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * header.u
+            visible: factsText.text !== "" && header.roomStep < 3
+
+            Text {
+                id: factsText
+                objectName: "gameHeaderFacts"
+                width: parent.width
+                topPadding: Theme.spaceXs * header.u
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                lineHeightMode: Text.FixedHeight
+                lineHeight: 36 * header.u // token-ok: component-local, 04 §5.16 "Facts line" (line box)
+                text: header.facts.filter(f => (f ?? "") !== "").join(" · ")
+                color: Theme.text
+                font.pixelSize: Theme.typeBody * header.u
+            }
         }
 
-        Text {
-            id: summaryText
-            objectName: "gameHeaderSummary"
-            visible: text !== "" && header.roomStep < 1
+        LineBox {
+            id: summaryBox
+            line: summaryText
             width: parent.width
-            topPadding: Theme.spaceS * header.u
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            lineHeightMode: Text.FixedHeight
-            lineHeight: 40 * header.u // token-ok: component-local, 04 §5 "Game header" (summary lines)
-            text: header.summary
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * header.u
+            visible: summaryText.text !== "" && header.roomStep < 1
+
+            Text {
+                id: summaryText
+                objectName: "gameHeaderSummary"
+                width: parent.width
+                topPadding: Theme.spaceS * header.u
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                lineHeightMode: Text.FixedHeight
+                lineHeight: 40 * header.u // token-ok: component-local, 04 §5 "Game header" (summary lines)
+                text: header.summary
+                color: Theme.text
+                font.pixelSize: Theme.typeBody * header.u
+            }
         }
 
         Item {
@@ -357,22 +368,29 @@ Item {
             Repeater {
                 id: statusLines
                 model: header.status.length
-                delegate: Text {
+                delegate: LineBox {
+                    id: statusBox
                     required property int index
                     readonly property var entry: header.status[index] ?? ({})
-                    objectName: entry.name ?? ""
+                    line: statusText
                     visible: header.latest.includes(index)
                     width: header.textWidth
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 30 * header.u // token-ok: component-local, 04 §5.16 "Status lines" (line box)
-                    text: entry.text ?? ""
-                    color: entry.tone === "error" ? Theme.errorText : entry.tone === "warning" ? Theme.warningText : Theme.text
-                    font.pixelSize: Theme.typeCaption * header.u
-                    font.weight: entry.bold === true ? Theme.weightDemiBold : Theme.weightRegular
+
+                    Text {
+                        id: statusText
+                        objectName: statusBox.entry.name ?? ""
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 30 * header.u // token-ok: component-local, 04 §5.16 "Status lines" (line box)
+                        text: statusBox.entry.text ?? ""
+                        color: statusBox.entry.tone === "error" ? Theme.errorText : statusBox.entry.tone === "warning" ? Theme.warningText : Theme.text
+                        font.pixelSize: Theme.typeCaption * header.u
+                        font.weight: statusBox.entry.bold === true ? Theme.weightDemiBold : Theme.weightRegular
+                    }
                 }
             }
         }
