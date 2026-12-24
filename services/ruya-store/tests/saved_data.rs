@@ -158,15 +158,7 @@ fn what_a_run_wrote_while_its_store_was_emptied_goes_too() {
 
 #[test]
 fn what_is_no_app_id_removes_nothing() {
-    for id in [
-        "",
-        ".",
-        "..",
-        "../../..",
-        "/",
-        "org.example.Game/../..",
-        "*",
-    ] {
+    for id in ["", ".", "..", "../x", "/", "org.example.Game/..", "*"] {
         let world = world(Ok("ok"));
         world.uninstall(id, true);
         assert!(world.log.borrow().is_empty(), "{id:?}");
