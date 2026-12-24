@@ -74,7 +74,7 @@ Item {
         }
 
         // The states of a launch and of a close, from the fewest lines to the most.
-        readonly property var states: [{ name: "launch" }, { name: "starting", started: true }, { name: "slow", started: true, slow: true },
+        readonly property var splashStates: [{ name: "launch" }, { name: "starting", started: true }, { name: "slow", started: true, slow: true },
                                        { name: "closing", closing: true }, { name: "stuck", closing: true, stuck: true },
                                        { name: "killing", closing: true, killing: true }]
         function enter(splash, state) {
@@ -101,7 +101,7 @@ Item {
                 const bed = findChild(splash, "launchBed"), label = findChild(splash, "launchTitle")
                 waitForRendering(splash)
                 const place = [bed.y, bed.width, bed.textRight, bed.textTop]
-                for (const state of tc.states) {
+                for (const state of tc.splashStates) {
                     enter(splash, state)
                     compare([bed.y, bed.width, bed.textRight, bed.textTop].join(), place.join(), title + ", " + state.name)
                     verify(bed.textTop <= topOf(splash, label) - 16 * data.u + 0.5, title + ", " + state.name + ": over the title's accents")
@@ -122,7 +122,7 @@ Item {
             const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: tc.longTitle })
             const bed = findChild(splash, "launchBed")
             const weak = []
-            for (const state of tc.states) {
+            for (const state of tc.splashStates) {
                 enter(splash, state)
                 for (const [name, ink, over, fill, floor] of [["launchTitle", "text", 7, "", 3], ["launchStatus", "text", 0, "", 4.5], ["launchDetail", "textDim", 0, "", 4.5],
                                                               ["launchClose", "text", 0, "focusFill", 4.5], ["launchForceQuit", "text", 0, "focusFill", 4.5]]) {
