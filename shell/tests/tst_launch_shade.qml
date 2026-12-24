@@ -4,7 +4,7 @@ import RuyaShell
 
 // The shade under the words of the launch splash and the closing screen (RUY-2228, 04 §5.7 "Shade on the artwork"): Home's
 // scrims and the kit's `TextBed`. Where the bed stands, that the words read over any picture, and that all of it goes with the
-// splash when that fades out. The sums over whole boxes are in tst_theme_contrast. Signs in as "Ada" (p2, no PIN).
+// splash when that fades out; and the room its words have (04 §5 "Launch splash"). The sums over whole boxes are in tst_theme_contrast. Signs in as "Ada" (p2, no PIN).
 Item {
     id: host
     width: 1920
@@ -36,6 +36,7 @@ Item {
         }
         function cleanup() {
             DeviceSettings.theme = "dreamglass"
+            DeviceSettings.language = "en"
             DeviceSettings.overscan = 0.05
             Display.setUiScale(0)
             Theme.motionFactor = tc.usualMotion
@@ -115,10 +116,65 @@ Item {
             }
         }
 
+        // The block stays in its room in every state, at every size and in both languages, and what is said about the title is always
+        // whole. At 200 % with a 10 % safe area the last step is 3 px short of it: inside the safe area all the same.
+        function test_the_words_have_their_room_data() {
+            const rows = []
+            for (const lang of ["en", "tr"])
+                for (const size of sizes())
+                    rows.push(Object.assign({}, size, { tag: lang + ", " + size.tag, lang: lang }))
+            return rows
+        }
+        function test_the_words_have_their_room(data) {
+            DeviceSettings.overscan = data.overscan
+            DeviceSettings.language = data.lang
+            const ends = data.lang === "tr" ? { closing: " kapanıyor…", stuck: " yanıt vermiyor", killing: " zorla kapatılıyor…" }
+                                            : { closing: "…", stuck: " is not responding", killing: "…" }
+            const slack = data.u === 2 && data.overscan === 0.1 ? 2 * data.u : 0.5
+            for (const title of ["Go", "Ashen Odyssey", tc.longTitle]) {
+                const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: title })
+                const label = findChild(splash, "launchTitle"), status = findChild(splash, "launchStatus"), detail = findChild(splash, "launchDetail")
+                const top = splash.height * data.overscan + Theme.spaceM * data.u
+                for (const state of tc.splashStates) {
+                    enter(splash, state)
+                    const where = title + ", " + state.name
+                    verify(topOf(splash, label) >= top - slack, where + ": the title starts at " + topOf(splash, label) + ", its room at " + top)
+                    verify(!status.truncated && !detail.truncated && detail.lineCount === 1, where + ": the lines under it are whole")
+                    if (state.closing)
+                        verify(status.text.endsWith(ends[state.name]) && status.text.indexOf("……") < 0, where + ": " + status.text)
+                    if (title === tc.longTitle && state.closing)
+                        verify(status.text.indexOf("The Extra") >= 0 && status.text.indexOf("…") > 0, where + ": the name is cut, not gone: " + status.text)
+                }
+                splash.destroy()
+            }
+        }
+
+        // The title gives way only where what shows has no room: a launch has its two lines at 200 % too, until Close comes.
+        function test_what_gives_way_and_in_which_order_data() {
+            return [{ tag: "100 %, stuck", u: 1, state: "stuck", step: 0 }, { tag: "125 %, stuck", u: 1.25, state: "stuck", step: 0 },
+                    { tag: "200 %, starting", u: 2, state: "starting", step: 0 }, { tag: "200 %, slow", u: 2, state: "slow", step: 1 },
+                    { tag: "200 %, closing", u: 2, state: "closing", step: 0 }, { tag: "200 %, stuck", u: 2, state: "stuck", step: 1 },
+                    { tag: "200 %, stuck, Turkish", u: 2, state: "stuck", step: 1, lang: "tr" },
+                    { tag: "200 %, stuck, safe area 10 %", u: 2, overscan: 0.1, state: "stuck", step: 2 }]
+        }
+        function test_what_gives_way_and_in_which_order(data) {
+            DeviceSettings.overscan = data.overscan ?? 0.05
+            DeviceSettings.language = data.lang ?? "en"
+            const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: tc.longTitle })
+            enter(splash, tc.splashStates.find(s => s.name === data.state))
+            const label = findChild(splash, "launchTitle")
+            compare([splash.titleStep, label.lineCount, label.font.pixelSize],
+                    [data.step, data.step === 0 ? 2 : 1, Math.round((data.step < 2 ? Theme.typeHero : Theme.typeDisplay) * data.u)])
+            verify(label.truncated)
+        }
+
         // Every word where it really stands, over the brightest and the darkest art on every theme: large text 3:1, small 4.5:1.
-        function test_the_words_read_over_any_picture_data() { return sizes() }
+        function test_the_words_read_over_any_picture_data() {
+            return sizes().concat([{ tag: "200 %, Turkish", u: 2, overscan: 0.05, lang: "tr" }, { tag: "200 %, safe area 10 %, Turkish", u: 2, overscan: 0.1, lang: "tr" }])
+        }
         function test_the_words_read_over_any_picture(data) {
             DeviceSettings.overscan = data.overscan
+            DeviceSettings.language = data.lang ?? "en"
             const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: tc.longTitle })
             const bed = findChild(splash, "launchBed")
             const weak = []
@@ -175,14 +231,15 @@ Item {
         function test_zz_screenshots_data() {
             const rows = []
             for (const [picture, theme] of [["snapwhite", "aurora"], ["snapblack", "daylight"], ["playhero", "dreamglass"]])
-                for (const ui of [100, 125, 200])
-                    rows.push({ tag: picture + "-" + theme + "-" + ui, picture: picture, theme: theme, ui: ui })
+                for (const [ui, lang] of [[100, "en"], [125, "en"], [200, "en"], [200, "tr"]])
+                    rows.push({ tag: picture + "-" + theme + "-" + ui + (lang === "en" ? "" : "-" + lang), picture: picture, theme: theme, ui: ui, lang: lang })
             return rows
         }
         function test_zz_screenshots(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.theme = data.theme
+            DeviceSettings.language = data.lang
             Display.setUiScale(data.ui)
             start()
             tryCompare(Theme, "mix", 1, 3000)

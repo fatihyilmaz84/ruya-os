@@ -182,6 +182,7 @@ qt_add_qml_module(ruyashell
         qml/ModePicker.qml
         qml/Setup.qml
         qml/PerformanceReadout.qml
+        qml/NamedText.qml
         qml/ToastLayer.qml
         qml/VolumeOsd.qml
         qml/PlayTrust.qml
