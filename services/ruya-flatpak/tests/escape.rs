@@ -1,6 +1,6 @@
 //! The classifier's lists against the baseline, the global override against the classifier, and
-//! the first-party apps against the classifier (ADR-048 A15 amendment (b), (f), (g), (i); RUY-1482,
-//! RUY-1512).
+//! the first-party apps against the classifier (ADR-048 A15 amendment (b), (f), (g), (i), (n);
+//! RUY-1482, RUY-1512, RUY-2219).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

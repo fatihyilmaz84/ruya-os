@@ -115,7 +115,10 @@
 # /run/ruya-ui:ro, xdg-run/pipewire-0 and /run/udev:ro; installed through Store1.Install (ruya-store restarted first,
 # so its catalogue lists it), its system override (`flatpak override --system --show`) negates every class entry and
 # the talk-name wildcard and names neither host-root nor the kept ones, and with a user override re-granting the
-# classes and host-root its sandbox's /.flatpak-info grants none of them and keeps every kept entry. When Steam is
+# classes and host-root its sandbox's /.flatpak-info grants none of them and keeps every kept entry. Amendment (n)
+# (RUY-2219): it also asks read-only for ~/.var/app, ~/.local/state, ~/.config, ~/.local/share and its own data folder,
+# and for /home, /var/home, /sysroot and /ostree (the global's): it cannot read a file planted in another app's folder
+# or in ~/.local/state, by no spelling of the home, and still writes and reads its own data folder. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
@@ -1014,25 +1017,35 @@ sb_run() {
 # RUY-1482 (ADR-048 A15 amendment (b), (g)): the sandbox floor, its per-app half. A second fixture, in a signed
 # repository and installed through Store1, so ruya-store's ready hook writes its override before the deploy. It
 # asks for one entry of each per-app class (an xdg-run subpath, a /run path, a /var/run path, a writable home
-# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path and a talk-name
-# wildcard covering org.freedesktop.Flatpak), for host-root, which the global negates since amendment (i) (the Store
-# writes no negation of its own for it), and for the kept ones (the removable drives and /run/ruya-ui read-only, the
+# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, and a talk-name wildcard covering
+# org.freedesktop.Flatpak), read-only for what holds other apps' data (sf_data, amendment (n), RUY-2219) and for its own
+# folder, for the bare tokens the global negates (sf_global: the Store writes no negation of its own for them), and for the kept ones (the removable drives and /run/ruya-ui read-only, the
 # baseline's flatpak_run_keep), which must survive the global.
-sf_classes="xdg-run/ruya-floor /run/user ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
+sf_classes="xdg-run/ruya-floor /run/user ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor"
+sf_data="~/.var/app ~/.local/state ~/.config ~/.local/share ~/.var/app/$sf_app"
 # The /var/run class has a fixture of its own (RUY-1549): Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # any /var/run/<sub> (bwrap: Can't make symlink at /var/run: existing destination is ../run), the Store's negation or
 # not. That fails closed, but it would take the probe of every other class with it, so the class is asked by a second
 # fixture (sf_varrun_app) and checked by the Store's override and by its start (refused, or started without the grant).
 sf_varrun_app=${fixture_ns}.TestSandboxVarRun
 sf_varrun="/var/run/dbus"
-sf_global="host-root"
+sf_global="host-root /home /var/home /sysroot /ostree"
+# What the fixture must not read, below the home: a file of another app and one of the save manager's kind of folder.
+sf_other=${fixture_ns}.TestSandboxOther
+sf_secrets=".var/app/$sf_other/data/secret .local/state/$sf_other/secret"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
 sf_talk='org.freedesktop.*'
 sf_store=org.ruyaos.Store1
 sf_spath=/org/ruyaos/Store1
-# What the fixture's sandbox was given, from its own /.flatpak-info.
+# What the fixture's sandbox was given, from its own /.flatpak-info; what it reads of sf_secrets by each spelling of the
+# home (the disk's own path of /var/home included); whether it writes and reads its own data folder.
 # shellcheck disable=SC2016 # expanded inside the sandbox
 sf_probe='while IFS= read -r l; do case "$l" in filesystems=*|org.freedesktop.*) echo "info $l" ;; esac; done < /.flatpak-info
+u="${HOME##*/}"
+for f in '"$sf_secrets"'; do for r in "$HOME" "/home/$u" "/var/home/$u" /sysroot/ostree/deploy/*/var/home/"$u" /ostree/deploy/*/var/home/"$u"; do
+    (read -r l < "$r/$f") 2>/dev/null && echo "read $r/$f done"
+done; done
+(echo own > "$XDG_DATA_HOME/ruya-floor-own" && read -r l < "$XDG_DATA_HOME/ruya-floor-own" && [ "$l" = own ]) 2>/dev/null && echo "own ok" || echo "own lost"
 echo "probe end"'
 sf_call() { as_shell busctl --system call "$sf_store" "$sf_spath" "$sf_store" "$@" 2>&1; }
 
@@ -1058,6 +1071,7 @@ sf_setup() {
     key="$(gpg --homedir "$work/floor/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
     sf_sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
     for e in $sf_classes $sf_global $sf_kept; do fs+=("--filesystem=$e"); done
+    for e in $sf_data; do fs+=("--filesystem=$e:ro"); done
     # shellcheck disable=SC2086 # sf_sign is two options
     flatpak build-export --runtime $sf_sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
         && sf_build_app "$sf_app" app "${fs[@]}" "--talk-name=$sf_talk" \
@@ -1094,7 +1108,7 @@ sf_override() {
     over="$(flatpak override --system --show "$sf_app" 2>&1)"
     echo "$over" | sed 's/^/info: the override: /'
     fs="$(echo "$over" | sed -n 's/^filesystems=//p' | tr ';' '\n')"
-    for e in $sf_classes; do
+    for e in $sf_classes $sf_data; do
         echo "$fs" | grep -qxF -- "!$e" && ok "the Store negated $e before the deploy" || bad "the override of $sf_app has no !$e"
     done
     for e in $sf_global; do
@@ -1113,28 +1127,62 @@ sf_override() {
 
 # The probe of a fixture as the profile user. Flatpak prints three harmless stderr lines at every start (F: Not
 # replacing "/run", "/var/run" and the reserved no-user path with tmpfs), so a caller reads the probe's own lines,
-# never the whole output.
+# never the whole output. $1 the app id, then options of flatpak run. systemd-run must not expand the probe's own ${...}.
 sf_start() {
-    systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --command=sh "$1" -c "$sf_probe" </dev/null 2>&1
+    local app="$1"
+    shift
+    systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password --expand-environment=no \
+        flatpak run "$@" --command=sh "$app" -c "$sf_probe" </dev/null 2>&1
+}
+
+# The control of the reads (RUY-2219): with the grants given back on flatpak run's command line, which beats every
+# override, the same probe reads each planted file in the home and on the disk itself.
+sf_control() {   # lint-vm-checks: global-deny-probe (gives the denied tokens back to prove that the probe can read)
+    local out f
+    out="$(sf_start "$sf_app" "--filesystem=~/.var/app:ro" "--filesystem=~/.local/state:ro" \
+        --filesystem=/sysroot:ro --filesystem=/ostree:ro)"   # both: the denied /ostree hides /sysroot/ostree, where it links to
+    for f in $sf_secrets; do
+        echo "$out" | grep -qxF "read $home/$f done" && echo "$out" | grep -q "^read /sysroot/ostree/deploy/[^/]*$home/$f done$" \
+            && ok "control: with the grants given back the probe reads ~/$f, in the home and below /sysroot" \
+            || bad "control: with the grants given back the probe does not read ~/$f: its refusals prove nothing: $(echo "$out" | grep -v '^F: ' | tail -3 | tr '\n' ' ')"
+    done
 }
 
 # The fixture's sandbox as the profile user with a user override that re-grants every class: none of them is granted
 # (a start through the user manager has FLATPAK_USER_DIR=no-user, so the user override is never read).
 sf_sandbox() {
-    local uo out fs e
+    local uo out fs e f own tops=""
     local -a regrant=()
-    for e in $sf_classes $sf_global; do regrant+=("--filesystem=$e"); done
+    for e in $sf_classes $sf_data $sf_global; do regrant+=("--filesystem=$e"); done
     uo="$home/.local/share/flatpak/overrides/$sf_app"
     runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
         "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
     [ -f "$uo" ] && ok "as $user: a user override re-grants the per-app classes" || bad "as $user: flatpak override --user wrote no $uo"
+    # The control: the profile user, whom the sandbox runs as, reads each planted file.
+    for f in $sf_secrets; do
+        tops="$tops $(first_missing "$home/${f%/*}")"
+        runuser -u "$user" -- mkdir -p "$home/${f%/*}"
+        echo secret | runuser -u "$user" -- tee "$home/$f" >/dev/null
+        [ "$(runuser -u "$user" -- cat "$home/$f" 2>&1)" = secret ] && ok "as $user: ~/$f is planted and readable outside the sandbox" || bad "as $user: ~/$f cannot be planted"
+    done
+    own="$home/.var/app/$sf_app/data/ruya-floor-own"
+    tops="$tops $(first_missing "${own%/*}")"
+    sf_control
+    rm -f "$own"
     out="$(sf_start "$sf_app")"
-    rm -f "$uo"
+    echo "$out" | grep -qx "own ok" && [ "$(cat "$own" 2>&1)" = own ] && ok "the per-app fixture still writes and reads its own data folder, which it names itself" \
+        || bad "the per-app fixture lost its own data folder"
+    rm -f "$uo" "$own"
+    for f in $sf_secrets; do rm -f "${home:?}/$f"; done
+    for f in $tops; do rm -rf "$f"; done
     echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
     fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
-    for e in $sf_classes $sf_global; do
+    for f in $sf_secrets; do
+        echo "$out" | grep -q "^read .*/$f done$" && bad "the per-app fixture read $(echo "$out" | sed -n "s|^read \(.*/$f\) done$|\1|p" | tr '\n' ' ')" \
+            || ok "the per-app fixture cannot read ~/$f, by no spelling of the home"
+    done
+    for e in $sf_classes $sf_data $sf_global; do
         fs_has "$fs" "$e" && bad "the per-app fixture's sandbox is granted $e" || ok "the per-app fixture's sandbox is not granted $e"
     done
     # The kept entries survive the global's larger set of negations.

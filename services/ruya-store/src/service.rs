@@ -4475,12 +4475,13 @@ directory=launcher
     const ESCAPER_META: &str = "[Application]\nname=org.ruya.Escaper\n\n[Context]\n\
         shared=network;\nsockets=wayland;session-bus;\ndevices=all;\n\
         filesystems=xdg-run/dbus-1;/run/user/1000:ro;/var/run/dbus;~/.config/autostart;\
-        xdg-config/systemd;xdg-data/:ro;/var/home;home;/run/media:ro;/run/ruya-ui:ro;\
+        xdg-config/systemd;xdg-data/:ro;/var/home/ruya-p1;/var/home:ro;~/.var/app:ro;home;/run/media:ro;/run/ruya-ui:ro;\
         xdg-run/pipewire-0;/run/udev:ro;xdg-download;\n\n\
         [Session Bus Policy]\norg.freedesktop.*=talk\norg.freedesktop.Flatpak=talk\n";
     /// What `ESCAPER`'s floor negates.
-    const ESCAPER_FLOOR: &str = "[Context]\nfilesystems=!/run/user/1000;!/var/home;!/var/run/dbus;\
-        !xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;\n\n\
+    const ESCAPER_FLOOR: &str =
+        "[Context]\nfilesystems=!/run/user/1000;!/var/home/ruya-p1;!/var/run/dbus;\
+        !xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;!~/.var/app;\n\n\
         [Session Bus Policy]\norg.freedesktop.*=none\n";
 
     fn floor_store(f: FakeFlatpak) -> Store<FakeFlatpak> {
@@ -4782,8 +4783,8 @@ directory=launcher
             s.restore_permission(ESCAPER, "network", true, &mut none),
             Status::Ok
         );
-        let rest = "[Context]\ndevices=!all;input;dri;\nfilesystems=!/run/user/1000;!/var/home;\
-            !/var/run/dbus;!xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;\n\n\
+        let rest = "[Context]\ndevices=!all;input;dri;\nfilesystems=!/run/user/1000;!/var/home/ruya-p1;\
+            !/var/run/dbus;!xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;!~/.var/app;\n\n\
             [Session Bus Policy]\norg.freedesktop.*=none\n";
         assert_eq!(s.flatpak.override_of(ESCAPER), rest);
         assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
