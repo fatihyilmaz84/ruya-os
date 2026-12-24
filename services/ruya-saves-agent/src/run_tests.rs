@@ -1767,6 +1767,8 @@ fn the_newest_stays_after_two_episodes_of_a_bad_disk() {
     store.seen.close(&path(&seventh));
     let eighth = run();
     store.seen.mend(&path(&seventh));
+    let both = [&seventh, &eighth].map(|id| version_number(id));
+    assert_eq!(both, [Some(4), Some(5)]);
     let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
     let answer = ask(&store, &app, &trim, NOON);
     assert_eq!(answer["versions"].as_array().map(Vec::len), Some(1));
