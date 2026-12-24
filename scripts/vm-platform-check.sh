@@ -118,7 +118,9 @@
 # classes and host-root its sandbox's /.flatpak-info grants none of them and keeps every kept entry. Amendment (n)
 # (RUY-2219): it also asks read-only for ~/.var/app, ~/.local/state, ~/.config, ~/.local/share and its own data folder,
 # and for /home, /var/home, /sysroot and /ostree (the global's): it cannot read a file planted in another app's folder
-# or in ~/.local/state, by no spelling of the home, and still writes and reads its own data folder. When Steam is
+# or in ~/.local/state, by no spelling of the home, and still writes and reads its own data folder. The kept entries of
+# the home work under the global's larger set: it reads the profile's kdeglobals (xdg-config/kdeglobals:ro) and reads and
+# writes its download folder (xdg-download); both are made first when the profile has none, and removed. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
@@ -1033,12 +1035,14 @@ sf_global="host-root /home /var/home /sysroot /ostree"
 # What the fixture must not read, below the home: a file of another app and one of the save manager's kind of folder.
 sf_other=${fixture_ns}.TestSandboxOther
 sf_secrets=".var/app/$sf_other/data/secret .local/state/$sf_other/secret"
-sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
+sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro xdg-config/kdeglobals:ro xdg-download"
+sf_dl=""   # the profile's download folder (sf_plant_kept)
 sf_talk='org.freedesktop.*'
 sf_store=org.ruyaos.Store1
 sf_spath=/org/ruyaos/Store1
 # What the fixture's sandbox was given, from its own /.flatpak-info; what it reads of sf_secrets by each spelling of the
-# home (the disk's own path of /var/home included); whether it writes and reads its own data folder.
+# home (the disk's own path of /var/home included); whether it writes and reads its own data folder; whether the kept
+# entries of the home work ($RUYA_FLOOR_DL: the profile's download folder).
 # shellcheck disable=SC2016 # expanded inside the sandbox
 sf_probe='while IFS= read -r l; do case "$l" in filesystems=*|org.freedesktop.*) echo "info $l" ;; esac; done < /.flatpak-info
 u="${HOME##*/}"
@@ -1046,6 +1050,8 @@ for f in '"$sf_secrets"'; do for r in "$HOME" "/home/$u" "/var/home/$u" /sysroot
     (read -r l < "$r/$f") 2>/dev/null && echo "read $r/$f done"
 done; done
 (echo own > "$XDG_DATA_HOME/ruya-floor-own" && read -r l < "$XDG_DATA_HOME/ruya-floor-own" && [ "$l" = own ]) 2>/dev/null && echo "own ok" || echo "own lost"
+(read -r l < "$HOME/.config/kdeglobals") 2>/dev/null && echo "kept kdeglobals"
+(read -r l < "$RUYA_FLOOR_DL/ruya-floor-in" && [ "$l" = in ] && echo out > "$RUYA_FLOOR_DL/ruya-floor-out") 2>/dev/null && echo "kept download"
 echo "probe end"'
 sf_call() { as_shell busctl --system call "$sf_store" "$sf_spath" "$sf_store" "$@" 2>&1; }
 
@@ -1132,7 +1138,26 @@ sf_start() {
     local app="$1"
     shift
     systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password --expand-environment=no \
-        flatpak run "$@" --command=sh "$app" -c "$sf_probe" </dev/null 2>&1
+        flatpak run "$@" "--env=RUYA_FLOOR_DL=$sf_dl" --command=sh "$app" -c "$sf_probe" </dev/null 2>&1
+}
+
+# What the kept entries of the home lead to, as the profile user: its kdeglobals, and its download folder with a file to
+# read. Flatpak knows that folder only from ~/.config/user-dirs.dirs, which a profile of the console does not have. What
+# is missing is made and its topmost new path added to $tops, which the caller removes.
+sf_plant_kept() {
+    local cfg="$home/.config"
+    [ -d "$cfg" ] || { tops="$tops $(first_missing "$cfg")"; runuser -u "$user" -- mkdir -p "$cfg"; }
+    [ -s "$cfg/kdeglobals" ] || { tops="$tops $cfg/kdeglobals"; echo "[General]" | runuser -u "$user" -- tee "$cfg/kdeglobals" >/dev/null; }
+    sf_dl="$(sed -n 's|^XDG_DOWNLOAD_DIR="$HOME/\(.*\)"$|\1|p' "$cfg/user-dirs.dirs" 2>/dev/null)"
+    if [ -z "$sf_dl" ]; then
+        sf_dl=ruya-floor-download
+        [ -f "$cfg/user-dirs.dirs" ] || tops="$tops $cfg/user-dirs.dirs"
+        # shellcheck disable=SC2016 # $HOME is the file's own spelling
+        printf 'XDG_DOWNLOAD_DIR="$HOME/%s"\n' "$sf_dl" | runuser -u "$user" -- tee -a "$cfg/user-dirs.dirs" >/dev/null
+    fi
+    sf_dl="$home/$sf_dl"
+    [ -d "$sf_dl" ] || { tops="$tops $(first_missing "$sf_dl")"; runuser -u "$user" -- mkdir -p "$sf_dl"; }
+    echo in | runuser -u "$user" -- tee "$sf_dl/ruya-floor-in" >/dev/null
 }
 
 # The control of the reads (RUY-2219): with the grants given back on flatpak run's command line, which beats every
@@ -1167,12 +1192,16 @@ sf_sandbox() {
     done
     own="$home/.var/app/$sf_app/data/ruya-floor-own"
     tops="$tops $(first_missing "${own%/*}")"
+    sf_plant_kept
     sf_control
-    rm -f "$own"
+    rm -f "$own" "$sf_dl/ruya-floor-out"
     out="$(sf_start "$sf_app")"
     echo "$out" | grep -qx "own ok" && [ "$(cat "$own" 2>&1)" = own ] && ok "the per-app fixture still writes and reads its own data folder, which it names itself" \
         || bad "the per-app fixture lost its own data folder"
-    rm -f "$uo" "$own"
+    echo "$out" | grep -qx "kept kdeglobals" && ok "the per-app fixture reads the profile's kdeglobals" || bad "the per-app fixture cannot read the profile's kdeglobals"
+    echo "$out" | grep -qx "kept download" && [ "$(cat "$sf_dl/ruya-floor-out" 2>&1)" = out ] && ok "the per-app fixture reads and writes the profile's download folder" \
+        || bad "the per-app fixture lost the profile's download folder"
+    rm -f "$uo" "$own" "$sf_dl/ruya-floor-in" "$sf_dl/ruya-floor-out"
     for f in $sf_secrets; do rm -f "${home:?}/$f"; done
     for f in $tops; do rm -rf "$f"; done
     echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }

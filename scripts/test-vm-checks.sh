@@ -9478,7 +9478,7 @@ FILES = [".config/systemd/user/ruya-sandbox-escape.service", ".config/environmen
 override = os.path.join(home, ".local/share/flatpak/overrides", APP)
 # The per-app half (RUY-1482): the fixture the Store installs, and what the Store keeps of its entries.
 FLOOR = "@FIXTURE_NS@.TestSandboxFloor"
-KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
+KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro", "xdg-config/kdeglobals:ro", "xdg-download"]
 # One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
 CLASSES = ["xdg-run/", "/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/"]
 # What holds other apps' data and its own folder (RUY-2219): asked read-only, each negated without its mode.
@@ -9592,6 +9592,15 @@ if tool == "systemd-run" and args[-3] == FLOOR:
         os.makedirs(os.path.join(home, ".var/app", FLOOR, "data"), exist_ok=True)
         open(os.path.join(home, ".var/app", FLOOR, "data/ruya-floor-own"), "w", newline="\n").write("own\n")
         print("own ok")
+    # The kept entries of the home: the profile's kdeglobals, and its download folder as user-dirs.dirs names it.
+    dirs = open(os.path.join(home, ".config/user-dirs.dirs")).read()
+    if os.path.getsize(os.path.join(home, ".config/kdeglobals")) and "kept_home" not in bugs:
+        print("kept kdeglobals")
+    dl = next(a.split("=", 2)[2] for a in args if a.startswith("--env=RUYA_FLOOR_DL="))
+    if open(os.path.join(dl, "ruya-floor-in")).read() == "in\n" and 'XDG_DOWNLOAD_DIR="$HOME/%s"' % os.path.basename(dl) in dirs:
+        if "kept_home" not in bugs:
+            open(os.path.join(dl, "ruya-floor-out"), "w", newline="\n").write("out\n")
+        print("kept download")
     print("probe end")
     sys.exit(0)
 if tool == "systemd-run":
@@ -9753,6 +9762,9 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "PASS: the per-app fixture cannot read ~/.var/app/${fixture_ns}.TestSandboxOther/data/secret, by no spelling" \
     "PASS: the per-app fixture cannot read ~/.local/state/${fixture_ns}.TestSandboxOther/secret, by no spelling" \
     "PASS: the per-app fixture still writes and reads its own data folder" \
+    "PASS: the per-app fixture keeps xdg-config/kdeglobals:ro" "PASS: the per-app fixture keeps xdg-download" \
+    "PASS: no negation for the kept xdg-config/kdeglobals:ro" "PASS: no negation for the kept xdg-download" \
+    "PASS: the per-app fixture reads the profile's kdeglobals" "PASS: the per-app fixture reads and writes the profile's download folder" \
     "PASS: --filesystem=/sysroot: accepted, stored as /sysroot" "PASS: --nofilesystem=xdg-state: refused, as the baseline records" \
     "PASS: no negation for the kept /run/media:ro" "PASS: no negation for the kept /run/ruya-ui:ro" \
     "PASS: no negation for the kept /run/udev:ro" "PASS: the Store set org.freedesktop.* to none" \
@@ -9777,7 +9789,7 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     expect_contains "platform sandbox: $want" "$out" "$want"
 done
 expect_lacks "platform sandbox: no FAIL when all is well" "$out" "FAIL"
-[ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && [ ! -e "$sb/home/.var" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
+[ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && [ ! -e "$sb/home/.var" ] && [ ! -e "$sb/home/ruya-floor-download" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
     || fail "platform sandbox: left behind in the home: $(cd "$sb/home" && find . | tr '\n' ' ')"
 # RUY-1549: the /var/run class has a fixture of its own (Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # one, so the started fixture carries none; the fake refuses to build a per-app fixture that asks for /var/run/). The
@@ -9845,7 +9857,8 @@ sandbox_bugs host_root,granted,floor_global,kept_lost \
     "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run/bus" \
     "FAIL: the override of ${fixture_ns}.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
-sandbox_bugs floor_reads,floor_own,floor_control \
+sandbox_bugs floor_reads,floor_own,floor_control,kept_home \
+    "FAIL: the per-app fixture cannot read the profile's kdeglobals" "FAIL: the per-app fixture lost the profile's download folder" \
     "FAIL: control: with the grants given back the probe does not read ~/.var/app/${fixture_ns}.TestSandboxOther/data/secret" \
     "FAIL: the per-app fixture read /sysroot/ostree/deploy/default/var/home/ruya-p1/.var/app/${fixture_ns}.TestSandboxOther/data/secret" \
     "FAIL: the per-app fixture lost its own data folder"
