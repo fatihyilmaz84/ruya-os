@@ -55,16 +55,19 @@ FocusScope {
     readonly property real titleLine: titleMetrics.implicitHeight / Math.max(1, titleMetrics.lineCount)
     readonly property real textReserve: {
         const under = launchStatus.implicitHeight + Math.max(launchDetail.implicitHeight, dotRow.implicitHeight)
-                      + buttonGap.height + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight) + 4 * column.spacing
+                      + buttonGap.full + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight) + 4 * column.spacing
         return under + Math.min(titleMetrics.implicitHeight, Math.max(textRoom - under, titleLine * Theme.typeDisplay / Theme.typeHero))
     }
-    // Where what shows now has no room, the title gives way and nothing else: 1 is one line, 2 one line of `typeDisplay`.
-    readonly property int titleStep: {
-        let under = 0
-        for (const part of [launchStatus, launchDetail, dotRow, buttonGap, closeButton, forceQuitButton])
+    // What shows under the title now, with the whole gap above the button.
+    readonly property real underTitle: {
+        let under = buttonGap.visible ? buttonGap.full + column.spacing : 0
+        for (const part of [launchStatus, launchDetail, dotRow, closeButton, forceQuitButton])
             under += part.visible ? part.implicitHeight + column.spacing : 0
-        return titleMetrics.implicitHeight + under <= textRoom ? 0 : titleLine + under <= textRoom ? 1 : 2
+        return under
     }
+    // Where that has no room, the title gives way first: 1 is one line, 2 one line of `typeDisplay`. What is still missing then
+    // (a few px at 200 % with a 10 % safe area) comes out of the gap above the button; no words get smaller.
+    readonly property int titleStep: titleMetrics.implicitHeight + underTitle <= textRoom ? 0 : titleLine + underTitle <= textRoom ? 1 : 2
     readonly property alias closeButton: closeButton
     readonly property alias forceQuitButton: forceQuitButton
     // The dots breathe while something is happening: not on a launch that is slow, not on a stuck close.
@@ -267,8 +270,9 @@ FocusScope {
 
         Item {
             id: buttonGap
+            readonly property real full: Theme.spaceS * splash.u
             implicitWidth: 1
-            implicitHeight: Theme.spaceS * splash.u
+            implicitHeight: Math.max(0, full - Math.max(0, launchTitle.implicitHeight + splash.underTitle - splash.textRoom))
             visible: closeButton.visible || forceQuitButton.visible
         }
         SecondaryButton {

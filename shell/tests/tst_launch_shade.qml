@@ -117,7 +117,7 @@ Item {
         }
 
         // The block stays in its room in every state, at every size and in both languages, and what is said about the title is always
-        // whole. At 200 % with a 10 % safe area the last step is 3 px short of it: inside the safe area all the same.
+        // whole. At 200 % with a 10 % safe area the last px come out of the gap above the button.
         function test_the_words_have_their_room_data() {
             const rows = []
             for (const lang of ["en", "tr"])
@@ -130,7 +130,6 @@ Item {
             DeviceSettings.language = data.lang
             const ends = data.lang === "tr" ? { closing: " kapanıyor…", stuck: " yanıt vermiyor", killing: " zorla kapatılıyor…" }
                                             : { closing: "…", stuck: " is not responding", killing: "…" }
-            const slack = data.u === 2 && data.overscan === 0.1 ? 2 * data.u : 0.5
             for (const title of ["Go", "Ashen Odyssey", tc.longTitle]) {
                 const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: title })
                 const label = findChild(splash, "launchTitle"), status = findChild(splash, "launchStatus"), detail = findChild(splash, "launchDetail")
@@ -138,7 +137,7 @@ Item {
                 for (const state of tc.splashStates) {
                     enter(splash, state)
                     const where = title + ", " + state.name
-                    verify(topOf(splash, label) >= top - slack, where + ": the title starts at " + topOf(splash, label) + ", its room at " + top)
+                    verify(topOf(splash, label) >= top - 0.5, where + ": the title starts at " + topOf(splash, label) + ", its room at " + top)
                     verify(!status.truncated && !detail.truncated && detail.lineCount === 1, where + ": the lines under it are whole")
                     if (state.closing)
                         verify(status.text.endsWith(ends[state.name]) && status.text.indexOf("……") < 0, where + ": " + status.text)
