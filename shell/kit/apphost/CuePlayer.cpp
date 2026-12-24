@@ -31,7 +31,7 @@ void MixedCuePlayer::play(const QUrl &file, qreal gain)
         m_output->play(m_cues.value(file), float(gain));
 }
 
-QObject *MixedCuePlayer::worker() const
+QObject *MixedCuePlayer::output() const
 {
-    return m_output ? m_output->worker() : nullptr;
+    return m_output.get();
 }

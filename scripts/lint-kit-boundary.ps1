@@ -23,7 +23,8 @@
 #       kit: src, platform, testsupport, tests): RuyaAppHost is the app's host, the shell never links it and
 #       RuyaKit and RuyaPlatform never include it. Only an app (apps/) includes RuyaAppHost.h. Its other half
 #       (RUY-1785, RUY-2200): a QtMultimedia header (`<QSoundEffect>`, `<QtMultimedia/...>`, `<QMediaPlayer>`, ...)
-#       in a kit .h/.cpp outside shell/kit/cues, the one cue player (ADR-015 A4.3 amendment); and a header of
+#       in a kit .h/.cpp, but for shell/kit/cues/SinkServer.cpp, the development host's sound, which Linux does not
+#       compile (ADR-015 A4.3 second amendment, RUY-2220); and a header of
 #       shell/kit/cues included in the kit outside cues, apphost and tests, or in an app or a sample: the player
 #       is the shell's and the app host's own part, the kit stays player-free and an app plays through Sfx.
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, FillImage, GameHeaderButtons, LineBox, MovingBadge, PictureFade; RUY-2180,
@@ -32,8 +33,9 @@
 #   (i) sound through Qt's own output in the shell (shell/qml, shell/src, shell/compositor), the kit, an app or a
 #       sample (ADR-015 A4.3, both amendments). QtMultimedia's SoundEffect, the QML type or <QSoundEffect>: it can
 #       destroy a finished cue on the audio thread and hang the program (RUY-2198, QTBUG-151895). The QML types
-#       AudioOutput and Video (`Video {`; VideoOutput is legal): Qt's output aborts the process when it opens
-#       after a sound server restart (RUY-2201). The shell plays a cue with SoundCue and a MediaPlayer's sound with
+#       AudioOutput, MediaDevices and Video (`Video {`; VideoOutput is legal) and the headers <QAudioSink>,
+#       <QAudioOutput>, <QMediaDevices> and <QtMultimedia>, which has them all: Qt's output aborts the process when
+#       it opens after a sound server restart (RUY-2201). SinkServer.cpp of (g) may have the headers. The shell plays a cue with SoundCue and a MediaPlayer's sound with
 #       PlayerSound, an app plays a cue through Sfx; shell/kit/cues (CueOutput.h, SoundConnection.h) says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
@@ -66,7 +68,10 @@ $MultimediaRe = [regex]::new('^QtMultimedia(/|$)|^Q(SoundEffect|Media|Audio|Vide
 
 # (i) QtMultimedia's sound effect and its other QML types with an output of Qt's, and the effect's header.
 $SoundEffectRe = [regex]'(?<!\w)SoundEffect\b'
-$QtOutputRe = [regex]'(?<![\w])(AudioOutput\b|Video(?=\s*\{))'
+$QtOutputRe = [regex]'(?<![\w])(AudioOutput\b|MediaDevices\b|Video(?=\s*\{))'
+$QtOutputHeaderRe = [regex]::new('(^|/)(Q(?:AudioSink|AudioOutput|MediaDevices)|QtMultimedia)(\.h)?$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+# (g), (i) The one file that plays through Qt.
+$SinkServer = "shell/kit/cues/SinkServer.cpp"
 $SoundEffectHeaderRe = [regex]::new('(^|/)QSoundEffect(\.h)?$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
 function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
@@ -189,13 +194,13 @@ function Invoke-Lint([string]$repo) {
     }
 
     # (g) the app host is the app's: no include of one of its headers anywhere else under shell/, and the rest of
-    # the kit includes no QtMultimedia header (A4: only the cue player, shell/kit/cues, plays).
-    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and (Get-Rel $_.FullName $repo) -notlike "shell/kit/cues/*" })) {
+    # the kit includes no QtMultimedia header, but for the development host's sound.
+    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and (Get-Rel $_.FullName $repo) -ne $SinkServer })) {
         $code = [IO.File]::ReadAllText($f.FullName)
         foreach ($m in $IncludeRe.Matches($code)) {
             $inc = $m.Groups[2].Value
             if ($MultimediaRe.IsMatch($inc) -or $MultimediaRe.IsMatch((Split-Path -Leaf $inc))) {
-                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes $inc, a QtMultimedia header; the kit stays player-free, only its cue player (shell/kit/cues) plays")
+                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes $inc, a QtMultimedia header; the kit plays on its own connection to the sound server (shell/kit/cues), only $SinkServer plays through Qt")
             }
         }
     }
@@ -274,14 +279,13 @@ function Invoke-Lint([string]$repo) {
             }
         }
     }
-    # (i) no cue goes through QtMultimedia's sound effect. (A kit C++ file outside cues is (g)'s: it may include no
-    # QtMultimedia header at all.)
+    # (i) no sound goes through Qt's output. (A C++ file of the kit is (g)'s: it may include no QtMultimedia header at all.)
     foreach ($d in "shell/qml", "shell/src", "shell/compositor", "shell/kit", "apps", "samples") {
         $dir = Join-Path $repo $d
         if (-not (Test-Path $dir)) { continue }
         foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' -and $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
             $rel = Get-Rel $f.FullName $repo
-            if ($f.Extension -in @(".h", ".cpp") -and $rel -like "shell/kit/*" -and $rel -notlike "shell/kit/cues/*") { continue }
+            if ($f.Extension -in @(".h", ".cpp") -and $rel -like "shell/kit/*" -and $rel -ne $SinkServer) { continue }
             $text = [IO.File]::ReadAllText($f.FullName)
             if ($f.Extension -in @(".qml", ".js")) {
                 $code = [regex]::Replace((ConvertTo-CodeOnly $text), '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
@@ -292,6 +296,9 @@ function Invoke-Lint([string]$repo) {
             } else {
                 $code = $text
                 $hits = @($IncludeRe.Matches($code) | Where-Object { $SoundEffectHeaderRe.IsMatch($_.Groups[2].Value) })
+                foreach ($m in ($IncludeRe.Matches($code) | Where-Object { $rel -ne $SinkServer -and $QtOutputHeaderRe.IsMatch($_.Groups[2].Value) })) {
+                    $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes $($m.Groups[2].Value), Qt's sound output, which aborts the program after a sound server restart (RUY-2201); the shell plays with SoundCue and PlayerSound (shell/src/sound), an app with SDL or its own sound library")
+                }
             }
             foreach ($m in $hits) {
                 $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses QtMultimedia's SoundEffect, which can hang the program (QTBUG-151895); play a cue with SoundCue in the shell (shell/src/sound) and through Sfx in an app")
@@ -332,9 +339,11 @@ if ($SelfTest) {
         # (g) The app host includes the kit; an app includes the app host.
         Write-Fx "shell/kit/apphost/RuyaAppHost.h" "#pragma once`n#include `"Kit.h`"`n"
         Write-Fx "shell/kit/apphost/RuyaAppHost.cpp" "#include `"RuyaAppHost.h`"`n"
-        # (g) The cue player's QtMultimedia includes are legal, and its header is for the app host, the shell and the kit's tests.
-        Write-Fx "shell/kit/cues/CueOutput.h" "#pragma once`n#include <QtMultimedia/QMediaDevices>`n"
-        Write-Fx "shell/kit/cues/CueStream.cpp" "#include <QAudioSink>`n"
+        # (g) The development host's sound includes QtMultimedia; the cue player's header is for the app host, the shell
+        # and the kit's tests. (i) The shell's decoder has no output.
+        Write-Fx "shell/kit/cues/CueOutput.h" "#pragma once`n"
+        Write-Fx "shell/kit/cues/SinkServer.cpp" "#include <QtMultimedia/QMediaDevices>`n#include <QAudioSink>`n"
+        Write-Fx "shell/src/sound/PlayerSound.h" "#pragma once`n#include <QAudioBufferOutput>`n#include <QtMultimedia/QMediaPlayer>`n// not <QAudioSink>`n"
         Write-Fx "shell/kit/apphost/CuePlayer.cpp" "#include `"CueOutput.h`"`n"
         Write-Fx "shell/src/sound/SoundCue.cpp" "#include `"CueOutput.h`"`n"
         Write-Fx "shell/kit/tests/tst_kitcues.cpp" "#include `"CueOutput.h`"`n"
@@ -373,7 +382,13 @@ if ($SelfTest) {
         "a SoundEffect in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`n// a SoundEffect in prose is fine`nItem { SoundEffect {} }`n" }, '^shell/qml/Bad\.qml:4: uses QtMultimedia''s SoundEffect')
         "a QSoundEffect include in the shell" = @({ Write-Fx "shell/src/sound/Bad.cpp" "// QSoundEffect in prose is fine`n#include <QtMultimedia/QSoundEffect>`n" }, '^shell/src/sound/Bad\.cpp:2: uses QtMultimedia''s SoundEffect')
         "a QSoundEffect include in the app host" = @({ Write-Fx "shell/kit/apphost/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/apphost/Bad\.cpp:1: includes QSoundEffect, a QtMultimedia header')
-        "a QSoundEffect include in the cue player" = @({ Write-Fx "shell/kit/cues/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/cues/Bad\.cpp:1: uses QtMultimedia''s SoundEffect')
+        "a QtMultimedia include in the cue player" = @({ Write-Fx "shell/kit/cues/Bad.cpp" "#include <QMediaDevices>`n" }, '^shell/kit/cues/Bad\.cpp:1: includes QMediaDevices, a QtMultimedia header')
+        "a QSoundEffect include in the development host's sound" = @({ Write-Fx "shell/kit/cues/SinkServer.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/cues/SinkServer\.cpp:1: uses QtMultimedia''s SoundEffect')
+        "a QAudioSink include in the shell" = @({ Write-Fx "shell/src/sound/Bad.cpp" "#include <QAudioSink>`n" }, '^shell/src/sound/Bad\.cpp:1: includes QAudioSink, Qt''s sound output')
+        "a QAudioOutput include in the compositor" = @({ Write-Fx "shell/compositor/Bad.cpp" "#include <qaudiooutput.h>`n" }, '^shell/compositor/Bad\.cpp:1: includes qaudiooutput\.h, Qt''s sound output')
+        "a QMediaDevices include in an app" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include <QtMultimedia/QMediaDevices>`n" }, '^apps/demo/src/Bad\.cpp:1: includes QtMultimedia/QMediaDevices, Qt''s sound output')
+        "the whole QtMultimedia module in a sample" = @({ Write-Fx "samples/demo/Bad.cpp" "#include <QtMultimedia>`n" }, '^samples/demo/Bad\.cpp:1: includes QtMultimedia, Qt''s sound output')
+        "MediaDevices in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { MediaDevices {} }`n" }, '^shell/qml/Bad\.qml:3: uses QtMultimedia''s MediaDevices')
         "a cue player include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"CueOutput.h`"`n" }, '^shell/kit/src/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
         "a cue player include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.cpp" "#include `"../cues/CueOutput.h`"`n" }, '^shell/kit/platform/Bad\.cpp:1: includes the cue player''s header \.\./cues/CueOutput\.h')
         "a cue player include in an app" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"CueOutput.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')

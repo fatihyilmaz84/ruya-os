@@ -17,7 +17,14 @@ How sound gets from your game to the speakers, what the console does with the ou
 
 ## Sounds in a Qt app
 
-**Do not use `SoundEffect` (`QSoundEffect`).** In every Qt before 6.12.2, the console's runtime included, it can end a finished sound on the wrong thread; the app's event loop then spins for ever and the app hangs (QTBUG-151895). For your own sounds use `QAudioSink` with a mixer of yours, SDL audio or another library. The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file.
+**Qt's sound output has two faults that can end your app.** They are Qt's, in the console's runtime included; the console's own programs do not play through it.
+
+- **It aborts the app after the sound server restarted.** While Qt has no connection (at least 3 s after a restart, and for good when Qt's one retry fails), every start of an output ends the process with `pa_context_get_state: Assertion 'c' failed`. Everything that plays through Qt opens it: `QAudioSink`, `QSoundEffect`, `MediaPlayer` with an `AudioOutput` (its start and every seek), `Video`. Seen with Qt 6.11.3; 6.12.1 has the same code. Qt has no call that tells you. A restart of the sound server is rare, and it ends your app only.
+- **`SoundEffect` (`QSoundEffect`) can hang the app.** In every Qt before 6.12.2 it can end a finished sound on the wrong thread; the app's event loop then spins for ever (QTBUG-151895). Do not use it.
+
+For sounds of your own prefer SDL audio (below) or another library that speaks the pulse protocol itself. A video or music player in Qt can keep `MediaPlayer` for decoding and take the sound from a `QAudioBufferOutput` (Qt 6.8, FFmpeg backend) to such a library. If you play through Qt all the same, open one output early and keep it: after a restart it is silent, but it does not end your app.
+
+The console's own cues (move, select, back, ...) come with RuyaKit's components *(planned for apps, experimental)*: play one yourself through its `Sfx`, never from a file. They do not go through Qt, and your app needs no QtMultimedia for them. After a restart of the sound server they are tried again by themselves; whether your sandbox reaches the new server is not tested.
 
 ## Example: SDL 3
 

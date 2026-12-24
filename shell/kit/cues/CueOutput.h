@@ -1,56 +1,72 @@
 #pragma once
 
-#include "CueStream.h"
+#include "CueMixer.h"
+#include "SoundConnection.h"
 
-#include <QMediaDevices>
+#include <QDeadlineTimer>
+#include <QHash>
+#include <QList>
 #include <QObject>
 #include <QString>
-#include <QThread>
+#include <QThreadPool>
+#include <QTimer>
 
 #include <memory>
 
-class CueWorker;
-
-// Plays the UI cues of the shell (RUY-2198) and, through the app host, of an app (RUY-2200): one audio stream for
-// all of them, on a thread of its own.
+// Plays the UI cues of the shell (RUY-2198) and, through the app host, of an app (RUY-2200): one mixer, and one stream
+// for all of them on the process's own connection to the sound server (SoundConnection, which says why it is not
+// Qt's). The server's thread reads the mixer, so a busy GUI thread never breaks up a cue; the files are read on
+// a thread of their own.
 //
-// Why not QSoundEffect: its engine can destroy a finished cue on the audio thread (QTBUG-151895, QTBUG-152329;
-// fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this goes again).
-// QRtAudioEngine::audioCallback keeps a reference to the voice after it has told the GUI thread that it ended;
-// when the GUI thread drops its references first, the voice and the QSocketNotifier in it die on PulseAudio's
-// thread. The notifier stays registered in the GUI thread's event loop with a closed descriptor, and the loop
-// never returns: the console hung until its watchdog killed it.
+// The stream is there from the start, so a cue does not wait for it. It is paused within about a second after the last
+// cue: something plays only while something sounds. An output that is slow to wake keeps it running, so the cue is
+// heard late instead of never; when the output takes nothing for StallChecks checks, the stream is dropped with all
+// that waits and a new one is opened, so a cue is never heard long after its moment.
 //
-// Here the QAudioSink (CueStream), the mixer it reads and the samples are made, used and destroyed on the one thread
-// "ruya-cues" (CueWorker); this object only posts to it. So opening an output never blocks the GUI thread, and
-// a busy GUI thread never breaks up a cue. The stream is suspended while nothing sounds.
+// Why not QSoundEffect: it opens through the same call as QAudioSink, and its engine can destroy a finished cue on
+// the audio thread and hang the program (QTBUG-151895, QTBUG-152329; ADR-015 A4.3 amendment).
 class CueOutput : public QObject
 {
     Q_OBJECT
 
 public:
-    // The process's one output, made on first use (with `opener`) and gone with its last user. GUI thread only.
-    static std::shared_ptr<CueOutput> shared(const CueStream::Opener &opener = openCueStream);
+    static constexpr int LateMs = 100;
+    // How often a running stream is looked at, and so the least it runs on after the last cue.
+    static constexpr int CheckMs = 500;
+    static constexpr int StallChecks = 6;       // in a row without progress: about 3 s
 
-    explicit CueOutput(const CueStream::Opener &opener);
+    // The process's one output, made on first use (its connection with `opener`) and gone with its last user.
+    static std::shared_ptr<CueOutput> shared(const SoundServer::Opener &opener = openSoundServer);
+
+    explicit CueOutput(std::shared_ptr<SoundConnection> connection, int checkMs = CheckMs);
     ~CueOutput() override;
 
-    // Reads `path` (a file or ":/...") on the cue thread; the new cue's id, never 0 and never used again.
+    // Reads `path` (a file or ":/...") on the reader's thread; the new cue's id, never 0 and never used again.
     int addCue(const QString &path);
     void removeCue(int id);
-    // Sounds cue `id` at `gain` (linear) over whatever sounds already; nothing for an id that has no cue. While
-    // the output is slow to start, only the newest of the cues that wait longer than LateMs sounds; after about
-    // 3 s (CueWorker::StallChecks) none of them does.
+    // Sounds cue `id` at `gain` (linear) over whatever sounds already, as soon as its file is read; nothing for an id
+    // that has no cue. While the output is slow to start, only the newest of the cues that wait longer than
+    // LateMs sounds; after about 3 s (StallChecks) none of them does.
     void play(int id, float gain);
 
-    static constexpr int LateMs = 100;
-
-    // The object on the cue thread, which dies there with this one (tests).
-    QObject *worker() const;
-
 private:
-    QMediaDevices m_devices;
-    QThread m_thread;
-    CueWorker *m_worker;       // lives on m_thread, which deletes it when it ends
+    struct Asked
+    {
+        float gain;
+        QDeadlineTimer startBy;
+    };
+
+    void onRead(int id, const CueMixer::Samples &samples);
+    void sound(const CueMixer::Samples &samples, const Asked &asked);
+    void check();
+
+    const std::shared_ptr<CueMixer> m_mixer = std::make_shared<CueMixer>();
+    SoundStream m_stream;
+    QHash<int, CueMixer::Samples> m_cues;
+    QHash<int, QList<Asked>> m_reading;     // the cues whose file is being read, and what was asked of them since
     int m_lastId = 0;
+    QTimer m_check{this};                   // runs while the stream does
+    qint64 m_pulled = 0;                    // the mixer's count at the last check
+    int m_stalls = 0;                       // checks in a row at which the output had taken nothing more
+    QThreadPool m_reader;                   // one thread: the files are read in order
 };

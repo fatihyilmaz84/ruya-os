@@ -91,6 +91,7 @@
         "apps/rom-manager/org.ruyaos.RomManager.json",
         "shell/sounds/dreamglass/**",
         "shell/qml/AmbientLoop.qml",
+        "shell/kit/cues/CueOutput.cpp",
         "README.md",
         "docs/dev-setup.md",
         "docs/image-packages.md",
@@ -153,7 +154,7 @@
     { "file": "services/ruya-session/src/x11.rs", "part": "rust", "anchor": "run_cleanup(&mut os, \"../..\"", "reads": [], "why": "a bad window id the clean-up must refuse" },
     { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root $rel", "reads": ["image/**"], "why": "Text gets the image/ paths the script names" },
     { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root \"$themeDir/$img\"", "reads": ["image/rootfs/usr/share/plymouth/themes/ruyaos/**"], "why": "the images the boot theme's script loads" },
-    { "file": "image/flatpak/build-installation.sh", "part": "vmlint", "anchor": "$root/$", "times": 7, "reads": [], "why": "$root is the Flatpak installation it builds, not the repository" },
+    { "file": "image/flatpak/build-installation.sh", "part": "vmlint", "anchor": "$root/$", "times": 8, "reads": [], "why": "$root is the Flatpak installation it builds, not the repository" },
     { "file": "scripts/test-vm-checks.sh", "part": "vmlint", "anchor": "$root/$8", "times": 2, "reads": [], "why": "$root is the fake profile store of a fixture" },
     { "file": "scripts/vm-input-check.sh", "part": "vmlint", "anchor": "dir=\"$root/$gone\"", "reads": [], "why": "$root is the profile store inside the VM" }
   ]

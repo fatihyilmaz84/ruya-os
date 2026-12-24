@@ -67,7 +67,7 @@ void SoundQueue::push(const float *samples, qint64 frames, std::chrono::microsec
     m_samples.insert(m_samples.end(), samples, samples + frames * Channels);
 }
 
-void SoundQueue::read(float *out, qint64 frames, Time now)
+qint64 SoundQueue::read(float *out, qint64 frames, Time now)
 {
     const std::lock_guard lock(m_mutex);
     m_block = frames;
@@ -95,6 +95,7 @@ void SoundQueue::read(float *out, qint64 frames, Time now)
     m_head += std::size_t(played * Channels);
     if (silent + played < frames)
         m_playing = false;          // ran empty
+    return frames;
 }
 
 qint64 SoundQueue::waiting() const

@@ -11,11 +11,10 @@
 #     "Requested output sample rate 0"), and with a sound device (-Audio) the shell's ambient stream is
 #     `running` in PipeWire; if it is not (the screen saver pauses the bed) the script restarts the shell once.
 #   - (RUY-2201) with a sound device: the console's sound server killed as the ambient bed comes back leaves the shell
-#     running (the same process) and the bed sounds again. The Ambient level goes to 0 and back for it;
+#     running (the same process), the bed sounds again, and the UI cues have their stream again (RUY-2220). The
+#     Ambient level goes to 0 and back for it;
 #   - (RUY-2198) the running shell's journal has no Qt line about a notifier or timer used from another thread
-#     (the sign of the cue that hung the shell) and no complaint of its cue stream;
-#   - (RUY-2200) a NOTE, never a failure, when the image's and the app runtime's Qt both have the fix that lets
-#     QSoundEffect come back.
+#     (the sign of the cue that hung the shell) and no complaint about a cue's file.
 # What it cannot do: hear anything. With the VM booted with -Audio (docs/dev-setup.md "Audio in the VM",
 # scripts/vm-audio-check.sh) the owner listens to the cues and to the ambient loop; that is the
 # listening criterion of T-227 and stays with the owner.
@@ -149,10 +148,12 @@ for o in objs:
           info.get("state") or "-", p.get("node.name") or "-", p.get("media.name") or "-", sep="\t")
 '
 }
-# The bed's streams by their name (AmbientLoop.qml): there is one only while a player of the bed plays (RUY-2201).
-bed_streams() { nodes | awk -F'\t' '$1 == "Stream/Output/Audio" && $2 == "ruya-shell" && $5 == "Ambient sound" {print $3}'; }
-bed_running() { bed_streams | grep -qx running; }
-bed_gone() { ! nodes | grep -q PWDUMP_PARSE_FAILED && [ -z "$(bed_streams)" ]; }
+# The states of the shell's streams with this name. The bed's (AmbientLoop.qml): there is one only while a player of the bed
+# plays (RUY-2201). The cues' (CueOutput.cpp): there all the time, paused between cues, unless the UI sounds are off.
+streams_named() { nodes | awk -F'\t' -v name="$1" '$1 == "Stream/Output/Audio" && $2 == "ruya-shell" && $5 == name {print $3}'; }
+bed_running() { streams_named "Ambient sound" | grep -qx running; }
+bed_gone() { ! nodes | grep -q PWDUMP_PARSE_FAILED && [ -z "$(streams_named "Ambient sound")" ]; }
+cues_there() { [ -n "$(streams_named "UI sounds")" ]; }
 # RUY-2201: a player that starts within 3 s of a lost sound server aborted the shell in Qt's own output, and with it
 # every running game. The bed goes with its level at 0 and comes back with it, here right after the server's death.
 devices_audio() { busctl --system --json=short "$1" org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio "${@:2}"; }
@@ -163,12 +164,15 @@ bed_over_a_restart() {
     local pid level now
     pid=$(shell_pid); level=$(ambient_level)
     case "$level" in ''|0|*[!0-9]*) bad "the Ambient level is '$level': the bed cannot be made to come back"; return ;; esac
+    cues_there || bad "the UI cues have no stream (is the UI sounds level above 0?)"
     set_ambient 0
     if ! wait_for 10 bed_gone; then set_ambient "$level"; bad "the bed still has a stream with its level at 0"; return; fi
     kill_sound_server || bad "there was no pipewire-pulse to kill"
     set_ambient "$level"
     if wait_for 20 bed_running; then ok "the bed sounds again after its sound server was killed"
     else bad "no running ambient stream 20 s after the sound server was killed"; fi
+    if wait_for 10 cues_there; then ok "the UI cues have their stream again"
+    else bad "the UI cues have no stream after the sound server was killed"; fi
     now=$(shell_pid)
     [ "$now" = "$pid" ] && ok "the shell lived through it (pid $pid)" || bad "the shell did not live through it: pid $pid is now '$now'"
 }
@@ -200,27 +204,12 @@ fi
 # RUY-2198: a cue destroyed on the audio thread left a closed descriptor in the GUI thread's loop and hung the shell.
 pid=$(shell_pid)
 if [ -n "$pid" ] && [ "$pid" != 0 ]; then
-    n=$(journalctl -b "_PID=$pid" --no-pager 2>/dev/null | grep -a -c "from another thread\|Invalid socket\|UI sounds are off\|UI sound .* not played")
-    [ "$n" = 0 ] && ok "the shell's cue stream has no complaint in the journal (pid $pid)" \
+    n=$(journalctl -b "_PID=$pid" --no-pager 2>/dev/null | grep -a -c "from another thread\|Invalid socket\|UI sound .* not played")
+    [ "$n" = 0 ] && ok "the shell's cues have no complaint in the journal (pid $pid)" \
         || bad "the shell's journal has $n lines of a cue that failed or of an object used from another thread"
 else
     bad "no running shell to look at"
 fi
-
-# RUY-2200: the console plays its cues itself only until both Qts have the fix of QTBUG-151895, Qt 6.12.2.
-# qt_multimedia <lib64 folder>: the version in its libQt6Multimedia's file name.
-qt_multimedia() { ls "$1" 2>/dev/null | sed -n 's/^libQt6Multimedia\.so\.\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -1; }
-qt_has_fix() { [ -n "$1" ] && [ "$(printf '%s\n' 6.12.2 "$1" | sort -V | head -1)" = 6.12.2 ]; }
-qsoundeffect_note() { # <the image's lib64> <the app runtime's lib64>
-    local image runtime
-    image=$(qt_multimedia "$1"); runtime=$(qt_multimedia "$2")
-    if qt_has_fix "$image" && qt_has_fix "$runtime"; then
-        echo "NOTE: the image's Qt $image and the app runtime's Qt $runtime both have the fix of QTBUG-151895: ADR-015's A4.3 amendment, point 7, says how QSoundEffect comes back"
-    else
-        echo "    QtMultimedia: image ${image:-not found}, app runtime ${runtime:-not found}; the console's own cue player stays until both are 6.12.2 or newer"
-    fi
-}
-qsoundeffect_note /usr/lib64 /usr/lib/ruyaos/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files/lib64
 
 [ -s /usr/share/licenses/ruyaos/LICENSE-Sounds.txt ] && ok "licence notice installed" || bad "no LICENSE-Sounds.txt"
 
