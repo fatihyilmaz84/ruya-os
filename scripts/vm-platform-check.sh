@@ -1564,7 +1564,7 @@ gr_judge() {
     gr_want "canary canary, 1 file" "the target is unchanged" "the target was changed: $(echo "$t" | grep '^canary')"
     e="$(echo "$t" | sed -n 's/^pair job //p')"
     case "$e" in
-        failed*"~/RuyaGrantsKept "*"~/RuyaGrantsKept/sub "*) ok "the Store refuses a folder asked with one below it, both named: $e" ;;
+        refused*"~/RuyaGrantsKept "*"~/RuyaGrantsKept/sub "*) ok "the Store refuses a folder asked with one below it, both named: $e" ;;
         *) bad "the job of a folder asked with one below it: '$e'" ;;
     esac
     gr_want "pair not installed" "the refused app is not installed" "the refused app is installed"
