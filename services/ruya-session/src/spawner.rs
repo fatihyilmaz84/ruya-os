@@ -1204,8 +1204,11 @@ pub const PROFILE_SCAN_RUNTIME_SECS: u32 = 20;
 /// `@system-service`, which it narrows), so a call ends the reader. What the read-only tree does
 /// not close (RUY-2219): the profile's other processes, which it could signal (`PrivatePIDs`), a
 /// running app's `cgroup.freeze`, which it could open for writing (`ProtectControlGroups`), and
-/// the shared `/dev/shm` (one of its own).
-pub const PROFILE_SCAN_PROPERTIES: [&str; 16] = [
+/// the shared `/dev/shm` (one of its own). `KillSignal=`: `PrivatePIDs=` makes the program the first
+/// process of its namespace, which the kernel sends no SIGTERM it has no handler for, so ending the
+/// unit (a cancel, `RuntimeMaxSec=`) would take `TimeoutStopSec=` (90 s) more (RUY-146). The reader
+/// writes only to stdout, so a kill leaves nothing half done.
+pub const PROFILE_SCAN_PROPERTIES: [&str; 17] = [
     "MemoryMax=512M",
     "TasksMax=16",
     "NoNewPrivileges=yes",
@@ -1222,6 +1225,7 @@ pub const PROFILE_SCAN_PROPERTIES: [&str; 16] = [
     "PrivatePIDs=yes",
     "ProtectControlGroups=yes",
     "TemporaryFileSystem=/dev/shm",
+    "KillSignal=SIGKILL",
 ];
 
 /// The per-profile Steam reader (ADR-045): `ruya-library profile-scan` as `user`, in that user's
@@ -1272,14 +1276,9 @@ fn valid_saves_unit(unit: &str) -> bool {
 /// What every run of the saves agent has beside the reader's hardening (`PROFILE_SCAN_PROPERTIES`, without its
 /// `ProtectHome=`): the home is empty but for what the run's row binds, and read-only (08 §4.1; measured by
 /// RUY-136). The agent holds its answer (32 MiB at most) and one app's records, which the reader's `MemoryMax=512M`
-/// leaves room for. `KillSignal=`: `PrivatePIDs=` makes the agent the first process of its namespace, which the
-/// kernel sends no SIGTERM it has no handler for, so a cancel would take `TimeoutStopSec=` (90 s). The agent has
-/// nothing to put away: what it leaves half done is what a power cut leaves.
-pub const SAVES_PROPERTIES: [&str; 3] = [
-    "ProtectHome=tmpfs",
-    "InaccessiblePaths=/var/lib/ruyaos",
-    "KillSignal=SIGKILL",
-];
+/// leaves room for. The reader's `KillSignal=SIGKILL` suits the agent too: it has nothing to put away, and what it
+/// leaves half done is what a power cut leaves.
+pub const SAVES_PROPERTIES: [&str; 2] = ["ProtectHome=tmpfs", "InaccessiblePaths=/var/lib/ruyaos"];
 /// The rows of 08 §4.1's table; `{home}` and `{app}` are filled in by `saves_run_command`. A list: every app and
 /// every store, to read; a new profile has neither.
 pub const SAVES_LIST_PROPERTIES: [&str; 2] = [
@@ -3991,6 +3990,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
             "PrivatePIDs=yes",
             "ProtectControlGroups=yes",
             "TemporaryFileSystem=/dev/shm",
+            "KillSignal=SIGKILL",
         ] {
             want.push(format!("--property={p}"));
         }
@@ -4086,9 +4086,9 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 "PrivatePIDs=yes",
                 "ProtectControlGroups=yes",
                 "TemporaryFileSystem=/dev/shm",
+                "KillSignal=SIGKILL",
                 "ProtectHome=tmpfs",
                 "InaccessiblePaths=/var/lib/ruyaos",
-                "KillSignal=SIGKILL",
             ] {
                 want.push(format!("--property={p}"));
             }
