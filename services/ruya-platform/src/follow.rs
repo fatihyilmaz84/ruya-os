@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use async_channel::{Receiver, RecvError, Sender};
-use futures_lite::StreamExt;
+use futures_lite::{Stream, StreamExt};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
 /// Reads what the service `name` announces into `to`, for as long as the bus is up: each of its `signals` that
@@ -25,56 +25,52 @@ pub(crate) async fn watch<T>(
         .and_then(|b| b.member("NameOwnerChanged"))
         .and_then(|b| b.arg(0, name))
         .map(|b| b.build());
-    let owner = stream(connection, owner).await;
-    let signals = stream(connection, signals).await;
-    let new_owner = async {
-        let mut stream = match owner {
-            Ok(stream) => stream,
-            Err(err) => {
-                return eprintln!(
-                    "ruya-platform: cannot follow {name}'s restarts, the manager apps are not told: {err}"
-                )
-            }
-        };
-        while let Some(msg) = stream.next().await {
-            if msg.is_ok_and(|m| has_new_owner(&m)) && to.send(restarted()).await.is_err() {
-                return;
-            }
-        }
-    };
-    let announced = async {
-        let mut stream = match signals {
-            Ok(stream) => stream,
-            Err(err) => {
-                return eprintln!(
-                    "ruya-platform: cannot follow {name}'s signals, the manager apps are not told: {err}"
-                )
-            }
-        };
-        while let Some(msg) = stream.next().await {
-            let Some(announced) = msg.ok().as_ref().and_then(&read) else {
-                continue;
-            };
-            if to.send(announced).await.is_err() {
-                return;
-            }
-        }
-    };
-    futures_lite::future::zip(new_owner, announced).await;
+    let owner = stream(connection, owner, &format!("{name}'s restarts")).await;
+    let signals = stream(connection, signals, &format!("{name}'s signals")).await;
+    futures_lite::future::zip(
+        forward(owner, |msg| new_owner(msg).map(|()| restarted()), &to),
+        forward(signals, read, &to),
+    )
+    .await;
 }
 
+/// The messages of `rule`; `None`, and the journal says that `what` is not followed, when the bus refuses it.
 async fn stream(
     connection: &Connection,
     rule: zbus::Result<MatchRule<'static>>,
-) -> zbus::Result<MessageStream> {
-    MessageStream::for_match_rule(rule?, connection, None).await
+    what: &str,
+) -> Option<MessageStream> {
+    let stream = async { MessageStream::for_match_rule(rule?, connection, None).await };
+    let refused = |err| {
+        eprintln!("ruya-platform: cannot follow {what}, the manager apps are not told: {err}");
+    };
+    stream.await.map_err(refused).ok()
 }
 
-/// Is `msg` a NameOwnerChanged that gives the name an owner (not one that only takes it away)?
-fn has_new_owner(msg: &Message) -> bool {
+/// Sends what `read` takes of `stream`'s messages to `to`, until either ends.
+async fn forward<T>(
+    stream: Option<impl Stream<Item = zbus::Result<Message>> + Unpin>,
+    read: impl Fn(&Message) -> Option<T>,
+    to: &Sender<T>,
+) {
+    let Some(mut stream) = stream else {
+        return;
+    };
+    while let Some(msg) = stream.next().await {
+        let Some(announced) = msg.ok().as_ref().and_then(&read) else {
+            continue;
+        };
+        if to.send(announced).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// `Some` when `msg` is a NameOwnerChanged that gives the name an owner; `None` when it only takes it away.
+fn new_owner(msg: &Message) -> Option<()> {
     let body = msg.body();
-    let owners = body.deserialize::<(String, String, String)>();
-    owners.is_ok_and(|(_, _, new)| !new.is_empty())
+    let (_, _, new) = body.deserialize::<(String, String, String)>().ok()?;
+    (!new.is_empty()).then_some(())
 }
 
 /// The next announcement, or `None` once `due` has come: a change that was held back may go out.
@@ -109,11 +105,26 @@ mod tests {
         .expect("built")
     }
 
-    /// A service that leaves the bus says nothing: only the one that comes has something new to tell.
+    /// A service that leaves the bus says nothing: only the one that comes has something new to tell. What cannot be
+    /// read ends nothing.
     #[test]
-    fn only_a_new_owner_is_a_restart() {
-        assert!(has_new_owner(&owner_changed("", ":1.5")));
-        assert!(has_new_owner(&owner_changed(":1.4", ":1.5")));
-        assert!(!has_new_owner(&owner_changed(":1.5", "")));
+    fn only_a_new_owner_is_forwarded() {
+        let messages = [
+            Ok(owner_changed("", ":1.4")),
+            Ok(owner_changed(":1.4", "")),
+            Err(zbus::Error::InvalidReply),
+            Ok(owner_changed("", ":1.5")),
+            Ok(owner_changed(":1.5", ":1.6")),
+        ];
+        let (to, told) = async_channel::unbounded();
+        let read = |msg: &Message| {
+            let (_, _, new) = msg.body().deserialize::<(String, String, String)>().ok()?;
+            new_owner(msg).map(|()| new)
+        };
+        let stream = Some(futures_lite::stream::iter(messages));
+        futures_lite::future::block_on(forward(stream, read, &to));
+        drop(to);
+        let told: Vec<String> = std::iter::from_fn(|| told.try_recv().ok()).collect();
+        assert_eq!(told, [":1.4", ":1.5", ":1.6"]);
     }
 }

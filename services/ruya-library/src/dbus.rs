@@ -762,8 +762,6 @@ impl LibraryIface {
         self.store_play_with(profile, key, app, all_profiles, temporary_guest)
     }
 
-    /// `ListItems`' rule: the games `profile` ("" is nobody) sees, `reading` while they may be
-    /// incomplete because a first read has not ended; `invalid` with none for a malformed id.
     /// `AppNames`: the title of each of `apps` that is in the library.
     fn names_of(&self, apps: &[String]) -> Result<HashMap<String, String>, Status> {
         if apps.len() > MAX_NAMES || !apps.iter().all(|id| ruya_flatpak::valid_app_id(id)) {
@@ -780,6 +778,8 @@ impl LibraryIface {
         Ok(named.collect())
     }
 
+    /// `ListItems`' rule: the games `profile` ("" is nobody) sees, `reading` while they may be
+    /// incomplete because a first read has not ended; `invalid` with none for a malformed id.
     pub fn list(&self, profile: &str, now: Instant) -> (Status, Vec<Dict>) {
         let choices = if profile.is_empty() {
             GameChoices::default()
