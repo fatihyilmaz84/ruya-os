@@ -1,0 +1,24 @@
+[package]
+name = "ruya-saves-format"
+description = "RuyaOS saves: the console's one reader of a save slot (ADR-066) and of a version's manifest (ADR-067), with their limits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-flatpak = { path = "../ruya-flatpak" }  # the app-id and commit grammar of a manifest
+ruya-fs = { path = "../ruya-fs" }  # every read below an app's folder or the store, never through a link
+ruya-ids = { path = "../ruya-ids" }  # the opaque id grammar and the plain-text rule
+ruya-play-format = { path = "../ruya-play-format" }  # text::check_plain, the rule of a slot's texts, and the one streaming SHA-256
+serde = { version = "1", features = ["derive"] }  # the manifest's keys (already in the tree)
+serde_json = "1"  # slot.json and manifest.json (already in the tree)
+
+[features]
+# A folder in memory for the tests of this crate and of ruya-saves-agent (`fixture`); a
+# dev-dependency feature only, never in an image binary.
+fixtures = []
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files::repo_file: the case files in api/saves
+tempfile = "3"  # the cases on a real folder (already in the tree)

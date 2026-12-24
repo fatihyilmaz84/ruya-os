@@ -531,7 +531,8 @@ Item {
                 { tag: "1080p", w: 1920, h: 1080, u: 1, text: 1248, cover: 702 },
                 { tag: "720p", w: 1280, h: 720, u: 2 / 3, text: 832, cover: 468 },
                 { tag: "2160p", w: 3840, h: 2160, u: 2, text: 1500, cover: 1404 },
-                { tag: "UI at 150 %", w: 1920, h: 1080, u: 1.5, text: 1700, cover: 620 },
+                { tag: "UI at 150 %", w: 1920, h: 1080, u: 1.5, text: 1700, cover: 620, rise: 60 },       // 40 u higher: past the scrim's end
+                { tag: "text to 75 % of the width", w: 1920, h: 1080, u: 1, text: 1440, cover: 702, rise: 40 / 3 },
                 { tag: "text at the bed's own top", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 376 },
                 { tag: "text lower than that", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 500 },
                 { tag: "text at y 254", w: 1920, h: 1080, u: 1, text: 1248, cover: 702, top: 254, rise: 122 },
@@ -634,13 +635,13 @@ Item {
                    where + ": " + got + ", wanted " + want)
         }
 
-        // `rise`: how far the text's top is over the bed's own.
-        function compareShade(image, art, rise, where) {
+        // `right`: the text's right end; `rise`: how far its top is over the bed's own.
+        function compareShade(image, art, right, rise, where) {
             const k = image.width / 1920        // the grab is in device pixels
             for (const x of [40, 408, 700, 1000, 1200, 1500, 1800]) {
                 for (const y of [60, 260, 341, 418, 500, 620, 702, 760, 1000]) {
                     const px = Math.floor(x * k), py = Math.floor(y * k)
-                    const want = ThemeMath.pageArtShaded(Theme, art, (px + 0.5) / image.width, 702 - (py + 0.5) / k, 1100 / 1920, rise)
+                    const want = ThemeMath.pageArtShaded(Theme, art, (px + 0.5) / image.width, 702 - (py + 0.5) / k, right / 1920, rise)
                     near(image.pixel(px, py), want, 2.5 / 255, where + " at " + x + "," + y)
                 }
             }
@@ -661,12 +662,17 @@ Item {
                 const image = grabImage(a)
                 image.save(shotsDir + "/page-artwork-bed-" + key + ".png")
                 const art = black ? tc.black : tc.white
-                compareShade(image, art, 0, key)
+                compareShade(image, art, 1100, 0, key)
                 a.textTop = 200
                 waitForRendering(a)
                 const higher = grabImage(a)
                 higher.save(shotsDir + "/page-artwork-bed-high-" + key + ".png")
-                compareShade(higher, art, 176, key + " with text from y 200")
+                compareShade(higher, art, 1100, 176, key + " with text from y 200")
+                a.textRight = 1700
+                waitForRendering(a)
+                const further = grabImage(a)
+                further.save(shotsDir + "/page-artwork-bed-far-" + key + ".png")
+                compareShade(further, art, 1700, 176, key + " with text to x 1700")
                 a.blockFocused = true
                 tryVerify(() => sharp(a).opacity === 0 && a.depth === 1, 3000)
                 waitForRendering(a)

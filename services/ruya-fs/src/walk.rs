@@ -54,12 +54,18 @@ pub struct Meta {
     pub dev: u64,
     pub ino: u64,
     pub links: u64,
+    /// The last change of the content (`st_mtime`; the file's owner may set it to anything) and of
+    /// the file at all (`st_ctime`, which only the kernel sets), in nanoseconds since 1970. With
+    /// `size` and `ino`: two looks that agree on all four saw the same bytes. Off Unix `changed`
+    /// is 0.
+    pub modified: i64,
+    pub changed: i64,
 }
 
 impl Meta {
     /// What `std` knows of an entry (`symlink_metadata`, so a link is a link). Off Unix there are
-    /// no blocks or inodes: the apparent size, no hard-link or mount handling (development hosts
-    /// only).
+    /// no blocks, inodes or change times: the apparent size, no hard-link or mount handling
+    /// (development hosts only).
     pub fn from_metadata(m: &std::fs::Metadata) -> Meta {
         let kind = if m.is_dir() {
             Kind::Dir
@@ -71,6 +77,7 @@ impl Meta {
             Kind::Other
         };
         let (bytes, dev, ino, links) = allocated(m);
+        let (modified, changed) = times(m);
         Meta {
             kind,
             bytes,
@@ -78,6 +85,8 @@ impl Meta {
             dev,
             ino,
             links,
+            modified,
+            changed,
         }
     }
 }
@@ -94,16 +103,51 @@ pub(crate) fn allocated(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
     (m.len(), 0, 0, 1)
 }
 
-/// The names in a directory. `skipped` counts those that cannot be represented (not UTF-8);
-/// `truncated` is set when the listing stopped early (more entries than the cap, or `stop`).
+/// One moment in nanoseconds since 1970; one too far away for the type is the nearest it has.
+#[cfg(unix)]
+pub(crate) fn nanos(secs: i64, nanos: i64) -> i64 {
+    secs.saturating_mul(1_000_000_000).saturating_add(nanos)
+}
+
+/// The last change of the content and of the file at all ([`Meta::modified`], [`Meta::changed`]).
+#[cfg(unix)]
+fn times(m: &std::fs::Metadata) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (
+        nanos(m.mtime(), m.mtime_nsec()),
+        nanos(m.ctime(), m.ctime_nsec()),
+    )
+}
+
+#[cfg(not(unix))]
+fn times(m: &std::fs::Metadata) -> (i64, i64) {
+    let since = m.modified().ok().and_then(|t| {
+        let since = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+        i64::try_from(since.as_nanos()).ok()
+    });
+    (since.unwrap_or(0), 0)
+}
+
+/// The names in a directory. `skipped` counts those that cannot be represented (not UTF-8): they are
+/// there. `failed` counts the entries that could not be read: whatever is there may be missing in
+/// `names`. `truncated` is set when the listing stopped early (more entries than the cap, or `stop`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     pub names: Vec<String>,
     pub skipped: usize,
+    pub failed: usize,
     pub truncated: bool,
 }
 
-/// A [`Listing`] of `entries` (not `.` and `..`), at most `max` of them (skipped names count),
+impl Listing {
+    /// Whether every entry of the directory was looked at: a name that is not in it is not there.
+    pub fn is_whole(&self) -> bool {
+        self.failed == 0 && !self.truncated
+    }
+}
+
+/// A [`Listing`] of `entries` (not `.` and `..`), at most `max` of them (skipped and failed ones
+/// count),
 /// looking at `stop` every [`CHECK_EVERY`] entries. The one cap every source uses: a directory
 /// with millions of entries is never read whole.
 pub fn list_capped(
@@ -125,7 +169,8 @@ pub fn list_capped(
         }
         match entry.map(std::ffi::OsString::into_string) {
             Ok(Ok(name)) => listing.names.push(name),
-            _ => listing.skipped += 1,
+            Ok(Err(_)) => listing.skipped += 1,
+            Err(_) => listing.failed += 1,
         }
     }
     listing
@@ -171,13 +216,23 @@ impl DirSource {
 
 impl ScanSource for DirSource {
     fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
-        self.root
-            .list(Path::new(dir), max, stop)
-            .map_err(|e| e.to_string())
+        ScanSource::list(&self.root, dir, max, stop)
     }
 
     fn stat(&self, path: &str) -> Result<Meta, String> {
-        self.root.stat(Path::new(path)).map_err(|e| e.to_string())
+        ScanSource::stat(&self.root, path)
+    }
+}
+
+/// The folder itself as a source, for a caller that also reads files below it (the saves agent):
+/// [`DirSource`] is the one for code that must not be able to.
+impl ScanSource for Dir {
+    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        Dir::list(self, Path::new(dir), max, stop).map_err(|e| e.to_string())
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        Dir::stat(self, Path::new(path)).map_err(|e| e.to_string())
     }
 }
 
@@ -210,6 +265,18 @@ pub struct Outcome {
     /// The first unreadable directory below the root, for one log line; the root itself
     /// unreadable is the walk's error.
     pub unreadable: Option<Unreadable>,
+    /// The path of the first entry that was listed but could not be looked at: gone since then, most
+    /// often.
+    pub unstated: Option<String>,
+}
+
+/// What the walk does with the second name of a file that has several (hard links).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Links {
+    /// Leaves it out: the bytes are on the disk once.
+    Once,
+    /// Visits it like the first.
+    Each,
 }
 
 struct Pending {
@@ -230,6 +297,31 @@ pub fn walk<S: ScanSource>(
     cancel: &AtomicBool,
     visit: &mut dyn FnMut(&[&str], &Meta),
 ) -> Result<Outcome, String> {
+    walk_links(source, now, root, limits, cancel, Links::Once, visit)
+}
+
+/// [`walk`] that visits every name of a hard-linked file: for a caller that copies the tree (a
+/// version of a game's data), where a name left out is a file lost.
+pub fn walk_every_name<S: ScanSource>(
+    source: &S,
+    now: &dyn Fn() -> Duration,
+    root: &str,
+    limits: &Limits,
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(&[&str], &Meta),
+) -> Result<Outcome, String> {
+    walk_links(source, now, root, limits, cancel, Links::Each, visit)
+}
+
+fn walk_links<S: ScanSource>(
+    source: &S,
+    now: &dyn Fn() -> Duration,
+    root: &str,
+    limits: &Limits,
+    cancel: &AtomicBool,
+    links: Links,
+    visit: &mut dyn FnMut(&[&str], &Meta),
+) -> Result<Outcome, String> {
     let started = now();
     let root_meta = source.stat(root)?;
     if root_meta.kind != Kind::Dir {
@@ -240,6 +332,7 @@ pub fn walk<S: ScanSource>(
         partial: false,
         cancelled: false,
         unreadable: None,
+        unstated: None,
     };
     let mut entries = 0usize;
     let mut seen: HashSet<(u64, u64)> = HashSet::new();
@@ -284,7 +377,7 @@ pub fn walk<S: ScanSource>(
                 continue;
             }
         };
-        if listing.skipped > 0 || listing.truncated {
+        if listing.skipped > 0 || !listing.is_whole() {
             out.partial = true;
         }
         // A listing cut short by cancel or the clock ends the walk (one that hit the cap ends at
@@ -304,6 +397,7 @@ pub fn walk<S: ScanSource>(
             let path = join(&dir.path, name);
             let Ok(meta) = source.stat(&path) else {
                 out.partial = true;
+                out.unstated.get_or_insert(path);
                 continue;
             };
             let mut rel: Vec<&str> = dir.rel.iter().map(String::as_str).collect();
@@ -313,7 +407,8 @@ pub fn walk<S: ScanSource>(
                 // Another mount is not this tree's content.
                 continue;
             }
-            if !is_dir && meta.links > 1 && !seen.insert((meta.dev, meta.ino)) {
+            let again = links == Links::Once && !is_dir && meta.links > 1;
+            if again && !seen.insert((meta.dev, meta.ino)) {
                 continue;
             }
             visit(&rel, &meta);

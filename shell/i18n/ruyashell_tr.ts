@@ -4337,29 +4337,29 @@ Bu geri alınamaz.</translation>
     <name>LaunchSplash</name>
     <message>
         <location filename="../qml/LaunchSplash.qml" line="+43"/>
-        <location line="+223"/>
+        <location line="+244"/>
         <source>Force quit</source>
         <translation>Zorla kapat</translation>
     </message>
     <message>
-        <location line="-223"/>
+        <location line="-244"/>
         <source>Wait at Home</source>
         <translation>Ana ekranda bekle</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+214"/>
+        <location line="+235"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-161"/>
-        <location line="+113"/>
+        <location line="-171"/>
+        <location line="+119"/>
         <source>%1 is not responding</source>
         <translation>%1 yanıt vermiyor</translation>
     </message>
     <message>
-        <location line="-112"/>
+        <location line="-118"/>
         <source>Force quitting %1</source>
         <translation>%1 zorla kapatılıyor</translation>
     </message>
@@ -4379,7 +4379,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kapanıyor</translation>
     </message>
     <message>
-        <location line="+112"/>
+        <location line="+118"/>
         <source>Force quitting %1…</source>
         <translation>%1 zorla kapatılıyor…</translation>
     </message>
@@ -4399,7 +4399,7 @@ Bu geri alınamaz.</translation>
         <translation>Başlıyor…</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Zorla kapatınca kaydedilmemiş ilerleme kaybolur.</translation>
     </message>
@@ -7802,7 +7802,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+537"/>
+        <location line="+526"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7825,7 +7825,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2835"/>
+        <location line="-2824"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7850,7 +7850,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1202"/>
+        <location line="+1191"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -7983,7 +7983,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+252"/>
+        <location line="+261"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -7993,12 +7993,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-316"/>
+        <location line="-325"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2745"/>
+        <location line="-2734"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8019,7 +8019,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1327"/>
+        <location line="+1316"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -8037,7 +8037,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+239"/>
+        <location line="+248"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>
@@ -9439,14 +9439,14 @@ Bu geri alınamaz.</translation>
         <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
-        <location line="+374"/>
+        <location line="+342"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-333"/>
+        <location line="-301"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>

@@ -1,11 +1,14 @@
 //! The image's units agree with ADR-048 A11.4 and A11.5 (RUY-1449, the RUY-1385 spike): gamedata
-//! may write the staging folder and nothing else it did not have, and may open the shell's drive
-//! mounts by path through the search ACL on /run/media/ruya-shell. The box art folder (RUY-1796):
+//! may write the staging folder and, since A42.3 (RUY-2233), the shell's drives, whose folders the
+//! group ruya-media may change, and may open the shell's drive mounts by path through the search
+//! ACL on /run/media/ruya-shell. The box art folder (RUY-1796):
 //! written by gamedata, read by the shell, seen by gamedata's fd door through a read-only view.
 
 use ruya_contract_test::unit_files::{one, repo_file, values};
 use ruya_gamedata::art::{ART_DIR, ART_VIEW_DIR};
 use ruya_gamedata::open::{LIMIT_NOFILE, VIEW_DIR};
+
+use ruya_gamedata::volume::MEDIA_DIR;
 
 const STAGING: &str = "/var/lib/ruyaos/romstage";
 
@@ -21,8 +24,12 @@ fn has_line(text: &str, want: &[&str]) -> bool {
 fn gamedata_writes_the_staging_folder_and_keeps_its_hardening() {
     let unit = repo_file("image/rootfs/usr/lib/systemd/system/ruya-gamedata.service");
     // Paths, not StateDirectory= (that would make a folder 0700 and cut the helper, or the
-    // shell, off): the staging folder and the box art folder (RUY-1796), nothing else.
-    assert_eq!(one(&unit, "ReadWritePaths"), format!("{STAGING} {ART_DIR}"));
+    // shell, off): the staging folder, the box art folder (RUY-1796) and the drives (RUY-2233, "-":
+    // the service also starts without the folder), nothing else.
+    assert_eq!(
+        one(&unit, "ReadWritePaths"),
+        format!("{STAGING} {ART_DIR} -{MEDIA_DIR}")
+    );
     let state = one(&unit, "StateDirectory");
     assert!(
         !state.contains("romstage") && !state.contains("romart"),
@@ -68,6 +75,41 @@ fn the_art_folder_is_writable_viewed_read_only_and_made_setgid_for_the_shell() {
         "the art folder: 2750 ruya-gamedata:ruya-shell"
     );
     assert_eq!(ruya_gamedata::art::ART_FILE_MODE, 0o640);
+}
+
+/// ADR-048 A42.3: whoever is in ruya-media may change the folders of a player's drive, so the group
+/// has the drive's mounter and the collection's service, and no unit takes it on.
+#[test]
+fn the_group_of_the_drives_has_the_shell_and_gamedata_alone() {
+    let sysusers = repo_file("image/rootfs/usr/lib/sysusers.d/ruyaos.conf");
+    let lines: Vec<&str> = sysusers
+        .lines()
+        .filter(|l| !l.starts_with('#') && l.contains("ruya-media"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "g ruya-media -",
+            "m ruya-shell ruya-media",
+            "m ruya-gamedata ruya-media"
+        ]
+    );
+    let units = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../image/rootfs/usr/lib/systemd/system");
+    let mut read = 0;
+    for file in std::fs::read_dir(units).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|e| e != "service") {
+            continue;
+        }
+        let unit = std::fs::read_to_string(&path).unwrap();
+        for key in ["Group", "SupplementaryGroups"] {
+            let groups = values(&unit, key).join(" ");
+            assert!(!groups.contains("ruya-media"), "{}", path.display());
+        }
+        read += 1;
+    }
+    assert!(read > 10, "the image's units were read");
 }
 
 #[test]

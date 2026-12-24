@@ -32,6 +32,14 @@ Roles of vm-roms-check.sh access (RUY-1449, ADR-048 A11.4 and A11.5), each as th
   stage-write <dir> <name>   as the import helper stages a file (umask 0027): WROTE <mode> <user> <group> or WROTE <errno>
   stage-read <dir> <name>    as ruya-gamedata reads a staged file and removes the job folder: READ ok <bytes>
                     then REMOVED ok, or READ <errno>
+Roles of vm-roms-check.sh drive-access (RUY-2233, ADR-048 A42.3):
+  drive-write <dir>   as ruya-gamedata changes a drive's folders (umask 0077): makes a folder and a file in it,
+                    renames the file, removes both: FOLDER <mode> <user> <group>, FILE <mode> <user> <group>,
+                    REOPEN ok|<errno> (the finished file opened for writing) and REMOVED ok, or ENDED <errno>
+  drive-refuses <user> <group> <dir> <file>   as root: opens <dir>, becomes the user (names or numbers, no other
+                    group) and tries on that descriptor to make a folder and a file and to open <file> for
+                    writing, to remove it and to read it: HANDED mkdir=.. create=.. write=.. unlink=.. read=..,
+                    each ok (read: ok and the first 16 bytes) or its errno
 Roles of vm-romfetch-check.sh:
   romfetch <request>...   request lines (without their newline), one after the other on one connection to the ROM
                     fetch helper (RUY-1423, ADR-048 A14, A35) at /run/ruya-romfetch.sock, as ruya-gamedata sends
@@ -889,6 +897,55 @@ def role_stage_read(path, name):
         print("REMOVED", code(e))
 
 
+def shown(fd):
+    st = os.fstat(fd)
+    return " ".join([oct(st.st_mode & 0o7777)[2:], *names(st.st_uid, st.st_gid)])
+
+
+def role_drive_write(path):
+    try:
+        os.umask(0o077)  # the unit's UMask
+        root = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.mkdir("ruya-check-write", 0o700, dir_fd=root)
+        folder = os.open("ruya-check-write", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+        print("FOLDER", shown(folder))
+        fd = os.open("new", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        os.write(fd, b"drive")
+        os.fsync(fd)
+        os.close(fd)
+        os.rename("new", "named", src_dir_fd=folder, dst_dir_fd=folder)
+        fd = os.open("named", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+        print("FILE", shown(fd))
+        os.close(fd)
+        print("REOPEN", err(lambda: os.close(os.open("named", os.O_WRONLY | os.O_NOFOLLOW, dir_fd=folder))))
+        os.unlink("named", dir_fd=folder)
+        os.close(folder)
+        os.rmdir("ruya-check-write", dir_fd=root)
+        print("REMOVED ok")
+    except OSError as e:
+        print("ENDED", code(e))
+
+
+def role_drive_refuses(user, group, path, name):
+    import grp
+    import pwd
+
+    uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
+    gid = int(group) if group.isdigit() else grp.getgrnam(group).gr_gid
+    root = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    tries = (
+        ("mkdir", lambda: os.mkdir("refused", dir_fd=root)),
+        ("create", lambda: os.open("refused.nes", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=root)),
+        ("write", lambda: os.open(name, os.O_WRONLY, dir_fd=root)),
+        ("unlink", lambda: os.unlink(name, dir_fd=root)),
+        ("read", lambda: os.read(os.open(name, os.O_RDONLY, dir_fd=root), 16)),
+    )
+    print("HANDED", " ".join(f"{word}={err(call)}" for word, call in tries))
+
+
 def main(a):
     if a[0] == "media-list":
         role_media_list(a[1])
@@ -900,6 +957,10 @@ def main(a):
         role_stage_write(a[1], a[2])
     elif a[0] == "stage-read":
         role_stage_read(a[1], a[2])
+    elif a[0] == "drive-write":
+        role_drive_write(a[1])
+    elif a[0] == "drive-refuses":
+        role_drive_refuses(*a[1:5])
     elif a[0] == "romimport":
         role_romimport(a[1], a[2], a[3:])
     elif a[0] == "romscan":

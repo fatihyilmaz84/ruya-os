@@ -46,14 +46,25 @@ FocusScope {
     readonly property bool animating: dotsAnimation.running || zoomAnimation.running
                                       || fadeAnimation.running || blurAnimation.running
     readonly property real zoom: art.scale
-    // The text block's place (RUY-1823): it stands `textBottom` above the bottom edge and is at most `textReserve` high: the title
-    // as laid out, a status line, the force-quit detail or the dots (never both: the dots stop when it is not responding), the
-    // gap, the Close / Force quit button, and the gaps of the column between them.
+    // The text block's place (RUY-1823): it stands `textBottom` above the bottom edge and has `textRoom` above that, up to the
+    // safe area's top + `spaceM` (04 §5 "Launch splash", Room). `textReserve` is the most it takes in any state: the title, a
+    // status line, the force-quit detail or the dots (never both: the dots stop when it is not responding), the gap, the Close /
+    // Force quit button, and the gaps of the column between them.
     readonly property real textBottom: height * Theme.safeArea + Theme.spaceXxxl * u
-    readonly property real textReserve: launchTitle.implicitHeight + launchStatus.implicitHeight
-                                        + Math.max(launchDetail.implicitHeight, dotRow.implicitHeight)
-                                        + Theme.spaceS * u + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight)
-                                        + 4 * column.spacing
+    readonly property real textRoom: height * (1 - Theme.safeArea) - Theme.spaceM * u - textBottom
+    readonly property real titleLine: titleMetrics.implicitHeight / Math.max(1, titleMetrics.lineCount)
+    readonly property real textReserve: {
+        const under = launchStatus.implicitHeight + Math.max(launchDetail.implicitHeight, dotRow.implicitHeight)
+                      + buttonGap.height + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight) + 4 * column.spacing
+        return under + Math.min(titleMetrics.implicitHeight, Math.max(textRoom - under, titleLine * Theme.typeDisplay / Theme.typeHero))
+    }
+    // Where what shows now has no room, the title gives way and nothing else: 1 is one line, 2 one line of `typeDisplay`.
+    readonly property int titleStep: {
+        let under = 0
+        for (const part of [launchStatus, launchDetail, dotRow, buttonGap, closeButton, forceQuitButton])
+            under += part.visible ? part.implicitHeight + column.spacing : 0
+        return titleMetrics.implicitHeight + under <= textRoom ? 0 : titleLine + under <= textRoom ? 1 : 2
+    }
     readonly property alias closeButton: closeButton
     readonly property alias forceQuitButton: forceQuitButton
     // The dots breathe while something is happening: not on a launch that is slow, not on a stuck close.
@@ -161,25 +172,31 @@ FocusScope {
         }
     }
 
-    // Left scrim for the text, bottom fade (as the Home hero, 04 §3.1).
-    Rectangle {
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: parent.width * 0.75
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.heroScrim }
-            GradientStop { position: 1.0; color: Theme.heroScrimClear }
-        }
-    }
-    Rectangle {
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: parent.height * 0.45
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.artCaptionFadeClear }
-            GradientStop { position: 1.0; color: Theme.artCaptionFade }
-        }
+    // The shade of Home's artwork (04 §5.7), so a launch and the way back do not change it, and the text bed under the words.
+    // The bed stands at the text block's tallest state and at the end of its longest line, so it does not move when lines and
+    // buttons come and go. A status line has the title in it at a third of the size: it is the longest only beside a title that
+    // does not fit on one line, and then the whole column counts.
+    HeroShade { anchors.fill: parent }
+    TextBed {
+        objectName: "launchBed"
+        u: splash.u
+        textRight: column.x + Math.max(titleMetrics.lineCount > 1 ? column.width : titleMetrics.contentWidth, Math.min(launchDetail.width, launchDetail.implicitWidth))
+        textTop: splash.height - splash.textBottom - splash.textReserve - ThemeMath.homeArt.titleLead * splash.u
     }
 
+    // Never drawn: the lines the title takes at its full size, up to two.
+    Text {
+        id: titleMetrics
+        visible: false
+        width: column.width
+        textFormat: Text.PlainText
+        text: splash.title
+        font.pixelSize: Theme.typeHero * splash.u
+        font.weight: Theme.weightBold
+        wrapMode: Text.WordWrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+    }
     Column {
         id: column
         anchors {
@@ -196,30 +213,29 @@ FocusScope {
             textFormat: Text.PlainText
             text: splash.title
             color: Theme.text
-            font.pixelSize: Theme.typeHero * splash.u
+            font.pixelSize: (splash.titleStep < 2 ? Theme.typeHero : Theme.typeDisplay) * splash.u
             font.weight: Theme.weightBold
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
+            wrapMode: splash.titleStep === 0 ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: splash.titleStep === 0 ? 2 : 1
             elide: Text.ElideRight
         }
-        Text {
+        NamedText {
             id: launchStatus
             objectName: "launchStatus"
             width: parent.width
-            textFormat: Text.PlainText
-            text: splash.offersForceQuit ? qsTr("%1 is not responding").arg(splash.title)
+            subject: splash.closing ? splash.title : ""
+            words: splash.offersForceQuit ? qsTr("%1 is not responding").arg(splash.title)
                   : splash.closing && splash.killing ? qsTr("Force quitting %1…").arg(splash.title)
                   : splash.closing ? qsTr("Closing %1…").arg(splash.title)
                   : splash.slow ? qsTr("Still starting…") : (splash.started ? qsTr("Starting…") : "")
             visible: text.length > 0
             color: Theme.text
             font.pixelSize: Theme.typeBody * splash.u
-            elide: Text.ElideRight
         }
         Text {
             id: launchDetail
             objectName: "launchDetail"
-            width: parent.width
+            width: splash.width * (1 - 2 * Theme.safeArea)      // past the column where its one line is longer (Turkish at 200 %)
             textFormat: Text.PlainText
             text: qsTr("Force quit loses unsaved progress.")
             visible: splash.offersForceQuit
@@ -249,7 +265,12 @@ FocusScope {
             }
         }
 
-        Item { width: 1; height: Theme.spaceS * splash.u; visible: closeButton.visible || forceQuitButton.visible }
+        Item {
+            id: buttonGap
+            implicitWidth: 1
+            implicitHeight: Theme.spaceS * splash.u
+            visible: closeButton.visible || forceQuitButton.visible
+        }
         SecondaryButton {
             id: closeButton
             objectName: "launchClose"

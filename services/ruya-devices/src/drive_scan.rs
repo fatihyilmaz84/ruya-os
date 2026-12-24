@@ -366,6 +366,8 @@ impl FakeTree {
             dev,
             ino,
             links: 1,
+            modified: 0,
+            changed: 0,
         }
     }
 
@@ -531,7 +533,7 @@ impl ScanSource for FakeTree {
                 let mut listing = Listing {
                     names: Vec::new(),
                     skipped,
-                    truncated: false,
+                    ..Listing::default()
                 };
                 for (i, name) in names.iter().enumerate() {
                     if i >= max || ((i + 1) % CHECK_EVERY == 0 && stop()) {
@@ -1230,8 +1232,7 @@ mod tests {
                 } else {
                     vec![]
                 },
-                skipped: 0,
-                truncated: false,
+                ..Listing::default()
             })
         }
         fn stat(&self, path: &str) -> Result<Meta, String> {
@@ -1247,6 +1248,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }
@@ -1306,6 +1309,7 @@ mod tests {
             drive: "/d".to_owned(),
             label: "STICK".to_owned(),
             filesystem: "exfat",
+            fs_uuid: String::new(),
             size_bytes: 16_000_000_000,
             free_bytes: 8_000_000_000,
             removable: true,
@@ -1516,6 +1520,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }
@@ -1667,6 +1673,8 @@ mod tests {
                 dev: 1,
                 ino: 1,
                 links: 1,
+                modified: 0,
+                changed: 0,
             })
         }
     }

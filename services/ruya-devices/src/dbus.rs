@@ -1436,6 +1436,9 @@ impl Udisks for DynUdisks {
     fn volumes(&self) -> Result<Vec<crate::storage::RawVolume>, String> {
         (**self).volumes()
     }
+    fn media_gid(&self) -> Option<u32> {
+        (**self).media_gid()
+    }
     fn mount(&self, id: &str, options: &str) -> Result<(), String> {
         (**self).mount(id, options)
     }
@@ -1489,31 +1492,31 @@ impl StorageIface {
     }
 }
 
+/// ListVolumes' record of a volume.
+pub fn volume_record(v: &storage::Volume) -> BTreeMap<String, OwnedValue> {
+    let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
+    [
+        ("id", own(Value::from(v.id.clone()))),
+        ("drive", own(Value::from(v.drive.clone()))),
+        ("label", own(Value::from(v.label.clone()))),
+        ("filesystem", own(Value::from(v.filesystem))),
+        ("fs_uuid", own(Value::from(v.fs_uuid.clone()))),
+        ("size_bytes", own(Value::from(v.size_bytes))),
+        ("free_bytes", own(Value::from(v.free_bytes))),
+        ("removable", own(Value::from(v.removable))),
+        ("mounted", own(Value::from(v.mounted))),
+        ("mount_point", own(Value::from(v.mount_point.clone()))),
+        ("read_only", own(Value::from(v.read_only))),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
+    .collect()
+}
+
 #[interface(name = "org.ruyaos.Devices1.Storage")]
 impl StorageIface {
     fn list_volumes(&self) -> Vec<BTreeMap<String, OwnedValue>> {
-        self.storage
-            .list()
-            .into_iter()
-            .map(|v| {
-                let own = |v: Value<'_>| OwnedValue::try_from(v).ok();
-                [
-                    ("id", own(Value::from(v.id.clone()))),
-                    ("drive", own(Value::from(v.drive.clone()))),
-                    ("label", own(Value::from(v.label.clone()))),
-                    ("filesystem", own(Value::from(v.filesystem))),
-                    ("size_bytes", own(Value::from(v.size_bytes))),
-                    ("free_bytes", own(Value::from(v.free_bytes))),
-                    ("removable", own(Value::from(v.removable))),
-                    ("mounted", own(Value::from(v.mounted))),
-                    ("mount_point", own(Value::from(v.mount_point.clone()))),
-                    ("read_only", own(Value::from(v.read_only))),
-                ]
-                .into_iter()
-                .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
-                .collect()
-            })
-            .collect()
+        self.storage.list().iter().map(volume_record).collect()
     }
 
     /// Total and free are read on every call (one syscall, still off the executor); apps and

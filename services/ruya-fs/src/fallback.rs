@@ -4,7 +4,7 @@
 //! Modes and folder flushes are Unix notions and do nothing here; links cannot be made.
 
 use crate::walk::Meta;
-use crate::{Found, Kind};
+use crate::{Found, Kind, Space};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
@@ -143,6 +143,18 @@ impl Dir {
 
     pub(crate) fn sync(&self) -> io::Result<()> {
         Ok(())
+    }
+
+    pub(crate) fn sync_file_system(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Unknown here: an error, never a guess.
+    pub(crate) fn space(&self) -> io::Result<Space> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{}: no statvfs off Linux", self.path.display()),
+        ))
     }
 }
 
