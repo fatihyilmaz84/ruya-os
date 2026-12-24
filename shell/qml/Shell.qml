@@ -2082,11 +2082,11 @@ FocusScope {
                 showB = !showB
             }
 
-            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1).
-            readonly property real scrimWidth: 0.75
+            // Left scrim for the text (and under the nav: barLight counts it), bottom fade for the rows (04 §3.1), and the bed
+            // under the words (04 §5.7). ThemeMath.homeShaded is their sum, for the contrast gate.
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                width: parent.width * heroArt.scrimWidth
+                width: parent.width * ThemeMath.homeArt.scrimClear
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: Theme.heroScrim }
@@ -2095,11 +2095,19 @@ FocusScope {
             }
             Rectangle {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: parent.height * 0.45
+                height: parent.height * (1 - ThemeMath.homeArt.fadeFrom)
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: Theme.artCaptionFadeClear }
                     GradientStop { position: 1.0; color: Theme.artCaptionFade }
                 }
+            }
+            HomeBed {
+                id: homeBed
+                objectName: "homeBed"
+                u: root.u
+                column: homeColumn
+                hero: heroBlock
+                blank: root.homeBlank && !root.homeEmpty
             }
         }
 
@@ -2116,7 +2124,7 @@ FocusScope {
     // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect, scrimmed }
     // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
     // and `box`: where that lies, in fractions of the screen (none: over all of it), so ArtPalette measures what is seen of it;
-    // `scrimmed`: Home's left scrim lies over it).
+    // `scrimmed`: Home's left scrim and text bed lie over it).
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
@@ -2144,7 +2152,8 @@ FocusScope {
         frame: root
         behind: root.trayBackground()
         wallpaperDim: wallpaperLayer.effectiveDim
-        scrimWidth: heroArt.scrimWidth
+        scrimWidth: ThemeMath.homeArt.scrimClear
+        bed: homeBed
     }
     // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own
     // glyph halo over busy art. The tray lies flat on the art; the nav's words and its bell take theirs in SectionNav.
@@ -2508,7 +2517,7 @@ FocusScope {
             anchors { left: parent.left; leftMargin: root.marginX }
             y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
             // Where it would rise into the top bar with the rows up, it fades out on the way.
-            opacity: homeColumn.heroFits ? 1 : 1 - homeColumn.lift
+            opacity: homeColumn.heroOpacityAt(homeColumn.lift)
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
             title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Nothing to show", "Home has no card because of what the player hid: every row, or the games and apps that a row would show") : (root.heroItem.title ?? "")

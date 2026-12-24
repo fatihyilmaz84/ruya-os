@@ -147,6 +147,13 @@ QtObject {
         bedClear: 502, bedSolid: 142,
         bedText: 326                                // the text's top these two are for; they move up with a higher one
     })
+    // The text bed's strength (TextBed, on a page and on Home): `past` how far right of the text's right end, as a share of the
+    // width, `below` how far under the text's top line, in design px.
+    function textBedAt(past, below) {
+        const part = v => Math.max(0, Math.min(1, v))
+        const s = pageArt
+        return s.shadeAlpha * part(1 - past / s.bedReach) * part((below + s.bedClear - s.bedText) / (s.bedClear - s.bedSolid))
+    }
     function pageArtVeil(background) { return Qt.rgba(background.r, background.g, background.b, 0.8) }
     // The colour of an artwork's pixel under that shade: `x` its place as a share of the width, `above` its height over the
     // cover's bottom, `textRight` the text's right end as a share of the width, `rise` how far the text's top is over
@@ -154,11 +161,28 @@ QtObject {
     function pageArtShaded(t, art, x, above, textRight, rise) {
         const part = v => Math.max(0, Math.min(1, v))
         const s = pageArt
-        const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, s.shadeAlpha * alpha)
+        const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
         const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b,
                               t.heroScrim.a * part((s.scrimClear - x) / (s.scrimClear - s.scrimSolid)))
-        const fade = ground(part((s.fadeClear - above) / (s.fadeClear - s.fadeSolid)))
-        const bed = ground(part((textRight + s.bedReach - x) / s.bedReach) * part((s.bedClear + rise - above) / (s.bedClear - s.bedSolid)))
+        const fade = ground(s.shadeAlpha * part((s.fadeClear - above) / (s.fadeClear - s.fadeSolid)))
+        const bed = ground(textBedAt(x - textRight, s.bedText + rise - above))
+        return over(bed, over(fade, over(scrim, art)))
+    }
+
+    // --- Home's artwork (04 §5.7, RUY-2218) ---
+
+    // The shade over it, as Shell draws it under the text bed. Shares of the screen.
+    readonly property var homeArt: ({
+        scrimClear: 0.75,       // the left-to-right `heroScrim`: clear from here on
+        fadeFrom: 0.55          // the bottom fade, `artCaptionFade` at the foot, starts here
+    })
+    // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `past` and `below` as
+    // textBedAt. `t` is a theme snapshot.
+    function homeShaded(t, art, x, y, past, below) {
+        const layer = (c, share) => Qt.rgba(c.r, c.g, c.b, c.a * Math.max(0, share))
+        const scrim = layer(t.heroScrim, 1 - x / homeArt.scrimClear)
+        const fade = layer(t.artCaptionFade, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
+        const bed = Qt.rgba(t.background.r, t.background.g, t.background.b, textBedAt(past, below))
         return over(bed, over(fade, over(scrim, art)))
     }
 

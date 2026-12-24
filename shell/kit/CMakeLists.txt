@@ -118,6 +118,7 @@ qt_add_qml_module(ruyakit
         qml/BlurredCopy.qml
         qml/FillImage.qml
         qml/PictureFade.qml
+        qml/TextBed.qml
         qml/PageArtwork.qml
         qml/CardFacts.qml
         qml/CardBase.qml

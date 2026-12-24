@@ -271,43 +271,12 @@ Item {
                 GradientStop { position: 1.0; color: shade.solid }
             }
         }
-        // The text bed. Without a shader (the software renderer, a build without ShaderTools) a gradient that is whole over
-        // its full height stands in: more shade than drawn, never less.
-        Item {
-            id: bed
+        // Text that starts higher than the bed is drawn for takes the whole bed up with it; lower text leaves it.
+        TextBed {
             objectName: "pageArtBed"
-            readonly property real solidX: artwork.textRight / Math.max(1, width)
-            readonly property real solidY: Math.min(1, (shade.sums.bedClear - shade.sums.bedSolid) * artwork.u / Math.max(1, height))
-            readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software && bedShader.status !== ShaderEffect.Error
-            // Text that starts higher than the bed is drawn for takes the whole vertical ramp up with it.
-            readonly property real rise: Math.max(0, artwork.coverBottom - shade.sums.bedText * artwork.u - artwork.textTop)
-            visible: artwork.textRight > 0
-            y: artwork.coverBottom - shade.sums.bedClear * artwork.u - rise
-            width: artwork.textRight + shade.sums.bedReach * parent.width
-            height: Math.max(0, parent.height - y)
-
-            ShaderEffect {
-                id: bedShader
-                objectName: "pageArtBedShader"
-                anchors.fill: parent
-                visible: bed.shaded
-                // Names are the uniforms of textbed.frag.
-                property real solidX: bed.solidX
-                property real solidY: bed.solidY
-                property color color: shade.solid
-                fragmentShader: "shaders/textbed.frag.qsb"
-            }
-            Rectangle {
-                objectName: "pageArtBedPlain"
-                anchors.fill: parent
-                visible: !bed.shaded
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: shade.solid }
-                    GradientStop { position: Math.min(1, bed.solidX); color: shade.solid }
-                    GradientStop { position: 1.0; color: shade.clear }
-                }
-            }
+            u: artwork.u
+            textRight: artwork.textRight
+            textTop: Math.min(artwork.textTop, artwork.coverBottom - shade.sums.bedText * artwork.u)
         }
     }
 

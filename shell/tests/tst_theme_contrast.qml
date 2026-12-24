@@ -55,6 +55,55 @@ Item {
             rows.push({ label: label, ratio: ThemeMath.contrast(fg, bg), min: min })
         }
 
+        // Home's words over the sharp artwork and its shade (04 §5.7, RUY-2218), at 1080p. Each box: [what, from x to the bed's
+        // right end, from and to below the bed's top line, what it lies on, floor]. `lines`: of the reason under the title.
+        function homeWords(t, lines) {
+            const more = lines > 0 ? 8 + 36 * lines : 0
+            const reason = lines > 0 ? [["reason", 96, 118, 118 + 36 * lines, null, 4.5]] : []
+            return [["title", 96, 0, 110, null, 3],
+                    ["Details", 250, 134 + more, 218 + more, t.glass, 4.5],
+                    ["focused Details", 96, 134 + more, 218 + more, t.focusFill, 4.5],
+                    ["row title", 120, 242 + more, 302 + more, null, 4.5],
+                    ["focused row title", 96, 242 + more, 302 + more, t.focusFill, 4.5]].concat(reason)
+        }
+        // Where the hero fades out in the rows, the row's title is all there is; the bed keeps its top line 134 above it.
+        function homeRowTitle(t) {
+            return [["row title alone", 120, 134, 194, null, 4.5], ["focused row title alone", 96, 134, 194, t.focusFill, 4.5]]
+        }
+        // The ground of the lowest contrast in one box, whatever the length of the text.
+        function homeWorst(t, art, top, box) {
+            let least = null
+            let low = 22
+            for (const right of [400, 600, 800, 1056]) {
+                for (let x = right; x >= box[1]; x -= 32) {
+                    for (let y = box[2]; y <= box[3]; y += 12) {
+                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, (x - right) / 1920, y)
+                        const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
+                        const ratio = ThemeMath.contrast(t.text, ground)
+                        if (ratio < low) {
+                            low = ratio
+                            least = ground
+                        }
+                    }
+                }
+            }
+            return least
+        }
+        function homeRows(rows, t, ends) {
+            const places = [["at rest", 428, homeWords(t, 0)], ["at rest with two lines of reason", 348, homeWords(t, 2)],
+                            ["in the rows", 214, homeWords(t, 0)], ["in the rows with a line of reason", 170, homeWords(t, 1)],
+                            ["in the rows at 125 %", 180, homeRowTitle(t)], ["in the rows at 150 %", 94, homeRowTitle(t)]]
+            for (let e = 0; e < ends.length; ++e) {
+                for (let p = 0; p < places.length; ++p) {
+                    for (let b = 0; b < places[p][2].length; ++b) {
+                        const box = places[p][2][b]
+                        row(rows, "Home's " + box[0] + " " + places[p][0] + " over " + ends[e][0] + " art", t.text,
+                            homeWorst(t, ends[e][1], places[p][1], box), box[5])
+                    }
+                }
+            }
+        }
+
         // Every measured pair of a theme (a snapshot object: Themes.snapshot(set) or a fixture).
         function rowsOf(t) {
             const rows = []
@@ -190,6 +239,8 @@ Item {
                 }
             }
 
+            homeRows(rows, t, ends)
+
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
                 for (let i = 0; i < ends.length; ++i) {
@@ -324,6 +375,7 @@ Item {
             paleGround.background = Qt.color("#606880")         // a ground too light to veil or shade white artwork
             verify(failures(paleGround).some(f => f.indexOf("artwork's veil") >= 0), "text on a veil that is too light")
             verify(failures(paleGround).some(f => f.indexOf("shaded artwork") >= 0), "text on a bed that is too light")
+            verify(failures(paleGround).some(f => f.indexOf("Home's") >= 0), "Home's words on it")
 
             const lightOnLight = Themes.snapshot(Themes.byKey("daylight"))
             lightOnLight.glass = Qt.color("#08ffffff")      // Daylight with its frosted glass nearly clear
