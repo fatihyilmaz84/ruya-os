@@ -13,11 +13,11 @@ use ruya_flatpak::scope::instance_scope;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
+use ruya_platform::manager::ManagerApps;
 use ruya_platform::mock::{
     sha1_hex, Scenario, ScenarioApp, ScenarioArt, ScenarioEntry, ScenarioMember,
     IMAGE_MANAGER_APPS, MOCK_BUS_NAME, MOCK_PATH,
 };
-use ruya_platform::roms_manage::ManagerApps;
 use ruya_platform::Status;
 use zbus::zvariant::OwnedValue;
 use zbus::Connection;

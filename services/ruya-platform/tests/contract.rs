@@ -17,11 +17,12 @@ use ruya_platform::gamedata::{
 };
 use ruya_platform::library1::{LibraryClient, LibraryRefusal, PlayApps, PlayWith};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
+use ruya_platform::record::Table;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
 use ruya_platform::roms_dbus::{request_record, BusFd, Dict, GameDataClient, RomsIface};
 use ruya_platform::roms_manage::{
-    ManagePending, Table, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, KEPT_KEYS, LOCATION_KEYS,
+    ManagePending, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, KEPT_KEYS, LOCATION_KEYS,
     MANAGE_REQUEST_KEYS, SETTINGS_KEYS,
 };
 use ruya_platform::roms_manage_dbus::{
@@ -524,7 +525,7 @@ fn block(file: &str, name: &str) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// A table of the door (`roms_manage::Table`) as (key, signature) pairs.
+/// A table of the door (`record::Table`) as (key, signature) pairs.
 fn pairs(table: Table) -> BTreeSet<(String, String)> {
     table
         .iter()

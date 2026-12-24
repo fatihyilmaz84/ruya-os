@@ -26,8 +26,8 @@ use crate::limits::{
     self, Buckets, CALLER_RATE, LAUNCH_RECORD_WAIT, MAX_APP_ID, MAX_CAPABILITY, MAX_IDENTIFIED,
     MAX_PROFILE_ID, MAX_ROM_ID, MAX_SCOPE,
 };
+use crate::manager::ManagerApps;
 use crate::registry::Registry;
-use crate::roms_manage::ManagerApps;
 use crate::store::{Choice, Choices, Store, WriteError, MAX_COVERS};
 use crate::Status;
 
@@ -120,10 +120,10 @@ pub struct Platform {
     /// (`capabilities::known_system`); `None` until [`Platform::with_systems`]: those keys are
     /// refused.
     systems: Option<Systems>,
-    /// The app ids the manager door admits (`roms_manage::ManagerApps`); empty until
+    /// The app ids the manager door admits (`manager::ManagerApps`); empty until
     /// [`Platform::with_manager_apps`]: then it admits nobody.
     manager_apps: ManagerApps,
-    /// What a manager app's extensions are compared with (`roms_manage::instance_keys_refusal`,
+    /// What a manager app's extensions are compared with (`manager::instance_keys_refusal`,
     /// ADR-048 A15 amendment (m).5); `None` until [`Platform::with_image_extensions`]: then the
     /// manager door admits nobody.
     image_extensions: Option<ImageExtensions>,
@@ -960,7 +960,7 @@ pub(crate) mod tests {
     use crate::capabilities::sample_systems;
     use crate::identity::fake::{FakeProcfs, FakeUsers, Process};
     use crate::lifecycle::{self, Lifecycle};
-    use crate::roms_manage::IMAGE_LAUNCH_COMMIT;
+    use crate::manager::IMAGE_LAUNCH_COMMIT;
     use std::time::Duration;
 
     pub const APP: &str = "org.example.Racer";
@@ -1010,13 +1010,13 @@ pub(crate) mod tests {
 
         /// A sandboxed caller of `app` instance `instance` of profile `p<n>`, launched by the
         /// console from the image's installation: its `.flatpak-info` is
-        /// `roms_manage::image_launch_info` (a launch record is the door's to get, `grant_launch`).
+        /// `manager::image_launch_info` (a launch record is the door's to get, `grant_launch`).
         pub fn app(&mut self, n: u32, app: &str, instance: &str) -> App {
             self.app_with(n, app, instance, &[])
         }
 
         /// As [`World::app`], with `changes` to its `[Instance]` keys (a key set to `Some(value)`,
-        /// removed with `None`; `roms_manage::image_launch_info`).
+        /// removed with `None`; `manager::image_launch_info`).
         pub fn app_with(
             &mut self,
             n: u32,
@@ -1028,7 +1028,7 @@ pub(crate) mod tests {
             self.apps.push(app.to_owned());
             let (uid, pid, fd) = (1000 + n, 5000 + self.next, 100 + self.next as i32);
             let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
-            let info = crate::roms_manage::image_launch_info(app, instance, changes);
+            let info = crate::manager::image_launch_info(app, instance, changes);
             self.procfs.pidfd(fd, &[pid as i32]);
             self.procfs.processes.insert(
                 pid,

@@ -11630,11 +11630,11 @@ grep -q '"org.ruyaos.Platform": {' "$here/../apps/rom-manager/org.ruyaos.RomMana
     && pass "platform imageinst: the extension's version and the apps' branch are the manifests'" || fail "platform imageinst: the extension ref or the apps' branch differ from the manifests"
 
 # The judge is the door's own rule (ADR-048 A15 amendment l.5): the script asks ruya-platform --check-instance and keeps
-# no expected string of its own; the binary answers with roms_manage::check_instance.
+# no expected string of its own; the binary answers with manager::check_instance.
 grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh" && ! grep -q 'usb-list' "$here/vm-platform-check.sh" \
     && grep -q 'check_instance(&info, image.as_ref())' "$here/../services/ruya-platform/src/main.rs" \
     && grep -q 'ImageExtensions::read(Path::new(IMAGE_ROOT), Path::new(RESERVED_REFS))' "$here/../services/ruya-platform/src/main.rs" && grep -q 'const CHECK_INSTANCE: &str = "--check-instance";' "$here/../services/ruya-platform/src/main.rs" \
-    && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
+    && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (manager::check_instance), no string of the script's own" \
     || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
 #@@ shared door-fake

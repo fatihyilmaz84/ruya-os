@@ -14,7 +14,7 @@
 //! `ruya-platform --check-instance` serves nothing: it reads a `.flatpak-info` on standard input
 //! (at most `ruya_keyfile::MAX_BYTES`), prints each `[Instance]` key the manager door's admission
 //! reads and the door's own verdict on them against the image's installation and reserved refs
-//! (`roms_manage::check_instance`; the launch record is not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
+//! (`manager::check_instance`; the launch record is not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
 //! amendment l.5).
 
 use std::error::Error;
@@ -31,10 +31,10 @@ use ruya_platform::dbus::{
 };
 use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::library1::{app_list, follow_library, LibraryClient};
+use ruya_platform::manager::{check_instance, ManagerApps, MANAGER_APPS_FILE};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
-use ruya_platform::roms_manage::{check_instance, ManagerApps, MANAGER_APPS_FILE};
 use ruya_platform::roms_manage_dbus::{follow_gamedata, watch_gamedata, RomsManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;

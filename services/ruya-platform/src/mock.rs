@@ -48,14 +48,14 @@ use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::library1::{DefaultApp, LibraryRefusal, PlayApps, PlayWith};
 use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
+use crate::manager::{
+    image_launch_extensions, image_launch_info, ManagerApps, IMAGE_LAUNCH_COMMIT,
+};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms::ArgValue;
 use crate::roms_dbus::{run_lookup, send_pending, BusFd, Dict, RomsIface};
-use crate::roms_manage::{
-    self, image_launch_extensions, image_launch_info, Announced, ManagerApps, IMAGE_LAUNCH_COMMIT,
-    INTERNAL,
-};
+use crate::roms_manage::{self, Announced, INTERNAL};
 use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
@@ -598,7 +598,7 @@ impl Processes for LinuxProcesses {
     }
 }
 
-/// The image's admission list of the manager door, the one source (`roms_manage::ManagerApps`):
+/// The image's admission list of the manager door, the one source (`manager::ManagerApps`):
 /// the mock admits what the image admits.
 pub const IMAGE_MANAGER_APPS: &str =
     include_str!("../../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
@@ -606,7 +606,7 @@ pub const IMAGE_MANAGER_APPS: &str =
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
 /// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
 /// image's systems and the image's manager apps, and the image extensions its launch records name
-/// (`roms_manage::image_launch_extensions`).
+/// (`manager::image_launch_extensions`).
 pub fn core(
     scenario: Arc<Instances>,
     processes: Box<dyn Processes>,
@@ -1634,7 +1634,7 @@ impl GameData for MockGameData {
 }
 
 /// The scenario's apps as Library1.InstalledApps would list them: each in the build its
-/// `.flatpak-info` names (`roms_manage::image_launch_info`), an app of the image.
+/// `.flatpak-info` names (`manager::image_launch_info`), an app of the image.
 fn installed_apps(scenario: &Instances) -> AppList {
     let apps: Apps = scenario
         .apps

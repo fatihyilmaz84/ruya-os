@@ -7,7 +7,7 @@
 # its profile and scope) from the image's own installation,
 # /usr/lib/ruyaos/flatpak/app/<id>/, with the image's runtime and the
 # console's context options only (ADR-048 A15.5 as amended by (l): the
-# [Instance] keys roms_manage::instance_keys_refusal reads). An app cannot
+# [Instance] keys manager::instance_keys_refusal reads). An app cannot
 # add itself: the file ships
 # with the image and updates with the OS. The developer mock reads this same
 # file (services/ruya-platform/src/mock.rs).
