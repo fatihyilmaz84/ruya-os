@@ -57,6 +57,7 @@ DBusGameDataBackend::DBusGameDataBackend(QObject *parent)
                   SLOT(onJobChanged(QString, QVariantMap)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("ImportAvailableChanged"), this,
                   SIGNAL(importAvailableChanged(bool)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("LocationsChanged"), this, SIGNAL(locationsChanged()));
 }
 
 void DBusGameDataBackend::onJobChanged(const QString &owner, const QVariantMap &job)
@@ -256,5 +257,36 @@ void DBusGameDataBackend::listLocations(quint64 call)
         if (status == QLatin1String("ok"))
             locations = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
         emit locationsFinished(call, status, locations);
+    });
+}
+
+void DBusGameDataBackend::locationDrives(quint64 call)
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("LocationDrives"));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        QList<QVariantMap> drives;
+        if (status == QLatin1String("ok"))
+            drives = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
+        emit locationDrivesFinished(call, status, drives);
+    });
+}
+
+void DBusGameDataBackend::addLocation(quint64 call, const QString &volume, const QString &owner)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("AddLocation"));
+    msg << volume << owner << QVariantMap();
+    // (s, s, s): the location, and a job that is always "" (it adds a new or an empty folder only).
+    ask(m_bus, this, msg, 3, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit addLocationFinished(call, status,
+                                 status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+    });
+}
+
+void DBusGameDataBackend::removeLocation(quint64 call, const QString &location)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("RemoveLocation"));
+    msg << location << QVariantMap();
+    ask(m_bus, this, msg, 1, [this, call](const QString &status, const QDBusMessage &) {
+        emit removeLocationFinished(call, status);
     });
 }

@@ -4,6 +4,7 @@
 #include "ProfileId.h"
 
 #include <QPair>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include <algorithm>
@@ -302,6 +303,9 @@ void MockGameDataBackend::reset()
     m_hasScan = false;
     m_scan = HeldScan();
     m_unplugged.clear();
+    m_drives.clear();
+    m_locations.clear();
+    m_locationCount = 0;
     m_free = 64 * 1024 * MiB;
     m_available = false;
     m_jobFailure.clear();
@@ -906,8 +910,119 @@ void MockGameDataBackend::listLocations(quint64 call)
                           {QStringLiteral("needs_system"), needsSystem},
                           {QStringLiteral("bytes"), bytes},
                           {QStringLiteral("free"), m_free}});
+        for (const DriveLocation &location : std::as_const(m_locations)) {
+            const bool present = m_drives.contains(location.volume);
+            const bool readOnly = m_drives.value(location.volume).toString() == QLatin1String("read-only");
+            locations.append({{QStringLiteral("id"), location.id},
+                              {QStringLiteral("name"), QStringLiteral("Mock drive")},
+                              {QStringLiteral("kind"), QStringLiteral("drive")},
+                              {QStringLiteral("present"), present},
+                              {QStringLiteral("read_only"), readOnly},
+                              {QStringLiteral("entries"), quint32(0)},
+                              {QStringLiteral("needs_system"), quint32(0)},
+                              {QStringLiteral("bytes"), quint64(0)},
+                              {QStringLiteral("free"), present && !readOnly ? 64 * 1024 * MiB : quint64(0)}});
+        }
     }
     later([this, call, status, locations] { emit locationsFinished(call, status, locations); });
+}
+
+void MockGameDataBackend::setDrives(const QVariantMap &drives)
+{
+    const QVariantMap before = std::exchange(m_drives, drives);
+    const bool changed = std::any_of(m_locations.cbegin(), m_locations.cend(), [&](const DriveLocation &l) {
+        return before.value(l.volume) != drives.value(l.volume);
+    });
+    if (changed)
+        announceLocations();
+}
+
+void MockGameDataBackend::announceLocations()
+{
+    QTimer::singleShot(0, this, [this] { emit locationsChanged(); });
+}
+
+const MockGameDataBackend::DriveLocation *MockGameDataBackend::locationOn(const QString &volume) const
+{
+    const auto it = std::find_if(m_locations.cbegin(), m_locations.cend(),
+                                 [&volume](const DriveLocation &l) { return l.volume == volume; });
+    return it == m_locations.cend() ? nullptr : &*it;
+}
+
+void MockGameDataBackend::locationDrives(quint64 call)
+{
+    m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("locationDrives")}});
+    const QString status = m_fault.isEmpty() ? QStringLiteral("ok") : m_fault;
+    QList<QVariantMap> drives;
+    if (status == QLatin1String("ok")) {
+        static const QStringList states = {QStringLiteral("read-only"), QStringLiteral("unsupported"), QStringLiteral("twin")};
+        for (auto it = m_drives.cbegin(); it != m_drives.cend(); ++it) {
+            const DriveLocation *location = locationOn(it.key());
+            const QString kind = it.value().toString();
+            const QString state = location ? QStringLiteral("added")
+                                           : states.contains(kind) ? kind : QStringLiteral("free");
+            drives.append({{QStringLiteral("volume"), it.key()},
+                           {QStringLiteral("location"), location ? location->id : QString()},
+                           {QStringLiteral("state"), state}});
+        }
+    }
+    later([this, call, status, drives] { emit locationDrivesFinished(call, status, drives); });
+}
+
+QString MockGameDataBackend::addStatus(const QString &volume, const QString &owner) const
+{
+    if (owner.isEmpty())
+        return QStringLiteral("not-allowed");
+    if (!validProfileId(owner) || volume.isEmpty() || volume.size() > 256)
+        return QStringLiteral("invalid-argument");
+    if (jobRunning())
+        return QStringLiteral("busy");
+    if (!m_drives.contains(volume))
+        return QStringLiteral("not-found");
+    if (locationOn(volume))
+        return QStringLiteral("ok");
+    const QString kind = m_drives.value(volume).toString();
+    if (kind != QLatin1String("free"))
+        return kind;
+    return m_locations.size() >= 16 ? QStringLiteral("limit-reached") : QStringLiteral("ok");
+}
+
+void MockGameDataBackend::addLocation(quint64 call, const QString &volume, const QString &owner)
+{
+    m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("addLocation")},
+                               {QStringLiteral("volume"), volume},
+                               {QStringLiteral("owner"), owner}});
+    const QString status = m_fault.isEmpty() ? addStatus(volume, owner) : m_fault;
+    QString location;
+    if (status == QLatin1String("ok")) {
+        if (!locationOn(volume)) {
+            m_locations.append({QStringLiteral("%1").arg(++m_locationCount, 32, 16, QLatin1Char('d')), volume});
+            announceLocations();
+        }
+        location = locationOn(volume)->id;
+    }
+    later([this, call, status, location] { emit addLocationFinished(call, status, location); });
+}
+
+void MockGameDataBackend::removeLocation(quint64 call, const QString &location)
+{
+    m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("removeLocation")},
+                               {QStringLiteral("location"), location}});
+    static const QRegularExpression locationId(QRegularExpression::anchoredPattern(QStringLiteral("[0-9a-f]{32}")));
+    QString status = m_fault;
+    if (status.isEmpty()) {
+        if (!locationId.match(location).hasMatch())
+            status = QStringLiteral("invalid-argument"); // "internal" included
+        else if (jobRunning())
+            status = QStringLiteral("busy");
+        else if (m_locations.removeIf([&location](const DriveLocation &l) { return l.id == location; }) == 0)
+            status = QStringLiteral("not-found");
+        else
+            status = QStringLiteral("ok");
+        if (status == QLatin1String("ok"))
+            announceLocations();
+    }
+    later([this, call, status] { emit removeLocationFinished(call, status); });
 }
 
 void MockGameDataBackend::restart()

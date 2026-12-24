@@ -15,6 +15,7 @@ Item {
     SignalSpy { id: countSpy; target: GameData; signalName: "countFinished" }
     SignalSpy { id: listSpy; target: GameData; signalName: "entriesFinished" }
     SignalSpy { id: systemsSpy; target: GameData; signalName: "systemCountsFinished" }
+    SignalSpy { id: changedSpy; target: GameData; signalName: "locationsChanged" }
 
     TestCase {
         id: tc
@@ -35,6 +36,21 @@ Item {
             countSpy.clear()
             listSpy.clear()
             systemsSpy.clear()
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            changedSpy.clear()
+        }
+
+        // GameData.<method>(args...) and its own answer: [status, value].
+        function ask(method, ...args) {
+            let reply = null
+            let call = -1
+            const done = (n, status, value) => { if (n === call) reply = [status, value] }
+            const answered = { listLocations: "locationsFinished" }[method] ?? method + "Finished"
+            GameData[answered].connect(done)
+            call = GameData[method](...args)
+            tryVerify(() => reply !== null, 2000, method + " answered")
+            GameData[answered].disconnect(done)
+            return reply
         }
 
         // The entries of the last list answer, by id.
@@ -270,6 +286,66 @@ Item {
             compare(listed(0).length, 0)
             compare(systemsSpy.signalArguments[0][1], "failed")
             compare(systemsSpy.signalArguments[0][2].length, 0)
+        }
+
+        // RUY-2235 (ADR-048 A42.1): a drive becomes a location of the collection, is asked again, leaves, comes back and is
+        // forgotten while it is away. Each change says locationsChanged once.
+        function test_a_drive_becomes_a_location_and_is_forgotten() {
+            signIn("p1", "1234")
+            GameData.mockSetDrives({ "vol-a": "free", "vol-b": "twin" })
+            const states = () => ask("locationDrives")[1].map(d => [d.volume, d.location, d.state].join(" "))
+            compare(states(), ["vol-a  free", "vol-b  twin"])
+            const [status, location] = ask("addLocation", "vol-a")
+            compare(status, "ok")
+            verify(/^[0-9a-f]{32}$/.test(location))
+            tryCompare(changedSpy, "count", 1)
+            compare(states()[0], "vol-a " + location + " added")
+            compare(ask("addLocation", "vol-a"), ["ok", location], "again: the same location")
+            const added = GameData.mockCalls().filter(c => c.op === "addLocation")
+            compare([added[0].volume, added[0].owner], ["vol-a", "p1"], "for the active profile")
+
+            const drive = () => ask("listLocations")[1].filter(l => l.kind === "drive")
+            compare(drive().map(l => [l.id, l.present, l.read_only]), [[location, true, false]])
+            GameData.mockSetDrives({})
+            tryCompare(changedSpy, "count", 2)
+            compare(drive()[0].present, false)
+            compare(states(), [], "a drive that is away is no row")
+            compare(ask("removeLocation", location)[0], "ok")
+            tryCompare(changedSpy, "count", 3)
+            compare(drive(), [])
+            compare(ask("removeLocation", location)[0], "not-found")
+            compare(ask("removeLocation", "internal")[0], "invalid-argument")
+        }
+
+        // What AddLocation refuses comes as the service's word, with no location and nothing changed.
+        function test_a_drive_that_cannot_be_a_location_data() {
+            return ["read-only", "unsupported", "twin", "no-space", "failed"].map(word => ({ tag: word }))
+        }
+        function test_a_drive_that_cannot_be_a_location(data) {
+            signIn("p1", "1234")
+            GameData.mockSetDrives({ "vol-a": data.tag })
+            compare(ask("addLocation", "vol-a"), [data.tag, ""])
+            compare(ask("addLocation", "vol-gone"), ["not-found", ""])
+            compare(ask("listLocations")[1].length, 1)
+            compare(changedSpy.count, 0)
+        }
+
+        function test_a_location_needs_a_player_and_a_restart_reads_them_again() {
+            GameData.mockSetDrives({ "vol-a": "free" })
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            compare(ask("addLocation", "vol-a"), ["not-allowed", ""])
+            compare(changedSpy.count, 0)
+            GameData.mockRestart()
+            tryCompare(changedSpy, "count", 1, 2000, "a new GameData1 may have other locations")
+        }
+
+        function signIn(id, pin) {
+            if (Profiles.activeProfile === id)
+                return
+            tryVerify(() => Profiles.profiles.length > 0)
+            Profiles.switchTo(id, pin)
+            tryCompare(Profiles, "activeProfile", id)
         }
     }
 }

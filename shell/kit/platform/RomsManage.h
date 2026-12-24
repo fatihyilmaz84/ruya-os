@@ -86,7 +86,9 @@ public:
 
     // Tests only, and only with the mock (otherwise no-ops; MockRomsManageBackend.h has the collection and
     // the rules). mockFire(event, value): "entries-changed" ({added, removed, changed}), "job-changed" (a
-    // ManageJob record), "locations-changed", "import-available" (a bool); false for an unknown event.
+    // ManageJob record), "locations-changed", "import-available" (a bool), "drive-location" ({state, ids}: a location on a
+    // drive, `state` "present", "read-only", "absent" or "none", that holds the entries `ids`, unavailable while it is
+    // absent; sends LocationsChanged); false for an unknown event.
     // mockRole(role): "admin" (default), "standard" or "guest"; false for another word. mockAdmit(false):
     // the rest of the gate shuts the caller out (another profile is active, the app is no listed manager
     // app, "roms.manage" is denied). mockFail(member, status): a member answers `status` until
