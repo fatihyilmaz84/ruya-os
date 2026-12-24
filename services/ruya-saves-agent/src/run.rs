@@ -70,9 +70,10 @@ fn room<F: Files>(
     day: &dyn Fn(i64) -> i64,
 ) -> Room {
     let entries: Vec<Entry> = versions.iter().filter_map(Stored::entry).collect();
+    let unread = store::unread(versions);
     Room {
         bytes: retention::sum(&entries),
-        stays: retention::plan(&entries, now, day, &BTreeSet::new()).stays(),
+        stays: retention::plan(&entries, unread, now, day, &BTreeSet::new()).stays(),
         full: store::is_full(store),
     }
 }
@@ -318,14 +319,12 @@ fn written<S: Store>(
                 true => Status::Empty,
                 false => Status::Ok,
             };
+            // A disk that cannot be measured may be low.
+            let room = matches!(is_low(store), Ok(false)).then_some(*room);
             Written {
                 status,
                 made,
-                // A disk that cannot be measured may be low.
-                cleared: match is_low(store) {
-                    Ok(false) => clear(store, id, versions, now, *room, &new),
-                    _ => Vec::new(),
-                },
+                cleared: clear(store, id, versions, now, room, &new),
                 full_new,
             }
         }
@@ -346,12 +345,13 @@ fn written<S: Store>(
             Status::Ok.into()
         }
         Request::Trim { room, .. } => {
-            if is_low(store)? {
-                return Ok(Run::Stopped(Status::NoSpace));
-            }
+            let (status, room) = match is_low(store)? {
+                true => (Status::NoSpace, None),
+                false => (Status::Ok, Some(*room)),
+            };
             Written {
-                cleared: clear(store, id, versions, now, *room, &BTreeSet::new()),
-                ..Status::Ok.into()
+                cleared: clear(store, id, versions, now, room, &BTreeSet::new()),
+                ..status.into()
             }
         }
     };
@@ -377,13 +377,14 @@ fn date_deletes<S: Store>(store: &S, app: &str, versions: &mut Vec<Stored>, now:
 }
 
 /// Keeps in the store whether an automatic run was refused for the app's room; `true` when that is new, so that
-/// the player is told once. A run that the disk stopped says nothing of the room.
+/// the player is told once. Only a run that made a version, and refused none for the room or the disk, shows
+/// that there is room again.
 fn remember_full<S: Store>(store: &S, app: &str, made: &[Made]) -> bool {
     let any = |status| made.iter().any(|one| one.status == status);
     let was = store::is_full(store);
     let kept = match (any(Status::SavesFull), was) {
         (true, false) => store.write(FULL, b""),
-        (false, true) if !any(Status::NoSpace) => store.remove(FULL),
+        (false, true) if any(Status::Ok) && !any(Status::NoSpace) => store.remove(FULL),
         _ => return false,
     };
     if let Err(e) = kept {
@@ -393,15 +394,16 @@ fn remember_full<S: Store>(store: &S, app: &str, made: &[Made]) -> bool {
     !was
 }
 
-/// The count of §3.3 over the app's `versions`, which lose what it clears, and then what is above `room`; none
-/// of those the run `made`. A version that cannot be removed stays and is counted no more, so that others
+/// Clears what §3.3 says of the app's `versions`, which lose it: the deletes whose days are over, what is above
+/// the count, and what is above `room`; without one (a low disk) the deletes alone. None of those the run
+/// `made`. A version that cannot be removed stays and is counted no more, so that others
 /// make the room.
 fn clear<S: Store>(
     store: &S,
     app: &str,
     versions: &mut Vec<Stored>,
     now: &Now,
-    room: u64,
+    room: Option<u64>,
     made: &BTreeSet<String>,
 ) -> Vec<String> {
     let mut cleared = Vec::new();
@@ -411,7 +413,8 @@ fn clear<S: Store>(
         for entry in &mut entries {
             entry.kept |= stuck.contains(&entry.id);
         }
-        let plan = retention::plan(&entries, now.known(), now.day, made);
+        let unread = store::unread(versions);
+        let plan = retention::plan(&entries, unread, now.known(), now.day, made);
         let gone = plan.clear(room);
         let known = stuck.len();
         for id in gone {

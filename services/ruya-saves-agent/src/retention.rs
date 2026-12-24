@@ -75,8 +75,11 @@ enum Search {
 }
 
 /// Of the versions of one game, newest first, the ones that hold a slot which a later version left out: for
-/// each such slot the newest that holds it, and the newest that has its last write of then.
-fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
+/// each such slot the newest that holds it, and the newest that has its last write of then. What the version
+/// with the number `unread` left out nobody knows: it may be any slot of those before it.
+fn needed<'a>(game: &[&'a Entry], unread: Option<u64>) -> BTreeSet<&'a str> {
+    let of_newer_format = game.iter().find(|v| v.reason.is_none()).map(|v| v.n);
+    let unread = unread.max(of_newer_format);
     let mut slots: HashMap<(SlotKind, &str), Search> = HashMap::new();
     let mut needed = BTreeSet::new();
     // A deleted version goes after 30 days, so it stands in for no other.
@@ -84,6 +87,7 @@ fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
     for version in versions {
         for held in version.slots {
             let search = slots.get(&(held.kind, held.slot.as_str())).copied();
+            let search = search.or((unread > Some(version.n)).then_some(Search::Any));
             let wanted = match search {
                 Some(Search::Any) => true,
                 Some(Search::LastWrite) => !held.previous,
@@ -108,8 +112,10 @@ fn needed<'a>(game: &[&'a Entry]) -> BTreeSet<&'a str> {
 
 /// What becomes of one app's versions.
 pub struct Plan<'a> {
-    /// These go, whatever room there is.
-    gone: BTreeSet<&'a str>,
+    /// Deletes whose days are over, and what goes with them: these go, also when the disk is low.
+    over: Vec<&'a Entry<'a>>,
+    /// These are above the count and go, whatever room there is.
+    uncounted: Vec<&'a Entry<'a>>,
     /// These go for room, in this order.
     clearable: Vec<&'a Entry<'a>>,
     /// These the console never clears.
@@ -134,21 +140,26 @@ impl Plan<'_> {
         sum(others.copied())
     }
 
-    /// The ids to clear: what goes anyway, then for a room of `room` bytes the oldest automatic versions of all games
-    /// until the rest fits.
-    pub fn clear(&self, room: u64) -> Vec<String> {
-        let mut gone = self.gone.clone();
-        let mut left = self
-            .stays()
-            .saturating_add(sum(self.clearable.iter().copied()));
-        for version in &self.clearable {
-            if left <= room {
-                break;
+    /// The ids to clear, oldest first, so that a run cut in the middle leaves the delete that takes the others with
+    /// it: the deletes that are over, what is above the count, then for a room of `room` bytes the oldest
+    /// automatic versions of all games until the rest fits. Without a `room` (a low disk) the first alone.
+    pub fn clear(&self, room: Option<u64>) -> Vec<String> {
+        let mut gone = self.over.clone();
+        if let Some(room) = room {
+            gone.extend(&self.uncounted);
+            let mut left = self
+                .stays()
+                .saturating_add(sum(self.clearable.iter().copied()));
+            for version in &self.clearable {
+                if left <= room {
+                    break;
+                }
+                left -= version.bytes;
+                gone.push(version);
             }
-            left -= version.bytes;
-            gone.insert(&version.id);
         }
-        gone.into_iter().map(str::to_owned).collect()
+        gone.sort_by_key(|v| v.n);
+        gone.into_iter().map(|v| v.id.clone()).collect()
     }
 }
 
@@ -167,8 +178,13 @@ impl Plan<'_> {
 /// Never cleared, but for the delete of all: a kept version, a game's newest version from a normal end or
 /// its newest automatic one when it has none, and the newest that holds a slot which a later one left out.
 /// They stay beside the counted ones. Nor does one in `made` go, which this run made.
+///
+/// `unread` is the highest number of a version whose manifest cannot be read, of whichever game. It counts as
+/// if it had left out every slot that a version before it holds, and as played after a delete of all before
+/// it: that delete and what goes with it wait until it can be read or is deleted.
 pub fn plan<'a>(
     versions: &'a [Entry<'a>],
+    unread: Option<u64>,
     now: Option<i64>,
     day: &dyn Fn(i64) -> i64,
     made: &BTreeSet<String>,
@@ -184,18 +200,19 @@ pub fn plan<'a>(
             && now.is_some_and(|now| v.is_old(now))
             && !undated.contains(&v.id)
     };
-    let mut gone: BTreeSet<&str> = BTreeSet::new();
-    let mut clearable: Vec<&Entry> = Vec::new();
+    let (mut over, mut uncounted, mut clearable) = (Vec::new(), Vec::new(), Vec::new());
     for game in games.values_mut() {
         game.sort_by(|a, b| (b.n, &b.id).cmp(&(a.n, &a.id)));
-        let over = game.iter().filter(|v| is_over(v));
-        gone.extend(over.map(|v| v.id.as_str()));
         let automatic: Vec<&Entry> = game.iter().copied().filter(|v| v.is_automatic()).collect();
-        if game.first().is_some_and(|v| v.all && is_over(v)) {
-            gone.extend(automatic.iter().map(|v| v.id.as_str()));
+        let of_all = game.first().filter(|v| v.all && is_over(v));
+        let waits = of_all.filter(|v| unread > Some(v.n)).map(|v| v.n);
+        let its_days_are_over = |v: &&Entry| is_over(v) && waits != Some(v.n);
+        over.extend(game.iter().copied().filter(its_days_are_over));
+        if of_all.is_some() && waits.is_none() {
+            over.extend(automatic);
             continue;
         }
-        let mut stay = needed(game);
+        let mut stay = needed(game, unread);
         let good = game.iter().find(|v| v.reason == Some(Reason::Played));
         let good = good.or(automatic.first());
         stay.extend(good.map(|v| v.id.as_str()));
@@ -215,19 +232,18 @@ pub fn plan<'a>(
             if counted.contains(id) {
                 clearable.push(version);
             } else {
-                gone.insert(id);
+                uncounted.push(version);
             }
         }
     }
     clearable.sort_by(|a, b| (a.n, &a.id).cmp(&(b.n, &b.id)));
-    let may_go: BTreeSet<&str> = clearable.iter().map(|v| v.id.as_str()).collect();
-    let stays = versions.iter().filter(|v| {
-        let id = v.id.as_str();
-        !gone.contains(id) && !may_go.contains(id)
-    });
+    let may_go = over.iter().chain(&uncounted).chain(&clearable);
+    let may_go: BTreeSet<&str> = may_go.map(|v| v.id.as_str()).collect();
+    let stays = versions.iter().filter(|v| !may_go.contains(v.id.as_str()));
     Plan {
         stays: stays.collect(),
-        gone,
+        over,
+        uncounted,
         clearable,
     }
 }
@@ -278,7 +294,7 @@ mod tests {
         need: u64,
     ) -> Vec<String> {
         let room = sum(versions).saturating_sub(need);
-        plan(versions, now, day, &BTreeSet::new()).clear(room)
+        plan(versions, None, now, day, &BTreeSet::new()).clear(Some(room))
     }
 
     /// The numbers of the versions that stay.
@@ -448,6 +464,76 @@ mod tests {
             (version.slots, version.left_out) = (&other, &[]);
         }
         assert_eq!(stay(&versions, u64::MAX), [9]);
+    }
+
+    /// The first has slot a, the second a and b, the third left b out: with a third that cannot be read
+    /// nobody knows that, nor of which game it is.
+    #[test]
+    fn what_cannot_be_read_may_have_left_out_any_slot() {
+        let (a, both) = ([held("a", false)], [held("a", false), held("b", false)]);
+        let lost = [name("b")];
+        let mut versions = vec![
+            entry(1, 2, Reason::Played),
+            entry(2, 1, Reason::Crashed),
+            entry(3, 0, Reason::Played),
+        ];
+        versions[0].slots = &a;
+        versions[1].slots = &both;
+        (versions[2].slots, versions[2].left_out) = (&a, &lost);
+        let gone = |versions: &[Entry], unread| {
+            plan(versions, unread, Some(NOW), &day, &BTreeSet::new()).clear(Some(0))
+        };
+        assert_eq!(gone(&versions, None), ["v001"]);
+        assert_eq!(gone(&versions[..2], None), ["v002"], "the good one stays");
+        assert_eq!(gone(&versions[..2], Some(3)), Vec::<String>::new());
+        // One before it says nothing of it.
+        assert_eq!(gone(&versions[..2], Some(1)), ["v002"]);
+        // One of a newer format is of a game that is known.
+        let mut newer = versions.clone();
+        (newer[2].reason, newer[2].slots, newer[2].left_out) = (None, &[], &[]);
+        assert_eq!(gone(&newer, None), Vec::<String>::new());
+        newer[2].game = Some("other".to_owned());
+        assert_eq!(gone(&newer, None), ["v002"]);
+    }
+
+    /// Played again after a delete of all, by a version that cannot be read: what would stay then waits.
+    #[test]
+    fn a_delete_of_all_waits_for_what_cannot_be_read() {
+        let mut versions = played(&[40, 40]);
+        versions.push(entry(3, 30, Reason::Deleted));
+        versions[2].all = true;
+        let gone = |versions: &[Entry], unread, room| {
+            plan(versions, unread, Some(NOW), &day, &BTreeSet::new()).clear(room)
+        };
+        for room in [None, Some(u64::MAX)] {
+            assert_eq!(gone(&versions, Some(4), room), Vec::<String>::new());
+            assert_eq!(gone(&versions, Some(2), room), ["v001", "v002", "v003"]);
+        }
+        // The delete of one slot takes nothing with it, so it need not wait.
+        versions[2].all = false;
+        assert_eq!(gone(&versions, Some(4), None), ["v003"]);
+    }
+
+    /// Oldest first by the number and not by the name, so that a run cut in the middle leaves the delete
+    /// which takes the others with it. Without a room it is the only thing that goes.
+    #[test]
+    fn a_delete_of_all_goes_last() {
+        let mut versions = played(&[40, 40, 40]);
+        versions.push(entry(11, 30, Reason::Deleted));
+        versions[3].all = true;
+        (versions[1].n, versions[2].n) = (9, 10);
+        versions
+            .iter_mut()
+            .for_each(|v| v.id = format!("{}-a", v.n));
+        let mut other = played(&[47, 46, 45, 44, 43, 42, 41]);
+        for v in &mut other {
+            (v.game, v.id) = (None, format!("{}-b", v.n));
+        }
+        versions.extend(other);
+        let gone = |now, room| plan(&versions, None, now, &day, &BTreeSet::new()).clear(room);
+        assert_eq!(gone(Some(NOW), None), ["1-a", "9-a", "10-a", "11-a"]);
+        assert_eq!(gone(Some(NOW), Some(0)).len(), 4 + 6);
+        assert_eq!(gone(None, None), Vec::<String>::new());
     }
 
     #[test]
@@ -687,7 +773,8 @@ mod tests {
     }
 
     /// One game with slots that break, get well, are played and removed, whatever the clock says: a slot
-    /// that is damaged now is in the versions as the newest write that was ever copied.
+    /// that is damaged now is in the versions as the newest write that was ever copied. In some runs one or two
+    /// manifests cannot be read, or are of a newer format.
     #[test]
     fn a_damaged_slot_is_never_cleared_from_every_version() {
         const NAMES: [&str; 3] = ["a", "b", "c"];
@@ -699,7 +786,8 @@ mod tests {
             Damaged,
         }
         let mut roll = dice();
-        for round in 0..1_500 {
+        let mut only_the_unread_said_so = 0;
+        for round in 0..3_000 {
             let mut slots = [State::Absent; NAMES.len()];
             // The newest version with each slot's last write, and with any write of it, since it was there.
             let mut last = [None; NAMES.len()];
@@ -733,7 +821,7 @@ mod tests {
                 }
                 contents.insert(n, (holds, lost));
                 times.insert(n, roll(60) as i64);
-                let versions: Vec<Entry> = contents
+                let mut versions: Vec<Entry> = contents
                     .iter()
                     .map(|(n, (holds, lost))| Entry {
                         slots: holds,
@@ -741,9 +829,33 @@ mod tests {
                         ..entry(*n, times[n], Reason::Played)
                     })
                     .collect();
+                // The newest ones more often: their slots are the ones that count now.
+                let mut hidden: Vec<Entry> = Vec::new();
+                for _ in 0..[0, 0, 1, 2][roll(4) as usize] {
+                    let last = versions.len() as u64;
+                    if last > 0 {
+                        let back = roll(last).min(roll(last));
+                        hidden.push(versions.remove((last - 1 - back) as usize));
+                    }
+                }
+                let mut unread = hidden.iter().map(|v| v.n).max();
+                if roll(3) == 0 {
+                    for v in hidden.drain(..) {
+                        versions.push(Entry {
+                            reason: None,
+                            slots: &[],
+                            left_out: &[],
+                            ..v
+                        });
+                    }
+                    unread = None;
+                }
                 let now = (roll(4) > 0).then_some(NOW);
                 let need = [0, 0, roll(200), u64::MAX][roll(4) as usize];
-                let gone = clear(&versions, now, &day, need);
+                let room = Some(sum(&versions).saturating_sub(need));
+                let of = |unread| plan(&versions, unread, now, &day, &BTreeSet::new()).clear(room);
+                let gone = of(unread);
+                only_the_unread_said_so += usize::from(gone != of(None));
                 let gone: Vec<u64> = versions
                     .iter()
                     .filter(|v| gone.contains(&v.id))
@@ -761,5 +873,6 @@ mod tests {
                 contents.retain(|n, _| !gone.contains(n));
             }
         }
+        assert!(only_the_unread_said_so > 500, "{only_the_unread_said_so}");
     }
 }

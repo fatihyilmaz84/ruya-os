@@ -123,6 +123,12 @@ pub fn versions<F: Files>(store: &F, app: &str) -> io::Result<(Vec<Stored>, Seen
     Ok((found, seen))
 }
 
+/// The highest number of a version whose manifest cannot be read ([`crate::retention::plan`]).
+pub fn unread(versions: &[Stored]) -> Option<u64> {
+    let damaged = versions.iter().filter(|v| v.found == Found::Damaged);
+    damaged.map(|v| v.n).max()
+}
+
 /// The version `id`; `None` without a manifest: no version, but what a cut run left ([`sweep`]).
 fn read<F: Files>(store: &F, app: &str, id: &str) -> Option<Stored> {
     let n = version_number(id)?;

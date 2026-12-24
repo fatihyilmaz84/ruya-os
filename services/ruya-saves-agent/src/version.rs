@@ -206,7 +206,8 @@ fn attempt<S: Store>(
             return Err(Stop::With(Status::NoSpace));
         }
         let entries: Vec<Entry> = versions.iter().filter_map(Stored::entry).collect();
-        let plan = retention::plan(&entries, now.known(), now.day, wanted.made);
+        let unread = store::unread(versions);
+        let plan = retention::plan(&entries, unread, now.known(), now.day, wanted.made);
         if plan.stays_beside_any() > wanted.room {
             // Whatever the copies turn out to be: they need not be made.
             return Err(Stop::With(Status::SavesFull));
@@ -272,8 +273,8 @@ pub fn mark<S: Store>(store: &S, app: &str, id: &str, kept: bool) -> Result<(), 
     })
 }
 
-/// Whether the disk has too little free for an automatic version. Then nothing is cleared either: the old
-/// versions share their bytes with the app's files, so that may free nothing.
+/// Whether the disk has too little free for an automatic version. Then none is cleared for the count or the room
+/// either: the old versions share their bytes with the app's files, so that may free nothing.
 pub fn is_low<S: Store>(store: &S) -> io::Result<bool> {
     Ok(store.space()?.free < MIN_FREE)
 }
@@ -286,7 +287,8 @@ fn has_room(versions: &[Stored], one: &Stored, wanted: &Wanted, now: &Now) -> bo
         .collect();
     let mut made = wanted.made.clone();
     made.insert(one.id.clone());
-    retention::plan(&entries, now.known(), now.day, &made).stays() <= wanted.room
+    let unread = store::unread(versions);
+    retention::plan(&entries, unread, now.known(), now.day, &made).stays() <= wanted.room
 }
 
 /// What became of the copies of a version.

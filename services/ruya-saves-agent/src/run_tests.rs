@@ -674,7 +674,7 @@ fn the_new_version_is_whole_before_an_old_one_goes() {
 /// Less than 2 GiB free: the old versions share their bytes with the game, so clearing them may free
 /// nothing.
 #[test]
-fn a_low_disk_clears_nothing() {
+fn a_low_disk_clears_nothing_for_the_count_or_the_room() {
     let (app, filled, _) = five();
     save(&app, "save", "main", "slot1", 8, "123");
     let low = || FakeStore::on(&filled.seen).with_space(1_000 * GIB, 2 * GIB - 1);
@@ -697,6 +697,39 @@ fn a_low_disk_clears_nothing() {
 }
 
 /// After a power cut the save may be torn: the last version from a normal end stays, however many follow.
+/// What the player deleted goes after its 30 days on a low disk too, with what goes with it, and nothing else.
+#[test]
+fn a_low_disk_does_not_stop_the_30_days() {
+    let app = one_save();
+    let filled = FakeStore::new();
+    ask(&filled, &app, &played(), NOON);
+    save(&app, "save", "main", "slot1", 3, "three");
+    let answer = ask(&filled, &app, &played(), NOON);
+    as_deleted(&filled, &answer, Some(NOON));
+    for n in 1..8 {
+        save(&app, "save", "other", "slot1", n, "123");
+        let other = version(r#""reason":"played","game":"other""#);
+        ask_by(&filled, &app, &other, NOON, false);
+    }
+    save(&app, "save", "other", "slot1", 8, "123");
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let of_other = version(r#""reason":"played","game":"other""#);
+    for (request, statuses) in [(trim, vec![]), (of_other, vec!["no-space"])] {
+        for (days, trusted, left) in [(29, true, 9), (90, false, 9), (30, true, 7)] {
+            let store = FakeStore::on(&filled.seen).with_space(1_000 * GIB, 2 * GIB - 1);
+            let answer = ask_by(&store, &app, &request, NOON + days * DAY, trusted);
+            match statuses.is_empty() {
+                true => assert_eq!(answer["status"], "no-space"),
+                false => assert_eq!(made(&answer), statuses),
+            }
+            let there = numbers(&answer);
+            assert_eq!(there.len(), left, "{request} on day {days}: {answer}");
+            assert_eq!(there.contains(&1), left == 9);
+            assert_eq!(answer["cleared"].as_array().map(Vec::len), Some(9 - left));
+        }
+    }
+}
+
 #[test]
 fn a_version_found_at_sign_in_is_not_a_good_one() {
     let app = one_save();
@@ -755,6 +788,30 @@ fn the_player_is_told_once_that_the_room_is_full() {
         // Nor does a low disk say anything of the room.
         let low = FakeStore::on(&store.seen).with_space(1_000 * GIB, 0);
         assert_eq!(state(&run(&low, 0)), (true, false));
+        // Nor does a run that made nothing, whatever the reason.
+        let unchanged = FakeStore::on(&store.seen);
+        assert_eq!(state(&run(&unchanged, ROOM)), (false, false));
+        unchanged.seen.file("full", b"");
+        let again = ask(&unchanged, &app, &in_room("played", ROOM), NOON);
+        assert_eq!(
+            (made(&again), state(&again)),
+            (vec!["unchanged"], (true, false))
+        );
+        let failed = FakeStore::on(&store.seen).copies_fail(ErrorKind::Other);
+        let answer = run(&failed, ROOM);
+        assert_eq!(
+            (made(&answer), state(&answer)),
+            (vec!["failed"], (true, false))
+        );
+        let json = "data/saves/main/slot1/slot.json";
+        app.close(json);
+        let answer = ask(&store, &app, &in_room("played", ROOM), NOON);
+        assert_eq!(
+            (made(&answer), state(&answer)),
+            (vec!["damaged"], (true, false))
+        );
+        app.mend(json);
+        assert_eq!(state(&run(&store, 0)), (true, false), "not told again");
         // The kept ones make the room bigger for the next round.
         for id in store.safe_versions().iter().filter(|m| m.kept) {
             let id = folder(&store, id.n).replace("versions/", "");
@@ -1322,6 +1379,38 @@ fn the_only_whole_copy_of_a_slot_stays() {
         save(&app, "save", "main", "slot1", 3, "three");
         let last = ask(&store, &app, &played(), NOON + 9 * DAY);
         assert_eq!(last["versions"].as_array().map(Vec::len), Some(5));
+    }
+}
+
+/// The newest version left slot1 out, and only its manifest says so. While that cannot be read the last whole
+/// copy of slot1 stays, in a `trim` and in a run that makes a version of another game.
+#[test]
+fn the_only_whole_copy_stays_when_a_manifest_cannot_be_read() {
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot2", 1, "one");
+    let store = FakeStore::new();
+    ask(&store, &app, &in_room("played", ROOM), NOON);
+    save(&app, "save", "main", "slot1", 1, "only");
+    save(&app, "save", "main", "slot2", 2, "two");
+    ask(&store, &app, &in_room("crashed", ROOM), NOON);
+    app.file("data/saves/main/slot1/data-1", b"ONLY");
+    save(&app, "save", "main", "slot2", 3, "three");
+    let answer = ask(&store, &app, &in_room("played", ROOM), NOON);
+    assert_eq!(numbers(&answer), [3, 2, 1]);
+    assert_eq!(answer["versions"][0]["slots_left_out"], 1);
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","room":0}}"#);
+    let of_other = version(r#""reason":"kept","game":"other""#).replace(&ROOM.to_string(), "0");
+    save(&app, "save", "other", "slot1", 1, "1");
+    for request in [trim, of_other] {
+        let store = FakeStore::on(&store.seen);
+        let newest = format!("{}/manifest.json", folder(&store, 3));
+        store.seen.close(&newest);
+        let answer = ask(&store, &app, &request, NOON);
+        assert_eq!(answer["status"], "ok", "{request}");
+        assert!(numbers(&answer).contains(&2), "{request}: {answer}");
+        store.seen.mend(&newest);
+        let answer = ask(&store, &app, &request, NOON);
+        assert!(numbers(&answer).ends_with(&[3, 2]), "{request}: {answer}");
     }
 }
 

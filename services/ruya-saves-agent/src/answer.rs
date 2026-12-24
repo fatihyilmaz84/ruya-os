@@ -28,7 +28,7 @@ pub enum Status {
     Changed,
     /// No slot of the game is whole.
     Damaged,
-    /// The disk is full or has less than 2 GiB free: no automatic version, and nothing is cleared.
+    /// The disk is full or has less than 2 GiB free: no automatic version, and none is cleared for the count or the room.
     NoSpace,
     /// What is never cleared of the app's versions and the new one are more than its room.
     SavesFull,
