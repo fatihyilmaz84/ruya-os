@@ -3,12 +3,15 @@
 //!   the case files of `api/saves/cases`;
 //! - [`manifest`]: what a version in the profile's store says of itself (§3);
 //! - [`names`]: the grammar of a game's, a slot's and a file's name;
+//! - [`request`] and [`answer`]: what a run of `ruya-saves-agent` is asked and prints (§4.1), one type for the
+//!   agent and for `ruya-saves`, each checked again by the one that reads it;
 //! - [`limits`]: every number of the two formats and of the store, the ones 08 gives;
 //! - [`files`]: the reads both need, by name below an open folder.
 //!
 //! Everything read here was written by a sandboxed app, or can have been changed by code that runs
 //! as the profile. No reader panics on it, follows a link or takes more than its limit.
 
+pub mod answer;
 pub mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixture;
@@ -16,6 +19,7 @@ mod json;
 pub mod limits;
 pub mod manifest;
 pub mod names;
+pub mod request;
 pub mod slot;
 
 #[cfg(test)]

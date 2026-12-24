@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use ruya_fs::Space;
+use ruya_saves_format::answer::read_list;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
 use ruya_saves_format::manifest::{parse, Found, Manifest, Reason, Root};
@@ -1142,11 +1143,15 @@ fn listed(apps: &Folders, stores: &Folders) -> Vec<Value> {
 fn list_without(apps: &Folders, stores: &Folders, skip: &[String]) -> Vec<Value> {
     let mut lines = Vec::new();
     let mut out = |line: &str| {
-        lines.push(serde_json::from_str(line).expect("JSON"));
+        lines.push(line.to_owned());
         Ok(())
     };
     list(apps, stores, skip, &|| Duration::ZERO, &mut out).expect("an answer");
-    lines
+    let whole = lines.iter().map(|line| format!("{line}\n"));
+    let whole = whole.collect::<String>();
+    assert!(read_list(whole.as_bytes()).is_some(), "{whole}");
+    let value = |line: &String| serde_json::from_str(line).expect("JSON");
+    lines.iter().map(value).collect()
 }
 
 #[test]
@@ -1201,7 +1206,7 @@ fn a_list_tells_each_app_its_games_slots_and_versions() {
         json!({"kind": "save", "slot": "later", "newer": true})
     );
     assert_eq!(
-        (&slots[2]["title"], &slots[2]["picture"]),
+        (&slots[2]["save"]["title"], &slots[2]["picture"]),
         (&json!("Part 2"), &Value::Null)
     );
     // The version holds this already; after one more write it does not.
@@ -1213,6 +1218,63 @@ fn a_list_tells_each_app_its_games_slots_and_versions() {
     let lines = listed(&Folders::default(), &stores);
     assert_eq!((lines.len(), &lines[0]["games"]), (2, &json!([])));
     assert_eq!(lines[0]["versions"].as_array().map(Vec::len), Some(1));
+}
+
+/// Above what is read together, the longest line is told in short and the others stay whole.
+#[test]
+fn an_app_that_says_too_much_loses_its_own_list_alone() {
+    use crate::run::Lines;
+    use ruya_saves_format::answer::{App, LeftOut};
+    let line = |app: &str, versions: u64| App {
+        app: app.to_owned().into(),
+        journal: false,
+        games: Vec::new(),
+        versions: (1..=versions)
+            .rev()
+            .map(|n| ruya_saves_format::answer::Version {
+                version: ruya_saves_format::names::version_name(n, &"0".repeat(32)).into(),
+                damaged: true,
+                ..Default::default()
+            })
+            .collect(),
+        bytes: 9,
+        stays: 8,
+        full: true,
+        left_out: LeftOut::default(),
+    };
+    let mut lines = Lines::new(3_000);
+    let small = serde_json::to_string(&line("org.example.B", 2)).unwrap();
+    for (app, versions) in [
+        ("org.example.A", 12),
+        ("org.example.B", 2),
+        ("org.example.C", 20),
+    ] {
+        lines.add(line(app, versions)).unwrap();
+        assert!(lines.bytes <= 3_000);
+    }
+    let sum: usize = lines.lines.iter().map(|(line, _)| line.len() + 1).sum();
+    assert_eq!(sum, lines.bytes);
+    let whole: Vec<bool> = lines
+        .lines
+        .iter()
+        .map(|(l, _)| !l.contains(r#""versions":[]"#))
+        .collect();
+    assert_eq!(
+        whole,
+        [true, true, false],
+        "the longest, and no more than needed"
+    );
+    assert_eq!(lines.lines[1].0, small);
+    let mut text: String = lines
+        .lines
+        .iter()
+        .map(|(line, _)| format!("{line}\n"))
+        .collect();
+    text.push_str("{\"end\":true,\"apps\":3,\"left_out\":false}\n");
+    let list = ruya_saves_format::answer::read_list(text.as_bytes()).expect("it is read");
+    let short = &list.apps[2];
+    assert!(short.left_out.versions && !short.left_out.games && short.full);
+    assert_eq!((short.bytes, short.stays), (9, 8));
 }
 
 #[test]

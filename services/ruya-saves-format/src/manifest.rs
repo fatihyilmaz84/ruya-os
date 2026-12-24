@@ -176,7 +176,7 @@ impl SlotRecord {
         }
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let shown = |s: &Option<String>, max| s.as_ref().is_none_or(|s| valid_text(s, max));
         let id = |s: &Option<String>| s.as_deref().is_none_or(valid_compat);
         valid_slot(&self.slot)
@@ -293,6 +293,20 @@ impl Head {
     }
 }
 
+/// Which of the `times` of an app's versions, the oldest version first, can be right when it is `now`: none that
+/// is still to come, and none before that of an older version. A delete with another one counts as one of an
+/// unknown time (08 §3.3).
+pub fn known_times(times: impl IntoIterator<Item = Option<i64>>, now: i64) -> Vec<bool> {
+    let mut latest = i64::MIN;
+    let known = times.into_iter().map(|time| {
+        let time = time.filter(|time| *time <= now);
+        let known = time.is_some_and(|time| time >= latest);
+        latest = latest.max(time.unwrap_or(latest));
+        known
+    });
+    known.collect()
+}
+
 /// Reads the bytes of the manifest of the version number `n` in the store of `app`.
 pub fn parse(bytes: &[u8], app: &str, n: u64) -> Found {
     let head = serde_json::from_slice::<Head>(bytes).ok();
@@ -367,6 +381,15 @@ mod tests {
         let mut value = serde_json::to_value(manifest()).expect("json");
         change(value.as_object_mut().expect("object"));
         serde_json::to_vec(&value).expect("json")
+    }
+
+    #[test]
+    fn a_time_to_come_and_one_before_an_older_versions_are_not_known() {
+        let known = |times: &[Option<i64>]| known_times(times.iter().copied(), 100);
+        assert_eq!(known(&[Some(1), Some(1), Some(100)]), [true; 3]);
+        assert_eq!(known(&[Some(5), Some(4), Some(6)]), [true, false, true]);
+        // One that is still to come is unknown itself and says nothing of those after it.
+        assert_eq!(known(&[Some(101), None, Some(50)]), [false, false, true]);
     }
 
     #[test]

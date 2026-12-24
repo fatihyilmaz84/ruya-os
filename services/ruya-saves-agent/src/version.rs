@@ -8,12 +8,12 @@ use std::io::{self, ErrorKind};
 use ruya_fs::walk::{join, ScanSource as _};
 use ruya_fs::Kind;
 use ruya_play_format::sha256_hex;
+use ruya_saves_format::answer::{Made, Status};
 use ruya_saves_format::files::{is_no_file, Files};
 use ruya_saves_format::limits::{MAX_KEPT, MAX_PICTURE, MAX_VERSION, MIN_FREE};
 use ruya_saves_format::manifest::{Build, FileRecord, Found, Manifest, Reason, SlotRecord, FORMAT};
 use ruya_saves_format::slot::{self, Generation, Slot, SlotKind};
 
-use crate::answer::{Made, Status};
 use crate::live::{look_at, slot_folder, Clock, Game, LiveSlot, Source};
 use crate::retention::{self, Entry};
 use crate::store::{self, NotMarked, Store, Stored};

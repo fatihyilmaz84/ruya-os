@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ruya_flatpak::maker::Build;
+use ruya_flatpak::maker::{Apps, Build};
 use ruya_flatpak::reserved::ImageExtensions;
 use ruya_flatpak::scope::is_instance_scope;
 use ruya_flatpak::valid_app_id;
@@ -16,7 +16,7 @@ pub use ruya_profiles_client::Directory;
 
 use ruya_systems::Systems;
 
-use crate::builds::{Apps, Builds};
+use crate::builds::Builds;
 use crate::capabilities::{
     family, known_system, rom_key, rom_of_key, state_of, Family, State, FAMILIES, ROMS_SYSTEM,
 };

@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_lite::future::Boxed;
-use ruya_flatpak::maker::{Build, Carried};
+use ruya_flatpak::maker::{Apps, Build, Carried};
 
 use crate::door::{with, Gate, Platform};
 use crate::identity::{Caller, Identity};
@@ -34,9 +34,6 @@ pub const READ_LIMIT: Duration = Duration::from_secs(2);
 /// How many earlier builds of one app are remembered: an instance may still run one of them after
 /// an update.
 const MAX_EARLIER: usize = 4;
-
-/// The installed apps: app id -> its build, `None` when that cannot be told now.
-pub type Apps = BTreeMap<String, Option<Build>>;
 
 /// What the door knows of the installed apps.
 #[derive(Debug, Default)]

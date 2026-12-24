@@ -10,12 +10,13 @@ use std::time::Duration;
 use ruya_fs::walk::{Listing, Meta, ScanSource};
 use ruya_fs::{Kind, Space};
 use ruya_ids::ENTRY_ID_BYTES;
+use ruya_saves_format::answer::read_done;
 use ruya_saves_format::files::Files;
 use ruya_saves_format::fixture::{FakeFiles, Node};
 use ruya_saves_format::manifest::{parse, Found, Manifest};
 use ruya_saves_format::names::{version_name, version_number};
+use ruya_saves_format::request::Request;
 
-use crate::request::Request;
 use crate::run;
 use crate::store::Store;
 use crate::version::Now;
@@ -340,6 +341,8 @@ pub fn ask_by(
     };
     run::write(&request, store, Some(app), &now, &mut out).expect("an answer");
     assert_eq!(lines.len(), 1, "one line: {lines:?}");
+    // Whatever a run says, `ruya-saves` takes it.
+    assert!(read_done(lines[0].as_bytes()).is_some(), "{}", lines[0]);
     serde_json::from_str(&lines[0]).expect("JSON")
 }
 

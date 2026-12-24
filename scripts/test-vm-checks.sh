@@ -8195,6 +8195,102 @@ expect_contains "artvet ask: a console without a profile says so" "$out" "no pro
 expect_contains "artvet ask: and still passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "artvet unit: asks for nothing" "$(artvet unit)" "icon"
 expect_contains "artvet: an unknown mode prints the usage" "$(artvet other)" "usage:"
+#@@ section saves
+# RUY-2243: vm-saves-check.sh against a fake of the service and its unit: who may call, the process of each profile, the unit
+# as systemd reads it. One fake over systemctl, id, systemd-analyze and busctl; FAKE_BUG breaks one fact.
+echo "== vm-saves-check.sh: ruya-saves (RUY-2243) =="
+sv="$tmp/saves"; mkdir -p "$sv/bin"
+cat > "$sv/fake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+state_file = os.environ["FAKE_STATE"]
+try:
+    with open(state_file, encoding="utf-8") as f:
+        state = json.load(f)
+except FileNotFoundError:
+    state = {"pid": 40, "next": 41, "profile": "p1", "starts": 0}
+if tool == "systemctl":
+    if "MainPID" in args:
+        print(state["pid"])
+    elif "Result" in args:
+        print("exit-code" if "crash" in bugs else "success")
+    else:
+        for k, v in {"User": "root" if "root" in bugs else "ruya-saves", "CapabilityBoundingSet": "cap_dac_override" if "caps" in bugs else "",
+                     "AmbientCapabilities": "", "NoNewPrivileges": "yes", "PrivateNetwork": "no" if "net" in bugs else "yes",
+                     "RestrictAddressFamilies": "AF_UNIX", "MemoryMax": "536870912", "ProtectSystem": "strict",
+                     "ReadWritePaths": "/var/home" if "writes" in bugs else "", "StateDirectory": "",
+                     "UnitFileState": "enabled" if "enabled" in bugs else "static"}.items():
+            print("%s=%s" % (k, v))
+elif tool == "id":
+    print("ruya-saves ruya-shell" if "grouped" in bugs else "ruya-saves")
+elif tool == "systemd-analyze":
+    if "unmeasured" not in bugs:
+        print("-> Overall exposure level for ruya-saves.service: %s OK" % ("2.1" if "exposed" in bugs else "0.8"))
+elif tool == "busctl":
+    # --system call <dest> <path> <interface> <method> <signature> <arguments...>
+    method, first = args[5], args[7]
+    if who not in ("root", "ruya-shell") and "open" not in bugs or who == "ruya-shell" and method != "ListGames" and "shell_in" not in bugs:
+        print("Call failed: Access denied")
+        sys.exit(1)
+    if not state["pid"]:
+        state["starts"] += 1
+        if "limit" in bugs and state["starts"] > 5:
+            print("Call failed: Start request repeated too quickly")
+            sys.exit(1)
+        state.update(pid=state["next"], next=state["next"] + 1, profile="")
+    if method == "ListGames":
+        known = first == state["profile"] or "keeps" in bugs and first.startswith("vm-saves-a")
+        print('suaa{sv}aa{sv}a{sv} "%s" 0 0 0 0' % ("ok" if known else "no-profile"))
+    elif method != "SignedIn":
+        print('s "not-found"')
+    elif first == "" or state["profile"] not in ("", first):
+        cut = "cut" in bugs and first == "vm-saves-0"
+        print("Call failed: Remote peer disconnected" if cut else 's "again"' if first else 's "ok"')
+        if "stays" not in bugs:
+            state.update(pid=0, profile="")
+        elif first:
+            state["profile"] = ""
+    else:
+        state["profile"] = first
+        print('s "ok"')
+with open(state_file, "w", encoding="utf-8") as f:
+    json.dump(state, f)
+PYEOF
+for t in systemctl id systemd-analyze busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sv/fake.py" "$t" > "$sv/bin/$t"; chmod +x "$sv/bin/$t"
+done
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$sv/bin/setpriv"; chmod +x "$sv/bin/setpriv"
+saves() { # <mode>; FAKE_BUG in the environment
+    rm -f "$sv/state.json"
+    FAKE_STATE="$sv/state.json" SAVES_SWITCHES=6 SAVES_WAIT=1 PATH="$sv/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-2243 the fake answers at once; only a process that never ends waits it out
+}
+out="$(saves check)"
+for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit has User=ruya-saves" "PASS: the unit has CapabilityBoundingSet=" \
+    "PASS: the unit has PrivateNetwork=yes" "PASS: the unit has UnitFileState=static" "PASS: its exposure is at most 1.6" \
+    "PASS: ruya-shell may read" "PASS: ruya-shell may not call SignedIn" "PASS: ruya-shell may not call PutResult" "PASS: ruya-shell may not call Forget" \
+    "PASS: ruya-library may not call it" "PASS: ruya-platform may not call it" "PASS: nobody may not call it" \
+    "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
+    "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
+    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "ALL CHECKS PASSED"; do
+    expect_contains "saves check: $want" "$out" "$want"
+done
+expect_lacks "saves check: no FAIL when all is well" "$out" "FAIL"
+for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL: ruya-saves's groups are 'ruya-saves ruya-shell'" \
+    "unit:caps:FAIL: the unit lacks CapabilityBoundingSet=" "unit:net:FAIL: the unit lacks PrivateNetwork=yes" \
+    "unit:writes:FAIL: the unit lacks ReadWritePaths=" "unit:enabled:FAIL: the unit lacks UnitFileState=static" \
+    "unit:exposed:FAIL: its exposure is over 1.6" "unit:unmeasured:FAIL: its exposure is over 1.6, or not known" \
+    "bus:open:FAIL: nobody may not call it" "bus:shell_in:FAIL: ruya-shell may not call TakeRun" \
+    "life:stays:FAIL: with nobody signed in it still runs" "life:keeps:FAIL: which knows nothing of the first" \
+    "life:limit:FAIL: switch" "life:cut:FAIL: switch 1: Call failed: Remote peer disconnected" "life:crash:FAIL: the unit's result is 'exit-code'"; do
+    sv_mode="${case%%:*}"; case="${case#*:}"
+    out="$(FAKE_BUG="${case%%:*}" saves "$sv_mode")"
+    expect_contains "saves $sv_mode: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "saves $sv_mode: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+expect_contains "saves: an unknown mode prints the usage" "$(saves other)" "usage:"
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"

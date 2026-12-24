@@ -1,0 +1,51 @@
+[Unit]
+Description=RuyaOS saves service (org.ruyaos.Saves1, the saved games of the profile that plays)
+# It ends whenever a profile signs out (ADR-067: nothing of one profile stays in memory for the next)
+# and a call starts it again, so quick switches are no fault. Nothing restarts it by itself either:
+# after a crash the next call does, and ruya-session tells it again who is signed in.
+StartLimitIntervalSec=0
+
+# No [Install]: the bus starts it (dbus-1/system-services/org.ruyaos.Saves1.service).
+[Service]
+Type=dbus
+BusName=org.ruyaos.Saves1
+ExecStart=/usr/bin/ruya-saves
+# On SIGTERM it sends the answers it owes and ends (milliseconds); a hang must not hold the next sign-in.
+TimeoutStopSec=10s
+# Its own unprivileged account (sysusers.d/ruyaos.conf): no capability, no network, no folder. The
+# files of the saves are the player's; ruya-saves-agent reads and writes them as that user, and this
+# service never sees a path of them.
+User=ruya-saves
+Group=ruya-saves
+# An answer of the agent is at most 32 MiB (08-saves.md section 4.1), held twice while it is read.
+MemoryMax=512M
+TasksMax=32
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+UMask=0077
+MemoryDenyWriteExecute=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# The system bus alone.
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes

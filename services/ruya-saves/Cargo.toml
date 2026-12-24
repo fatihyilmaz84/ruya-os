@@ -1,0 +1,28 @@
+[package]
+name = "ruya-saves"
+description = "RuyaOS saves service (org.ruyaos.Saves1, ADR-067): the signed-in profile's saves and their older versions in memory, and the queue of the agent's runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-bus = { path = "../ruya-bus" }  # serving Saves1, and the uid of a caller
+ruya-flatpak = { path = "../ruya-flatpak" }  # the app-id grammar, and Library1's installed apps
+ruya-ids = { path = "../ruya-ids" }  # the profile and opaque id grammar, and the page limit
+ruya-jobs = { path = "../ruya-jobs" }  # the job record of every service (ADR-026)
+ruya-play-format = { path = "../ruya-play-format" }  # the hash of the opaque ids
+ruya-saves-format = { path = "../ruya-saves-format" }  # what the agent is asked and answers, and every limit
+async-io = "2"  # the time a run has; already in the tree through zbus
+async-lock = "3"  # the state, held while its signals are sent so that they keep their order; already in the tree
+blocking = "1"  # an answer of 32 MiB is read off the bus's executor; already in the tree
+event-listener = "5"  # Forget and the timer wait for a change of the state; already in the tree
+futures-lite = "2"  # already in the tree
+getrandom = "0.2"  # the ids of the runs; already in the tree
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus, the unit and the tables of the image
+serde = "1"  # a reply of any type; already in the tree
+serde_json = "1"  # the image's tables; already in the tree
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the interface over a connected pair, no bus

@@ -1,18 +1,20 @@
-//! The request: one JSON object on standard input. It is checked as if a stranger had written it, so
-//! nothing in it can name a file: an app id, a game's name, a version's opaque id.
+//! The request of a run of `ruya-saves-agent`: one JSON object on standard input, written by `ruya-saves`. The
+//! agent checks it as if a stranger had written it, so nothing in it can name a file: an app id, a game's name,
+//! a version's opaque id.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use ruya_flatpak::valid_session_app_id;
-use ruya_saves_format::limits::MAX_NUMBER;
-use ruya_saves_format::manifest::{Build, Reason};
-use ruya_saves_format::names::{valid_game, version_number};
+
+use crate::limits::MAX_NUMBER;
+use crate::manifest::{Build, Reason};
+use crate::names::{valid_game, version_number};
 
 /// The longest request.
 pub const MAX_REQUEST: u64 = 4_096;
 
 /// One run's work.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "verb", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     /// Every app of the profile with its games, slots and versions. Writes nothing.
@@ -25,7 +27,7 @@ pub enum Request {
     /// `game` or `block`; then the count of §3.3.
     Version {
         app: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         game: Option<String>,
         #[serde(default)]
         block: bool,
@@ -35,11 +37,11 @@ pub enum Request {
         room: u64,
         /// Whether the console's clock is synchronised: only then is anything cleared by its age.
         clock_trusted: bool,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         app_version: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         commit: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         maker: Option<String>,
     },
     /// The player keeps a version, or no longer does.
@@ -64,7 +66,7 @@ pub enum Request {
 }
 
 /// The reasons that can be asked for; the others belong to a restore, a delete or a fresh start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Asked {
     Played,
@@ -92,6 +94,12 @@ impl Request {
         }
         let request: Request = serde_json::from_slice(bytes).ok()?;
         request.is_valid().then_some(request)
+    }
+
+    /// The bytes the agent gets; `None` when it would refuse them.
+    pub fn encode(&self) -> Option<String> {
+        let text = serde_json::to_string(self).ok()?;
+        (text.len() as u64 <= MAX_REQUEST && self.is_valid()).then_some(text)
     }
 
     /// The app it is about; a list is about all of them.
@@ -153,6 +161,7 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_flatpak::MAX_SESSION_APP_ID;
 
     fn refused(text: &str) {
         assert_eq!(Request::parse(text.as_bytes()), None, "{text}");
@@ -182,7 +191,29 @@ mod tests {
             let request = request.unwrap_or_else(|| panic!("refused: {text}"));
             let app = (!matches!(request, Request::List { .. })).then_some("org.a.B");
             assert_eq!(request.app(), app);
+            // What is written is what was read.
+            let written = request.encode().expect("small");
+            assert_eq!(Request::parse(written.as_bytes()), Some(request));
         }
+    }
+
+    #[test]
+    fn a_request_that_would_be_refused_is_not_written() {
+        // The longest app id: how many fit in one list is the app table's limit (08 §4.1).
+        let id = |n: usize| format!("org.a.b{n:0>width$}", width = MAX_SESSION_APP_ID - 7);
+        let list = |n| Request::List {
+            skip: (0..n).map(id).collect(),
+        };
+        let fits = |n| list(n).encode().is_some();
+        let most = (0..200).take_while(|n| fits(*n)).count() - 1;
+        assert!((30..40).contains(&most), "{most}");
+        let written = list(most).encode().expect("fits");
+        assert_eq!(Request::parse(written.as_bytes()), Some(list(most)));
+        refused(&serde_json::to_string(&list(most + 1)).expect("json"));
+        let bad = Request::List {
+            skip: vec!["../x".to_owned()],
+        };
+        assert_eq!(bad.encode(), None);
     }
 
     #[test]
