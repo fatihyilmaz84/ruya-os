@@ -6008,7 +6008,18 @@ if tool == "busctl":
         print(" ".join(['saa{sv} "ok" 2'] + ['2 "id" s "%s"%s' % (i, tokens_of(i, "art_managed" in bugs)) for i in art_ids[1:]]))
         sys.exit(0)
     place, there = location()
+    def drive_unseen():
+        # loc_late: the service sees the volume a moment after Devices1 lists it, each time it is plugged in: the first
+        # call that needs it finds it not there, be it AddLocation or the location's `present`.
+        if "loc_late" not in bugs or not disk_uuid():
+            return False
+        late, plugs = os.path.join(rt, "loc-late"), open(os.path.join(rt, "modprobe-log")).read()
+        if os.path.exists(late) and open(late).read() == plugs:
+            return False
+        open(late, "w").write(plugs)
+        return True
     if member == "ListLocations" and place:
+        there = there and not drive_unseen()
         inside = {"id": var("s", "internal"), "present": var("b", True)}
         drive = {"id": var("s", place["id"]), "present": var("b", there), "read_only": var("b", False),
                  "entries": var("u", len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8")).get("entries", []))),
@@ -6043,13 +6054,7 @@ if tool == "busctl":
         home = os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "RuyaOS", "ROMs")
         marker = os.path.join(home, "ruyaos-location.json")
         if member == "AddLocation":
-            # loc_late: the service sees the volume a moment after Devices1 lists it, each time it is plugged in.
-            late = os.path.join(rt, "loc-late")
-            plugs = open(os.path.join(rt, "modprobe-log")).read() if "loc_late" in bugs else ""
-            unseen = "loc_late" in bugs and (not os.path.exists(late) or open(late).read() != plugs)
-            if unseen:
-                open(late, "w").write(plugs)
-            if unseen or rest[1] not in ("ram-1", "ntfs-1") or not disk_uuid():
+            if drive_unseen() or rest[1] not in ("ram-1", "ntfs-1") or not disk_uuid():
                 print('sss "not-found" "" ""')
                 sys.exit(0)
             if "loc_refused" in bugs:

@@ -2444,11 +2444,16 @@ drive_taken() {
     dr_said="$(shell_call AddLocation 'ssa{sv}' "$1" check 0)"
     case "$dr_said" in *'"not-found"'*) return 1 ;; esac
 }
-# drive_added <when>: AddLocation of the volume answers $dr_place (the first time: a new id, which it is from then on), and
-# everything says so.
+# drive_added <when> [plugged]: AddLocation of the volume answers $dr_place (the first time: a new id, which it is from then
+# on), and everything says so. Asked again while it says not-found only when the drive was just plugged in.
 drive_added() {
-    local out id dr_said=""
-    wait_for "$roms_wait" drive_taken "$ram_vid"
+    local out id dr_said="" since=$SECONDS
+    if [ "${2:-}" = plugged ]; then
+        wait_for "$roms_wait" drive_taken "$ram_vid"
+        echo "info: $1, ruya-gamedata knew the drive after $((SECONDS - since)) s"
+    else
+        drive_taken "$ram_vid"
+    fi
     out="$dr_said"
     id="$(echo "$out" | sed -n 's/^sss "ok" "\([0-9a-f]\{32\}\)" ""$/\1/p')"
     if [ -n "$id" ] && [ "$id" = "${dr_place:-$id}" ]; then pass "$1, AddLocation answers ok and ${dr_place:+the same }location $id"
@@ -2490,7 +2495,7 @@ location_steps() {
         || { bad "ruya-shell cannot write to the $1 volume"; return 1; }
     dl_files="$(drive_files)"
     expect "the $1 volume was never added: LocationDrives says free" "$(drive_state)" '^free -$'
-    drive_added "$1, added" || return 1
+    drive_added "$1, added" plugged || return 1
     drive_added "$1, added again" || return 1
     drive_out_and_in "$1, unplugged" drive_is_out || return 1
     wait_for "$roms_wait" drive_location_present True
@@ -2498,7 +2503,7 @@ location_steps() {
     drive_added "$1, plugged in and added again" || return 1
     drive_out_and_in "$1, removed while unplugged" drive_is_out_forgotten || return 1
     expect "$1, back after it was removed, LocationDrives says free" "$(drive_state)" '^free -$'
-    drive_added "$1, added after it was removed" || return 1
+    drive_added "$1, added after it was removed" plugged || return 1
     drive_forgotten "$1, removed while plugged in"
     expect "$1, removed while plugged in, LocationDrives says free" "$(drive_state)" '^free -$'
     drive_kept "$1, removed while plugged in"
