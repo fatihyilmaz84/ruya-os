@@ -24,6 +24,8 @@ struct World {
     running: Vec<String>,
     /// How often the profile's manager does not answer yet.
     not_ready: usize,
+    /// How many AppEnded are heard and get no answer in time.
+    unanswered: usize,
     out: Vec<(Run, String)>,
     /// What TakeRun says instead of the truth.
     lies: Option<Taken>,
@@ -132,6 +134,10 @@ impl Service for Fake {
     ) -> Result<String, String> {
         let mut world = self.0.borrow_mut();
         let answer = world.call(to, |s| s.app_ended(profile, app, clean, World::now()))?;
+        if world.unanswered > 0 {
+            world.unanswered -= 1;
+            return Err("no answer in time".to_owned());
+        }
         Ok(world.log(format!("AppEnded {app} {clean}"), answer))
     }
 
@@ -243,6 +249,7 @@ impl Bench {
             calls: Vec::new(),
             running: Vec::new(),
             not_ready: 0,
+            unanswered: 0,
             out: Vec::new(),
             lies: None,
         }));
@@ -437,6 +444,20 @@ fn a_version_on_offer_outlives_a_restart_and_is_taken_after_the_sign_in() {
         assert!(request.contains(r#""reason":"played""#), "{request}");
         assert_eq!(bench.calls(), ["PutResult done at :1.1: ok"]);
     }
+}
+
+#[test]
+fn a_process_that_answered_nothing_is_signed_in_to_again_when_it_offers_a_run() {
+    let mut bench = Bench::signed_in();
+    bench.start(A);
+    bench.calls();
+    bench.world.borrow_mut().unanswered = 2;
+    bench.end(A, true);
+    // Between the two tries, and once more for the run it offers.
+    assert_eq!(bench.calls(), [SIGNED_IN, SIGNED_IN]);
+    assert_eq!(bench.outs(), [format!("version {A}")]);
+    bench.finish(Ended::Done, unchanged());
+    assert_eq!(bench.calls(), ["PutResult done at :1.1: ok"]);
 }
 
 #[test]

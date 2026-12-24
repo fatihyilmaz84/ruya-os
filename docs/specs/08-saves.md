@@ -164,7 +164,7 @@ A state fits when its `compat` is one of the ids in `options.accepts`; without t
 
 At `/app/share/ruya/saves.json`, beside ADR-035's `settings.json`: `{ "version": 1, "saves": ["data:profile", "config:game.ini"], "states": ["data:snapshots"], "exclude": ["data:shadercache"] }`. Roots are `data:` and `config:`; at most 32 entries each, plain relative paths, no `..`, no wildcard. `states` go into a version by §3.2's size rule. A bad file counts as none (logged). It replaces the planned AppStream keys `x-ruya-save-paths` and `x-ruya-cache-paths`: what an app does is not catalogue text (ADR-046). A `.play` package needs no such file: the console reads `data.saves` and `data.cache` of its installed `play.json` (`05` §10), which answers RUY-858.
 
-**Until SV-11** an emulator whose `data/` is above 1 GiB gets no older versions. The chapter says so, and that slots do not have this limit.
+**Until SV-11** an emulator whose `data/` is above 1 GiB gets no older versions. The chapter says so, and how slots are counted: each game by itself, its states left out first.
 
 ### 2.7 When the player changes something from outside
 

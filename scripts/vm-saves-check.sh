@@ -2,8 +2,9 @@
 # modes: check unit bus life versions cut after
 # needs: profile versions cut after
 # Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243), and the runs ruya-session makes for it
-# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last three modes need a signed-in profile and install
-# two test apps of their own, whose data and versions they remove; no other save is written. Modes:
+# (RUY-146) inside a running VM or on the Dell, as root; `cut` in the QEMU VM alone. The last three modes need a
+# signed-in profile and install two test apps of their own, whose data and versions they remove; no other save is
+# written. Modes:
 #   check  (default) unit, bus and life
 #   unit   the unit as systemd reads it: User=ruya-saves, which is in no other group, no capability, NoNewPrivileges,
 #          PrivateNetwork, AF_UNIX alone, ProtectSystem=strict with no ReadWritePaths, MemoryMax=512M; it is not enabled;

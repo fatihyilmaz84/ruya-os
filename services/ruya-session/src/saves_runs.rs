@@ -617,7 +617,11 @@ impl<S: Service, H: Host> Feed<S, H> {
     async fn take(&mut self, run: String, from: String) {
         if self.told.as_ref() != Some(&from) {
             // It holds what a ruya-session before this one told it. `SignedIn` counts every taken run as lost, and offers
-            // one that nobody took again: that is the one to take.
+            // one that nobody took again: that is the one to take. After a call without an answer nobody is told and no
+            // try is due, though the process lives: its offer is the sign to sign in again.
+            if self.told.is_none() && self.due.is_none() {
+                self.sign_in_anew().await;
+            }
             return;
         }
         let taken = match self.service.take_run(&from, &run).await {
