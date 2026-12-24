@@ -68,15 +68,15 @@ use crate::limits::{
     MAX_ART_FDS, MAX_FDS_IN_FLIGHT, MAX_PAGE, MAX_REFUSALS, MAX_REQUEST, MAX_ROM_ID, MAX_ROM_SCOPE,
     MAX_SHA1S, REQUEST_FOR,
 };
+use crate::record::{served_record, Table};
 use crate::registry::Handler;
-use crate::roms_manage::{served_record, Table};
 use crate::Status;
 
 pub const INTERFACE: &str = "org.ruyaos.Platform1.Roms";
 
 /// The table of the ROM record `ListRoms` serves, each key with its signature (A1; the XML's
 /// Entry block, which `tests/contract.rs` checks this against): every record GameData1 gives is
-/// rebuilt from it (`roms_manage::served_record`, ADR-048 A12.2 point 2).
+/// rebuilt from it (`record::served_record`, ADR-048 A12.2 point 2).
 pub const ROM_KEYS: Table = &[
     ("id", "s"),
     ("title", "s"),
@@ -2256,7 +2256,7 @@ pub(crate) mod tests {
     use crate::door::tests::{directory, known, App, World, APP, OTHER};
     use crate::gamedata::fake::{entry, sha1, FakeFd, FakeGameData, FakeValue};
     use crate::gamedata::Record;
-    use crate::roms_manage::IMAGE_LAUNCH_COMMIT;
+    use crate::manager::IMAGE_LAUNCH_COMMIT;
     use crate::store::MAX_COVERS;
     use futures_lite::future::block_on;
     use std::time::Duration;

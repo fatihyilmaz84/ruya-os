@@ -32,6 +32,7 @@ Item {
         function page() { return tc.shell.slots.length > 0 ? slot().page : null }
         function part(name) { return findChild(page(), name) }
         function at(item) { return item.mapToItem(tc.shell, 0, 0) }
+        function barFoot() { return find("sectionNav").y + find("sectionNav").height }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -111,15 +112,22 @@ Item {
             compare(header.cover.visible, data.ui < 200 && data.overscan === undefined)
             if (data.ui === 100)
                 fuzzyCompare(header.coverBottom / u, 702, 1)
-            verify(header.textTop >= tc.shell.marginY + Theme.spaceM * u - 0.5, "nothing above the safe area")
+            if (data.ui === 125)
+                fuzzyCompare(header.coverHeight / u, 338, 1)
+            verify(header.textTop >= barFoot() + (header.roomStep < 6 ? Theme.spaceM * u : 0) - 0.5, "nothing under the top bar")
             verify(!part("pageTitle") || !part("pageTitle").visible, "no page title")
-            tryCompare(find("statusTray"), "visible", false)
+            for (const bar of ["statusTray", "sectionNav"])
+                verify(find(bar).visible && find(bar).enabled && find(bar).opacity === 1, bar + ": the whole top bar")
             const first = part("detailScreenshotsSection")
             const heading = part("screenshotsHeading")
             fuzzyCompare(at(first).y, header.coverBottom + Theme.spaceXxl * u, 1, "Screenshots is the first block")
+            // Of the heading its words: the shade is clear where it starts, and the line's own foot is a pixel lower on Linux.
+            const reads = at(heading).y + heading.baselineOffset < shade
+            compare(reads, data.ui <= 150 && data.overscan === undefined, "its heading shows, or the buttons stand lower")
             if (data.ui <= 150) {
-                verify(at(heading).y + heading.height < shade, "its heading shows")
-                if (data.overscan === undefined)
+                if (!reads)
+                    fuzzyCompare(header.coverBottom, shade - 28 * u, 1)
+                else if (data.ui < 150)
                     verify(at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade, "and some of its content")
             }
         }
@@ -194,8 +202,8 @@ Item {
                 ++stops
                 const top = at(stop).y
                 verify(at(stop).x - reach >= 0 && at(stop).x + stop.width + reach <= tc.shell.width + 0.5, stop + " at the sides")
-                verify(top - reach >= 0, stop + " at the top: " + top)
-                if (stop.height < find("hintShade").y - tc.shell.marginY - 2 * Theme.spaceXxl * u)
+                verify(top - reach >= barFoot(), stop + " at the top: " + top)
+                if (stop.height < find("hintShade").y - barFoot() - 2 * Theme.spaceM * u)
                     verify(top + stop.height + reach <= find("hintBar").y, stop + " above the hints: " + (top + stop.height))
                 tryCompare(stop, "opacity", 1)
                 keyClick(Qt.Key_Down)
@@ -240,7 +248,7 @@ Item {
 
         // ---- focus, the column and the artwork ----
 
-        function test_a_block_rests_at_118_over_soft_artwork() {
+        function test_a_block_rests_below_the_bar_over_soft_artwork() {
             Library.resetMockForTests("play")
             start()
             open({ id: tc.hopper })
@@ -255,7 +263,8 @@ Item {
             glided()
             const column = part("detailColumn")
             const most = column.height - page().viewHeight
-            fuzzyCompare(page().offset, Math.min(info.y - 118, most), 1)
+            fuzzyCompare(page().offset, Math.min(info.y - 170, most), 1)
+            fuzzyCompare(170, barFoot() + Theme.spaceM * page().u, 0.5, "the bar's foot and the usual gap")
             for (let i = 0; i < 20; ++i)
                 keyClick(Qt.Key_Up)
             verify(page().atRest)
@@ -278,7 +287,7 @@ Item {
             glided()
             const note = part("detailSteamPlayTime")
             verify(at(note).y + note.height <= find("hintShade").y + 0.5, "the note is over the shade")
-            verify(at(part("fact_lastPlayed")).y >= tc.shell.marginY - 0.5, "with the fact in view")
+            verify(at(part("fact_lastPlayed")).y >= barFoot() - 0.5, "with the fact in view")
         }
 
         // The buttons are one block for Up and Down: left as from the first and entered on it, also over a row of two.
@@ -304,7 +313,10 @@ Item {
             compare(page().offset, 0)
             verify(page().atRest && !art.blockFocused)
             keyClick(Qt.Key_Up)
-            verify(page().atRest, "nothing above it")
+            verify(find("sectionNav").activeFocus, "above it is the top bar")
+            verify(page().atRest)
+            keyClick(Qt.Key_Down)
+            verify(part("fact_source").activeFocus && page().atRest, "back where it was")
             keyClick(Qt.Key_Down)
             verify(part("fact_source").activeFocus, "the first Down brings up the block that has the focus")
             verify(!page().atRest && art.blockFocused)
@@ -338,11 +350,12 @@ Item {
         function test_a_page_with_no_button_shows_its_focus_data() {
             const rows = []
             for (const h of [720, 1080])
-                for (const ui of [100, 125, 150, 200])
-                    rows.push({ tag: h + "p " + ui + " %", w: h * 16 / 9, h: h, ui: ui })
+                for (const [ui, overscan] of [[100, 0.05], [125, 0.05], [150, 0.05], [200, 0], [200, 0.05]])
+                    rows.push({ tag: h + "p " + ui + " %, safe area " + overscan * 100 + " %", w: h * 16 / 9, h: h, ui: ui, overscan: overscan })
             return rows
         }
         function test_a_page_with_no_button_shows_its_focus(data) {
+            DeviceSettings.overscan = data.overscan
             host.width = data.w
             host.height = data.h
             Display.setUiScale(data.ui)
@@ -352,13 +365,37 @@ Item {
             glided()
             verify(page().atRest)
             compare(page().offset > 0, data.ui === 200, "only where it has to: " + page().offset)
-            const seen = find("hintShade").y - at(fact).y
-            verify(seen >= fact.height / 2, "the fact is over the shade: " + seen)
-            if (data.ui === 200)
-                verify(seen >= fact.height, "all of it")
-            verify(at(fact).y >= tc.shell.marginY)
+            const header = part("detailHeader")
+            if (data.ui < 200)
+                verify(header.cover.visible && header.cover.opacity === 1 && header.titleLabel.visible && header.coverHeight >= 200 * page().u - 1,
+                       "with the cover and the name: " + header.coverHeight / page().u)
+            // The scroll that brings the fact up ends where the title comes to the bar (lead, 2026-12-24): the name and the reason stay.
+            const title = part("gameHeaderTitleBox"), reason = part("detailNoLaunch")
+            for (let i = 0; i < 10 && isPolishScheduled(tc.shell.Window.window); ++i)
+                verify(waitForPolish(tc.shell.Window.window, 2000))
+            glided()
+            tryCompare(part("gameHeaderLines"), "opacity", 1)
+            verify(title.visible && at(title).y >= barFoot() - 0.5, "the title stands below the bar: " + at(title).y)
+            verify(reason.visible && at(reason).y > at(title).y, "with the reason under it")
+            // The shade starts clear: the fact still reads that far into it.
+            const over = at(fact).y + fact.height - find("hintShade").y
+            const tight = data.ui === 200 && data.overscan > 0
+            verify(over <= (tight ? 24 : 10) * page().u, "the fact ends " + over / page().u + " below the shade's top")
+            verify(tight || over <= fact.height / 4, "three quarters of it stand above the shade")
+            verify(at(fact).y >= at(reason).y + reason.height)
+            if (data.ui === 200) {
+                const gap = at(part("detailInformation")).y - at(header).y - header.coverBottom
+                fuzzyCompare(gap, (tight ? Theme.spaceM : Theme.spaceXxl) * page().u, 1, "the gap over the first block gave way where it had to")
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Left)
+                verify(fact.activeFocus && page().atRest)
+                compare(at(part("detailInformation")).y - at(header).y - header.coverBottom, gap)
+            }
+            const place = part("detailInformation").y
             keyClick(Qt.Key_Down)
             verify(!page().atRest && fact.activeFocus)
+            waitForRendering(tc.shell)
+            compare(part("detailInformation").y, place, "the blocks do not move when the page starts to scroll")
         }
 
         // The facts change under the focus (an install ends): a fact that stays keeps it, and one that goes gives it to its
@@ -400,7 +437,7 @@ Item {
                 keyClick(Qt.Key_Down)
             verify(part(name).activeFocus, name + " is a stop")
             glided()
-            verify(at(text).y >= tc.shell.marginY - 0.5 && at(text).y + text.height <= find("hintBar").y, "its words are on the screen")
+            verify(at(text).y >= barFoot() - 0.5 && at(text).y + text.height <= find("hintBar").y, "its words are on the screen")
             verify(!text.truncated)
         }
 
@@ -421,7 +458,7 @@ Item {
             const note = part("copyRow_note")
             compare(note.label, page().portCopy.needsText)
             readsBelow("copyRow_note", findChild(note, "copyNoteText"))
-            verify(page().hints.length === 1, "A does nothing on it")
+            compare(page().hints.map(h => h.text), [qsTranslate("Page", "Back"), qsTranslate("AppDetailPage", "Sections")], "A does nothing on it")
         }
 
         // What an update adds can always be read before Update is pressed, whatever else the header has to say.
@@ -724,7 +761,7 @@ Item {
             } },
             { name: "running", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => {
                 Session.launch("org.example.Puzzle", "p2")
-                tryVerify(() => part("detailRunning").visible, 2000)
+                tryVerify(() => ["resume", "close"].includes(page().primaryKind), 2000)     // its badge has no room at 200 %
             } },
             { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
             { name: "update-permissions", mock: "chess", params: { id: "flatpak:org.example.Chess" }, go: () => downTo("detailPermissions") },
@@ -736,9 +773,28 @@ Item {
             { name: "needs-copy", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" } },
             { name: "needs-copy-section", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" }, go: () => downTo("copyRow_note") },
             { name: "copy-away", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" }, go: () => keyClick(Qt.Key_Return) },
+            { name: "copy-away-removing", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" }, go: () => {
+                Play.mockSetInstalled("com.example.blipquestdx", 1)
+                Play.mockPauseAtPercent(50)
+                Play.remove("play.com.example.blipquestdx", true)
+                tryVerify(() => page().job?.percent === 50, 15000)
+                keyClick(Qt.Key_Return)
+            } },
+            { name: "steam-gear", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => steamWithGear() },
+            { name: "steam-gear-safe-area-10", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => {
+                DeviceSettings.overscan = 0.1
+                steamWithGear()
+            } },
             { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detailTrustRow" },
             { name: "app", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
         ]
+        // Another installation of the game, and Play set to the Steam one.
+        function steamWithGear() {
+            Library.linkInstallations(tc.steam, tc.puzzle)
+            Library.setPreferredInstallation(tc.steam, tc.steam)
+            tryVerify(() => part("detail_options") !== null && part("detailNoLaunch").visible, 3000)
+            part("detail_options").forceActiveFocus()
+        }
         function down(n) {
             for (let i = 0; i < n; ++i)
                 keyClick(Qt.Key_Down)

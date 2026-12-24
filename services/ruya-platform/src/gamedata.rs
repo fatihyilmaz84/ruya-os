@@ -5,11 +5,12 @@
 //! the bus. The records and the fds are opaque to the door: it reads an entry's id, system and
 //! primary SHA-1 to check a grant and forwards the record and the fds unchanged. The manager
 //! door's forwarded methods are a second trait, [`GameDataManage`] (`roms_manage.rs`). Every
-//! record either door serves is rebuilt from its table (`roms_manage::served_record`, ADR-048
+//! record either door serves is rebuilt from its table (`record::served_record`, ADR-048
 //! A12.2 point 2), so a record's values are read through [`RecordValue`].
 
-use std::collections::BTreeMap;
 use std::future::Future;
+
+pub use crate::record::{Record, RecordValue};
 
 /// GameData1's status strings, the ones its header lists (`api/dbus/org.ruyaos.GameData1.xml`).
 /// A status the client does not know, or a call that failed on the bus, is `Failed`.
@@ -86,7 +87,7 @@ pub struct Filter {
 }
 
 /// One entry of a `ListEntries` page: what the door reads of it, and the record `ListRoms` serves
-/// rebuilt from its table (`roms_manage::served_record`).
+/// rebuilt from its table (`record::served_record`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry<R> {
     pub id: String,
@@ -139,20 +140,6 @@ pub trait GameData: Sync {
         &self,
         ids: &[String],
     ) -> impl Future<Output = Result<Vec<Cover<Self::Fd>>, GameDataStatus>> + Send;
-}
-
-/// A record GameData1 serves (`a{sv}`), its values as the client reads them.
-pub type Record<V> = BTreeMap<String, V>;
-
-/// What the ROM doors read of a forwarded record's value: its D-Bus signature (a key of the wrong
-/// type is dropped) and the text of a string; the one value the door adds itself, a job's
-/// `mine` (A12.2 point 1); and a copy, for a job record served to recipients of two profiles
-/// (`roms_manage::Follower`; `None` when it cannot be copied, then that key is left out).
-pub trait RecordValue: Send + Sized {
-    fn signature(&self) -> String;
-    fn text(&self) -> Option<&str>;
-    fn boolean(b: bool) -> Self;
-    fn duplicate(&self) -> Option<Self>;
 }
 
 /// Who acts on a job (`CancelJob`, ADR-048 A12.2 point 1): the profile the door identified the

@@ -31,6 +31,10 @@
                                     in an instance the console launched, is admitted, so no third
                                     party can use it; it has no sample for that reason (A12.2
                                     point 7).
+    org.ruyaos.Platform1.SavesManage public, first-party only (every element tagged experimental,
+                                    Since 0; ADR-067 point 4, 08-saves.md section 4.2; RUY-2208): the
+                                    saves door of the Saves app, admitted as RomsManage admits the ROM
+                                    Manager; it has no sample for that reason.
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
                                     T-220; the ROM request card and picker) and root (ruya-session,
                                     RUY-1099). The service checks the caller's uid itself as well
@@ -43,7 +47,7 @@
                                     ManageRequested and ManageClosed, are broadcasts the bus policy
                                     lets only root and ruya-shell receive.
 
-  Identity (Lifecycle, Roms, RomsManage): the caller is identified from its connection, never from an argument
+  Identity (Lifecycle, Roms, RomsManage, SavesManage): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
   xdg-dbus-proxy), ProcessID and UnixUserID; the pidfd must be alive and name ProcessID; the
   process's /proc/<pid>/root/.flatpak-info names the app ([Application] name) and the instance
@@ -80,10 +84,12 @@
                       "invalid-argument", and with that file unreadable when the service started
                       it is "failed" for every such key
     "roms.all"        every ROM of the collection
-    "roms.manage"     the ROM Manager's own interface (planned); allowed while unset (that
+    "roms.manage"     the ROM Manager's own interface; allowed while unset (that
                       interface admits only the image's manager apps, never a guest); admin
                       only: from ruya-shell a set or a clear of it is "not-allowed" unless
                       Profiles1's active profile is an admin
+    "saves.manage"    the Saves app's own interface; allowed while unset (that interface admits only
+                      the image's Saves app and shows it its own profile's saves alone)
   Anything else is "invalid-argument". "Only this time" grants are not permissions: they live in
   the service's memory, per app instance, and are never written (a launch ROM comes with the
   launch record of GrantLaunch below, keyed by (profile, scope), and ends with it: at EndLaunch,
@@ -105,7 +111,8 @@
                         instance holds no grant for that scope or id (whether or not it exists),
                         or the request is not its own; RomsManage: the caller is not admitted, its
                         profile is no admin for an admin's member, or the job is not its to
-                        cancel; Manage: the caller may not manage, or may
+                        cancel; SavesManage: the caller is not admitted, or another profile signed
+                        in meanwhile; Manage: the caller may not manage, or may
                         not change that key of that profile (an admin-only key, a temporary guest)
     "rate-limited"      too many calls from this connection or this instance; Register: the
                         instance already has 8 registered connections; OpenRom, OpenRomArt,
@@ -142,10 +149,10 @@
                         door that knows the action runs)
     "busy"              the ROM doors: the instance has a request open already on Roms or
                         RomsManage, or an OpenRom in flight; OpenRomArt, RomsManage.OpenArt: the
-                        instance has an art call in flight
+                        instance has an art call in flight; SavesManage: too many jobs wait
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
                         deleted; RomsManage (which sees the whole collection): no such entry or
-                        job
+                        job; SavesManage: no such game, app or version
     "too-many-fds"      OpenRom: the entry has more members than the `max_fds` the app gave; none is
                         opened (ADR-048 A34). The app's own limit, for its developer to raise
     "no-app"            ManageResponse of Play (ADR-048 A22, A31): no installed app plays the entry,
@@ -157,6 +164,11 @@
                         drive that is absent; a Delete then deleted nothing. No location on a drive
                         can be added yet, so a console sends neither; a mock can send the second.
                         In-place locations are planned (ADR-048 A11 point 10)
+    "running"           SavesManage.Keep: the app runs, is paused or starts; its files may change
+    "too-large"         SavesManage.Keep: the game is above the size of one version
+    "unreadable"        SavesManage.Keep: a folder of the game cannot be read
+    "interrupted"       SavesManage.Keep, SetKept: a restore or delete of the app was cut off and is not
+                        mended yet
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission: an allow for an app that
                         is not installed, or whose build is not known now; SetPermission of a "roms.<system>"
@@ -164,7 +176,8 @@
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
                         may this time; RomsManage: GameData1 (HasApp, DefaultApp and
                         ChooseDefaultApp: Library1) did not answer, or answered a word that is no
-                        status of its header)
+                        status of its header; SavesManage: the same of Saves1, or it has just started
+                        and was not told yet who is signed in: ask again)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -462,8 +475,8 @@
 
          Who gets in, on every member and in this order, before any argument is read: the
          caller's identity (as Lifecycle and Roms) and its rate; its profile is the active one;
-         its app id is listed in the image's /usr/share/ruyaos/platform/manager-apps (one app id
-         per line, first-party only, not extensible by an app; today org.ruyaos.RomManager); the
+         its app id is listed in the image's /usr/share/ruyaos/platform/manager-apps with this door, "roms.manage" (one app id and
+         its door per line, first-party only, not extensible by an app; today org.ruyaos.RomManager); the
          instance is one the console launched: at the time of the call its (profile, scope) has a
          live launch record of that app id (Manage.GrantLaunch, which ruya-session sends for every
          run it starts and again after a restart of this service; until that re-grant a manager's
@@ -1013,11 +1026,279 @@
     </signal>
   </interface>
 
+  <interface name="org.ruyaos.Platform1.SavesManage">
+    <!-- The saves door (ADR-067 point 4, docs/specs/08-saves.md section 4.2; RUY-2208): the Saves app reads
+         the saves of the profile it runs in and their older versions, and keeps a version. Public and
+         experimental, first-party only, as RomsManage: the bus policy lets every profile user call
+         it, and the admission lets in only the app the image gives this door, so there is no sample.
+
+         Who gets in, on every member and before any argument is read, is RomsManage's rule in its order
+         (the comment there) with these differences: the app's line in manager-apps names
+         "saves.manage", so the ROM Manager is not admitted here and the Saves app not there; a temporary
+         guest is not admitted, a kept profile with the guest role is; the permission is
+         "saves.manage", allowed while unset; no member needs an admin. Anything else is "not-allowed",
+         whatever the arguments were. Beside it a caller may hear "not-an-app", "rate-limited" (Limits above,
+         counted before this gate) and, for arguments that are not of the member's types, a D-Bus error in the
+         place of an answer.
+
+         ONE PROFILE. Every answer is of the profile the door identified the caller as. No member takes a
+         profile, and when another one signs in while a call waits the answer is "not-allowed". "failed" while the
+         profile is signed in may pass: for a moment after the console's saves service started it does not know yet
+         who is. What to do again, and when: docs/developers/saves-manager-door.md.
+
+         A word that is not listed here (a kind, a reason, a status, a state) may come with a later console: take it
+         as a general one, "a job", "it failed", never as an error of the record.
+
+         Every record is rebuilt from its key table (a key not in its block below, or of another type, is
+         dropped), and none carries a path. Ids of games and versions are opaque: 32 lowercase hex digits, the
+         same for as long as the game or the version is there. `title` and `progress` are the words of the app
+         that saved: one plain line, at most 80 and 120 characters, checked again here and left out when they
+         break that rule. `slot` and `system` are ids that app chose; `app_name` and `app_version` are what an app or
+         its maker calls itself. Show each of these six as plain text, never as markup. `saved_at`,
+         `play_seconds` and the `size` of a slot in ListSlots are that app's numbers and may be anything. Times are
+         Unix seconds.
+
+         A page: `offset` skips that many, at most `limit` are returned; a `limit` above 500 is
+         "invalid-argument". `total` counts all of them. Everything is answered from memory: no call waits for a disk.
+
+         Not here yet, each added with its ticket: restoring and deleting, the requests the shell shows a card for
+         (closing a game, deleting a version; RUY-2211) and the pictures (RUY-2214). A version is deleted by
+         the shell alone.
+
+         The signals go only to the connections of instances that called Lifecycle.Register, are of the
+         profile the signal is about and pass the gate again when the signal is sent. -->
+
+    <!-- One page of the games the profile has saves or older versions of, the newest `changed` first. A game is one
+         folder of an app's saves and states, or the app's whole data (`block`). `apps` and `summary` are whole
+         on every page, so opening the Saves app is one call; `games` with a `limit` of 0 is empty.
+
+         SavedGame record (a{sv}), keys:
+           id               s  the game
+           app              s  its app id; the app's name is in its SavesApp record
+           title            s  what the app calls it; absent when it says nothing
+           system           s  the console system it is of; absent when the app names none
+           block            b  it is the app's whole data: there are no slots to list
+           saves            u  its saves now
+           states           u  its save states now
+           bytes            t  what they take
+           changed          x  when they last changed; of a game that has only versions, the newest one's time; 0
+                               when not known
+           versions         u  its older versions, the damaged ones not counted
+           versions_bytes   t  what those take, each at its full size
+           deleted          b  the player deleted it: there is nothing now and its newest version is a deleted save
+           deleted_until    x  when that one goes for good; absent unless `deleted`, and while it is not known
+           running          b  the app runs, is paused or starts
+           installed        b  the app is installed; true as well while the console cannot say
+           too_large        b  it is above the size of one version, so it gets none
+           unreadable       b  a folder of it cannot be read, so it gets none
+           states_left_out  b  its states are too large to go into its versions
+
+         There is one SavesApp record for each app of any game or version.
+
+         SavesApp record (a{sv}), keys:
+           app              s  the app id
+           app_name         s  its name in the library; absent when the library does not know it (the app was
+                               removed) or did not answer
+           bytes            t  what all its versions take, each at its full size; a damaged one counts 0
+           stays            t  what of that the console never clears by itself
+           full             b  there is no room for another older version
+           damaged          u  its versions whose record cannot be read (ListDamaged)
+           interrupted      b  a restore or delete was cut off and is not mended yet
+           left_out         b  it has more than is looked at, or something of it cannot be read
+           versions_unknown b  not all its versions could be read, or there are too many: it gets no new one, and
+                               the jobs of Keep and SetKept fail
+           running          b  as in the SavedGame record
+           installed        b  as in the SavedGame record
+
+         SavesSummary record (a{sv}), keys:
+           known            b  the saves were read since the profile signed in; false: an empty list says nothing
+           listing          b  they are being read, or will be: GamesChanged follows. False while `known` is
+                               false: they could not be read; ListGames a minute later tries again
+           bytes            t  what the versions of all apps take
+           limit            t  what they may take together; absent when it is not known
+           low_disk         b  the last automatic version was refused because the disk is nearly full
+           left_out         b  there are more apps than are looked at, or their folder cannot be read
+
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListGames">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="games" type="aa{sv}" direction="out"/>
+      <arg name="apps" type="aa{sv}" direction="out"/>
+      <arg name="summary" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the saves and states `game` has now, the newest `saved_at` first; none for a block.
+
+         SaveSlot record (a{sv}), keys:
+           kind             s  "save" or "state"
+           slot             s  its name in the app, [a-z0-9][a-z0-9._-]{0,31}
+           damaged          b  its record cannot be read: nothing more is known
+           newer            b  a newer format wrote it: nothing more is known
+           title            s  absent when it has none
+           progress         s  absent when it has none
+           saved_at         t  when it was written, by the app's word; absent when nothing is known
+           size             t  its bytes, by the app's word; absent when nothing is known
+           play_seconds     t  the time played, by the app's word; absent when nothing is known
+           auto             b  the game wrote it by itself; absent when nothing is known
+           picture          b  it has a picture
+
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "rate-limited", "failed". -->
+    <method name="ListSlots">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="game_slots" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the older versions of `game`, newest first.
+
+         SaveVersion record (a{sv}), keys:
+           id               s  the version
+           damaged          b  its record cannot be read: nothing more is known, and SetKept of it fails
+           newer            b  a newer console made it: what is in it is not known, and SetKept of it fails
+           reason           s  "played", "crashed", "found" (at sign-in: nobody saw how the game ended), "kept",
+                               "before-restore", "before-fresh" or "deleted"; absent when damaged or newer
+           time             x  when it was made; absent when not known
+           kept             b  the player keeps it: the console never clears it
+           all              b  of a deleted save: everything the game had was deleted
+           bytes            t  its full size; 0 when damaged
+           app_version      s  the app's version that wrote it; absent when not known
+           states_left_out  b  the game's states were too large to go into it
+           slots_left_out   u  how many damaged or surplus slots of the game are not in it
+           slots            aa{sv}  what is in it, each a VersionSlot record; empty of a block, and when it cannot be told
+                               (`damaged`, `newer`, `slots_not_listed`)
+           slots_not_listed b  it has slots and they are not told here: the app's versions have too many
+
+         VersionSlot record (a{sv}), keys:
+           kind             s  "save" or "state"
+           slot             s  its name in the app
+           title            s  absent when it has none
+           progress         s  absent when it has none
+           saved_at         t  when it was written, by the app's word
+           size             t  its bytes, measured when the version was made
+           play_seconds     t  the time played, by the app's word
+           auto             b  the game wrote it by itself
+           previous         b  its last write was damaged: this is the one before
+
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "rate-limited", "failed". -->
+    <method name="ListVersions">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="versions" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- One page of the damaged versions of the app `app` (an app id of a SavesApp record), newest first, as
+         SaveVersion records: which game they are of is not known, so no game lists them. The console never
+         clears one.
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "rate-limited", "failed". -->
+    <method name="ListDamaged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="total" type="u" direction="out"/>
+      <arg name="versions" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- The profile's jobs that wait or run, and the last 16 finished ones, oldest first. They are gone when the
+         profile signs out or the console's saves service starts again, and an id may then name another job.
+
+         SavesJob record (a{sv}), keys:
+           id               s  the job
+           kind             s  "keep", "set-kept" or "delete-version" (the shell's, on the player's word)
+           app              s  the app id
+           title            s  the game's title; absent when it has none
+           state            s  "queued", "running" or "finished"
+           status           s  "" until finished, then "ok" or "failed"
+           reason           s  why it failed, "" otherwise: "running", "too-large", "unreadable", "changed" (the
+                               files changed while they were copied), "damaged" (Keep: no slot is whole; SetKept:
+                               the version is `damaged`), "no-space", "kept-full" (10 of the game are kept
+                               already), "not-found", "unsupported" (the version is `newer`), "too-many" (the app has
+                               more versions than are looked at), "interrupted" or "failed"
+           percent          u  0, or 100 when it ended "ok"
+           position         u  its place among the waiting jobs from 1 on, 0 otherwise
+           started          x  when it began; 0 while it waits
+           finished         x  when it ended; 0 until then
+           game             s  the game; absent when the version is damaged
+           version          s  the version it is about, or the one Keep made or kept; absent while not known
+
+         "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListJobs">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="jobs" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- "Keep a copy now": a version of `game` that the console never clears. When nothing changed since its newest
+         version, that one is kept instead. A job: JobChanged tells its end, its record names the version, and
+         SetKept(version, false) undoes it. `job` is "" unless "ok".
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "running" (the app runs, is paused or
+         starts: its files may change), "too-large", "unreadable", "interrupted", "busy" (32 jobs wait already),
+         "rate-limited", "failed". -->
+    <method name="Keep">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="game" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The console keeps `version` for good, or no longer does: then its rules decide when it goes. A job, undone by
+         the same call. `job` is "" unless "ok". The answer is "ok" for a damaged version and one a newer console made
+         too, whatever `kept` is: the job then ends "failed" with the reason "damaged" or "unsupported", and the
+         version stays as it is (the console clears neither by itself).
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "interrupted", "busy", "rate-limited",
+         "failed". -->
+    <method name="SetKept">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="version" type="s" direction="in"/>
+      <arg name="kept" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- What ListGames, ListSlots or ListVersions says of these games (at most 500) is another now, or they are new or
+         gone. No ids: read everything again, the jobs too (more games, something of an app or the summary, or the
+         console's saves service started again). -->
+    <signal name="GamesChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="games" type="as"/>
+    </signal>
+
+    <!-- A job was added, began or ended: its SavesJob record. At most two a second per job; the final state is
+         always sent while the profile is signed in. The first may come before the reply of Keep or SetKept that
+         names the job. -->
+    <signal name="JobChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="job" type="a{sv}"/>
+    </signal>
+  </interface>
+
   <interface name="org.ruyaos.Platform1.Manage">
     <!-- Every capability family and what it is while unset: (key, default, admin only), in the
          order of the one table (capabilities.rs): ("lifecycle", "allow", false),
          ("rom.<sha1>", "ask", false), ("roms.<system>", "ask", false), ("roms.all", "ask", false),
-         ("roms.manage", "allow", true). `key` is the family as written in the header: a key with a
+         ("roms.manage", "allow", true), ("saves.manage", "allow", false). `key` is the family as written in the header: a key with a
          <placeholder> stands for every key of that form. `default` is "allow" or "ask". An
          admin-only family is always one exact key, so the shell matches it by equality and parses
          no key. The permission pane lists these, and ListPermissions only what was set. Who changes

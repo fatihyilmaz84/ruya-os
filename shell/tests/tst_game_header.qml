@@ -419,6 +419,81 @@ Item {
             verify(head.factsLabel.visible && part(screen, "gone").visible)
         }
 
+        // A page with a top bar gives the gap under it (`spareTop`), then the status line, which it says another way. Without that
+        // room the header stops at the badges, as before.
+        function test_what_a_page_with_a_bar_gives() {
+            const screen = make({ ui: 2 }, { title: tc.longName, status: lines(1) })
+            const head = screen.header
+            const free = (head.coverBottom - 84 * screen.u - Theme.spaceM * screen.u) - head.topEdge
+            // Room for all but 10 u of what never goes: the title's line and the status line's box.
+            const least = (77 + 30 + Theme.spaceS) * screen.u
+            head.topEdge += free - least + 10 * screen.u
+            settle(screen)
+            compare(head.roomStep, 5, "no spare room: it stops")
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            head.spareTop = Theme.spaceM * screen.u
+            settle(screen)
+            compare(head.roomStep, 6)
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            verify(head.textTop < head.topEdge && head.textTop >= head.topEdge - head.spareTop, "in the gap")
+            head.topEdge += head.spareTop
+            settle(screen)
+            compare(head.roomStep, 7)
+            verify(!part(screen, "line0").visible)
+            compare(head.lostStatus?.name, "line0", "the page is told which one")
+            verify(head.textTop >= head.topEdge - head.spareTop)
+            // A line that says what no button can stays: the buttons go lower by what it lacks, no more.
+            const foot = head.coverBottom
+            set(screen, { status: [Object.assign({}, lines(1)[0], { keep: true })] })
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            fuzzyCompare(head.coverBottom - foot, 10 * screen.u, 1)
+            verify(head.textTop >= head.topEdge - head.spareTop - 1)
+            set(screen, { status: lines(1) })
+            compare(head.coverBottom, foot)
+            compare(head.roomStep, 7)
+            head.spareTop = 0
+            settle(screen)
+            compare(head.roomStep, 5)
+            verify(part(screen, "line0").visible, "the ROM Manager's never goes")
+        }
+
+        // Why the primary button is dimmed: while its line shows, the hint bar names no A; when it has gone, whatever took its place, the page
+        // is told the reason and the A stays.
+        function test_the_reason_that_went_for_want_of_room() {
+            const status = [{ text: "The reason", name: "reason", reason: true }, { text: "Something else", name: "other" }]
+            const screen = make({ ui: 2 }, { title: "Short", status: status,
+                actions: [{ key: "play", text: "Play", primary: true, dimmed: true, name: "dim" }, { key: "more", text: "More", dimmed: true, name: "more" }] })
+            const head = screen.header
+            const hints = [{ action: "accept", text: "Select" }, { action: "back", text: "Back" }]
+            const verbs = name => ControlState.resolveHints(part(screen, name), hints).map(h => h.action).join("|")
+            verify(part(screen, "reason").visible)
+            compare(head.unseenReason, null)
+            compare(verbs("dim"), "back")
+            head.topEdge = part(screen, "gameHeaderButtons").y - 160 * screen.u
+            settle(screen)
+            verify(head.roomStep >= 4 && !part(screen, "reason").visible && part(screen, "other").visible, "step " + head.roomStep)
+            compare(head.unseenReason?.name, "reason")
+            compare(verbs("dim"), "accept|back")
+            compare(verbs("more"), "back", "the reason is the primary button's")
+            head.status = [Object.assign({}, status[0], { shown: false }), status[1]]
+            compare(head.unseenReason, null, "a line that is not said is no reason")
+            compare(verbs("dim"), "back")
+        }
+
+        // A page may let "Room" start further on: there is room for all of it, and it goes anyway.
+        function test_a_page_starts_room_further_on() {
+            const screen = make({ ui: 1 }, { title: "Short", facts: ["A maker"], summary: "A summary", status: lines(2) })
+            const head = screen.header
+            compare(head.roomStep, 0)
+            const top = head.textTop
+            head.leastStep = 3
+            settle(screen)
+            compare(head.roomStep, 3)
+            verify(!head.factsLabel.visible && !head.summaryLabel.visible && head.titleLabel.visible)
+            verify(part(screen, "line0").visible && part(screen, "line1").visible)
+            verify(head.textTop > top)
+        }
+
         // Nothing goes while it fits to the pixel, badge or not; what is 2 u too high goes.
         function test_an_exact_fit_keeps_everything_data() {
             return [{ tag: "no badge", badges: [] }, { tag: "a badge", badges: [{ text: "Running", name: "running" }] }]

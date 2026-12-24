@@ -20,12 +20,18 @@ pub enum Status {
     /// ManageResponse of Play: no installed app plays the entry (ADR-048 A31).
     NoApp,
     Unavailable,
+    /// Keep: the app runs, is paused or starts.
+    Running,
+    TooLarge,
+    Unreadable,
+    /// Keep, SetKept: a restore or delete of the app was cut off.
+    Interrupted,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 17] = [
+    pub const ALL: [Status; 21] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
@@ -42,6 +48,10 @@ impl Status {
         Status::TooManyFds,
         Status::NoApp,
         Status::Unavailable,
+        Status::Running,
+        Status::TooLarge,
+        Status::Unreadable,
+        Status::Interrupted,
         Status::Failed,
     ];
 
@@ -63,6 +73,10 @@ impl Status {
             Status::TooManyFds => "too-many-fds",
             Status::NoApp => "no-app",
             Status::Unavailable => "unavailable",
+            Status::Running => "running",
+            Status::TooLarge => "too-large",
+            Status::Unreadable => "unreadable",
+            Status::Interrupted => "interrupted",
             Status::Failed => "failed",
         }
     }

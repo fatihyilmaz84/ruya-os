@@ -353,7 +353,7 @@ pub fn expire(door: &mut Platform, profile: &str, scope: &str, now: Instant) {
 
 /// Every connection registered for its lifecycle events, of every instance, sorted: the apps
 /// that opted in to the unicast signals (the manager door sends its own to them,
-/// `roms_manage::recipients`).
+/// `manager::recipients`).
 pub fn registered(door: &mut Platform) -> Vec<String> {
     handler(door).map_or_else(
         |_| Vec::new(),

@@ -30,17 +30,11 @@ Item {
 
     function phaseText() {
         if (!jobs.about.job)
-            return qsTr("Waiting…")
+            return GamePageText.jobPhase("")
         // Play's job record has no kind: only a rollback this page asked for says so (the page's own `kind`).
         if (jobs.kind === "rollback")
             return jobs.about.previous !== null && jobs.about.previousVersion === "" ? qsTr("Undoing the update…") : qsTr("Rolling back…")
-        switch (jobs.about.job.phase) {
-        case "download": return qsTr("Downloading…")
-        case "install": return qsTr("Installing…")
-        case "update": return qsTr("Updating…")
-        case "remove": return qsTr("Removing…")
-        }
-        return qsTr("Working…")
+        return GamePageText.jobPhase(jobs.about.job.phase)
     }
 
     function start(what) {

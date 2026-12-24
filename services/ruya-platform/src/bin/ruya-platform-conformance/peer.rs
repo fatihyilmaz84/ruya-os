@@ -64,6 +64,19 @@
 //!     planned <n> <Member>      -> error <n> <D-Bus error name> | reply <n> <status>  (a declared
 //!                                  member that is not built, called with its declared arguments)
 //!
+//! The saves door (SavesManage, RUY-2208; every record is checked for a path first: one is an error):
+//!
+//!     saves <n> <offset> <limit>         -> reply <n> <status> <total> <ids> <app>:<name>:<full>|...
+//!                                  (ListGames; a name's spaces as `_`, `-` for none; one more word, `reading`,
+//!                                  while the saves are not known)
+//!     slots <n> <game> <offset> <limit>  -> reply <n> <status> <total> <kind>.<slot>[:damaged]|...
+//!     versions <n> <game> <offset> <limit> -> reply <n> <status> <total> <id>:<reason>:<kept>:<slots>|...
+//!                                  (ListVersions; the number of its slots, `-` when they are not listed)
+//!     damaged <n> <app> <offset> <limit> -> as versions            (ListDamaged)
+//!     saves-jobs <n>            -> reply <n> <status> <id>:<kind>:<state>:<status>:<reason>|...
+//!     keep <n> <game>           -> reply <n> <status> <job>        (Keep)
+//!     set-kept <n> <version> <true|false> -> reply <n> <status> <job>  (SetKept)
+//!
 //! A list of ids or names is joined with `|`, `-` when empty. [`Peer`] is the runner's side.
 
 use std::collections::{HashMap, VecDeque};
@@ -81,6 +94,7 @@ use ruya_platform::lifecycle::INTERFACE;
 use ruya_platform::mock::APP_ENV;
 use ruya_platform::roms::INTERFACE as ROMS;
 use ruya_platform::roms_manage::INTERFACE as ROMS_MANAGE;
+use ruya_platform::saves_manage::INTERFACE as SAVES_MANAGE;
 use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
 
@@ -123,6 +137,17 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("manage-art", 3),
     ("delete-artwork", 2),
     ("planned", 3),
+];
+
+/// The peer's commands that call SavesManage.
+const SAVES_COMMANDS: &[&str] = &[
+    "saves",
+    "slots",
+    "versions",
+    "damaged",
+    "saves-jobs",
+    "keep",
+    "set-kept",
 ];
 
 /// The `max_fds` of an `OpenRom` that names none: zbus has no limit of its own (ADR-048 A34).
@@ -172,7 +197,7 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
     let header = msg.header();
     let interface = header.interface().map(|i| i.as_str().to_owned());
     if header.message_type() != zbus::message::Type::Signal
-        || !matches!(interface.as_deref(), Some(i) if [INTERFACE, ROMS, ROMS_MANAGE].contains(&i))
+        || !matches!(interface.as_deref(), Some(i) if [INTERFACE, ROMS, ROMS_MANAGE, SAVES_MANAGE].contains(&i))
     {
         return None;
     }
@@ -205,6 +230,14 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
                 joined(&changed)
             )
         }
+        "JobChanged" if interface.as_deref() == Some(SAVES_MANAGE) => {
+            let job = msg.body().deserialize::<Map<String, OwnedValue>>().ok()?;
+            format!(" {}", saves_job_words(&job))
+        }
+        "GamesChanged" => format!(
+            " {}",
+            joined(&msg.body().deserialize::<Vec<String>>().ok()?)
+        ),
         "JobChanged" => {
             let job = msg.body().deserialize::<Map<String, OwnedValue>>().ok()?;
             format!(" {}", job_words(&job))
@@ -791,6 +824,105 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
     }
 }
 
+/// A SavesJob record as `<id>:<kind>:<state>:<status>:<reason>`.
+fn saves_job_words(job: &Map<String, OwnedValue>) -> String {
+    let word = |key| dash(text_of(job, key));
+    let words = ["id", "kind", "state", "status", "reason"].map(word);
+    words.join(":")
+}
+
+/// `true` or `false`; `?` for a key that is no boolean.
+fn flag(record: &Map<String, OwnedValue>, key: &str) -> String {
+    let value = record.get(key).and_then(|v| bool::try_from(&**v).ok());
+    value.map_or_else(|| "?".to_owned(), |b| b.to_string())
+}
+
+/// `records` each as `word`, joined; an error when one carries a path (the mock's texts have no `/`).
+fn saves_words(
+    records: &Records,
+    word: impl Fn(&Map<String, OwnedValue>) -> String,
+) -> Result<String, String> {
+    if let Some(bad) = records.iter().find(|r| format!("{r:?}").contains('/')) {
+        return Err(format!("a-path-in:{bad:?}"));
+    }
+    Ok(joined(&records.iter().map(word).collect::<Vec<_>>()))
+}
+
+/// The SavesManage commands (module doc): the reply line's words after `reply`/`error`.
+async fn saves_command(conn: &Connection, words: &[&str]) -> String {
+    let page = |offset: &str, limit: &str| {
+        let number = |text: &str| text.parse::<u32>().unwrap_or(u32::MAX);
+        (number(offset), number(limit))
+    };
+    // A page `(status, total, records)`.
+    let paged = |m: &zbus::Message, word: fn(&Map<String, OwnedValue>) -> String| {
+        let (status, total, records): (String, u32, Records) = body(m)?;
+        Ok(format!("{status} {total} {}", saves_words(&records, word)?))
+    };
+    let slot = |r: &Map<String, OwnedValue>| {
+        let damaged = flag(r, "damaged") == "true";
+        let damaged = if damaged { ":damaged" } else { "" };
+        format!("{}.{}{damaged}", text_of(r, "kind"), text_of(r, "slot"))
+    };
+    let version = |r: &Map<String, OwnedValue>| {
+        let slots = r.get("slots").and_then(|v| v.try_clone().ok());
+        let slots = slots.and_then(|v| Vec::<Map<String, OwnedValue>>::try_from(v).ok());
+        let slots = slots.filter(|_| flag(r, "slots_not_listed") == "false");
+        let slots = slots.map_or_else(|| "-".to_owned(), |s| s.len().to_string());
+        let reason = dash(text_of(r, "reason"));
+        format!("{}:{reason}:{}:{slots}", text_of(r, "id"), flag(r, "kept"))
+    };
+    match words {
+        ["saves", _, offset, limit] => {
+            door_call(conn, SAVES_MANAGE, "ListGames", &page(offset, limit), |m| {
+                type Answer = (String, u32, Records, Records, Map<String, OwnedValue>);
+                let (status, total, games, apps, summary): Answer = body(m)?;
+                let id = |r: &Map<String, OwnedValue>| text_of(r, "id").to_owned();
+                let app = |r: &Map<String, OwnedValue>| {
+                    let name = text_of(r, "app_name").replace(' ', "_");
+                    format!("{}:{}:{}", text_of(r, "app"), dash(&name), flag(r, "full"))
+                };
+                let reading = match (&*status, &*flag(&summary, "known")) {
+                    ("ok", "false") if flag(&summary, "listing") == "true" => " reading",
+                    ("ok", "true") => "",
+                    ("ok", _) => return Err("a-summary-that-does-not-say".into()),
+                    _ => "",
+                };
+                let (games, apps) = (saves_words(&games, id)?, saves_words(&apps, app)?);
+                Ok(format!("{status} {total} {games} {apps}{reading}"))
+            })
+            .await
+        }
+        ["slots", _, game, offset, limit] => {
+            let (offset, limit) = page(offset, limit);
+            let body = (*game, offset, limit);
+            door_call(conn, SAVES_MANAGE, "ListSlots", &body, |m| paged(m, slot)).await
+        }
+        [command @ ("versions" | "damaged"), _, of, offset, limit] => {
+            let member = match *command {
+                "versions" => "ListVersions",
+                _ => "ListDamaged",
+            };
+            let (offset, limit) = page(offset, limit);
+            let body = (*of, offset, limit);
+            door_call(conn, SAVES_MANAGE, member, &body, |m| paged(m, version)).await
+        }
+        ["saves-jobs", _] => {
+            door_call(conn, SAVES_MANAGE, "ListJobs", &(), |m| {
+                let (status, jobs): (String, Records) = body(m)?;
+                Ok(format!("{status} {}", saves_words(&jobs, saves_job_words)?))
+            })
+            .await
+        }
+        ["keep", _, game] => door_call(conn, SAVES_MANAGE, "Keep", &(*game,), requested).await,
+        ["set-kept", _, version, kept] => {
+            let body = (*version, *kept == "true");
+            door_call(conn, SAVES_MANAGE, "SetKept", &body, requested).await
+        }
+        _ => "error unknown-command".to_owned(),
+    }
+}
+
 /// The peer process: commands on stdin until it closes.
 pub fn serve() -> ExitCode {
     let out: Out = Arc::new(Mutex::new(std::io::stdout()));
@@ -830,6 +962,15 @@ pub fn serve() -> ExitCode {
                 let n = n.parse::<usize>().ok();
                 let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
                     Some(c) => futures_lite::future::block_on(roms_command(c, &words)),
+                    None => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            [command, n, ..] if SAVES_COMMANDS.contains(command) => {
+                let n = n.parse::<usize>().ok();
+                let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
+                    Some(c) => futures_lite::future::block_on(saves_command(c, &words)),
                     None => "error no-such-connection".into(),
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
