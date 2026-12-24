@@ -10,6 +10,8 @@
 #   - (T-321) the playback probe's output and the shell's own output opened (no "QAudioFormat not valid", no
 #     "Requested output sample rate 0"), and with a sound device (-Audio) the shell's ambient stream is
 #     `running` in PipeWire; if it is not (the screen saver pauses the bed) the script restarts the shell once.
+#   - (RUY-2201) with a sound device: the console's sound server killed as the ambient bed comes back leaves the shell
+#     running (the same process) and the bed sounds again. The Ambient level goes to 0 and back for it;
 #   - (RUY-2198) the running shell's journal has no Qt line about a notifier or timer used from another thread
 #     (the sign of the cue that hung the shell) and no complaint of its cue stream;
 #   - (RUY-2200) a NOTE, never a failure, when the image's and the app runtime's Qt both have the fix that lets
@@ -19,8 +21,11 @@
 # listening criterion of T-227 and stays with the owner.
 # Boot with plain smoke-test.ps1 -Keep, then:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-sounds-check.sh scripts/vm-sounds-probe.qml root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-sounds-check.sh
 set -u
+# shellcheck source=lib/vm-wait.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 dir=/usr/share/ruyaos/sounds/dreamglass
 fail=0
 ok() { echo "PASS: $*"; }
@@ -126,7 +131,7 @@ journal_bad() {
 n=$(journal_bad)
 [ "$n" = 0 ] && ok "no 'QAudioFormat not valid' or 'sample rate 0' in the running shell's journal (pid $(shell_pid))" \
     || bad "the shell's journal has $n lines of an audio output that never opened ('QAudioFormat not valid', 'Requested output sample rate 0')"
-# One line per PipeWire node: media.class, process binary, state, node.name, id. python3, not jq:
+# One line per PipeWire node, by tabs: media.class, process binary, state, node.name, media.name. python3, not jq:
 # the image has no jq (lint-vm-checks.ps1). A pw-dump that does not parse prints PWDUMP_PARSE_FAILED.
 nodes() {
     as_shell pw-dump 2>/dev/null | python3 -I -c '
@@ -141,38 +146,45 @@ for o in objs:
     info = o.get("info") or {}
     p = info.get("props") or {}
     print(p.get("media.class") or "-", p.get("application.process.binary") or "-",
-          info.get("state") or "-", p.get("node.name") or "-", o.get("id"))
+          info.get("state") or "-", p.get("node.name") or "-", p.get("media.name") or "-", sep="\t")
 '
 }
-running_ids() { nodes | awk '$1 == "Stream/Output/Audio" && $2 == "ruya-shell" && $3 == "running" {print $5}' | sort; }
-# A cue is a running shell stream too, for at most 1.5 s (the startup cue right after a restart): the bed is
-# the stream that stays running for 3 s, sampled every half second.
-shell_running() {
-    local ids next i
-    ids=$(running_ids)
-    for i in 1 2 3 4 5 6; do
-        [ -n "$ids" ] || return 1
-        sleep 0.5
-        next=$(running_ids)
-        ids=$(comm -12 <(echo "$ids") <(echo "$next"))
-    done
-    [ -n "$ids" ]
+# The bed's streams by their name (AmbientLoop.qml): there is one only while a player of the bed plays (RUY-2201).
+bed_streams() { nodes | awk -F'\t' '$1 == "Stream/Output/Audio" && $2 == "ruya-shell" && $5 == "Ambient sound" {print $3}'; }
+bed_running() { bed_streams | grep -qx running; }
+bed_gone() { ! nodes | grep -q PWDUMP_PARSE_FAILED && [ -z "$(bed_streams)" ]; }
+# RUY-2201: a player that starts within 3 s of a lost sound server aborted the shell in Qt's own output, and with it
+# every running game. The bed goes with its level at 0 and comes back with it, here right after the server's death.
+devices_audio() { busctl --system --json=short "$1" org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio "${@:2}"; }
+ambient_level() { devices_audio get-property ChannelVolumes | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["data"]["ambient"])'; }
+set_ambient() { devices_audio call SetChannelVolume su ambient "$1" >/dev/null; }
+kill_sound_server() { pkill -KILL -u ruya-shell -x pipewire-pulse; }
+bed_over_a_restart() {
+    local pid level now
+    pid=$(shell_pid); level=$(ambient_level)
+    case "$level" in ''|0|*[!0-9]*) bad "the Ambient level is '$level': the bed cannot be made to come back"; return ;; esac
+    set_ambient 0
+    if ! wait_for 10 bed_gone; then set_ambient "$level"; bad "the bed still has a stream with its level at 0"; return; fi
+    kill_sound_server || bad "there was no pipewire-pulse to kill"
+    set_ambient "$level"
+    if wait_for 20 bed_running; then ok "the bed sounds again after its sound server was killed"
+    else bad "no running ambient stream 20 s after the sound server was killed"; fi
+    now=$(shell_pid)
+    [ "$now" = "$pid" ] && ok "the shell lived through it (pid $pid)" || bad "the shell did not live through it: pid $pid is now '$now'"
 }
 if nodes | grep -q PWDUMP_PARSE_FAILED; then
     bad "pw-dump as ruya-shell gave no JSON (is PipeWire running?)"
 elif ! nodes | awk '$1 == "Audio/Sink" && $4 != "auto_null"' | grep -q .; then
     echo "SKIP: no sound device, so no running stream to look for (boot the VM with -Audio)"
 else
-    # The bed plays on the picker and Home, and pauses under the screen saver (10 min idle by default): if it
+    # The bed plays on the picker and Home, and stops under the screen saver (10 min idle by default): if it
     # is not running now, restart the shell, which starts it again, and look once more.
-    # Each look takes 3 s while a stream runs, well under 1 s while none does.
-    bed=no; tries=0
-    until [ $bed = yes ] || [ $tries -ge 3 ]; do shell_running && bed=yes || sleep 1; tries=$((tries + 1)); done
+    bed=no
+    wait_for 3 bed_running && bed=yes
     if [ $bed = no ]; then
         echo "    no running ambient stream yet (screen saver up?): restarting the shell"
         systemctl restart 'ruya-compositor@*'
-        tries=0
-        until [ $bed = yes ] || [ $tries -ge 20 ]; do shell_running && bed=yes || sleep 1; tries=$((tries + 1)); done
+        wait_for 30 bed_running && bed=yes
     fi
     if [ $bed = yes ]; then
         ok "the shell's ambient stream is running in PipeWire"
@@ -182,6 +194,7 @@ else
     fi
     n=$(journal_bad)
     [ "$n" = 0 ] && ok "still no 'QAudioFormat not valid' after the stream started" || bad "the shell's journal now has $n lines of an output that never opened"
+    [ $bed = no ] || bed_over_a_restart
 fi
 
 # RUY-2198: a cue destroyed on the audio thread left a closed descriptor in the GUI thread's loop and hung the shell.

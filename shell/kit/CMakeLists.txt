@@ -230,16 +230,30 @@ target_link_libraries(RuyaKitPads PUBLIC Qt6::Core)
 # C++ as RuyaKitPads: no QML type, no installed header, never linked into the ruyakit and ruyaplatform modules,
 # which stay player-free (A3.1). Its users link it: the shell (shell/src/sound) and the app host library
 # (shell/kit/apphost). Position-independent, so the shared app host can take it in. Tested by tst_kitcues.
+# SoundConnection is the process's own connection to the sound server (A4.3 second amendment, RUY-2201), which the
+# shell's PlayerSound plays through; the cues follow (RUY-2220).
 find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
 qt_add_library(RuyaKitCues STATIC
     cues/CueFile.h cues/CueFile.cpp
     cues/CueMixer.h cues/CueMixer.cpp
     cues/CueStream.h cues/CueStream.cpp
     cues/CueWorker.h cues/CueWorker.cpp
-    cues/CueOutput.h cues/CueOutput.cpp)
+    cues/CueOutput.h cues/CueOutput.cpp
+    cues/SoundQueue.h cues/SoundQueue.cpp
+    cues/SoundServer.h
+    cues/SoundConnection.h cues/SoundConnection.cpp)
 set_target_properties(RuyaKitCues PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
 target_include_directories(RuyaKitCues PUBLIC cues)
 target_link_libraries(RuyaKitCues PUBLIC Qt6::Core Qt6::Multimedia)
+# The sound server behind SoundServer.h: libpulse itself on Linux, QAudioSink on a development host.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET GLOBAL libpulse)
+    target_sources(RuyaKitCues PRIVATE cues/PulseServer.cpp)
+    target_link_libraries(RuyaKitCues PRIVATE PkgConfig::PULSE)
+else()
+    target_sources(RuyaKitCues PRIVATE cues/SinkServer.cpp)
+endif()
 
 # RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
 # `windowGuard` every test's init() asks (testsupport/WindowGuard.h), the `keySender` that sends a held key's
@@ -306,8 +320,9 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     add_test(NAME kitpads COMMAND tst_kitpads)
 
     # The cue player's own test (RUY-2200): the WAV reader, the mixer, an output that stalls or changes
-    # (FakeCueStream.h, which the shell's SoundCue test plays too), and the player's life on its thread.
-    qt_add_executable(tst_kitcues tests/tst_kitcues.cpp tests/FakeCueStream.h)
+    # (FakeCueStream.h, which the shell's SoundCue test plays too), and the player's life on its thread; the
+    # connection to the sound server and its queue (RUY-2201, on FakeSoundServer.h).
+    qt_add_executable(tst_kitcues tests/tst_kitcues.cpp tests/FakeCueStream.h tests/FakeSoundServer.h)
     set_target_properties(tst_kitcues PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_kitcues PRIVATE Qt6::Gui Qt6::Test RuyaKitCues)
     add_test(NAME kitcues COMMAND tst_kitcues)
