@@ -1,0 +1,139 @@
+//! ADR-048 A42 point 4, through what the service calls: a location's folders are on its drive's own
+//! mount. The mounts are made in a mount namespace of the test's own, by a child of the test run; a
+//! host that gives it none has the walk's own test in `ruya-fs` (`a_walk_does_not_cross_...`). Here
+//! and not in `src`: the owner of the collection starts no program (`lint-private-state.ps1`).
+#![cfg(target_os = "linux")]
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use ruya_fd_door::open::ViewOpener;
+use ruya_fs::Dir;
+use ruya_gamedata::collection::{Collection, Shared};
+use ruya_gamedata::index::Index;
+use ruya_gamedata::locations::{look, DriveSource, EntryDoors, OpenDrive, HOME, MARKER};
+use ruya_gamedata::status::Status;
+use ruya_gamedata::volume::Volume;
+use ruya_systems::Systems;
+
+/// Set in the child: the folder of the drive that is another mount.
+const MOUNTED: &str = "RUYA_TEST_MOUNTED";
+const PLACE: &str = "00000000000000000000000000000abc";
+const GAME: &str = "00000000000000000000000000000002";
+const MEDIA: &str = "/run/media/ruya-shell";
+
+/// Folders of `media` as drives, by their real mounts.
+struct Folders {
+    media: PathBuf,
+}
+
+impl DriveSource for Folders {
+    fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+        let root = Dir::open(&self.media.join(folder))?;
+        Ok(OpenDrive {
+            mount: root.unique_mount_id()?,
+            read_only: false,
+            root,
+        })
+    }
+}
+
+/// `RuyaOS/ROMs` with the location's marker and its game, in `drive`.
+fn fill(drive: &Path) {
+    let home = drive.join(HOME);
+    let set = home.join("nes").join(GAME);
+    std::fs::create_dir_all(&set).unwrap();
+    std::fs::write(set.join("a.nes"), "hello").unwrap();
+    let marker = format!(r#"{{"version": 1, "id": "{PLACE}"}}"#);
+    std::fs::write(home.join(MARKER), marker).unwrap();
+}
+
+fn collection() -> Shared {
+    let table =
+        "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n";
+    let systems = || Systems::parse(table).unwrap();
+    let sha1 = "0".repeat(40);
+    let index = format!(
+        r#"{{"locations": [{{"id": "{PLACE}", "name": "STICK", "fs_uuid": "6257-3969"}}],
+        "version": 1, "entries": [{{"location": "{PLACE}", "id": "{GAME}", "system": "nes",
+        "title": "A", "added": 1, "discs": 1,
+        "members": [{{"name": "a.nes", "size": 5, "sha1": "{sha1}"}}]}}]}}"#
+    );
+    let (index, left_out) = Index::parse(&index, &systems()).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let shared = Shared::new(Collection::new(systems(), Ok(index)));
+    let stick = Volume {
+        id: "sdb1".into(),
+        fs_uuid: "6257-3969".into(),
+        label: "STICK".into(),
+        removable: true,
+        mounted: true,
+        mount_point: format!("{MEDIA}/STICK"),
+    };
+    let seen = shared.change_presence(|p| p.see(&[stick], Path::new(MEDIA)));
+    assert!(seen.is_ok());
+    shared
+}
+
+fn attached(shared: &Shared) -> bool {
+    shared.read().unwrap().presence().at(PLACE).is_some()
+}
+
+/// In the child: the game opens, and once `folder` is another mount, with the same files on it, it
+/// does not, and a service that looks for the location then does not find it.
+fn refused_with(folder: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let media = tmp.path().to_path_buf();
+    fill(&media.join("STICK"));
+    fill(&media.join("OTHER"));
+    let doors = EntryDoors {
+        view: Arc::new(ViewOpener::new(&media)),
+        drives: Folders {
+            media: media.clone(),
+        },
+    };
+    let shared = collection();
+    look(&shared, &doors.drives, &|_| ());
+    assert!(attached(&shared));
+    let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
+    assert_eq!(opened, Ok(1), "all on one mount");
+
+    let mounted = Command::new("mount")
+        .arg("--bind")
+        .args(["OTHER", "STICK"].map(|drive| media.join(drive).join(folder)))
+        .status();
+    assert!(mounted.unwrap().success());
+    let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
+    assert_eq!(opened, Err(Status::Failed), "a member below another mount");
+    let again = collection();
+    look(&again, &doors.drives, &|_| ());
+    assert!(!attached(&again), "the marker below another mount");
+}
+
+#[test]
+fn a_home_on_another_mount_is_refused() {
+    if let Ok(folder) = std::env::var(MOUNTED) {
+        return refused_with(&folder);
+    }
+    let own = |program: &Path| {
+        let mut command = Command::new("unshare");
+        command.args(["--user", "--map-root-user", "--mount"]);
+        command.arg(program);
+        command
+    };
+    let namespaces = own(Path::new("true")).output();
+    if !ruya_fs::unique_mount_ids() || !namespaces.is_ok_and(|o| o.status.success()) {
+        eprintln!("no unique mount ids or no mount namespace here: not run");
+        return;
+    }
+    for folder in ["RuyaOS", HOME] {
+        let mut child = own(&std::env::current_exe().unwrap());
+        child.args(["--exact", "a_home_on_another_mount_is_refused"]);
+        let out = child.env(MOUNTED, folder).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{folder}: {said}");
+        assert!(said.contains("1 passed"), "{folder}: {said}");
+    }
+}
