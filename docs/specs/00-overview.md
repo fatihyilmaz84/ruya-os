@@ -1462,6 +1462,55 @@ Rejected: a pass over the drive by the job to learn the total (it reads the fold
 
 Consequences: no signature changes; `phase` gains the word `add` and the record the key `bytes_added` in GameData1 and in Platform1's ManageJob.
 
+**A42. A location is a folder the console owns on a drive** (answers RUY-1420 and RUY-1990; amends points 2 and 3, A8, A10.1, A12.8, A12.1.1 and the planned members; wins where they differ). *Accepted (architect, 2026-12-24); to be built, tickets under RUY-1420*
+
+Context: Move, AddLocation and RemoveLocation were declared without a design. udisks mounts a drive for ruya-shell; ruya-gamedata may open it by name and cannot write to it. A drive is hostile input: it can be changed elsewhere, copied, or pulled at any moment.
+
+1. **What it is.** `RuyaOS/ROMs/` on the drive, laid out as inside (`<system>/<entry-id>/<member>`, `needs-system/`), with the marker `ruyaos-location.json` (`version`, `id`: 32 hex). The console writes only below that folder. The player's other folders are imported from and never changed. Reading them in place is not in this version; it would be a kind of its own.
+2. **Which drives.** Removable volumes of Devices1 with vfat, exfat or ntfs. ext4 and btrfs carry another system's owners and modes, and the console never mounts internal disks: both are `unsupported`. At most 16 locations.
+3. **Mounting.** Devices1 mounts these three with `gid=<ruya-media>,dmask=0002,fmask=0022` besides `nosuid,nodev,noexec`. The group holds ruya-shell and ruya-gamedata only. Folders are the group's to change. Files are 0644 and ruya-shell's, so the fd rule (A10.2) holds unchanged and no app can reopen one for writing. gamedata gets `ReadWritePaths=-/run/media/ruya-shell` and no capability.
+4. **Recognising it.** Two facts are needed. The file system's UUID (new Devices1 key `fs_uuid`) says which drives may be opened: a drive the player never added is not opened (ADR-020 (6)). The marker's id says which location it is.
+   - Reformatted: the UUID is new, so the old location stays absent and the drive can be added as a new one.
+   - Copied to a new drive: same marker, other UUID. AddLocation binds the location to the new drive when the old one is absent.
+   - Two drives with one id: the first one attached keeps it. The other is `twin` and is not used.
+   - Presence is the unique mount id seen at attach, checked again at every open and every write. It is never a path or a label.
+5. **What is checked.**
+   - Attach: `open_drive`'s checks, the UUID, the marker (at most 4 KiB, a regular file, not through a link), and one bounded listing per system folder for sets that are gone.
+   - Open: the confined walk on that mount, the fd rule, and the size in the index.
+   - Never at open: the hash, because a disc takes minutes. A drive entry's sha1 is what was true when it was filed. It names a game and proves nothing about today's bytes; an app that needs exact bytes checks them itself.
+   - Nothing on a drive is ever run.
+6. **The index.** `index.json` stays the only index, on the console, with the one writer. It gains `locations` (id, name, fs_uuid) and per entry `location` (absent: internal). Presence is in memory only. An absent drive's entries stay listed with `available` false; art, match, title and default app stay. They count as known, so an import of the same game is a `duplicate`. Every change of `available` goes out in EntriesChanged `changed`, with the over-500 rule.
+7. **Absent entries.** OpenEntry and Delete answer `unavailable`; Delete changes nothing when one id is absent. SetSystem keeps the entry with reason `unavailable`. FixMatch works, as it changes the index only.
+8. **Move**, per set, whole: write the plan; copy into the target's hidden folder; flush; drop the page cache, read back and compare with the index's hashes; rename; `syncfs`; write the index (the one moment it moves); remove the source.
+   - Index writes are grouped: at most 1 GiB or 30 s of sets each.
+   - Copying holds no lock. Plan and commit take `Shared::job`. An entry changed or deleted meanwhile is refused as `changed` and its copy removed.
+   - One job runs at a time, import or move. Cancel keeps the sets already moved.
+9. **Crash or pull.** A `pending.json` set names its location. A folder is removed only when the plan names it and the index does not place that entry there. A plan for an absent drive is kept and carried out when the drive returns. At every step the index names a complete copy. A set folder that neither the plan nor the index names is never touched: another console may have put it there.
+10. **Refusals.** Per set: `no-space`, `too-big` (4 GiB on FAT32), `name-not-allowed`, `source-changed` (its bytes no longer match), `changed`. Per job: `drive-gone`, `drive-read-only`. Games on a read-only drive can be played; a move from it is refused, because its source could not be removed.
+11. **Another console's drive.** AddLocation of a folder that holds sets starts a `rom-check` job. The import helper reads and hashes them in place, stages nothing, and gamedata files them under their folder's system and entry id. A set that breaks a rule, or whose id is taken, is named as a problem and left alone. AddLocation of a known location runs the same check for sets it does not know.
+12. **RemoveLocation** drops the location and its entries from the index, never a file, also while the drive is absent. Added again, the check gives the games their ids back; titles and matches the player chose are not kept.
+13. **A running game.** Eject is `busy` while a file is open, and the shell warns first (HeldOpen, EntriesOn). After a pull, reads of what is not cached fail and a mapped file can end the app. The console does not hide that or stop the app. The same fds never work again: the game must be started again after the drive returns. Saves are on the console (ADR-020 (4)).
+
+Rejected: an index on the drive (hostile input, and a second truth); a root helper that mounts or writes (the group does it without privilege); hashing at every attach or open (hours for a full drive); identity by label or volume id.
+
+Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can change its games, which is no more than importing a file. gamedata can write to such drives; its code, not the kernel, keeps it below `RuyaOS/ROMs/`. Left out: in-place player folders, ext4 and btrfs, built-in disks, formatting, import straight to a drive, a set split over drives, a second copy of a game, moving saves.
+
+**A42.1 Contract.** Every call that may need more later takes `args a{sv}`; no key exists now and an unknown one is `invalid-argument`.
+
+| GameData1 (shell and root only) | Statuses besides `ok`, `invalid-argument`, `failed` |
+|---|---|
+| `LocationDrives() -> (s, aa{sv})`: `volume` s, `location` s ("" when none), `state` s = `free`, `added`, `read-only`, `unsupported`, `twin`. From records and attached state; opens nothing | none |
+| `AddLocation(volume s, owner s, args a{sv}) -> (s, location s, job s)`; `job` "" when there is nothing to check | `not-found`, `unsupported`, `read-only`, `twin`, `no-space`, `limit-reached`, `busy` |
+| `RemoveLocation(location s, args a{sv}) -> s` | `not-found`, `busy` |
+| `Move(filter a{sv}, location s, owner s, args a{sv}) -> (s, job s)`; `filter` is ManageList's, resolved once at the start | `not-found`, `unavailable`, `read-only`, `busy` |
+
+- `internal` is a valid target of Move and not of RemoveLocation.
+- Location record: add `read_only` b.
+- Job record: kinds `rom-move` and `rom-check`; add `moved` u and `bytes_moved` t, 0 for other kinds.
+- New signal `LocationsChanged()`, to ruya-platform too.
+- Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
+- OpenRom starts to return `unavailable`.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
