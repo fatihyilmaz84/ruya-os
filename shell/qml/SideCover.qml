@@ -76,7 +76,7 @@ Item {
                     u: cover.u
                     size: 160               // token-ok: component-local, 04 §5.5
                     name: layer.plate ? layer.face.glyph : ""
-                    color: Theme.inkLight   // the plate is dark on every theme
+                    color: Theme.inkLight   // the middle of the plate is dark enough on every theme
                 }
             }
         }
