@@ -27,6 +27,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 
 use ruya_fd_door::open::Below;
@@ -52,10 +53,13 @@ pub struct Shared {
     /// `set_system.rs`, which never wait for it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
     /// Readers never take it.
     job: Mutex<()>,
-    /// One AddLocation or RemoveLocation at a time (`location_changes.rs`). An AddLocation holds it
-    /// while it reads and writes the drive, however slow that is, so nobody ever waits for it: the
-    /// other one is `busy`, and nothing else takes it.
+    /// One change of the drives at a time: an AddLocation or a RemoveLocation (`location_changes.rs`),
+    /// a Delete or a SetSystem of an entry on a drive, and the look that carries out what the plan
+    /// names there (`drive_sets.rs`). It is held while a drive is read and written, however slow that
+    /// is, so nobody ever waits for it: another call is `busy`, and a look comes back later.
     placing: Mutex<()>,
+    /// The last index write is `IndexWrite::Unknown`: the file may not be what is in memory.
+    unsure: AtomicBool,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -105,6 +109,7 @@ impl Shared {
             writer: Mutex::new(()),
             job: Mutex::new(()),
             placing: Mutex::new(()),
+            unsure: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
         }
@@ -249,7 +254,8 @@ impl Shared {
         self.collection.read().map_err(poisoned)
     }
 
-    /// The changes' lock for an import job: a second job waits for the first to end.
+    /// The changes' lock for an import job: a second job waits for the first to end. And for the rest
+    /// of a change on a drive, which let go of it while it read and wrote there.
     pub fn job(&self) -> Result<MutexGuard<'_, ()>, Status> {
         self.job.lock().map_err(poisoned)
     }
@@ -260,9 +266,30 @@ impl Shared {
         try_lock(&self.job)
     }
 
-    /// The lock of an AddLocation or a RemoveLocation: `Busy` while another one is at work.
+    /// The lock of a change of the drives: `Busy` while another one is at work.
     pub fn try_placing(&self) -> Result<MutexGuard<'_, ()>, Status> {
         try_lock(&self.placing)
+    }
+
+    /// [`Self::try_placing`] for a change of the entries `ids` when one of them is on a drive, before
+    /// the changes' lock; `None` when none is.
+    pub(crate) fn try_placing_for(
+        &self,
+        ids: &[String],
+    ) -> Result<Option<MutexGuard<'_, ()>>, Status> {
+        let on_a_drive = {
+            let c = self.read()?;
+            let index = c.index()?;
+            ids.iter()
+                .any(|id| index.get(id).is_some_and(|e| e.place().is_some()))
+        };
+        on_a_drive.then(|| self.try_placing()).transpose()
+    }
+
+    /// Whether the index file is known to be what is in memory: no folder is moved or removed by an
+    /// index that the next start may read otherwise.
+    pub(crate) fn index_is_sure(&self) -> bool {
+        !self.unsure.load(Ordering::SeqCst)
     }
 
     /// Make `change` (`Index::with_change`): the new index is made under the read lock, written
@@ -276,8 +303,13 @@ impl Shared {
     pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let touched = unidentified_systems(change.added.iter().chain(&change.replaced));
         let written = self.write_index(change, store);
-        if written == IndexWrite::Written {
-            self.wake_with(touched);
+        match written {
+            IndexWrite::Written => {
+                self.unsure.store(false, Ordering::SeqCst);
+                self.wake_with(touched);
+            }
+            IndexWrite::Unknown(_) => self.unsure.store(true, Ordering::SeqCst),
+            IndexWrite::NotWritten(_) => {}
         }
         written
     }

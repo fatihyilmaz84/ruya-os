@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::changes::ChangedIds;
 use crate::collection::{Collection, Shared, Work};
 use crate::fsio::{
-    CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
+    CollectionDir, CollectionFs, OpenSet, SetFolders, StagedStat, Staging, StateDir, StateStore,
 };
 use crate::index::{Index, MAX_INDEX};
 use crate::layout;
@@ -245,6 +245,9 @@ impl CollectionFs for Faulty {
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
         self.inner.commit_set(set, dir, id)
     }
+}
+
+impl SetFolders for Faulty {
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
         self.removes += 1;
         if self.die_at_remove == Some(self.removes) {

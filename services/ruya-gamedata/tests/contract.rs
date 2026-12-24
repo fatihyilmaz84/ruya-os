@@ -128,7 +128,7 @@ fn shell_only() -> Vec<String> {
 fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    // Declared, not built: the shell's execution Move (RUY-2236 and after). zvariant has no fd type off Unix: the host
+    // Declared, not built: the shell's execution Move (RUY-2237 and after). zvariant has no fd type off Unix: the host
     // build does not serve OpenEntry and OpenArt either (dbus.rs); the Linux build (CI, the image)
     // compares them.
     let mut not_built = vec!["Move"];

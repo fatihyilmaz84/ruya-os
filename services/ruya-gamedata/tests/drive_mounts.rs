@@ -14,12 +14,14 @@ use std::sync::Arc;
 
 use ruya_fd_door::open::ViewOpener;
 use ruya_fs::Dir;
+use ruya_gamedata::art::ArtStore;
 use ruya_gamedata::collection::{Collection, Shared};
-use ruya_gamedata::fsio::StateDir;
+use ruya_gamedata::fsio::{CollectionDir, StateDir};
 use ruya_gamedata::index::{Index, INDEX_FILE};
 use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{add, candidate};
 use ruya_gamedata::locations::{look, DriveSource, EntryDoors, OpenDrive, HOME, MARKER};
+use ruya_gamedata::manage::delete;
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
 use ruya_jobs::table::TableFile;
@@ -111,8 +113,9 @@ fn refused_with(folder: &str) {
             media: media.clone(),
         },
     };
+    let mut store = StateDir::open(tmp.path()).unwrap();
     let shared = collection();
-    look(&shared, &doors.drives, &|_| ());
+    look(&shared, &doors.drives, &mut store, &|_| ());
     assert!(attached(&shared));
     let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
     assert_eq!(opened, Ok(1), "all on one mount");
@@ -121,9 +124,59 @@ fn refused_with(folder: &str) {
     let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
     assert_eq!(opened, Err(Status::Failed), "a member below another mount");
     let again = collection();
-    look(&again, &doors.drives, &|_| ());
+    look(&again, &doors.drives, &mut store, &|_| ());
     assert!(!attached(&again), "the marker below another mount");
     not_added(folder);
+    let nes = format!("{HOME}/nes");
+    for folder in [folder, &nes, &format!("{nes}/{GAME}")] {
+        not_deleted(folder);
+    }
+}
+
+/// A Delete of the game works, and once `folder` is another mount it does not, and touches neither.
+fn not_deleted(folder: &str) {
+    for mounted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let [media, state, inside] =
+            ["media", "state", "collection"].map(|name| tmp.path().join(name));
+        fill(&media.join("STICK"));
+        fill(&media.join("OTHER"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&inside).unwrap();
+        let drives = Folders {
+            media: media.clone(),
+        };
+        let shared = collection();
+        let mut store = StateDir::open(&state).unwrap();
+        look(&shared, &drives, &mut store, &|_| ());
+        assert!(attached(&shared));
+        if mounted {
+            bind(&media, folder);
+        }
+        let mut fs = CollectionDir::open(&inside).unwrap();
+        let art = ArtStore::new(&state.join("art"), &state.join("art"));
+        let ids = [GAME.to_owned()];
+        let deleted = delete(&shared, &mut fs, &drives, &mut store, &art, &ids);
+        let want = if mounted {
+            Err(Status::Failed)
+        } else {
+            Ok(ids.to_vec())
+        };
+        assert_eq!(deleted, want, "{folder}");
+        if mounted {
+            unmount(&media.join("STICK").join(folder));
+        }
+        let game = |drive: &str| {
+            let set = media.join(drive).join(HOME).join("nes").join(GAME);
+            set.join("a.nes").exists()
+        };
+        assert_eq!((game("STICK"), game("OTHER")), (mounted, true), "{folder}");
+    }
+}
+
+fn unmount(at: &Path) {
+    let done = Command::new("umount").arg(at).status();
+    assert!(done.unwrap().success());
 }
 
 /// AddLocation of a drive with an empty `RuyaOS/ROMs` works, and with `folder` another mount it does

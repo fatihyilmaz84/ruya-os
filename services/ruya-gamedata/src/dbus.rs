@@ -448,7 +448,13 @@ impl GameDataIface {
     /// Delete: the status and the ids removed (`manage::delete` on the opened folders). Blocking
     /// (the bus method runs it off the executor).
     pub fn delete_reply(&self, ids: &[String]) -> (String, Vec<String>) {
-        delete_in(&self.collection, &self.art, &self.folders, ids)
+        delete_in(
+            &self.collection,
+            &self.art,
+            &self.folders,
+            &self.drives(),
+            ids,
+        )
     }
 
     /// DeleteArtwork: the status and the entries whose art it removed (for
@@ -481,7 +487,14 @@ impl GameDataIface {
         ids: &[String],
         system: &str,
     ) -> (String, Vec<Dict>, Vec<String>) {
-        set_system_in(&self.collection, &self.art, &self.folders, ids, system)
+        set_system_in(
+            &self.collection,
+            &self.art,
+            &self.folders,
+            &self.drives(),
+            ids,
+            system,
+        )
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
@@ -658,10 +671,11 @@ fn delete_in(
     shared: &Shared,
     art: &ArtStore,
     folders: &Folders,
+    drives: &MediaDrives,
     ids: &[String],
 ) -> (String, Vec<String>) {
     reply(folders.change("Delete", |fs, store| {
-        manage::delete(shared, fs, store, art, ids)
+        manage::delete(shared, fs, drives, store, art, ids)
     }))
 }
 
@@ -711,11 +725,12 @@ fn set_system_in(
     shared: &Shared,
     art: &ArtStore,
     folders: &Folders,
+    drives: &MediaDrives,
     ids: &[String],
     system: &str,
 ) -> (String, Vec<Dict>, Vec<String>) {
     let (status, done) = reply(folders.change("SetSystem", |fs, store| {
-        set_system(shared, art, fs, store, ids, system)
+        set_system(shared, art, fs, drives, store, ids, system)
     }));
     let kept = done.kept.iter().map(kept_record).collect();
     (status, kept, done.filed)
@@ -1343,8 +1358,9 @@ macro_rules! gamedata_interface {
                 system: String,
             ) -> (String, Vec<Dict>) {
                 let (shared, art, folders) = (self.shared(), self.art(), self.folders.clone());
+                let drives = self.drives();
                 let (status, kept, filed) = blocking::unblock(move || {
-                    set_system_in(&shared, &art, &folders, &ids, &system)
+                    set_system_in(&shared, &art, &folders, &drives, &ids, &system)
                 })
                 .await;
                 Self::announce(&emitter, ChangedIds { changed: filed, ..ChangedIds::default() }).await;
@@ -1358,8 +1374,11 @@ macro_rules! gamedata_interface {
                 ids: Vec<String>,
             ) -> (String, Vec<String>) {
                 let (shared, art, folders) = (self.shared(), self.art(), self.folders.clone());
-                let reply =
-                    blocking::unblock(move || delete_in(&shared, &art, &folders, &ids)).await;
+                let drives = self.drives();
+                let reply = blocking::unblock(move || {
+                    delete_in(&shared, &art, &folders, &drives, &ids)
+                })
+                .await;
                 let removed = reply.1.clone();
                 Self::announce(&emitter, ChangedIds { removed, ..ChangedIds::default() }).await;
                 reply

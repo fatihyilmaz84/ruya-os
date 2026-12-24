@@ -12,6 +12,24 @@
 //! An fd an app holds stays valid: a file goes with its last fd. A folder that cannot be removed now
 //! is left to the next start (the plan kept).
 //!
+//! **Delete of a set on a drive** (ADR-048 A42, `drive_sets.rs`): the plan names it with its location;
+//! its folder is put aside under its hidden name (`<system>/.<id>`, one rename) and the drive flushed;
+//! the index stops naming it; the folder is removed, the drive flushed, and the plan drops it. So the
+//! index names a whole set or nothing at every step. When the process dies, or the drive is pulled:
+//!
+//! | After | On the drive | The index | At the next attach (`drive_sets::settle`) |
+//! |---|---|---|---|
+//! | the plan | whole, in its place | names it | nothing to do: the entry stays |
+//! | putting it aside | whole, hidden | names it | renamed back: the entry stays |
+//! | the index | whole or in part, hidden | does not | removed: the entry is gone |
+//! | the plan dropped it | gone | does not | nothing is planned |
+//!
+//! The start's sweep mends none of it, as no drive is there yet; it keeps the plan. The changes' lock
+//! is let go while the drive is worked on, and waited for before the index write, which is under it with
+//! the internal sets of the call. A call is all or nothing: when a set on one drive cannot be put
+//! aside, or its drive left before the index write, every set goes back and nothing is deleted. An
+//! entry whose drive is there and whose set folder is not has nothing to put aside and is removed.
+//!
 //! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
 //! `MAX_TITLE` bytes) or `match` (a row's sha1 in the entry's system's identification table,
 //! `ident::Tables`, else `not-found`; `Entry::matched`: the row's title, unless the title is the
@@ -27,13 +45,16 @@
 //! written); a fetch that was running for the old match stores nothing (its precondition).
 
 use std::collections::HashSet;
+use std::sync::MutexGuard;
 
 use crate::art::ArtStore;
 use crate::collection::{IndexWrite, Shared};
-use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
+use crate::drive_sets::{self, DriveSets};
+use crate::fsio::{SetFolders, StateStore};
 use crate::ident::Tables;
 use crate::index::{Change, Entry, MAX_PAGE, MAX_TITLE};
 use crate::layout;
+use crate::locations::{DriveSource, Reach};
 use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
 use ruya_systems::display_text;
@@ -68,13 +89,15 @@ impl Fix {
 
 /// Delete the entries `ids` (module docs): the ids removed, each once, in the order asked; an id
 /// no entry has is left out. `InvalidArgument` for no id, more than `MAX_PAGE` or one that is not
-/// an entry id; `Busy` while another change runs; `Unavailable` when one of the entries is not there
-/// now (nothing removed, ADR-048 A42 point 7); `Failed` when the index could not be read, the
-/// plan or the index could not be written (logged; nothing removed, or the next start finishes).
-/// The removed entries' art goes last (module docs).
-pub fn delete<C: CollectionFs>(
+/// an entry id; `Busy` while another change runs; `Unavailable` when the drive of one of the entries is
+/// not there, or left meanwhile (nothing removed, ADR-048 A42 point 7); `Failed` when the index could
+/// not be read, the plan or the index could not be written or a set on a drive not put aside (logged;
+/// nothing removed, or the next start or attach finishes). The removed entries' art goes last (module
+/// docs), before the folders on drives, which can take long.
+pub fn delete<C: SetFolders, S: DriveSource>(
     shared: &Shared,
     fs: &mut C,
+    drives: &S,
     store: &mut dyn StateStore,
     art: &ArtStore,
     ids: &[String],
@@ -83,44 +106,89 @@ pub fn delete<C: CollectionFs>(
     {
         return Err(Status::InvalidArgument);
     }
-    let _job = shared.try_job()?;
+    let placing = shared.try_placing_for(ids)?;
+    let job = shared.try_job()?;
     let plan = Plan::read(&*store, "Delete")?;
-    let sets: Vec<PendingSet> = {
-        let c = shared.read()?;
-        let index = c.index()?;
-        let mut seen = HashSet::new();
-        let entries: Vec<&Entry> = ids
-            .iter()
-            .filter(|id| seen.insert(id.as_str()))
-            .filter_map(|id| index.get(id))
-            .collect();
-        if entries.iter().any(|e| !c.reach(e).is_here()) {
-            return Err(Status::Unavailable);
+    let sets = sets_of(shared, ids)?;
+    let on_drives: Vec<PendingSet> = on_drives(&sets).cloned().collect();
+    if on_drives.is_empty() {
+        return remove_sets(shared, fs, store, art, &plan, &sets, job);
+    }
+    if placing.is_none() {
+        // An entry came to a drive since it was asked: another change ran.
+        return Err(Status::Busy);
+    }
+    plan.write_for(store, &on_drives, "Delete")?;
+    drop(job);
+
+    let mut work = drive_sets::work(shared, drives, &on_drives, DriveSets::put_aside);
+    let removed = shared.job().and_then(|job| {
+        work.check_attached(shared)?;
+        if let Some(status) = work.worst() {
+            return Err(status);
         }
-        if let Some(e) = entries.iter().find(|e| e.place().is_some()) {
-            // `fs` and the plan are the internal collection's; those of a drive are RUY-2236's.
-            eprintln!(
-                "ruya-gamedata: Delete: {} is on a drive, where nothing is deleted yet; nothing removed",
-                e.id
-            );
-            return Err(Status::Failed);
-        }
-        entries
-            .into_iter()
-            .map(|e| PendingSet {
-                dir: layout::folder_of(&e.system).to_owned(),
-                id: e.id.clone(),
-                from: None,
-            })
-            .collect()
+        let plan = Plan::read(&*store, "Delete")?;
+        // The internal ones again: they could change meanwhile.
+        let sets = sets_of(shared, ids)?;
+        remove_sets(shared, fs, store, art, &plan, &sets, job)
+    });
+    let again = work.settle(shared, store);
+    drop(placing);
+    if again {
+        shared.look_again();
+    }
+    removed
+}
+
+/// The sets of the entries `ids`, each once, in the order asked. `Unavailable` when the drive of one is
+/// not there.
+fn sets_of(shared: &Shared, ids: &[String]) -> Result<Vec<PendingSet>, Status> {
+    let c = shared.read()?;
+    let index = c.index()?;
+    let mut seen = HashSet::new();
+    let entries: Vec<&Entry> = ids
+        .iter()
+        .filter(|id| seen.insert(id.as_str()))
+        .filter_map(|id| index.get(id))
+        .collect();
+    if entries.iter().any(|e| c.reach(e) == Reach::Away) {
+        return Err(Status::Unavailable);
+    }
+    let set = |e: &Entry| PendingSet {
+        dir: layout::folder_of(&e.system).to_owned(),
+        id: e.id.clone(),
+        from: None,
+        location: e.place().map(str::to_owned),
     };
+    Ok(entries.into_iter().map(set).collect())
+}
+
+fn on_drives(sets: &[PendingSet]) -> impl Iterator<Item = &PendingSet> {
+    sets.iter().filter(|s| s.location.is_some())
+}
+
+/// The index stops naming `sets`, then the folders of the internal ones go; those on drives, which
+/// `plan` names already, are the caller's. Under the changes' lock `job`.
+fn remove_sets<C: SetFolders>(
+    shared: &Shared,
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    art: &ArtStore,
+    plan: &Plan,
+    sets: &[PendingSet],
+    job: MutexGuard<'_, ()>,
+) -> Result<Vec<String>, Status> {
     if sets.is_empty() {
         return Ok(Vec::new());
     }
-    plan.write(store, &sets).map_err(|e| {
-        eprintln!("ruya-gamedata: Delete: {PENDING_FILE} not written, nothing removed: {e}");
-        Status::Failed
-    })?;
+    let inside: Vec<PendingSet> = sets
+        .iter()
+        .filter(|s| s.location.is_none())
+        .cloned()
+        .collect();
+    if !inside.is_empty() {
+        plan.write_for(store, &inside, "Delete")?;
+    }
     let removed: Vec<String> = sets.iter().map(|s| s.id.clone()).collect();
     let change = Change {
         removed: removed.clone(),
@@ -130,18 +198,20 @@ pub fn delete<C: CollectionFs>(
         IndexWrite::Written => {}
         IndexWrite::NotWritten(why) => {
             eprintln!("ruya-gamedata: Delete: {why}; nothing removed");
-            plan.end(store);
+            if !inside.is_empty() {
+                plan.end(store);
+            }
             return Err(Status::Failed);
         }
         IndexWrite::Unknown(why) => {
-            // index.json may no longer name them: the plan stays, the next start removes what it
-            // does not name and keeps the rest.
+            // index.json may no longer name them: the plan stays, the next start (the next attach
+            // after it for those on drives) removes what it does not name and keeps the rest.
             eprintln!("ruya-gamedata: Delete: {why}; the sets are left to the next start");
             return Err(Status::Failed);
         }
     }
     let mut left = false;
-    for s in &sets {
+    for s in &inside {
         if let Err(e) = fs.remove_set(&s.dir, &s.id) {
             // No entry names it any more; the plan keeps it for the next start's sweep.
             eprintln!(
@@ -151,12 +221,13 @@ pub fn delete<C: CollectionFs>(
             left = true;
         }
     }
-    if !left {
+    if !left && !inside.is_empty() {
         plan.end(store);
     }
     if art.remove(&removed).is_err() {
         eprintln!("ruya-gamedata: Delete: some art is left to the next start's sweep");
     }
+    drop(job);
     Ok(removed)
 }
 
@@ -237,10 +308,18 @@ pub fn fix_match(
 mod tests {
     use super::*;
     use crate::collection::Work;
+    use crate::locations::tests::Drives;
     use crate::testsupport::{agrees, art_files, art_of, crashed, planted, with_art, World};
 
     fn delete_in(w: &mut World, ids: &[String]) -> Result<Vec<String>, Status> {
-        delete(&w.collection, &mut w.fs, &mut w.store, &w.art, ids)
+        delete(
+            &w.collection,
+            &mut w.fs,
+            &Drives::new(),
+            &mut w.store,
+            &w.art,
+            ids,
+        )
     }
 
     fn fix_in(w: &mut World, id: &str, key: &str, value: &str) -> Result<bool, Status> {
@@ -269,8 +348,8 @@ mod tests {
     }
 
     /// ADR-048 A42 points 6 and 7: with one id on a drive that is away a Delete removes nothing; the
-    /// entry's title can be corrected, and nothing takes its art. With the drive there nothing is
-    /// deleted on it yet (RUY-2236).
+    /// entry's title can be corrected, and nothing takes its art. Nor does it when the drive is said to
+    /// be there and does not open (`drive_sets.rs` has the Deletes on a drive that is).
     #[test]
     fn an_entry_on_an_absent_drive_is_not_deleted_and_keeps_its_art() {
         let (mut w, set, one) = planted();
@@ -287,7 +366,7 @@ mod tests {
         assert_eq!(w.reread().get(&set).unwrap().title, "Mine");
         assert!(w.reread().get(&set).unwrap().place().is_some());
         w.plug_in();
-        assert_eq!(delete_in(&mut w, &both), Err(Status::Failed));
+        assert_eq!(delete_in(&mut w, &both), Err(Status::Unavailable));
         assert!(w.path(&format!("nes/{one}")).exists());
         // The start's sweep knows it too.
         let ids = w.reread().all().iter().map(|e| e.id.clone()).collect();
@@ -325,6 +404,7 @@ mod tests {
             delete(
                 &w.collection,
                 &mut w.fs,
+                &Drives::new(),
                 &mut w.store,
                 &w.art,
                 std::slice::from_ref(&set)

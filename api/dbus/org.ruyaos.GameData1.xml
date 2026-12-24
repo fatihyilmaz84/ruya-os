@@ -156,15 +156,17 @@
                         job (a non-admin another profile's job, an empty or malformed profile);
                         ruya-platform's manager door forwards it unchanged; Import,
                         AddLocation: an empty owner
-    "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs;
-                        nothing was changed (ask again when it ended); Import: an import job runs (one
+    "busy"              Delete, FixMatch, SetSystem: an import job or another change of the collection runs
+                        (for an entry on a drive also an AddLocation, a RemoveLocation or the look at a
+                        drive that carries out what is left to do there); nothing was changed (ask
+                        again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs; AddLocation, RemoveLocation: a job, another
                         of the two or another change of the collection runs; RemoveLocation: an
-                        earlier change of one of its games is not finished (the service's next start
-                        does that)
+                        earlier change of one of its games in another place is not finished (the
+                        service's next start does that)
     "unavailable"       (ADR-048 A42 point 7) OpenEntry: the entry is on a drive that is not there now, or
-                        its folder is gone from it (its record says `available` false); Delete: one of
-                        the ids is such an entry, and nothing was deleted
+                        its folder is gone from it (its record says `available` false); Delete: the drive
+                        of one of the ids is not there, or left meanwhile, and nothing was deleted
     "unsupported"       AddLocation: the volume is not vfat, exfat or ntfs, or its file system has no UUID
     "read-only"         AddLocation: nothing can be written to the drive
     "twin"              AddLocation: the drive is a copy of a location's, and that one is plugged in
@@ -179,7 +181,8 @@
                         SetSetting: the settings file could not be written (the setting is
                         unchanged); ListLocations: the free space could not be read; Delete,
                         FixMatch, SetSystem: the index or a folder could not be written (nothing
-                        changed, or the service's next start completes or takes back the change); Import: the job
+                        changed, or the service's next start, for an entry on a drive the drive's next
+                        return, completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
                         job's thread did not start (no job); Scan: the import helper's user does not
                         exist, or the scan's thread did not start (no scan); AddLocation, RemoveLocation: see
@@ -474,8 +477,8 @@
            reason      s  why it was not filed: "duplicate" (an entry of `system` has exactly the
                           same member sha1s; a disc whose whole set is there is no duplicate and is
                           filed, ADR-048 A28 point 3), "not-found" (no entry has that id),
-                          "unavailable" (its `available` is false: its folder cannot be moved
-                          now) or "failed" (its folder could not be moved: it is where it was)
+                          "unavailable" (its `available` is false, or its drive left meanwhile: its
+                          folder cannot be moved now) or "failed" (its folder could not be moved: it is where it was)
            twin        s  the id of that other entry, the lowest when several; absent unless
                           `reason` is "duplicate"
            twin_title  s  that entry's display title; absent unless `reason` is "duplicate"
@@ -489,7 +492,8 @@
 
          The filed entries are one change: one plan in pending.json, then their folders move from
          <old>/<id> to <system>/<id>, then one index write, so a crash at any step leaves each
-         folder where the index says after the next start. Their ids go out in one EntriesChanged
+         folder where the index says after the next start. Folders on a drive (ADR-048 A42) are moved
+         first; there a crash, or the drive pulled, is put right when the drive is back. Their ids go out in one EntriesChanged
          (`changed`). "failed" as the status: the index was not written and the folders went back,
          or that could not be confirmed (the next start puts the folders right); `kept` is empty,
          list the entries again. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
@@ -559,8 +563,11 @@
          names. An app holding an fd of a member keeps reading it (the file goes with its last fd).
          The removed entries' art is removed after their folders (a crash in between: the
          start removes art the index does not name). The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
-         or another change runs it is "busy". When the `available` of one of the ids is false nothing
-         is deleted: "unavailable". Statuses: "ok", "invalid-argument", "busy", "unavailable",
+         or another change runs it is "busy". A set on a drive (ADR-048 A42) is put aside there under a
+         hidden name before the index stops naming it, and removed after; a crash, or the drive pulled,
+         is put right when the drive is back. When the drive of one of the ids is not there, or leaves
+         before the index is written, nothing is deleted: "unavailable". An entry whose drive is there and
+         whose folder is gone from it is removed. Statuses: "ok", "invalid-argument", "busy", "unavailable",
          "failed". -->
     <method name="Delete">
       <annotation name="org.ruyaos.Caller" value="shell"/>
@@ -821,7 +828,7 @@
       <arg name="available" type="b" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-2236 and after): the shell moves the entries that
+    <!-- Planned (declared only, not served yet; RUY-2237 and after): the shell moves the entries that
          `filter` (ManageList's keys, resolved once when the job starts) takes to `location`,
          "internal" or a drive's, as a job started for `owner`, the profile the player is. `args`: no
          key exists yet, any is "invalid-argument". Statuses: "ok", "invalid-argument",

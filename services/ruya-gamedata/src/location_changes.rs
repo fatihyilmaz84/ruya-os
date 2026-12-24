@@ -17,11 +17,13 @@
 //! the check of another console's drive exists (RUY-2238). A marker that is there is never written
 //! over, not even a broken one.
 //!
-//! **Locks.** `Shared::placing` is held by the one AddLocation or RemoveLocation that is at work, and
-//! never waited for. No other lock is held while the drive is read or written.
+//! **Locks.** `Shared::placing` is held by the one change of the drives that is at work (a Delete or a
+//! SetSystem there is one too, `drive_sets.rs`), and never waited for. No other lock is held while the
+//! drive is read or written.
 //!
 //! **RemoveLocation** is one write of the index: the record and its entries go, then their art, as a
-//! Delete's. No drive is opened, so it works while the drive is away, and what is on it stays.
+//! Delete's; then the plan drops the sets a Delete or a SetSystem left at it. No drive is opened, so it
+//! works while the drive is away, and what is on it stays.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -486,8 +488,9 @@ fn write(
 
 /// RemoveLocation (module docs): what to announce. `InvalidArgument` for an id that is not a drive
 /// location's ("internal" too); `Busy` while a job or another change runs, or while `pending.json`
-/// still names one of its sets; `NotFound` when the index has no such location; `Failed` when the
-/// index or the plan could not be read or written (logged; nothing removed).
+/// still names one of its entries' sets elsewhere than at the location; `NotFound` when the index has no
+/// such location; `Failed` when the index or the plan could not be read or written (logged; nothing
+/// removed).
 pub fn remove(
     shared: &Shared,
     jobs: &Jobs,
@@ -512,7 +515,8 @@ pub fn remove(
         let sets = locations::sets_at(index, location);
         sets.into_values().flatten().collect()
     };
-    if Plan::read(&*store, "RemoveLocation")?.names(&removed) {
+    let plan = Plan::read(&*store, "RemoveLocation")?;
+    if plan.names_off(location, &removed) {
         return Err(Status::Busy);
     }
     let change = Change {
@@ -521,6 +525,9 @@ pub fn remove(
         ..Change::default()
     };
     write(shared, store, "RemoveLocation", change)?;
+    // Nor does the plan name anything at it any more: what is on the drive stays as it is. (Not
+    // written: the next start's sweep drops them, `pending::sweep`.)
+    plan.forget(store, |s| s.is_at(location));
     // The index names it no more: it is not attached either.
     let _ = shared.change_presence(|_| ());
     if art.remove(&removed).is_err() {
@@ -1396,6 +1403,7 @@ mod tests {
             dir: "nes".into(),
             id: id.into(),
             from: None,
+            location: None,
         };
         let plan = pending_text(&[set(&id(9)), set(&b.games[1])]);
         b.w.store.write_pending(&plan).unwrap();

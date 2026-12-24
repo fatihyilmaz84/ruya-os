@@ -836,6 +836,7 @@ pub(crate) mod tests {
             let deleted = manage::delete(
                 &t.shared,
                 &mut t.w.fs,
+                &crate::locations::tests::Drives::new(),
                 &mut t.w.store,
                 &t.w.art,
                 &[id.to_owned()],

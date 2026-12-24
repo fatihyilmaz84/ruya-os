@@ -10,7 +10,7 @@ pub enum Status {
     NotAllowed,
     /// Delete, FixMatch, SetSystem, AddLocation, RemoveLocation: an import job or another change holds the collection (`Shared::try_job`).
     Busy,
-    /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7).
+    /// OpenEntry, Delete: the entry is on a drive that is not there (ADR-048 A42 point 7), or left meanwhile.
     Unavailable,
     /// AddLocation: the drive's file system keeps no location.
     Unsupported,

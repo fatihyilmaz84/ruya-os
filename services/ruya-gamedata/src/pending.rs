@@ -3,6 +3,11 @@
 //! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. An import
 //! (`mover::import`), Delete (`manage.rs`) and SetSystem (`set_system.rs`) write their plan here
 //! before they touch a folder.
+//!
+//! **A set on a drive** names its location (ADR-048 A42 point 9). The start's sweep keeps it, as no
+//! drive is there yet, and `drive_sets::settle` carries it out when the drive is attached. Only a set
+//! of a location the index does not have any more leaves the plan here: its files are the player's.
+//! `pending.json` is read, changed and written under `Shared::job` alone, by whoever holds it.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -10,7 +15,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
+use crate::fsio::{SetFolders, StateStore, PENDING_FILE};
 use crate::index::Index;
 use crate::layout::{self, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
@@ -25,6 +30,16 @@ pub struct PendingSet {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// The location of the drive it is on; `None` in the internal collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+impl PendingSet {
+    /// Whether it is at the location `place`.
+    pub(crate) fn is_at(&self, place: &str) -> bool {
+        self.location.as_deref() == Some(place)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -44,7 +59,8 @@ pub(crate) fn pending_text(sets: &[PendingSet]) -> String {
 }
 
 /// The pending sets of `text`; the whole file is refused when one set is not a system folder and
-/// an entry id, or moves from a folder that is not a system folder (it is never acted on in part).
+/// an entry id, moves from a folder that is not a system folder, or has a location that is not a
+/// location's id (it is never acted on in part).
 pub(crate) fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
     let doc: PendingDoc = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if doc.version != 1 {
@@ -55,11 +71,20 @@ pub(crate) fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
         if !folder(&s.dir)
             || !ruya_ids::valid_entry_id(&s.id)
             || s.from.as_deref().is_some_and(|from| !folder(from))
+            || s.location
+                .as_deref()
+                .is_some_and(|place| !ruya_ids::valid_entry_id(place))
         {
             return Err(format!("{:?}/{:?} is not a set folder", s.dir, s.id));
         }
     }
     Ok(doc.sets)
+}
+
+/// The sets of `pending.json` (none without the file), or why it is not usable.
+fn read_sets(store: &dyn StateStore) -> Result<Vec<PendingSet>, String> {
+    let text = store.read_pending().map_err(|e| e.to_string())?;
+    text.map_or(Ok(Vec::new()), |text| parse_pending(&text))
 }
 
 /// The plan of the running change (an import job, a Delete, a SetSystem), in `pending.json`: the
@@ -72,11 +97,7 @@ impl Plan {
     /// The kept sets of `pending.json`. `Failed` (logged with `what`) when it does not read: it
     /// may name folders to remove, so it is never overwritten (fail closed).
     pub(crate) fn read(store: &dyn StateStore, what: &str) -> Result<Plan, Status> {
-        match store
-            .read_pending()
-            .map_err(|e| e.to_string())
-            .and_then(|t| t.map_or(Ok(Vec::new()), |t| parse_pending(&t)))
-        {
+        match read_sets(store) {
             Ok(kept) => Ok(Plan { kept }),
             Err(why) => {
                 eprintln!(
@@ -87,15 +108,51 @@ impl Plan {
         }
     }
 
-    /// Whether a kept set is one of the entries `ids`.
-    pub(crate) fn names(&self, ids: &[String]) -> bool {
-        self.kept.iter().any(|s| ids.contains(&s.id))
+    /// Whether a kept set that is not at the location `place` is one of the entries `ids`.
+    pub(crate) fn names_off(&self, place: &str, ids: &[String]) -> bool {
+        self.kept
+            .iter()
+            .any(|s| !s.is_at(place) && ids.contains(&s.id))
+    }
+
+    /// The kept sets at the location `place`.
+    pub(crate) fn at(&self, place: &str) -> Vec<PendingSet> {
+        self.kept
+            .iter()
+            .filter(|s| s.is_at(place))
+            .cloned()
+            .collect()
+    }
+
+    /// Take the kept sets `over` says are over out of `pending.json`; whether they are (a write that
+    /// fails is logged, and they stay). Nothing is written when there are none.
+    pub(crate) fn forget(
+        mut self,
+        store: &mut dyn StateStore,
+        over: impl Fn(&PendingSet) -> bool,
+    ) -> bool {
+        let before = self.kept.len();
+        self.kept.retain(|s| !over(s));
+        self.kept.len() == before || clear_pending(store, &self.kept)
     }
 
     /// Write the kept sets and `own`, before anything of `own` is touched.
     pub(crate) fn write(&self, store: &mut dyn StateStore, own: &[PendingSet]) -> io::Result<()> {
         let pending: Vec<PendingSet> = self.kept.iter().chain(own).cloned().collect();
         store.write_pending(&pending_text(&pending))
+    }
+
+    /// [`Self::write`] for the call `what`: `Failed` (logged) when it is not written.
+    pub(crate) fn write_for(
+        &self,
+        store: &mut dyn StateStore,
+        own: &[PendingSet],
+        what: &str,
+    ) -> Result<(), Status> {
+        self.write(store, own).map_err(|e| {
+            eprintln!("ruya-gamedata: {what}: {PENDING_FILE} not written, nothing changed: {e}");
+            Status::Failed
+        })
     }
 
     /// The change is done (or wholly taken back): `pending.json` back to the kept sets.
@@ -121,11 +178,12 @@ impl Plan {
 
 /// Write `pending.json` back to `kept` (the sets an earlier change or the sweep left for the next
 /// start; empty when there are none). A failure is logged: the next start finds every set it
-/// names in the index, or removes it, and empties it then.
-fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) {
-    if let Err(e) = store.write_pending(&pending_text(kept)) {
-        eprintln!("ruya-gamedata: {PENDING_FILE} not emptied: {e}");
-    }
+/// names in the index, or removes it, and empties it then. Whether it is written.
+fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) -> bool {
+    store
+        .write_pending(&pending_text(kept))
+        .map_err(|e| eprintln!("ruya-gamedata: {PENDING_FILE} not emptied: {e}"))
+        .is_ok()
 }
 
 /// What the start-up sweep did.
@@ -145,24 +203,21 @@ pub struct Swept {
 /// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
 /// does not name it (an import's set the index never got, a Delete's set the index no longer
 /// names). A set a SetSystem moved is put where `index` says: its folder renamed back to `<from>`
-/// or on to `<dir>` (`CollectionFs::move_set`, the folders flushed once after all of them); when `index` no longer names it (a Delete after a
+/// or on to `<dir>` (`SetFolders::move_set`, the folders flushed once after all of them); when `index` no longer names it (a Delete after a
 /// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
 /// does not name. `index` is `Some` only when the
 /// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
 /// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
 /// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
-/// Nothing outside what it names is ever looked at.
-pub fn sweep<C: CollectionFs>(
+/// Nothing outside what it names is ever looked at. A set on a drive stays in `pending.json` until its
+/// drive is attached (module docs), unless `index` has its location no more.
+pub fn sweep<C: SetFolders>(
     fs: &mut C,
     store: &mut dyn StateStore,
     index: Option<&Index>,
 ) -> Swept {
     let mut swept = Swept::default();
-    let sets = match store
-        .read_pending()
-        .map_err(|e| e.to_string())
-        .and_then(|text| text.map_or(Ok(Vec::new()), |text| parse_pending(&text)))
-    {
+    let sets = match read_sets(store) {
         Ok(sets) => sets,
         Err(why) => {
             eprintln!("ruya-gamedata: {PENDING_FILE} is not usable, kept, nothing swept: {why}");
@@ -171,6 +226,17 @@ pub fn sweep<C: CollectionFs>(
         }
     };
     if sets.is_empty() {
+        return swept;
+    }
+    let (sets, on_drives): (Vec<PendingSet>, Vec<PendingSet>) =
+        sets.into_iter().partition(|s| s.location.is_none());
+    let planned = on_drives.len();
+    let has = |place: &str| index.is_none_or(|i| i.places().iter().any(|p| p.id == place));
+    let on_drives: Vec<PendingSet> = on_drives
+        .into_iter()
+        .filter(|s| s.location.as_deref().is_some_and(has))
+        .collect();
+    if sets.is_empty() && on_drives.len() == planned {
         return swept;
     }
     let mut all_done = true;
@@ -222,7 +288,7 @@ pub fn sweep<C: CollectionFs>(
         );
         swept.kept = true;
     } else if all_done {
-        clear_pending(store, &[]);
+        clear_pending(store, &on_drives);
     } else {
         swept.kept = true;
     }
@@ -233,7 +299,7 @@ pub fn sweep<C: CollectionFs>(
 /// folder renamed to the system the index names (from wherever of the two it is); both folders
 /// removed when the index no longer names the entry. An entry the index names under a third
 /// folder is left as it is (an error: the plan is kept, nothing is guessed).
-fn sweep_move<C: CollectionFs>(
+fn sweep_move<C: SetFolders>(
     fs: &mut C,
     index: &Index,
     from: &str,
