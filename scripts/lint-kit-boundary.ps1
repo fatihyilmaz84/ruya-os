@@ -26,7 +26,7 @@
 #       in a kit .h/.cpp outside shell/kit/cues, the one cue player (ADR-015 A4.3 amendment); and a header of
 #       shell/kit/cues included in the kit outside cues, apphost and tests, or in an app or a sample: the player
 #       is the shell's and the app host's own part, the kit stays player-free and an app plays through Sfx.
-#   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, GameHeaderButtons, LineBox, MovingBadge, PictureFade; RUY-2180,
+#   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, FillImage, GameHeaderButtons, LineBox, MovingBadge, PictureFade; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
 #   (i) QtMultimedia's SoundEffect, the QML type or <QSoundEffect>, in the shell (shell/qml, shell/src,
@@ -54,8 +54,8 @@ $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 # (h) The kit's types no app may name.
-$InternalKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|GameHeaderButtons|LineBox|MovingBadge|PictureFade)\b'
-$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FocusedName|GameHeaderButtons|LineBox|MovingBadge|PictureFade|TailText)\b'      # outside apps/rom-manager/
+$InternalKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|GameHeaderButtons|LineBox|MovingBadge|PictureFade)\b'
+$ConsoleKitRe = [regex]'(?<!\w)(ArtRing|BlurredCopy|FadeMask|FillImage|FocusedName|GameHeaderButtons|LineBox|MovingBadge|PictureFade|TailText)\b'      # outside apps/rom-manager/
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -357,6 +357,8 @@ if ($SelfTest) {
         "an app that names an internal kit type" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`n// FadeMask in prose is fine`nItem { Kit.ArtRing {} }`n" }, '^apps/demo/qml/Bad\.qml:4: uses ArtRing, an internal type')
         "a sample that names an internal kit type" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FadeMask {} }`n" }, '^samples/demo/Bad\.qml:3: uses FadeMask, an internal type')
         "a sample that names the kit's blurred copy" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { BlurredCopy {} }`n" }, '^samples/demo/Bad\.qml:3: uses BlurredCopy, an internal type')
+        "the kit's covering picture in an app" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FillImage {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses FillImage, an internal type')
+        "the kit's covering picture in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { FillImage {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses FillImage, an internal type')
         "the kit's picture fade in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { PictureFade {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses PictureFade, an internal type')
         "the game header's button row in the ROM Manager" = @({ Write-Fx "apps/rom-manager/qml/Bad.qml" "import QtQuick`nimport RuyaKit`nItem { GameHeaderButtons {} }`n" }, '^apps/rom-manager/qml/Bad\.qml:3: uses GameHeaderButtons, an internal type')
         "an app that names the console's focused name line" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaKit as Kit`nItem { Kit.FocusedName {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses FocusedName, an internal type')

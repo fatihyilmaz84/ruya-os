@@ -12,7 +12,8 @@ Item {
     // The item the picture behind the bar fills (the shell): the items' boxes are measured in it.
     property Item frame: null
     // What lies behind the bar (Shell.trayBackground()): { kind: "art" | "wallpaper" | "unknown" | "backdrop", source,
-    // aspect, `scrimmed`: the hero's left scrim lies over it, and for art `ready`: its picture has loaded }.
+    // aspect, `box`: the drawn picture in fractions of the frame (pixel art reaches past it; none: the frame),
+    // `scrimmed`: the hero's left scrim lies over it, and for art `ready`: its picture has loaded }.
     property var behind: ({ kind: "backdrop", source: "", aspect: 0 })
     // The wallpaper's dim layer (the theme's ground at the wallpaper's effective dim).
     property real wallpaperDim: 0
@@ -36,7 +37,9 @@ Item {
         // downloaded twice); until then it is not measured.
         if (behind.kind === "art" && behind.ready !== true)
             return null
-        const b = ArtPalette.bandOf(behind.source, behind.aspect, from, to, top, bottom)
+        const box = behind.box ?? Qt.rect(0, 0, 1, 1)
+        const b = ArtPalette.bandOf(behind.source, behind.aspect, (from - box.x) / box.width, (to - box.x) / box.width,
+                                    (top - box.y) / box.height, (bottom - box.y) / box.height)
         if (b.ok !== true)
             return null
         const drawn = behind.kind === "wallpaper" ? ThemeMath.bandUnder(b, Theme.background, wallpaperDim) : b

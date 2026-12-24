@@ -12,8 +12,7 @@ import RuyaKit
 // - A picture that cannot be loaded emits `failed` and leaves the one that is shown. The shown one is read again when the
 //   item's size changes; if that fails it goes, with `failed` too, so nobody is left with an empty picture that `covers`.
 // - A picture that failed is still the one asked for: the next change of the decode size tries it again.
-// - Pixel art (04 §5.16) is drawn at the smallest whole multiple of the file's pixels that covers the item, counted in
-//   device pixels, not smoothed. What is left over is cropped evenly on both sides.
+// - Pixel art (04 §5.16) is drawn sharp, at a whole multiple (`FillImage`).
 Item {
     id: fade
 
@@ -130,24 +129,15 @@ Item {
 
     onDecodeSizeChanged: retarget()
 
-    component Pic: Image {
+    component Pic: FillImage {
         id: pic
         property bool on: false
         property bool instant: false     // comes or leaves without a fade
         property string shows: ""        // the source it was asked for; "" while it is idle
-        property bool pixels: false
-        // Pixel art: device pixels to one of the file's.
-        readonly property int multiple: pixels && implicitWidth > 0 && implicitHeight > 0
-            ? Math.max(1, Math.ceil(Math.max(fade.width * fade.dpr / implicitWidth, fade.height * fade.dpr / implicitHeight) - 0.001)) : 0
-
-        // Whole device pixels, so every pixel of the file has the same size on the screen.
-        x: pixels ? Math.round((fade.width - width) / 2 * fade.dpr) / fade.dpr : 0
-        y: pixels ? Math.round((fade.height - height) / 2 * fade.dpr) / fade.dpr : 0
-        width: pixels ? implicitWidth * multiple / fade.dpr : fade.width
-        height: pixels ? implicitHeight * multiple / fade.dpr : fade.height
-        smooth: !pixels
-        fillMode: pixels ? Image.Stretch : Image.PreserveAspectCrop
-        sourceSize: pixels ? undefined : fade.decodeSize      // undefined: the file's own size
+        areaWidth: fade.width
+        areaHeight: fade.height
+        dpr: fade.dpr
+        decodeSize: fade.decodeSize
         asynchronous: true
         cache: false                     // nothing keeps a decoded picture once the source is cleared
         opacity: on && status === Image.Ready ? 1 : 0

@@ -43,6 +43,11 @@ Rectangle {
     property real fitDrawnScale: 1
     // How much of the fitted picture shows (Home fades it out with the hero block); its ground and a cropped picture stay.
     property real fitOpacity: 1
+    // The picture is a ROM's own screen (04 §5.16): sharp, at the smallest whole multiple that covers the art (`FillImage`), never
+    // `fitted`. For whole-screen art: `radius` 0, and the owner draws it at scale 1. What is cropped reaches past the art,
+    // so it needs `clip`.
+    property bool pixelArt: false
+    property real dpr: Screen.devicePixelRatio      // overridable, for tests
     // How strong the picture, the fill and the letter are drawn; what lies on the art (the caption, the badge) keeps full
     // strength (a system tile with no game, 04 §5.6).
     property real artOpacity: 1
@@ -78,7 +83,7 @@ Rectangle {
     // The picture is narrower than `cropKeep` x the art's aspect (nw h < 0.75 nh w, exact for whole pixels): a crop would keep
     // less than 75 % of its height (a 2:3 cover on a 16:9 surface: 37.5 %, upscaled 2.8x). It is then drawn whole instead,
     // on a ground of its own colour (04 §5.4). 4:3 and wider pictures on a 16:9 surface stay cropped.
-    readonly property bool fitted: naturalSize.width > 0 && naturalSize.height > 0 && width > 0 && height > 0
+    readonly property bool fitted: !pixelArt && naturalSize.width > 0 && naturalSize.height > 0 && width > 0 && height > 0
                                    && naturalSize.width * height < cropKeep * naturalSize.height * width
     // The area the fitted picture may fill, in the art's own coordinates: the margins' area, shrunk about the art's centre by
     // `fitZoom` (the art's scale transform grows it back).
@@ -91,15 +96,15 @@ Rectangle {
     // `fitImage` is decoded no larger than the area at device pixels (Qt never decodes above the file's size, so a small file
     // stays at 1:1 and a big one costs what it can show: the hero's RUY-451 cap holds for a fitted cover too).
     readonly property size fitDecode: {
-        const bw = Math.max(1, Math.ceil(fitArea.width * Screen.devicePixelRatio))
-        const bh = Math.max(1, Math.ceil(fitArea.height * Screen.devicePixelRatio))
+        const bw = Math.max(1, Math.ceil(fitArea.width * dpr))
+        const bh = Math.max(1, Math.ceil(fitArea.height * dpr))
         return naturalSize.width * bh > naturalSize.height * bw ? Qt.size(bw, 0) : Qt.size(0, bh)
     }
     // The fitted picture's place: whole, at most 1:1 of the file's pixels (device pixels; `fitImage`'s implicit size is its
     // decoded size, the file's at most), inside `fitArea`.
     readonly property real fitScale: fitImage.implicitWidth > 0 && fitImage.implicitHeight > 0
                                      ? Math.min(fitArea.width / fitImage.implicitWidth, fitArea.height / fitImage.implicitHeight,
-                                                1 / Screen.devicePixelRatio) : 0
+                                                1 / dpr) : 0
     readonly property rect fitRect: {
         const w = fitImage.implicitWidth * fitScale, h = fitImage.implicitHeight * fitScale
         return Qt.rect(fitAlign === Qt.AlignRight ? fitArea.x + fitArea.width - w : fitArea.x + (fitArea.width - w) / 2,
@@ -108,6 +113,8 @@ Rectangle {
     // The ground of a fitted picture or of an icon card: the placeholder tint (light 0.42 to 0.18) of the picture's or the
     // icon's own hue, the id's until it is sampled. One without a hue (black, white, grey) keeps the id's.
     readonly property real groundHue: (fitted || iconGround) && sampled && !sample.neutral ? sample.color.hslHue : hue
+    // Where the cropped picture is drawn, in the art's own coordinates: the whole art, or, for pixel art, more than that.
+    readonly property rect imageRect: Qt.rect(image.x, image.y, image.width, image.height)
     // The picture is drawn: the cropped one or the fitted one.
     readonly property bool pictureShown: fitted ? fitImage.status === Image.Ready : image.visible
 
@@ -115,6 +122,10 @@ Rectangle {
     // so a reader woken by that change would still see the previous picture's Ready. Once the assignment returns the
     // load has started (or the picture came from Qt's pixmap cache) and `status` describes this picture.
     function showPicture() {
+        if (image.pixels !== pixelArt) {
+            image.source = ""           // what the Image has is not decoded again for the new way
+            image.pixels = pixelArt
+        }
         image.source = CoverArt.urlOf(picture)
         image.shows = picture
     }
@@ -136,10 +147,18 @@ Rectangle {
     onIconGroundChanged: lookup()
     onIconChanged: lookup()
     onPictureReadyChanged: lookup()
+    // At the end of the turn: once for `picture` and `pixelArt` together, so the old picture is never read the new way
+    // (as PageArtwork does). Until then `pictureReady` is false, as the Image does not show `picture` yet. Clearing acts at once.
     onPictureChanged: {
-        showPicture()
-        lookup()
+        if (picture.length === 0) {
+            showPicture()
+            lookup()
+        } else {
+            sample = ({})               // no lookup() here: `pictureReady` may still be the last picture's, and it asks once this one has loaded
+            Qt.callLater(showPicture)
+        }
     }
+    onPixelArtChanged: Qt.callLater(showPicture)
     onGlowingChanged: lookup()
     Component.onCompleted: {
         showPicture()
@@ -238,7 +257,7 @@ Rectangle {
         visible: art.iconShown
         opacity: art.artOpacity
         // The icon card's icon is a whole number of pixels, decoded at the size the focused card draws.
-        readonly property real decoded: art.iconShare > 0 ? Math.ceil(width * Theme.focusScale * Screen.devicePixelRatio) : width
+        readonly property real decoded: art.iconShare > 0 ? Math.ceil(width * Theme.focusScale * art.dpr) : width
         width: art.iconShare > 0 ? Math.round(art.width * art.iconShare)
                                  : 128 * art.u // token-ok: component-local, 04 §5.6 (goes with the wide Apps card, RUY-2083)
         height: width
@@ -251,17 +270,18 @@ Rectangle {
         asynchronous: true
     }
 
-    Image {
+    FillImage {
         id: image
         objectName: "artImage"
-        anchors.fill: parent
-        visible: status === Image.Ready && !art.fitted
+        areaWidth: art.width
+        areaHeight: art.height
+        dpr: art.dpr
+        // Decoded at the size asked (0x0: the file's size); the crop then yields exactly that (RUY-451).
+        decodeSize: art.decodeSize
+        visible: art.pictureReady && !art.fitted        // not the last picture, which it has until the end of the turn
         opacity: art.artOpacity
         property string shows    // the picture `source` was last set from (AppArt.showPicture())
-        fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        // Decoded at the size asked (0x0: the file's size); PreserveAspectCrop then yields exactly that (RUY-451).
-        sourceSize: art.decodeSize
         layer.enabled: art.masked && visible
         layer.smooth: true
         layer.effect: SmoothMask {

@@ -5,7 +5,8 @@ import RuyaShell
 
 // Launch splash (04 §5, §5.1, T-147): from Accept on Play until the app's first window. The app's art
 // takes the whole screen (it scales 1.0 -> 1.04 and a blurred copy fades in over `launchMs`; the
-// Performance tier draws no blur), the title and a status line sit bottom left, three dots show
+// Performance tier draws no blur; a ROM's own screen, `pixelArt`, stays sharp and still), the title and a status
+// line sit bottom left, three dots show
 // that something is happening. It is modal: it takes the focus and every key except the Guide keys
 // (the shell decides those, `guideKey`). After the shell's 20 s without a window it says
 // "Still starting" and offers Close, which has the focus (A on it, or B anywhere).
@@ -18,10 +19,12 @@ FocusScope {
 
     property real u: 1
     property bool shown: false
-    readonly property real shownZoom: 1.04   // the art's scale once shown (`zoom` is its scale now)
+    // The art's scale once shown (`zoom` is its scale now). Pixel art keeps its whole multiple (04 §5.16).
+    readonly property real shownZoom: pixelArt ? 1 : 1.04
     property string appId
     property string title
     property string picture       // hero or tile path, may be empty (then the generated art)
+    property bool pixelArt: false // the picture is a ROM's own screen: sharp, no zoom and no blur
     property bool started: false  // Session1 said ok: "Starting..."
     property bool slow: false     // 20 s without a window: "Still starting" and Close
     // Closing mode (T-458): Close game was chosen. The line says "Closing <title>…", the dots run, there
@@ -108,7 +111,7 @@ FocusScope {
         anchors.fill: parent
         u: splash.u
         radius: 0
-        clip: false
+        clip: pixelArt
         monogram: false
         shimmer: false
         // A fitted portrait cover is centred in the area above the text block (its tallest state, so it never moves when the
@@ -120,6 +123,7 @@ FocusScope {
         fitZoom: splash.shownZoom
         appId: splash.appId
         appName: splash.title
+        pixelArt: splash.pixelArt
         picture: splash.picture
         scale: splash.shown ? splash.shownZoom : 1.0
         Behavior on scale {
@@ -137,7 +141,7 @@ FocusScope {
         id: blurLoader
         objectName: "launchBlurLoader"
         anchors.fill: parent
-        active: Theme.blurMax > 0 && splash.visible && !art.fitted     // a fitted cover is sharp on every tier (04 §5.4)
+        active: Theme.blurMax > 0 && splash.visible && !art.fitted && !art.pixelArt     // both are sharp on every tier (04 §5.4, §5.16)
         sourceComponent: Item {
             scale: art.scale
             ShaderEffectSource {

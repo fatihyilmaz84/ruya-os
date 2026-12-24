@@ -39,8 +39,8 @@ QtObject {
     // { picture, kind }: the first of these that `item` (a Library item, null for none) has. A game: hero, card,
     // first screenshot, a ROM's snap, its title picture, its own cover; an app (`kind` "app") its hero only, as a
     // screenshot of a window is no background. `known` (may be absent, as may each key) is what the item does not
-    // carry: { hero (a Store record's, ahead of the item's), screenshot (else the item's `playScreenshots`),
-    // snap, title }. The kind says how to draw it: "wide" (hero, card, screenshot), "pixel" (snap, title: sharp,
+    // carry, a Store record's: { hero (ahead of the item's), screenshot (else the item's `playScreenshots`) }.
+    // The kind says how to draw it: "wide" (hero, card, screenshot), "pixel" (snap, title: sharp,
     // at a whole multiple), "cover" (only a cover: blurred on a page); "" with no picture: the console's ground.
     function behind(item, known) {
         const art = item?.art ?? {}
@@ -49,8 +49,8 @@ QtObject {
         if (item?.kind !== "app") {
             steps.push(["wide", art.card],
                        ["wide", more.screenshot || item?.playScreenshots?.[0]],
-                       ["pixel", more.snap],
-                       ["pixel", more.title],
+                       ["pixel", art.snap],
+                       ["pixel", art.title],
                        ["cover", art.cover])
         }
         const found = steps.find(step => step[1])
