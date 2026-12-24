@@ -11878,6 +11878,35 @@ def list_units():
     for i in st["inst"].values():
         if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
             print(scope(i) + " loaded active running app")
+def fixture_tools(prefix, remote, uid, kept=None):
+    """flatpak and systemctl for a mode with fixture apps (their ids start with `prefix`) from its own remote: what is
+    installed and whether the remote is there (st["installed"], st["remote"]), the scopes that run and their stop. An
+    uninstall leaves `kept`. Exits when the tool is one of the two."""
+    if tool == "flatpak":
+        verb = args[0]
+        if verb == "install":
+            st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith(prefix)})
+        elif verb == "uninstall":
+            st["installed"] = [a for a in st["installed"] if a not in args or a == kept]
+        elif verb == "remote-add" and remote in args:
+            st["remote"] = True
+        elif verb == "remote-delete" and remote in args:
+            st["remote"] = False
+        elif verb == "remotes" and st["remote"]:
+            print(remote)
+        elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
+            sys.exit(1)
+    elif tool == "systemctl":
+        if "stop" in args:
+            for i in list(st["inst"].values()):
+                if scope(i) in args or "ruya-app-*.service" in args:
+                    drop_instance(i, uid)
+        elif "list-units" in args:
+            list_units()
+    else:
+        return
+    save()
+    sys.exit(0)
 def common_tool():
     """date +%s (a clock that goes up by one at each call), journalctl --since @<t> (the journal's lines from then on) and
     tick's land_later (a fake with its own tick, the kit's, goes on to it)."""
@@ -12513,34 +12542,10 @@ if tool == "probe":
             name = "" if not there else EMU if "app_id" in bugs else "Test Platform Emu"
             print("manage DefaultApp ok %s %s" % (low(chosen and "chosen_lost" not in bugs, there or "installed_always" in bugs), name))
     sys.exit(0)
-if tool == "flatpak":
-    verb = args[0]
-    if verb == "install":
-        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
-    elif verb == "uninstall":
-        st["installed"] = [a for a in st["installed"] if a not in args or (a == EMU and "emu_kept" in bugs)]
-    elif verb == "build-export" and os.path.basename(args[2]) == EMU:
-        meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
-        st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
-    elif verb == "remote-add" and REMOTE in args:
-        st["remote"] = True
-    elif verb == "remote-delete" and REMOTE in args:
-        st["remote"] = False
-    elif verb == "remotes" and st["remote"]:
-        print(REMOTE)
-    elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
-        sys.exit(1)
-    save()
-    sys.exit(0)
-if tool == "systemctl":
-    if "stop" in args:
-        for i in list(st["inst"].values()):
-            if scope(i) in args or "ruya-app-*.service" in args:
-                drop_instance(i, UID)
-    elif "list-units" in args:
-        list_units()
-    save()
-    sys.exit(0)
+if tool == "flatpak" and args[0] == "build-export" and os.path.basename(args[2]) == EMU:
+    meta = "%s/files/share/metainfo/%s.metainfo.xml" % (args[2], EMU)
+    st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">nes<' in open(meta).read()
+fixture_tools("@FIXTURE_NS@.", REMOTE, UID, EMU if "emu_kept" in bugs else None)
 # busctl; the door's user reaches it through setpriv (asdoor), as the bus policy of Library1 sees it.
 door = tool == "asdoor"
 if args[1] == "get-property":
@@ -12717,35 +12722,11 @@ if tool == "probe":
                 print("signal org.ruyaos.Platform1.SavesManage.GamesChanged")
             print("resume none" if "no_fence" in bugs else "resume " + st["resumed"][scope(who)])
     sys.exit(0)
-if tool == "flatpak":
-    verb = args[0]
-    if verb == "install":
-        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
-    elif verb == "uninstall":
-        st["installed"] = [a for a in st["installed"] if a not in args or (a == A and "kept" in bugs)]
-    elif verb == "remote-add" and REMOTE in args:
-        st["remote"] = True
-    elif verb == "remote-delete" and REMOTE in args:
-        st["remote"] = False
-    elif verb == "remotes" and st["remote"]:
-        print(REMOTE)
-    elif verb == "info" and ("--show-origin" in args or args[-1] not in st["installed"]):
-        sys.exit(1)
-    save()
-    sys.exit(0)
-if tool == "systemctl":
-    if args[:1] == ["restart"]:
-        st["restarted"] = args[1] == "ruya-saves.service"
-        if "b_hears" in bugs:
-            open(blog(), "a").write("signal org.ruyaos.Platform1.SavesManage.GamesChanged \n")
-    elif "stop" in args:
-        for i in list(st["inst"].values()):
-            if scope(i) in args or "ruya-app-*.service" in args:
-                drop_instance(i, UID)
-    elif "list-units" in args:
-        list_units()
-    save()
-    sys.exit(0)
+if tool == "systemctl" and args[0] == "restart":
+    st["restarted"] = args[1] == "ruya-saves.service"
+    if "b_hears" in bugs:
+        open(blog(), "a").write("signal org.ruyaos.Platform1.SavesManage.GamesChanged \n")
+fixture_tools("@FIXTURE_NS@.", REMOTE, UID, A if "kept" in bugs else None)
 # busctl
 if args[1] == "get-property":
     print('s ""' if "nobody" in bugs else 's "p1"')

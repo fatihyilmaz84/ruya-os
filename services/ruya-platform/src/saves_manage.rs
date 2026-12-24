@@ -313,59 +313,41 @@ pub async fn list_games<S: Saves, N: AppNames>(
     })
 }
 
-/// `ListSlots(game, offset, limit)`.
-pub async fn list_slots<S: Saves>(
+/// What a page is a list of, and which one's.
+pub enum ListOf<'a> {
+    /// `ListSlots`: what a game has now.
+    Slots(&'a str),
+    /// `ListVersions`: a game's older versions.
+    Versions(&'a str),
+    /// `ListDamaged`: an app's versions whose record cannot be read.
+    Damaged(&'a str),
+}
+
+/// `ListSlots`, `ListVersions` and `ListDamaged`: a page of `of`.
+pub async fn list_page<S: Saves>(
     core: &Mutex<Platform>,
     saves: &S,
     caller: &Caller<'_>,
-    game: &str,
+    of: ListOf<'_>,
     (offset, limit): (u32, u32),
     now: Instant,
 ) -> Result<Page, Status> {
-    let check = || valid_entry_id(game) && is_page(limit);
-    let profile = begin(core, caller, now, check)?;
-    let page = saves.list_slots(&profile, game, offset, limit).await;
-    let page = page.map_err(forwarded)?;
-    Ok(Page {
-        total: page.total,
-        records: served_all(SLOT_KEYS, page.records),
-    })
-}
-
-fn served_versions(page: Result<Page, SavesStatus>) -> Result<Page, Status> {
-    let page = page.map_err(forwarded)?;
-    Ok(Page {
-        total: page.total,
-        records: page.records.into_iter().map(served_version).collect(),
-    })
-}
-
-/// `ListVersions(game, offset, limit)`.
-pub async fn list_versions<S: Saves>(
-    core: &Mutex<Platform>,
-    saves: &S,
-    caller: &Caller<'_>,
-    game: &str,
-    (offset, limit): (u32, u32),
-    now: Instant,
-) -> Result<Page, Status> {
-    let check = || valid_entry_id(game) && is_page(limit);
-    let profile = begin(core, caller, now, check)?;
-    served_versions(saves.list_versions(&profile, game, offset, limit).await)
-}
-
-/// `ListDamaged(app, offset, limit)`.
-pub async fn list_damaged<S: Saves>(
-    core: &Mutex<Platform>,
-    saves: &S,
-    caller: &Caller<'_>,
-    app: &str,
-    (offset, limit): (u32, u32),
-    now: Instant,
-) -> Result<Page, Status> {
-    let check = || valid_app_id(app) && is_page(limit);
-    let profile = begin(core, caller, now, check)?;
-    served_versions(saves.list_damaged(&profile, app, offset, limit).await)
+    let is_id = || match of {
+        ListOf::Slots(game) | ListOf::Versions(game) => valid_entry_id(game),
+        ListOf::Damaged(app) => valid_app_id(app),
+    };
+    let profile = begin(core, caller, now, || is_id() && is_page(limit))?;
+    let page = match of {
+        ListOf::Slots(game) => saves.list_slots(&profile, game, offset, limit).await,
+        ListOf::Versions(game) => saves.list_versions(&profile, game, offset, limit).await,
+        ListOf::Damaged(app) => saves.list_damaged(&profile, app, offset, limit).await,
+    };
+    let Page { total, records } = page.map_err(forwarded)?;
+    let records = match of {
+        ListOf::Slots(_) => served_all(SLOT_KEYS, records),
+        _ => records.into_iter().map(served_version).collect(),
+    };
+    Ok(Page { total, records })
 }
 
 /// `ListJobs()`.
@@ -655,19 +637,19 @@ mod tests {
                 ),
                 (
                     "ListSlots",
-                    list_slots(core, saves, &caller, game, page, at())
+                    list_page(core, saves, &caller, ListOf::Slots(game), page, at())
                         .await
                         .map(drop),
                 ),
                 (
                     "ListVersions",
-                    list_versions(core, saves, &caller, game, page, at())
+                    list_page(core, saves, &caller, ListOf::Versions(game), page, at())
                         .await
                         .map(drop),
                 ),
                 (
                     "ListDamaged",
-                    list_damaged(core, saves, &caller, app, page, at())
+                    list_page(core, saves, &caller, ListOf::Damaged(app), page, at())
                         .await
                         .map(drop),
                 ),
@@ -926,7 +908,14 @@ mod tests {
         let damaged = rec(&[("id", id(6).into()), ("damaged", true.into())]);
         let saves = Fake::of(vec![version, damaged]);
         let (caller, game) = (apps[0].caller(), id(1));
-        let page = list_versions(&t.core, &saves, &caller, &game, (0, 10), t.now);
+        let page = list_page(
+            &t.core,
+            &saves,
+            &caller,
+            ListOf::Versions(&game),
+            (0, 10),
+            t.now,
+        );
         let page = block_on(page).expect("listed");
         let kept = HashMap::from([("kind", Value::from("save")), ("size", Value::from(7u64))]);
         assert_eq!(

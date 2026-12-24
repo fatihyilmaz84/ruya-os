@@ -18,7 +18,7 @@ use crate::dbus::{answered, for_app, AppCall, Shared, OBJECT_PATH};
 use crate::follow;
 use crate::roms_dbus::unicast;
 use crate::saves::{Games, Page, Saves, SavesRecord, SavesStatus};
-use crate::saves_manage::{self, Announced, AppNames, Change, Follower, Signal};
+use crate::saves_manage::{self, Announced, AppNames, Change, Follower, ListOf, Signal};
 use crate::Status;
 
 pub const SAVES_NAME: &str = "org.ruyaos.Saves1";
@@ -253,10 +253,21 @@ impl<S, N> SavesManageIface<S, N> {
     }
 }
 
-/// A page's answer as the bus carries it.
-fn page_answer(page: Result<Page, Status>) -> (String, u32, Vec<SavesRecord>) {
-    let (status, Page { total, records }) = answered(page);
-    (status, total, records)
+impl<S: Saves, N> SavesManageIface<S, N> {
+    /// A page of `of` for the app that called, as the bus carries it.
+    async fn page(
+        &self,
+        header: &Header<'_>,
+        conn: &Connection,
+        of: ListOf<'_>,
+        page: (u32, u32),
+    ) -> (String, u32, Vec<SavesRecord>) {
+        let page = for_app!(self, header, conn, Err, |caller| {
+            saves_manage::list_page(&self.core, &*self.saves, &caller, of, page, Instant::now())
+        });
+        let (status, Page { total, records }) = answered(page);
+        (status, total, records)
+    }
 }
 
 #[interface(name = "org.ruyaos.Platform1.SavesManage")]
@@ -289,17 +300,8 @@ impl<S: Saves + 'static, N: AppNames + 'static> SavesManageIface<S, N> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, u32, Vec<SavesRecord>) {
-        let page = (offset, limit);
-        page_answer(for_app!(self, &header, conn, Err, |caller| {
-            saves_manage::list_slots(
-                &self.core,
-                &*self.saves,
-                &caller,
-                game,
-                page,
-                Instant::now(),
-            )
-        }))
+        let of = ListOf::Slots(game);
+        self.page(&header, conn, of, (offset, limit)).await
     }
 
     async fn list_versions(
@@ -310,17 +312,8 @@ impl<S: Saves + 'static, N: AppNames + 'static> SavesManageIface<S, N> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, u32, Vec<SavesRecord>) {
-        let page = (offset, limit);
-        page_answer(for_app!(self, &header, conn, Err, |caller| {
-            saves_manage::list_versions(
-                &self.core,
-                &*self.saves,
-                &caller,
-                game,
-                page,
-                Instant::now(),
-            )
-        }))
+        let of = ListOf::Versions(game);
+        self.page(&header, conn, of, (offset, limit)).await
     }
 
     async fn list_damaged(
@@ -331,10 +324,8 @@ impl<S: Saves + 'static, N: AppNames + 'static> SavesManageIface<S, N> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, u32, Vec<SavesRecord>) {
-        let page = (offset, limit);
-        page_answer(for_app!(self, &header, conn, Err, |caller| {
-            saves_manage::list_damaged(&self.core, &*self.saves, &caller, app, page, Instant::now())
-        }))
+        let of = ListOf::Damaged(app);
+        self.page(&header, conn, of, (offset, limit)).await
     }
 
     async fn list_jobs(
