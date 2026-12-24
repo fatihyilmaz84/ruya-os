@@ -127,6 +127,12 @@ Item {
     }
     readonly property var modalHints: shown ? current.modalHints : []
 
+    // The player opened the Hub from a card: the picker's request is answered `cancel`; the other cards are held and come back.
+    function hubOpened() {
+        if (accessPicker && current === accessPicker)
+            accessPicker.cancel()
+    }
+
     function focusCard() {
         const card = current
         if (shown && card && !card.activeFocus)

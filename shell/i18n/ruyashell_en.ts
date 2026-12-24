@@ -4363,30 +4363,30 @@ This can&apos;t be undone.</translation>
 <context>
     <name>LaunchSplash</name>
     <message>
-        <location filename="../qml/LaunchSplash.qml" line="+42"/>
-        <location line="+222"/>
+        <location filename="../qml/LaunchSplash.qml" line="+45"/>
+        <location line="+223"/>
         <source>Force quit</source>
         <translation>Force quit</translation>
     </message>
     <message>
-        <location line="-222"/>
+        <location line="-223"/>
         <source>Wait at Home</source>
         <translation>Wait at Home</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+213"/>
+        <location line="+214"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-160"/>
-        <location line="+112"/>
+        <location line="-161"/>
+        <location line="+113"/>
         <source>%1 is not responding</source>
         <translation>%1 is not responding</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-112"/>
         <source>Force quitting %1</source>
         <translation>Force quitting %1</translation>
     </message>
@@ -4406,7 +4406,7 @@ This can&apos;t be undone.</translation>
         <translation>Closing %1</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+112"/>
         <source>Force quitting %1…</source>
         <translation>Force quitting %1…</translation>
     </message>
@@ -5369,7 +5369,7 @@ This can&apos;t be undone.</translation>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+78"/>
+        <location line="+68"/>
         <source>Options for %1</source>
         <translation>Options for %1</translation>
     </message>
@@ -6415,6 +6415,52 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>PowerCard</name>
+    <message>
+        <location filename="../qml/PowerCard.qml" line="+32"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume</source>
+        <translation>Resume</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+43"/>
+        <source>Power</source>
+        <translation>Power</translation>
+    </message>
+</context>
+<context>
+    <name>PowerChoices</name>
+    <message>
+        <location filename="../qml/PowerChoices.qml" line="+15"/>
+        <source>Sleep</source>
+        <translation>Sleep</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Restart</source>
+        <translation>Restart</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Turn off</source>
+        <translation>Turn off</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Switch profile</source>
+        <translation>Switch profile</translation>
+    </message>
+</context>
+<context>
     <name>PowerConfirm</name>
     <message>
         <location filename="../qml/PowerConfirm.qml" line="+34"/>
@@ -6827,7 +6873,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+462"/>
+        <location filename="../qml/QuickMenu.qml" line="+458"/>
         <source>Bluetooth</source>
         <translation>Bluetooth</translation>
     </message>
@@ -6846,12 +6892,12 @@ This can&apos;t be undone.</translation>
         <translation>Off</translation>
     </message>
     <message>
-        <location line="+479"/>
+        <location line="+473"/>
         <source>Not connected</source>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="-537"/>
+        <location line="-531"/>
         <location line="+13"/>
         <location line="+22"/>
         <location line="+23"/>
@@ -6859,7 +6905,7 @@ This can&apos;t be undone.</translation>
         <translation>On</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-254"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
@@ -6869,7 +6915,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not switch the microphone</translation>
     </message>
     <message>
-        <location line="+193"/>
+        <location line="+188"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
@@ -7024,28 +7070,18 @@ This can&apos;t be undone.</translation>
         <translation>Volume</translation>
     </message>
     <message>
-        <location line="+159"/>
-        <source>Switch profile</source>
-        <translation>Switch profile</translation>
-    </message>
-    <message>
-        <location line="-165"/>
-        <location line="+483"/>
+        <location line="-6"/>
+        <location line="+477"/>
         <source>Power</source>
         <translation>Power</translation>
     </message>
     <message>
-        <location line="-360"/>
+        <location line="-354"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+44"/>
-        <source>Restart</source>
-        <translation>Restart</translation>
-    </message>
-    <message>
-        <location line="-44"/>
+        <location line="+0"/>
         <location line="+46"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -7071,17 +7107,7 @@ This can&apos;t be undone.</translation>
         <translation>Switch</translation>
     </message>
     <message>
-        <location line="+16"/>
-        <source>Sleep</source>
-        <translation>Sleep</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Turn off</source>
-        <translation>Turn off</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+26"/>
         <source>Switch to %1</source>
         <translation>Switch to %1</translation>
     </message>
@@ -7101,7 +7127,7 @@ This can&apos;t be undone.</translation>
         <translation>Paused · %1</translation>
     </message>
     <message>
-        <location line="+146"/>
+        <location line="+140"/>
         <source>%1, %2, microphone muted</source>
         <translation>%1, %2, microphone muted</translation>
     </message>
@@ -7123,7 +7149,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume %1, %2</translation>
     </message>
     <message>
-        <location line="-431"/>
+        <location line="-425"/>
         <source>Just started</source>
         <translation>Just started</translation>
     </message>
@@ -7138,7 +7164,7 @@ This can&apos;t be undone.</translation>
         <translation>Paused</translation>
     </message>
     <message>
-        <location line="+431"/>
+        <location line="+425"/>
         <source>Volume, muted</source>
         <translation>Volume, muted</translation>
     </message>
@@ -7148,7 +7174,7 @@ This can&apos;t be undone.</translation>
         <translation>Volume %1</translation>
     </message>
     <message>
-        <location line="-615"/>
+        <location line="-609"/>
         <source>Muted</source>
         <translation>Muted</translation>
     </message>
@@ -7225,7 +7251,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+162"/>
+        <location filename="../qml/RomDoorHost.qml" line="+168"/>
         <source>Saved for this time only</source>
         <translation>Saved for this time only</translation>
     </message>
@@ -7819,7 +7845,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+972"/>
+        <location filename="../qml/Shell.qml" line="+1036"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7835,7 +7861,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+505"/>
+        <location line="+510"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7845,7 +7871,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="+302"/>
+        <location line="+313"/>
         <source>The screen did not answer, so the previous resolution is back</source>
         <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
@@ -7855,7 +7881,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+524"/>
+        <location line="+529"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7873,12 +7899,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1002"/>
+        <location line="+1005"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2798"/>
+        <location line="-2822"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7898,12 +7924,12 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+338"/>
+        <location line="+343"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1176"/>
+        <location line="+1192"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -8019,7 +8045,7 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+669"/>
+        <location line="+672"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8036,7 +8062,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+233"/>
+        <location line="+254"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8046,12 +8072,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-318"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2711"/>
+        <location line="-2732"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8066,19 +8092,19 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+401"/>
+        <location line="+406"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1301"/>
+        <location line="+1317"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+944"/>
+        <location line="+947"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -8090,7 +8116,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+220"/>
+        <location line="+241"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
@@ -9511,7 +9537,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>TrailerPlayer</name>
     <message>
-        <location filename="../qml/TrailerPlayer.qml" line="+154"/>
+        <location filename="../qml/TrailerPlayer.qml" line="+161"/>
         <source>The trailer can&apos;t play.</source>
         <translation>The trailer can&apos;t play.</translation>
     </message>

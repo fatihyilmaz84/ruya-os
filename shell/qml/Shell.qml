@@ -288,7 +288,7 @@ FocusScope {
         inhibitors = inhibitors.filter(i => i.id !== id)
     }
     function inhibitorHolds(inhibitor) {
-        if (!inhibitor.surface || !appOpen || systemPanel.open)           // the Hub over the app: not in front
+        if (!inhibitor.surface || !appOpen || systemPanel.open || powerCard.shown)    // under the Hub or the card: not in front
             return false
         // The window's own surface first; else a surface of the same Wayland client (a video app draws in
         // a wl_subsurface and the inhibitor sits on that one, RUY-578): only the FRONT app counts, so the
@@ -456,17 +456,19 @@ FocusScope {
         }
     }
 
-    // What pauses the game is up: the Hub, "Who's playing?" (its hand-over between two pads included) or a held Guide
-    // (GuideHold), which leaves the focus where it is. A function, not a property: the overlays' own signal handlers ask it
+    // What pauses the game is up: the Hub, the power card, "Who's playing?" (its hand-over between two pads included) or a held
+    // Guide (GuideHold), which leaves the focus where it is. A function, not a property: the overlays' own signal handlers ask it
     // before a binding would have followed.
     function overlayUp() {
-        return systemPanel.open || whosPlaying.pausing || guideHold.active
+        return systemPanel.open || powerCard.shown || whosPlaying.pausing || guideHold.active
     }
 
-    // The dialog that keeps the focus over the player's place and gives it back there (its `returnTo`): "Who's playing?",
+    // What keeps the focus over the player's place and gives it back there (its `returnTo`): the power card, "Who's playing?",
     // "Keep this resolution?" or the heat notice; null when none is up. With two up it is the one that opened first: the other
     // one gives the focus back to that dialog.
     function focusKeeper() {
+        if (powerCard.shown)
+            return powerCard
         if (whosPlaying.pausing)
             return whosPlaying
         const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
@@ -481,8 +483,8 @@ FocusScope {
 
     // Gives focus to `target` if it can take it, else to whatever is on top: the focused app, else the open page, else
     // Home. The one rule for who may take it (RUY-2096): under an overlay nothing does, whatever opens, closes or comes to
-    // the front there. The Hub asks again when it closes; a dialog that keeps the focus (`focusKeeper`) then goes to
-    // `target`, or to what is on top by then, and no longer to the item it opened over.
+    // the front there. The Hub asks again when it closes; the power card or a dialog that keeps the focus (`focusKeeper`) then
+    // goes to `target`, or to what is on top by then, and no longer to the item it opened over.
     function focusCurrent(target) {
         if (!signedIn || systemPanel.open)
             return
@@ -525,6 +527,10 @@ FocusScope {
                 above.returnTo = back
             else
                 back.forceActiveFocus()
+            return
+        }
+        if (powerCard.shown) {                              // it lay over the card, or over the card's question
+            (powerConfirm.shown ? powerConfirm : powerCard).forceActiveFocus()
             return
         }
         if (!systemPanel.open) {
@@ -576,6 +582,7 @@ FocusScope {
 
     // The single place that decides where focus goes after a state change.
     function routeFocus() {
+        closePowerCard()
         systemPanel.open = false
         if (setupActive) {
             setup.focusStep()
@@ -597,6 +604,7 @@ FocusScope {
     }
     onSignedInChanged: {
         actedSinceSignIn = false
+        guideHold.cancel()          // what was held over is gone
         if (!signedIn) {
             optionsMenu.dismiss()
             uninstallConfirm.dismiss()
@@ -629,23 +637,26 @@ FocusScope {
     }
 
     // The Guide button (02 §1.4b): the press pauses the game, the release opens or closes the Hub, and a hold of
-    // Theme.guideHoldMs opens its power choices. The press comes from the router (an app has the focus), from the Hub, or
-    // unhandled from Home and the pages (dialogs, the PIN pad and the keyboard take every key); from then on the router
-    // reports the button, whatever has the focus.
+    // Theme.guideHoldMs opens the power card. The router reports the button whatever has the focus (`guideFree`).
     GuideHold {
         id: guideHold
         objectName: "guideHold"
         onTapped: {
-            if (systemPanel.open)
-                systemPanel.open = false
-            else
-                root.openHubByGuide()
+            if (powerCard.shown) {
+                if (!powerConfirm.shown)
+                    powerCard.back()
+            } else if (!root.dialogHasKeys()) {
+                if (systemPanel.open)
+                    systemPanel.open = false
+                else if (root.signedIn && !root.setupActive)
+                    root.openHubByGuide()
+            }
         }
         onHeld: {
-            if (!systemPanel.open)
+            if (root.holdOpensCard)
+                root.openPowerCard()
+            else if (root.closingScreen && !systemPanel.open)
                 root.openHubByGuide()
-            if (root.holdOpensPower)
-                systemPanel.showPower()
         }
         onActiveChanged: {
             if (active)
@@ -658,12 +669,69 @@ FocusScope {
         pageProbe.begin("hub")          // the Hub's open time goes to the journal like a page's (T-455)
         pageProbe.created("hub")
         systemPanel.open = true
+        if (guideOverRomDoor)
+            romDoor.hubOpened()
+    }
+    // Guide acts on what is on the screen, but where something keeps it for itself: "Who's playing?" (it means Not now), the
+    // heat notice and "Keep this resolution?" (nothing may open over them).
+    readonly property bool guideFree: !whosPlaying.shown && !thermalPolicy.noticeShown && !modeConfirm.shown
+    // A ROM door card was up when Guide went down. The card is held from there on, so its own state no longer says so.
+    property bool guideOverRomDoor: false
+
+    // `item` belongs to a dialog, the PIN pad or the keyboard: a short press of Guide does nothing there, and Back on the power
+    // card returns to it. Not the Options menu nor a ROM door card: the Hub opens over those.
+    function inDialog(item) {
+        return hasAncestor(item, powerConfirm) || hasAncestor(item, notificationSheet)
+            || (hasAncestor(item, modalLayer) && !hasAncestor(item, optionsMenu) && !hasAncestor(item, romDoor))
+    }
+    function dialogHasKeys() {
+        return inDialog(activeItem)
     }
 
-    // A held Guide ends with nothing opened when the ground under it goes: a sign-out, a switch, a notice that takes the
-    // keys, the window without the keyboard.
-    readonly property bool guideHoldLost: !signedIn || thermalPolicy.noticeShown || modeConfirm.shown || IdleClock.covered
-                                          || (Window.window !== null && !Window.window.active)
+    // The question of a power choice that has the focus ("Turn off now?": the card's and the Hub's, the Power page's, Settings'),
+    // or null.
+    function powerQuestion() {
+        for (let p = activeItem; p; p = p.parent) {
+            const question = p as PowerConfirm
+            if (question)
+                return question.action !== "custom" ? question : null
+        }
+        return null
+    }
+
+    // A hold is over: the power card opens in place of the Hub, an Options menu and a power question, over anything else. The
+    // card is up before the Hub closes, so the game stays paused.
+    function openPowerCard() {
+        const question = powerQuestion()
+        if (question)
+            question.close()
+        optionsMenu.dismiss()
+        if (powerCard.shown)
+            return                          // the question was the card's: it is back on its row
+        if (systemPanel.open && notificationSheet.shown)
+            notificationSheet.close()       // it lies over the Hub and goes with it
+        powerCard.open()
+        systemPanel.open = false
+    }
+    function closePowerCard() {
+        if (powerCard.shown && powerConfirm.shown)
+            powerConfirm.close()
+        powerCard.close()
+    }
+    // What a power choice does, on the card and in the Hub.
+    function choosePower(id) {
+        if (id !== "switch") {
+            powerConfirm.open(id)           // Cancel gives the focus back to the choices
+            return
+        }
+        closePowerCard()                    // first, so the game's Thaw goes out while the profile is signed in (T-457)
+        systemPanel.open = false
+        Profiles.lock()                     // signedIn -> false; routeFocus() shows the picker
+    }
+
+    // A held Guide ends with nothing opened when the ground under it goes: a notice that takes the keys, the window without
+    // the keyboard (and a sign-in or sign-out, onSignedInChanged).
+    readonly property bool guideHoldLost: !guideFree || IdleClock.covered || (Window.window !== null && !Window.window.active)
     onGuideHoldLostChanged: if (guideHoldLost) guideHold.cancel()
 
     // Which keys are Guide is decided in C++ (KeyRouter.isGuideKey). Menu is the context-menu
@@ -673,16 +741,19 @@ FocusScope {
     }
 
     function guideDown(key, autoRepeat) {
-        if (signedIn && !thermalPolicy.noticeShown)             // the heat notice keeps the keys (RUY-2096)
-            guideHold.press(key, autoRepeat)
+        if (!guideFree)                     // a window under the notice still hands Guide over (RUY-2096)
+            return
+        if (!guideHold.active)
+            guideOverRomDoor = romDoor.shown
+        guideHold.press(key, autoRepeat)
     }
 
-    // With an app focused the router takes the Guide keys before the app sees them (the
-    // overlay, pages and tiles get them as ordinary key events, below).
+    // The router takes the Guide keys before the app or any item of the shell sees them.
     KeyRouter {
         id: keyRouter
         window: root.Window.window
         appItem: root.focusedApp
+        takeGuide: root.guideFree
         captureKeys: guideHold.active
         onGuidePressed: (key, autoRepeat) => root.guideDown(key, autoRepeat)
         onGuideReleased: (key, autoRepeat) => guideHold.release(key, autoRepeat)
@@ -734,11 +805,11 @@ FocusScope {
     }
 
     // The app in front, for the play ledger (T-247): the newest running app of the active profile
-    // while an app item has the screen and the Guide overlay is closed. (The compositor maps a
+    // while an app item has the screen, with no Hub and no power card over it. (The compositor maps a
     // window to its profile (T-164) but not to its instance; with two apps running the newest
     // is assumed.)
     readonly property string foregroundInstance: {
-        if (!focusedApp || systemPanel.open || !signedIn)
+        if (!focusedApp || systemPanel.open || powerCard.shown || !signedIn)
             return ""
         let best = null
         for (const r of Session.running) {
@@ -954,13 +1025,6 @@ FocusScope {
                      f ? (f.objectName || String(f)) : "nothing", "), restoring it")
         focusRepairs += 1
         focusCurrent()
-    }
-
-    Keys.onPressed: event => {
-        if (signedIn && !systemPanel.open && isGuideKey(event.key)) {
-            guideDown(event.key, event.isAutoRepeat)
-            event.accepted = true
-        }
     }
 
     // A refused or failed action (polkit, no support) is the only result the user sees; a
@@ -1291,7 +1355,7 @@ FocusScope {
             if (!root.launchState)
                 return
             root.launchState = Object.assign({}, root.launchState, { slow: true })
-            if (!systemPanel.open && !whosPlaying.pausing)         // under a held Guide the splash has the focus
+            if (!systemPanel.open && !powerCard.shown && !whosPlaying.pausing)         // under a held Guide the splash has the focus
                 launchSplash.focusClose()
         }
     }
@@ -1744,6 +1808,8 @@ FocusScope {
                 guideHold.cancel()
             else if (lost && guideHold.key === Qt.Key_HomePage)
                 guideHold.letGo()
+            if (lost)
+                root.closePowerCard()           // over an app the Hub is open by now: the game stays paused
             if (!held)
                 root.lostPadHubPending = false
             root.player1Held = held
@@ -1774,9 +1840,18 @@ FocusScope {
         }
     }
 
-    // Which overlay opened last: a Resume is timed only when the Hub (not "Who's playing?") closes. It
+    // Which overlay opened last: a Resume is timed only when the Hub (not the power card or "Who's playing?") closes. It
     // is forgotten once the close has been handled, so a later Resume (Home's Running card) is not timed.
     property string lastPausingOverlay: ""
+    Connections {
+        target: powerCard
+        function onShownChanged() {
+            if (powerCard.shown)
+                root.lastPausingOverlay = "card"
+            else
+                root.forgetPausingOverlay()
+        }
+    }
     function forgetPausingOverlay() {
         if (!overlayUp())
             Qt.callLater(() => { if (!overlayUp()) root.lastPausingOverlay = "" })
@@ -3652,7 +3727,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         allowed: root.signedIn && !root.setupActive
-        blocked: guideHold.active || IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
+        blocked: guideHold.active || powerCard.shown || IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
         overGame: root.appOpen && root.focusedApp !== null
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
@@ -3725,16 +3800,19 @@ FocusScope {
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
     // While Guide's ring shows nothing else can be pressed, so there are none.
     readonly property var hintList: guideRing ? [] : ControlState.resolveHints(activeItem, declaredHints)
-    // A hold leads to the power choices: not over the closing screen, and not where they are open already (02 §1.4b).
-    readonly property bool holdOpensPower: !closingScreen && !systemPanel.powerMode
+    // A hold leads to the power card: not over the closing screen, not where the card is open already (over its question it
+    // cancels that, 02 §1.4b), and not when there is nothing to choose.
+    readonly property bool holdOpensCard: !closingScreen && (!powerCard.shown || powerConfirm.shown) && powerCard.rows.length > 0
     // The ring says so.
-    readonly property bool guideRing: guideHold.ringShown && holdOpensPower
+    readonly property bool guideRing: guideHold.ringShown && holdOpensCard
     // What the screen on top declares, before the resolver.
     readonly property var declaredHints: {
         if (modeConfirm.shown)
             return modeConfirm.modalHints
         if (whosPlaying.shown)              // over the Hub and over a game too (RUY-122)
             return whosPlaying.modalHints
+        if (powerCard.shown)
+            return powerConfirm.shown ? powerConfirm.modalHints : powerCard.modalHints
         if (notificationSheet.shown)        // the sheet over the Hub says its own buttons (RUY-414)
             return notificationSheet.modalHints
         if (systemPanel.open)
@@ -3816,6 +3894,8 @@ FocusScope {
         y: root.height - root.marginY - height
         u: root.u
         hints: root.hintList
+        // The power card over a game: its picture is as bright as it likes (04 §5.14).
+        dark: powerCard.shown && !powerConfirm.shown && (root.appOpen || root.launching)
         enabled: false
     }
 
@@ -3889,6 +3969,7 @@ FocusScope {
         others: root.quickMenuOthers
         appIsGame: root.frontIsGame
         guideKey: key => root.isGuideKey(key)
+        stepsAside: root.guideRing
         onSettledChanged: {
             if (settled)
                 pageProbe.settled("hub")
@@ -3912,19 +3993,15 @@ FocusScope {
         onHomeRequested: root.sendAppsHome()
         onCloseGameRequested: root.closeFrontGame(false)
         onSwitchToRequested: appId => root.switchToApp(appId)
-        onSwitchProfileRequested: {
-            open = false                     // first, so the game's Thaw goes out while the profile is signed in (T-457)
-            Profiles.lock()                  // signedIn -> false; routeFocus() shows the picker
-        }
         onSettingsRequested: category => root.openSettingsFromHub(category)
         onNotificationsRequested: notificationSheet.open("notifications:all")
         onNotificationActionRequested: (item, action) => root.runNotificationAction(item, action)
         onNotificationOpenRequested: item => root.openNotificationSource(item)
-        onPowerRequested: action => powerConfirm.open(action)    // focus returns here if cancelled
+        onPowerRequested: action => root.choosePower(action)
     }
 
-    // Confirmation for the overlay's power choices (the Power page has its own instance in
-    // the modal layer). Above the overlay, below the volume OSD.
+    // Confirmation for the power choices of the card and the Hub (the Power page has its own instance in the modal layer).
+    // Above the Hub, below the volume OSD; the card gives way to it.
     PowerConfirm {
         id: powerConfirm
         objectName: "overlayPowerConfirm"
@@ -3932,13 +4009,17 @@ FocusScope {
         z: 25
         u: root.u
         onConfirmed: done => {
-            // A suspend keeps the Hub open: closing it would resume the game as the system goes to sleep
+            // Over an app a Sleep ends under the Hub: with nothing over the game it would resume as the system goes to sleep
             // (RUY-1548). ruya-session freezes every app before the sleep (ADR-051), and the player wakes
             // to the Hub on its first row (Resume over a game), not on the power choices.
-            if (done === "suspend")
-                systemPanel.present()
-            else
+            const overApp = root.appOpen && root.focusedApp !== null
+            if (done !== "suspend")
                 systemPanel.open = false
+            else if (systemPanel.open)
+                systemPanel.present()
+            else if (powerCard.shown && overApp)
+                systemPanel.open = true
+            powerCard.close()
             if (done === "restart" && root.pendingRestartItem > 0)
                 NotificationCentre.invoke(root.pendingRestartItem, "restart")   // the centre's Restart now (RUY-413)
             root.pendingRestartItem = 0
@@ -3947,7 +4028,9 @@ FocusScope {
         // delegate that may be gone, so name the list.) A cancelled Restart now from the centre
         // leaves its item as it was; the focus goes back to the centre's row on its page (the dialog's own restore).
         onClosed: {
-            if (systemPanel.open)
+            if (powerCard.shown)
+                powerCard.forceActiveFocus()
+            else if (systemPanel.open)
                 systemPanel.actions.forceActiveFocus()
             Qt.callLater(() => { if (!powerConfirm.shown) root.pendingRestartItem = 0 })
         }
@@ -3959,12 +4042,27 @@ FocusScope {
         anchors.fill: parent
         z: 25.5
         u: root.u
-        marginX: root.marginX
-        active: guideHold.active
-        dims: !systemPanel.open && !optionsMenu.shown && !root.closingScreen
+        ringX: powerCard.firstRowX
+        ringY: powerCard.firstRowY
+        active: guideHold.active || powerCard.shown
+        dims: !systemPanel.open && !optionsMenu.shown && !root.closingScreen && !powerConfirm.shown
         ringShown: root.guideRing
         ringProgress: guideHold.ringProgress
-        powerRows: systemPanel.powerActions().length
+    }
+
+    // The power card (02 §1.4b): what a held Guide opens, over everything the ring shows over.
+    PowerCard {
+        id: powerCard
+        objectName: "powerCard"
+        anchors.fill: parent
+        z: 25.6
+        u: root.u
+        marginX: root.marginX
+        canSwitch: root.signedIn && !root.setupActive
+        covered: powerConfirm.shown
+        overApp: root.appOpen && root.focusedApp !== null && !root.launching && !root.guideOverRomDoor && !root.inDialog(returnTo)
+        onChosen: id => root.choosePower(id)
+        onClosed: target => root.giveBack(target)
     }
 
     // What the console does about heat: a toast and fewer effects when hot, a notice, stopping the
@@ -3985,7 +4083,7 @@ FocusScope {
         z: hintBar.z        // above the hint shade, as the hints are
         anchors { right: parent.right; bottom: parent.bottom; margins: root.marginY / 2 }
         text: root.version
-        color: Theme.text
+        color: hintShade.dark ? Theme.inkLight : Theme.text
         font.pixelSize: Theme.typeMicro * root.u
         font.weight: Theme.weightDemiBold
     }

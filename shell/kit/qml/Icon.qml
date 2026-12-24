@@ -41,6 +41,8 @@ Item {
         "smartphone": 0xe7ba,
         "monitoring": 0xf190,
         "power_settings_new": 0xf8c7,
+        "bedtime": 0xf159,
+        "switch_account": 0xe9ed,
         "info": 0xe88e,
         "check_circle": 0xf0be,
         "warning": 0xf083,

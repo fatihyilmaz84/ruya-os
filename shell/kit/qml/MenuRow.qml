@@ -5,6 +5,7 @@ import RuyaKit
 // card draw it. The owner keeps the focus, the keys and the place (MenuRowPlaces); a row is a picture of them.
 //
 //   focused   the menu's focus is on this row: the ring is on it at once, the glyph is filled
+//   reveal    how much of the glyph and the label is there (1: all): a row that grows out of something shows them as it does
 //   glided    the owner's FocusGlide draws the fill of the focused row; else the row draws it itself
 Item {
     id: row
@@ -14,6 +15,7 @@ Item {
     property string icon
     property bool focused: false
     property bool glided: false
+    property real reveal: 1
 
     height: Theme.buttonHeight * u
 
@@ -39,7 +41,9 @@ Item {
     Icon {
         id: glyph
         objectName: "menuRowIcon"
-        x: Theme.spaceL * row.u
+        // In the middle of a row that is still as narrow as a disc.
+        x: Math.min(Theme.spaceL * row.u, (row.width - width) / 2)
+        opacity: row.reveal
         anchors.verticalCenter: parent.verticalCenter
         u: row.u
         name: row.icon
@@ -48,9 +52,10 @@ Item {
     }
     Text {
         objectName: "menuRowLabel"
+        opacity: row.reveal
         anchors.verticalCenter: parent.verticalCenter
         x: glyph.x + Theme.iconM * row.u + Theme.spaceS * row.u
-        width: parent.width - x - Theme.spaceL * row.u
+        width: Math.max(0, parent.width - x - Theme.spaceL * row.u)
         textFormat: Text.PlainText
         maximumLineCount: 1
         elide: Text.ElideRight

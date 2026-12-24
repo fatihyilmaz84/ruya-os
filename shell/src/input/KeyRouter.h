@@ -13,9 +13,9 @@
 // item inside it has active focus, the Guide keys are taken here and reported as signals, so the app never sees
 // them; every other key is left alone and reaches the app by normal focus delivery. The volume
 // keys are application shortcuts (Shell.qml) and are matched before any key event.
-// With no app focused (home, pages, overlays) nothing changes: the Guide key arrives as an
-// ordinary key event and the QML handlers deal with it. While `captureKeys` is on, neither the app
-// nor the shell's own items get a key (below).
+// With no app focused (home, pages, overlays) every key goes to the focused item, but Guide is taken
+// first there too while `takeGuide` is on. While `captureKeys` is on, neither the app nor the
+// shell's own items get a key (below).
 class KeyRouter : public QObject
 {
     Q_OBJECT
@@ -27,6 +27,10 @@ class KeyRouter : public QObject
     // wheel event is reported through activity() and then eaten: nothing below sees the press that
     // wakes the console, nor its release.
     Q_PROPERTY(bool swallowInput READ swallowInput WRITE setSwallowInput NOTIFY swallowInputChanged)
+    // While true the Guide keys are reported as signals whatever has the focus, a dialog that takes
+    // every key included (02 §1.4b: the power card opens over it). Off where something has its own use
+    // for Guide or none may act.
+    Q_PROPERTY(bool takeGuide READ takeGuide WRITE setTakeGuide NOTIFY takeGuideChanged)
     // While true (Guide is held, 02 §1.4b) the Guide keys are reported as signals whatever has the
     // focus, and every other key press is eaten with its repeats and its release, also when that
     // release comes after the capture. The release of a key that was down before the capture passes:
@@ -42,6 +46,8 @@ public:
     void setAppItem(QQuickItem *item);
     bool swallowInput() const { return m_swallowInput; }
     void setSwallowInput(bool swallow);
+    bool takeGuide() const { return m_takeGuide; }
+    void setTakeGuide(bool take);
     bool captureKeys() const { return m_captureKeys; }
     void setCaptureKeys(bool capture);
 
@@ -62,8 +68,9 @@ signals:
     void windowChanged();
     void appItemChanged();
     void swallowInputChanged();
+    void takeGuideChanged();
     void captureKeysChanged();
-    // A Guide key taken from the focused app, or during the capture (press, or release; `autoRepeat`
+    // A Guide key taken from the focused app, by `takeGuide` or during the capture (press, or release; `autoRepeat`
     // for held keys).
     void guidePressed(int key, bool autoRepeat);
     void guideReleased(int key, bool autoRepeat);
@@ -77,6 +84,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickItem> m_appItem;
     bool m_swallowInput = false;
+    bool m_takeGuide = false;
     bool m_captureKeys = false;
     // Keys and mouse buttons whose press was eaten: their release is eaten too.
     QHash<int, qint64> m_eatenKeys; // key -> when it was last eaten (ms on m_clock)

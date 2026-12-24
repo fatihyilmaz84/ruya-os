@@ -16,6 +16,8 @@ Rectangle {
     property real u: 1
     // The bottom margin under the hint bar (the safe area's share of the height).
     property real marginY: 0
+    // Over a game's picture: dark on every theme, as its bar (04 §5.14).
+    readonly property bool dark: hintBar !== null && hintBar.dark
 
     // Where the hint bar's top lies in the shade (0..1): opaque from there down.
     readonly property real solidAt: hintBar && height > 0 ? Math.max(0, Math.min(1, (hintBar.y - y) / height)) : 1
@@ -26,9 +28,9 @@ Rectangle {
     height: marginY + Theme.hintBand(u) + Theme.spaceXxl * u
     visible: hintBar !== null && hintBar.hints.length > 0
     gradient: Gradient {
-        GradientStop { position: 0.0; color: Theme.heroScrimClear }
-        GradientStop { position: shade.solidAt * 0.5; color: Theme.hintShadeMid }
-        GradientStop { position: shade.solidAt; color: Theme.background }
-        GradientStop { position: 1.0; color: Theme.background }
+        GradientStop { position: 0.0; color: shade.dark ? Theme.hintShadeClearDark : Theme.heroScrimClear }
+        GradientStop { position: shade.solidAt * 0.5; color: shade.dark ? Theme.hintShadeMidDark : Theme.hintShadeMid }
+        GradientStop { position: shade.solidAt; color: shade.dark ? Theme.hintShadeDark : Theme.background }
+        GradientStop { position: 1.0; color: shade.dark ? Theme.hintShadeDark : Theme.background }
     }
 }

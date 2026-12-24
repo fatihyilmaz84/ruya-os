@@ -11,7 +11,7 @@ import RuyaShell
 //   app, Left/Right along it, Accept switches to it; absent when nothing else runs), Volume (Left/Right by 5,
 //   Accept mutes) and the panel icons (Audio, Controllers, Performance, Power: Left/Right between them,
 //   Accept opens the panel). Without an app: the strip, Volume and the icons; focus on the first that exists.
-// Power (its icon, or holding Guide) swaps the list for the power choices (Sleep, Restart, Turn off
+// Power (its icon) swaps the list for the power choices (Sleep, Restart, Turn off
 // as logind allows, then Switch profile and Back); a power choice asks the shell to open its confirmation
 // (`powerRequested`). Modal: every key is taken here. Up/Down move between the rows, Left/Right move inside
 // a row of several controls or change the value of a slider or choice row, Accept acts, Back or Guide closes
@@ -31,6 +31,8 @@ Item {
     readonly property bool settled: open && opacity === 1 && slide.x === 0
     // The power choices instead of the actions.
     property bool powerMode: false
+    // The Hold ring stands where the panel is (02 §1.4b): the panel slides out, the scrim stays.
+    property bool stepsAside: false
     // The panel shown in place of the Quick Hub's content ("" = the Quick Hub itself; T-450, 02 §1.6).
     // To add a panel: list it in `panelIds` and give it a table of row descriptors in `panelDef` (below).
     property string panelId: ""
@@ -67,8 +69,7 @@ Item {
     signal homeRequested()
     signal closeGameRequested()
     signal switchToRequested(string appId)
-    signal switchProfileRequested()
-    signal powerRequested(string action)
+    signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
     signal settingsRequested(string category) // a panel's link to Settings: the shell leaves the Hub and opens it
     // The Notifications panel (RUY-414): "See all" opens the centre sheet above the Hub; A on an item runs its
     // first action (Shell.runNotificationAction) or opens its source (Shell.openNotificationSource).
@@ -225,14 +226,9 @@ Item {
     // The column of the focused row (0 in a row of one control).
     readonly property int currentColumn: columnIn(currentRow)
 
-    // The power choices the console allows, in their order.
-    function powerActions() {
-        return [...(Power.canSuspend ? ["suspend"] : []), ...(Power.canRestart ? ["restart"] : []),
-                ...(Power.canPowerOff ? ["poweroff"] : [])]
-    }
     function keysNow() {
         if (powerMode) {
-            return [...powerActions(), "switch", "back"]
+            return [...PowerChoices.allowed, "switch", "back"]
         }
         if (panelId !== "")
             return panelKeys(panelId)
@@ -585,10 +581,10 @@ Item {
         case "resume": return qsTr("Resume")
         case "home": return qsTr("Home")
         case "closeGame": return appIsGame ? qsTr("Close game") : qsTr("Close app")   // the row key stays; the word follows the front window (RUY-1864)
-        case "switch": return qsTr("Switch profile")
-        case "suspend": return qsTr("Sleep")
-        case "restart": return qsTr("Restart")
-        case "poweroff": return qsTr("Turn off")
+        case "switch":
+        case "suspend":
+        case "restart":
+        case "poweroff": return PowerChoices.label(key)
         case "back": return qsTr("Back")
         }
         if (key.startsWith("panel:"))
@@ -632,12 +628,6 @@ Item {
         actions.forceActiveFocus()
     }
 
-    function showPower() {
-        powerMode = true
-        actions.currentIndex = 0
-        Sfx.navigate()
-    }
-
     function activate(key) {
         const row = rowOf(key)
         if (row && row.kind === "info")
@@ -659,16 +649,16 @@ Item {
             else if (row.activate)
                 row.activate()
         } else if (key === "panel:power") {
-            showPower()
+            powerMode = true
+            actions.currentIndex = 0
+            Sfx.navigate()
         } else if (key.startsWith("panel:")) {
             openPanel(key.substring(6))
-        } else if (key === "switch") {
-            menu.switchProfileRequested()
         } else if (key === "back") {
             powerMode = false
             focusIcon("power")
         } else {
-            menu.powerRequested(key)        // suspend | restart | poweroff: the shell confirms
+            menu.powerRequested(key)        // the shell does it (choosePower)
         }
     }
 
@@ -710,7 +700,7 @@ Item {
     // The panel slides in from the left over overlayMs.
     Item {
         id: slide
-        x: menu.open ? 0 : -(panel.width + menu.marginX)
+        x: menu.open && !menu.stepsAside ? 0 : -(panel.width + menu.marginX)
         width: panel.width
         height: parent.height
         Behavior on x { NumberAnimation { duration: Theme.overlayMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
