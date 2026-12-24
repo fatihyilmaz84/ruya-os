@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ruya_saves_format::limits::{DELETED_SECS, EARLIER_DAYS, NEWEST, NEWEST_WITHOUT_CLOCK};
-use ruya_saves_format::manifest::{Reason, SlotName, SlotRecord};
+use ruya_saves_format::manifest::{known_times, Reason, SlotName, SlotRecord};
 use ruya_saves_format::slot::SlotKind;
 
 /// One version, as far as the rules need it.
@@ -51,15 +51,12 @@ impl Entry<'_> {
 pub fn undated(versions: &[Entry], now: i64) -> Vec<String> {
     let mut by_number: Vec<&Entry> = versions.iter().collect();
     by_number.sort_by_key(|v| v.n);
-    let mut latest = i64::MIN;
+    let known = known_times(by_number.iter().map(|v| v.time), now);
     let mut found = Vec::new();
-    for version in by_number {
-        let time = version.time.filter(|time| *time <= now);
-        let known = time.is_some_and(|time| time >= latest);
+    for (version, known) in by_number.iter().zip(known) {
         if version.reason == Some(Reason::Deleted) && !known {
             found.push(version.id.clone());
         }
-        latest = latest.max(time.unwrap_or(latest));
     }
     found
 }

@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::limits::{
-    MAX_APPS, MAX_GAMES, MAX_NUMBER, MAX_SLOTS, MAX_VERSIONS, PROGRESS_CHARS, TITLE_CHARS,
+    MAX_APPS, MAX_GAMES, MAX_NUMBER, MAX_PROFILE, MAX_SLOTS, MAX_VERSIONS, PROGRESS_CHARS,
+    TITLE_CHARS,
 };
 use crate::manifest::{Build, Reason, SlotRecord};
 use crate::names::{valid_compat, valid_game, valid_slot, valid_system, version_number};
@@ -372,7 +373,8 @@ pub fn read_list(bytes: &[u8]) -> Option<List> {
         }
         apps.push(app);
     }
-    let whole = end.end && end.apps == apps.len();
+    let limit = end.limit.is_none_or(|limit| limit <= MAX_PROFILE);
+    let whole = end.end && end.apps == apps.len() && limit;
     whole.then_some(List { apps, end })
 }
 
@@ -451,6 +453,8 @@ mod tests {
         refused("after the end", &[end(1), app("org.a.A")]);
         let no_end = json!({"end": false, "apps": 0, "left_out": false});
         refused("no end", &[no_end]);
+        let endless = with(end(0), "/limit", json!(MAX_PROFILE + 1));
+        refused("a limit nobody has", &[endless]);
         let mut long = lines(&[end(0)]);
         long.splice(0..0, vec![b' '; MAX_LIST]);
         assert!(read_list(&long).is_none(), "too long");

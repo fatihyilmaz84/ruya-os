@@ -293,6 +293,20 @@ impl Head {
     }
 }
 
+/// Which of the `times` of an app's versions, the oldest version first, can be right when it is `now`: none that
+/// is still to come, and none before that of an older version. A delete with another one counts as one of an
+/// unknown time (08 §3.3).
+pub fn known_times(times: impl IntoIterator<Item = Option<i64>>, now: i64) -> Vec<bool> {
+    let mut latest = i64::MIN;
+    let known = times.into_iter().map(|time| {
+        let time = time.filter(|time| *time <= now);
+        let known = time.is_some_and(|time| time >= latest);
+        latest = latest.max(time.unwrap_or(latest));
+        known
+    });
+    known.collect()
+}
+
 /// Reads the bytes of the manifest of the version number `n` in the store of `app`.
 pub fn parse(bytes: &[u8], app: &str, n: u64) -> Found {
     let head = serde_json::from_slice::<Head>(bytes).ok();

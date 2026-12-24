@@ -1882,6 +1882,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-saves"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "async-lock",
+ "blocking",
+ "event-listener",
+ "futures-lite",
+ "getrandom 0.2.17",
+ "ruya-bus",
+ "ruya-contract-test",
+ "ruya-flatpak",
+ "ruya-ids",
+ "ruya-jobs",
+ "ruya-play-format",
+ "ruya-saves-format",
+ "zbus",
+]
+
+[[package]]
 name = "ruya-saves-agent"
 version = "0.1.0"
 dependencies = [
