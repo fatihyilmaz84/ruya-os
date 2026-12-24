@@ -384,6 +384,15 @@ mod tests {
     }
 
     #[test]
+    fn a_time_to_come_and_one_before_an_older_versions_are_not_known() {
+        let known = |times: &[Option<i64>]| known_times(times.iter().copied(), 100);
+        assert_eq!(known(&[Some(1), Some(1), Some(100)]), [true; 3]);
+        assert_eq!(known(&[Some(5), Some(4), Some(6)]), [true, false, true]);
+        // One that is still to come is unknown itself and says nothing of those after it.
+        assert_eq!(known(&[Some(101), None, Some(50)]), [false, false, true]);
+    }
+
+    #[test]
     fn what_is_written_is_read_again() {
         let one = manifest();
         let bytes = one.encode().expect("small");
