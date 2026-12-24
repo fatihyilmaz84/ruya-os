@@ -125,26 +125,32 @@ Item {
             return [["title", 96, tc.heroInk, 220, null, 3], ["status line", 96, 98, 260, null, 4.5],
                     ["detail", 96, 136, 300, null, 4.5, t.textDim], ["focused button", 96, 190, 440, t.focusFill, 4.5]]
         }
+        // The ground of the lowest contrast of `ink` in a box, `groundAt(x, y)` over all of it. Across, the shades only get weaker to
+        // the right, so its two ends and its middle are enough; down, the ramps are straight: every 24, and both edges.
+        function lowestIn(ink, from, right, top, foot, groundAt) {
+            let least = null
+            let low = 22
+            for (const x of [right, (from + right) / 2, from]) {
+                for (let y = top; ; y = Math.min(y + 24, foot)) {
+                    const ground = groundAt(x, y), ratio = ThemeMath.contrast(ink, ground)
+                    if (ratio < low) {
+                        low = ratio
+                        least = ground
+                    }
+                    if (y >= foot)
+                        break
+                }
+            }
+            return { low: low, ground: least }
+        }
+        function lowest(found) { return found.reduce((a, b) => b.low < a.low ? b : a).ground }
         // The ground of the lowest contrast in one box, whatever the length of the text.
         // `lead`: how far the bed's top line is over the place's own.
         function homeWorst(t, art, top, lead, box) {
-            let least = null
-            let low = 22
             // 1056 is the longest title at 100 %; from 125 % on it ends at 1152, with 10 % overscan at 1248.
-            for (const right of [400, 600, 800, 1056, 1152, 1248]) {
-                for (let x = right; x >= box[1]; x -= 32) {
-                    for (let y = box[2]; y <= box[3]; y += 12) {
-                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, right / 1920, y + lead)
-                        const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
-                        const ratio = ThemeMath.contrast(box[6] ?? t.text, ground)
-                        if (ratio < low) {
-                            low = ratio
-                            least = ground
-                        }
-                    }
-                }
-            }
-            return least
+            return lowest([400, 600, 800, 1056, 1152, 1248].filter(right => right >= box[1]).map(right =>
+                lowestIn(box[6] ?? t.text, box[1], right, box[2], box[3], (x, y) =>
+                    ThemeMath.over(box[4] ?? Qt.rgba(0, 0, 0, 0), ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, right / 1920, y + lead)))))
         }
         function homeRows(rows, t, ends) {
             const lead = ThemeMath.homeArt.titleLead
@@ -295,32 +301,21 @@ Item {
             const widths = [["", 408, [600, 900, 1248], 3.7, 5], [" and far right", 96, [1344, 1440, 1536, 1632, 1728, 1776, 1824], 3, 4.5]]
             for (const [i, textTop, wide] of [].concat(...[0, 1].map(i => [].concat(...[376, 341, 254, 200].map(y => widths.map(w => [i, y, w])))))) {
                 for (const [top, foot, min] of [[textTop + tc.headerInk, textTop + 42, wide[3]], [textTop + 42, 702, wide[4]]]) {
-                    let least = null
-                    let low = 22
-                    for (const right of wide[2]) {
-                        for (let x = right; x >= wide[1]; x -= 24) {
-                            for (let y = top; y <= foot; y += 6) {
-                                const pixel = ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop)
-                                const ratio = ThemeMath.contrast(t.text, pixel)
-                                if (ratio < low) {
-                                    low = ratio
-                                    least = pixel
-                                }
-                            }
-                        }
-                    }
+                    const least = lowest(wide[2].map(right => lowestIn(t.text, wide[1], right, top, foot, (x, y) =>
+                        ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop))))
                     row(rows, "text on the shaded artwork" + wide[0] + " from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
                 }
             }
 
             homeRows(rows, t, ends)
             // The names below the cards of Home's rows, right of the scrim and the bed (RUY-2229): their top is between y 650 (200 %,
-            // 10 % safe area) and y 925 (100 %, no safe area). The name of a card that the edge cuts is a peek row's text.
+            // 10 % safe area) and y 925 (100 %, no safe area). The name of a card that the edge cuts, or that waits while another
+            // is moved, is dimmed as a peek row's label.
             for (const [name, art] of ends) {
                 for (const y of [650, 710, 775, 830, 868, 925]) {
                     const ground = ThemeMath.homeShaded(t, art, 1, y / 1080, 0, 0, ThemeMath.homeRowsShade(t.artCaptionFade, y / 1080))
                     row(rows, "a card's name at y " + y + " over " + name + " art", t.text, ground, 4.5)
-                    row(rows, "a cut card's name at y " + y + " over " + name + " art", faded(t.text, Theme.peekOpacity), ground, 3)
+                    row(rows, "a dimmed card's name at y " + y + " over " + name + " art", faded(t.text, Theme.peekOpacity), ground, 3)
                 }
             }
 
@@ -419,6 +414,18 @@ Item {
                     }
                 }
                 verify(least >= floor, data.key + ": " + least.toFixed(2) + " at " + where)
+            }
+        }
+
+        // What it is for names past the screen's foot too (a height that is not known yet): an alpha (RUY-2229).
+        function test_the_rows_shade_is_always_an_alpha() {
+            for (const key of Themes.keys) {
+                const fade = Themes.snapshot(Themes.byKey(key)).artCaptionFade
+                for (const names of [-1, 0, 0.55, 0.8, 1, 1.08, 2, 868]) {
+                    const alpha = ThemeMath.homeRowsShade(fade, names)
+                    verify(alpha >= 0 && alpha <= 1, key + " at " + names + ": " + alpha)
+                }
+                compare(ThemeMath.homeRowsShade(fade, 868), ThemeMath.homeRowsShade(fade, 1), "past the foot as at the foot")
             }
         }
 

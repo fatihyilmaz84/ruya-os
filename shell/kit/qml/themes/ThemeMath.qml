@@ -146,7 +146,7 @@ QtObject {
         bedReach: 0.27,                             // the text bed: whole up to the text's right end, then clear over this share
         bedClear: 502, bedSolid: 142,
         bedText: 326,                               // the text's top these two are for; they move up with a higher one
-        bedLiftFrom: 0.7, bedLift: 40              // and with a text that ends right of this share (a UI size over 100 %)
+        bedLiftFrom: 0.7, bedLift: 40               // and with a text or a row of buttons that ends right of this share
     })
     // How far the text bed stands higher, in design px, under a text whose right end is at `right` (a share of the width): the
     // left-to-right scrim helps it less and less there, and from `scrimClear` on not at all.
@@ -188,11 +188,12 @@ QtObject {
     })
     // The alpha of the left scrim (`scrim`: a theme's `heroScrim`) at `x`.
     function homeScrimAt(scrim, x) { return scrim.a * Math.max(0, 1 - x / homeArt.scrimClear) }
+    // The alpha of the bottom fade (`fade`: a theme's `artCaptionFade`) at `y`: whole at the foot of the screen and past it.
+    function homeFadeAt(fade, y) { return fade.a * Math.max(0, Math.min(1, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))) }
     // The alpha of the shade that comes with the rows (`background`, RowsShade), from the names below the cards down: what the
-    // bottom fade (`fade`: a theme's `artCaptionFade`) leaves to do for names whose top is at `names`, a share of the screen.
+    // bottom fade leaves to do for names whose top is at `names`, a share of the screen.
     function homeRowsShade(fade, names) {
-        const faded = fade.a * Math.max(0, (names - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
-        return Math.max(0, 1 - (1 - homeArt.namesGround) / (1 - faded))
+        return Math.max(0, 1 - (1 - homeArt.namesGround) / (1 - homeFadeAt(fade, names)))
     }
     // The same at `y`: it is clear at `title`, the top of the row's title, and whole from `names` on.
     function homeRowsShadeAt(fade, y, title, names) {
@@ -201,9 +202,8 @@ QtObject {
     // The colour of an artwork's pixel under that shade: `x`, `y` its place as shares of the screen, `right` and `below` as
     // textBedAt, `rows` the alpha of the rows' shade there (homeRowsShadeAt; 0 at rest). `t` is a theme snapshot.
     function homeShaded(t, art, x, y, right, below, rows) {
-        const layer = (c, share) => Qt.rgba(c.r, c.g, c.b, c.a * Math.max(0, share))
         const scrim = Qt.rgba(t.heroScrim.r, t.heroScrim.g, t.heroScrim.b, homeScrimAt(t.heroScrim, x))
-        const fade = layer(t.artCaptionFade, (y - homeArt.fadeFrom) / (1 - homeArt.fadeFrom))
+        const fade = Qt.rgba(t.artCaptionFade.r, t.artCaptionFade.g, t.artCaptionFade.b, homeFadeAt(t.artCaptionFade, y))
         const ground = alpha => Qt.rgba(t.background.r, t.background.g, t.background.b, alpha)
         return over(ground(textBedAt(x, right, below)), over(ground(rows ?? 0), over(fade, over(scrim, art))))
     }
