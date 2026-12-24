@@ -901,6 +901,7 @@ void MockGameDataBackend::listLocations(quint64 call)
                           {QStringLiteral("name"), QString()},
                           {QStringLiteral("kind"), QStringLiteral("internal")},
                           {QStringLiteral("present"), true},
+                          {QStringLiteral("read_only"), false},
                           {QStringLiteral("entries"), quint32(m_records.size()) - needsSystem},
                           {QStringLiteral("needs_system"), needsSystem},
                           {QStringLiteral("bytes"), bytes},

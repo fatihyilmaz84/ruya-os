@@ -52,11 +52,23 @@ pub const FUSE_MAGIC: u64 = 0x6573_5546;
 /// The longest job title taken from a volume's label.
 pub const MAX_LABEL: usize = crate::jobs::MAX_TITLE;
 
+/// Whether a drive with this `fstatfs` magic, which [`drive_ok`] passed, may hold a location (ADR-048
+/// A42 point 2): exFAT, vfat and NTFS. ext4 and btrfs carry the owners and modes of another system.
+pub fn keeps_locations(magic: u64) -> bool {
+    magic == FUSE_MAGIC
+        || SUPPORTED
+            .iter()
+            .any(|(m, name)| *m == magic && matches!(*name, "exfat" | "vfat" | "ntfs"))
+}
+
 /// What the service reads of one `ListVolumes` record (Devices1.xml): the shell's word for it,
 /// checked again on the folder before anything is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Volume {
     pub id: String,
+    /// The UUID of its file system; "" when it is not known. With the id it says which drive this is:
+    /// a drive that takes another's place gets the same id.
+    pub fs_uuid: String,
     pub label: String,
     pub removable: bool,
     pub mounted: bool,
@@ -80,11 +92,17 @@ impl Volume {
     pub fn of(record: &HashMap<String, OwnedValue>) -> Option<Volume> {
         Some(Volume {
             id: text(record, "id")?,
+            fs_uuid: text(record, "fs_uuid").unwrap_or_default(),
             label: text(record, "label").unwrap_or_default(),
             removable: flag(record, "removable")?,
             mounted: flag(record, "mounted")?,
             mount_point: text(record, "mount_point")?,
         })
+    }
+
+    /// It is the drive `other` was, not one that took its place.
+    pub fn same_drive(&self, other: &Volume) -> bool {
+        self.id == other.id && self.fs_uuid == other.fs_uuid
     }
 
     /// The name of its mount point in `media` when it is importable (module docs), else `None`.
@@ -325,6 +343,20 @@ mod tests {
         assert!(available(&volumes, media()));
         assert!(!available(&volumes[..1], media()));
         assert!(!available(&[], media()));
+    }
+
+    /// ADR-048 A42 point 2: of what may be imported from, three hold a location.
+    #[test]
+    fn only_exfat_vfat_and_ntfs_keep_locations() {
+        for (magic, name) in SUPPORTED {
+            assert_eq!(
+                keeps_locations(magic),
+                !matches!(name, "ext4" | "btrfs"),
+                "{name}"
+            );
+        }
+        assert!(keeps_locations(FUSE_MAGIC), "ntfs-3g's");
+        assert!(!keeps_locations(0x0102_1994), "tmpfs");
     }
 
     fn no_table() -> io::Result<Vec<u8>> {

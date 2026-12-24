@@ -12,6 +12,11 @@
 //! Then `fstat` of the member's fd decides (`fdrule::may_leave`). Nothing looks at the path before
 //! the open. Off Linux there are no fds: `ViewOpener` refuses every open.
 //!
+//! **A drive** (ADR-048 A42 point 5) is no view of the service's: [`open_below`] opens members below a
+//! folder the service opened and checked itself, by the same walk and the same rule, each of the size
+//! the caller names. Its mount can be written, so there the rule alone keeps an fd from being
+//! reopened for writing.
+//!
 //! What the door returns is a [`ViewFd`], not an `OwnedFd`: its field is private to this module and
 //! only `open_member` builds one, after `may_leave`, so no other fd reaches a bus reply by the
 //! types. A service's `dbus.rs` turns it into the bus's `zvariant::OwnedFd` (`From<ViewFd>`) and
@@ -82,6 +87,35 @@ impl ViewOpener {
     }
 }
 
+/// One member of a set [`open_below`] opens: its path below the folder, plain names, and the bytes it
+/// must have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Below {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+/// Every one of `members` below `folder`, in order, or an error (which one and why) and no fd: opened
+/// as [`ViewOpener`] opens them, on the mount `folder` is on, and each exactly as big as it says (a
+/// file that was changed elsewhere is not the one the service knows). `folder` is the caller's to
+/// check: the module docs.
+#[cfg(target_os = "linux")]
+pub fn open_below(folder: &ruya_fs::Dir, members: &[Below]) -> Result<Vec<ViewFd>, String> {
+    members
+        .iter()
+        .map(|m| imp::open_sized(folder, m).map_err(|e| format!("{}: {e}", m.path.display())))
+        .collect()
+}
+
+/// Off Linux there are no fds to hand out.
+#[cfg(not(target_os = "linux"))]
+pub fn open_below(folder: &ruya_fs::Dir, _members: &[Below]) -> Result<Vec<ViewFd>, String> {
+    Err(format!(
+        "{}: read-only fds are Linux only",
+        folder.path().display()
+    ))
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
@@ -121,6 +155,8 @@ mod imp {
         Stat(Errno),
         /// The fd rule refused what the fd is.
         Refused(Refusal),
+        /// It has another size than the caller knows ([`Below`]).
+        Size { is: u64, known: u64 },
     }
 
     impl fmt::Display for MemberError {
@@ -131,6 +167,7 @@ mod imp {
                 MemberError::Open(e) => write!(f, "{e}"),
                 MemberError::Stat(e) => write!(f, "fstat: {e}"),
                 MemberError::Refused(why) => write!(f, "{why}"),
+                MemberError::Size { is, known } => write!(f, "{is} bytes, not the {known} known"),
             }
         }
     }
@@ -170,6 +207,20 @@ mod imp {
         let stat = stat_of(&fd).map_err(MemberError::Stat)?;
         may_leave(&stat).map_err(MemberError::Refused)?;
         Ok(ViewFd(fd))
+    }
+
+    /// [`open_member`], and the size of the opened fd is the one `member` names.
+    pub(super) fn open_sized(folder: &Dir, member: &Below) -> Result<ViewFd, MemberError> {
+        let fd = open_member(folder, &member.path)?;
+        // Never negative for the regular file the rule passed.
+        let is = rfs::fstat(&fd).map_err(MemberError::Stat)?.st_size as u64;
+        if is != member.size {
+            return Err(MemberError::Size {
+                is,
+                known: member.size,
+            });
+        }
+        Ok(fd)
     }
 
     /// The view's root as the service opens it.
@@ -216,7 +267,7 @@ impl Opener for ViewOpener {
 /// asserts instead of the case.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::imp::{open_member, open_root, MemberError};
+    use super::imp::{open_member, open_root, open_sized, MemberError};
     use super::*;
     use crate::fdrule::{may_leave, FileKind, FileStat, Refusal};
     use rustix::fs::{self as rfs, Mode, OFlags};
@@ -291,6 +342,62 @@ mod tests {
             .open_all(&[entry.join("b.nes"), entry.join("a.nes")])
             .unwrap_err();
         assert!(err.contains("b.nes: group- or other-writable"), "{err}");
+    }
+
+    /// ADR-048 A42 point 5: a member below a folder of the caller's opens only with the size it
+    /// knows, read-only; one member off refuses the set. (/etc/passwd: no app uid owns it.)
+    #[test]
+    fn a_member_below_a_folder_has_the_size_the_caller_knows() {
+        let etc = ruya_fs::Dir::open(Path::new("/etc")).unwrap();
+        let size = std::fs::metadata("/etc/passwd").unwrap().len();
+        let passwd = |size| Below {
+            path: "passwd".into(),
+            size,
+        };
+        if !ruya_fs::unique_mount_ids() {
+            assert!(open_below(&etc, &[passwd(size)]).is_err());
+            return;
+        }
+        let fds = open_below(&etc, &[passwd(size)]).unwrap();
+        let flags = rfs::fcntl_getfl(&fds[0]).unwrap();
+        assert_eq!(flags & OFlags::RWMODE, OFlags::RDONLY);
+        for off in [size - 1, size + 1, 0] {
+            let err = open_sized(&etc, &passwd(off)).map(drop).unwrap_err();
+            assert!(
+                matches!(err, MemberError::Size { is, known } if (is, known) == (size, off)),
+                "{err:?}"
+            );
+            let set = open_below(&etc, &[passwd(size), passwd(off)]);
+            assert!(set.unwrap_err().starts_with("passwd: "));
+        }
+    }
+
+    /// Below a drive's folder too a link is not followed, whichever part it is, and the rule holds.
+    #[test]
+    fn a_link_or_a_writable_member_below_a_folder_is_refused() {
+        let (dir, root, entry) = view();
+        let base = dir.path().join("view");
+        let member = |path: PathBuf| Below { path, size: 3 };
+        put(&base.join(&entry).join("a.nes"), 0o666);
+        let secret = dir.path().join("outside/secret.nes");
+        symlink(&secret, base.join(&entry).join("link.nes")).unwrap();
+        symlink(dir.path().join("outside"), base.join("snes")).unwrap();
+        for (path, link) in [
+            (entry.join("link.nes"), true),
+            (PathBuf::from("snes/secret.nes"), true),
+            (entry.join("a.nes"), false),
+        ] {
+            let Some(err) = checked(open_sized(&root, &member(path.clone()))) else {
+                return;
+            };
+            match err {
+                MemberError::Link => assert!(link, "{}", path.display()),
+                MemberError::Refused(Refusal::Writable(0o666)) => {
+                    assert!(!link, "{}", path.display())
+                }
+                other => panic!("{}: {other:?}", path.display()),
+            }
+        }
     }
 
     /// `..` out of the view and an absolute path are refused by their names, before any open

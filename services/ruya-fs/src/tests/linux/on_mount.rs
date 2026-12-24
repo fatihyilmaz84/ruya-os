@@ -220,3 +220,27 @@ fn the_read_flags_are_the_adrs() {
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC
     );
 }
+
+/// [`Dir::walk_on_mount`]: a folder on another mount is refused at the first step (`/proc`) and at a
+/// later one (`/sys/fs/cgroup`, `/sys/fs` being on the mount it starts from); below neither is walked.
+#[test]
+fn a_walk_does_not_cross_into_another_mount() {
+    let (_tmp, dir) = view();
+    if !unique_mount_ids() {
+        let err = dir.walk_on_mount(Path::new("a")).map(drop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{err}");
+        return;
+    }
+    let there = dir.walk_on_mount(Path::new("a/b")).expect("on the mount");
+    assert_eq!(there.read(Path::new("f"), 9).expect("read"), b"in");
+    for (base, rel, at) in [
+        ("/", "proc/self", "proc"),
+        ("/sys", "fs/cgroup", "fs/cgroup"),
+    ] {
+        let base = Dir::open(Path::new(base)).expect("open");
+        assert!(base.walk(Path::new(rel)).is_ok() || rel == "proc/self");
+        let err = base.walk_on_mount(Path::new(rel)).map(drop).expect_err(rel);
+        let other = OtherMount::of(&err).expect(rel);
+        assert_eq!(other.rel, Path::new(at), "{err}");
+    }
+}

@@ -135,7 +135,7 @@ public:
     Q_INVOKABLE void refreshRequests();
     // The player confirmed the delete `request`: checks mayManage again ("not-allowed" if it fails),
     // deletes through GameData and answers the app with the outcome ("ok", or GameData's "busy",
-    // "invalid-argument", "failed"). Does nothing for an id not in `manageRequests`, a request that
+    // "invalid-argument", "unavailable", "failed"). Does nothing for an id not in `manageRequests`, a request that
     // is no delete, one whose answer is on its way, or while a delete runs.
     Q_INVOKABLE void confirmManage(const QString &request);
     // The import sheet's answer to the start-import `request` (sent once): "ok" with the started

@@ -302,8 +302,8 @@ fn every_served_table_equals_its_record_block() {
     }
 }
 
-/// No record key either contract documents names a path, a mount, a volume or a directory
-/// (`path`, `mount*`, `volume*`, `dir*`; ADR-048 A12 point 11, A12.1 point 6), and no
+/// No record key either contract documents names a path, a mount, a volume, a directory or a drive's
+/// UUID (`path`, `mount*`, `volume*`, `dir*`, `uuid`; ADR-048 A12 point 11, A12.1 point 6, A42.1), and no
 /// RomsManage job record names `detail`, `app`, `source` or a profile.
 #[test]
 fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
@@ -313,6 +313,7 @@ fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
             || k.starts_with("mount")
             || k.starts_with("volume")
             || k.starts_with("dir")
+            || k.contains("uuid")
     };
     for (file, served) in [
         // RUY-1390: the open door's records are among those read, so the check is never vacuous.
@@ -701,8 +702,11 @@ fn every_rom_member_documents_its_statuses() {
         ("ListSystems", with(&[])),
         ("Candidates", with(&[InvalidArgument, NotFound])),
         ("FixMatch", with(&[InvalidArgument, NotFound, Busy])),
-        // Its "not-found" is a reason of `kept`, never its status.
-        ("SetSystem", with(&[InvalidArgument, NotFound, Busy])),
+        // Its "not-found" and "unavailable" are reasons of `kept`, never its status.
+        (
+            "SetSystem",
+            with(&[InvalidArgument, NotFound, Unavailable, Busy]),
+        ),
         ("Delete", with(&[InvalidArgument, Busy])),
         ("StartImport", with(&[InvalidArgument, Busy])),
         ("ListLocations", with(&[])),

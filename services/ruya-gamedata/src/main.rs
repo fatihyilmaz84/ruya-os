@@ -34,6 +34,7 @@ use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
+use ruya_gamedata::locations::{self, MediaDrives, News};
 use ruya_gamedata::open;
 use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
@@ -141,9 +142,44 @@ fn announce_jobs(
     Ok(())
 }
 
+/// Sends what a change of the drives changed (`GameDataIface::announce_locations`) from the thread
+/// that looks for them.
+fn announce_locations(connection: &zbus::Connection, news: News) {
+    match SignalEmitter::new(connection, OBJECT_PATH) {
+        Ok(emitter) => {
+            futures_lite::future::block_on(GameDataIface::announce_locations(&emitter, news))
+        }
+        Err(e) => eprintln!("ruya-gamedata: LocationsChanged not sent: {e}"),
+    }
+}
+
+/// The thread that looks for the locations' drives (`locations::run`, ADR-048 A42), each time
+/// `shared` is asked to.
+fn look_for_locations(
+    connection: &zbus::Connection,
+    shared: std::sync::Arc<Shared>,
+    drives: MediaDrives,
+) -> Result<(), Box<dyn Error>> {
+    let (ask, asked) = std::sync::mpsc::channel::<()>();
+    shared.on_look(Box::new(move || {
+        // The thread ends only with the process: a send cannot fail but at exit.
+        let _ = ask.send(());
+    }));
+    let connection = connection.clone();
+    std::thread::Builder::new()
+        .name("locations".into())
+        .spawn(move || {
+            locations::run(&asked, &shared, &drives, &locations::RETRY_AFTER, &|news| {
+                announce_locations(&connection, news)
+            });
+        })?;
+    Ok(())
+}
+
 /// The follow of Devices1 on its own thread: whether a volume is importable, at the start and on
 /// every change, `ImportAvailableChanged` when that changed; the held scan dropped when its
-/// volume left (ADR-048 A16 point 7); and `shared` told when the console is connected (A38).
+/// volume left (ADR-048 A16 point 7); the locations whose drive left away at once, and a look asked
+/// for the others (A42); and `shared` told when the console is connected (A38).
 fn follow_devices(
     connection: &zbus::Connection,
     shared: std::sync::Arc<Shared>,
@@ -161,11 +197,16 @@ fn follow_devices(
                 let available = volume::available(&volumes, &media);
                 let changed =
                     importable.swap(available, std::sync::atomic::Ordering::SeqCst) != available;
+                let left = shared
+                    .change_presence(|presence| presence.see(&volumes, &media))
+                    .unwrap_or_default();
+                shared.look_again();
                 let emitter = emitter.clone();
                 async move {
                     if changed {
                         GameDataIface::announce_import_available(&emitter, available).await;
                     }
+                    GameDataIface::announce_locations(&emitter, left).await;
                 }
             });
             let connected = devices::follow_connected(&connection, || shared.wake_connected());
@@ -248,6 +289,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         )),
     );
     let shared = iface.shared();
+    let drives = iface.drives();
     let (jobs, importable, scans, media) = (
         iface.jobs(),
         iface.importable(),
@@ -257,6 +299,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
     announce_jobs(&connection, &jobs)?;
+    look_for_locations(&connection, shared.clone(), drives)?;
     follow_devices(&connection, shared.clone(), importable, scans, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Work>();
     shared.on_wake(Box::new(move |work| {

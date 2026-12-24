@@ -46,6 +46,14 @@
 //! or `OpenEntry` (the A10 record's `system` is always a systems.toml id, and no app or Library
 //! item can use it) until the player gives it one; the ROM Manager lists it (A12, `needs-system`).
 //!
+//! `locations` (absent: none) are the folders the console owns on drives (ADR-048 A42 point 6):
+//! `{"id": "<32 hex>", "name": "<the drive's label>", "fs_uuid": "6257-3969"}`, at most
+//! [`MAX_PLACES`], each id and each file system UUID once. An entry's `location` (absent: the internal
+//! collection) is the id of the one it is on; the entry is laid out there as inside. Whether a drive is
+//! there now is never in this file: `locations.rs` keeps it in memory. A location that breaks a rule is
+//! left out as an entry is (below), and an entry of a location this index does not have stays an entry,
+//! not available: nothing says yet where it is.
+//!
 //! A file that is too big, is not JSON or is not version 1 makes the index unusable (`failed`; it
 //! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
@@ -86,9 +94,23 @@ pub const MAX_REGION: usize = 64;
 /// The most entries one page has, and the most sha1s or ids a filter names (`ruya_ids::MAX_PAGE`,
 /// the one number the door shares).
 pub const MAX_PAGE: usize = ruya_ids::MAX_PAGE;
-/// The location id of the internal collection (/var/lib/ruyaos/roms; ADR-048 A12.1 point 1): the
-/// one location of v1.
+/// The location id of the internal collection (/var/lib/ruyaos/roms; ADR-048 A12.1 point 1).
 pub const INTERNAL_LOCATION: &str = "internal";
+/// The most locations on drives (ADR-048 A42 point 2).
+pub const MAX_PLACES: usize = 16;
+/// The longest file system UUID, in bytes (ext4's is 36; vfat's 9, exfat's 9, ntfs' 16).
+pub const MAX_FS_UUID: usize = 64;
+
+/// A location on a drive as the index keeps it (module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// 32 lowercase hex digits; the marker on the drive has it too.
+    pub id: String,
+    /// The drive's label when it was added; "" for one without.
+    pub name: String,
+    /// The UUID of its file system: which drive may be opened.
+    pub fs_uuid: String,
+}
 
 /// One member file of an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,13 +150,20 @@ pub struct Entry {
     matched: Option<String>,
     /// The title is the player's (a FixMatch `title`): a match keeps it.
     own_title: bool,
+    /// The location on a drive it is at (module docs); `None`: the internal collection.
+    location: Option<String>,
 }
 
 impl Entry {
-    /// Its location: every entry is in the internal collection until in-place locations exist
-    /// (RUY-1420 adds where else an entry may be).
-    pub fn location(&self) -> &'static str {
-        INTERNAL_LOCATION
+    /// Where it is: [`INTERNAL_LOCATION`] or the id of a location on a drive, all of it. Whether it
+    /// can be opened there now is `Collection::reach`'s.
+    pub fn location(&self) -> &str {
+        self.location.as_deref().unwrap_or(INTERNAL_LOCATION)
+    }
+
+    /// The location on a drive it is at; `None` in the internal collection.
+    pub fn place(&self) -> Option<&str> {
+        self.location.as_deref()
     }
 
     /// It matched a row of its system's identification table (`ident.rs`).
@@ -152,12 +181,6 @@ impl Entry {
         self.own_title
     }
 
-    /// Every member can be opened now: always for the internal collection (a drive's entry can
-    /// be absent once in-place locations exist, RUY-1420).
-    pub fn available(&self) -> bool {
-        true
-    }
-
     /// The primary member (A10 point 6: the file itself; for a cue or a gdi the largest
     /// data track (A26 point 3, A29 point 1); for an m3u the first disc's primary), whose sha1 is the
     /// record's `hashes.sha1`.
@@ -170,12 +193,6 @@ impl Entry {
         self.members
             .iter()
             .fold(0, |sum, m| sum.saturating_add(m.size))
-    }
-
-    /// True when every member is on `volume`, as `member_on` says. A set with one member
-    /// elsewhere is not on the volume: the entry cannot open without all of its members.
-    pub fn is_on(&self, volume: &str, member_on: impl Fn(&Member, &str) -> bool) -> bool {
-        self.members.iter().all(|m| member_on(m, volume))
     }
 
     /// True for an entry that needs a system (`system` is `""`, module docs): no call but the
@@ -224,6 +241,7 @@ impl Entry {
                 added,
                 matched: None,
                 own_title: false,
+                location: None,
                 members: members
                     .into_iter()
                     .map(|m| MemberDoc {
@@ -258,6 +276,7 @@ impl Entry {
             added: self.added,
             matched: self.matched.clone(),
             own_title: self.own_title,
+            location: self.location.clone(),
             members: self
                 .members
                 .iter()
@@ -431,12 +450,23 @@ impl Shape {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // the file: version and entries
+#[serde(deny_unknown_fields)] // the file: version, locations and entries
 struct IndexDoc {
     version: u32,
+    /// As the entries: each as written.
+    #[serde(default)]
+    locations: Vec<Box<RawValue>>,
     /// Each entry as written, so one that is left out can be written back as it was.
     #[serde(default)]
     entries: Vec<Box<RawValue>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)] // a location
+struct PlaceDoc {
+    id: String,
+    name: String,
+    fs_uuid: String,
 }
 
 #[derive(Deserialize)]
@@ -462,6 +492,8 @@ struct EntryDoc {
     matched: Option<String>,
     #[serde(default)]
     own_title: bool,
+    #[serde(default)]
+    location: Option<String>,
     members: Vec<MemberDoc>,
 }
 
@@ -493,7 +525,17 @@ struct MemberDoc {
 #[derive(Serialize)]
 struct IndexOut<'a> {
     version: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    locations: Vec<PlaceOut<'a>>,
     entries: Vec<Out<'a>>,
+}
+
+/// One location of the written file: a checked one, or a kept one as it was read.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum PlaceOut<'a> {
+    Place(PlaceDoc),
+    Kept(&'a RawValue),
 }
 
 /// One entry of the written file: a checked entry, or a kept one as it was read.
@@ -522,6 +564,8 @@ struct EntryOut<'a> {
     matched: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     own_title: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<&'a str>,
     members: Vec<MemberOut<'a>>,
 }
 
@@ -563,6 +607,7 @@ impl<'a> EntryOut<'a> {
             added: e.added,
             matched: e.matched.as_deref(),
             own_title: e.own_title,
+            location: e.location.as_deref(),
             members: e
                 .members
                 .iter()
@@ -598,6 +643,10 @@ pub struct Index {
     kept: Vec<String>,
     /// The ids those kept entries carry (where they have one): no new entry takes one.
     kept_ids: std::collections::HashSet<String>,
+    /// The locations on drives, as the file lists them (module docs).
+    places: Vec<Place>,
+    /// The locations left out, as the file wrote them; written back like `kept`.
+    kept_places: Vec<String>,
 }
 
 /// The sentence of the left-out list for a fault of the shared entry rules.
@@ -660,6 +709,40 @@ fn check_dumps(
     Ok(dumps.into_iter().map(dump).collect())
 }
 
+/// The checked location `doc`, `before` the ones above it, or why it is left out (module docs).
+fn check_place(doc: PlaceDoc, before: &[Place]) -> Result<Place, String> {
+    if !ruya_ids::valid_entry_id(&doc.id) {
+        return Err("its id is not 32 lowercase hex digits".into());
+    }
+    if !(doc.name.is_empty() || display_text(&doc.name, crate::volume::MAX_LABEL)) {
+        return Err("its name is too long or not plain text".into());
+    }
+    if !display_text(&doc.fs_uuid, MAX_FS_UUID) {
+        return Err("its file system UUID is empty, too long or not plain text".into());
+    }
+    if before.iter().any(|p| p.id == doc.id) {
+        return Err("its id is written twice".into());
+    }
+    if before.iter().any(|p| p.fs_uuid == doc.fs_uuid) {
+        return Err("its drive has a location already".into());
+    }
+    if before.len() >= MAX_PLACES {
+        return Err(format!("more than {MAX_PLACES} locations"));
+    }
+    Ok(Place {
+        id: doc.id,
+        name: doc.name,
+        fs_uuid: doc.fs_uuid,
+    })
+}
+
+/// The kept texts as they are written back. Each was one valid JSON value of the file read.
+fn kept_json(kept: &[String]) -> Vec<Box<RawValue>> {
+    kept.iter()
+        .map(|raw| RawValue::from_string(raw.clone()).expect("a kept value is JSON"))
+        .collect()
+}
+
 /// Why one entry of the file is left out.
 fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     if !ruya_ids::valid_entry_id(&doc.id) {
@@ -696,6 +779,13 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     {
         return Err("its match is not 40 lowercase hex digits".into());
     }
+    if doc
+        .location
+        .as_deref()
+        .is_some_and(|l| !ruya_ids::valid_entry_id(l))
+    {
+        return Err("its location is not 32 lowercase hex digits".into());
+    }
     entry_rules::check_members(&refs).map_err(|fault| fault_sentence(&fault, &refs))?;
     if doc.header > 0 {
         match doc.members.as_slice() {
@@ -727,6 +817,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         added: doc.added,
         matched: doc.matched,
         own_title: doc.own_title,
+        location: doc.location,
     })
 }
 
@@ -743,6 +834,18 @@ impl Index {
         let mut entries: Vec<Entry> = Vec::with_capacity(doc.entries.len());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut left_out = Vec::new();
+        let (mut places, mut kept_places) = (Vec::new(), Vec::new());
+        for (n, raw) in doc.locations.into_iter().enumerate() {
+            let p: PlaceDoc = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+            let id = p.id.clone();
+            match check_place(p, &places) {
+                Ok(place) => places.push(place),
+                Err(why) => {
+                    left_out.push(format!("location {n} ({id:?}): {why}"));
+                    kept_places.push(raw.get().to_owned());
+                }
+            }
+        }
         let (mut kept, mut kept_ids) = (Vec::new(), std::collections::HashSet::new());
         for (n, raw) in doc.entries.into_iter().enumerate() {
             // An entry that is not of the file's shape makes the file unusable, as before.
@@ -763,6 +866,8 @@ impl Index {
         let mut index = Index::of(entries);
         index.kept = kept;
         index.kept_ids = kept_ids;
+        index.places = places;
+        index.kept_places = kept_places;
         Ok((index, left_out))
     }
 
@@ -781,6 +886,11 @@ impl Index {
         }
     }
 
+    /// The locations on drives, in the file's order.
+    pub fn places(&self) -> &[Place] {
+        &self.places
+    }
+
     /// The ids of the kept (left-out) entries that carry one.
     pub fn kept_ids(&self) -> &std::collections::HashSet<String> {
         &self.kept_ids
@@ -794,7 +904,7 @@ impl Index {
     /// This index with `change` made (`Shared::write`): its removed ids gone, its replaced entries
     /// in place of the ones with their ids, its added entries in. A broken invariant of the writer
     /// is logged and that part dropped: an added id an entry has already (the mover draws ids no
-    /// entry has), a replaced id no entry has. Kept (left-out) entries stay as they were.
+    /// entry has), a replaced id no entry has. The locations and what was left out stay as they were.
     pub fn with_change(&self, change: Change) -> Index {
         let removed: std::collections::HashSet<&str> =
             change.removed.iter().map(String::as_str).collect();
@@ -826,20 +936,28 @@ impl Index {
         let mut next = Index::of(entries);
         next.kept = self.kept.clone();
         next.kept_ids = self.kept_ids.clone();
+        next.places = self.places.clone();
+        next.kept_places = self.kept_places.clone();
         next
     }
 
-    /// The text of the index file of this index (version 1, compact): its entries, then every
-    /// kept entry exactly as it was read.
+    /// The text of the index file of this index (version 1, compact): its locations and its
+    /// entries, each followed by the left-out ones exactly as they were read.
     pub fn to_json(&self) -> String {
-        let kept: Vec<Box<RawValue>> = self
-            .kept
-            .iter()
-            // Each was one valid JSON value of the file read.
-            .map(|raw| RawValue::from_string(raw.clone()).expect("a kept entry is JSON"))
-            .collect();
+        let (kept, kept_places) = (kept_json(&self.kept), kept_json(&self.kept_places));
+        let place = |p: &Place| PlaceDoc {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            fs_uuid: p.fs_uuid.clone(),
+        };
         let doc = IndexOut {
             version: 1,
+            locations: self
+                .places
+                .iter()
+                .map(|p| PlaceOut::Place(place(p)))
+                .chain(kept_places.iter().map(|raw| PlaceOut::Kept(raw)))
+                .collect(),
             entries: self
                 .entries
                 .iter()
@@ -889,8 +1007,15 @@ impl Index {
     }
 
     /// One page of the manager's entries (`ManageList`): those that need a system included.
-    pub fn manage_page(&self, filter: &ManageFilter, offset: u32, limit: u32) -> Vec<&Entry> {
-        self.page_of(|e| filter.takes(e), offset, limit)
+    /// `available` says whether an entry can be opened now (`Collection::reach`).
+    pub fn manage_page(
+        &self,
+        filter: &ManageFilter,
+        available: impl Fn(&Entry) -> bool,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<&Entry> {
+        self.page_of(|e| filter.takes(e, &available), offset, limit)
     }
 
     fn page_of(&self, takes: impl Fn(&Entry) -> bool, offset: u32, limit: u32) -> Vec<&Entry> {
@@ -920,11 +1045,13 @@ impl Index {
         counts
     }
 
-    /// What `location` holds: its games (entries with a system), the entries that need one, and
-    /// the bytes of every member of both (a set counts once; ADR-048 A20 point 8).
-    pub fn at_location(&self, location: &str) -> Held {
-        let mut held = Held::default();
-        for e in self.entries.iter().filter(|e| e.location() == location) {
+    /// What each location holds, in one pass: its games (entries with a system), the entries that
+    /// need one, and the bytes of every member of both (a set counts once; ADR-048 A20 point 8). A
+    /// location that holds nothing is not in it.
+    pub fn by_location(&self) -> HashMap<&str, Held> {
+        let mut all: HashMap<&str, Held> = HashMap::new();
+        for e in &self.entries {
+            let held = all.entry(e.location()).or_default();
             if e.needs_system() {
                 held.needs_system += 1;
             } else {
@@ -932,7 +1059,7 @@ impl Index {
             }
             held.bytes = held.bytes.saturating_add(e.bytes());
         }
-        held
+        all
     }
 
     pub fn len(&self) -> usize {
@@ -944,7 +1071,7 @@ impl Index {
     }
 }
 
-/// What one location holds (`Index::at_location`).
+/// What one location holds (`Index::by_location`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Held {
     /// The entries that have a system.
@@ -1022,7 +1149,7 @@ pub enum EntryState {
     Unidentified,
     /// Its system is `""`.
     NeedsSystem,
-    /// It cannot be opened now: none while every entry is in the internal collection.
+    /// It cannot be opened now (`Collection::reach`).
     Unavailable,
 }
 
@@ -1037,11 +1164,11 @@ impl EntryState {
         }
     }
 
-    fn holds(self, e: &Entry) -> bool {
+    fn holds(self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
         match self {
             EntryState::Unidentified => !e.identified(),
             EntryState::NeedsSystem => e.needs_system(),
-            EntryState::Unavailable => !e.available(),
+            EntryState::Unavailable => !available(e),
         }
     }
 }
@@ -1079,10 +1206,10 @@ impl ManageFilter {
         })
     }
 
-    fn takes(&self, e: &Entry) -> bool {
+    fn takes(&self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
         self.keys.matches(e)
             && self.location.as_ref().is_none_or(|l| l == e.location())
-            && self.state.is_none_or(|s| s.holds(e))
+            && self.state.is_none_or(|s| s.holds(e, available))
     }
 }
 
@@ -1975,7 +2102,7 @@ pub(crate) mod tests {
             entry_json(2, "nes", "B", 1),
             entry_json(3, "psx", "C", 1),
         ]));
-        let page = |f: ManageFilter| ids_of(index.manage_page(&f, 0, 500));
+        let page = |f: ManageFilter| ids_of(index.manage_page(&f, |_| true, 0, 500));
         let all = [id(1), id(2), id(3)];
         assert_eq!(page(ManageFilter::default()), all);
         assert_eq!(
@@ -1995,6 +2122,11 @@ pub(crate) mod tests {
         assert_eq!(page(state("needs-system")), [id(1)]);
         assert_eq!(page(state("unidentified")), all);
         assert!(page(state("unavailable")).is_empty());
+        let away = |e: &Entry| e.id != id(2);
+        assert_eq!(
+            ids_of(index.manage_page(&state("unavailable"), away, 0, 500)),
+            [id(2)]
+        );
         // Keys narrow together: a needs-system entry is no nes entry.
         assert!(
             page(manage(Some("nes"), None, None, Some(EntryState::NeedsSystem)).unwrap())
@@ -2002,7 +2134,7 @@ pub(crate) mod tests {
         );
         // Pages follow offset and limit as ListEntries' do.
         assert_eq!(
-            ids_of(index.manage_page(&ManageFilter::default(), 1, 1)),
+            ids_of(index.manage_page(&ManageFilter::default(), |_| true, 1, 1)),
             [id(2)]
         );
         // ListEntries' filter still leaves the entry that needs a system out.
@@ -2050,14 +2182,112 @@ pub(crate) mod tests {
         assert_eq!(counts.get("psx"), Some(&(2, 30 + 10)));
         assert_eq!(counts.get(""), Some(&(1, 10)));
         assert_eq!(counts.get("nes"), None);
+        let held = index.by_location();
         assert_eq!(
-            index.at_location(INTERNAL_LOCATION),
-            Held {
+            held.get(INTERNAL_LOCATION),
+            Some(&Held {
                 games: 2,
                 needs_system: 1,
                 bytes: 50
-            }
+            })
         );
-        assert_eq!(index.at_location(&id(9)), Held::default());
+        assert_eq!(held.get(id(9).as_str()), None);
+    }
+
+    /// `entry` at the location `place`.
+    pub(crate) fn placed(entry: &str, place: &str) -> String {
+        entry.replacen('{', &format!(r#"{{"location": "{place}", "#), 1)
+    }
+
+    /// An index file with these locations.
+    pub(crate) fn doc_with(places: &[String], entries: &[String]) -> String {
+        doc(entries).replacen(
+            '{',
+            &format!(r#"{{"locations": [{}], "#, places.join(", ")),
+            1,
+        )
+    }
+
+    pub(crate) fn place_json(id: &str, name: &str, fs_uuid: &str) -> String {
+        format!(r#"{{"id": "{id}", "name": "{name}", "fs_uuid": "{fs_uuid}"}}"#)
+    }
+
+    /// ADR-048 A42 point 6: an index without locations is as before, all internal, and is written
+    /// without them; one with them keeps them, and each entry's, through a write.
+    #[test]
+    fn the_locations_are_kept_through_a_write() {
+        let old = doc(&[entry_json(1, "nes", "A", 1)]);
+        let (index, _) = parse(&old);
+        assert!(index.places().is_empty());
+        assert_eq!(index.all()[0].location(), INTERNAL_LOCATION);
+        assert!(!index.to_json().contains("location"), "{}", index.to_json());
+
+        let (index, left_out) = parse(&doc_with(
+            &[place_json(&id(0xa), "STICK", "6257-3969")],
+            &[
+                placed(&entry_json(1, "nes", "A", 1), &id(0xa)),
+                entry_json(2, "nes", "B", 1),
+            ],
+        ));
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let change = Change {
+            removed: vec![id(2)],
+            replaced: vec![index.all()[0].titled("New", &systems()).unwrap()],
+            ..Change::default()
+        };
+        let next = index.with_change(change);
+        assert_eq!(next.places(), index.places());
+        assert_eq!(next.all().len(), 1);
+        assert_eq!(next.all()[0].location(), id(0xa));
+        let (again, left_out) = parse(&next.to_json());
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(again, next);
+    }
+
+    /// A location that breaks a rule is left out alone and written back as it was; an entry of a
+    /// location the index does not have, for that reason or any other, stays an entry.
+    #[test]
+    fn a_bad_location_is_left_out_and_its_entries_stay() {
+        let good = place_json(&id(0xa), "", "6257-3969");
+        let full: Vec<String> = (0..MAX_PLACES as u8)
+            .map(|n| place_json(&id(0x40 + n), "", &format!("u{n}")))
+            .collect();
+        let too_long = "u".repeat(MAX_FS_UUID + 1);
+        for (what, first, bad) in [
+            ("no id", vec![], place_json("usb", "S", "1")),
+            (
+                "control character",
+                vec![],
+                place_json(&id(0xb), "a\\u0007", "1"),
+            ),
+            ("no UUID", vec![], place_json(&id(0xb), "S", "")),
+            ("a long UUID", vec![], place_json(&id(0xb), "S", &too_long)),
+            (
+                "its id twice",
+                vec![good.clone()],
+                place_json(&id(0xa), "S", "2"),
+            ),
+            (
+                "its drive twice",
+                vec![good],
+                place_json(&id(0xb), "S", "6257-3969"),
+            ),
+            ("one too many", full, place_json(&id(0xb), "S", "9")),
+        ] {
+            let mut places = first.clone();
+            places.push(bad.clone());
+            let entry = placed(&entry_json(1, "nes", "A", 1), &id(0xb));
+            let (index, left_out) = parse(&doc_with(&places, &[entry]));
+            assert_eq!(left_out.len(), 1, "{what}: {left_out:?}");
+            assert_eq!(index.places().len(), first.len(), "{what}");
+            assert_eq!(index.all().len(), 1, "{what}: the entry stays");
+            assert!(
+                index.to_json().contains(&bad),
+                "{what}: written back as it was"
+            );
+        }
+        let nowhere = placed(&entry_json(1, "nes", "A", 1), "internal");
+        let (index, left_out) = parse(&doc(&[nowhere]));
+        assert!(index.is_empty() && left_out.len() == 1, "{left_out:?}");
     }
 }

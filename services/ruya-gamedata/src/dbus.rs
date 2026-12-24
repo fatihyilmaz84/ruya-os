@@ -4,7 +4,8 @@
 //! lists, runs Delete, FixMatch, SetSystem, DeleteArtwork and an import's or a scan's start off the bus's
 //! executor, starts an import
 //! job's or a scan's thread, and sends `EntriesChanged` (the identification's and an import's too,
-//! from their threads: `announce`), `JobChanged` (`announce_job`, paced by `jobs::announcer`),
+//! from their threads: `announce`; and what a drive that came or went changed, with
+//! `LocationsChanged`: `announce_locations`), `JobChanged` (`announce_job`, paced by `jobs::announcer`),
 //! `ImportAvailableChanged` (`announce_import_available`, from the follow of Devices1) and
 //! `ScanFinished` (from the scan's thread).
 
@@ -29,6 +30,9 @@ use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
+#[cfg(target_os = "linux")]
+use crate::locations::EntryDoors;
+use crate::locations::{self, DriveSource, MediaDrives, News, Reach};
 use crate::manage::{self, Fix};
 use crate::missed::Missed;
 use crate::refusals::NamedProblem;
@@ -127,12 +131,12 @@ pub struct GameDataIface {
     /// The covers the helper refused for good (`covers.rs`), which DeleteArtwork clears; shared
     /// with the identification thread.
     missed: Arc<Missed>,
-    free_bytes: FreeBytes,
+    free_bytes: Arc<FreeBytes>,
     /// What Delete, FixMatch and SetSystem write.
     folders: Folders,
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    opener: ViewOpener,
+    opener: Arc<ViewOpener>,
     /// The import jobs (Import, ListJobs, CancelJob), shared with each job's thread.
     jobs: Arc<Jobs>,
     /// Whether a removable volume is importable now (ImportAvailable), as the follow of Devices1
@@ -165,9 +169,9 @@ impl GameDataIface {
             art: Arc::new(art),
             tables: Arc::new(Tables::in_state(&folders.state)),
             missed: Arc::new(Missed::load(&folders.state)),
-            free_bytes,
+            free_bytes: Arc::new(free_bytes),
             folders,
-            opener,
+            opener: Arc::new(opener),
             jobs: Arc::new(jobs),
             importable: Arc::new(AtomicBool::new(false)),
             places: ImportPlaces::default(),
@@ -189,6 +193,15 @@ impl GameDataIface {
     /// Where the imports find their folders (the media folder, for the follow of Devices1).
     pub fn places(&self) -> &ImportPlaces {
         &self.places
+    }
+
+    /// The drives the locations are on, for the thread that looks for them (`locations::run`) and
+    /// the calls that open one.
+    pub fn drives(&self) -> MediaDrives {
+        MediaDrives {
+            media: self.places.media.clone(),
+            collection: self.folders.collection.clone(),
+        }
     }
 
     /// Whether a volume is importable now, which the follow of Devices1 sets on its own thread.
@@ -324,6 +337,17 @@ impl GameDataIface {
         }
     }
 
+    /// What a change of the drives changed: `LocationsChanged` when a location is there now or not,
+    /// and one `EntriesChanged` with every entry whose `available` changed.
+    pub async fn announce_locations(emitter: &SignalEmitter<'_>, news: News) {
+        if news.locations {
+            if let Err(e) = Self::locations_changed(emitter).await {
+                eprintln!("ruya-gamedata: LocationsChanged not sent: {e}");
+            }
+        }
+        Self::announce(emitter, news.entries).await;
+    }
+
     /// The collection, for the mover (`mover::import` on its own thread).
     pub fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.collection)
@@ -443,7 +467,8 @@ impl GameDataIface {
             let c = self.read()?;
             let page = c.entries(&f, offset, limit)?;
             let art = self.art.tokens()?;
-            Ok(page.into_iter().map(|e| entry_record(e, &art)).collect())
+            let record = |e| entry_record(e, &art, c.reach(e));
+            Ok(page.into_iter().map(record).collect())
         });
         match page {
             Ok(records) => (Status::Ok.as_str().to_owned(), records),
@@ -462,7 +487,8 @@ impl GameDataIface {
             let c = self.read()?;
             let page = c.manage_entries(&f, offset, limit)?;
             let art = self.art.tokens()?;
-            Ok(page.into_iter().map(|e| manage_record(e, &art)).collect())
+            let record = |e| manage_record(e, &art, c.reach(e));
+            Ok(page.into_iter().map(record).collect())
         }))
     }
 
@@ -505,14 +531,30 @@ impl GameDataIface {
         reply(set.map(|_| ())).0
     }
 
-    /// ListLocations: the free space is read (one statvfs) before the index's read lock.
+    /// ListLocations (`locations_in`). Blocking, as `delete_reply`: it asks the drives.
     pub fn locations_reply(&self) -> (String, Vec<Dict>) {
-        let free = (self.free_bytes)();
-        reply(self.read().and_then(|c| {
-            let locations = c.locations(free)?;
-            Ok(locations.iter().map(location_record).collect())
-        }))
+        locations_in(&self.collection, &self.free_bytes, &self.drives())
     }
+}
+
+/// ListLocations: the free space is read with no lock held, the collection's by one statvfs and that
+/// of each drive that can be written by opening it.
+fn locations_in(
+    shared: &Shared,
+    free_bytes: &FreeBytes,
+    drives: &impl DriveSource,
+) -> (String, Vec<Dict>) {
+    let free = free_bytes();
+    let located = || {
+        let writable = shared.read()?.writable_drives();
+        let on_drives: HashMap<String, u64> = writable
+            .into_iter()
+            .filter_map(|(id, at)| Some((id, locations::free_on(drives, &at)?)))
+            .collect();
+        let locations = shared.read()?.locations(free, &on_drives)?;
+        Ok(locations.iter().map(location_record).collect())
+    };
+    reply(located())
 }
 
 fn delete_in(
@@ -643,7 +685,7 @@ fn start_import(
         &start.jobs,
         &start.scans,
         &start.shared,
-        (id, owner, &found.title()),
+        (found, owner),
         args,
         move |job| HelperRun {
             drive,
@@ -670,7 +712,7 @@ fn start_import(
     launched.map(|(job, _)| job)
 }
 
-/// An import once its volume is open, `what` being (volume id, owner, the job's title): the held
+/// An import once its volume is open, for this owner: the held
 /// `scan` of `args` is taken first, so one dropped since `import_check` (a new Scan or an unplug
 /// while Devices1 was asked) is `NotFound` and no job starts (A16 point 7); then the job starts, its
 /// `bytes_total` what the scan found of the chosen groups, and
@@ -683,7 +725,7 @@ fn launch_import<I: ImportIo + Send + 'static>(
     jobs: &Arc<Jobs>,
     scans: &Scans,
     shared: &Arc<Shared>,
-    (volume, owner, title): (&str, &str, &str),
+    (volume, owner): (&Volume, &str),
     args: ImportArgs,
     io: impl FnOnce(&str) -> I,
 ) -> Result<(String, std::thread::JoinHandle<()>), Status> {
@@ -700,7 +742,7 @@ fn launch_import<I: ImportIo + Send + 'static>(
                 Status::NotFound
             })?;
     }
-    let (job, control) = jobs.start(owner, title, to_stage, now_secs())?;
+    let (job, control) = jobs.start(owner, &volume.title(), to_stage, now_secs())?;
     let mut run = io(&job);
     let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared), job.clone());
     let wanted = args.wanted;
@@ -744,8 +786,8 @@ struct ScanStart {
 /// (it replaces the held one), then its thread (`scan::run`), which sends `ScanFinished` once.
 /// Blocking (the bus method runs it off the executor).
 fn start_scan(start: ScanStart, volumes: &[Volume], id: &str) -> Result<String, Status> {
-    let (_, drive, _) = open_volume("Scan", &start.places, &start.folders, volumes, id)?;
-    let (scan_id, control) = start.scans.start(id, Instant::now())?;
+    let (found, drive, _) = open_volume("Scan", &start.places, &start.folders, volumes, id)?;
+    let (scan_id, control) = start.scans.start(found, Instant::now())?;
     let mut io = HelperScan {
         drive,
         socket: start.places.socket,
@@ -828,10 +870,10 @@ fn dict<'a>(entries: impl IntoIterator<Item = (&'a str, Value<'static>)>) -> Dic
         .collect()
 }
 
-/// The `Entry` record `ListEntries` serves, with the tokens `art` holds for it (public for the
-/// contract test).
-pub fn entry_record(e: &Entry, art: &Tokens) -> Dict {
-    let mut record = shared_record(e, art);
+/// The `Entry` record `ListEntries` serves, with the tokens `art` holds for it and whether it can be
+/// opened now (`Collection::reach`; public for the contract test).
+pub fn entry_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
+    let mut record = shared_record(e, art, reach);
     // The picture behind it (ADR-048 A35 point 13): the console's own, so the manager's record,
     // which an app reads, has neither.
     let token = |role| Value::from(art.of(&e.id, role).to_owned());
@@ -843,7 +885,7 @@ pub fn entry_record(e: &Entry, art: &Tokens) -> Dict {
 }
 
 /// What the `Entry` and the `ManageEntry` record have in common.
-fn shared_record(e: &Entry, art: &Tokens) -> Dict {
+fn shared_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
     let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
     let members: Vec<(String, u64, HashMap<String, String>)> = e
         .members
@@ -863,7 +905,7 @@ fn shared_record(e: &Entry, art: &Tokens) -> Dict {
             "discs",
             Value::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
         ),
-        ("available", Value::from(e.available())),
+        ("available", Value::from(reach.is_here())),
         // Whether the entry matched a row of its system's table (RUY-1767): when not, its title is
         // the file's stem and `region` is absent.
         ("identified", Value::from(e.identified())),
@@ -877,15 +919,19 @@ fn shared_record(e: &Entry, art: &Tokens) -> Dict {
 }
 
 /// The `ManageEntry` record `ManageList` serves: the Entry record and the manager's keys (public
-/// for the contract test). `match` is the matched row's sha1 ("" when unidentified); `missing` is
-/// empty until in-place locations exist.
-pub fn manage_record(e: &Entry, art: &Tokens) -> Dict {
-    let mut record = shared_record(e, art);
+/// for the contract test). `match` is the matched row's sha1 ("" when unidentified); `missing` names
+/// every member of an entry whose folder is gone from its drive, and none of one whose drive is away.
+pub fn manage_record(e: &Entry, art: &Tokens, reach: Reach) -> Dict {
+    let mut record = shared_record(e, art, reach);
+    let missing: Vec<String> = match reach {
+        Reach::Gone => e.members.iter().map(|m| m.name.clone()).collect(),
+        Reach::Here | Reach::Away => Vec::new(),
+    };
     record.extend(dict([
-        ("location", Value::from(e.location())),
+        ("location", Value::from(e.location().to_owned())),
         ("match", Value::from(e.match_id().to_owned())),
         ("added", Value::from(e.added)),
-        ("missing", Value::from(Vec::<String>::new())),
+        ("missing", Value::from(missing)),
     ]));
     record
 }
@@ -923,6 +969,7 @@ pub fn location_record(l: &Location) -> Dict {
         ("name", Value::from(l.name.clone())),
         ("kind", Value::from(l.kind.as_str())),
         ("present", Value::from(l.present)),
+        ("read_only", Value::from(l.read_only)),
         ("entries", Value::from(l.entries)),
         ("needs_system", Value::from(l.needs_system)),
         ("bytes", Value::from(l.bytes)),
@@ -1099,8 +1146,11 @@ macro_rules! gamedata_interface {
                 self.set_setting_reply(&key, &value)
             }
 
-            fn list_locations(&self) -> (String, Vec<Dict>) {
-                self.locations_reply()
+            /// Off the executor (`blocking::unblock`): a drive can be slow to say what is free.
+            async fn list_locations(&self) -> (String, Vec<Dict>) {
+                let (shared, free, drives) =
+                    (self.shared(), Arc::clone(&self.free_bytes), self.drives());
+                blocking::unblock(move || locations_in(&shared, &free, &drives)).await
             }
 
             /// Writes the collection off the executor (`blocking::unblock`), then announces what it
@@ -1269,8 +1319,13 @@ macro_rules! gamedata_interface {
                 available: bool,
             ) -> zbus::Result<()>;
 
+            /// A location's drive came, went or was mounted again (`announce_locations`).
+            #[zbus(signal)]
+            async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
             /// The collection changed (`announce`): an import added sets, a Delete removed some, a
-            /// FixMatch changed one, a SetSystem filed some, pictures arrived or went; at most
+            /// FixMatch changed one, a SetSystem filed some, pictures arrived or went, a drive came or
+            /// went; at most
             /// `MAX_SIGNAL_IDS` ids, else all four empty.
             #[zbus(signal)]
             async fn entries_changed(
@@ -1288,9 +1343,15 @@ macro_rules! gamedata_interface {
 
 #[cfg(target_os = "linux")]
 gamedata_interface! {
-    /// The fds are dropped (closed) once the reply is sent: the service keeps none.
-    fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
-        match self.read().and_then(|c| c.open(&self.opener, &id)) {
+    /// The fds are dropped (closed) once the reply is sent: the service keeps none. Off the executor
+    /// (`blocking::unblock`): a drive can be slow.
+    async fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
+        let doors = EntryDoors {
+            view: Arc::clone(&self.opener),
+            drives: self.drives(),
+        };
+        let shared = self.shared();
+        match blocking::unblock(move || shared.open_entry(&doors, &id)).await {
             Ok(members) => (
                 Status::Ok.as_str().to_owned(),
                 members
@@ -1501,6 +1562,10 @@ mod tests {
         assert_eq!(take(), [Work::ArtAll]);
     }
 
+    fn stick() -> Volume {
+        crate::testsupport::volume("v1", "6257-3969", "STICK")
+    }
+
     #[test]
     fn an_import_of_a_scan_asks_for_and_adds_only_the_chosen_systems() {
         use crate::testsupport::World;
@@ -1509,7 +1574,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let iface = iface_in(state.path());
         let now = Instant::now();
-        let (scan, _) = iface.scans().start("v1", now).unwrap();
+        let (scan, _) = iface.scans().start(&stick(), now).unwrap();
         let mut found = crate::scan::Summary::ended("ok", "");
         found.to_stage = [("nes".to_owned(), 500), (String::new(), 9000)].into();
         iface.scans().finish(&scan, found, now);
@@ -1551,7 +1616,7 @@ mod tests {
             &iface.jobs(),
             &iface.scans(),
             &shared,
-            ("v1", "p1", "STICK"),
+            (&stick(), "p1"),
             parsed,
             |_| io,
         )
@@ -1580,7 +1645,7 @@ mod tests {
         );
 
         // A scan dropped after the checks, before the job: not-found, and no job starts.
-        let (first, _) = iface.scans().start("v1", now).unwrap();
+        let (first, _) = iface.scans().start(&stick(), now).unwrap();
         iface
             .scans()
             .finish(&first, crate::scan::Summary::ended("ok", ""), now);
@@ -1589,13 +1654,13 @@ mod tests {
             .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
             .collect();
         let parsed = iface.import_check("v1", "p1", &args).unwrap();
-        iface.scans().start("v1", now).unwrap();
+        iface.scans().start(&stick(), now).unwrap();
         let jobs_before = iface.jobs().list().unwrap().len();
         let refused = launch_import(
             &iface.jobs(),
             &iface.scans(),
             &shared,
-            ("v1", "p1", "STICK"),
+            (&stick(), "p1"),
             parsed,
             |_| -> ImportByScan { unreachable!("no job starts") },
         );

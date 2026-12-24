@@ -32,7 +32,7 @@ use crate::art::ArtStore;
 use crate::collection::{IndexWrite, Shared};
 use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
 use crate::ident::Tables;
-use crate::index::{Change, MAX_PAGE, MAX_TITLE};
+use crate::index::{Change, Entry, MAX_PAGE, MAX_TITLE};
 use crate::layout;
 use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
@@ -68,7 +68,8 @@ impl Fix {
 
 /// Delete the entries `ids` (module docs): the ids removed, each once, in the order asked; an id
 /// no entry has is left out. `InvalidArgument` for no id, more than `MAX_PAGE` or one that is not
-/// an entry id; `Busy` while another change runs; `Failed` when the index could not be read, the
+/// an entry id; `Busy` while another change runs; `Unavailable` when one of the entries is not there
+/// now (nothing removed, ADR-048 A42 point 7); `Failed` when the index could not be read, the
 /// plan or the index could not be written (logged; nothing removed, or the next start finishes).
 /// The removed entries' art goes last (module docs).
 pub fn delete<C: CollectionFs>(
@@ -88,9 +89,24 @@ pub fn delete<C: CollectionFs>(
         let c = shared.read()?;
         let index = c.index()?;
         let mut seen = HashSet::new();
-        ids.iter()
+        let entries: Vec<&Entry> = ids
+            .iter()
             .filter(|id| seen.insert(id.as_str()))
             .filter_map(|id| index.get(id))
+            .collect();
+        if entries.iter().any(|e| !c.reach(e).is_here()) {
+            return Err(Status::Unavailable);
+        }
+        if let Some(e) = entries.iter().find(|e| e.place().is_some()) {
+            // `fs` and the plan are the internal collection's; those of a drive are RUY-2236's.
+            eprintln!(
+                "ruya-gamedata: Delete: {} is on a drive, where nothing is deleted yet; nothing removed",
+                e.id
+            );
+            return Err(Status::Failed);
+        }
+        entries
+            .into_iter()
             .map(|e| PendingSet {
                 dir: layout::folder_of(&e.system).to_owned(),
                 id: e.id.clone(),
@@ -250,6 +266,34 @@ mod tests {
         assert_eq!(delete_in(&mut w, &[id(78)]), Ok(vec![]));
         assert_eq!(delete_in(&mut w, std::slice::from_ref(&one)), Ok(vec![one]));
         assert!(agrees(&w).is_empty());
+    }
+
+    /// ADR-048 A42 points 6 and 7: with one id on a drive that is away a Delete removes nothing; the
+    /// entry's title can be corrected, and nothing takes its art. With the drive there nothing is
+    /// deleted on it yet (RUY-2236).
+    #[test]
+    fn an_entry_on_an_absent_drive_is_not_deleted_and_keeps_its_art() {
+        let (mut w, set, one) = planted();
+        with_art(&w, &[&set, &one]);
+        w.on_a_drive(&[&set]);
+        let art = art_files(&w);
+        let before = w.reread();
+        let both = [one.clone(), set.clone()];
+        assert_eq!(delete_in(&mut w, &both), Err(Status::Unavailable));
+        assert_eq!(w.reread(), before);
+        assert!(w.path(&format!("nes/{one}")).exists());
+        assert!(w.pending().is_empty());
+        assert_eq!(fix_in(&mut w, &set, "title", "Mine"), Ok(true));
+        assert_eq!(w.reread().get(&set).unwrap().title, "Mine");
+        assert!(w.reread().get(&set).unwrap().place().is_some());
+        w.plug_in();
+        assert_eq!(delete_in(&mut w, &both), Err(Status::Failed));
+        assert!(w.path(&format!("nes/{one}")).exists());
+        // The start's sweep knows it too.
+        let ids = w.reread().all().iter().map(|e| e.id.clone()).collect();
+        w.art.sweep(Some(&ids));
+        assert_eq!(art_files(&w), art);
+        assert_eq!(delete_in(&mut w, std::slice::from_ref(&one)), Ok(vec![one]));
     }
 
     /// Criterion 1: what is not of its form is refused before anything is read or written.
