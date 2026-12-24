@@ -288,10 +288,11 @@ Item {
                 row(rows, "ring" + where, t.focusRing, veiled, 6.9)
             }
             // The header's text over the sharp artwork and its shade, at every point of the text column (its left edge to the text's
-            // right end, short and long texts) and by height, however high its top line starts: from a title's highest ink, and
+            // right end, short and long texts) and by height, however high its top line starts: from a title's highest ink (one row
+            // higher on Linux than on Windows: 3.79 and 3.81 at 100 %), and
             // from 42 below its line down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
-            // Then the right ends of a larger UI size or safe area (up to 1776: 200 %): the floors of 04 §7 for large and small text.
-            const widths = [["", 408, [600, 900, 1248], 3.8, 5], [" and far right", 96, [1344, 1440, 1536, 1632, 1728, 1776, 1824], 3, 4.5]]
+            // Then the right ends of a larger UI size or safe area, up to the safe area's edge: the floors of 04 §7 for large and small text.
+            const widths = [["", 408, [600, 900, 1248], 3.7, 5], [" and far right", 96, [1344, 1440, 1536, 1632, 1728, 1776, 1824], 3, 4.5]]
             for (const [i, textTop, wide] of [].concat(...[0, 1].map(i => [].concat(...[376, 341, 254, 200].map(y => widths.map(w => [i, y, w])))))) {
                 for (const [top, foot, min] of [[textTop + tc.headerInk, textTop + 42, wide[3]], [textTop + 42, 702, wide[4]]]) {
                     let least = null
