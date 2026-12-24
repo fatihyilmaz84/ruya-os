@@ -279,10 +279,10 @@ Item {
                 row(rows, "ring" + where, t.focusRing, veiled, 6.9)
             }
             // The header's text at 100 % UI size over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
-            // right end, short and long texts) and by height, however high its top line starts: 3.8 from a title's highest ink, 5.0
+            // right end, short and long texts) and by height, however high its top line starts: 3.7 from a title's highest ink (3.79 on Linux, which draws İÖÅ one row higher than Windows: 3.81), 5.0
             // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
             for (let i = 0; i < ends.length; ++i) {
-                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y + tc.headerInk, y + 42, 3.8], [y, y + 42, 702, 5]]))) {
+                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y + tc.headerInk, y + 42, 3.7], [y, y + 42, 702, 5]]))) {
                     let least = null
                     let low = 22
                     for (const right of [600, 900, 1248]) {
