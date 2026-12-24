@@ -142,9 +142,19 @@ PulseStream::~PulseStream()
     if (!m_stream)
         return;
     const Locked locked(m_loop);
-    pa_stream_set_state_callback(m_stream, nullptr, nullptr);
     pa_stream_set_write_callback(m_stream, nullptr, nullptr);
-    pa_stream_disconnect(m_stream);
+    if (pa_stream_get_state(m_stream) == PA_STREAM_CREATING) {
+        // libpulse cannot end a stream the server has not answered for yet, so the answer ends it. This object is gone
+        // by then: the callback has nothing of ours. The context holds the stream until it has ended, or has failed, or
+        // the connection is over.
+        pa_stream_set_state_callback(m_stream, [](pa_stream *stream, void *) {
+            if (pa_stream_get_state(stream) == PA_STREAM_READY)
+                pa_stream_disconnect(stream);
+        }, nullptr);
+    } else {
+        pa_stream_set_state_callback(m_stream, nullptr, nullptr);
+        pa_stream_disconnect(m_stream);
+    }
     pa_stream_unref(m_stream);
 }
 

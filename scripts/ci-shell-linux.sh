@@ -31,7 +31,7 @@ trap 'rm -rf "$src" "$ctx"' EXIT
 # Keep the dnf line equal to ci.yml's "Install Qt" step (scripts/lint-ci-lines.ps1 compares them).
 read -r -d '' cfile <<'EOS'
 FROM registry.fedoraproject.org/fedora:44
-RUN dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats pulseaudio-libs-devel dbus-daemon findutils gawk
+RUN dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats pulseaudio-libs-devel pipewire wireplumber pipewire-pulseaudio pulseaudio-utils dbus-daemon findutils gawk
 EOS
 read -r -d '' inner <<'EOS'
 set -u
@@ -46,7 +46,7 @@ if bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr
 else tail -30 /logs/members.log; echo "STEP test member lint: FAIL"; exit 10; fi
 export QT_QPA_PLATFORM=offscreen
 # RuyaKit alone, SHARED (RUY-1404): the dynamic-module test, as ci.yml runs it.
-if { cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks && shell/build-kit/tst_kitpads && shell/build-kit/tst_kitcues && shell/build-kit/tst_ruyaplatform && shell/build-kit/tst_platform_contract && shell/build-kit/tst_boxart && shell/build-kit/tst_artbus && shell/build-kit/tst_ruyaapphost && shell/build-kit/tst_apphost_library && bash scripts/lint-kit-exports.sh --self-test && bash scripts/lint-kit-exports.sh shell/build-kit; } >/logs/kit.log 2>&1; then echo "STEP ruyakit module test: ok"
+if { cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks && shell/build-kit/tst_kitpads && bash scripts/with-sound-server.sh shell/build-kit/tst_kitcues && shell/build-kit/tst_ruyaplatform && shell/build-kit/tst_platform_contract && shell/build-kit/tst_boxart && shell/build-kit/tst_artbus && shell/build-kit/tst_ruyaapphost && shell/build-kit/tst_apphost_library && bash scripts/lint-kit-exports.sh --self-test && bash scripts/lint-kit-exports.sh shell/build-kit; } >/logs/kit.log 2>&1; then echo "STEP ruyakit module test: ok"
 else tail -30 /logs/kit.log; echo "STEP ruyakit module test: FAIL"; exit 10; fi
 # The ROM Manager on the kit's build (RUY-1408), as ci.yml runs it.
 if { cmake -S apps/rom-manager -B apps/rom-manager/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYAKIT_IMPORT_DIR=/work/shell/build-kit && cmake --build apps/rom-manager/build \

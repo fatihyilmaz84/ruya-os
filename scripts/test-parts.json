@@ -66,6 +66,7 @@
         "scripts/linux-bash.sh",
         "scripts/fetch-inter.sh",
         "scripts/run-qml-tests.sh",
+        "scripts/with-sound-server.sh",
         "scripts/push-main.ps1",
         "scripts/spikes/play/README.md",
         "docs/dev-setup.md",

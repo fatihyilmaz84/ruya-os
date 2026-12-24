@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QMutex>
 #include <QPointer>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -76,6 +77,18 @@ int firstHeard(SoundQueue &queue, qint64 frames, Clock now)
 }
 
 constexpr double PauseScale = 0.04;         // 250 ms and 5 s become 10 and 200 ms
+
+#ifdef Q_OS_LINUX
+// The playback streams with this name at the sound server, -1 when it does not say.
+int streamsAtTheServer(const QByteArray &name)
+{
+    QProcess pactl;
+    pactl.start(QStringLiteral("pactl"), {QStringLiteral("list"), QStringLiteral("sink-inputs")});
+    if (!pactl.waitForFinished() || pactl.exitStatus() != QProcess::NormalExit || pactl.exitCode() != 0)
+        return -1;
+    return int(pactl.readAllStandardOutput().count("media.name = \"" + name + '"'));
+}
+#endif
 
 QMutex complaintsLock;
 QStringList threadComplaints;
@@ -488,7 +501,7 @@ private slots:
     }
 
     // The machine's own sound server, if it has one: connected, played to and left, while a stream still plays. The
-    // samples are zeros.
+    // samples are zeros. It catches a crash and no more: what stays at the server is the next test's.
     void the_real_server_is_left_in_order()
     {
         for (int life = 0; life < 3; ++life) {
@@ -499,6 +512,32 @@ private slots:
             QTest::qWait(life * 60);
         }
     }
+
+#ifdef Q_OS_LINUX
+    // The server answers for a new stream after some 50 ms. A stream that ended before that stayed there for good.
+    // CI runs this under scripts/with-sound-server.sh, which says that there is a server: then it never skips.
+    void a_stream_ended_early_does_not_stay_at_the_server()
+    {
+        if (!qEnvironmentVariableIsSet("RUYA_TEST_SOUND_SERVER"))
+            QSKIP("needs a sound server: bash scripts/with-sound-server.sh tst_kitcues");
+        const auto connection = SoundConnection::shared();
+        SoundStream first(connection, QStringLiteral("First"));
+        first.setPlaying(true);
+        QTRY_COMPARE(streamsAtTheServer("First"), 1);           // connected, so each of these is asked for at once
+        for (const int ms : {0, 20, 50}) {
+            for (int i = 0; i < 10; ++i) {
+                SoundStream ended(connection, QStringLiteral("Ended"));
+                ended.setPlaying(true);
+                QTest::qWait(ms);
+            }
+        }
+        SoundStream last(connection, QStringLiteral("Last"));
+        last.setPlaying(true);
+        QTRY_COMPARE(streamsAtTheServer("Last"), 1);            // the server has come to all that was asked before
+        QTRY_COMPARE(streamsAtTheServer("Ended"), 0);
+        QCOMPARE(streamsAtTheServer("First"), 1);
+    }
+#endif
 
 private:
     // A WAV file with these samples, in place of the one before.
