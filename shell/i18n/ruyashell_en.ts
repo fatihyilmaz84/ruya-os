@@ -3196,7 +3196,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+34"/>
+        <location line="+35"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -3253,12 +3253,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamePageJob</name>
     <message>
-        <location filename="../qml/GamePageJob.qml" line="+33"/>
-        <source>Waiting…</source>
-        <translation>Waiting…</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location filename="../qml/GamePageJob.qml" line="+36"/>
         <source>Rolling back…</source>
         <translation>Rolling back…</translation>
     </message>
@@ -3268,32 +3263,7 @@ This can&apos;t be undone.</translation>
         <translation>Undoing the update…</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Downloading…</source>
-        <translation>Downloading…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Installing…</source>
-        <translation>Installing…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Updating…</source>
-        <translation>Updating…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Removing…</source>
-        <translation>Removing…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Working…</source>
-        <translation>Working…</translation>
-    </message>
-    <message>
-        <location line="+24"/>
+        <location line="+25"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
@@ -3470,6 +3440,46 @@ This can&apos;t be undone.</translation>
         <location line="+0"/>
         <source>Last played %1</source>
         <translation>Last played %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Waiting…</source>
+        <translation>Waiting…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Downloading…</source>
+        <translation>Downloading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Copying…</source>
+        <translation>Copying…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Checking…</source>
+        <translation>Checking…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Installing…</source>
+        <translation>Installing…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Updating…</source>
+        <translation>Updating…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Removing…</source>
+        <translation>Removing…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Working…</source>
+        <translation>Working…</translation>
     </message>
     <message>
         <location line="+9"/>

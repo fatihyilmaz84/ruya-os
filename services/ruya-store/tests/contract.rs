@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_lines, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, quoted_values, read_contract,
+    record_lines, record_signatures,
 };
 use ruya_store::app::{App, JobStatus, Status};
 use ruya_store::appstream::Screenshot;
@@ -263,6 +264,14 @@ fn store1_job_record_is_served_unchanged() {
             "title s \"Racer Deluxe\"",
         ]
     );
+}
+
+/// RUY-2255: the phases a job reports are the ones the contract lists (the shell has words for each).
+#[test]
+fn store1_lists_every_job_phase() {
+    let listed = quoted_values(&read_contract("org.ruyaos.Store1.xml"), "Job", "phase").unwrap();
+    let served = Phase::ALL.map(Phase::as_str);
+    assert_eq!(listed.expect("the key is documented"), served);
 }
 
 /// RUY-2227: the statuses a job can end with are the ones the contract lists.

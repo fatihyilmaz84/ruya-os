@@ -643,6 +643,22 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000, "the focus is back on the item that opened the game page")
         }
 
+        // Every phase the two contracts list has its own word on the page: "Working…" is only for one this shell does not know.
+        function test_every_job_phase_has_a_word_data() { return [{ tag: "store", least: 4 }, { tag: "play", least: 7 }] }
+        function test_every_job_phase_has_a_word(data) {
+            const phases = jobPhases[data.tag]
+            verify(phases.length >= data.least, "the contract lists them: " + phases)
+            verify(phases.every(p => /^[a-z-]*$/.test(p)), "and nothing else: " + phases)
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                const unknown = GamePageText.jobPhase("a phase of a later version")
+                compare(unknown, lang === "en" ? "Working…" : "Çalışıyor…")
+                for (const phase of phases)
+                    verify(GamePageText.jobPhase(phase) !== unknown, data.tag + " " + phase + ", " + lang)
+            }
+            DeviceSettings.language = "en"
+        }
+
         function test_a_running_play_removal_hides_uninstall() {
             installedHopper()
             openPage({ id: tc.hopper })
@@ -650,6 +666,8 @@ Item {
             Play.remove("play.com.example.starhopper", true)
             tryVerify(() => page().job !== null && page().job.percent >= 40 && page().working, 15000, "Play's job is the page's job")
             verify(!find("detailUninstall").visible, "no second Remove while one runs")
+            compare(find("detailPrimary").text, "Removing…", "the button says what runs")
+            verify(find("detailPhase").text.startsWith("Removing… · 40 %"), find("detailPhase").text)
             Play.mockPauseJobs(false)
             tryVerify(() => !page().working, 15000)
         }

@@ -3183,7 +3183,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+34"/>
+        <location line="+35"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -3240,12 +3240,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamePageJob</name>
     <message>
-        <location filename="../qml/GamePageJob.qml" line="+33"/>
-        <source>Waiting…</source>
-        <translation>Bekleniyor…</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location filename="../qml/GamePageJob.qml" line="+36"/>
         <source>Rolling back…</source>
         <translation>Geri dönülüyor…</translation>
     </message>
@@ -3255,32 +3250,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme geri alınıyor…</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Downloading…</source>
-        <translation>İndiriliyor…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Installing…</source>
-        <translation>Kuruluyor…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Updating…</source>
-        <translation>Güncelleniyor…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Removing…</source>
-        <translation>Kaldırılıyor…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Working…</source>
-        <translation>Çalışıyor…</translation>
-    </message>
-    <message>
-        <location line="+24"/>
+        <location line="+25"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
@@ -3455,6 +3425,46 @@ Bu geri alınamaz.</translation>
         <location line="+0"/>
         <source>Last played %1</source>
         <translation>Son oynama: %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Waiting…</source>
+        <translation>Bekleniyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Downloading…</source>
+        <translation>İndiriliyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Copying…</source>
+        <translation>Kopyalanıyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Checking…</source>
+        <translation>Denetleniyor…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Installing…</source>
+        <translation>Kuruluyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Updating…</source>
+        <translation>Güncelleniyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Removing…</source>
+        <translation>Kaldırılıyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Working…</source>
+        <translation>Çalışıyor…</translation>
     </message>
     <message>
         <location line="+9"/>
