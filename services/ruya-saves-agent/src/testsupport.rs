@@ -213,7 +213,11 @@ impl Store for FakeStore {
         if let Some(kind) = self.inner().copy_fails {
             return Err(kind.into());
         }
-        let file = app.regular(from)?;
+        // A copy may end in the middle: what is there then stays.
+        let half = |_: &io::Error| {
+            self.seen.file(to, b"half");
+        };
+        let file = app.regular(from).inspect_err(half)?;
         if self.seen.kind(to)?.is_some() {
             return Err(ErrorKind::AlreadyExists.into());
         }

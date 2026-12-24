@@ -1539,6 +1539,22 @@ fn a_file_that_cannot_be_read_costs_its_slot_alone() {
     }
 }
 
+/// The last write is damaged and the one before it cannot be looked at: the next run does.
+#[test]
+fn a_write_before_the_last_that_cannot_be_read_is_looked_at_again() {
+    let app = two_slots();
+    app.file("data/saves/main/slot1/data-2", b"TWO");
+    let before = "data/saves/main/slot1/data-1";
+    app.break_at(before);
+    let store = FakeStore::new();
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(answer["versions"][0]["slots_left_out"], 1);
+    app.mend(before);
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    assert_eq!(answer["versions"][0]["slots_left_out"], 0);
+}
+
 /// The copy shares its bytes with the app's file, so an error may show only when it is read.
 #[test]
 fn a_copy_that_cannot_be_read_costs_its_slot_alone() {
