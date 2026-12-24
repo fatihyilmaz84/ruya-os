@@ -5,6 +5,7 @@
 //! serves calls this. A service whose own worker thread sends the served interface's signals takes
 //! the connection from [`serve`] (ruya-gamedata's identification, RUY-1418).
 
+pub mod call;
 pub mod notify;
 pub mod stop;
 

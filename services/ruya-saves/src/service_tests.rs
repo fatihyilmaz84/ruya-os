@@ -1185,6 +1185,55 @@ fn an_app_that_is_forgotten_does_not_come_back_with_a_late_answer() {
     );
 }
 
+/// Its files are there until ruya-store has removed them, and its end may be told late.
+#[test]
+fn a_forgotten_app_gets_no_version_until_it_starts_again() {
+    let one = || app(A, Some(game(7, true)), vec![kept(1, 7)]);
+    let forgotten = |bench: &mut Bench| {
+        let now = bench.now();
+        assert_eq!(bench.saves.forget(A, now), Ok(None));
+        bench.verbs();
+    };
+    let nothing = |bench: &mut Bench| {
+        bench.settle();
+        assert_eq!(bench.verbs(), ["list"]);
+        assert_eq!(bench.saves.catalogue().games().len(), 0);
+    };
+    // It ran while it was uninstalled; the page reads again before its files are gone.
+    let mut bench = Bench::signed_in(vec![one()]);
+    let now = bench.now();
+    assert_eq!(bench.saves.app_started(ME, A, now), Ok(()));
+    forgotten(&mut bench);
+    assert_eq!(bench.saves.app_ended(ME, A, true, now), Ok(()));
+    bench.saves.opened(now);
+    nothing(&mut bench);
+    // The call started the service: the sign-in that follows finds a changed game.
+    let mut bench = Bench::new(vec![one()]);
+    forgotten(&mut bench);
+    bench.sign_in(&[]);
+    nothing(&mut bench);
+    // Installed anew and started, also when only a sign-in tells that it runs.
+    for told in [true, false] {
+        let mut bench = Bench::signed_in(vec![one()]);
+        forgotten(&mut bench);
+        bench.apps.clear();
+        if !told {
+            bench.sign_in(&[A]);
+            bench.settle();
+        }
+        let now = bench.now();
+        let new = app(A, Some(game(9, true)), Vec::new());
+        bench.apps.insert(A.to_owned(), new);
+        if told {
+            assert_eq!(bench.saves.app_started(ME, A, now), Ok(()));
+        }
+        assert_eq!(bench.saves.app_ended(ME, A, true, now), Ok(()));
+        bench.settle();
+        assert!(bench.verbs().contains(&"version a played".to_owned()));
+        assert_eq!(bench.saves.catalogue().games().len(), 1);
+    }
+}
+
 #[test]
 fn the_first_app_of_a_profile_gets_its_version() {
     // Neither an app's folder nor a store was there at the sign-in, so the disk was not measured.

@@ -16,8 +16,9 @@ use zbus::{Connection, MatchRule, MessageStream};
 use crate::bounded::run_capped;
 use crate::dbus::owner_rule;
 use crate::profile_scan::{put_data, retried, Planner, Trigger, PUT_RETRIES};
-use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
+use crate::runner_choice::{LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
 use crate::spawner::profile_scan_command;
+use ruya_bus::call::ask_within;
 
 /// How long one reader may take: its unit's `RuntimeMaxSec` (20 s) and a little more.
 const SCAN_LIMIT: Duration = Duration::from_secs(25);
@@ -127,7 +128,7 @@ fn scan(profile: &str) -> Option<String> {
         "ruya-session: the Steam reader of {profile} took {} ms",
         started.elapsed().as_millis()
     );
-    Some(ran.out)
+    Some(ran.text())
 }
 
 /// Library1's new owners (`NameOwnerChanged`) and its `ProfileScanWanted`, as triggers.

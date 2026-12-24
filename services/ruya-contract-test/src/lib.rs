@@ -75,6 +75,7 @@ pub use served::served_interface_names;
 mod statuses;
 pub use statuses::{documented_statuses, status_drift};
 pub mod installation;
+pub mod pair;
 pub mod profiles1;
 pub mod unit_files;
 

@@ -326,8 +326,7 @@ mod imp {
 
         /// Bytes an unprivileged writer may still use on this folder's filesystem.
         pub fn free_bytes(&self) -> io::Result<u64> {
-            let st = rfs::fstatvfs(&self.fd)?;
-            Ok(st.f_bavail.saturating_mul(st.f_frsize))
+            Ok(ruya_fs::Dir::from_fd(self.fd.try_clone()?)?.space()?.free)
         }
 
         /// Give the entry `name` of this folder (a file or a folder, never what a link points

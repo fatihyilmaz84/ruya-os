@@ -1,6 +1,6 @@
 # RuyaOS — Saves: save games, save states and the Saves app
 
-Status: **Draft v2 (RUY-135, 2026-12-23); built: SV-1, the slot format and the C library (§2.2 to §2.5, RUY-2205); SV-3a, the agent's list, versions and count (§3.1 to §3.3, §3.5, §4.1 "The agent's request and answer", RUY-2207); the service `ruya-saves` with `Saves1` (§4.1, RUY-2243; host-tested, VM check pending: `vm-saves-check.sh`). `ruya-session` runs no agent yet (RUY-146), so nothing is listed or kept on a console. Nothing else is** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
+Status: **Draft v2 (RUY-135, 2026-12-23); built: SV-1, the slot format and the C library (§2.2 to §2.5, RUY-2205); SV-3a, the agent's list, versions and count (§3.1 to §3.3, §3.5, §4.1 "The agent's request and answer", RUY-2207); the service `ruya-saves` with `Saves1` (§4.1, RUY-2243) and the runs of the agent by `ruya-session` (§3.2's `played`, `crashed` and `found`, §4.1, RUY-146); the uninstall that deletes the versions too (§4.1 "Removing data", RUY-2244; all three host-tested, VM checks pending: `vm-saves-check.sh check`, `versions`, `uninstall`, `cut` and `after`). Nothing else is** · Parent: [00-overview](00-overview.md) · Decisions: ADR-066, ADR-067, ADR-068 (*Accepted*), on top of ADR-020 (4), ADR-022, ADR-023, ADR-028, ADR-045, ADR-048 · Developer rules as built today: [saves-and-data](../developers/saves-and-data.md)
 
 Two surfaces: a **Saves app** (`org.ruyaos.Saves`, first-party, on RuyaKit, in the Apps section) and a **developer SDK** (a file format, a small library, a kit slot picker). Each part names the ticket that builds it (`SV-…`, §9).
 
@@ -164,7 +164,7 @@ A state fits when its `compat` is one of the ids in `options.accepts`; without t
 
 At `/app/share/ruya/saves.json`, beside ADR-035's `settings.json`: `{ "version": 1, "saves": ["data:profile", "config:game.ini"], "states": ["data:snapshots"], "exclude": ["data:shadercache"] }`. Roots are `data:` and `config:`; at most 32 entries each, plain relative paths, no `..`, no wildcard. `states` go into a version by §3.2's size rule. A bad file counts as none (logged). It replaces the planned AppStream keys `x-ruya-save-paths` and `x-ruya-cache-paths`: what an app does is not catalogue text (ADR-046). A `.play` package needs no such file: the console reads `data.saves` and `data.cache` of its installed `play.json` (`05` §10), which answers RUY-858.
 
-**Until SV-11** an emulator whose `data/` is above 1 GiB gets no older versions. The chapter says so, and that slots do not have this limit.
+**Until SV-11** an emulator whose `data/` is above 1 GiB gets no older versions. The chapter says so, and how slots are counted: each game by itself, its states left out first.
 
 ### 2.7 When the player changes something from outside
 
@@ -316,7 +316,7 @@ A manifest names format, app id, commit and maker (ADR-064), app version, reason
 
 | Run | Properties |
 |---|---|
-| all | `ProtectHome=tmpfs` (the home is empty but for the binds, and read-only), `PrivatePIDs=yes`, `ProtectControlGroups=yes`, `TemporaryFileSystem=/dev/shm`, `InaccessiblePaths=/var/lib/ruyaos` |
+| all | `ProtectHome=tmpfs` (the home is empty but for the binds, and read-only), `PrivatePIDs=yes`, `ProtectControlGroups=yes`, `TemporaryFileSystem=/dev/shm`, `InaccessiblePaths=/var/lib/ruyaos`, `KillSignal=SIGKILL` (with `PrivatePIDs=` the agent is the first process of its namespace, and such a one gets no SIGTERM it does not handle: a cancel would take 90 s) |
 | list | `BindReadOnlyPaths=-~/.var/app`, `BindReadOnlyPaths=-~/.local/state/ruyaos/saves` |
 | version | `BindReadOnlyPaths=~/.var/app/<id>`, `StateDirectory=ruyaos/saves/<id>` |
 | set-kept, delete-version, trim | `StateDirectory=ruyaos/saves/<id>` |
@@ -354,9 +354,24 @@ Statuses: `ok`, `unchanged`, `empty`, `too-large`, `unreadable` (of a game: §3.
 
 **A run.** `ruya-session` calls `SignedIn(profile, running, skip)` when a profile's manager is up, again when `Saves1` gets a new owner, and with "" when nobody is signed in; `skip` is the app table's `saves = none`. This starts the service, which lists first. When the service still held another profile it answers `again` and ends, whatever runs: nothing of one profile outlives it, a run that writes ends by itself in its time, and what it left is read at that profile's next sign-in. It gives its bus name back before it answers, so the caller's next call starts a new process; a call made in between waits for that one, and one that came before the name went is still answered. systemd stops a unit of `Type=dbus` as soon as its name is gone, so the service takes SIGTERM itself: it answers what it has, then exits. `ruya-saves` emits `RunWanted(run)` (a declared service signal to `Session1`, a hint), and `RunUnwanted(run)` for a run that shall end (`Forget`): `ruya-session` stops its unit and answers `cancelled`. `ruya-session` calls `TakeRun(run) -> (status, profile, app, kind, request)`. `kind` names the row of the property table: `list`, `version`, `store` (set-kept, delete-version, trim), later `pictures` and `change` (restore, delete, recover). It checks that the profile is the signed-in one and, for `version` and `change`, that no instance of the app exists or is starting. Then it runs the agent with the request on its standard input and calls `PutResult(run, outcome, data)`: `done`, `no-data` (exit 226), `running`, `cancelled`, `busy` (the unit name is taken) or `failed`; `data` is empty unless `done`. `ruya-saves` checks every byte again. `AppStarted(profile, app)` and `AppEnded(profile, app, clean)` report the first start and the last end; `clean` is an end by itself or by Stop.
 
+**As built in `ruya-session` (RUY-146; `saves_runs.rs` decides, `saves_feed.rs` has the bus and the processes).**
+
+- **Units.** A list is `ruya-saves-list-<pid>-<n>.service`; whatever writes an app's store is `ruya-saves-app-<app>.service`, one name, so that systemd refuses a second one (`busy`, told by the `ActiveState` of that name: `systemd-run` ends the same way when the agent failed). A run ends by its unit, never by its `systemd-run`, which would leave the agent at work. The client's exit code after a stop says nothing and is not read.
+- **To which process.** Everything about a run goes to the bus address of the process of `ruya-saves` that offered it, never to the service's name: an answer about one profile cannot reach the process of the next, nor start one.
+- **A launch and a version.** From before an app's instance exists until it does, no version of it begins (`running`), and one that is being made is stopped at once and waited for, at most 5 s (the agent's second look at the files covers what is left). This does not go through `ruya-saves`. It is told `AppStarted` before the cancelled result, so it knows why. When that launch comes to nothing, `AppEnded` is sent again with how the app ended last, so the version is made after all.
+- **Paused and starting apps run.** They are in `running`, and no version of them is made.
+- **A switch** stops the list of the profile that left; a run that writes a store ends by itself. Back at the first profile, its launches still stop such a run, and a new one of the same app is `busy` until it is gone.
+- **Sign-in** is told once every app that outlived a restart of `ruya-session` is known, and once the profile's manager answers; runs that an earlier `ruya-session` left are stopped first. A run is taken only from a process that this `ruya-session` has signed in to: `SignedIn` counts taken runs as lost and offers a waiting one again, so a version on offer survives a restart of `ruya-session`. When it cannot be told it is tried again after 1, 2, 4, 8 and 16 s, and with the next thing that happens.
+- **Known edge:** an app that ended while `ruya-session` itself was down is not reported; its version is made as `found` at the next sign-in.
+
 **Bounds.** `list` 60 s and 32 MiB, `version` 120 s and `store` 30 s with 8 MiB. Versions finished before a stop stay, and the next run goes on from them. A launch cancels the version run of its own app only.
 
-**Removing data.** Before `ruya-store` or `ruya-play` removes an app's data it calls the root-only `Forget(app)`: queued runs go, a running one is stopped and waited for (at most 10 s), the app leaves the catalogue. The data goes also when that call fails.
+**Removing data (as built, RUY-2244).** Only `ruya-store`'s uninstall with "Also delete saved data" removes an app's data (`saved_data.rs`); `ruya-play`'s `Remove` keeps it. Without the switch nothing is asked and nothing goes. With it, after Flatpak removed the app:
+
+1. `ruya-store` calls the root-only `Forget(app)`: queued runs go, a running one is stopped by its unit (SIGKILL) and waited for (at most 10 s), the app leaves the catalogue. Until the app starts again it gets no version, however late its end is told, and what a list finds of it is not taken in.
+2. In every home, the signed-in profile's or not, `~/.var/app/<id>` goes and then the store `~/.local/state/ruyaos/saves/<id>`, also where there is no folder of the app; each as the home's owner.
+
+The data goes also when `Forget` fails or does not answer within 15 s. A run that `Forget` could not end, or does not know (of a profile that signed out while it worked), keeps no version: its second look finds the app's folder gone, and it cannot write in a store that is gone. What it wrote while the store was being emptied is removed by a second pass.
 
 **The launch hold (SV-4b).** While a writing run lasts, `Launch` of that app waits at most 10 s, then answers the new status `saves-busy`. Measured on the Dell's SATA SSD: a restore takes 0.2 s for a small game, 4.9 s for one file of 1000 MiB and 9.4 to 10.4 s for 1000 MiB in 2,000 files, so only the biggest blocks reach the bound. It blocks no other call of `Session1`, not even another app's launch. A run that only reads the app's folder (list, an automatic version) gives way: the launch cancels it by stopping its **unit** (68 ms), which therefore has a name: killing the `systemd-run` client leaves the unit running.
 
@@ -388,14 +403,14 @@ The admission of `RomsManage` (ADR-048 A12.2, A15.5) with one change: `manager-a
 |---|---|
 | The game runs or is paused | Everything can be seen; `Keep`, `Delete` and `Restore` answer `running`. The app offers **Close game**; the shell closes it as the Hub does (it may save), then the app reads the list again before the player confirms |
 | Disk full | A game's write fails with the old save whole; a version, restore or copy stops before it changes anything (`no-space`) |
-| Uninstall | Data and versions stay (today's default). With "Also delete saved data" both go, for every profile, as the switch says today (SV-4a) |
+| Uninstall | Data and versions stay (today's default). With "Also delete saved data" both go, for every profile (§4.1 "Removing data") |
 | An app of another maker takes the id | RUY-2142 decides who gets the data, before SV-3b. Restoring a version made under another maker answers `other-maker` and needs the shell's card |
 | The app was removed, its data stays | Listed as "Not installed"; delete, keep and restore work. A restore needs the app's data folder: without `~/.var/app/<id>` the agent does not start (exit 226) |
 | Profile deleted | Its home goes, versions included; `ruya-saves` holds nothing of it on disk |
 | Factory reset | Everything on the console goes; drives keep their copies |
 | Profile switch or lock during a run | A reading run ends; a writing one finishes (bounded), then the switch goes on as today |
 | Console update or rollback | `/var` stays. A version of a newer manifest format is listed, not restored |
-| Steam | Not listed. The app table (ADR-043) gets `saves = none` for it: its data is tens of gigabytes, Steam Cloud owns it, and a restore under it would make a conflict |
+| Steam | Not listed, its folder not opened. The app table (ADR-043) says `saves=none` for it: its data is tens of gigabytes, Steam Cloud owns it, and a restore under it would make a conflict |
 
 ### 4.4 Settings and other shell surfaces
 
@@ -517,7 +532,7 @@ The **first round** is the 13 tickets below, in this order. The Saves app joins 
 | 2 | SV-2 (RUY-136) | Spike: the agent's sandbox (measured: [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md)) | S | none |
 | 3 | SV-6 (RUY-2206) | Design: the Saves app and `SlotPicker` | S | none |
 | 4 | SV-3a (RUY-2207) | Format crate and agent: list, versions, retention | M | SV-1, SV-2 |
-| 5 | SV-4a (RUY-2243, RUY-146) | `ruya-saves` and `Saves1` (RUY-2243, built); `ruya-session` runs the agent: versions after a game (RUY-146 rewritten) | M | SV-3a |
+| 5 | SV-4a (RUY-2243, RUY-146, RUY-2244) | `ruya-saves` and `Saves1` (RUY-2243, built); `ruya-session` runs the agent: versions after a game (RUY-146, built); an uninstall with "Also delete saved data" removes them (RUY-2244, built) | M | SV-3a |
 | 6 | SV-5 (RUY-2208) | `Platform1.SavesManage`: a door per id, reading and Keep | M | SV-4a |
 | 7 | SV-9a (RUY-2209) | `SlotPicker` in RuyaKit | S | SV-6 |
 | 8 | SV-7a (RUY-147) | The Saves app: Games, a game, older versions (RUY-147 rewritten) | M | SV-5, SV-9a |

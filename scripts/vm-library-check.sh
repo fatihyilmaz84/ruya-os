@@ -628,7 +628,7 @@ steam_ids() { grep -o '"steam:[0-9]*"' | tr -d '"' | sort -u; }
 # The reader's unit properties, as spawner::PROFILE_SCAN_PROPERTIES in ruya-session has them
 # (test-vm-checks.sh keeps the two the same): the security report and the sandbox probe run in a unit
 # built like the reader's.
-scan_properties="MemoryMax=512M TasksMax=16 NoNewPrivileges=yes PrivateNetwork=yes ProtectSystem=strict ProtectHome=read-only PrivateTmp=yes SystemCallFilter=@system-service SystemCallFilter=~@network-io MemoryDenyWriteExecute=yes LockPersonality=yes RestrictNamespaces=yes CapabilityBoundingSet= PrivatePIDs=yes ProtectControlGroups=yes TemporaryFileSystem=/dev/shm"
+scan_properties="MemoryMax=512M TasksMax=16 NoNewPrivileges=yes PrivateNetwork=yes ProtectSystem=strict ProtectHome=read-only PrivateTmp=yes SystemCallFilter=@system-service SystemCallFilter=~@network-io MemoryDenyWriteExecute=yes LockPersonality=yes RestrictNamespaces=yes CapabilityBoundingSet= PrivatePIDs=yes ProtectControlGroups=yes TemporaryFileSystem=/dev/shm KillSignal=SIGKILL"
 # The reader's RuntimeMaxSec, spawner::PROFILE_SCAN_RUNTIME_SECS (test-vm-checks.sh keeps the two the same).
 scan_runtime=20
 # The sandbox probe (RUY-1102), run as the reader's unit: a write to the home and to /run/user/<uid>,

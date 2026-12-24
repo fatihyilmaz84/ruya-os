@@ -10,6 +10,8 @@
 //!   Thaw, its children are frozen anyway (`Spawner::may_freeze`, ADR-041 point 7); the Hub's
 //!   pause reads it later.
 //! - `children`: `steam`: the games the app starts are its child instances (`scope.rs`, RUY-1052).
+//! - `saves`: `none`: the console leaves its saves alone; the saves agent never looks into its folder
+//!   (`docs/specs/08-saves.md` §4.3, RUY-146). Steam: tens of gigabytes that Steam Cloud keeps.
 //!
 //! The file name must be a valid Flatpak id. A file that does not parse, names an unknown key or
 //! holds a bad value is refused as a whole (the app then has no entry) and reported by `problems`.
@@ -26,7 +28,7 @@ use crate::spawner::valid_app_arg;
 /// Where the image ships the table.
 pub const APPS_DIR: &str = "/usr/share/ruyaos/apps";
 const GROUP: &str = "App";
-const KEYS: [&str; 4] = ["args", "display", "freeze", "children"];
+const KEYS: [&str; 5] = ["args", "display", "freeze", "children", "saves"];
 const EXTENSION: &str = ".conf";
 
 /// How an app reaches the screen, as the table says.
@@ -48,6 +50,11 @@ pub enum Children {
     Steam,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saves {
+    None,
+}
+
 /// One app's row; a key the file does not have is `None` (or no arguments).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppEntry {
@@ -55,6 +62,7 @@ pub struct AppEntry {
     pub display: Option<Display>,
     pub freeze: Option<Freeze>,
     pub children: Option<Children>,
+    pub saves: Option<Saves>,
 }
 
 impl AppEntry {
@@ -96,6 +104,12 @@ impl AppEntry {
             entry.children = Some(match v {
                 "steam" => Children::Steam,
                 _ => return Err(format!("children: {v:?} is not steam")),
+            });
+        }
+        if let Some(v) = group.get("saves") {
+            entry.saves = Some(match v {
+                "none" => Saves::None,
+                _ => return Err(format!("saves: {v:?} is not none")),
             });
         }
         Ok(entry)
@@ -180,6 +194,15 @@ impl AppTable {
     pub fn children(&self, id: &str) -> Option<Children> {
         self.entries.get(id).and_then(|e| e.children)
     }
+
+    /// The apps whose saves the console leaves alone (`saves=none`), in order.
+    pub fn without_saves(&self) -> Vec<String> {
+        let none = self.entries.iter();
+        let none = none.filter(|(_, e)| e.saves == Some(Saves::None));
+        let mut ids: Vec<String> = none.map(|(id, _)| id.clone()).collect();
+        ids.sort();
+        ids
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +223,7 @@ pub(crate) mod tests {
         assert_eq!(table.display(STEAM), Some(Display::X11));
         assert_eq!(table.freeze(STEAM), Some(Freeze::Never));
         assert_eq!(table.children(STEAM), Some(Children::Steam));
+        assert_eq!(table.without_saves(), [STEAM]);
         // Another app has no row.
         assert!(table.args("org.other.App").is_empty());
         assert_eq!(table.display("org.other.App"), None);
@@ -210,13 +234,14 @@ pub(crate) mod tests {
     #[test]
     fn a_row_is_read_key_by_key() {
         let e = AppEntry::parse(
-            "# why\n[App]\nargs = -a  --b=1\ndisplay=gamescope\nfreeze=never\nchildren=steam\n",
+            "# why\n[App]\nargs = -a  --b=1\ndisplay=gamescope\nfreeze=never\nchildren=steam\nsaves=none\n",
         )
         .expect("parses");
         assert_eq!(e.args, ["-a", "--b=1"]);
         assert_eq!(e.display, Some(Display::Gamescope));
         assert_eq!(e.freeze, Some(Freeze::Never));
         assert_eq!(e.children, Some(Children::Steam));
+        assert_eq!(e.saves, Some(Saves::None));
         assert_eq!(
             AppEntry::parse("[App]\n").expect("empty"),
             AppEntry::default()
@@ -236,6 +261,7 @@ pub(crate) mod tests {
             ("[App]\ndisplay=vulkan\n", "display"),
             ("[App]\nfreeze=sometimes\n", "freeze"),
             ("[App]\nchildren=wine\n", "children"),
+            ("[App]\nsaves=all\n", "saves"),
             ("[App]\nargs=-ok bad;word\n", "plain word"),
             ("[App]\nargs=-a\n[Extra]\n", "unknown group"),
             ("[Extra]\nargs=-a\n", "unknown group"),

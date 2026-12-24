@@ -28,8 +28,9 @@ use std::time::Duration;
 use zbus::Connection;
 
 use crate::dbus::{lock, LaunchTurn, Shared};
-use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
+use crate::runner_choice::{LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
 use crate::session::{LaunchItem, Status};
+use ruya_bus::call::ask_within;
 use ruya_flatpak::valid_session_app_id;
 use ruya_ids::rom_item;
 

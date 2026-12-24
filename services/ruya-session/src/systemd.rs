@@ -260,7 +260,7 @@ fn probe(ProbeRequest { unit, user, scope }: &ProbeRequest) -> Verdict {
         eprintln!("ruya-session: {unit}: no answer for {scope}, left to Steam");
         return Verdict::Parent;
     };
-    let verdict = parse_answer(ran.code, &ran.out);
+    let verdict = parse_answer(ran.code, &ran.text());
     if verdict == Verdict::Parent {
         eprintln!("ruya-session: {unit}: {scope} is Steam's own");
     }
