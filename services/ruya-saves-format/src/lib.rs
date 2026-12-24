@@ -5,6 +5,8 @@
 //! - [`names`]: the grammar of a game's, a slot's and a file's name;
 //! - [`request`] and [`answer`]: what a run of `ruya-saves-agent` is asked and prints (§4.1), one type for the
 //!   agent and for `ruya-saves`, each checked again by the one that reads it;
+//! - [`run`]: the kinds of a run with their bounds, and the words for what came of one, for `ruya-saves` and for
+//!   `ruya-session`, which carries it out;
 //! - [`limits`]: every number of the two formats and of the store, the ones 08 gives;
 //! - [`files`]: the reads both need, by name below an open folder.
 //!
@@ -20,6 +22,7 @@ pub mod limits;
 pub mod manifest;
 pub mod names;
 pub mod request;
+pub mod run;
 pub mod slot;
 
 #[cfg(test)]

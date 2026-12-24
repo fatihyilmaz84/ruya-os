@@ -23,6 +23,9 @@ pub mod lifecycle;
 pub mod profile_scan;
 pub mod rom_play;
 pub mod runner_choice;
+#[cfg(any(target_os = "linux", test))]
+pub mod saves_feed;
+pub mod saves_runs;
 pub mod scope;
 pub mod session;
 pub mod shutdown;

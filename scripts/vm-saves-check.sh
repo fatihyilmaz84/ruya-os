@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
-# modes: check unit bus life
-# Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243) inside a running VM or on the Dell, as root.
-# It reads and writes no save. `life` signs made-up profiles in and out of the service: whoever was signed in is no longer
-# known to it afterwards, until ruya-session says so again (the next profile switch, or its restart). Modes:
-#   check  (default) every mode below
+# modes: check unit bus life versions cut after
+# needs: profile versions cut after
+# Checks ruya-saves, org.ruyaos.Saves1 (ADR-067, 08-saves.md section 4.1, RUY-2243), and the runs ruya-session makes for it
+# (RUY-146) inside a running VM or on the Dell, as root. The last three modes need a signed-in profile and install
+# two test apps of their own, whose data and versions they remove; no other save is written. Modes:
+#   check  (default) unit, bus and life
 #   unit   the unit as systemd reads it: User=ruya-saves, which is in no other group, no capability, NoNewPrivileges,
 #          PrivateNetwork, AF_UNIX alone, ProtectSystem=strict with no ReadWritePaths, MemoryMax=512M; it is not enabled;
 #          its exposure is at most 1.6
 #   bus    ruya-shell reads and may not call what is ruya-session's; ruya-library, ruya-platform and nobody call nothing
 #   life   a call starts it; with another profile it answers `again`, ends, and the call after that finds a new process;
-#          with nobody signed in it ends; 60 switches in a row are no fault and lose no answer
+#          with nobody signed in it ends; 60 switches in a row are no fault and lose no answer. ruya-session is stopped
+#          meanwhile (it would sign the real profile in again); it adopts the apps that run when it starts
+#   versions  a game that ends gets a version (played, crashed), one that runs or is paused gets none; a launch stops the
+#          version run of its own app, by its unit; what that run can write; a restarted ruya-saves is told who is
+#          signed in; Steam's folder is not opened
+#   cut    a power cut during a game, first half: a game with one version is started again and saves, then THE MACHINE GOES
+#          OFF without a sync (sysrq o), 3 s after the result. QEMU ends; boot the same disk again, without a snapshot,
+#          and run the second half:
+#              .\scripts\vm-queue.ps1 -Checks "vm-saves-check.sh cut"
+#              .\scripts\vm-queue.ps1 -NoFresh -Checks "vm-saves-check.sh after"
+#   after  the second half: the sign-in made a `found` version of what the game saved, and the `played` one is still there
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-saves-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-saves-check.sh
@@ -18,10 +29,26 @@ mode="${1:-check}"
 # Overridable for the host tests (test-vm-checks.sh).
 wait_s="${SAVES_WAIT:-10}"
 switches="${SAVES_SWITCHES:-60}"
+run_s="${SAVES_RUN_WAIT:-60}"
+big="${SAVES_BIG:-209715200}"
 unit=ruya-saves.service
 user=ruya-saves
 dest=org.ruyaos.Saves1
 opath=/org/ruyaos/Saves1
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # lib/ is under it (the queue copies it there)
+. "$here/lib/vm-wait.sh"
+fixture_ns=test.ruyaos.fixture
+game=${fixture_ns}.TestSavesGame    # saves at every start, and again when it is asked to quit
+other=${fixture_ns}.TestSavesOther  # the same, for "another app"
+rt=${fixture_ns}.TestSavesRuntime
+remote=ruyaos-saves-test
+work="${SAVES_WORK:-/var/lib/ruya-saves-test}"
+homes="${SAVES_HOMES:-/var/home}"
+cgroups="${SAVES_CGROUPS:-/sys/fs/cgroup}"
+shm="${SAVES_SHM:-/dev/shm}"
+proc="${SAVES_PROC:-/proc}"
+sysrq="${SAVES_SYSRQ:-/proc/sysrq-trigger}"
+steam=com.valvesoftware.Steam
 fail=0
 pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -82,6 +109,9 @@ check_bus() {
 check_life() {
     local out old new i
     echo "--- life: a call starts it, and it ends with its profile"
+    # It tells every new ruya-saves who is really signed in.
+    systemctl stop ruya-session.service || { bad "cannot stop ruya-session"; return; }
+    trap 'systemctl start ruya-session.service' EXIT
     # Whoever is signed in: out of the way.
     old="$(pid)"
     expect "nobody signs in" "$(sign_in "")" '^s "ok"$'
@@ -112,15 +142,279 @@ check_life() {
     if ended "$old"; then pass "and ends it"; else bad "it still runs as $old after signing out"; fi
     out="$(systemctl show "$unit" -p Result --value 2>&1 | tr -d '\r')"
     if [ "$out" = success ]; then pass "each end was a clean one"; else bad "the unit's result is '$out'"; fi
-    echo "    the service knows no profile now: switch the profile, or restart ruya-session, before another check of saves"
+    trap - EXIT
+    systemctl start ruya-session.service && pass "ruya-session runs again" || bad "ruya-session does not start"
+}
+
+# ---- versions, cut and after: ruya-session's runs (RUY-146)
+as_shell() { runuser -u ruya-shell -- "$@"; }
+session() { as_shell busctl --system call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 "$@" 2>&1 | tr -d '\r'; }
+userctl() { systemctl --user -M "$puser@.host" "$@" </dev/null 2>&1 | tr -d '\r'; }
+# launch <app>: the instance; nothing when it did not start
+launch() { session Launch ss "$1" "$pid1" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p'; }
+runs() { session ListRunning | grep -qF "\"$1\""; }
+runs_not() { ! runs "$1"; }
+# reasons <app>: its versions, "<number> <reason>" a line, the oldest first, from the manifests on the disk
+reasons() {
+    python3 -I - "$home/.local/state/ruyaos/saves/$1/versions" <<'EOF'
+import json, pathlib, sys
+found = []
+for m in pathlib.Path(sys.argv[1]).glob("*/manifest.json"):
+    v = json.loads(m.read_text(encoding="utf-8"))
+    found.append((v["n"], v["reason"]))
+for n, reason in sorted(found):
+    print(n, reason)
+EOF
+}
+count() { reasons "$1" | grep -c .; }
+has_versions() { [ "$(count "$1")" -ge "$2" ]; }
+last_reason() { reasons "$1" | tail -1 | cut -d' ' -f2; }
+saved() { [ -s "$home/.var/app/$1/data/save.dat" ] && [ "$(cat "$home/.var/app/$1/data/save.dat")" != "${2:-}" ]; }
+# known: ruya-saves was told who is signed in, and its list is read
+known() { call ruya-shell ListGames suu "$pid1" 0 40 | grep -qF '"known" b true'; }
+# start_game <app>: launches it and waits until it saved; $inst is its instance
+start_game() {
+    local was
+    was="$(cat "$home/.var/app/$1/data/save.dat" 2>/dev/null)"
+    inst="$(launch "$1")"
+    [ -n "$inst" ] && wait_for "$run_s" saved "$1" "$was"
+}
+stop_game() { session Stop s "$inst" >/dev/null; wait_for "$run_s" runs_not "$inst"; }
+
+signed_in() {
+    pid1="$(as_shell busctl --system get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile 2>&1 | tr -d '\r' | sed -n 's/^s "\(.*\)"$/\1/p')"
+    [ -n "$pid1" ] || { echo "SAVES CHECK NOT RUN: nobody is signed in"; exit 2; }
+    puser="ruya-$pid1"
+    home="$homes/$puser"
+    echo "    signed in: $pid1"
+}
+install_games() {
+    local id
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program /usr/bin/bash /usr/bin/sleep && rt_export || return 1
+    for id in "$game" "$other"; do
+        mkdir -p "$work/$id/files/bin" "$work/$id/var"
+        cat > "$work/$id/files/bin/run" <<'EOF'
+#!/bin/sh
+read -r n < "$XDG_DATA_HOME/save.dat" 2>/dev/null || n=0
+echo $((n + 1)) > "$XDG_DATA_HOME/save.dat"
+trap 'echo $((n + 2)) > "$XDG_DATA_HOME/save.dat"; exit 0' TERM
+sleep 3000 & wait
+EOF
+        chmod 755 "$work/$id/files/bin/run"
+        printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
+        flatpak build-finish --command=run "$work/$id" >/dev/null 2>&1 || return 1
+        flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
+    done
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || return 1
+    flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$game" "$other" > "$work/install.log" 2>&1 \
+        || { tail -n 5 "$work/install.log"; return 1; }
+}
+forget_games() { # their data and versions, of the signed-in profile
+    local id
+    for id in "$game" "$other"; do rm -rf "${home:?}/.var/app/$id" "${home:?}/.local/state/ruyaos/saves/$id"; done
+}
+remove_games() {
+    local id
+    [ -z "${watcher:-}" ] || kill "$watcher" 2>/dev/null
+    for id in "$game" "$other"; do
+        session ListRunning | grep -oE "\"ruya-app-[^\"]*${id##*.}[^\"]*\"" | tr -d '"' | sort -u | while read -r inst; do
+            session Kill s "$inst" >/dev/null
+            wait_for "$run_s" runs_not "$inst"
+        done
+    done
+    flatpak uninstall --system -y --noninteractive "$game" "$other" "$rt" >/dev/null 2>&1 || bad "the test apps are still installed"
+    flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    [ -z "${made_steam:-}" ] || rm -rf "${home:?}/.var/app/$steam"
+    forget_games
+    rm -rf "${work:?}"
+}
+prepare() {
+    signed_in
+    trap remove_games EXIT
+    forget_games
+    if install_games; then pass "the test apps are installed"; else bad "cannot install the test apps"; return 1; fi
+}
+
+# hold_run <app>: catches the app's version run at work and freezes its unit; $held is the agent's process
+hold_run() {
+    local uid cg p comm end=$((SECONDS + run_s))
+    uid="$(id -u "$puser")"
+    held=""
+    while [ "$SECONDS" -le "$end" ]; do
+        # No process is started in here: the run lasts a second or less.
+        for cg in "$cgroups/user.slice/user-$uid.slice/user@$uid.service"/*/ruya-saves-app-"$1".service; do
+            [ -e "$cg/cgroup.procs" ] || continue
+            while read -r p; do
+                comm=""
+                read -r comm < "$proc/$p/comm" 2>/dev/null
+                if [ "$comm" = ruya-saves-agen ]; then
+                    echo 1 > "$cg/cgroup.freeze"
+                    held="$p"
+                    return 0
+                fi
+            done < "$cg/cgroup.procs" 2>/dev/null
+        done
+    done
+    return 1
+}
+# held_write <file>: writes one byte there as the agent could: its user, in its view of the files
+held_write() {
+    # shellcheck disable=SC2016  # $1 is the inner shell's
+    nsenter --target "$held" --mount -- setpriv --reuid="$puser" --regid="$puser" --init-groups --bounding-set=-all \
+        /bin/sh -c 'printf 0 > "$1"' sh "$1" 2>/dev/null
+}
+# plain_write <file>: the same as the profile's user, outside of the run
+plain_write() {
+    # shellcheck disable=SC2016
+    setpriv --reuid="$puser" --regid="$puser" --init-groups /bin/sh -c 'printf 0 > "$1"' sh "$1" 2>/dev/null
+}
+unit_gone() { [ -z "$(userctl list-units --all --plain --no-legend "ruya-saves-app-$1.service")" ]; }
+
+check_versions() {
+    local first second n before after what file live probe=vm-saves-probe began took
+    echo "--- versions: what ruya-session does for ruya-saves"
+    prepare || return
+    if start_game "$game"; then pass "the game runs and saved"; else bad "the game did not start: '$inst'"; return; fi
+    stop_game
+    if wait_for "$run_s" has_versions "$game" 1; then pass "its end made a version"; else bad "no version after the end"; return; fi
+    if [ "$(last_reason "$game")" = played ]; then pass "a played one"; else bad "the version is '$(reasons "$game")'"; fi
+
+    echo "--- versions: none while the app runs or is paused; a new ruya-saves is told who is signed in"
+    start_game "$game"
+    n="$(count "$game")"
+    for what in runs "is paused"; do
+        [ "$what" = runs ] || session Freeze s "$inst" >/dev/null
+        systemctl stop "$unit"
+        # The first call starts it; ruya-session hears of the new process.
+        if wait_for "$run_s" known; then pass "a restarted ruya-saves knows the profile while the game $what"; else bad "a restarted ruya-saves was not told who is signed in while the game $what"; fi
+        sleep 2
+        if [ "$(count "$game")" = "$n" ]; then pass "no version while the game $what"; else bad "a version was made while the game $what"; fi
+    done
+    session Thaw s "$inst" >/dev/null
+    session Kill s "$inst" >/dev/null
+    wait_for "$run_s" runs_not "$inst"
+    if wait_for "$run_s" has_versions "$game" $((n + 1)) && [ "$(last_reason "$game")" = crashed ]; then pass "an end by a kill makes a crashed one"; else bad "after a kill: '$(reasons "$game" | tr '\n' ' ')'"; fi
+
+    echo "--- versions: what a version run can write, and a launch in the middle of it"
+    start_game "$other" || bad "the other app did not start"
+    first="$inst"
+    live="$cgroups$(userctl show -p ControlGroup --value "$first")/cgroup.freeze"
+    start_game "$game"
+    # Big enough that the run is seen at work.
+    setpriv --reuid="$puser" --regid="$puser" --init-groups head -c "$big" /dev/urandom > "$home/.var/app/$game/data/big.dat"
+    n="$(count "$game")"
+    session Stop s "$inst" >/dev/null
+    if hold_run "$game"; then pass "the version run is held at work"; else bad "no version run was seen"; return; fi
+    mkdir -p "$home/.local/state/ruyaos/saves/$other"
+    chown "$puser:$puser" "$home/.local/state/ruyaos/saves/$other"
+    while IFS='|' read -r what file; do
+        # What nobody can write says nothing about the run.
+        plain_write "$file" || bad "$what: the profile itself cannot write it, so this shows nothing"
+        case "$file" in "$live") ;; *) rm -f "$file" ;; esac
+        if held_write "$file" && { [ "$file" = "$live" ] || [ -e "$file" ]; }; then bad "the run can write $what"; rm -f "$file"; else pass "the run cannot write $what"; fi
+    done <<EOF
+the app's own folder|$home/.var/app/$game/data/$probe
+another app's folder|$home/.var/app/$other/data/$probe
+another app's store|$home/.local/state/ruyaos/saves/$other/$probe
+the profile's /dev/shm|$shm/$probe
+the cgroup of an app that runs|$live
+EOF
+    file="$home/.local/state/ruyaos/saves/$game/$probe"
+    if held_write "$file" && [ -e "$file" ]; then pass "it can write its own store"; else bad "the run cannot write its own store: the tries above show nothing"; fi
+    rm -f "$file"
+    began="$(date +%s%N)"
+    second="$(launch "$game")"
+    took=$((($(date +%s%N) - began) / 1000000))
+    if [ -n "$second" ] && [ "$took" -lt 4000 ]; then pass "a launch in the middle of it is taken ($took ms)"; else bad "the launch took $took ms and gave '$second'"; fi
+    if unit_gone "$game" && [ ! -e "$proc/$held/comm" ]; then pass "the run's unit and its agent are gone"; else bad "the run is still there after the launch"; fi
+    if [ "$(count "$game")" = "$n" ]; then pass "it left no version"; else bad "the stopped run left a version"; fi
+    inst="$second"
+    wait_for "$run_s" runs "$inst"
+    stop_game
+    if wait_for "$run_s" has_versions "$game" $((n + 1)); then pass "the next end makes the version"; else bad "no version after the next end"; fi
+    inst="$first"
+    stop_game
+
+    echo "--- versions: Steam's folder is left alone"
+    if [ ! -d "$home/.var/app/$steam" ]; then
+        made_steam=yes
+        mkdir -p "$home/.var/app/$steam/data"
+        chown -R "$puser:$puser" "$home/.var/app/$steam"
+    fi
+    opened "$home/.var/app/$steam" "$home/.var/app/$steam/data" "$home/.var/app/$game/data" > "$work/opened" &
+    watcher=$!
+    wait_for "$run_s" grep -qx watching "$work/opened" || bad "the folders are not watched"
+    systemctl stop "$unit"
+    wait_for "$run_s" known || bad "ruya-saves was not started again"
+    kill "$watcher"
+    watcher=""
+    if grep -qxF "$home/.var/app/$game/data" "$work/opened"; then pass "a list opens the game's folder"; else bad "no list was seen: the watch shows nothing"; fi
+    if grep -qF "$steam" "$work/opened"; then bad "Steam's folder was opened"; else pass "Steam's folder is not opened"; fi
+}
+# opened <folder...>: "watching", then each of the folders as it is opened, until it is killed (inotify, so it sees an
+# open through any mount)
+opened() {
+    exec python3 -I -u - "$@" <<'EOF'
+import ctypes, os, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_CLOEXEC)
+names = {}
+for folder in sys.argv[1:]:
+    wd = libc.inotify_add_watch(fd, os.fsencode(folder), 0x20)  # IN_OPEN
+    if wd < 0:
+        sys.exit("cannot watch %s: %s" % (folder, os.strerror(ctypes.get_errno())))
+    names[wd] = folder
+print("watching")
+while True:
+    data = os.read(fd, 65536)
+    at = 0
+    while at < len(data):
+        wd, mask, cookie, size = struct.unpack_from("iIII", data, at)
+        at += 16 + size
+        if size == 0:
+            print(names[wd])  # the folder itself, not a file in it
+EOF
+}
+
+check_cut() {
+    echo "--- cut: a game with a version is started again and saves; then the power goes"
+    prepare || return
+    start_game "$game" || { bad "the game did not start"; return; }
+    stop_game
+    if wait_for "$run_s" has_versions "$game" 1 && [ "$(last_reason "$game")" = played ]; then pass "its end made a played version"; else bad "no played version: '$(reasons "$game")'"; return; fi
+    start_game "$game" || { bad "the game did not start again"; return; }
+    # What a game that saves as the chapter says has done by itself: its save, and the versions, are on the disk.
+    cp "$home/.var/app/$game/data/save.dat" "$work/saved"
+    reasons "$game" > "$work/before"
+    cat "$proc/sys/kernel/random/boot_id" > "$work/boot"
+    sync
+    pass "it saved '$(cat "$work/saved")' and runs"
+    trap - EXIT
+    echo "    THE MACHINE GOES OFF in 3 s; boot the same disk again and run: $0 after"
+    (sleep 3; echo o > "$sysrq") </dev/null >/dev/null 2>&1 &
+}
+
+check_after() {
+    echo "--- after: the sign-in after the power cut"
+    [ -s "$work/boot" ] || { echo "SAVES CHECK NOT RUN: run 'cut' first, and boot the same disk again"; exit 2; }
+    signed_in
+    trap remove_games EXIT
+    if [ "$(cat "$work/boot")" != "$(cat "$proc/sys/kernel/random/boot_id")" ]; then pass "the machine was off"; else bad "it is still the same boot"; return; fi
+    if cmp -s "$work/saved" "$home/.var/app/$game/data/save.dat"; then pass "the game's save is the one before the cut"; else bad "the game's save is not the one before the cut"; fi
+    if wait_for "$run_s" has_versions "$game" 2 && [ "$(last_reason "$game")" = found ]; then pass "the sign-in made a found version"; else bad "no found version: '$(reasons "$game" | tr '\n' ' ')'"; fi
+    if [ "$(reasons "$game" | head -1)" = "$(head -1 "$work/before")" ]; then pass "the played one is still there"; else bad "the played version is gone: '$(reasons "$game" | tr '\n' ' ')'"; fi
 }
 
 case "$mode" in
-check|unit|bus|life) ;;
-*) echo "usage: $0 [check|unit|bus|life]"; exit 2 ;;
+check|unit|bus|life|versions|cut|after) ;;
+*) echo "usage: $0 [check|unit|bus|life|versions|cut|after]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = unit ] && check_unit
 [ "$mode" = check ] || [ "$mode" = bus ] && check_bus
 [ "$mode" = check ] || [ "$mode" = life ] && check_life
+[ "$mode" = versions ] && check_versions
+[ "$mode" = cut ] && check_cut
+[ "$mode" = after ] && check_after
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

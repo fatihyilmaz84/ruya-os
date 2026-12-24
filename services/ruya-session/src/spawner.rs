@@ -17,7 +17,8 @@ use ruya_flatpak::scope::{is_app_scope, unit_escape};
 use ruya_flatpak::{
     installation_for, run_command, run_owns, valid_session_app_id, EnvChange, RunCommand,
 };
-use ruya_ids::{flatpak_item, parse_item, profile_of_user, ItemId};
+use ruya_ids::{flatpak_item, home_of, parse_item, profile_of_user, ItemId};
+use ruya_saves_format::run::RunKind;
 
 /// What the OS tells us about a unit. The adapter drains these from a channel into the core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1114,6 +1115,7 @@ pub fn steam_probe_command(user: &str, scope: &str) -> Result<Vec<String>, Strin
         user,
         Output::Piped,
         3,
+        None,
         &[],
         &[],
         &[SESSION_PROGRAM, crate::steam_probe::SUBCOMMAND, scope],
@@ -1132,7 +1134,7 @@ pub fn kill_setup_command(user: &str, scopes: &[String]) -> Result<Vec<String>, 
     }
     let mut command = vec![SESSION_PROGRAM, crate::stop_setup::SUBCOMMAND];
     command.extend(scopes.iter().map(String::as_str));
-    helper_command(user, Output::Journal, 3, &[], &[], &command)
+    helper_command(user, Output::Journal, 3, None, &[], &[], &command)
 }
 
 /// Where a helper's stdout goes (`helper_command`).
@@ -1148,12 +1150,13 @@ enum Output {
 /// which answer on stdout, and the Steam URL forwarder): `systemd-run` in `user`'s manager,
 /// waited for, collected, bounded by `RuntimeMaxSec=<runtime_max_sec>`, with the unit
 /// `properties` and the environment `env` (`unit_env_args`) after it, then `command`. Its unit
-/// gets the manager's own name (`run-p<pid>-i<n>`), never an app unit's (`ruya-app-*`, which
-/// adoption takes). Pure; the user is validated again.
+/// is named `unit`, or gets the manager's own name (`run-p<pid>-i<n>`); never an app unit's
+/// (`ruya-app-*`, which adoption takes). Pure; the user is validated again.
 fn helper_command(
     user: &str,
     output: Output,
     runtime_max_sec: u32,
+    unit: Option<&str>,
     properties: &[&str],
     env: &[EnvChange],
     command: &[&str],
@@ -1173,6 +1176,7 @@ fn helper_command(
     if output == Output::Piped {
         args.insert(3, "--pipe".to_owned());
     }
+    args.extend(unit.map(|unit| format!("--unit={unit}")));
     args.push(format!("--property=RuntimeMaxSec={runtime_max_sec}"));
     args.extend(properties.iter().map(|p| format!("--property={p}")));
     args.extend(unit_env_args(env)?);
@@ -1229,10 +1233,161 @@ pub fn profile_scan_command(user: &str) -> Result<Vec<String>, String> {
         user,
         Output::Piped,
         PROFILE_SCAN_RUNTIME_SECS,
+        None,
         &PROFILE_SCAN_PROPERTIES,
         &[],
         &[LIBRARY_PROGRAM, PROFILE_SCAN],
     )
+}
+
+/// Where `ruya-saves-agent` is installed (ADR-067).
+pub const SAVES_AGENT_PROGRAM: &str = "/usr/libexec/ruya-saves-agent";
+/// How the unit of every run of the saves agent is called; nothing else in a profile's manager is.
+const SAVES_UNIT_PREFIX: &str = "ruya-saves-";
+const SAVES_UNIT_SUFFIX: &str = ".service";
+
+/// The unit of every run that may write the store of `app_id`: one name, so that systemd refuses a second one
+/// beside it (ADR-067 point 7e).
+pub fn saves_app_unit(app_id: &str) -> String {
+    format!("{SAVES_UNIT_PREFIX}app-{app_id}{SAVES_UNIT_SUFFIX}")
+}
+
+/// The unit of a run that lists: one of its own for each (`n`, the count of this process), as two readers do not
+/// disturb each other and the one of a profile that left may still be ending.
+pub fn saves_list_unit(n: u64) -> String {
+    let pid = std::process::id();
+    format!("{SAVES_UNIT_PREFIX}list-{pid}-{n}{SAVES_UNIT_SUFFIX}")
+}
+
+fn valid_saves_unit(unit: &str) -> bool {
+    let name = unit.strip_prefix(SAVES_UNIT_PREFIX);
+    let name = name.and_then(|n| n.strip_suffix(SAVES_UNIT_SUFFIX));
+    name.is_some_and(|n| {
+        !n.is_empty()
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    })
+}
+
+/// What every run of the saves agent has beside the reader's hardening (`PROFILE_SCAN_PROPERTIES`, without its
+/// `ProtectHome=`): the home is empty but for what the run's row binds, and read-only (08 §4.1; measured by
+/// RUY-136). The agent holds its answer (32 MiB at most) and one app's records, which the reader's `MemoryMax=512M`
+/// leaves room for. `KillSignal=`: `PrivatePIDs=` makes the agent the first process of its namespace, which the
+/// kernel sends no SIGTERM it has no handler for, so a cancel would take `TimeoutStopSec=` (90 s). The agent has
+/// nothing to put away: what it leaves half done is what a power cut leaves.
+pub const SAVES_PROPERTIES: [&str; 3] = [
+    "ProtectHome=tmpfs",
+    "InaccessiblePaths=/var/lib/ruyaos",
+    "KillSignal=SIGKILL",
+];
+/// The rows of 08 §4.1's table; `{home}` and `{app}` are filled in by `saves_run_command`. A list: every app and
+/// every store, to read; a new profile has neither.
+pub const SAVES_LIST_PROPERTIES: [&str; 2] = [
+    "BindReadOnlyPaths=-{home}/.var/app",
+    "BindReadOnlyPaths=-{home}/.local/state/ruyaos/saves",
+];
+/// A version: the one app, to read, and its store. Without the app's folder the run ends with
+/// `EXIT_NAMESPACE` before the agent starts.
+pub const SAVES_VERSION_PROPERTIES: [&str; 3] = [
+    "BindReadOnlyPaths={home}/.var/app/{app}",
+    "StateDirectory=ruyaos/saves/{app}",
+    "StateDirectoryMode=0700",
+];
+/// A run that works in the store alone.
+pub const SAVES_STORE_PROPERTIES: [&str; 2] = [
+    "StateDirectory=ruyaos/saves/{app}",
+    "StateDirectoryMode=0700",
+];
+/// systemd's exit status of a unit whose file system view could not be made: a folder to bind is not there.
+pub const EXIT_NAMESPACE: i32 = 226;
+
+/// A run of the saves agent (ADR-067): as `user`, in that user's manager, under the name `unit`, with the sandbox of
+/// `kind`, its request on standard input and its answer piped back. `app_id` is "" for a list and for no other
+/// kind. Pure; user, unit and app are validated again.
+pub fn saves_run_command(
+    user: &str,
+    unit: &str,
+    kind: RunKind,
+    app_id: &str,
+) -> Result<Vec<String>, String> {
+    let profile = profile_of_user(user).ok_or_else(|| format!("not a profile user: {user:?}"))?;
+    if !valid_saves_unit(unit) {
+        return Err(format!("not a unit of the saves agent: {unit:?}"));
+    }
+    let app_ok = match kind {
+        RunKind::List => app_id.is_empty(),
+        RunKind::Version | RunKind::Store => valid_session_app_id(app_id),
+    };
+    if !app_ok {
+        return Err(format!("not the app of a {} run: {app_id:?}", kind.word()));
+    }
+    let row: &[&str] = match kind {
+        RunKind::List => &SAVES_LIST_PROPERTIES,
+        RunKind::Version => &SAVES_VERSION_PROPERTIES,
+        RunKind::Store => &SAVES_STORE_PROPERTIES,
+    };
+    let home = home_of(profile);
+    let row: Vec<String> = row
+        .iter()
+        .map(|p| p.replace("{home}", &home).replace("{app}", app_id))
+        .collect();
+    let hardening = PROFILE_SCAN_PROPERTIES.into_iter();
+    let hardening = hardening.filter(|p| !p.starts_with("ProtectHome="));
+    let properties: Vec<&str> = hardening
+        .chain(SAVES_PROPERTIES)
+        .chain(row.iter().map(String::as_str))
+        .collect();
+    helper_command(
+        user,
+        Output::Piped,
+        kind.time().as_secs() as u32,
+        Some(unit),
+        &properties,
+        &[],
+        &[SAVES_AGENT_PROGRAM],
+    )
+}
+
+/// The units of the saves agent that `user`'s manager has. An answer, also an empty one, says that the manager is up.
+pub fn list_saves_units_command(user: &str) -> Result<Vec<String>, String> {
+    let mut args = user_systemctl(user)?;
+    args.extend(["list-units", "--all", "--plain", "--no-legend"].map(str::to_owned));
+    args.push(format!("{SAVES_UNIT_PREFIX}*{SAVES_UNIT_SUFFIX}"));
+    Ok(args)
+}
+
+/// The units `list_saves_units_command` printed.
+pub fn saves_units(listing: &str) -> Vec<String> {
+    let names = listing.lines().filter_map(|l| l.split_whitespace().next());
+    let names = names.filter(|n| valid_saves_unit(n));
+    names.map(str::to_owned).collect()
+}
+
+/// Stops runs of the saves agent and waits until they are gone. The unit is what is stopped: without its `systemd-run`
+/// it would work on (RUY-136).
+pub fn stop_saves_command(user: &str, units: &[String]) -> Result<Vec<String>, String> {
+    let mut args = user_systemctl(user)?;
+    if units.is_empty() || !units.iter().all(|u| valid_saves_unit(u)) {
+        return Err(format!("not units of the saves agent: {units:?}"));
+    }
+    args.push("stop".to_owned());
+    args.extend(units.iter().cloned());
+    Ok(args)
+}
+
+/// Asks what a unit of the saves agent does (`saves_unit_works`).
+pub fn saves_state_command(user: &str, unit: &str) -> Result<Vec<String>, String> {
+    let mut args = user_systemctl(user)?;
+    if !valid_saves_unit(unit) {
+        return Err(format!("not a unit of the saves agent: {unit:?}"));
+    }
+    args.extend(["show", "--property=ActiveState", "--value", unit].map(str::to_owned));
+    Ok(args)
+}
+
+/// Whether the `ActiveState` that `saves_state_command` printed is that of a unit that works.
+pub fn saves_unit_works(state: &str) -> bool {
+    !matches!(state.trim(), "" | "inactive" | "failed")
 }
 
 /// How long the Steam URL forwarder's unit may run (`RuntimeMaxSec`): Steam's own command line
@@ -1255,6 +1410,7 @@ pub fn steam_url_command(user: &str, appid: &str) -> Result<Vec<String>, String>
         user,
         Output::Journal,
         STEAM_URL_RUNTIME_SECS,
+        None,
         &[],
         &run.env,
         &argv,
@@ -3868,5 +4024,179 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         );
         let at = |want: &str| P.iter().position(|p| *p == want).expect(want);
         assert!(at("SystemCallFilter=@system-service") < at("SystemCallFilter=~@network-io"));
+    }
+
+    const SAVED: &str = "org.example.Racer";
+
+    fn saves_run(kind: RunKind) -> Vec<String> {
+        let (unit, app) = match kind {
+            RunKind::List => (saves_list_unit(7), ""),
+            _ => (saves_app_unit(SAVED), SAVED),
+        };
+        saves_run_command("ruya-p2", &unit, kind, app).expect("a run")
+    }
+
+    /// RUY-146: the property rows of 08 §4.1, whole and in order, for each kind of run.
+    #[test]
+    fn a_saves_run_has_exactly_the_sandbox_of_its_kind() {
+        let home = "/var/home/ruya-p2";
+        let state = [
+            "StateDirectory=ruyaos/saves/org.example.Racer".to_owned(),
+            "StateDirectoryMode=0700".to_owned(),
+        ];
+        let list = vec![
+            format!("BindReadOnlyPaths=-{home}/.var/app"),
+            format!("BindReadOnlyPaths=-{home}/.local/state/ruyaos/saves"),
+        ];
+        let app = format!("BindReadOnlyPaths={home}/.var/app/org.example.Racer");
+        let version = [vec![app], state.to_vec()].concat();
+        let app_unit = "ruya-saves-app-org.example.Racer.service".to_owned();
+        for (kind, unit, secs, row) in [
+            (RunKind::List, saves_list_unit(7), 60, list),
+            (RunKind::Version, app_unit.clone(), 120, version),
+            (RunKind::Store, app_unit, 30, state.to_vec()),
+        ] {
+            let mut want: Vec<String> = [
+                "systemd-run",
+                "--machine=ruya-p2@.host",
+                "--user",
+                "--pipe",
+                "--wait",
+                "--quiet",
+                "--collect",
+                "--no-ask-password",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            want.push(format!("--unit={unit}"));
+            want.push(format!("--property=RuntimeMaxSec={secs}"));
+            for p in [
+                "MemoryMax=512M",
+                "TasksMax=16",
+                "NoNewPrivileges=yes",
+                "PrivateNetwork=yes",
+                "ProtectSystem=strict",
+                "PrivateTmp=yes",
+                "SystemCallFilter=@system-service",
+                "SystemCallFilter=~@network-io",
+                "MemoryDenyWriteExecute=yes",
+                "LockPersonality=yes",
+                "RestrictNamespaces=yes",
+                "CapabilityBoundingSet=",
+                "PrivatePIDs=yes",
+                "ProtectControlGroups=yes",
+                "TemporaryFileSystem=/dev/shm",
+                "ProtectHome=tmpfs",
+                "InaccessiblePaths=/var/lib/ruyaos",
+                "KillSignal=SIGKILL",
+            ] {
+                want.push(format!("--property={p}"));
+            }
+            want.extend(row.iter().map(|p| format!("--property={p}")));
+            want.extend(["--", "/usr/libexec/ruya-saves-agent"].map(str::to_owned));
+            assert_eq!(saves_run(kind), want, "{kind:?}");
+        }
+    }
+
+    /// RUY-136: `ReadOnlyPaths=` of the home does nothing in a user manager, without a word; and nothing of a run may be
+    /// written but its own store.
+    #[test]
+    fn a_saves_run_never_relies_on_read_only_paths_and_writes_its_store_alone() {
+        for kind in [RunKind::List, RunKind::Version, RunKind::Store] {
+            for arg in saves_run(kind) {
+                for refused in ["ReadOnlyPaths=", "ReadWritePaths=", "BindPaths="] {
+                    let property = arg.strip_prefix("--property=").unwrap_or_default();
+                    assert!(!property.starts_with(refused), "{kind:?}: {arg}");
+                }
+                assert!(!arg.contains(['%', '{', '}']), "{kind:?}: {arg}");
+            }
+        }
+        let writes = |kind| (saves_run(kind).iter()).any(|a| a.contains("StateDirectory="));
+        assert!(!writes(RunKind::List));
+    }
+
+    #[test]
+    fn a_saves_run_is_refused_for_anything_but_a_profile_and_an_app() {
+        let unit = saves_app_unit(SAVED);
+        for user in ["root", "ruya-", "p1", "ruya-p1;x", "ruya-p1 "] {
+            assert!(saves_run_command(user, &unit, RunKind::Store, SAVED).is_err());
+            assert!(list_saves_units_command(user).is_err(), "{user}");
+            assert!(stop_saves_command(user, std::slice::from_ref(&unit)).is_err());
+            assert!(saves_state_command(user, &unit).is_err(), "{user}");
+        }
+        for app in ["", "../x", "org.example.Racer /etc", "org.example.Racer:x"] {
+            assert!(saves_run_command("ruya-p1", &unit, RunKind::Version, app).is_err());
+            assert!(saves_run_command("ruya-p1", &unit, RunKind::Store, app).is_err());
+        }
+        assert!(saves_run_command("ruya-p1", &unit, RunKind::List, SAVED).is_err());
+        for unit in [
+            "",
+            "ruya-saves-.service",
+            "ruya-app-x.service",
+            "ruya-saves-a b.service",
+        ] {
+            assert!(saves_run_command("ruya-p1", unit, RunKind::Store, SAVED).is_err());
+            assert!(stop_saves_command("ruya-p1", &[unit.to_owned()]).is_err());
+            assert!(saves_state_command("ruya-p1", unit).is_err(), "{unit}");
+        }
+        assert!(
+            stop_saves_command("ruya-p1", &[]).is_err(),
+            "never everything"
+        );
+    }
+
+    #[test]
+    fn the_saves_units_of_a_manager_are_listed_stopped_and_looked_at_by_name() {
+        let machine = "--machine=ruya-p1@.host";
+        assert_eq!(
+            list_saves_units_command("ruya-p1").expect("list"),
+            [
+                "systemctl",
+                "--user",
+                "--no-pager",
+                machine,
+                "list-units",
+                "--all",
+                "--plain",
+                "--no-legend",
+                "ruya-saves-*.service"
+            ]
+        );
+        let listing = "ruya-saves-app-org.a.B.service loaded active running x\n\
+                       ruya-saves-list-12-3.service loaded active running x\nother.service loaded active running\n\n";
+        let units = saves_units(listing);
+        assert_eq!(
+            units,
+            [
+                "ruya-saves-app-org.a.B.service",
+                "ruya-saves-list-12-3.service"
+            ]
+        );
+        let stop = stop_saves_command("ruya-p1", &units).expect("stop");
+        assert_eq!(
+            stop[..5],
+            ["systemctl", "--user", "--no-pager", machine, "stop"]
+        );
+        assert_eq!(stop[5..], units);
+        let state = saves_state_command("ruya-p1", &units[0]).expect("state");
+        assert_eq!(
+            state[4..],
+            [
+                "show",
+                "--property=ActiveState",
+                "--value",
+                units[0].as_str()
+            ]
+        );
+        for (state, works) in [
+            ("active\n", true),
+            ("activating", true),
+            ("deactivating", true),
+            ("inactive\n", false),
+            ("failed", false),
+            ("", false),
+        ] {
+            assert_eq!(saves_unit_works(state), works, "{state:?}");
+        }
     }
 }

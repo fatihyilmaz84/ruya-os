@@ -24,6 +24,12 @@ pub fn user_of(profile_id: &str) -> String {
     format!("{USER_PREFIX}{profile_id}")
 }
 
+/// The home folder of a profile's Unix user, where `ruya-accounts` makes it ("p3" -> "/var/home/ruya-p3"). Does
+/// not check the id.
+pub fn home_of(profile_id: &str) -> String {
+    format!("/var/home/{}", user_of(profile_id))
+}
+
 /// The profile id of a Unix user name ("ruya-p3" -> "p3"); `None` for any other user (`root`,
 /// `ruya-shell`) and for a name whose id is not a valid profile id.
 pub fn profile_of_user(user: &str) -> Option<&str> {
@@ -674,6 +680,7 @@ mod tests {
     #[test]
     fn user_names_round_trip() {
         assert_eq!(user_of("p3"), "ruya-p3");
+        assert_eq!(home_of("p3"), "/var/home/ruya-p3");
         assert_eq!(profile_of_user("ruya-p3"), Some("p3"));
         assert_eq!(profile_of_user(&user_of("a_b-1")), Some("a_b-1"));
         for bad in ["root", "ruya-", "p3", "ruya-a/b", "ruya-ruya x", ""] {

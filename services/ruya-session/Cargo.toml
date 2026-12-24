@@ -19,6 +19,7 @@ async-lock = "3"  # Freeze and Thaw in the order they arrive (T-457); already in
 ruya-play-launch = { path = "../ruya-play-launch" }  # scan_in: the one runner scan (as ruya-library does since RUY-903), so Steam gets the runner the launcher would pick
 ruya-play-format = { path = "../ruya-play-format" }  # resolve::compare_versions, the one version rule
 ruya-flatpak = { path = "../ruya-flatpak" }  # the one app-id grammar and its 120 cap (RUY-973)
+ruya-saves-format = { path = "../ruya-saves-format" }  # run: the kinds of a saves run with their bounds, and the words for its end, one with ruya-saves (RUY-146)
 ruya-fs = { path = "../ruya-fs" }  # every file in a profile's home or the service's state, never through a link (RUY-911)
 ruya-vdf = { path = "../ruya-vdf" }  # the one Steam VDF reader and writer (RUY-960)
 libc = "0.2"  # signals and sockets of the X11 helper (already in the tree through ruya-update)
@@ -27,5 +28,7 @@ libc = "0.2"  # signals and sockets of the X11 helper (already in the tree throu
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # app-run's BARRIER=1 with its pipe end (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [dev-dependencies]
+ruya-saves = { path = "../ruya-saves" }  # the real service core behind the saves feed's tests (RUY-146)
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: Launch, and the saves feed's calls to the real Saves1, over a connected pair, no bus (RUY-146)

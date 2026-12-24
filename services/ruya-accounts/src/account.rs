@@ -7,7 +7,7 @@
 
 use std::ops::RangeInclusive;
 
-use ruya_ids::user_of;
+use ruya_ids::{home_of, user_of};
 use ruya_users::Passwd;
 
 /// Uids (and gids) of temporary guests. Regular profiles never get one (`REGULAR_ID_MAX`).
@@ -37,11 +37,6 @@ pub enum AccountKind {
     Regular,
     /// A temporary guest with this uid (and the same gid) from `GUEST_UIDS`.
     Guest { uid: u32 },
-}
-
-/// The home of a profile user.
-pub fn home_of(profile_id: &str) -> String {
-    format!("/var/home/{}", user_of(profile_id))
 }
 
 /// The `useradd` arguments for a profile user. A regular profile is kept below the guest range

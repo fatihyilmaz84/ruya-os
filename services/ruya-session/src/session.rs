@@ -20,11 +20,12 @@
 //! when none came within `CHILD_LAUNCH_WAIT`. Such a child has no scope to reach yet: Stop and Kill
 //! end it in the core (`stopping`, ended by the next `tick`), with no call to the OS.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::directory::ProfileDirectory;
 use crate::rom_play::PlayChoice;
+use crate::saves_runs::Trigger as SavesTrigger;
 use crate::spawner::{
     app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, StopBy,
     UnitEvent,
@@ -497,6 +498,8 @@ pub struct Session<S, D> {
     /// Platform1 is told (RUY-1099, `with_lifecycle`): the notices go here, and the deadline of a
     /// `Stop`'s save wait. `None`: nothing is told, and a `Stop` sends its SIGTERM at once.
     lifecycle: Option<(Sender<LifecycleNotice>, Duration)>,
+    /// The saves feed hears here of an app's first instance and its last one's end (`with_saves`).
+    saves: Option<Sender<SavesTrigger>>,
 }
 
 impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
@@ -521,7 +524,51 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             adopted_all: true,
             sleeping: false,
             lifecycle: None,
+            saves: None,
         }
+    }
+
+    /// The first instance of each app of a profile and the end of its last one go to `outbox` (`saves_runs`, RUY-146),
+    /// in the order they happen: sent from here, no launch comes between a change and its word.
+    pub fn with_saves(mut self, outbox: Sender<SavesTrigger>) -> Self {
+        self.saves = Some(outbox);
+        self
+    }
+
+    /// The apps of `profile` that run, are paused or start: each has an instance here, frozen or still ending too.
+    pub fn running_apps(&self, profile: &str) -> Vec<String> {
+        let own = self.instances.iter();
+        let own = own.filter(|i| i.profile == profile && i.parent.is_empty() && !i.hidden);
+        let apps: BTreeSet<&str> = own.map(|i| i.app_id.as_str()).collect();
+        apps.into_iter().map(str::to_owned).collect()
+    }
+
+    fn tell_saves(&self, trigger: SavesTrigger) {
+        if let Some(outbox) = &self.saves {
+            let _ = outbox.try_send(trigger);
+        }
+    }
+
+    fn tell_saves_started(&self, profile: &str, app_id: &str) {
+        self.tell_saves(SavesTrigger::Started {
+            profile: profile.to_owned(),
+            app: app_id.to_owned(),
+        });
+    }
+
+    /// `inst` was removed, for `reason`: the saves feed hears of it when it was the app's last one. A Steam game is not:
+    /// its files are Steam's.
+    fn tell_saves_ended(&self, inst: &Instance, reason: ExitReason) {
+        let app = &inst.app_id;
+        if inst.hidden || !inst.parent.is_empty() || self.running_apps(&inst.profile).contains(app)
+        {
+            return;
+        }
+        self.tell_saves(SavesTrigger::Ended {
+            profile: inst.profile.clone(),
+            app: app.clone(),
+            clean: reason == ExitReason::Quit,
+        });
     }
 
     /// The instances' lifecycle is told to Platform1 (RUY-1099, ADR-022): every `LifecycleNotice`
@@ -817,6 +864,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     record: None,
                     scope_gone: false,
                 });
+                self.tell_saves_started(profile, app_id);
                 // A new app of a profile with a frozen one may play: its sound must not be parked.
                 self.sync_audio(&user, false);
                 (Status::Ok, unit)
@@ -1703,6 +1751,9 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     }
                 }
             }
+            if !orphan {
+                self.tell_saves_started(profile, &inst.app_id);
+            }
             gained.push(inst.user.clone());
             units.push(inst.unit.clone());
             self.instances.push(inst);
@@ -1947,6 +1998,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             reason,
             launch_failed,
         } = why(&inst);
+        self.tell_saves_ended(&inst, reason);
         Some(Notice::Exited {
             instance: inst.unit,
             app_id: inst.app_id,
@@ -3855,6 +3907,98 @@ mod tests {
         // A further pass finds them already taken: nothing is listed twice or announced again.
         assert!(s.adopt(5_006, Instant::now(), true).is_empty());
         assert_eq!(s.list().len(), 2);
+    }
+
+    fn heard(saves: &async_channel::Receiver<SavesTrigger>) -> Vec<String> {
+        std::iter::from_fn(|| saves.try_recv().ok())
+            .map(|trigger| match trigger {
+                SavesTrigger::Started { profile, app } => format!("{profile} {app} started"),
+                SavesTrigger::Ended {
+                    profile,
+                    app,
+                    clean,
+                } => format!("{profile} {app} ended {clean}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// RUY-146: the saves feed hears of the first instance and the last end, in their order.
+    #[test]
+    fn the_saves_feed_hears_every_start_and_how_the_app_ended() {
+        let (outbox, saves) = async_channel::unbounded();
+        let mut s = session().with_saves(outbox);
+        let unit = running(&mut s);
+        let app = s.list()[0].app_id.clone();
+        let started = format!("p1 {app} started");
+        assert_eq!(heard(&saves).join(","), started);
+        assert_eq!(s.running_apps("p1"), [app.as_str()]);
+        assert_eq!(s.running_apps("p2"), Vec::<String>::new());
+        // Paused is still there.
+        assert_eq!(s.freeze(&unit, Some("p1"), Instant::now()), Status::Ok);
+        assert_eq!(s.running_apps("p1"), [app.as_str()]);
+        assert_eq!(s.thaw(&unit, Some("p1"), Instant::now()), Status::Ok);
+        // Asked to stop, and not gone yet.
+        assert_eq!(s.stop(&unit, Instant::now()), Status::Ok);
+        assert_eq!(s.running_apps("p1"), [app.as_str()]);
+        assert_eq!(heard(&saves), Vec::<String>::new());
+        s.on_event(exited(&unit, 0, false));
+        assert_eq!(s.running_apps("p1"), Vec::<String>::new());
+        // By Stop, by itself, by a crash, by a kill; and a launch right after an end comes after it.
+        for (code, signaled, clean) in [(0, false, true), (1, false, false), (9, true, false)] {
+            let unit = running(&mut s);
+            s.on_event(exited(&unit, code, signaled));
+            let ended = format!("p1 {app} ended {clean}");
+            let before = format!("p1 {app} ended true");
+            let all = heard(&saves);
+            assert_eq!(all[all.len() - 2..], [started.clone(), ended]);
+            if code == 0 {
+                assert_eq!(all[0], before, "the Stop before");
+            }
+        }
+        // A launch that is refused is none.
+        assert_eq!(
+            s.launch("org.not.Installed", "p1", 1, &[]).0,
+            Status::UnknownApp
+        );
+        assert_eq!(heard(&saves), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_steam_game_is_no_app_of_its_own_to_the_saves_feed() {
+        let (outbox, saves) = async_channel::unbounded();
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let spawner = FakeSpawner::new().with_app(STEAM_APP_ID);
+        let mut s = Session::new(spawner, dir, Vec::new()).with_saves(outbox);
+        let t0 = Instant::now();
+        assert_eq!(s.launch_steam_game("70", "p1", 1, t0).0, Status::Ok);
+        assert_eq!(s.running_apps("p1"), [STEAM_APP_ID]);
+        assert_eq!(s.tick(t0 + CHILD_LAUNCH_WAIT).len(), 1, "the game's end");
+        assert_eq!(heard(&saves), [format!("p1 {STEAM_APP_ID} started")]);
+        s.on_event(exited(&unit_name("ruya-p1", STEAM_APP_ID), 0, false));
+        assert_eq!(heard(&saves), [format!("p1 {STEAM_APP_ID} ended false")]);
+    }
+
+    /// An app that outlived a restart of this service runs; one of a profile that is gone is nobody's.
+    #[test]
+    fn an_adopted_app_runs_for_the_saves_feed() {
+        let (outbox, saves) = async_channel::unbounded();
+        let mut s = restarted().with_saves(outbox);
+        let adopted = s.adopt(5, Instant::now(), true);
+        assert!(!adopted.is_empty());
+        let want: Vec<String> = adopted
+            .iter()
+            .map(|a| format!("{} {} started", a.profile, a.app_id))
+            .collect();
+        assert_eq!(heard(&saves), want);
+        let (outbox, saves) = async_channel::unbounded();
+        let spawner = FakeSpawner::new().with_running("ruya-p9", APP, 1_000);
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let mut s = Session::new(spawner, dir, vec![]).with_saves(outbox);
+        assert!(s.adopt(5_000, Instant::now(), true).is_empty());
+        assert_eq!(s.running_apps("p9"), Vec::<String>::new());
+        s.on_event(exited(&unit_name("ruya-p9", APP), 0, false));
+        assert_eq!(heard(&saves), Vec::<String>::new());
     }
 
     fn unit_of(user: &str, app: &str) -> crate::spawner::RunningUnit {

@@ -17,6 +17,7 @@ use ruya_session::lifecycle::{
     platform_end, platform_grant, platform_notify, watch_platform, Link, NOTIFY_SLACK,
 };
 use ruya_session::profile_scan::Trigger;
+use ruya_session::saves_runs::{Gate, Trigger as SavesTrigger};
 use ruya_session::session::{LifecycleNotice, Session, SAVE_WAIT};
 use ruya_session::spawner::{
     console_env, DisplayMode, FakeSpawner, UnitEvent, PULSE_DIR, WAYLAND_DIR,
@@ -160,6 +161,33 @@ fn feed_library_of(
 ) {
 }
 
+/// The saves agent's runs for ruya-saves (ADR-067, RUY-146), on a thread of its own as the Steam reader's: system mode
+/// only, where the agent runs in the profile's manager.
+#[cfg(target_os = "linux")]
+fn feed_saves_of(
+    connection: &zbus::Connection,
+    session: &Shared,
+    saves: Option<(Arc<Gate>, Receiver<SavesTrigger>)>,
+) {
+    if let Some((gate, heard)) = saves {
+        let (connection, session) = (connection.clone(), session.clone());
+        std::thread::spawn(move || {
+            futures_lite::future::block_on(ruya_session::saves_feed::feed_saves(
+                connection, session, gate, heard,
+            ));
+        });
+    }
+}
+
+/// The agent needs a profile's systemd manager: Linux only.
+#[cfg(not(target_os = "linux"))]
+fn feed_saves_of(
+    _connection: &zbus::Connection,
+    _session: &Shared,
+    _saves: Option<(Arc<Gate>, Receiver<SavesTrigger>)>,
+) {
+}
+
 #[cfg(target_os = "linux")]
 fn system_spawner(events: Sender<UnitEvent>) -> Result<DynSpawner, Box<dyn Error>> {
     Ok(Box::new(ruya_session::systemd::SystemdSpawner::new(events)))
@@ -209,6 +237,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         // On the console each app also gets its profile's own sound server (ADR-010, T-365).
         session = session.with_wayland_dir(dir).with_pulse_dir(PULSE_DIR);
     }
+    // The saves agent's runs (`saves_runs.rs`): system mode only.
+    let saves = (!dev).then(Gate::new);
+    let gate = saves.as_ref().map(|(gate, _)| gate.clone());
+    if let Some(gate) = &gate {
+        session = session.with_saves(gate.triggers());
+    }
     let session = Arc::new(Mutex::new(session));
     // The play ledger (T-247): root-only files under /var/lib/ruya-session/usage (the unit's
     // StateDirectory); `--session` keeps them in the temporary directory.
@@ -234,7 +268,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         } else {
             zbus::connection::Builder::system()?
         };
-        let iface = SessionIface::new(session.clone(), usage.clone(), !dev);
+        let mut iface = SessionIface::new(session.clone(), usage.clone(), !dev);
+        if let Some(gate) = &gate {
+            iface = iface.with_saves(gate.clone());
+        }
         let turn = iface.freezer_turn();
         let connection = builder.serve_at(OBJECT_PATH, iface)?.build().await?;
         ruya_session::lifecycle::run(
@@ -253,6 +290,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         let settled = adopt_running(&connection, &session, &usage, !dev).await;
         connection.request_name(BUS_NAME).await?;
         feed_library_of(&connection, scans);
+        feed_saves_of(&connection, &session, saves);
+        let adopt = async {
+            adopt_late(&connection, &session, &usage, !dev, settled).await;
+            // Who runs is known now: ruya-saves may be told (`saves_runs::Trigger::Adopted`).
+            if let Some(gate) = &gate {
+                let _ = gate.triggers().try_send(SavesTrigger::Adopted);
+            }
+        };
         // A profile that leaves has its apps frozen (T-165): the watcher follows Profiles1.
         futures_lite::future::zip(
             futures_lite::future::zip(
@@ -265,10 +310,16 @@ fn run() -> Result<(), Box<dyn Error>> {
                     rx,
                     scan_tx.clone(),
                 ),
-                adopt_late(&connection, &session, &usage, !dev, settled),
+                adopt,
             ),
             futures_lite::future::zip(
-                watch_active_profile(connection.clone(), session.clone(), turn.clone(), scan_tx),
+                watch_active_profile(
+                    connection.clone(),
+                    session.clone(),
+                    turn.clone(),
+                    scan_tx,
+                    gate.clone(),
+                ),
                 futures_lite::future::zip(
                     // Before the system goes down, every app quits (RUY-888), and before it sleeps
                     // every app is frozen (ADR-051; logind, system mode).

@@ -21,6 +21,7 @@ use ruya_saves_format::answer::{App, Done, GameLine, List, Status as Word};
 use ruya_saves_format::limits::MAX_APPS;
 use ruya_saves_format::manifest::{Build, Reason};
 use ruya_saves_format::request::{Asked, Request};
+pub use ruya_saves_format::run::RunKind;
 
 use crate::catalogue::{can_be_kept, can_write, Catalogue, Changes, Game};
 use crate::jobs::{reason, Job, Jobs, Kind};
@@ -48,33 +49,6 @@ pub struct Now {
     pub at: Instant,
     /// Seconds since 1970, right or not.
     pub time: i64,
-}
-
-/// The sandbox a run gets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunKind {
-    List,
-    Version,
-    Store,
-}
-
-impl RunKind {
-    pub fn word(self) -> &'static str {
-        match self {
-            RunKind::List => "list",
-            RunKind::Version => "version",
-            RunKind::Store => "store",
-        }
-    }
-
-    /// How long it may take (08 §4.1).
-    fn time(self) -> Duration {
-        Duration::from_secs(match self {
-            RunKind::List => 60,
-            RunKind::Version => 120,
-            RunKind::Store => 30,
-        })
-    }
 }
 
 /// What came of a run.
