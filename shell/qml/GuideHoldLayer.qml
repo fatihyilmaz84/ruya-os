@@ -2,14 +2,14 @@ import QtQuick
 import RuyaShell
 
 // What a held Guide shows (RUY-2171, 02 §1.4b, 04 §5.14): the screen dims a little from the press, and after
-// `Theme.holdRingDelayMs` the Hold ring fills where the power card's first row will be. The dim stays under the open card.
+// `Theme.holdRingDelayMs` the Hold ring fills where the power card's focused row will be. The dim stays under the open card.
 // GuideHold has the time, PowerCard the place, Shell.qml says what is under it. It also takes the mouse and touch, as
 // KeyRouter and the card take the keys. Never focusable.
 Item {
     id: layer
 
     property real u: 1
-    // Where the ring stands: the power card's first row.
+    // Where the ring stands: the power card's focused row.
     property real ringX: 0
     property real ringY: 0
     // Guide is held, or the card is open.

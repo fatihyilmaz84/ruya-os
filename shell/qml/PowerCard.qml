@@ -6,7 +6,7 @@ import RuyaShell
 // divider, Switch profile: the choices of PowerChoices that this console allows. It takes every key; Guide goes to the Shell
 // before any item. The focus is on Sleep; without Sleep on Turn off, never on Restart while there is another row.
 //
-//   open()          takes the focus; the sheet and its rows grow out of the Hold ring, which stood where the first row is
+//   open()          takes the focus; the sheet and its rows grow out of the Hold ring, which stood where the focused row is
 //   chosen(id)      a row was pressed; the card stays, the Shell closes it when the choice is made
 //   covered         the question ("Turn off now?") is over it: the card gives way and comes back on the same row
 //   close(), closed(target)   `target` had the focus before; the Shell gives it back (Shell.giveBack)
@@ -44,9 +44,14 @@ FocusScope {
     readonly property real sheetWidth: 560 * u          // a literal of this component, the Options menu's (04 §5.14)
     readonly property real sheetHeight: places.height + 2 * pad
     readonly property real sheetY: Math.round((height - sheetHeight) / 2)
-    // The first row, and the Hold ring that stands at its left end before the card opens.
-    readonly property real firstRowX: marginX + pad
-    readonly property real firstRowY: sheetY + pad
+    // Where the rows begin.
+    readonly property real rowsX: marginX + pad
+    readonly property real rowsY: sheetY + pad
+    // The row that has the focus when the card opens, and the Hold ring that stands at its left end before that.
+    readonly property int startRow: Math.max(0, rows.findIndex(r => r.id === ["suspend", "poweroff", "switch"].find(id => rows.some(o => o.id === id))))
+    readonly property real ringY: rowsY + (places.tops[startRow] ?? 0)
+    // The ring's place when the card opened, which it grows from: the rows and the focus can change meanwhile.
+    property real grownFromY: 0
 
     // 0: the ring's own place and size; 1: the card's.
     property real grown: 1
@@ -77,9 +82,9 @@ FocusScope {
 
     function open() {
         returnTo = Window.activeFocusItem
-        const first = ["suspend", "poweroff", "switch"].find(id => rows.some(r => r.id === id))
-        current = Math.max(0, rows.findIndex(r => r.id === first))
+        current = startRow
         currentId = rows[current]?.id ?? ""
+        grownFromY = ringY
         appearing = true
         grown = 0                       // now, not at the animation's first step
         shown = true
@@ -141,8 +146,8 @@ FocusScope {
     Rectangle {
         id: sheet
         objectName: "powerCardSheet"
-        x: card.between(card.firstRowX, card.marginX)
-        y: card.between(card.firstRowY, card.sheetY)
+        x: card.between(card.rowsX, card.marginX)
+        y: card.between(card.grownFromY, card.sheetY)
         width: card.between(card.places.rowHeight, card.sheetWidth)
         height: card.between(card.places.rowHeight, card.sheetHeight)
         radius: card.between(card.places.rowHeight / 2, Theme.radiusL * card.u)
@@ -158,8 +163,12 @@ FocusScope {
 
     // The rows and the glide share one coordinate space, which does not move while the sheet grows.
     Item {
-        x: card.firstRowX
-        y: card.firstRowY
+        id: list
+
+        readonly property real ringY: card.grownFromY - y
+
+        x: card.rowsX
+        y: card.rowsY
 
         FocusGlide {
             id: glide
@@ -180,7 +189,7 @@ FocusScope {
                 required property var modelData
 
                 objectName: "powerCard_" + modelData.id
-                y: card.between(0, card.places.tops[index] ?? 0)
+                y: card.between(list.ringY, card.places.tops[index] ?? 0)
                 width: card.between(card.places.rowHeight, card.sheetWidth - 2 * card.pad)
                 u: card.u
                 label: modelData.label
@@ -194,13 +203,13 @@ FocusScope {
             }
         }
 
-        // The ring's glyph gives way to the first row's.
+        // The ring's glyph gives way to the focused row's.
         Icon {
             objectName: "powerCardRingGlyph"
             visible: card.grown < 1
             opacity: 1 - card.grown
             x: (card.places.rowHeight - Theme.iconM * card.u) / 2
-            y: x
+            y: list.ringY + x
             u: card.u
             name: PowerChoices.icon("poweroff")
             color: Theme.text
@@ -212,7 +221,7 @@ FocusScope {
             visible: index > 0
             opacity: card.grown
             x: Theme.spaceL * card.u
-            y: card.between(0, card.places.dividerY(index))
+            y: card.between(list.ringY, card.places.dividerY(index))
             width: Math.max(0, card.between(card.places.rowHeight, card.sheetWidth - 2 * card.pad) - 2 * x)
             height: Theme.hairlineAt(card.u)
             color: Theme.glassBorder

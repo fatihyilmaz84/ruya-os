@@ -4363,7 +4363,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>LaunchSplash</name>
     <message>
-        <location filename="../qml/LaunchSplash.qml" line="+44"/>
+        <location filename="../qml/LaunchSplash.qml" line="+43"/>
         <location line="+223"/>
         <source>Force quit</source>
         <translation>Force quit</translation>
@@ -6403,7 +6403,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+48"/>
         <source>Power</source>
         <translation>Power</translation>
     </message>
@@ -7816,7 +7816,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1031"/>
+        <location filename="../qml/Shell.qml" line="+1068"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8033,7 +8033,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+251"/>
+        <location line="+252"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -8043,7 +8043,7 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-315"/>
+        <location line="-316"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -8087,7 +8087,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+238"/>
+        <location line="+239"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>

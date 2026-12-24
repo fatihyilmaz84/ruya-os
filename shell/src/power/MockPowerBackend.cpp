@@ -15,6 +15,12 @@ void MockPowerBackend::refresh()
     QTimer::singleShot(0, this, [this, s, r, p] { emit capabilities(s, r, p); });
 }
 
+void MockPowerBackend::failOnce()
+{
+    const QString na = QStringLiteral("na");
+    QTimer::singleShot(0, this, [this, na] { emit capabilities(na, na, na); });
+}
+
 // Asynchronous like the real service, so QML behaves the same with either backend.
 void MockPowerBackend::perform(const QString &action)
 {

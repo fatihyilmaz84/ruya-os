@@ -490,7 +490,8 @@ FocusScope {
             return
         const keeper = focusKeeper()
         if (keeper) {
-            keeper.returnTo = target ?? null
+            if (keeper !== powerCard || !cardOverDialog(target))
+                keeper.returnTo = target ?? null
             return
         }
         if (target && target.visible && target.enabled)
@@ -514,9 +515,11 @@ FocusScope {
     // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
     function giveBack(target) {
         const usable = target && target.visible && target.enabled
-        if (!signedIn) {
+        if (!signedIn || setupActive) {
             if (usable)
-                target.forceActiveFocus()       // the profile picker or the setup
+                target.forceActiveFocus()
+            else
+                focusSignedOut()
             return
         }
         const under = [whosPlaying, modeConfirm, thermalPolicy.notice].find(d => d.shown && hasAncestor(target, d))
@@ -544,6 +547,36 @@ FocusScope {
             keeper.returnTo = to
         else
             to.forceActiveFocus()
+    }
+
+    // The setup's step, or the profile picker.
+    function focusSignedOut() {
+        if (setupActive)
+            setup.focusStep()
+        else
+            picker.reset()
+    }
+
+    // The power card lies over an open dialog: that stays the player's place, whatever comes to the front behind it. Not when
+    // `next`, the item that would be the place now, is in a dialog itself.
+    function cardOverDialog(next) {
+        const place = powerCard.returnTo
+        return place !== null && place.visible && place.enabled && inDialog(place) && !inDialog(next)
+    }
+
+    // While the power card is up the keys are its own, its question's or a notice's over them. What lies under it can still take
+    // the focus by itself (a dialog that closes, the PIN pad, the setup's answer): that item is then where the card gives the
+    // focus back to, and the card takes it. The one place for this; no dialog has to know the card.
+    function keepCardFocus() {
+        if (!powerCard.shown)
+            return
+        const f = Window.activeFocusItem
+        const over = [thermalPolicy.notice, modeConfirm, whosPlaying, powerConfirm, powerCard]      // from the top
+        if (over.some(o => hasAncestor(f, o)))
+            return
+        if (f !== null && f !== root && f !== Window.contentItem && !cardOverDialog(f))
+            powerCard.returnTo = f
+        over.find(o => o.shown).forceActiveFocus()
     }
 
     // Home: the place the game that was in front was started from, else the item that had focus before a page or the
@@ -584,13 +617,10 @@ FocusScope {
     function routeFocus() {
         closePowerCard()
         systemPanel.open = false
-        if (setupActive) {
-            setup.focusStep()
-        } else if (signedIn) {
+        if (signedIn && !setupActive)
             focusCurrent()
-        } else {
-            picker.reset()
-        }
+        else
+            focusSignedOut()
     }
 
     onSetupNeededChanged: {
@@ -599,6 +629,8 @@ FocusScope {
             setup.start()
         } else if (!setupNeeded && setupActive && !setup.committed) {
             setupActive = false      // a profile appeared some other way: nothing left to set up
+        } else {
+            return                   // the setup's own profile: its next step comes with the service's answer
         }
         routeFocus()
     }
@@ -699,8 +731,7 @@ FocusScope {
         return null
     }
 
-    // A hold is over: the power card opens in place of the Hub, an Options menu and a power question, over anything else. The
-    // card is up before the Hub closes, so the game stays paused.
+    // A hold is over: the power card opens in place of the Hub, an Options menu and a power question, over anything else.
     function openPowerCard() {
         const question = powerQuestion()
         if (question)
@@ -737,8 +768,11 @@ FocusScope {
     function guideDown(key, autoRepeat) {
         if (!guideFree)                     // a window under the notice still hands Guide over (RUY-2096)
             return
-        if (!guideHold.active)
-            guideOverRomDoor = romDoor.shown
+        if (!autoRepeat && !guideHold.active) {
+            if (!powerCard.shown)           // under the card the ROM door card is held already
+                guideOverRomDoor = romDoor.shown
+            Power.refresh()                 // what the card and the Hub may offer; also when nothing was allowed so far
+        }
         guideHold.press(key, autoRepeat)
     }
 
@@ -1004,7 +1038,10 @@ FocusScope {
     Connections {
         target: root.Window.window
         ignoreUnknownSignals: true
-        function onActiveFocusItemChanged() { focusCheck.restart() }
+        function onActiveFocusItemChanged() {
+            root.keepCardFocus()
+            focusCheck.restart()
+        }
         function onActiveChanged() { focusCheck.restart() }
     }
     Timer {
@@ -3937,7 +3974,7 @@ FocusScope {
     }
 
     // The performance overlay (T-469): the Hub's switch for the signed-in profile, a game in front (not Home,
-    // not a page: appOpen; not an app: frontIsGame, RUY-1856), and nothing covering it: not the Hub, the launch or closing splash, the screen
+    // not a page: appOpen; not an app: frontIsGame, RUY-1856), and nothing covering it: not the Hub, the power card, the launch or closing splash, the screen
     // saver or the dark screen. Above the game, below the toasts; the right corner also gives way to a toast.
     PerformanceReadout {
         id: perfReadout
@@ -3948,7 +3985,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         shown: root.signedIn && DeviceSettings.performanceOverlayProfiles[Profiles.activeProfile] === true
-               && root.appOpen && root.frontIsGame && !systemPanel.open && !root.launching
+               && root.appOpen && root.frontIsGame && !systemPanel.open && !powerCard.shown && !root.launching
                && !root.closingScreen && !IdleClock.covered
         rightBlocked: toasts.visibleCount > 0
     }
@@ -3988,7 +4025,8 @@ FocusScope {
                 optionsMenu.dismiss()           // Guide closes the Options menu and opens the Hub (02 §1.7)
                 if (home.shown && !root.closingScreen && !root.launching)   // a splash or the closing screen has the focus: Home's place is known
                     root.rememberHomeFocus()
-                Power.refresh()
+                if (!guideHold.active)
+                    Power.refresh()             // the press of Guide has asked already
                 present()
             } else {
                 root.focusCurrent()      // the app, else the page if one is open, else Home
@@ -4047,8 +4085,8 @@ FocusScope {
         anchors.fill: parent
         z: 25.5
         u: root.u
-        ringX: powerCard.firstRowX
-        ringY: powerCard.firstRowY
+        ringX: powerCard.rowsX
+        ringY: powerCard.ringY
         active: guideHold.active || powerCard.shown
         dims: !systemPanel.open && !optionsMenu.shown && !root.closingScreen && !powerConfirm.shown
         ringShown: root.guideRing

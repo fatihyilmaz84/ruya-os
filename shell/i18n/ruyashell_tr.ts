@@ -4336,7 +4336,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>LaunchSplash</name>
     <message>
-        <location filename="../qml/LaunchSplash.qml" line="+44"/>
+        <location filename="../qml/LaunchSplash.qml" line="+43"/>
         <location line="+223"/>
         <source>Force quit</source>
         <translation>Zorla kapat</translation>
@@ -6363,7 +6363,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+48"/>
         <source>Power</source>
         <translation>Güç</translation>
     </message>
@@ -7766,7 +7766,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1031"/>
+        <location filename="../qml/Shell.qml" line="+1068"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7983,7 +7983,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+251"/>
+        <location line="+252"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -7993,7 +7993,7 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-315"/>
+        <location line="-316"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -8037,7 +8037,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+238"/>
+        <location line="+239"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>

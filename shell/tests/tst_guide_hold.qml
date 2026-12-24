@@ -457,7 +457,7 @@ Item {
             verify(!ring().visible, "the ring does not come after the release")
         }
 
-        function test_the_ring_fills_where_the_first_row_will_be() {
+        function test_the_ring_fills_where_the_focused_row_will_be() {
             start()
             const u = tc.shell.height / 1080
             verify(find("hintBar").hints.length > 0)
@@ -476,7 +476,7 @@ Item {
             tryVerify(() => hubReady() && find("hintBar").hints.length > 0, 2000)
         }
 
-        // Without Sleep the card is a row shorter (04 §5.14 "Height": y 398).
+        // Without Sleep the card is a row shorter (04 §5.14 "Height": y 398) and the focus is on its second row, Turn off.
         function test_the_ring_follows_the_number_of_rows() {
             host.width = 1920
             host.height = 1080
@@ -485,7 +485,7 @@ Item {
             compare(ring().y, 372)
             Power.mockSetCapabilities("no", "yes", "yes")
             tryVerify(() => !Power.canSuspend)
-            compare(ring().y, 414)
+            compare(ring().y, 398 + 16 + 76 + 8)
         }
 
         function test_there_is_never_a_second_dim_data() {

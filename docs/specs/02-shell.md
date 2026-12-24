@@ -445,10 +445,10 @@ The owner chose the function ("Power card") and approved the canvas ("Yes, build
 |---|---|
 | press | the game pauses (the Hub's Freeze, `HubPause`) and the screen dims a little (`menuDim`); nothing else opens |
 | release before `guideHoldMs` | Ruya Hub opens, on its Apps tab |
-| 200 ms (`holdRingDelayMs`) | the Hold ring appears where the card's first row will be, and fills |
+| 200 ms (`holdRingDelayMs`) | the Hold ring appears where the card's focused row will be (the first row, or Turn off without Sleep), and fills |
 | 800 ms (`guideHoldMs`) | the ring becomes the power card; the release then does nothing |
 
-The game pauses as under the Hub (not when the pause setting is off). The dim comes with the press everywhere the card can open; where a short press does nothing, it goes again on release. With the Hub or the card open, Guide acts on release: a short press closes it, a hold over the Hub replaces it with the card (no second dim; the ring lies on the Hub's scrim where the card's first row will be), a hold over the card does nothing. Over the Hub its panel slides out when the ring appears, since a release and a full hold both end the Hub; the scrim stays under the ring. An open Options menu closes at `guideHoldMs`, or on release as the Hub opens.
+The game pauses as under the Hub (not when the pause setting is off). The dim comes with the press everywhere the card can open; where a short press does nothing, it goes again on release. With the Hub or the card open, Guide acts on release: a short press closes it, a hold over the Hub replaces it with the card (no second dim; the ring lies on the Hub's scrim where the card's focused row will be), a hold over the card does nothing. Over the Hub its panel slides out when the ring appears, since a release and a full hold both end the Hub; the scrim stays under the ring. An open Options menu closes at `guideHoldMs`, or on release as the Hub opens.
 
 **Other buttons during the hold** are swallowed, never queued for the game. A row acts only on an A **pressed after** `guideHoldMs`: an A already held must not choose Sleep.
 
@@ -469,12 +469,13 @@ The game pauses as under the Hub (not when the pause setting is off). The dim co
 
 **As built: the card (RUY-2117).** `PowerCard.qml` draws it and has its focus and keys; `Shell.qml` opens it and does what a row means (`choosePower`, which the Hub's power choices use too). `PowerChoices.qml` is the one list of what this console allows, with the names and glyphs.
 - **Pause:** the card counts as an overlay (`overlayUp()`) from before the Hub closes, so a hold over the Hub sends no Thaw. A Resume from the card is not timed as the Hub's.
-- **Focus:** the card remembers what had the focus (`returnTo`) and gives it back; a game that came to the front meanwhile gets it instead (`focusCurrent`). Over the Hub or an Options menu it is what lay under those. The notification sheet of the Hub goes with the Hub.
+- **Focus:** the card remembers what had the focus (`returnTo`) and gives it back; a game that came to the front meanwhile gets it instead (`focusCurrent`). What lies under the card can still take the focus by itself (a dialog that closes, the PIN pad when the screen saver starts, the setup when its answer comes): that item is then where the card gives the focus back to, and the card, its question or the notice over it keeps the keys (`Shell.keepCardFocus`, one rule for all). A dialog that is still open stays that place when a window comes or goes behind it. With nobody signed in and that place gone, the picker or the setup's step gets the focus. Over the Hub or an Options menu it is what lay under those. The notification sheet of the Hub goes with the Hub.
+- **What is allowed** is asked again on every press of Guide (`Power.refresh()`, three calls to logind that nothing waits for), so an answer that failed at the start is put right. The Hub it opens does not ask a second time.
 - **No row at all** (nobody signed in and logind allows nothing): no ring and no card. If only Restart is left it has the focus, being the only row.
 - **The rows change while it is open** (logind's answer comes late): the focus stays on its action; if that row goes, on the row now at its place, but not on Restart.
 - **The question** lies over the card, which fades out and comes back on the same row. The power question of the Power page and of Settings is cancelled by a hold in the same way.
 - **Sleep over a game** opens the Hub before the card goes: no Thaw between.
-- **Play time and idle:** as under the Hub, the ledger does not count and the app's idle inhibitor does not hold while the card is open.
+- **Play time, idle and the performance overlay:** as under the Hub, the overlay is hidden, the ledger does not count and the app's idle inhibitor does not hold while the card is open.
 
 Compared with today a short press costs the time the button is down (about 100 ms on a tap; an estimate, to be measured on the Dell), and the pause and the dim answer in that time. Opening only on release leaves that time empty; a Hub that turns into the card still flashes on every hold. 800 ms is to be tried on the Dell beside 600 and 1000. It must stay well below 3 s: **the 8BitDo Ultimate pads switch themselves off after 3 s on this button, Xbox pads after about 6 s, PlayStation pads after 10 to 15 s** (the makers' manuals for 8BitDo, reports for the other two; the Switch Pro is not known).
 
@@ -498,7 +499,7 @@ Compared with today a short press costs the time the button is down (about 100 m
 - **Not over** "Keep this resolution?", the heat notice and the closing screen; under the screen saver or the dark screen the press only wakes, as every first input does.
 - **Every profile, a guest and a child too, sees every row.** The console's own power button does the same.
 - **Whose hold:** the pad that navigates (06 §11.3) and the keyboard's Super. Another player's Guide keeps what it does today.
-- **The pad goes away** while the ring or the card is up: it closes; over an app the Hub opens over the paused game, as for any lost seat-1 pad.
+- **The pad goes away** while the ring or the card is up: it closes; over an app the Hub opens over the paused game, as for any lost seat-1 pad. With nobody signed in the card stays: no pad has a seat yet, and any pad can close it.
 - **A pad without a seat** presses a button while the card is up: the card stays; "Who's playing?" comes after it closes.
 
 **Not in the card:** turning off only the controller. On most pads holding on does it already, and idle pads switch off by themselves. A row for it belongs in Settings > Controllers and the Hub's Controllers tab.

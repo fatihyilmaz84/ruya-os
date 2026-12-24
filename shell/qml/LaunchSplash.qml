@@ -36,7 +36,6 @@ FocusScope {
     // Force quit was asked and the end has not come yet (RUY-736): "Force quitting <title>…", nothing to press.
     property bool killing: false
     readonly property bool offersForceQuit: closing && stuck
-    // Keys the shell keeps for itself (Guide): a function key -> bool.
 
     // What the hint bar says while the splash is up: nothing to press until it offers Close (a launch)
     // or Force quit (closing).

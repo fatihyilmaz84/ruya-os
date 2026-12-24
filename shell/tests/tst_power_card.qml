@@ -75,6 +75,7 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.reducedMotion = false
+            DeviceSettings.setPerformanceOverlay("p2", false)
             Thermal.mockReset()
             Power.mockReset()
             Session.mockWake()
@@ -213,6 +214,32 @@ Item {
             tryVerify(() => !card().shown && focusItem() === on, 2000, "not " + focusItem())
         }
 
+        // logind did not answer at the start; the press of Guide asks again. At the picker there was no row at all until then.
+        function test_the_press_asks_again_what_is_allowed_data() { return [{ tag: "picker" }, { tag: "Home" }] }
+        function test_the_press_asks_again_what_is_allowed(data) {
+            if (data.tag === "Home")
+                start()
+            else
+                startAtPicker()
+            Power.mockFailOnce()
+            tryVerify(() => ids().join(" ") === (data.tag === "Home" ? "switch" : ""))
+            holdGuide()
+            compare(ids().slice(0, 3), ["suspend", "restart", "poweroff"])
+            compare(card().currentId, "suspend")
+        }
+        // Rows that come after the card opened leave the focus on its row.
+        function test_rows_that_come_late_leave_the_focus() {
+            start()
+            Power.mockSetCapabilities("no", "no", "yes")
+            tryVerify(() => ids().length === 2)
+            holdGuide()
+            compare(card().currentId, "poweroff")
+            Power.mockSetCapabilities("yes", "yes", "yes")
+            tryVerify(() => ids().length === 4)
+            compare(card().currentId, "poweroff")
+            compare(card().current, 2)
+        }
+
         // Every profile sees every row: Sam has the guest role, Ada is standard.
         function test_a_guest_profile_sees_every_row() {
             startAtPicker()
@@ -251,26 +278,37 @@ Item {
             tryCompare(findChild(c, "powerCardGlide"), "width", 528)
         }
 
-        // The Hold ring stands where the first row's left end is, and the sheet grows out of it.
-        function test_the_card_grows_out_of_the_ring() {
+        // The Hold ring stands where the focused row's left end is, and the sheet and its rows grow out of it.
+        function test_the_card_grows_out_of_the_ring_data() {
+            return [{ tag: "on Sleep", can: "yes", row: "suspend" }, { tag: "on Turn off", can: "no", row: "poweroff" }]
+        }
+        function test_the_card_grows_out_of_the_ring(data) {
             Theme.motionFactor = 1.0          // the subject is the motion
             start()
+            Power.mockSetCapabilities(data.can, "yes", "yes")
+            tryCompare(Power, "canSuspend", data.can === "yes")
             guideDown()
             tryVerify(() => find("guideHoldRing").visible, 2000)
             const ring = find("guideHoldRing")
             const at = Qt.point(ring.x, ring.y)
             const sheet = find("powerCardSheet")
-            const row = find("powerCard_suspend")
+            const row = find("powerCard_" + data.row)
+            const glyph = find("powerCardRingGlyph")
             let first = null                  // the card in the moment it opens
             card().shownChanged.connect(() => {
                 if (first === null)
-                    first = { grown: card().grown, width: sheet.width, at: row.mapToItem(tc.shell, 0, 0) }
+                    first = { grown: card().grown, width: sheet.width, at: row.mapToItem(tc.shell, 0, 0),
+                              sheet: sheet.mapToItem(tc.shell, 0, 0), glyph: glyph.mapToItem(tc.shell, 0, 0) }
             })
             tryVerify(() => card().shown, 2000)
             compare(card().opacity, 1, "it is there at once")
             compare(first.grown, 0)
             fuzzyCompare(first.width, ring.width, 0.01, "as small as the ring")
-            compare(first.at, at, "the first row's left end is the ring")
+            compare(first.at, at, "the focused row's left end is the ring")
+            compare(first.sheet, at)
+            fuzzyCompare(first.glyph.x - at.x, first.glyph.y - at.y, 0.01, "its glyph is in the ring's middle")
+            verify(first.glyph.y > at.y && first.glyph.y < at.y + ring.height / 2)
+            verify(find("powerCard_" + data.row).focused)
             tryVerify(() => find("powerCardGlide").active)
             tryCompare(sheet, "width", card().sheetWidth)
             compare(row.mapToItem(tc.shell, 0, 0), at)
@@ -595,6 +633,103 @@ Item {
             compare(find("pinPad").entered, "12", "with what was typed")
         }
 
+        // ---- what lies under the card takes the focus by itself ----------------------------------------------------
+
+        // The keys are still the card's, and Back goes to `back()`.
+        function verifyTheCardKeeps(back) {
+            wait(50)
+            verify(ready(), "the card has the focus, not " + focusItem())
+            const on = card().current
+            keyClick(Qt.Key_Down)
+            compare(card().current, on + 1, "Down moves on the card")
+            keyClick(Qt.Key_Escape)
+            verify(!card().shown)
+            tryVerify(() => back(), 2000, "not " + focusItem())
+        }
+        // The screen saver closes the PIN pad.
+        function test_the_saver_closes_the_pin_pad_under_the_card() {
+            startAtPicker()
+            find("pinPad").open(Profiles.profiles.find(p => p.hasPin))
+            tryVerify(() => find("pinPad").activeFocus, 2000)
+            holdGuide()
+            IdleClock.saverStarted()
+            tryVerify(() => !find("pinPad").shown)
+            verifyTheCardKeeps(() => find("profileList").activeFocus)
+        }
+        function test_a_dialog_closes_under_the_card_data() { return [{ tag: "card", asks: false }, { tag: "its question", asks: true }] }
+        function test_a_dialog_closes_under_the_card(data) {
+            start()
+            const dialog = createTemporaryObject(dialogComponent, find("modalLayer"))
+            dialog.open("custom")
+            holdGuide()
+            if (data.asks) {
+                choose("restart")
+                tryVerify(() => findChild(question(), "powerCancel").activeFocus, 2000)
+            }
+            dialog.close()
+            wait(50)
+            if (data.asks) {
+                verify(question().activeFocus, "the question keeps the keys, not " + focusItem())
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => ready(), 2000, "after the question, not " + focusItem())
+            }
+            verifyTheCardKeeps(() => find("homePlay").activeFocus)
+        }
+        // A window that comes or goes behind a dialog does not change where Back goes: the dialog is still on top.
+        function test_a_window_changes_under_a_dialog_and_the_card() {
+            start()
+            playRacer()
+            const dialog = createTemporaryObject(dialogComponent, find("modalLayer"))
+            dialog.open("custom")
+            const on = focusItem()
+            holdGuide()
+            const second = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
+            tc.shell.addApp(second, "p2")
+            second.forceActiveFocus()           // as a window that takes the focus by itself
+            wait(50)
+            verify(ready(), "not " + focusItem())
+            tc.shell.removeApp(second)
+            wait(50)
+            verify(ready(), "not " + focusItem())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => focusItem() === on, 2000, "back on the dialog, not " + focusItem())
+        }
+        // What had the focus is gone and nobody is signed in: the picker has the keys.
+        function test_back_goes_to_the_picker_when_its_place_is_gone() {
+            startAtPicker()
+            find("pinPad").open(Profiles.profiles.find(p => p.hasPin))
+            tryVerify(() => find("pinPad").activeFocus, 2000)
+            holdGuide()
+            find("pinPad").shown = false
+            tryVerify(() => !find("pinPad").visible, 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("profileList").activeFocus, 2000, "not " + focusItem())
+        }
+
+        // A repeat of Guide, or a tap that closes the card, does not make it forget the ROM door card under it.
+        function test_a_guide_repeat_keeps_the_hint_over_a_rom_door_card() {
+            start()
+            playRacer()
+            tc.shell.guideOverRomDoor = true
+            card().open()
+            guideDown()
+            keySender.press(tc.shell.Window.window, Qt.Key_HomePage, true)
+            verify(tc.shell.guideOverRomDoor)
+            compare(hints(), "accept Select|back Back")
+            guideUp()
+        }
+
+        function test_the_performance_readout_goes_under_the_card() {
+            start()
+            playRacer()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            tryVerify(() => find("perfOverlay").shown, 2000)
+            holdGuide()
+            verify(!find("perfOverlay").shown)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("perfOverlay").shown, 2000)
+        }
+
         // The game goes on starting under the card and is paused as its window comes.
         function test_over_a_launch() {
             start()
@@ -690,10 +825,13 @@ Item {
 
         // ---- hints over a game (04 §5.14) ------------------------------------------------------------------------
 
-        function test_the_hints_over_a_game_are_dark_on_every_theme() {
-            DeviceSettings.theme = "daylight"
+        function test_the_hints_over_a_game_are_dark_on_every_theme_data() {
+            return ["dreamglass", "midnight", "aurora", "ember", "daylight"].map(t => ({ tag: t }))
+        }
+        function test_the_hints_over_a_game_are_dark_on_every_theme(data) {
+            DeviceSettings.theme = data.tag
             start()
-            tryVerify(() => Qt.colorEqual(Theme.background, Themes.byKey("daylight").background), 5000)
+            tryVerify(() => Qt.colorEqual(Theme.background, Themes.byKey(data.tag).background), 5000)
             playRacer()
             holdGuide()
             const bar = find("hintBar")
@@ -724,6 +862,8 @@ Item {
                     add(scene, "dreamglass", lang, 1080)
             for (const h of [1080, 720])
                 add("launch", "daylight", "en", h)
+            add("launch", "dreamglass", "en", 1080)
+            add("game", "midnight", "en", 1080)
             add("hub-hold", "dreamglass", "en", 1080)
             return out
         }
