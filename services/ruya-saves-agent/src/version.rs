@@ -163,6 +163,10 @@ fn attempt<S: Store>(
     if game.moving {
         return Err(Stop::Changed);
     }
+    // A version without the slots that were not seen would say that the player removed them.
+    if game.unreadable {
+        return Err(Stop::With(Status::Unreadable));
+    }
     if game.too_large {
         return Err(Stop::With(Status::TooLarge));
     }
@@ -285,7 +289,7 @@ fn fill<S: Store>(
     // The second look: the same files, none written, replaced, added or gone since the first. What it
     // sees is no older than every copy, so equal looks mean that the copies are of one moment.
     let after = look_again(app, wanted.app, game.game.as_deref(), now.clock);
-    if after.is_none_or(|after| after.moving || after.sources != game.sources) {
+    if after.is_none_or(|after| after.moving || after.unreadable || after.sources != game.sources) {
         return Err(Stop::Changed);
     }
     let mut manifest = Manifest {

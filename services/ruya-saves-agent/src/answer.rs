@@ -21,6 +21,8 @@ pub enum Status {
     Empty,
     /// Above 1 GiB, or more files than are walked.
     TooLarge,
+    /// A folder of the game cannot be read: what is in it is not known to be gone.
+    Unreadable,
     /// The files changed twice while they were copied.
     Changed,
     /// No slot of the game is whole.
@@ -103,6 +105,8 @@ pub struct GameLine<'a> {
     /// Something differs from its newest version, or it has none.
     pub changed: bool,
     pub too_large: bool,
+    /// A folder of the game cannot be read: it gets no version.
+    pub unreadable: bool,
     pub states_left_out: bool,
     pub slots: Vec<Slot<'a>>,
 }
@@ -191,6 +195,7 @@ impl<'a> GameLine<'a> {
             changed_at: newest.unwrap_or(0).div_euclid(1_000_000_000),
             changed,
             too_large: game.too_large,
+            unreadable: game.unreadable,
             states_left_out: game.states_left_out,
             slots: game.slots.iter().map(Slot::new).collect(),
         }

@@ -38,6 +38,10 @@ struct Inner {
     copy_fails: Option<ErrorKind>,
     /// A manifest's write fails after its rename, as when the flush of its folder does.
     write_fails: bool,
+    /// The disk has no room for a manifest.
+    full: bool,
+    /// Nothing below this path can be removed.
+    stuck: Option<String>,
     space: Space,
     ids: u8,
 }
@@ -67,6 +71,8 @@ impl FakeStore {
                 after_copy: None,
                 copy_fails: None,
                 write_fails: false,
+                full: false,
+                stuck: None,
                 space: Space {
                     size: 1_000 * GIB,
                     free: 500 * GIB,
@@ -100,6 +106,16 @@ impl FakeStore {
 
     pub fn copies_fail(self, with: ErrorKind) -> FakeStore {
         self.inner().copy_fails = Some(with);
+        self
+    }
+
+    pub fn full(self) -> FakeStore {
+        self.inner().full = true;
+        self
+    }
+
+    pub fn stuck_at(self, path: &str) -> FakeStore {
+        self.inner().stuck = Some(path.to_owned());
         self
     }
 
@@ -214,6 +230,9 @@ impl Store for FakeStore {
 
     fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
         self.step()?;
+        if self.inner().full {
+            return Err(ErrorKind::StorageFull.into());
+        }
         let half = format!("{path}.tmp");
         self.seen.file(&half, &bytes[..bytes.len() / 2]);
         self.step()?;
@@ -237,6 +256,10 @@ impl Store for FakeStore {
         for (at, _) in self.seen.nodes().iter().rev() {
             if at == path || at.starts_with(&below) {
                 self.step()?;
+                let stuck = self.inner().stuck.clone();
+                if stuck.is_some_and(|stuck| at.starts_with(&stuck)) {
+                    return Err(io::Error::other("an I/O error"));
+                }
                 self.seen.take_away(at);
             }
         }

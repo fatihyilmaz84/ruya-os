@@ -281,6 +281,65 @@ mod linux {
         assert_eq!(lines[0]["left_out"]["unreadable"], true);
     }
 
+    /// Closes a folder to its owner, and opens it again so that the test's folder can be removed.
+    struct Closed(PathBuf);
+
+    impl Closed {
+        fn new(path: PathBuf) -> Closed {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("chmod");
+            Closed(path)
+        }
+    }
+
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    /// (Not as root, whom no mode keeps out.)
+    #[test]
+    fn a_game_whose_saves_cannot_be_read_gets_no_version() {
+        let home = Home::with_app();
+        let slot = |kind: &str, n: u32| {
+            let data = format!("write {n}");
+            let sha256 = ruya_play_format::sha256_hex(data.as_bytes());
+            let size = data.len();
+            let write = format!(r#"{{"n":{n},"saved_at":5,"size":{size},"sha256":"{sha256}""#);
+            let compat = if kind == "states" {
+                r#","compat":"core-1""#
+            } else {
+                ""
+            };
+            let json = format!(r#"{{"format":1,"current":{write}{compat}}}}}"#);
+            home.file(&format!("data/{kind}/main/one/data-{n}"), data.as_bytes());
+            home.file(&format!("data/{kind}/main/one/slot.json"), json.as_bytes());
+        };
+        slot("saves", 1);
+        slot("states", 1);
+        let request = format!(
+            r#"{{"verb":"version","app":"{APP}","reason":"kept","game":"main","others":0,"clock_trusted":true}}"#
+        );
+        let answer = home.ask(&request);
+        assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
+        assert_eq!(
+            answer["versions"][0]["slots"].as_array().map(Vec::len),
+            Some(2)
+        );
+        for folder in ["data/saves/main", "data/saves"] {
+            let _closed = Closed::new(home.app().join(folder));
+            slot("states", 2);
+            let answer = home.ask(&request);
+            assert_eq!(
+                answer["made"][0]["status"], "unreadable",
+                "{folder}: {answer}"
+            );
+            assert_eq!(answer["left_out"]["unreadable"], true);
+        }
+        let answer = home.ask(&request);
+        assert_eq!(answer["made"][0]["status"], "ok", "{answer}");
+    }
+
     #[test]
     fn no_link_is_followed_in_the_store() {
         let home = Home::with_app();

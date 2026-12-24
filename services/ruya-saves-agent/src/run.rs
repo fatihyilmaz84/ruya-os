@@ -1,6 +1,7 @@
 //! The verbs (08 §3.1 to §3.3): `list` over every app of the profile, and the ones that write to the
 //! store of one app.
 
+use std::collections::BTreeSet;
 use std::io;
 
 use serde::Serialize;
@@ -209,7 +210,7 @@ fn written<S: Store>(
     }
     let versions = &mut found;
     if all {
-        date_deletes(store, id, versions, now)?;
+        date_deletes(store, id, versions, now);
     }
     let mut left_out = LeftOut::default();
     let written = match request {
@@ -259,7 +260,7 @@ fn written<S: Store>(
             Written {
                 status,
                 made,
-                cleared: clear(store, versions, now, None)?,
+                cleared: clear(store, id, versions, now, None)?,
             }
         }
         Request::SetKept { version, kept, .. } => {
@@ -279,7 +280,7 @@ fn written<S: Store>(
             Status::Ok.into()
         }
         Request::Trim { others, .. } => Written {
-            cleared: clear(store, versions, now, Some(*others))?,
+            cleared: clear(store, id, versions, now, Some(*others))?,
             ..Status::Ok.into()
         },
     };
@@ -288,49 +289,61 @@ fn written<S: Store>(
 }
 
 /// The first run whose clock is right gives every delete of an unknown time the present, so that its 30
-/// days start now.
-fn date_deletes<S: Store>(
+/// days start now. One that cannot be written (a full disk) stays undated, so it is not cleared for its age,
+/// and the next run tries again: the player must be able to make room meanwhile.
+fn date_deletes<S: Store>(store: &S, app: &str, versions: &mut Vec<Stored>, now: &Now) {
+    let Some(present) = now.known() else {
+        return;
+    };
+    let entries: Vec<_> = versions.iter().filter_map(Stored::entry).collect();
+    for id in retention::undated(&entries, present) {
+        let dated = store::mark(store, app, &id, |m| m.time = Some(present));
+        if let Err(NotMarked::Io(e)) = dated {
+            eprintln!("ruya-saves-agent: {app}: {id}: {:?}", e.to_string());
+        }
+        store::read_again(store, app, versions, &id);
+    }
+}
+
+/// The count of §3.3 over the app's `versions`, which lose what it clears. With the bytes of the other
+/// apps' versions (`trim`) also the room that is missing. A version that cannot be removed stays and is
+/// counted no more, so that others make the room.
+fn clear<S: Store>(
     store: &S,
     app: &str,
     versions: &mut Vec<Stored>,
     now: &Now,
-) -> io::Result<()> {
-    let Some(present) = now.known() else {
-        return Ok(());
-    };
-    let entries: Vec<_> = versions.iter().filter_map(Stored::entry).collect();
-    for id in retention::undated(&entries, present) {
-        match store::mark(store, app, &id, |m| m.time = Some(present)) {
-            Err(NotMarked::Io(e)) => return Err(e),
-            // Still undated, so nothing is cleared for its age.
-            _ => store::read_again(store, app, versions, &id),
-        }
-    }
-    Ok(())
-}
-
-/// The count of §3.3 over the app's `versions`, which lose what it clears. With the bytes of the other
-/// apps' versions (`trim`) also the room that is missing.
-fn clear<S: Store>(
-    store: &S,
-    versions: &mut Vec<Stored>,
-    now: &Now,
     others: Option<u64>,
 ) -> io::Result<Vec<String>> {
-    let entries: Vec<_> = versions.iter().filter_map(Stored::entry).collect();
-    let need = match others {
-        None => 0,
-        Some(others) => {
-            let own = entries
-                .iter()
-                .fold(0u64, |sum, e| sum.saturating_add(e.bytes));
-            over(store, own, others)?
+    let mut cleared = Vec::new();
+    let mut stuck: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let mut entries: Vec<_> = versions.iter().filter_map(Stored::entry).collect();
+        for entry in &mut entries {
+            entry.kept |= stuck.contains(&entry.id);
         }
-    };
-    let gone = retention::clear(&entries, now.known(), now.day, need);
-    for id in &gone {
-        store::remove(store, id)?;
+        let need = match others {
+            None => 0,
+            Some(others) => {
+                let bytes = entries.iter().map(|e| e.bytes);
+                over(store, bytes.fold(0, u64::saturating_add), others)?
+            }
+        };
+        let gone = retention::clear(&entries, now.known(), now.day, need);
+        let known = stuck.len();
+        for id in gone {
+            if let Err(e) = store::remove(store, &id) {
+                eprintln!("ruya-saves-agent: {app}: {id}: {:?}", e.to_string());
+            }
+            if store::is_gone(store, &id) {
+                versions.retain(|v| v.id != id);
+                cleared.push(id);
+            } else {
+                stuck.insert(id);
+            }
+        }
+        if stuck.len() == known {
+            return Ok(cleared);
+        }
     }
-    versions.retain(|v| !gone.contains(&v.id));
-    Ok(gone)
 }

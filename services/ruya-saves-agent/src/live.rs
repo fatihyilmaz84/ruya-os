@@ -93,8 +93,11 @@ pub struct Game {
     pub bytes: u64,
     /// Saves and states together are too big: a version takes the saves.
     pub states_left_out: bool,
-    /// Too big for a version, or a block with more files than are looked at.
+    /// Too big for a version, or it has more files than are looked at, or a block that cannot be read
+    /// whole.
     pub too_large: bool,
+    /// A folder of the game cannot be read, so slots may be there that nobody saw.
+    pub unreadable: bool,
     /// Its slots beyond the app's limit, which were not looked at.
     pub more_slots: Vec<SlotName>,
     /// Something went away while it was looked at: this is no moment of it.
@@ -140,7 +143,7 @@ pub fn look<F: Files>(files: &F, app: &str, clock: Clock) -> Live {
     let mut names = BTreeSet::new();
     for kind in SlotKind::ALL {
         let folder = join(Root::Data.folder(), kind.folder());
-        names.extend(look.folders(&folder, valid_game));
+        names.extend(look.folders(&folder, valid_game).names);
     }
     let mut games = Vec::new();
     for name in names {
@@ -161,8 +164,9 @@ pub fn look<F: Files>(files: &F, app: &str, clock: Clock) -> Live {
         }
         games.push(game);
     }
-    if games.is_empty() {
-        games.extend(look.block(app, clock));
+    if games.iter().all(|game| game.slots.is_empty()) {
+        // No slot was seen. A folder that cannot be read is a part of the block that cannot.
+        games = look.block(app, clock).into_iter().collect();
     }
     Live {
         games,
@@ -180,6 +184,22 @@ pub fn look_at<F: Files>(files: &F, app: &str, game: Option<&str>, clock: Clock)
     Live {
         games: found.into_iter().collect(),
         left_out: look.left_out,
+    }
+}
+
+/// The names in a folder, sorted.
+#[derive(Default)]
+struct Names {
+    names: Vec<String>,
+    /// There are more than may be looked at.
+    truncated: bool,
+    /// The folder or an entry of it could not be read, or the folder is a link.
+    unreadable: bool,
+}
+
+impl Names {
+    fn all(&self) -> bool {
+        !self.truncated && !self.unreadable
     }
 }
 
@@ -201,26 +221,31 @@ impl<'a, F: Files> Look<'a, F> {
         }
     }
 
-    /// The names in `folder`, sorted, and whether that is all of them; none when it is not there. A
-    /// link is not followed.
-    fn names(&mut self, folder: &str) -> (Vec<String>, bool) {
+    /// The names in `folder`; none when it is not there. A link is not followed.
+    fn names(&mut self, folder: &str) -> Names {
         let listed = match self.files.kind(folder) {
-            Ok(None) => return (Vec::new(), true),
+            Ok(None) => return Names::default(),
             Ok(Some(Kind::Dir)) => self.files.list(folder, self.entries, &|| false).ok(),
             _ => None,
         };
         let Some(mut listing) = listed else {
             if self.is_gone(folder) {
-                return (Vec::new(), true);
+                return Names::default();
             }
             self.left_out.unreadable = true;
-            return (Vec::new(), false);
+            return Names {
+                unreadable: true,
+                ..Names::default()
+            };
         };
         self.left_out.files |= listing.truncated;
         self.entries = (self.entries).saturating_sub(listing.names.len() + listing.skipped);
         listing.names.sort();
-        let all = !listing.truncated && listing.skipped == 0;
-        (listing.names, all)
+        Names {
+            names: listing.names,
+            truncated: listing.truncated,
+            unreadable: listing.skipped > 0,
+        }
     }
 
     fn is_gone(&self, path: &str) -> bool {
@@ -228,11 +253,20 @@ impl<'a, F: Files> Look<'a, F> {
     }
 
     /// The names in `folder` that `valid` takes and that are folders themselves.
-    fn folders(&mut self, folder: &str, valid: impl Fn(&str) -> bool) -> Vec<String> {
-        let (mut names, _) = self.names(folder);
-        let is_folder = |name: &str| self.files.kind(&join(folder, name)).ok().flatten();
-        names.retain(|name| valid(name) && is_folder(name) == Some(Kind::Dir));
-        names
+    fn folders(&mut self, folder: &str, valid: impl Fn(&str) -> bool) -> Names {
+        let mut found = self.names(folder);
+        found.names.retain(|name| {
+            valid(name)
+                && match self.files.kind(&join(folder, name)) {
+                    Ok(kind) => kind == Some(Kind::Dir),
+                    Err(_) => {
+                        found.unreadable = true;
+                        false
+                    }
+                }
+        });
+        self.left_out.unreadable |= found.unreadable;
+        found
     }
 
     fn game(&mut self, name: &str) -> Option<Game> {
@@ -243,7 +277,10 @@ impl<'a, F: Files> Look<'a, F> {
         let mut states = Vec::new();
         for kind in SlotKind::ALL {
             let folder = join(&join(Root::Data.folder(), kind.folder()), name);
-            for slot in self.folders(&folder, valid_slot) {
+            let slots = self.folders(&folder, valid_slot);
+            game.unreadable |= slots.unreadable;
+            game.too_large |= slots.truncated;
+            for slot in slots.names {
                 let at = slot_folder(kind, name, &slot);
                 if self.slots == 0 {
                     let json = self.files.kind(&join(&at, SLOT_JSON));
@@ -283,7 +320,7 @@ impl<'a, F: Files> Look<'a, F> {
                 });
             }
         }
-        if game.slots.is_empty() {
+        if game.slots.is_empty() && !game.unreadable && !game.too_large {
             return None;
         }
         game.bytes = bytes(&game.sources).saturating_add(bytes(&states));
@@ -292,7 +329,7 @@ impl<'a, F: Files> Look<'a, F> {
         }
         game.states_left_out = !states.is_empty();
         let nothing_left = game.states_left_out && game.sources.is_empty();
-        game.too_large = nothing_left || bytes(&game.sources) > MAX_VERSION;
+        game.too_large |= nothing_left || bytes(&game.sources) > MAX_VERSION;
         game.sources.sort();
         Some(game)
     }
@@ -308,9 +345,9 @@ impl<'a, F: Files> Look<'a, F> {
         let mut whole = true;
         let started = clock();
         for root in Root::ALL {
-            let (names, all) = self.names(root.folder());
-            whole &= all;
-            for name in names {
+            let found = self.names(root.folder());
+            whole &= found.all();
+            for name in found.names {
                 if root == Root::Data && is_left_out(app, &name) {
                     continue;
                 }

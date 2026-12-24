@@ -1109,3 +1109,186 @@ fn a_store_that_is_not_read_whole_takes_a_delete_only() {
     assert_eq!(answer["versions"].as_array().map(Vec::len), Some(4_999));
     assert_eq!(delete(0)["status"], "not-found");
 }
+
+/// Ways in which a folder can be there and not be read.
+type Hide = fn(&FakeFiles, &str);
+const HIDDEN: [(&str, Hide); 3] = [
+    ("closed", |app, path| app.close(path)),
+    ("an I/O error", |app, path| app.break_at(path)),
+    ("a link", |app, path| {
+        app.take_away(path);
+        app.link(path);
+    }),
+];
+
+/// The saves of a game cannot be read while its states go on: that is no word of the player's.
+#[test]
+fn a_game_with_a_folder_that_cannot_be_read_gets_no_version() {
+    for (how, hide) in HIDDEN {
+        for (hidden, goes_on) in [("saves", "state"), ("states", "save")] {
+            for path in [format!("data/{hidden}/main"), format!("data/{hidden}")] {
+                let app = FakeFiles::new();
+                for kind in ["save", "state"] {
+                    save(&app, kind, "main", "slot1", 1, kind);
+                }
+                save(&app, goes_on, "other", "slot1", 1, "other");
+                let store = FakeStore::new();
+                let first = ask(&store, &app, &played(), NOON);
+                assert_eq!(made(&first), ["ok", "ok"]);
+                hide(&app, &path);
+                for day in 1..9 {
+                    save(&app, goes_on, "main", "slot1", 1 + day, "more");
+                    let main = version(r#""reason":"played","game":"main""#);
+                    let answer = ask(&store, &app, &main, NOON + day as i64 * DAY);
+                    let what = format!("{how}: {path}");
+                    assert_eq!(made(&answer), ["unreadable"], "{what}");
+                    assert_eq!(answer["left_out"]["unreadable"], true, "{what}");
+                    assert_eq!(answer["cleared"], json!([]), "{what}");
+                }
+                let slots = store.safe_versions()[0].slots.len();
+                assert_eq!(slots, 2, "{how}: {path}");
+                // The list says it too, and only of this game when the folder is its own.
+                let lines = listed(&Folders::default().with(APP, &app), &Folders::default());
+                let games = lines[0]["games"].as_array().expect("games");
+                let told: Vec<_> = games.iter().map(|g| &g["unreadable"]).collect();
+                let other = json!(path == format!("data/{hidden}"));
+                assert_eq!(told, [&json!(true), &other], "{how}: {path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_game_that_is_only_a_folder_nobody_can_read_is_still_told() {
+    for (how, hide) in HIDDEN {
+        let app = one_save();
+        save(&app, "save", "other", "slot1", 1, "other");
+        hide(&app, "data/saves/main");
+        let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+        assert_eq!(answer["left_out"]["unreadable"], how != "a link", "{how}");
+        assert_eq!(made(&answer).last(), Some(&"ok"), "{how}: the other game");
+        // Without another game nothing says that the app has slots: one block, not known whole.
+        let app = one_save();
+        app.file("data/settings", b"x");
+        hide(&app, "data/saves/main");
+        if how != "a link" {
+            let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+            assert_eq!(made(&answer), ["too-large"], "{how}");
+        }
+    }
+}
+
+/// One slot whose folder or data cannot be read is a damaged slot: named, and its last whole copy stays.
+#[test]
+fn a_slot_that_cannot_be_read_is_left_out_by_name() {
+    for path in ["data/saves/main/slot1", "data/saves/main/slot1/slot.json"] {
+        let app = one_save();
+        save(&app, "save", "main", "slot2", 1, "other");
+        let store = FakeStore::new();
+        ask(&store, &app, &played(), NOON);
+        app.break_at(path);
+        let mut last = Value::Null;
+        for day in 1..9 {
+            save(&app, "save", "main", "slot2", 1 + day, "more");
+            last = ask(&store, &app, &played(), NOON + day as i64 * DAY);
+        }
+        if path.ends_with("slot1") {
+            // Not even its kind is known: the folder of the game is not read whole.
+            assert_eq!(made(&last), ["unreadable"]);
+        } else {
+            assert_eq!(made(&last), ["ok"]);
+            assert_eq!(last["versions"][0]["slots_left_out"], 1);
+        }
+        let held = store.safe_versions();
+        assert!(held.iter().any(|m| m.slots.len() == 2), "{path}");
+    }
+}
+
+#[test]
+fn a_game_with_more_entries_than_are_read_gets_no_version() {
+    let app = FakeFiles::new();
+    save(&app, "save", "main", "slot1", 1, "one");
+    for n in 0..20_000 {
+        app.file(&format!("data/saves/main/t{n}"), b"");
+    }
+    // The first slot is seen, this one is not.
+    save(&app, "save", "main", "z", 1, "last");
+    let answer = ask(&FakeStore::new(), &app, &played(), NOON);
+    assert_eq!(made(&answer), ["too-large"]);
+    assert_eq!(answer["left_out"]["files"], true);
+}
+
+/// A delete that has no time yet, a right clock, and no room to write that time.
+#[test]
+fn the_player_can_make_room_on_a_full_disk() {
+    let app = one_save();
+    let filled = FakeStore::new();
+    for n in 3..9 {
+        save(&app, "save", "main", "slot1", n, "more");
+        ask_by(&filled, &app, &played(), NOON, false);
+    }
+    let answer = ask_by(&filled, &app, &played(), NOON, false);
+    let deleted = as_deleted(&filled, &answer, None);
+    let oldest = answer["versions"][5]["version"].as_str().expect("id");
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":{}}}"#, 400 * GIB);
+    let delete =
+        |id: &str| format!(r#"{{"verb":"delete-version","app":"{APP}","version":"{id}"}}"#);
+    for (request, left) in [(trim, 2), (delete(oldest), 5), (delete(&deleted), 5)] {
+        let store = FakeStore::on(&filled.seen)
+            .full()
+            .with_space(1_000 * GIB, 0);
+        let answer = ask(&store, &app, &request, NOON + 90 * DAY);
+        assert_eq!(answer["status"], "ok", "{request}");
+        let versions = answer["versions"].as_array().expect("versions");
+        assert_eq!(versions.len(), left, "{request}");
+        if !request.contains(&deleted) {
+            assert_eq!(manifest(&store, &deleted).time, None, "{request}");
+        }
+        // With room again its days start.
+        let store = FakeStore::on(&store.seen);
+        ask(&store, &app, &played(), NOON + 91 * DAY);
+        if !request.contains(&deleted) {
+            assert_eq!(manifest(&store, &deleted).time, Some(NOON + 91 * DAY));
+        }
+    }
+}
+
+/// One version the disk does not let go of: the others are cleared in its place.
+#[test]
+fn a_version_that_cannot_be_removed_ends_nothing() {
+    let app = one_save();
+    let filled = FakeStore::new();
+    let mut answer = Value::Null;
+    for n in 3..9 {
+        save(&app, "save", "main", "slot1", n, "123");
+        answer = ask_by(&filled, &app, &played(), NOON, false);
+    }
+    let bytes = answer["versions"][0]["bytes"].as_u64().expect("bytes");
+    let ids: Vec<&str> = (0..6)
+        .map(|at| answer["versions"][at]["version"].as_str().expect("id"))
+        .collect();
+    let stuck = format!("versions/{}", ids[5]);
+    // Room for five of the six: the oldest should go, the next one does.
+    let store = FakeStore::on(&filled.seen).stuck_at(&stuck);
+    let others = 10 * GIB - 5 * bytes;
+    let trim = format!(r#"{{"verb":"trim","app":"{APP}","others":{others}}}"#);
+    let answer = ask_by(&store, &app, &trim, NOON, false);
+    assert_eq!(
+        (&answer["status"], &answer["cleared"]),
+        (&json!("ok"), &json!([ids[4]]))
+    );
+    assert_eq!(answer["versions"].as_array().map(Vec::len), Some(5));
+    // What a cut run left there does not end a run either.
+    filled.seen.take_away(&format!("{stuck}/manifest.json"));
+    let store = FakeStore::on(&filled.seen).stuck_at(&stuck);
+    save(&app, "save", "main", "slot1", 9, "new");
+    assert_eq!(made(&ask(&store, &app, &played(), NOON)), ["ok"]);
+    // Nor does a version that cannot be looked at: it is told as damaged.
+    let store = FakeStore::on(&filled.seen);
+    store.seen.break_at(&format!("versions/{}", ids[4]));
+    let answer = ask(&store, &app, &played(), NOON);
+    assert_eq!(made(&answer), ["ok"]);
+    let versions = answer["versions"].as_array().expect("versions");
+    let broken = versions.iter().find(|v| v["version"] == ids[4]);
+    assert_eq!(broken.expect("told")["damaged"], true);
+}

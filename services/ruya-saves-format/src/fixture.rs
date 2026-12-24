@@ -2,7 +2,7 @@
 //! file system would give them. A clone is the same folder, so a test can change it while the code
 //! under test reads it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -39,6 +39,10 @@ struct Tree {
     tick: i64,
     /// The path that goes when the folder is listed the next time.
     going: Option<(String, String)>,
+    /// Folders that are known by name only, as with the mode 000.
+    closed: BTreeSet<String>,
+    /// What the disk gives an error for, its name aside.
+    broken: BTreeSet<String>,
 }
 
 /// The folder. Its root is `""`; the folders above an entry are made with it.
@@ -111,6 +115,16 @@ impl FakeFiles {
         self.tree().going = Some((folder.to_owned(), path.to_owned()));
     }
 
+    /// Lets nobody into the folder `path`: its kind is known, nothing in it is.
+    pub fn close(&self, path: &str) {
+        self.tree().closed.insert(path.to_owned());
+    }
+
+    /// Makes every look at `path` and below it an I/O error; the folder above still names it.
+    pub fn break_at(&self, path: &str) {
+        self.tree().broken.insert(path.to_owned());
+    }
+
     /// Every entry, by path.
     pub fn nodes(&self) -> BTreeMap<String, Node> {
         self.tree().nodes.clone()
@@ -129,7 +143,16 @@ impl FakeFiles {
         if path.is_empty() {
             return Ok(Some(Node::Folder));
         }
+        if tree.broken.contains(path) {
+            return Err(io::Error::other(format!("{path}: an I/O error")));
+        }
         for (at, _) in path.match_indices('/') {
+            if tree.broken.contains(&path[..at]) {
+                return Err(io::Error::other(format!("{path}: an I/O error")));
+            }
+            if tree.closed.contains(&path[..at]) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             match tree.nodes.get(&path[..at]) {
                 Some(Node::Folder) => {}
                 Some(Node::Link) => return Err(NotFollowed::error(&path[..at])),
@@ -160,6 +183,9 @@ impl ScanSource for FakeFiles {
             Ok(Some(Node::Folder)) => {}
             Ok(_) => return Err(format!("{dir} is not a folder")),
             Err(e) => return Err(e.to_string()),
+        }
+        if self.tree().closed.contains(dir) {
+            return Err(format!("{dir} is closed"));
         }
         let below = if dir.is_empty() {
             String::new()

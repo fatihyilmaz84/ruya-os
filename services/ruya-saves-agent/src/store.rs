@@ -144,8 +144,9 @@ fn ids<F: Files>(store: &F) -> io::Result<(Vec<String>, bool)> {
     let listing = listing.map_err(io::Error::other)?;
     let mut names = listing.names;
     // A link or a file with such a name is nobody's version: it is neither read nor removed.
-    let is_folder = |id: &str| matches!(store.kind(&folder_of(id)), Ok(Some(Kind::Dir)));
-    names.retain(|name| valid_entry_id(name) && is_folder(name));
+    // One that cannot be looked at is there all the same: its manifest will not be read either.
+    let may_be = |id: &str| matches!(store.kind(&folder_of(id)), Ok(Some(Kind::Dir)) | Err(_));
+    names.retain(|name| valid_entry_id(name) && may_be(name));
     Ok((names, !listing.truncated))
 }
 
@@ -154,12 +155,20 @@ pub fn is_there<F: Files>(store: &F, id: &str) -> bool {
     matches!(store.kind(&manifest_of(id)), Ok(Some(_)))
 }
 
+/// Whether there is surely no version `id`: its manifest is not there, whatever else is.
+pub fn is_gone<F: Files>(store: &F, id: &str) -> bool {
+    matches!(store.kind(&manifest_of(id)), Ok(None))
+}
+
 /// Removes the folders that a cut run left without a manifest. Only one run writes to a store at a time
-/// (ruya-session gives them one unit name), so none of them is being made.
+/// (ruya-session gives them one unit name), so none of them is being made. One that cannot be removed is
+/// no version either: it stays for the next run and ends nothing.
 pub fn sweep<S: Store>(store: &S) -> io::Result<()> {
     for id in ids(store)?.0 {
-        if store.kind(&manifest_of(&id))?.is_none() {
-            store.remove(&folder_of(&id))?;
+        if matches!(store.kind(&manifest_of(&id)), Ok(None)) {
+            if let Err(e) = store.remove(&folder_of(&id)) {
+                eprintln!("ruya-saves-agent: {id} is left: {:?}", e.to_string());
+            }
         }
     }
     Ok(())
