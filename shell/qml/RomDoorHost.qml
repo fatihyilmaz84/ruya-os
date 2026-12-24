@@ -37,7 +37,7 @@ import RuyaShell
 //   frontApp           the app in front for the ROM door ("" for none; the Shell's romDoorApp)
 //   canShowFor(appId)  the Shell's front-app rule (function)
 //   titleOf(appId)     the app's name for the card's words (function)
-//   guideKey(key)      the Guide keys, which pass through to the Shell (the Hub opens and the card is held)
+//   hubOpened()        the player opened the Hub from a card (the Shell takes Guide before the card sees it)
 //   shown              a card is up (the Shell's input route, hint bar, focus and modalShown read it)
 //   modalHints         what the hint bar says while it is up
 //   focusCard()        gives the card the focus (Shell.focusCurrent), unless it has it
@@ -49,7 +49,6 @@ Item {
     property string frontApp: ""
     property var canShowFor: null
     property var titleOf: null
-    property var guideKey: null
 
     signal released()
     // The Play with picker's Store row (choose-default-app): the Store's apps that play `system`.
@@ -184,7 +183,6 @@ Item {
         sourceComponent: ManageConfirm {
             objectName: "manageConfirm"
             u: host.u
-            guideKey: host.guideKey
             request: host.deleteRequest
         }
     }
@@ -196,7 +194,6 @@ Item {
         sourceComponent: ImportSheet {
             objectName: "importSheet"
             u: host.u
-            guideKey: host.guideKey
             request: host.importRequest
         }
     }
@@ -208,7 +205,6 @@ Item {
         sourceComponent: ManageDefaultApp {
             objectName: "manageDefaultApp"
             u: host.u
-            guideKey: host.guideKey
             guest: Profiles.activeIsGuest
             request: host.defaultAppRequest
             onStoreRequested: (system, systemName) => host.storeRequested(system, systemName)
@@ -222,7 +218,6 @@ Item {
         sourceComponent: AccessCard {
             objectName: "accessCard"
             u: host.u
-            guideKey: host.guideKey
             guest: Profiles.activeIsGuest
             request: host.accessRequest
         }
@@ -235,7 +230,6 @@ Item {
         sourceComponent: AccessPicker {
             objectName: "accessPicker"
             u: host.u
-            guideKey: host.guideKey
             guest: Profiles.activeIsGuest
             severalHash: host.severalHash
             request: host.accessRequest

@@ -116,8 +116,12 @@ FocusScope {
     // logind changed its mind: the focus stays on the same action, else on the row now at that place, but not on Restart
     // while there is another.
     onRowsChanged: {
-        if (!shown || rows.length === 0)
+        if (!shown)
             return
+        if (rows.length === 0) {        // nothing left to choose
+            close()
+            return
+        }
         const at = rows.findIndex(r => r.id === currentId)
         let next = at >= 0 ? at : Math.min(current, rows.length - 1)
         if (at < 0 && rows[next].id === "restart" && rows.length > 1)

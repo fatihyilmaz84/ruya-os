@@ -734,12 +734,6 @@ FocusScope {
     readonly property bool guideHoldLost: !guideFree || IdleClock.covered || (Window.window !== null && !Window.window.active)
     onGuideHoldLostChanged: if (guideHoldLost) guideHold.cancel()
 
-    // Which keys are Guide is decided in C++ (KeyRouter.isGuideKey). Menu is the context-menu
-    // key (spec 02 4.2), not Guide.
-    function isGuideKey(key) {
-        return keyRouter.isGuideKey(key)
-    }
-
     function guideDown(key, autoRepeat) {
         if (!guideFree)                     // a window under the notice still hands Guide over (RUY-2096)
             return
@@ -748,7 +742,8 @@ FocusScope {
         guideHold.press(key, autoRepeat)
     }
 
-    // The router takes the Guide keys before the app or any item of the shell sees them.
+    // The router takes the Guide keys before the app or any item of the shell sees them. Which keys are Guide is decided
+    // there (KeyRouter.isGuideKey). Menu is the context-menu key (spec 02 4.2), not Guide.
     KeyRouter {
         id: keyRouter
         window: root.Window.window
@@ -3525,7 +3520,6 @@ FocusScope {
         u: root.u
         marginX: root.marginX
         marginY: root.marginY
-        guideKey: key => root.isGuideKey(key)
         onActivated: id => root.runOption(root.optionsSurface, root.optionsItemId, id)
         onClosed: {
             root.optionsOn = false
@@ -3564,7 +3558,6 @@ FocusScope {
         frontApp: root.romDoorApp
         canShowFor: appId => root.romDoorFront(appId)
         titleOf: appId => root.titleOfApp(appId)
-        guideKey: key => root.isGuideKey(key)
         // The default app picker's Store row (RUY-1818): the shell comes in front of the app that asked, then the page.
         onStoreRequested: (system, systemName) => {
             if (root.appOpen)
@@ -3918,7 +3911,6 @@ FocusScope {
         picture: root.launchState ? root.launchState.picture : (root.closeState ? root.closeState.picture : "")
         started: root.launchState ? root.launchState.ok : false
         slow: root.launchState ? root.launchState.slow : false
-        guideKey: key => root.isGuideKey(key)
         onCloseRequested: {
             const instance = root.launchState ? root.launchState.instance : ""
             if (instance !== "")
@@ -3968,7 +3960,6 @@ FocusScope {
         app: root.quickMenuApp
         others: root.quickMenuOthers
         appIsGame: root.frontIsGame
-        guideKey: key => root.isGuideKey(key)
         stepsAside: root.guideRing
         onSettledChanged: {
             if (settled)
@@ -3989,7 +3980,6 @@ FocusScope {
             }
         }
         onCloseRequested: open = false
-        onGuidePressed: key => root.guideDown(key, false)
         onHomeRequested: root.sendAppsHome()
         onCloseGameRequested: root.closeFrontGame(false)
         onSwitchToRequested: appId => root.switchToApp(appId)

@@ -55,8 +55,6 @@ Item {
     // The other running apps (T-467): [{ appId, title, picture, hasWindow }], the running strip's tiles.
     // One with no window yet (hasWindow false) says so in its name.
     property var others: []
-    // Keys the shell keeps for itself (Guide): a function key -> bool.
-    property var guideKey: function (key) { return false }
 
     readonly property bool hasApp: app !== null
     // The app in front is a game (the shell's `frontIsGame`, RUY-1856); read only while `hasApp`.
@@ -65,7 +63,6 @@ Item {
     readonly property alias panel: panel
 
     signal closeRequested()           // Back or the game card (Resume)
-    signal guidePressed(int key)      // the shell decides on its release (GuideHold)
     signal homeRequested()
     signal closeGameRequested()
     signal switchToRequested(string appId)
@@ -996,8 +993,6 @@ Item {
                             } else if (menu.panelId !== "" && BackKey.isBackOrBackspace(event.key)) {
                                 Sfx.back()
                                 menu.closePanel()
-                            } else if (menu.guideKey(event.key)) {
-                                menu.guidePressed(event.key)
                             } else if (BackKey.isBackOrBackspace(event.key)) {
                                 menu.closeRequested()
                             }

@@ -205,6 +205,14 @@ Item {
             compare(card().currentId, "poweroff")
         }
 
+        function test_the_card_closes_when_nothing_is_left() {
+            startAtPicker()
+            const on = focusItem()
+            holdGuide()
+            Power.mockSetCapabilities("no", "no", "no")
+            tryVerify(() => !card().shown && focusItem() === on, 2000, "not " + focusItem())
+        }
+
         // Every profile sees every row: Sam has the guest role, Ada is standard.
         function test_a_guest_profile_sees_every_row() {
             startAtPicker()

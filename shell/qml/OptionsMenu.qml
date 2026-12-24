@@ -4,7 +4,7 @@ import QtQuick.Shapes
 import RuyaShell
 
 // The Options menu (04 §5, 02 §1.7, designed RUY-4): the context menu of the one focused item. A glass
-// sheet 560 u wide in the Shell's modal layer (it takes every key but Guide), placed beside the item
+// sheet 560 u wide in the Shell's modal layer (it takes every key; the Shell takes Guide before it), placed beside the item
 // that opened it (a card or a pill), or at the right screen edge for a row or when neither side has
 // room. Its title is the item's name; its rows are `{ id, label, icon, divider }` (`divider: true` draws a
 // hairline divider before that row, for a destructive one); at most 8. The sheet never passes the room between the top
@@ -27,7 +27,6 @@ FocusScope {
     property real u: 1
     property real marginX: 0         // the safe area, in pixels
     property real marginY: 0
-    property var guideKey: null      // function (key) -> bool: the Guide keys are not taken, the Shell opens the Hub
 
     property string title
     // The end of a device's address that follows `title` and stays whole when the title is cut (" (00:05)").
@@ -506,11 +505,9 @@ FocusScope {
         }
     }
 
-    // A modal: every key is taken, but Guide, which the Shell turns into the Hub (closing this).
+    // A modal: every key is taken.
     Keys.onPressed: event => {
         const k = event.key
-        if (menu.guideKey && menu.guideKey(k))
-            return
         if (BackKey.isBackOrBackspace(k) || k === Qt.Key_Menu) {
             if (!event.isAutoRepeat) {
                 Sfx.back()
@@ -526,8 +523,5 @@ FocusScope {
         }
         event.accepted = true
     }
-    Keys.onReleased: event => {
-        if (!(menu.guideKey && menu.guideKey(event.key)))
-            event.accepted = true
-    }
+    Keys.onReleased: event => { event.accepted = true }
 }

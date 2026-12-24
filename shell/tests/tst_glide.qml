@@ -181,6 +181,20 @@ Item {
             tryCompare(s.glide, "width", s.c.width)
         }
 
+        // An owner whose items move by themselves: the highlight is on its item in every frame, and glides again after.
+        function test_following_keeps_to_the_target_without_a_glide() {
+            const s = makeStrip()
+            settleOn(s, s.a)
+            s.glide.following = true
+            s.a.x = 80
+            compare(s.glide.x, s.glide.targetX)
+            s.a.width = 160
+            compare(s.glide.width, 160)
+            s.glide.following = false
+            s.glide.target = s.c
+            verify(s.glide.x < s.glide.targetX, "it glides to the next one")
+        }
+
         function test_retarget_mid_glide_does_not_jump() {
             Theme.motionFactor = 4              // a 1120 ms glide: a wide window to retarget in, same assertions
             const s = makeStrip()

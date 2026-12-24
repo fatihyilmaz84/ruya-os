@@ -7,8 +7,8 @@ import RuyaShell
 // takes the whole screen (it scales 1.0 -> 1.04 and a blurred copy fades in over `launchMs`; the
 // Performance tier draws no blur; a ROM's own screen, `pixelArt`, stays sharp and still), the title and a status
 // line sit bottom left, three dots show
-// that something is happening. It is modal: it takes the focus and every key except the Guide keys
-// (the shell decides those, `guideKey`). After the shell's 20 s without a window it says
+// that something is happening. It is modal: it takes the focus and every key (Guide is the
+// shell's before it). After the shell's 20 s without a window it says
 // "Still starting" and offers Close, which has the focus (A on it, or B anywhere).
 // Closing mode (T-458, RUY-736): after Close game. Nothing to press until the shell's `forceQuitAfterMs`
 // (5 s) without the game's end; then it is `stuck`: "<title> is not responding", "Force quit loses unsaved
@@ -37,7 +37,6 @@ FocusScope {
     property bool killing: false
     readonly property bool offersForceQuit: closing && stuck
     // Keys the shell keeps for itself (Guide): a function key -> bool.
-    property var guideKey: function (key) { return false }
 
     // What the hint bar says while the splash is up: nothing to press until it offers Close (a launch)
     // or Force quit (closing).
@@ -282,10 +281,6 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (splash.guideKey(event.key)) {
-            event.accepted = false          // the shell opens the quick menu
-            return
-        }
         if (splash.slow && !splash.closing && !event.isAutoRepeat && BackKey.isBackOrBackspace(event.key))
             splash.closeRequested()         // once it offers Close, Back closes too (the hint bar says so)
         else if (splash.offersForceQuit && !event.isAutoRepeat && BackKey.isBackOrBackspace(event.key))

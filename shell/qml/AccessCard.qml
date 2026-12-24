@@ -33,11 +33,11 @@ import RuyaShell
 // The host's side: request, requestId, seq, appId, pending, ready, allowed, appName, present() as ManageConfirm's,
 // `several` and `guest` (the host's). `allowed`: the request is the active profile's (guests and non-admins included).
 //
-// Modal: every key is taken, but Guide (`guideKey`), which the Shell turns into the Hub; the card is held then.
+// Modal: every key is taken. Guide never comes here: under the Hub or the power card this card is held.
 RomDoorDialog {
     id: card
 
-    // ---- the host's side (request, requestId, seq, appId, appName, guideKey, modalHints: RomDoorDialog's) ----
+    // ---- the host's side (request, requestId, seq, appId, appName, modalHints: RomDoorDialog's) ----
     // The scopes the card asks (`pick` is the picker's).
     function takes(scope) {
         return scope === "hash" || scope === "system" || scope === "all"
@@ -256,7 +256,7 @@ RomDoorDialog {
             .filter(t => t !== "").join(" · ")
     }
 
-    modal: false                            // the keys are taken below, all but Guide
+    modal: false                            // the keys are taken below
     panel.objectName: "accessCardPanel"
     column.objectName: "accessCardColumn"
     column.width: card.contentWidth
@@ -478,10 +478,8 @@ RomDoorDialog {
         }
     }
 
-    // Every key but Guide stops here; Back is `cancel`, once per press.
+    // Every key stops here; Back is `cancel`, once per press.
     Keys.onPressed: event => {
-        if (card.guideKey && card.guideKey(event.key))
-            return
         if (BackKey.isBackOrBackspace(event.key))
             ControlState.once(event, card.back)
         event.accepted = true

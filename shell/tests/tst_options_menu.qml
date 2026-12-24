@@ -11,7 +11,7 @@ Item {
     width: 1280
     height: 720
 
-    // A menu with a parent that records the keys it does not take (Guide goes on to the Shell).
+    // A menu with a parent that records the keys it does not take.
     Component {
         id: wrapComponent
         Item {
@@ -37,7 +37,6 @@ Item {
                 height: 1080
                 marginX: 96
                 marginY: 54
-                guideKey: key => key === Qt.Key_HomePage
             }
         }
     }
@@ -499,7 +498,7 @@ Item {
             }
         }
 
-        function test_every_other_key_is_taken_but_guide() {
+        function test_every_other_key_is_taken() {
             const menu = menuOf(1)
             menu.open(anchorAt(548, 300, 400, 225), "card", "T", rowsOf(3, false), "")
             keyClick(Qt.Key_Left)
@@ -508,8 +507,6 @@ Item {
             keyClick(Qt.Key_X)
             compare(tc.wrap.leaked, [], "nothing reaches the Shell")
             verify(menu.shown)
-            keyClick(Qt.Key_HomePage)
-            compare(tc.wrap.leaked, [Qt.Key_HomePage], "Guide is not taken: the Shell opens the Hub")
         }
 
         function test_dismiss_leaves_a_focus_that_moved() {
