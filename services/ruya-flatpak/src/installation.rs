@@ -23,7 +23,8 @@
 //! And two lists: [`deployed_runtimes`], the runtimes' complete deployments by id and commit (the
 //! image installation's, which the manager door's admission compares an instance's extensions
 //! with, ADR-048 A15 amendment (m).5), and [`deployed_apps`], the apps' complete deployments by
-//! id and folder (whose metadata says which apps declare an extension point, ADR-053).
+//! id and folder (whose metadata says which apps declare an extension point, ADR-053). And one
+//! file: [`running_metadata`], the metadata an app runs with.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -149,6 +150,13 @@ pub fn deployed_apps(root: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
         .collect())
 }
 
+/// The metadata of the app `id` of the installation at `root` that Flatpak runs: the `metadata` of
+/// the deployment the links `current` (the branch) and `active` (the commit) lead to, the file
+/// `flatpak info --show-metadata` prints. The caller has checked `id` (`valid_app_id`).
+pub fn running_metadata(root: &Path, id: &str) -> io::Result<String> {
+    std::fs::read_to_string(root.join("app").join(id).join("current/active/metadata"))
+}
+
 /// `app/<name>` (or `runtime/<name>`) for every ref under `dir`, then the deployments of each.
 fn deployed(dir: &Path, label: &str, out: &mut Fingerprint) {
     names(dir, label, out);
@@ -238,6 +246,20 @@ mod tests {
         assert_eq!(read(b"flathub"), None, "no end");
         assert_eq!(read(b"\xff\0"), None, "not UTF-8");
         assert_eq!(read(&[b'a'; 5000]), None, "no end in what is read");
+    }
+
+    /// Folders stand for the links `current` and `active` here: the path is the same.
+    #[test]
+    fn the_running_metadata_is_the_current_deployments() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app/org.example.Racer");
+        for (folder, text) in [("current/active", "runs"), ("x86_64/beta/c0ffee", "other")] {
+            std::fs::create_dir_all(app.join(folder)).unwrap();
+            std::fs::write(app.join(folder).join("metadata"), text).unwrap();
+        }
+        let read = |id: &str| running_metadata(root.path(), id);
+        assert_eq!(read("org.example.Racer").unwrap(), "runs");
+        assert!(read("org.example.Gone").is_err());
     }
 
     fn install(root: &Path, id: &str) {
