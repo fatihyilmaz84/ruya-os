@@ -1496,6 +1496,13 @@ Context: Move, AddLocation and RemoveLocation were declared without a design. ud
 10. **Refusals.** Per set: `no-space`, `too-big` (4 GiB on FAT32), `name-not-allowed`, `source-changed` (its bytes no longer match), `changed`. Per job: `drive-gone`, `drive-read-only`. Games on a read-only drive can be played; a move from it is refused, because its source could not be removed.
 11. **Another console's drive.** AddLocation of a folder that holds sets starts a `rom-check` job. The import helper reads and hashes them in place, stages nothing, and gamedata files them under their folder's system and entry id. A set that breaks a rule, or whose id is taken, is named as a problem and left alone. AddLocation of a known location runs the same check for sets it does not know.
 12. **RemoveLocation** drops the location and its entries from the index, never a file, also while the drive is absent. Added again, the check gives the games their ids back; titles and matches the player chose are not kept.
+   - *As built (RUY-2235, `ruya-gamedata/src/location_changes.rs`): AddLocation takes a new or an empty folder only, and answers `job` "".* A folder that holds anything else, a set the index does not know included, is `failed` and untouched, until the `rom-check` job is built. Empty means: our marker (or the temporary file of one), and empty folders named after a system.
+   - The order: the drive's checks and the folders, the marker (its bytes flushed, then renamed into place), `syncfs`, and the index last. A crash or a pull before the last step leaves an empty folder with a marker, which lists nothing and is taken over at the next AddLocation.
+   - The marker that is there is never overwritten. An unknown id is taken over. A known id with its own UUID is `ok` and nothing is written. A known id with another UUID is `twin` while the drive of that location is plugged in, else the location is bound to this drive. A marker that is broken, larger than 4 KiB, a link or of a newer version is `failed`.
+   - A drive with a location's UUID and no marker (its folder was wiped) gets a new marker with the same id, and its games show as gone.
+   - A drive that nothing can be written to is `ok` when it is a location already, else `read-only`.
+   - No lock that another call waits for is held while the drive is read or written. The mount and the index are compared again under the lock, and a drive that left meanwhile is `failed`.
+   - RemoveLocation is one index write and opens no drive. It is `busy` while a job runs or an earlier change of one of its games is unfinished; a game of it that is being played is no reason.
 13. **A running game.** Eject is `busy` while a file is open, and the shell warns first (HeldOpen, EntriesOn). After a pull, reads of what is not cached fail and a mapped file can end the app. The console does not hide that or stop the app. The same fds never work again: the game must be started again after the drive returns. Saves are on the console (ADR-020 (4)).
 
 Rejected: an index on the drive (hostile input, and a second truth); a root helper that mounts or writes (the group does it without privilege); hashing at every attach or open (hours for a full drive); identity by label or volume id.
@@ -1506,15 +1513,16 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 
 | GameData1 (shell and root only) | Statuses besides `ok`, `invalid-argument`, `failed` |
 |---|---|
-| `LocationDrives() -> (s, aa{sv})`: `volume` s, `location` s ("" when none), `state` s = `free`, `added`, `read-only`, `unsupported`, `twin`. From records and attached state; opens nothing | none |
+| `LocationDrives() -> (s, aa{sv})`: `volume` s, `location` s ("" when none), `state` s = `free`, `added`, `read-only`, `unsupported`, `twin`. From records and attached state; opens nothing; an absent location is not in it. *Built (RUY-2235)* | none |
 | `AddLocation(volume s, owner s, args a{sv}) -> (s, location s, job s)`; `job` "" when there is nothing to check | `not-found`, `unsupported`, `read-only`, `twin`, `no-space`, `limit-reached`, `busy` |
 | `RemoveLocation(location s, args a{sv}) -> s` | `not-found`, `busy` |
 | `Move(filter a{sv}, location s, owner s, args a{sv}) -> (s, job s)`; `filter` is ManageList's, resolved once at the start | `not-found`, `unavailable`, `read-only`, `busy` |
 
 - `internal` is a valid target of Move and not of RemoveLocation.
 - Location record: add `read_only` b.
+- *Built (RUY-2235):* LocationDrives, AddLocation and RemoveLocation, for the shell and root. AddLocation answers `busy` for another change of the locations too. Move is declared in this shape and not served.
 - Job record: kinds `rom-move` and `rom-check`; add `moved` u and `bytes_moved` t, 0 for other kinds.
-- New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed, and passed on to the admitted managers, who also hear it when GameData1 started again (a drive that left meanwhile is no change to it).
+- New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed; also when one is added or removed (RUY-2235), and passed on to the admitted managers, who also hear it when GameData1 started again (a drive that left meanwhile is no change to it).
 - Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
 - OpenRom starts to return `unavailable`.
 

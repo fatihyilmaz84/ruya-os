@@ -727,8 +727,10 @@ mod tests {
             id: id.to_owned(),
             fs_uuid: "6257-3969".to_owned(),
             label: String::new(),
+            filesystem: "exfat".into(),
             removable,
             mounted,
+            read_only: false,
             mount_point: format!("{MEDIA}/{id}"),
         }
     }

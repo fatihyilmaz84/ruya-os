@@ -7,7 +7,8 @@
 
 // Client of org.ruyaos.GameData1 (api/dbus/org.ruyaos.GameData1.xml) on the system bus, or the
 // session bus when RUYA_DBUS=session. Shell and root only: ruya-gamedata refuses every other
-// caller of Delete, CountEntries, Scan, ScanResult, CancelScan, Import and JobProblems.
+// caller of Delete, CountEntries, Scan, ScanResult, CancelScan, Import, JobProblems, LocationDrives,
+// AddLocation and RemoveLocation.
 class DBusGameDataBackend final : public GameDataBackend
 {
     Q_OBJECT
@@ -31,6 +32,9 @@ public:
     void cancelJob(quint64 call, const QString &job, const QString &profile, bool admin) override;
     void importAvailable(quint64 call) override;
     void listLocations(quint64 call) override;
+    void locationDrives(quint64 call) override;
+    void addLocation(quint64 call, const QString &volume, const QString &owner) override;
+    void removeLocation(quint64 call, const QString &location) override;
 
 private slots:
     void onJobChanged(const QString &owner, const QVariantMap &job);

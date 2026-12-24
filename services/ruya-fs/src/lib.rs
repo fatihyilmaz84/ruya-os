@@ -454,14 +454,30 @@ impl Dir {
     ) -> io::Result<Dir> {
         let root = self.inner.mount_id()?;
         self.walk_names_with(names, &mut |dir| {
-            let at = dir.path.strip_prefix(&self.path).unwrap_or(&dir.path);
-            same_mount(at, dir.inner.mount_id()?, root)?;
-            between(at);
+            between(self.on_mount(dir, root)?);
             Ok(())
         })
     }
 
+    /// `dir`, reached from this folder, is on the mount `root`: its names below this folder.
+    #[cfg(target_os = "linux")]
+    fn on_mount<'a>(&self, dir: &'a Dir, root: u64) -> io::Result<&'a Path> {
+        let at = dir.path.strip_prefix(&self.path).unwrap_or(&dir.path);
+        same_mount(at, dir.inner.mount_id()?, root)?;
+        Ok(at)
+    }
+
     fn make_names(&self, names: &[&OsStr]) -> io::Result<Dir> {
+        self.make_names_with(names, &mut |_| Ok(()))
+    }
+
+    /// [`Self::walk_names_with`], a missing folder made: `step` is asked about each folder before
+    /// anything is made in it.
+    fn make_names_with(
+        &self,
+        names: &[&OsStr],
+        step: &mut dyn FnMut(&Dir) -> io::Result<()>,
+    ) -> io::Result<Dir> {
         let mut cur = self.try_clone()?;
         for name in names {
             cur = match cur.child(name) {
@@ -474,6 +490,7 @@ impl Dir {
                 }
                 r => r?,
             };
+            step(&cur)?;
         }
         Ok(cur)
     }
@@ -481,6 +498,20 @@ impl Dir {
     /// Make the folders of `rel` below this one that are missing (0700); the last one, open.
     pub fn make_dirs(&self, rel: &Path) -> io::Result<Dir> {
         self.make_names(&names(rel)?)
+    }
+
+    /// [`Self::make_dirs`], every folder on this folder's mount as in [`Self::walk_on_mount`]:
+    /// nothing is made in a folder that is another mount. Off Linux [`Self::make_dirs`].
+    pub fn make_dirs_on_mount(&self, rel: &Path) -> io::Result<Dir> {
+        #[cfg(target_os = "linux")]
+        {
+            let root = self.inner.mount_id()?;
+            self.make_names_with(&names(rel)?, &mut |dir| {
+                self.on_mount(dir, root).map(|_| ())
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.make_dirs(rel)
     }
 
     /// The folder above `rel`'s last name (made when `make`), and that name.

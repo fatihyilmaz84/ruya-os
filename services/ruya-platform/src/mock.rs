@@ -716,6 +716,34 @@ struct MockEntry {
     cover: Vec<u8>,
     /// How many covers it was given, so each gets a token of its own.
     covers: u32,
+    /// The location it is on: [`INTERNAL`] or [`DRIVE_LOCATION`].
+    location: &'static str,
+    /// Its location's drive is there.
+    available: bool,
+}
+
+/// The id of the mock's one location on a drive (`Platform1Mock.SetDriveLocation`).
+const DRIVE_LOCATION: &str = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
+
+/// What the mock's location on a drive is (`Platform1Mock.SetDriveLocation`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MockDrive {
+    None,
+    Present,
+    ReadOnly,
+    Absent,
+}
+
+impl MockDrive {
+    fn parse(state: &str) -> Option<MockDrive> {
+        match state {
+            "none" => Some(MockDrive::None),
+            "present" => Some(MockDrive::Present),
+            "read-only" => Some(MockDrive::ReadOnly),
+            "absent" => Some(MockDrive::Absent),
+            _ => None,
+        }
+    }
 }
 
 /// The mock's GameData1 state besides its entries (RUY-1677).
@@ -724,6 +752,7 @@ struct MockManage {
     artwork: bool,
     /// What ImportAvailable answers (false at start, as GameData1 before its first read).
     import_available: bool,
+    drive: MockDrive,
     /// Every import job, oldest first.
     jobs: Vec<MockJob>,
     /// The number of the next job's id ("job-<n>", never reused).
@@ -740,7 +769,7 @@ struct MockJob {
     finished: i64,
 }
 
-/// The `free` bytes the mock's one location reports (a fixed 64 GiB).
+/// The `free` bytes each of the mock's locations reports (a fixed 64 GiB).
 const MOCK_FREE: u64 = 64 << 30;
 
 /// What a job of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
@@ -816,7 +845,7 @@ impl MockEntry {
     fn manage_record(&self) -> ManageRecord {
         let mut record: ManageRecord = self.record().into_iter().collect();
         let extra = [
-            ("location", Value::from(INTERNAL)),
+            ("location", Value::from(self.location)),
             (
                 "match",
                 Value::from(self.matched.clone().unwrap_or_default()),
@@ -860,7 +889,7 @@ impl MockEntry {
             ("header", Some(Value::from(self.header))),
             ("members", Some(Value::from(members))),
             ("discs", Some(Value::from(self.discs))),
-            ("available", Some(Value::from(true))),
+            ("available", Some(Value::from(self.available))),
             ("identified", Some(Value::from(self.matched.is_some()))),
             // Its cover's token, "" without one (RUY-1798).
             (
@@ -1008,6 +1037,8 @@ impl MockGameData {
                 art: None,
                 cover: PLACEHOLDER_COVER.to_vec(),
                 covers: 0,
+                location: INTERNAL,
+                available: true,
             };
             if let Some(art) = &e.art {
                 entry.cover = scenario_bytes(&art.file, &art.text, base)?;
@@ -1025,6 +1056,7 @@ impl MockGameData {
             manage: Mutex::new(MockManage {
                 artwork: true,
                 import_available: false,
+                drive: MockDrive::None,
                 jobs: Vec::new(),
                 next_job: 1,
             }),
@@ -1061,7 +1093,8 @@ impl MockGameData {
     }
 
     /// The member names OpenEntry opens for `id`, as GameData1's `served` finds the entry: one
-    /// that needs a system (system "") is not served and answers `not-found`, like a missing id.
+    /// that needs a system (system "") is not served and answers `not-found`, like a missing id;
+    /// one on a drive that is not there is `unavailable`.
     /// Off Linux nothing is opened (no fd type), so only the tests call it there.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn served_members(&self, id: &str) -> Result<Vec<String>, GameDataStatus> {
@@ -1070,6 +1103,9 @@ impl MockGameData {
             .iter()
             .find(|e| e.id == id && !e.system.is_empty())
             .ok_or(GameDataStatus::NotFound)?;
+        if !entry.available {
+            return Err(GameDataStatus::Unavailable);
+        }
         Ok(entry.members.iter().map(|m| m.0.clone()).collect())
     }
 
@@ -1203,6 +1239,49 @@ impl MockGameData {
         Status::Ok
     }
 
+    /// `SetDriveLocation`: the location on a drive is `state` and holds the entry `id` alone ("" with
+    /// `none`, which has no such location); what changed is announced.
+    pub fn set_drive_location(&self, state: &str, id: &str) -> Status {
+        let Some(drive) = MockDrive::parse(state) else {
+            return Status::InvalidArgument;
+        };
+        if (drive == MockDrive::None) != id.is_empty() {
+            return Status::InvalidArgument;
+        }
+        let Ok(mut entries) = self.entries.lock() else {
+            return Status::Failed;
+        };
+        if !id.is_empty() && !entries.iter().any(|e| e.id == id) {
+            return Status::NotFound;
+        }
+        let Ok(before) = self.with_manage(|m| std::mem::replace(&mut m.drive, drive)) else {
+            return Status::Failed;
+        };
+        let mut moved = Vec::new();
+        for entry in entries.iter_mut() {
+            let on_drive = entry.id == id;
+            let location = if on_drive { DRIVE_LOCATION } else { INTERNAL };
+            if entry.location != location {
+                entry.location = location;
+                moved.push(entry.id.clone());
+            }
+            entry.available = !on_drive || drive != MockDrive::Absent;
+        }
+        drop(entries);
+        if !moved.is_empty() {
+            self.tell(Announced::EntriesChanged {
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed: moved,
+                behind: Vec::new(),
+            });
+        }
+        if before != drive {
+            self.tell(Announced::LocationsChanged);
+        }
+        Status::Ok
+    }
+
     /// GameData1's name gets a new owner (its state stays): the door re-reads.
     pub fn restart(&self) {
         eprintln!("ruya-platform-mock: GameData1 has a new owner");
@@ -1246,7 +1325,7 @@ impl GameDataManage for MockGameData {
         let takes = |e: &&MockEntry| {
             filter.system.as_ref().is_none_or(|s| *s == e.system)
                 && filter.ids.as_ref().is_none_or(|l| l.contains(&e.id))
-                && filter.location.as_deref().is_none_or(|l| l == INTERNAL)
+                && filter.location.as_deref().is_none_or(|l| l == e.location)
                 && filter.state.as_deref().is_none_or(|s| match s {
                     "unidentified" => e.matched.is_none(),
                     "needs-system" => e.system.is_empty(),
@@ -1460,21 +1539,43 @@ impl GameDataManage for MockGameData {
 
     async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
-        let needs_system = entries.iter().filter(|e| e.system.is_empty()).count();
-        let count = u32::try_from(entries.len() - needs_system).unwrap_or(u32::MAX);
-        let needs_system = u32::try_from(needs_system).unwrap_or(u32::MAX);
-        let bytes: u64 = entries.iter().map(MockEntry::bytes).sum();
-        Ok(vec![record_of([
-            ("id", Value::from(INTERNAL)),
-            ("name", Value::from("")),
-            ("kind", Value::from(INTERNAL)),
-            ("present", Value::from(true)),
-            ("read_only", Value::from(false)),
-            ("entries", Value::from(count)),
-            ("needs_system", Value::from(needs_system)),
-            ("bytes", Value::from(bytes)),
-            ("free", Value::from(MOCK_FREE)),
-        ])])
+        let drive = self.with_manage(|m| m.drive)?;
+        let present = drive != MockDrive::Absent;
+        let read_only = drive == MockDrive::ReadOnly;
+        let mut rows = vec![(INTERNAL, "", INTERNAL, true, false, MOCK_FREE)];
+        if drive != MockDrive::None {
+            // GameData1: 0 while nothing can be written there.
+            let free = if present && !read_only { MOCK_FREE } else { 0 };
+            rows.push((
+                DRIVE_LOCATION,
+                "Mock drive",
+                "drive",
+                present,
+                read_only,
+                free,
+            ));
+        }
+        let record = |(id, name, kind, present, read_only, free)| {
+            let here = || entries.iter().filter(|e| e.location == id);
+            let needs_system = here().filter(|e| e.system.is_empty()).count();
+            let count = u32::try_from(here().count() - needs_system).unwrap_or(u32::MAX);
+            let needs_system = u32::try_from(needs_system).unwrap_or(u32::MAX);
+            record_of([
+                ("id", Value::from(id)),
+                ("name", Value::from(name)),
+                ("kind", Value::from(kind)),
+                ("present", Value::from(present)),
+                ("read_only", Value::from(read_only)),
+                ("entries", Value::from(count)),
+                ("needs_system", Value::from(needs_system)),
+                (
+                    "bytes",
+                    Value::from(here().map(MockEntry::bytes).sum::<u64>()),
+                ),
+                ("free", Value::from(free)),
+            ])
+        };
+        Ok(rows.into_iter().map(record).collect())
     }
 
     /// As GameData1's DeleteArtwork: every cover file goes and every token with it, entries that
@@ -2168,6 +2269,15 @@ impl MockIface {
 
     async fn set_import_available(&self, available: bool) -> String {
         self.gd.set_import_available(available).as_str().to_owned()
+    }
+
+    async fn set_drive_location(&self, state: &str, id: &str) -> String {
+        let status = match (arg(state, MAX_STATUS), id) {
+            (Ok(state), "") => self.gd.set_drive_location(state, ""),
+            (Ok(state), id) if valid_entry_id(id) => self.gd.set_drive_location(state, id),
+            _ => Status::InvalidArgument,
+        };
+        status.as_str().to_owned()
     }
 
     async fn set_play_apps(&self, item: &str, names: Vec<String>, chosen: &str) -> String {
@@ -3554,6 +3664,75 @@ mod tests {
                 format!("entries [] [{CART:?}] []"),
                 "restarted".to_owned(),
             ]
+        );
+    }
+
+    /// RUY-2235: the mock's location on a drive: there, read-only and absent with its entry, what
+    /// each change announces, and none again.
+    #[test]
+    fn the_mocks_drive_location_comes_and_goes() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let shown = || -> Vec<String> {
+            let rows = block_on(gd.list_locations()).expect("listed");
+            rows.iter()
+                .map(|r| {
+                    let flag = |key: &str| bool::try_from(&*r[key]).expect("a flag");
+                    let count = |key: &str| u32::try_from(&*r[key]).expect("a count");
+                    let free = u64::try_from(&*r["free"]).expect("bytes");
+                    assert!(free == 0 || free == MOCK_FREE, "{free}");
+                    format!(
+                        "{} {} {} {} {}",
+                        r["kind"].text().expect("a kind"),
+                        flag("present"),
+                        flag("read_only"),
+                        count("entries") + count("needs_system"),
+                        if free > 0 { "free" } else { "none" }
+                    )
+                })
+                .collect()
+        };
+        let on_drive = ManageFilter {
+            location: Some(DRIVE_LOCATION.into()),
+            ..ManageFilter::default()
+        };
+        let there = || {
+            let page = block_on(gd.manage_list(&on_drive, 0, 10)).expect("listed");
+            page.iter()
+                .map(|r| r["available"] == OwnedValue::from(true))
+                .collect::<Vec<bool>>()
+        };
+        assert_eq!(shown(), ["internal true false 3 free"]);
+        for (state, id, want) in [
+            ("gone", CART, Status::InvalidArgument),
+            ("none", CART, Status::InvalidArgument),
+            ("present", "", Status::InvalidArgument),
+            ("present", &"0".repeat(32), Status::NotFound),
+        ] {
+            assert_eq!(gd.set_drive_location(state, id), want, "{state} {id}");
+        }
+        assert!(told(&gd).is_empty());
+        for (state, drive, available) in [
+            ("present", "drive true false 1 free", true),
+            ("read-only", "drive true true 1 none", true),
+            ("absent", "drive false false 1 none", false),
+        ] {
+            assert_eq!(gd.set_drive_location(state, CART), Status::Ok);
+            assert_eq!(shown(), ["internal true false 2 free", drive]);
+            assert_eq!(there(), [available], "{state}");
+            assert_eq!(gd.served_members(CART).is_ok(), available, "{state}");
+        }
+        assert_eq!(gd.served_members(CART), Err(GameDataStatus::Unavailable));
+        assert_eq!(gd.set_drive_location("absent", CART), Status::Ok);
+        assert_eq!(gd.set_drive_location("none", ""), Status::Ok);
+        assert_eq!(shown(), ["internal true false 3 free"]);
+        assert!(gd.served_members(CART).is_ok());
+        let moved = format!("entries [] [] [{CART:?}]");
+        let changed = "locations".to_owned();
+        assert_eq!(
+            told(&gd),
+            [&moved, &changed, &changed, &changed, &moved, &changed].map(String::clone)
         );
     }
 }

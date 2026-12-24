@@ -25,6 +25,7 @@
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
         "shell/src/profiles/Profiles.cpp",
+        "shell/src/gamedata/DBusGameDataBackend.cpp",
         "rust-toolchain.toml",
         "CLAUDE.md",
         "scripts/vm-roms-probe.py",

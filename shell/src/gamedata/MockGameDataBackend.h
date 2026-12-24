@@ -40,6 +40,9 @@ public:
     void cancelJob(quint64 call, const QString &job, const QString &profile, bool admin) override;
     void importAvailable(quint64 call) override;
     void listLocations(quint64 call) override;
+    void locationDrives(quint64 call) override;
+    void addLocation(quint64 call, const QString &volume, const QString &owner) override;
+    void removeLocation(quint64 call, const QString &location) override;
 
     // Tests only. Every call after this answers `status` and changes nothing ("busy", "failed",
     // "invalid-argument", "unavailable"); "" is the service answering normally again.
@@ -59,8 +62,8 @@ public:
     // The calls that reached the service, in order: {op: "delete", ids}, {op: "count", filter},
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
     // {op: "scanResult", scan}, {op: "cancelScan", scan}, {op: "import", volume, owner, args},
-    // {op: "listJobs"}, {op: "jobProblems", job}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"} or
-    // {op: "locations"}.
+    // {op: "listJobs"}, {op: "jobProblems", job}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"},
+    // {op: "locations"}, {op: "locationDrives"}, {op: "addLocation", volume, owner} or {op: "removeLocation", location}.
     QVariantList calls() const { return m_calls; }
     void reset();
 
@@ -76,6 +79,10 @@ public:
     // The volume leaves: Scan and Import of it answer "not-found"; its held scan is dropped (a
     // running one sends ScanFinished first, a finished one goes silently, as the service does).
     void unplug(const QString &volume);
+    // The drives that are plugged in, volume id -> what the drive is: "free", "read-only", "unsupported" or "twin"
+    // (LocationDrives' states, which AddLocation answers too), "no-space" or "failed" (a free drive whose AddLocation
+    // answers that). A location's drive keeps its volume id here; one that is not named is away.
+    void setDrives(const QVariantMap &drives);
     // The free bytes of "internal" that ListLocations reports.
     void setFree(quint64 bytes) { m_free = bytes; }
     void setImportAvailable(bool available);
@@ -108,7 +115,19 @@ private:
         QList<QVariantMap> problems;
     };
 
+    // A location on a drive (no entry of the mock is on one): its id and its drive's volume id.
+    struct DriveLocation
+    {
+        QString id;
+        QString volume;
+    };
+
     template<typename F> void later(F &&reply);
+    // The location whose drive is `volume`, or null.
+    const DriveLocation *locationOn(const QString &volume) const;
+    // What AddLocation answers, "ok" also for a drive that is a location already.
+    QString addStatus(const QString &volume, const QString &owner) const;
+    void announceLocations();
     // What the old owner of the name leaves behind: no scan, and its running job interrupted.
     void endOwner();
     // Does `filter` hold for every key it gives (false when the service would refuse the filter)?
@@ -139,6 +158,9 @@ private:
     int m_scans = 0;
     QStringList m_unplugged;
     quint64 m_free = 0;
+    QVariantMap m_drives;
+    QList<DriveLocation> m_locations;
+    int m_locationCount = 0;
     bool m_available = false;
     QString m_jobFailure;
     bool m_holdJob = false;

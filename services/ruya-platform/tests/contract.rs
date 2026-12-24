@@ -305,7 +305,8 @@ fn every_served_table_equals_its_record_block() {
 
 /// No record key either contract documents names a path, a mount, a volume, a directory or a drive's
 /// UUID (`path`, `mount*`, `volume*`, `dir*`, `uuid`; ADR-048 A12 point 11, A12.1 point 6, A42.1), and no
-/// RomsManage job record names `detail`, `app`, `source` or a profile.
+/// RomsManage job record names `detail`, `app`, `source` or a profile. One key does: the `volume` of
+/// GameData1's LocationDrive, what the shell gives AddLocation (A42.1); its one call is the shell's alone.
 #[test]
 fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
     let names_a_place = |key: &str| {
@@ -340,10 +341,20 @@ fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
         }
         for (name, keys) in records {
             for key in keys.keys() {
-                assert!(!names_a_place(key), "{file} {name}: {key}");
+                let the_shells = file != FILE && name == "LocationDrive" && key == "volume";
+                assert!(the_shells || !names_a_place(key), "{file} {name}: {key}");
             }
         }
     }
+    let callers = member_annotations(
+        &read_contract("org.ruyaos.GameData1.xml"),
+        "org.ruyaos.Caller",
+    )
+    .expect("the contract parses");
+    let caller = callers
+        .iter()
+        .find(|(member, _)| member.ends_with(".LocationDrives"));
+    assert!(caller.is_some_and(|(_, who)| who == "shell"), "{caller:?}");
     // Nor does an argument of the manager door, in or out, of a method or a signal (RUY-1390).
     let xml = read_contract(FILE);
     let start = xml

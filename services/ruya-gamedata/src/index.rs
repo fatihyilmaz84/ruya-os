@@ -112,6 +112,13 @@ pub struct Place {
     pub fs_uuid: String,
 }
 
+impl Place {
+    /// Whether the index can hold `uuid` as the UUID of a drive's file system.
+    pub fn valid_uuid(uuid: &str) -> bool {
+        display_text(uuid, MAX_FS_UUID)
+    }
+}
+
 /// One member file of an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -469,6 +476,16 @@ struct PlaceDoc {
     fs_uuid: String,
 }
 
+impl PlaceDoc {
+    fn of(p: &Place) -> PlaceDoc {
+        PlaceDoc {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            fs_uuid: p.fs_uuid.clone(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)] // an entry
 struct EntryDoc {
@@ -623,12 +640,23 @@ impl<'a> EntryOut<'a> {
 
 /// What one write of the index changes (`Index::with_change`, through `Shared::write`, the one
 /// writer): an import's new entries, FixMatch's corrected entry and
-/// SetSystem's filed ones (the same ids), Delete's ids.
+/// SetSystem's filed ones (the same ids), Delete's ids, and the location of an AddLocation or a
+/// RemoveLocation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub added: Vec<Entry>,
     pub replaced: Vec<Entry>,
     pub removed: Vec<String>,
+    pub place: Option<PlaceChange>,
+}
+
+/// A change of the locations on drives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceChange {
+    /// This location, new or in place of the one with its id.
+    Put(Place),
+    /// The location of this id goes; its entries are the change's `removed`.
+    Drop(String),
 }
 
 /// The entries, ordered by system, then title, then id.
@@ -717,7 +745,7 @@ fn check_place(doc: PlaceDoc, before: &[Place]) -> Result<Place, String> {
     if !(doc.name.is_empty() || display_text(&doc.name, crate::volume::MAX_LABEL)) {
         return Err("its name is too long or not plain text".into());
     }
-    if !display_text(&doc.fs_uuid, MAX_FS_UUID) {
+    if !Place::valid_uuid(&doc.fs_uuid) {
         return Err("its file system UUID is empty, too long or not plain text".into());
     }
     if before.iter().any(|p| p.id == doc.id) {
@@ -904,7 +932,8 @@ impl Index {
     /// This index with `change` made (`Shared::write`): its removed ids gone, its replaced entries
     /// in place of the ones with their ids, its added entries in. A broken invariant of the writer
     /// is logged and that part dropped: an added id an entry has already (the mover draws ids no
-    /// entry has), a replaced id no entry has. The locations and what was left out stay as they were.
+    /// entry has), a replaced id no entry has, a location that breaks a rule of the file
+    /// ([`check_place`]). What was left out stays as it was.
     pub fn with_change(&self, change: Change) -> Index {
         let removed: std::collections::HashSet<&str> =
             change.removed.iter().map(String::as_str).collect();
@@ -936,26 +965,46 @@ impl Index {
         let mut next = Index::of(entries);
         next.kept = self.kept.clone();
         next.kept_ids = self.kept_ids.clone();
-        next.places = self.places.clone();
+        next.places = self.places_with(change.place);
         next.kept_places = self.kept_places.clone();
         next
+    }
+
+    fn places_with(&self, change: Option<PlaceChange>) -> Vec<Place> {
+        let mut places = self.places.clone();
+        match change {
+            None => {}
+            Some(PlaceChange::Drop(id)) => places.retain(|p| p.id != id),
+            Some(PlaceChange::Put(place)) => {
+                let at = places.iter().position(|p| p.id == place.id);
+                let others: Vec<Place> = places
+                    .iter()
+                    .filter(|p| p.id != place.id)
+                    .cloned()
+                    .collect();
+                match (check_place(PlaceDoc::of(&place), &others), at) {
+                    (Ok(place), Some(at)) => places[at] = place,
+                    (Ok(place), None) => places.push(place),
+                    (Err(why), _) => eprintln!(
+                        "ruya-gamedata: index: the location {} is left out: {why}",
+                        place.id
+                    ),
+                }
+            }
+        }
+        places
     }
 
     /// The text of the index file of this index (version 1, compact): its locations and its
     /// entries, each followed by the left-out ones exactly as they were read.
     pub fn to_json(&self) -> String {
         let (kept, kept_places) = (kept_json(&self.kept), kept_json(&self.kept_places));
-        let place = |p: &Place| PlaceDoc {
-            id: p.id.clone(),
-            name: p.name.clone(),
-            fs_uuid: p.fs_uuid.clone(),
-        };
         let doc = IndexOut {
             version: 1,
             locations: self
                 .places
                 .iter()
-                .map(|p| PlaceOut::Place(place(p)))
+                .map(|p| PlaceOut::Place(PlaceDoc::of(p)))
                 .chain(kept_places.iter().map(|raw| PlaceOut::Kept(raw)))
                 .collect(),
             entries: self
@@ -2242,6 +2291,54 @@ pub(crate) mod tests {
         let (again, left_out) = parse(&next.to_json());
         assert!(left_out.is_empty(), "{left_out:?}");
         assert_eq!(again, next);
+    }
+
+    /// A location is added, changed in its place, and dropped with the entries the change names; one
+    /// the next start would leave out is not taken.
+    #[test]
+    fn a_change_adds_moves_and_drops_a_location() {
+        let place = |n: u8, name: &str, uuid: &str| Place {
+            id: id(n),
+            name: name.into(),
+            fs_uuid: uuid.into(),
+        };
+        let change = |place| Change {
+            place: Some(place),
+            ..Change::default()
+        };
+        let put = |index: &Index, p: Place| index.with_change(change(PlaceChange::Put(p)));
+        let (index, _) = parse(&doc_with(
+            &[
+                place_json(&id(0xa), "A", "1"),
+                place_json(&id(0xb), "B", "2"),
+            ],
+            &[placed(&entry_json(1, "nes", "A", 1), &id(0xa))],
+        ));
+        let moved = put(&index, place(0xa, "A", "3"));
+        assert_eq!(moved.places(), [place(0xa, "A", "3"), place(0xb, "B", "2")]);
+        assert_eq!(moved.all(), index.all());
+        let added = put(&moved, place(0xc, "", "1"));
+        assert_eq!(added.places().len(), 3);
+        for bad in [
+            place(0xd, "", "2"),
+            place(0xb, "", "3"),
+            place(0xd, "a\u{7}", "9"),
+            place(0xd, "", ""),
+        ] {
+            assert_eq!(put(&added, bad), added);
+        }
+        let dropped = added.with_change(Change {
+            removed: vec![id(1)],
+            ..change(PlaceChange::Drop(id(0xa)))
+        });
+        assert_eq!(
+            dropped.places(),
+            [place(0xb, "B", "2"), place(0xc, "", "1")]
+        );
+        assert!(dropped.is_empty());
+        let (again, left_out) = parse(&dropped.to_json());
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(again, dropped);
     }
 
     /// A location that breaks a rule is left out alone and written back as it was; an entry of a

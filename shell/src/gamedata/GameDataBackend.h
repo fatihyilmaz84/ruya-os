@@ -65,6 +65,12 @@ public:
     virtual void importAvailable(quint64 call) = 0;
     // ListLocations: the Location records (`free` is already net of the import's 2 GiB reserve).
     virtual void listLocations(quint64 call) = 0;
+    // LocationDrives: the LocationDrive records of the drives that are plugged in and can be one.
+    virtual void locationDrives(quint64 call) = 0;
+    // AddLocation(volume, owner, {}): the volume becomes a location (`owner`: the active profile's id).
+    virtual void addLocation(quint64 call, const QString &volume, const QString &owner) = 0;
+    // RemoveLocation(location, {}): no file is deleted.
+    virtual void removeLocation(quint64 call, const QString &location) = 0;
 
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
@@ -86,11 +92,17 @@ signals:
     void cancelJobFinished(quint64 call, const QString &status);
     void importAvailableFinished(quint64 call, const QString &status, bool available);
     void locationsFinished(quint64 call, const QString &status, const QList<QVariantMap> &locations);
+    void locationDrivesFinished(quint64 call, const QString &status, const QList<QVariantMap> &drives);
+    // `location`: the location's id, also of one that was there; empty unless "ok".
+    void addLocationFinished(quint64 call, const QString &status, const QString &location);
+    void removeLocationFinished(quint64 call, const QString &status);
 
-    // The service's signals: ScanFinished, JobChanged (owner and record), ImportAvailableChanged.
+    // The service's signals: ScanFinished, JobChanged (owner and record), ImportAvailableChanged,
+    // LocationsChanged.
     void scanFinished(const QString &scan);
     void jobChanged(const GameDataJob &job);
     void importAvailableChanged(bool available);
+    void locationsChanged();
     // The service's bus name lost its owner (it stopped or restarted): its scan is gone without a
     // ScanFinished, and a job that was running becomes "failed", reason "interrupted", at its next
     // start without a JobChanged.

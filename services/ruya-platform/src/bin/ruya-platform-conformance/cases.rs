@@ -1066,6 +1066,30 @@ impl Ctx {
         self.mock_ok("SetImportAvailable", &(available,))
     }
 
+    /// The mock's SetDriveLocation: its location on a drive is `state` and holds the entry `id`.
+    fn set_drive_location(&self, state: &str, id: &str) -> Result<(), String> {
+        self.mock_ok("SetDriveLocation", &(state, id))
+    }
+
+    /// `run` with the entry [`ONE`] on the mock's drive, which is there; then no such location again.
+    /// The manager `m` has heard the drive come and go.
+    fn with_drive_location<T>(
+        &mut self,
+        m: &mut App,
+        run: impl FnOnce(&mut Self, &mut App) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let changed = [
+            format!("EntriesChanged - - {ONE}"),
+            "LocationsChanged".to_owned(),
+        ];
+        self.set_drive_location("present", ONE)?;
+        let result = self.signals_are(m, 0, &changed).and_then(|()| run(self, m));
+        self.set_drive_location("none", "")?;
+        let result = result?;
+        self.signals_are(m, 0, &changed)?;
+        Ok(result)
+    }
+
     /// The next `want.len()` signals of the app's connection `n` are `want`, in any order (they
     /// come from two tasks of the door), each sent to it alone.
     fn signals_are(&self, app: &mut App, n: usize, want: &[String]) -> Result<(), String> {
@@ -2977,6 +3001,54 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "the-manager-follows-a-location-on-a-drive",
+        covers: &[LIST_LOCATIONS, LOCATIONS_CHANGED, LIST_ENTRIES],
+        run: |ctx| {
+            // RUY-2235: the location stays listed with its entry while its drive is away.
+            let mut m = ctx.registered_manager()?;
+            ctx.with_drive_location(&mut m, |ctx, m| {
+                let listed = ctx.roms(m, "locations 0", LIST_LOCATIONS, Status::Ok)?;
+                let Some(drive) = listed.strip_prefix("internal|") else {
+                    return Err(format!("ListLocations with a drive: {listed}"));
+                };
+                let on_it = format!(r#"entries 0 {{"location":"{drive}"}}"#);
+                for state in ["read-only", "absent", "present"] {
+                    ctx.set_drive_location(state, ONE)?;
+                    ctx.signal(m, 0, "LocationsChanged")?;
+                    let got = ctx.roms(m, "locations 0", LIST_LOCATIONS, Status::Ok)?;
+                    if got != listed {
+                        return Err(format!("ListLocations, drive {state}: {got}"));
+                    }
+                    let got = ctx.roms(m, &on_it, LIST_ENTRIES, Status::Ok)?;
+                    if got != ONE {
+                        return Err(format!("ListEntries of the drive, {state}: {got}"));
+                    }
+                }
+                Ok(())
+            })
+        },
+    },
+    Case {
+        name: "only-an-admitted-manager-hears-of-the-locations",
+        covers: &[LOCATIONS_CHANGED],
+        run: |ctx| {
+            // RUY-2235: registered for its lifecycle, but without `roms.manage` (a third-party app)
+            // or denied it (the manager app itself, in Settings): neither hears of a location.
+            let mut m = ctx.registered_manager()?;
+            let mut other = ctx.registered()?;
+            ctx.with_drive_location(&mut m, |_, _| Ok(()))?;
+            ctx.fenced(&mut other)?;
+            ctx.expect(SET, &ctx.set_key(&m, "roms.manage", false)?, Status::Ok)?;
+            let silent = (|| {
+                ctx.set_drive_location("present", ONE)?;
+                ctx.set_drive_location("none", "")?;
+                ctx.fenced(&mut m)
+            })();
+            ctx.expect(CLEAR, &ctx.clear_key(&m, "roms.manage")?, Status::Ok)?;
+            silent
+        },
+    },
+    Case {
         name: "the-manager-opens-the-art-of-any-entry",
         covers: &[MANAGE_OPEN_ART],
         run: |ctx| {
@@ -3071,7 +3143,7 @@ pub const CASES: &[Case] = &[
     },
     Case {
         name: "the-planned-manager-members-are-not-built",
-        covers: &[MOVE, ADD_LOCATION, REMOVE_LOCATION, LOCATIONS_CHANGED],
+        covers: &[MOVE, ADD_LOCATION, REMOVE_LOCATION],
         run: |ctx| {
             let mut m = ctx.registered_manager()?;
             for (_, member) in MANAGE_PLANNED {
@@ -3080,7 +3152,6 @@ pub const CASES: &[Case] = &[
                     return Err(format!("{member} answered {got:?}; it is declared only"));
                 }
             }
-            // LocationsChanged is not sent: "internal" is the only location, and GameData1 runs on.
             ctx.fenced(&mut m)
         },
     },

@@ -954,6 +954,7 @@ mod tests {
                 "GameData1.xml Job",
                 "GameData1.xml KeptEntry",
                 "GameData1.xml Location",
+                "GameData1.xml LocationDrive",
                 "GameData1.xml ManageEntry",
                 "GameData1.xml Scan",
                 "GameData1.xml ScanIncomplete",
