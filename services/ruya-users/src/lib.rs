@@ -197,6 +197,26 @@ pub fn gid_in_use(_gid: u32) -> Result<bool, i32> {
     Ok(false)
 }
 
+/// Whether a group record names `user` as a member.
+///
+/// # Safety
+/// `grp.gr_mem` is null or an array of C strings that ends with a null pointer.
+#[cfg(target_os = "linux")]
+unsafe fn lists_member(grp: &libc::group, user: &str) -> bool {
+    let mut member = grp.gr_mem;
+    if member.is_null() {
+        return false;
+    }
+    // `c_field` answers `None` for the null pointer at the end.
+    while let Some(name) = c_field(unsafe { *member }) {
+        if name.to_bytes() == user.as_bytes() {
+            return true;
+        }
+        member = unsafe { member.add(1) };
+    }
+    false
+}
+
 /// The gid of the group `group` when it lists `user` as a member; `Ok(None)` when there is no such
 /// group or it does not (a user's own primary group lists nobody), `Err` (the errno) when the
 /// database could not be asked.
@@ -220,16 +240,9 @@ pub fn gid_with_member(group: &str, user: &str) -> Result<Option<u32>, i32> {
                 &mut result,
             )
         };
-        if rc == 0 && !result.is_null() && !grp.gr_mem.is_null() {
-            let mut member = grp.gr_mem;
-            // SAFETY: gr_mem is an array of C strings in `buf` that ends with a null pointer;
-            // `c_field` answers `None` there, which ends the walk.
-            while let Some(name) = c_field(unsafe { *member }) {
-                if name.to_bytes() == user.as_bytes() {
-                    gid = Some(grp.gr_gid);
-                }
-                member = unsafe { member.add(1) };
-            }
+        // SAFETY: getgrnam_r filled the record in, and its strings live in `buf`.
+        if rc == 0 && !result.is_null() && unsafe { lists_member(&grp, user) } {
+            gid = Some(grp.gr_gid);
         }
         (rc, !result.is_null())
     })?;
@@ -266,25 +279,36 @@ mod tests {
         assert_eq!((uid_in_use(0), gid_in_use(0)), (Ok(true), Ok(true)));
     }
 
-    /// Against the host's own group file, whatever groups it has.
+    /// A record made here: a build host's groups may have no members at all.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_group_has_a_gid_for_its_members_only() {
-        let groups = std::fs::read_to_string("/etc/group").unwrap();
-        for line in groups.lines() {
-            let fields: Vec<&str> = line.split(':').collect();
-            let [name, _, gid, members] = fields[..] else {
-                continue;
-            };
-            for member in members.split(',').filter(|m| !m.is_empty()) {
-                assert_eq!(
-                    gid_with_member(name, member),
-                    Ok(gid.parse().ok()),
-                    "{line}"
-                );
-            }
-            assert_eq!(gid_with_member(name, "no such user here"), Ok(None));
+    fn a_group_record_lists_its_members_and_nobody_else() {
+        // SAFETY: an all-zero `group` is a valid value.
+        let mut grp: libc::group = unsafe { std::mem::zeroed() };
+        // SAFETY: gr_mem is null, then the array below, which outlives the calls.
+        assert!(!unsafe { lists_member(&grp, "ruya-shell") }, "no list");
+        let mut members = [
+            c"ruya-gamedata".as_ptr().cast_mut(),
+            c"ruya-shell".as_ptr().cast_mut(),
+            std::ptr::null_mut(),
+        ];
+        grp.gr_mem = members.as_mut_ptr();
+        for (user, listed) in [
+            ("ruya-gamedata", true),
+            ("ruya-shell", true),
+            ("ruya", false),
+            ("ruya-shell2", false),
+            ("", false),
+        ] {
+            assert_eq!(unsafe { lists_member(&grp, user) }, listed, "{user:?}");
         }
+    }
+
+    /// root's own group exists everywhere and lists nobody of this name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_without_the_user_has_no_gid_for_them() {
+        assert_eq!(gid_with_member("root", "no such user here"), Ok(None));
     }
 
     #[test]
