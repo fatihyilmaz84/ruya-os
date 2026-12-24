@@ -163,23 +163,16 @@ FocusScope {
         }
     }
 
-    // Left scrim for the text, bottom fade (as the Home hero, 04 §3.1).
-    Rectangle {
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: parent.width * 0.75
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.heroScrim }
-            GradientStop { position: 1.0; color: Theme.heroScrimClear }
-        }
-    }
-    Rectangle {
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: parent.height * 0.45
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.artCaptionFadeClear }
-            GradientStop { position: 1.0; color: Theme.artCaptionFade }
-        }
+    // The shade of Home's artwork (04 §5.7), so a launch and the way back do not change it, and the text bed under the words.
+    // The bed stands at the text block's tallest state and at the end of its longest line, so it does not move when lines and
+    // buttons come and go. A status line has the title in it at a third of the size: it is the longest only beside a title that
+    // wraps, and then the whole column counts.
+    HeroShade { anchors.fill: parent }
+    TextBed {
+        objectName: "launchBed"
+        u: splash.u
+        textRight: column.x + (launchTitle.lineCount > 1 ? column.width : Math.min(column.width, Math.max(launchTitle.contentWidth, launchDetail.implicitWidth)))
+        textTop: splash.height - splash.textBottom - splash.textReserve - ThemeMath.homeArt.titleLead * splash.u
     }
 
     Column {

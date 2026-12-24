@@ -1,0 +1,221 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// The shade under the words of the launch splash and the closing screen (RUY-2228, 04 §5.7 "Shade on the artwork"): Home's
+// scrims and the kit's `TextBed`. Where the bed stands, that the words read over any picture, and that all of it goes with the
+// splash when that fades out. The sums over whole boxes are in tst_theme_contrast. Signs in as "Ada" (p2, no PIN).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+    Component {
+        id: splashComponent
+        LaunchSplash { anchors.fill: parent; shown: true; appId: "org.example.Racer" }
+    }
+
+    TestCase {
+        id: tc
+        name: "LaunchShade"
+        when: windowShown
+
+        property Shell shell: null
+        property real usualMotion: 1
+        readonly property int decodeMs: 20000       // the deadline of a picture's decode; every wait is on its condition
+        readonly property string longTitle: "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea That Never Slept at Night"
+
+        function initTestCase() { usualMotion = Theme.motionFactor }
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            Session.mockReset()
+        }
+        function cleanup() {
+            DeviceSettings.theme = "dreamglass"
+            DeviceSettings.overscan = 0.05
+            Display.setUiScale(0)
+            Theme.motionFactor = tc.usualMotion
+        }
+
+        function start() {
+            Library.resetMockForTests("covers:" + artFixtures)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => findChild(tc.shell, "profileList").activeFocus, 2000, "picker has focus on start")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => findChild(tc.shell, "homePlay").activeFocus, 2000, "Play takes the focus after sign-in")
+        }
+        // The launch splash as Shell.launchApp() sets it up; it stays, as no window comes.
+        function launch(title, picture) {
+            tc.shell.launchState = { appId: "org.example.Racer", item: "", title: title, picture: picture, pixelArt: false,
+                                     profile: "p2", ok: true, instance: "", slow: false, restore: null, started: false }
+            const splash = findChild(tc.shell, "launchSplash")
+            tryCompare(splash, "opacity", 1, 5000)
+            tryVerify(() => findChild(splash, "launchArt").pictureReady, tc.decodeMs)
+            return splash
+        }
+
+        // The states of a launch and of a close, from the fewest lines to the most.
+        readonly property var states: [{ name: "launch" }, { name: "starting", started: true }, { name: "slow", started: true, slow: true },
+                                       { name: "closing", closing: true }, { name: "stuck", closing: true, stuck: true },
+                                       { name: "killing", closing: true, killing: true }]
+        function enter(splash, state) {
+            for (const key of ["started", "slow", "closing", "stuck", "killing"])
+                splash[key] = state[key] ?? false
+            waitForRendering(splash)
+        }
+        function topOf(splash, item) { return item.mapToItem(splash, 0, 0).y }
+
+        function sizes() {
+            const rows = []
+            for (const u of [1, 1.25, 1.5, 2])
+                for (const overscan of [0, 0.05, 0.1])
+                    rows.push({ tag: u * 100 + " %, safe area " + overscan * 100 + " %", u: u, overscan: overscan })
+            return rows
+        }
+
+        // It covers every state's words and never moves while they change.
+        function test_the_bed_stands_still_over_every_state_data() { return sizes() }
+        function test_the_bed_stands_still_over_every_state(data) {
+            DeviceSettings.overscan = data.overscan
+            for (const title of ["Go", "Ashen Odyssey", tc.longTitle]) {
+                const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: title })
+                const bed = findChild(splash, "launchBed"), label = findChild(splash, "launchTitle")
+                waitForRendering(splash)
+                const place = [bed.y, bed.width, bed.textRight, bed.textTop]
+                for (const state of tc.states) {
+                    enter(splash, state)
+                    compare([bed.y, bed.width, bed.textRight, bed.textTop].join(), place.join(), title + ", " + state.name)
+                    verify(bed.textTop <= topOf(splash, label) - 16 * data.u + 0.5, title + ", " + state.name + ": over the title's accents")
+                    for (const name of ["launchTitle", "launchStatus", "launchDetail"]) {
+                        const text = findChild(splash, name)
+                        if (text.visible)
+                            verify(bed.textRight >= text.mapToItem(splash, text.contentWidth, 0).x - 0.5, title + ", " + state.name + ": to the end of " + name)
+                    }
+                }
+                splash.destroy()
+            }
+        }
+
+        // Every word where it really stands, over the brightest and the darkest art on every theme: large text 3:1, small 4.5:1.
+        function test_the_words_read_over_any_picture_data() { return sizes() }
+        function test_the_words_read_over_any_picture(data) {
+            DeviceSettings.overscan = data.overscan
+            const splash = createTemporaryObject(splashComponent, host, { u: data.u, title: tc.longTitle })
+            const bed = findChild(splash, "launchBed")
+            const weak = []
+            for (const state of tc.states) {
+                enter(splash, state)
+                for (const [name, ink, over, fill, floor] of [["launchTitle", "text", 7, "", 3], ["launchStatus", "text", 0, "", 4.5], ["launchDetail", "textDim", 0, "", 4.5],
+                                                              ["launchClose", "text", 0, "focusFill", 4.5], ["launchForceQuit", "text", 0, "focusFill", 4.5]]) {
+                    const item = findChild(splash, name)
+                    if (!item.visible)
+                        continue
+                    const right = item.mapToItem(splash, item.contentWidth ?? item.width, 0).x / splash.width
+                    const y = topOf(splash, item) - over * data.u
+                    for (const key of Themes.keys) {
+                        const t = Themes.snapshot(Themes.byKey(key))
+                        for (const art of [Qt.rgba(1, 1, 1, 1), Qt.rgba(0, 0, 0, 1)]) {
+                            const shaded = ThemeMath.homeShaded(t, art, right, y / splash.height, bed.textRight / splash.width, (y - bed.textTop) / data.u)
+                            const ratio = ThemeMath.contrast(t[ink], fill !== "" ? ThemeMath.over(t[fill], shaded) : shaded)
+                            if (ratio < floor)
+                                weak.push(state.name + " " + name + ": " + ratio.toFixed(2) + " on " + key)
+                        }
+                    }
+                }
+            }
+            compare(weak.join("; "), "")
+        }
+
+        // A splash that ends fades out as it was: its picture, its words and their shade do not go before it.
+        function test_the_splash_fades_out_as_it_was_data() { return [{ tag: "launch" }, { tag: "closing", closing: true }] }
+        function test_the_splash_fades_out_as_it_was(data) {
+            start()
+            const picture = artFixtures + "/playhero.png"
+            const splash = launch("Ashen Odyssey", picture)
+            if (data.closing) {
+                tc.shell.startClose("no-such-instance", "", "Ashen Odyssey", { picture: picture, pixelArt: false })
+                tc.shell.launchState = null
+                tryVerify(() => splash.closing && splash.opacity === 1)
+            }
+            const bed = findChild(splash, "launchBed"), status = findChild(splash, "launchStatus")
+            const now = () => [splash.title, splash.picture, status.text, bed.textRight, bed.textTop].join()
+            const was = now()
+            verify(splash.title !== "" && status.text !== "" && bed.visible)
+            Theme.motionFactor = 1.0        // the subject is the way
+            if (data.closing)
+                tc.shell.endClose()
+            else
+                tc.shell.endLaunch(true)
+            compare(splash.shown, false)
+            compare(now(), was, "as it starts to fade")
+            tryVerify(() => splash.opacity > 0 && splash.opacity < 1, 2000, "on the way")
+            compare(now(), was, "half way")
+            tryVerify(() => !splash.visible, 3000)
+            compare([splash.title, splash.picture], ["", ""], "then the picture is let go")
+        }
+
+        // ---- on a GPU (dev.ps1 shots) -----------------------------------------------------------------
+
+        function test_zz_screenshots_data() {
+            const rows = []
+            for (const [picture, theme] of [["snapwhite", "aurora"], ["snapblack", "daylight"], ["playhero", "dreamglass"]])
+                for (const ui of [100, 125, 200])
+                    rows.push({ tag: picture + "-" + theme + "-" + ui, picture: picture, theme: theme, ui: ui })
+            return rows
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = data.theme
+            Display.setUiScale(data.ui)
+            start()
+            tryCompare(Theme, "mix", 1, 3000)
+            const picture = artFixtures + "/" + data.picture + ".png"
+            const splash = launch("Ashen Odyssey", picture)
+            wait(900)
+            grabImage(tc.shell).save(shotsDir + "/launch-shade-" + data.tag + ".png")
+            tc.shell.startClose("no-such-instance", "", "The Extraordinarily Long Adventures of the Lighthouse Keeper", { picture: picture, pixelArt: false })
+            tc.shell.launchState = null
+            tc.shell.closeState = Object.assign({}, tc.shell.closeState, { stuck: true })
+            tryVerify(() => splash.offersForceQuit)
+            wait(900)
+            grabImage(tc.shell).save(shotsDir + "/launch-shade-stuck-" + data.tag + ".png")
+        }
+
+        // The pixels are those of ThemeMath.homeShaded, which the contrast gate measures.
+        function test_zz_the_drawn_shade_is_the_measured_one_data() { return Themes.keys.map(key => ({ tag: key })) }
+        function test_zz_the_drawn_shade_is_the_measured_one(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = data.tag
+            tryCompare(Theme, "mix", 1, 3000)
+            const black = data.tag === "daylight"
+            const splash = createTemporaryObject(splashComponent, host, { u: 1, title: "Ashen Odyssey", appId: "", pixelArt: true,
+                                                                          picture: artFixtures + (black ? "/snapblack.png" : "/snapwhite.png") })
+            tryVerify(() => findChild(splash, "launchArt").pictureReady && splash.opacity === 1, tc.decodeMs)
+            const bed = findChild(splash, "launchBed")
+            waitForRendering(splash)
+            const image = grabImage(splash), k = image.width / 1920
+            for (const x of [20, 60, 1000, 1200, 1500, 1880]) {           // clear of the words
+                for (const y of [20, 300, 500, 640, 760, 900, 1060]) {
+                    const px = Math.floor(x * k), py = Math.floor(y * k)
+                    const cx = (px + 0.5) / image.width, cy = (py + 0.5) / image.height
+                    const want = ThemeMath.homeShaded(Theme, black ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(1, 1, 1, 1), cx, cy, bed.textRight / 1920, cy * 1080 - bed.textTop)
+                    const got = image.pixel(px, py)
+                    verify(Math.abs(got.r - want.r) < 0.012 && Math.abs(got.g - want.g) < 0.012 && Math.abs(got.b - want.b) < 0.012,
+                           "at " + x + "," + y + ": " + got + ", wanted " + want)
+                }
+            }
+        }
+    }
+}

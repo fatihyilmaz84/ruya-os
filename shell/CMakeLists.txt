@@ -231,6 +231,7 @@ qt_add_qml_module(ruyashell
         qml/ArtGrid.qml
         qml/LibraryCardState.qml
         qml/HeroBlock.qml
+        qml/HeroShade.qml
         qml/HomeBed.qml
         qml/HomeColumn.qml
         qml/HomeRow.qml

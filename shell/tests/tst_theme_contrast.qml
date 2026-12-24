@@ -105,7 +105,7 @@ Item {
         }
 
         // Home's words over the sharp artwork and its shade (04 §5.7, RUY-2218), at 1080p. Each box: [what, from x to the bed's
-        // right end, from and to below the place's own line (the title's line box, or 134 above a row title alone), what it lies on, floor]. `lines`: of the reason under the title.
+        // right end, from and to below the place's own line (the title's line box, or 134 above a row title alone), what it lies on, floor, its ink (none: `text`)]. `lines`: of the reason under the title.
         function homeWords(t, lines) {
             const more = lines > 0 ? 8 + 36 * lines : 0
             const reason = lines > 0 ? [["reason", 96, 118, 118 + 36 * lines, null, 4.5]] : []
@@ -119,6 +119,12 @@ Item {
         function homeRowTitle(t) {
             return [["row title alone", 120, 134, 194, null, 4.5], ["focused row title alone", 96, 134, 194, t.focusFill, 4.5]]
         }
+        // The launch splash (RUY-2228): the title on up to two lines, the status line, the detail of a stuck close and its focused
+        // button. The bed's top line is `titleLead` over the block's tallest state, so what stands lower only reads better.
+        function splashWords(t) {
+            return [["title", 96, tc.heroInk, 220, null, 3], ["status line", 96, 98, 260, null, 4.5],
+                    ["detail", 96, 136, 300, null, 4.5, t.textDim], ["focused button", 96, 190, 440, t.focusFill, 4.5]]
+        }
         // The ground of the lowest contrast in one box, whatever the length of the text.
         // `lead`: how far the bed's top line is over the place's own.
         function homeWorst(t, art, top, lead, box) {
@@ -130,7 +136,7 @@ Item {
                     for (let y = box[2]; y <= box[3]; y += 12) {
                         const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, right / 1920, y + lead)
                         const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
-                        const ratio = ThemeMath.contrast(t.text, ground)
+                        const ratio = ThemeMath.contrast(box[6] ?? t.text, ground)
                         if (ratio < low) {
                             low = ratio
                             least = ground
@@ -145,13 +151,16 @@ Item {
             const places = [["at rest", 428, homeWords(t, 0), lead], ["at rest with two lines of reason", 348, homeWords(t, 2), lead],
                             ["in the rows", 214, homeWords(t, 0), lead], ["in the rows with a line of reason", 170, homeWords(t, 1), lead],
                             ["in the rows at 125 %", 180, homeRowTitle(t), 0], ["in the rows at 150 %", 94, homeRowTitle(t), 0]]
-            for (let e = 0; e < ends.length; ++e) {
-                for (let p = 0; p < places.length; ++p) {
-                    for (let b = 0; b < places[p][2].length; ++b) {
-                        const box = places[p][2][b]
-                        row(rows, "Home's " + box[0] + " " + places[p][0] + " over " + ends[e][0] + " art", t.text,
-                            homeWorst(t, ends[e][1], places[p][1], places[p][3], box), box[5])
-                    }
+            shadedRows(rows, t, ends, "Home's ", places)
+            // The splash at 100 % and at 200 %, where a title on two lines starts near the top of the screen.
+            shadedRows(rows, t, ends, "The launch splash's ", [["at 100 %", 600, splashWords(t), lead], ["at 200 %", 20, splashWords(t), lead]])
+        }
+        // A row for each box of each place: [where, its line's y, boxes, how far the bed starts over that line].
+        function shadedRows(rows, t, ends, whose, places) {
+            for (const [name, art] of ends) {
+                for (const [where, top, boxes, lead] of places) {
+                    for (const box of boxes)
+                        row(rows, whose + box[0] + " " + where + " over " + name + " art", box[6] ?? t.text, homeWorst(t, art, top, lead, box), box[5])
                 }
             }
         }
