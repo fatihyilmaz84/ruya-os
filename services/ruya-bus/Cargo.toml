@@ -1,6 +1,6 @@
 [package]
 name = "ruya-bus"
-description = "RuyaOS: the one way a service that does nothing else serves its interface on the bus (the system bus, or the session bus with --session)"
+description = "RuyaOS: the one way a service that does nothing else serves its interface on the bus (the system bus, or the session bus with --session), and sd_notify"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

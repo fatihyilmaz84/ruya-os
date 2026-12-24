@@ -130,7 +130,9 @@
 # the target is never in the sandbox and never changed (a start that fails is closed and passes; the check says which).
 # Store1 refuses an app that asks for a folder and for one below it; an app with /sys, withdrawn, or /sys:ro, kept, cannot
 # open its own cgroup.freeze for writing; and a scan as the profile user finds the folder planted for it and none other it
-# can write outside its home, its runtime folder, /tmp, /var/tmp, the drives and its own cgroups. `grantsjudge` judges a transcript on stdin
+# can write outside its home, its runtime folder, /tmp, /var/tmp, the drives and its own cgroups. An override with an old
+# floor and an admin's withdrawal is brought to today's floor by a restart of ruya-store, the withdrawal kept, and a
+# second restart does not write it again (RUY-2225, amendment (p)). `grantsjudge` judges a transcript on stdin
 # (host fixtures). What the mode makes is removed.
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work.helpers; /root is not readable for them, RUY-1128).
@@ -1440,6 +1442,7 @@ gr_run() {
     for a in Roots One Two Blank Drive Sys SysRo; do
         flatpak override --system --show "$gr_ns$a" 2>&1 | sed -n "s/^\(filesystems\|persistent\)=/override $a \1 /p"
     done
+    gr_old
     runuser -u "$user" -- mkdir -p "$home/RuyaGrantsKept" "$home/RuyaGrantsThere/sub" "$home/.ruya-grants-target"
     for a in RuyaGrantsKept RuyaGrantsThere/sub; do echo host | runuser -u "$user" -- tee "$home/$a/host" >/dev/null; done
     echo canary | runuser -u "$user" -- tee "$home/.ruya-grants-target/canary" >/dev/null
@@ -1477,6 +1480,17 @@ gr_run() {
     runuser -u "$user" -- find / \( -path /proc -o -path /dev -o -path /sysroot -o -path "$home" -o -path "/run/user/$run_uid" \
         -o -path /tmp -o -path /var/tmp -o -path /run/media -o -path /var/mnt \) -prune -o -type d -writable -print 2>/dev/null | sed 's/^/writable /'
 }
+# RUY-2225: Roots gets the override of a console without its floor, an admin's withdrawal in it, by hand; ruya-store is
+# restarted (it is started once the floors are written: Type=notify), then once more. Everything after runs under the result.
+gr_old() {
+    local file="/var/lib/flatpak/overrides/${gr_ns}Roots" one
+    printf '[Context]\nshared=!network;\n' > "$file"
+    systemctl restart ruya-store || echo "old restart failed"
+    sed -n 's/^\(shared\|filesystems\|persistent\)=/old \1 /p' "$file"
+    one="$(stat -c '%i %y' "$file")"
+    systemctl restart ruya-store || echo "old restart failed"
+    [ "$(stat -c '%i %y' "$file")" = "$one" ] && echo "old not written again" || echo "old written again"
+}
 # "<status> <detail>" of the pair's newest job.
 gr_job() {
     as_shell busctl --system --json=short call "$sf_store" "$sf_spath" "$sf_store" ListJobs 2>/dev/null | python3 -I -c 'import json, sys
@@ -1509,6 +1523,13 @@ gr_judge() {
     gr_want "Sys freeze absent" "a withdrawn /sys shows no cgroup" "a withdrawn /sys shows the app its cgroup"
     n="$(gr_list Roots persistent | grep . | sort | tr '\n' ' ')"
     [ "$n" = "Documents RuyaGrantsFresh RuyaGrantsThere " ] && ok "Roots has a private folder for each entry below one, and none for the folder it keeps" || bad "the private folders of Roots are '$n'"
+    e="$(echo "$t" | sed -n 's/^old //p')"
+    n="$(echo "$t" | sed -n 's/^override Roots //p')"
+    [ -n "$n" ] && [ "$(echo "$e" | grep '^filesystems \|^persistent ')" = "$n" ] \
+        && ok "a restart of ruya-store brings an old override of Roots to the floor its install wrote" \
+        || bad "after a restart of ruya-store the old override of Roots is '$(echo "$e" | tr '\n' ' ')'"
+    gr_want "old shared !network;" "the admin's withdrawal stays in it" "the admin's withdrawal is gone from the old override"
+    gr_want "old not written again" "a second restart does not write it again" "a second restart wrote the override of Roots again"
     n="$(gr_list Drive persistent)"
     [ -z "$n" ] && ok "a drive gives no private folder" || bad "the override of Drive has the private folder $n"
     for a in fresh there documents; do

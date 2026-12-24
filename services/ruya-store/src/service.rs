@@ -2,7 +2,7 @@
 //! checks in front of every job, and the running of one job with its progress and result. All
 //! side effects go through the `Flatpak` trait; the D-Bus adapter only converts and emits.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -208,6 +208,19 @@ fn refused(refusal: Refusal) -> Status {
         Refusal::Invalid => Status::Invalid,
         Refusal::NotWithdrawable => Status::NotWithdrawable,
     }
+}
+
+/// Why an app whose metadata reads as `metadata` is not deployed (ADR-048 A15 amendment (o) point
+/// 6), both entries named; `None` when it asks for no folder together with one below it.
+fn nested_refusal(id: &str, metadata: &str) -> Result<Option<String>, String> {
+    let nested = ruya_flatpak::escape::nested_grants(metadata)
+        .map_err(|e| format!("the metadata of {id} cannot be read: {e}"))?;
+    Ok(nested.map(|(outer, inner)| {
+        format!(
+            "{id} asks for {outer} and for {inner} below it: the console gives an app a whole \
+             folder or a private one, not both"
+        )
+    }))
 }
 
 impl<F: Flatpak> Store<F> {
@@ -1006,9 +1019,9 @@ impl<F: Flatpak> Store<F> {
     /// Writes the app's whole override in one write (`overrides::render`): the sandbox floor of
     /// `metadata` and of the grants in `over` (the override there now), and `withdrawals`.
     /// Nothing is written when that is the override there already. The caller holds the override
-    /// lock. The one writer of restore, reset and the settling. While a job is about to deploy
+    /// lock. The one writer of restore and reset. While a job is about to deploy
     /// another version of the app (`State::next`), what that version needs is written too
-    /// (`overrides::render_both`): the hook that wrote it does not run again before the deploy.
+    /// (`overrides::render_installed`): the hook that wrote it does not run again before the deploy.
     fn write_whole(
         &self,
         id: &str,
@@ -1016,12 +1029,16 @@ impl<F: Flatpak> Store<F> {
         over: &str,
         withdrawals: &[String],
     ) -> Result<(), String> {
-        let next = self.state().next.clone();
-        let keyfile = match next.filter(|(app, _)| app == id) {
-            Some((_, next)) => overrides::render_both(metadata, &next, over, withdrawals),
-            None => overrides::render(metadata, over, withdrawals),
-        }?;
+        let next = self.pending_version(id);
+        let keyfile = overrides::render_installed(metadata, next.as_deref(), over, withdrawals)?;
         self.write_rendered(id, over, keyfile)
+    }
+
+    /// The metadata of the version the running job is about to deploy over `id` (`State::next`).
+    fn pending_version(&self, id: &str) -> Option<String> {
+        let next = self.state().next.clone();
+        next.filter(|(app, _)| app == id)
+            .map(|(_, metadata)| metadata)
     }
 
     /// Writes `keyfile` as the app's override, unless it is the one there already (`over`).
@@ -1048,13 +1065,8 @@ impl<F: Flatpak> Store<F> {
         if !valid_app_id(id) {
             return Err(format!("refused app id {id:?}"));
         }
-        let nested = ruya_flatpak::escape::nested_grants(metadata)
-            .map_err(|e| format!("the metadata of {id} cannot be read: {e}"))?;
-        if let Some((outer, inner)) = nested {
-            return Err(format!(
-                "{id} asks for {outer} and for {inner} below it: the console gives an app a whole \
-                 folder or a private one, not both"
-            ));
+        if let Some(refusal) = nested_refusal(id, metadata)? {
+            return Err(refusal);
         }
         let _held = self.overrides_held();
         let over = self
@@ -1070,42 +1082,70 @@ impl<F: Flatpak> Store<F> {
         Ok(())
     }
 
-    /// Settles the override for the version of `id` that is installed now (`overrides::settle_args`):
-    /// at the end of every install, update and rollback, however it ended, since the hook wrote the
-    /// override for a version that may or may not be there. An app that is not installed has nothing
-    /// to settle. A failure is logged: what Flatpak did stands, and the floor holds either way.
-    /// The caller holds the override lock.
+    /// Brings the override of the installed app `id` to today's sandbox floor (`overrides::bring_up`):
+    /// at the start of the service (`floors_at_start`) and at the end of every install, update and
+    /// rollback, however it ended, since the hook wrote the override for a version that may or may
+    /// not be there. What the installed version needs is added, and what only another version
+    /// needed and this one would lose data by goes. An app that is not installed, or whose metadata
+    /// or override cannot be read, keeps the override it has. A failure is logged: what Flatpak did
+    /// stands. The caller holds the override lock.
     fn settle_floor(&self, id: &str) {
         let Some(metadata) = self.flatpak.installed_metadata(id) else {
             eprintln!("ruya-store: {id} has no installed metadata: its override stays as it is");
             return;
         };
-        let settled = self
-            .flatpak
-            .show_override(id)
-            .and_then(|over| match overrides::settle_args(&metadata, &over)? {
-                Some(left) => self.write_whole(id, &metadata, &over, &left),
-                None => Ok(()),
-            });
-        if let Err(err) = settled {
-            eprintln!("ruya-store: settling the sandbox floor of {id} failed: {err}");
+        let next = self.pending_version(id);
+        let settled = self.flatpak.show_override(id).and_then(|over| {
+            match overrides::bring_up(&metadata, next.as_deref(), &over)? {
+                Some(keyfile) => self.flatpak.write_override(id, &keyfile).map(|()| true),
+                None => Ok(false),
+            }
+        });
+        match settled {
+            Ok(true) => eprintln!("ruya-store: the override of {id} now holds its sandbox floor"),
+            Ok(false) => {}
+            Err(err) => eprintln!("ruya-store: settling the sandbox floor of {id} failed: {err}"),
         }
     }
 
-    /// [`Self::settle_floor`] for the jobs a previous run of the service was cut off in. An app
-    /// with a job running now is left to that job's end: its hook may have written the floor of a
-    /// version not deployed yet, which the installed one does not need.
-    fn settle_interrupted(&self, apps: &[String]) {
-        for id in apps {
-            let _held = self.overrides_held();
-            let busy = {
-                let state = self.state();
-                let run = state.run.as_ref().map(|r| &r.id);
-                let running = run.and_then(|run| state.jobs.iter().find(|j| j.id == *run));
-                running.is_some_and(|j| j.app == *id)
+    /// The start of the service: brings the override of every installed app to today's sandbox
+    /// floor (ADR-048 A15 amendment (p)), since the floor may be a newer one than the app's last
+    /// install wrote, and the service may have been cut off between a deploy and the write after
+    /// it. Everything is read once, in one pass and without the override lock; only an app whose
+    /// override is not right then is read again and written, under the lock (`settle_floor`). So a
+    /// job or a permission change that comes meanwhile is before or after an app's write, and both
+    /// end in the same floor. One app's failure is logged and the others go on.
+    pub fn floors_at_start(&self) {
+        let read = self
+            .flatpak
+            .installed()
+            .and_then(|apps| Ok((apps, self.flatpak.overrides()?)));
+        let (apps, overrides) = match read {
+            Ok(read) => read,
+            Err(err) => {
+                eprintln!("ruya-store: the installed apps' sandbox floors are not checked: {err}");
+                return;
+            }
+        };
+        // Each id once: an app may be installed in two branches.
+        let ids: BTreeSet<String> = apps.into_iter().map(|a| a.id).collect();
+        for id in ids {
+            let Some(metadata) = self.flatpak.installed_metadata(&id) else {
+                eprintln!("ruya-store: the metadata of {id} cannot be read: its override stays");
+                continue;
             };
-            if !busy {
-                self.settle_floor(id);
+            match nested_refusal(&id, &metadata) {
+                Ok(None) => {}
+                Ok(Some(why)) => eprintln!("ruya-store: {why}; it stays installed, floor and all"),
+                Err(err) => {
+                    eprintln!("ruya-store: {err}: its override stays");
+                    continue;
+                }
+            }
+            let over = overrides.get(&id).map_or("", String::as_str);
+            if overrides::bring_up(&metadata, None, over) != Ok(None) {
+                let _held = self.overrides_held();
+                self.settle_floor(&id);
             }
         }
     }
@@ -1131,8 +1171,8 @@ impl<F: Flatpak> Store<F> {
     /// Settles the jobs a previous run of the service left queued or running (once). The service
     /// cannot resume Flatpak's transaction, so each becomes `failed` with the reason `interrupted`,
     /// except a running job whose result Flatpak shows (`done_in_flatpak`): that is `ok`. If
-    /// Flatpak cannot be read, nothing is assumed done. A paused job is left paused. The override of
-    /// each app whose install, update or rollback was running is settled (`settle_interrupted`).
+    /// Flatpak cannot be read, nothing is assumed done. A paused job is left paused. The apps'
+    /// overrides are `floors_at_start`'s.
     pub fn recover(&self) {
         if self.state().stale.is_empty() {
             return;
@@ -1141,11 +1181,7 @@ impl<F: Flatpak> Store<F> {
         let now = self.clock.unix();
         let mut state = self.state();
         let stale = std::mem::take(&mut state.stale);
-        let mut cut_off = Vec::new();
         for job in state.jobs.iter_mut().filter(|j| stale.contains(&j.id)) {
-            if job.state == JobState::Running && job.kind != JobKind::Remove {
-                cut_off.push(job.app.clone());
-            }
             let done = job.state == JobState::Running
                 && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None);
             if done {
@@ -1156,8 +1192,6 @@ impl<F: Flatpak> Store<F> {
             }
         }
         self.changed_jobs(&mut state);
-        drop(state);
-        self.settle_interrupted(&cut_off);
     }
 
     /// PauseJob: a queued job is paused at once; a running one is asked to stop and becomes
@@ -4493,9 +4527,9 @@ directory=launcher
     fn a_withdrawal_that_saw_the_app_installed_goes_with_its_uninstall() {
         let s = std::sync::Arc::new(perm_store(fake()));
         assert_eq!(s.uninstall(STREAM, false, &mut none).0, Status::Ok);
-        // The withdrawal has read the installed list; the uninstall runs to its end now.
+        // The withdrawal has read the app and its override; the uninstall runs to its end now.
         let (jobs, (send, receive)) = (s.clone(), std::sync::mpsc::channel());
-        s.flatpak.after_next_installed(move || {
+        s.flatpak.after_next_show_override(move || {
             let _ = send.send(meanwhile(move || jobs.run_next(&mut none)));
         });
         assert_eq!(
@@ -4970,16 +5004,16 @@ directory=launcher
                     .with_installed_metadata(ESCAPER, installed)
                     .with_override(ESCAPER, NESTED_FLOOR);
                 let s = file_store(f, &file);
-                s.recover();
+                s.floors_at_start();
                 assert_eq!(s.flatpak.override_of(ESCAPER), want, "{kind:?}");
             }
         }
     }
 
-    /// The recovery comes while a new update of the app is between its hook and its deploy: the
+    /// The start's pass comes while an update of the app is between its hook and its deploy: the
     /// floor of the version about to be deployed stays.
     #[test]
-    fn a_recovery_leaves_the_floor_of_a_running_job_alone() {
+    fn the_start_leaves_the_floor_of_a_running_job_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         left_behind(&file, JobKind::Update, JobState::Running, ESCAPER);
@@ -4994,7 +5028,7 @@ directory=launcher
         let (seen, saw) = std::sync::mpsc::channel();
         let hook = s.clone();
         s.flatpak.at_step(1, move || {
-            hook.recover();
+            hook.floors_at_start();
             let _ = seen.send(hook.flatpak.override_of(ESCAPER));
             hook.flatpak.set_installed_metadata(ESCAPER, NESTED);
         });
@@ -5002,6 +5036,227 @@ directory=launcher
         drain(&s);
         assert_eq!(saw.recv().unwrap(), NESTED_FLOOR);
         assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+    }
+
+    // ---- Today's floor for every installed app at the start (RUY-2225, amendment (p)) ----
+
+    const PLAIN: &str = "org.ruya.Puzzle";
+    /// What an earlier console wrote for `NESTED`, with an admin's withdrawal of the network.
+    const OLD_FLOOR_AND_NETWORK: &str = "[Context]\nshared=!network;\n";
+
+    /// `ESCAPER` (`metadata`, `over`) and `PLAIN`, which needs no floor, installed.
+    fn started(metadata: &str, over: &str) -> std::sync::Arc<Store<FakeFlatpak>> {
+        std::sync::Arc::new(store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_installed_metadata(ESCAPER, metadata)
+                .with_override(ESCAPER, over)
+                .with_installed("ruyaos", PLAIN, 1)
+                .with_installed_metadata(PLAIN, NEITHER)
+                .with_progress(&[50, 100]),
+        ))
+    }
+
+    fn nested_floor_and_network() -> String {
+        NESTED_FLOOR.replace("[Context]\n", "[Context]\nshared=!network;\n")
+    }
+
+    #[test]
+    fn the_start_brings_an_old_floor_up_and_keeps_the_admins_withdrawals() {
+        let s = started(NESTED, OLD_FLOOR_AND_NETWORK);
+        s.floors_at_start();
+        assert_eq!(s.flatpak.override_of(ESCAPER), nested_floor_and_network());
+        assert_eq!(s.flatpak.override_writes().len(), 1);
+        assert_eq!(
+            s.get_permissions(ESCAPER, &mut none).1.withdrawn,
+            strings(&["network"])
+        );
+        // All devices withdrawn: the controllers and the GPU kept beside it stay.
+        let s = started(
+            "[Context]\ndevices=all;\nfilesystems=~/Mods/a;\n",
+            "[Context]\ndevices=!all;input;dri;\n",
+        );
+        s.floors_at_start();
+        let over = s.flatpak.override_of(ESCAPER);
+        assert!(over.contains("!~/Mods/a;"), "{over}");
+        let devices = Context::parse(&over).withdrawal_args();
+        for kept in ["--nodevice=all", "--device=input", "--device=dri"] {
+            assert!(devices.iter().any(|a| a == kept), "{kept}: {over}");
+        }
+    }
+
+    /// One read of the installed set, one pass over the overrides, one metadata per app; no
+    /// process and no write for an app whose override is right, in whatever order and with
+    /// whatever harmless entry of someone's own it is written.
+    #[test]
+    fn the_start_writes_nothing_when_nothing_changed() {
+        let by_hand = "[Context]\npersistent=Games;\nfilesystems=!~/Games/Heroic;xdg-music;!xdg-documents/x;\n\n\
+                       [Environment]\nFOO=bar\n";
+        for over in [NESTED_FLOOR, &nested_floor_and_network(), by_hand] {
+            let s = started(NESTED, over);
+            let lists = s.flatpak.installed_reads();
+            s.floors_at_start();
+            assert_eq!(s.flatpak.override_of(ESCAPER), over);
+            assert!(s.flatpak.override_writes().is_empty(), "{over}");
+            assert!(s.flatpak.override_runs().is_empty(), "{over}");
+            assert_eq!(s.flatpak.installed_reads(), lists + 1);
+            assert_eq!(s.flatpak.installed_metadata_reads().len(), 2);
+        }
+        // And what it writes it does not write again.
+        let s = started(NESTED, OLD_FLOOR_AND_NETWORK);
+        s.floors_at_start();
+        s.floors_at_start();
+        assert_eq!(s.flatpak.override_writes().len(), 1);
+    }
+
+    /// A grant of an escape in the app's own override wins over the global one, so it goes, also
+    /// one the renderer leaves to the global.
+    #[test]
+    fn the_start_takes_an_escape_out_of_an_override_written_by_hand() {
+        for (grant, want) in [
+            ("home", ""),
+            ("xdg-run/x", "[Context]\nfilesystems=!xdg-run/x;\n"),
+        ] {
+            let s = started(NEITHER, &format!("[Context]\nfilesystems={grant};\n"));
+            s.floors_at_start();
+            assert_eq!(s.flatpak.override_of(ESCAPER), want, "{grant}");
+        }
+    }
+
+    #[test]
+    fn an_app_that_fails_at_the_start_keeps_its_override_and_the_others_go_on() {
+        const BROKEN: &str = "org.ruya.Broken";
+        const NO_KEYFILE: &str = "no keyfile";
+        // `BROKEN` comes first in the pass: no metadata, metadata or an override that is no keyfile.
+        for (metadata, over) in [
+            (None, OLD_FLOOR_AND_NETWORK),
+            (Some(NO_KEYFILE), OLD_FLOOR_AND_NETWORK),
+            (Some(NESTED), NO_KEYFILE),
+        ] {
+            let mut f = fake()
+                .with_installed("ruyaos", BROKEN, 1)
+                .with_override(BROKEN, over)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_installed_metadata(ESCAPER, NESTED);
+            if let Some(metadata) = metadata {
+                f = f.with_installed_metadata(BROKEN, metadata);
+            }
+            let s = store(f);
+            s.floors_at_start();
+            assert_eq!(s.flatpak.override_of(BROKEN), over, "{metadata:?}");
+            assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR, "{metadata:?}");
+        }
+        // A write that fails leaves that app's override; the next one is written.
+        let s = store(
+            fake()
+                .with_installed("ruyaos", BROKEN, 1)
+                .with_installed_metadata(BROKEN, NESTED)
+                .with_override(BROKEN, OLD_FLOOR_AND_NETWORK)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_installed_metadata(ESCAPER, NESTED),
+        );
+        s.flatpak.fail_next_write_override();
+        s.floors_at_start();
+        assert_eq!(s.flatpak.override_of(BROKEN), OLD_FLOOR_AND_NETWORK);
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+    }
+
+    /// An app that would be refused today stays installed, with the floor of both its entries.
+    #[test]
+    fn an_installed_app_with_a_folder_and_one_below_it_gets_its_floor_once() {
+        let s = started("[Context]\nfilesystems=~/Games;~/Games/Heroic;\n", "");
+        s.floors_at_start();
+        s.floors_at_start();
+        assert_eq!(
+            s.flatpak.override_writes(),
+            vec![(
+                ESCAPER.to_owned(),
+                "[Context]\nfilesystems=!~/Games/Heroic;\n".to_owned()
+            )]
+        );
+    }
+
+    /// An update that fails, from a version the start's pass had not reached: the installed
+    /// version has today's floor afterwards.
+    #[test]
+    fn a_job_that_fails_before_the_start_reached_the_app_leaves_todays_floor() {
+        let s = started(NESTED, OLD_FLOOR_AND_NETWORK);
+        s.flatpak.set_metadata(ESCAPER, NEITHER);
+        s.flatpak
+            .fail_next(FlatpakError::Other("no space left".to_owned()));
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Failed));
+        assert_eq!(s.flatpak.override_of(ESCAPER), nested_floor_and_network());
+    }
+
+    /// A change of permissions between the pass's read of an app and its write waits for the
+    /// write or is seen by it: neither is lost.
+    #[test]
+    fn a_change_during_the_start_is_not_lost() {
+        let s = started(NESTED, "");
+        let hook = s.clone();
+        // Right after the pass read the installed set, before it writes anything.
+        s.flatpak.after_next_installed(move || {
+            assert_eq!(
+                hook.withdraw_permission(ESCAPER, "network", true, &mut none),
+                Status::Ok
+            );
+        });
+        s.floors_at_start();
+        assert_eq!(s.flatpak.override_of(ESCAPER), nested_floor_and_network());
+        // While it writes: the call waits for the override lock.
+        let s = started(NESTED, OLD_FLOOR_AND_NETWORK);
+        let (hook, (send, receive)) = (s.clone(), std::sync::mpsc::channel());
+        s.flatpak.after_next_show_override(move || {
+            let _ = send.send(meanwhile(move || {
+                hook.restore_permission(ESCAPER, "network", true, &mut none)
+            }));
+        });
+        s.floors_at_start();
+        assert_eq!(receive.recv().unwrap().join().unwrap(), Status::Ok);
+        assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR);
+    }
+
+    /// A restore and a reset during a first install: before the deploy there is no app to change,
+    /// just after it the floor stays.
+    #[test]
+    fn a_change_during_a_first_install_keeps_the_floor() {
+        for reset in [false, true] {
+            for (deployed, want) in [(false, Status::UnknownApp), (true, Status::Ok)] {
+                let s = std::sync::Arc::new(store(
+                    fake()
+                        .with_app("ruyaos", ESCAPER, 1)
+                        .with_metadata(ESCAPER, NESTED)
+                        .with_progress(&[50, 100]),
+                ));
+                let (seen, saw) = std::sync::mpsc::channel();
+                let hook = s.clone();
+                s.flatpak.at_step(1, move || {
+                    if deployed {
+                        hook.flatpak.add_installed("ruyaos", ESCAPER, 1);
+                    }
+                    let writes = hook.flatpak.override_writes().len();
+                    let status = if reset {
+                        hook.reset_permissions(ESCAPER, true, &mut none)
+                    } else {
+                        hook.restore_permission(ESCAPER, "network", true, &mut none)
+                    };
+                    let written = hook.flatpak.override_writes().len() - writes;
+                    let _ = seen.send((status, written, hook.flatpak.override_of(ESCAPER)));
+                });
+                let job = s.install(ESCAPER, &mut none);
+                assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+                let name = format!("reset {reset}, deployed {deployed}");
+                assert_eq!(
+                    saw.recv().unwrap(),
+                    (want, 0, NESTED_FLOOR.to_owned()),
+                    "{name}"
+                );
+                assert_eq!(s.flatpak.override_of(ESCAPER), NESTED_FLOOR, "{name}");
+            }
+        }
     }
 
     #[test]
@@ -5058,7 +5313,8 @@ directory=launcher
 
     #[test]
     fn a_skipped_operation_passes_with_nothing_written() {
-        let s = floor_store(fake());
+        // Skipped: that very version is installed already, with its floor.
+        let s = floor_store(fake().with_override(ESCAPER, ESCAPER_FLOOR));
         s.flatpak.resolve_skipped(ESCAPER);
         let job = s.install(ESCAPER, &mut none);
         assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
@@ -5132,6 +5388,8 @@ directory=launcher
         let s = floor_store(
             fake()
                 .with_installed("ruyaos", ESCAPER, 1)
+                // It needs no floor of its own: one written here would be the refused version's.
+                .with_installed_metadata(ESCAPER, NEITHER)
                 .with_update(ESCAPER)
                 .with_reserved(RESERVED)
                 .with_related(ESCAPER, rt, "ruyaos"),

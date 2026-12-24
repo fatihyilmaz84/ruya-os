@@ -416,17 +416,19 @@ pub fn render_beside(
     Ok(out)
 }
 
-/// [`render`] for a change of permissions while a job is about to deploy `next` over the installed
-/// version, whose metadata is `installed`: the override [`render`] writes for the installed version
-/// with `withdrawals`, and what `next` needs beside it ([`render_beside`]), because either of the
-/// two may be the one that runs under it.
-pub fn render_both(
+/// [`render`] for an installed app, whose metadata is `installed`. While a job is about to deploy
+/// `next` over it, also what `next` needs beside it ([`render_beside`]), because either of the two
+/// may be the one that runs under the override.
+pub fn render_installed(
     installed: &str,
-    next: &str,
+    next: Option<&str>,
     over: &str,
     withdrawals: &[String],
 ) -> Result<String, String> {
     let now = render(installed, over, withdrawals)?;
+    let Some(next) = next else {
+        return Ok(now);
+    };
     render_beside(
         next,
         installed,
@@ -459,6 +461,23 @@ pub fn settle_args(metadata: &str, over: &str) -> Result<Option<Vec<String>>, St
         }
     }
     Ok(gone.then_some(left))
+}
+
+/// The override that brings an installed app to today's sandbox floor (amendment (p)), or `None`
+/// when `over`, the one there now, holds it already: the floor of its metadata `installed` (and of
+/// `next`, see [`render_installed`]) and the withdrawals of `over` that [`settle_args`] leaves.
+/// Compared by what the two take away, not by their text: Flatpak writes the same withdrawals in
+/// its own order, and an entry someone wrote by hand is no reason to write, unless it grants an
+/// escape. An override that is written is the renderer's whole, so other hand-written entries go
+/// with it, as at an update. A text that cannot be read is an error: nothing is written.
+pub fn bring_up(installed: &str, next: Option<&str>, over: &str) -> Result<Option<String>, String> {
+    let taken = |text: &str| Context::parse(text).withdrawal_args();
+    let left = settle_args(installed, over)?.unwrap_or_else(|| taken(over));
+    let keyfile = render_installed(installed, next, over, &left)?;
+    let grants_an_escape = !escape::floor(over)
+        .map_err(unreadable("override"))?
+        .is_empty();
+    Ok((grants_an_escape || taken(&keyfile) != taken(over)).then_some(keyfile))
 }
 
 /// Whether the Flatpak that printed `version` (`flatpak --version`: "Flatpak 1.18.4") has

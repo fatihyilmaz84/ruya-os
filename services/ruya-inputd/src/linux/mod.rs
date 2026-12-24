@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AbsoluteAxisType, AttributeSet, Device, EventType, FFEffectType, InputEvent, Key};
+use ruya_bus::notify::{watchdog_interval, Notifier};
 
 use crate::accounts::PasswdAccounts;
 use crate::acl;
@@ -27,7 +28,6 @@ use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
 use crate::nodes::{Ignored, Node};
-use crate::notify::{watchdog_interval, Notifier};
 use crate::origin::{self, ORIGIN_PROPERTY, OWN_DIR};
 use crate::owners::Owners;
 use crate::pad::{code, Normalizer, OutEvent, PadLayout, Range, Rumble};

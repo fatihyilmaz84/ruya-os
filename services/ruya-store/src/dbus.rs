@@ -112,10 +112,27 @@ pub fn spawn_ticker(store: Shared, events: Sender<Event>) {
 /// Reads the catalogue, tells the clients, then fetches the remotes' AppStream data (names,
 /// summaries, icons) and tells them again. On its own thread: every step can wait for the network.
 pub fn spawn_sync(store: Shared, events: Sender<Event>) {
+    std::thread::spawn(move || sync(&store, &events));
+}
+
+/// The start of the service, on its own thread: the installed apps' sandbox floors
+/// (`Store::floors_at_start`, nothing in it waits for the network), then `floors_done`, then the
+/// catalogue as [`spawn_sync`].
+pub fn spawn_start(
+    store: Shared,
+    events: Sender<Event>,
+    floors_done: impl FnOnce() + Send + 'static,
+) {
     std::thread::spawn(move || {
-        store.sync(&mut |event| {
-            let _ = events.send_blocking(event);
-        });
+        store.floors_at_start();
+        floors_done();
+        sync(&store, &events);
+    });
+}
+
+fn sync(store: &Shared, events: &Sender<Event>) {
+    store.sync(&mut |event| {
+        let _ = events.send_blocking(event);
     });
 }
 

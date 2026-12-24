@@ -9861,6 +9861,10 @@ override Blank filesystems !~/RuyaGrantsKept/blank ;
 override Blank persistent RuyaGrantsKept;
 override Drive filesystems !/run/media/ruya-p1/RUYAGRANTS/sub;
 override Sys filesystems !/sys;
+old shared !network;
+old filesystems !xdg-documents/ruya-grants;!~/RuyaGrantsFresh/sub;!~/RuyaGrantsThere/sub;
+old persistent Documents;RuyaGrantsFresh;RuyaGrantsThere;
+old not written again
 control One plain end
 control One session end
 control Two plain end
@@ -9934,6 +9938,10 @@ the read-only /sys opens the cgroup|s,^SysRo freeze there,&\nSysRo freeze opens,
 the app with /sys does not run|/^Sys end/d|Sys: Sys freeze absent
 the read-only /sys shows no cgroup|s,^SysRo freeze there,SysRo freeze absent,|/sys:ro does not show the app its own cgroup
 the kept folder is negated|s,^override Roots filesystems ,&!~/RuyaGrantsKept;,|the override of Roots names the kept ~/RuyaGrantsKept
+an old floor stays old|/^old filesystems/d|after a restart of ruya-store the old override of Roots is 'shared !network; persistent
+an old override gets no private folders|/^old persistent/d|after a restart of ruya-store the old override of Roots is 'shared !network; filesystems
+the admin's withdrawal is lost|/^old shared/d|the admin's withdrawal is gone from the old override
+the override is written at every start|s,^old not written again,old written again,|a second restart wrote the override of Roots again
 a private folder is missing|s,persistent Documents;,persistent ,|the private folders of Roots are 'RuyaGrantsFresh RuyaGrantsThere '
 the kept folder is private too|s,persistent Documents;,&RuyaGrantsKept;,|the private folders of Roots are 'Documents RuyaGrantsFresh RuyaGrantsKept RuyaGrantsThere '
 the drive has a private folder|s,^control One plain end,override Drive persistent sub;\n&,|the override of Drive has the private folder sub

@@ -18,6 +18,8 @@ use crate::flatpak::{
 use ruya_flatpak::valid_app_id;
 
 pub struct FlatpakCli {
+    /// `/var/lib/flatpak`: the system installation.
+    root: PathBuf,
     /// `/var/lib/flatpak/appstream`
     appstream_root: PathBuf,
     /// `/var/home`: where the profiles' home directories are.
@@ -28,10 +30,12 @@ pub struct FlatpakCli {
 
 impl FlatpakCli {
     pub fn system() -> Self {
+        let root = ruya_flatpak::Installation::System.root();
         FlatpakCli {
-            appstream_root: PathBuf::from("/var/lib/flatpak/appstream"),
+            root: root.to_owned(),
+            appstream_root: root.join("appstream"),
             homes: PathBuf::from("/var/home"),
-            overrides_dir: PathBuf::from("/var/lib/flatpak/overrides"),
+            overrides_dir: root.join("overrides"),
         }
     }
 }
@@ -154,15 +158,15 @@ impl Flatpak for FlatpakCli {
         }
         // The remote's copy; an installed app whose remote cannot be reached has its own.
         output(&["remote-info", "--system", "--show-metadata", remote, id])
-            .or_else(|_| output(&["info", "--system", "--show-metadata", id]))
             .ok()
+            .or_else(|| self.installed_metadata(id))
     }
 
     fn installed_metadata(&self, id: &str) -> Option<String> {
         if !valid_app_id(id) {
             return None;
         }
-        output(&["info", "--system", "--show-metadata", id]).ok()
+        ruya_flatpak::installation::running_metadata(&self.root, id).ok()
     }
 
     fn run(

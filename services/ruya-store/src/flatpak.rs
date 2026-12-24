@@ -478,7 +478,8 @@ pub trait Flatpak: Send + Sync {
     fn appstream(&self, remote: &str) -> Option<Appstream>;
     /// The Flatpak `metadata` file of an app in a remote (its permissions).
     fn metadata(&self, remote: &str, id: &str) -> Option<String>;
-    /// The `metadata` file of the installed version of an app.
+    /// The `metadata` file of the installed version of an app: the one Flatpak runs, read from the
+    /// installation (no process).
     fn installed_metadata(&self, id: &str) -> Option<String>;
     /// Runs a transaction to its end, reporting its progress. `cancel` stops it early
     /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed. Once the transaction
@@ -1090,7 +1091,7 @@ impl FakeFlatpak {
         self.state().installed_reads
     }
 
-    /// The apps `installed_metadata` was asked for, in order (one `flatpak info` each).
+    /// The apps `installed_metadata` was asked for, in order (one file read each).
     pub fn installed_metadata_reads(&self) -> Vec<String> {
         self.state().installed_metadata_reads.clone()
     }
@@ -1248,6 +1249,9 @@ impl Flatpak for FakeFlatpak {
     fn installed_metadata(&self, id: &str) -> Option<String> {
         let mut state = self.state();
         state.installed_metadata_reads.push(id.to_owned());
+        if !state.installed.iter().any(|a| a.id == id) {
+            return None;
+        }
         state
             .installed_metadata
             .get(id)
