@@ -143,8 +143,9 @@ impl Presence {
         self.seen.contains(seen)
     }
 
-    /// The volumes to look for `place` on: the one it is attached on first, as that one keeps it,
-    /// then the others with its UUID in Devices1's order.
+    /// The volumes to look for `place` on: the one it is attached on first, then the others with its
+    /// UUID in Devices1's order. A look ends at the first that has it, so a location stays where it
+    /// is while that drive is there, and its twin waits.
     fn candidates(&self, place: &Place) -> Vec<Seen> {
         let its = |s: &&Seen| s.fs_uuid == place.fs_uuid;
         let mut candidates: Vec<Seen> = self.seen.iter().filter(its).cloned().collect();
@@ -154,10 +155,9 @@ impl Presence {
     }
 
     /// The location `id` is on the drive of `at`; nothing when Devices1 no longer lists that volume
-    /// (the look at it took longer than it was there), or another drive has the location.
+    /// (the look at it took longer than it was there).
     pub fn attach(&mut self, id: &str, at: Attached) {
-        let taken = self.attached.get(id).is_some_and(|a| a.seen != at.seen);
-        if self.sees(&at.seen) && !taken {
+        if self.sees(&at.seen) {
             self.attached.insert(id.to_owned(), at);
         }
     }
