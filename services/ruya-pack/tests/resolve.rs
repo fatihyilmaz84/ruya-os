@@ -169,7 +169,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
         "components/proton/proton",
         b"A stand-in for Valve's proton: no program.\n",
     );
-    put(&a, "licences/proton-BSD-3-Clause.txt", b"x");
+    put(&a, "licences/proton-BSD-3-Clause.txt", LICENCE);
     assert_ok(&build(&a, &[]).0);
     let o = resolution(&a, &["--system-proton-ge", "GE-Proton10-9"]);
     assert_ok(&o);
@@ -204,7 +204,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
         br#"{"format": 1, "family": "proton-ge", "kind": "proton", "version": "GE-Proton9-20",
             "arch": "x86_64", "entry": {"proton": "bin/proton"}}"#,
     );
-    put(&b, "licences/proton-BSD-3-Clause.txt", b"x");
+    put(&b, "licences/proton-BSD-3-Clause.txt", LICENCE);
     assert_ok(&build(&b, &[]).0);
     let o = resolution(&b, &["--system-proton-ge", "GE-Proton10-9"]);
     assert_ok(&o);
@@ -224,7 +224,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
         "components/proton/runner.json",
         br#"{"family": "proton-ge", "version": "GE-Proton9-20"}"#,
     );
-    put(&c, "licences/proton-BSD-3-Clause.txt", b"x");
+    put(&c, "licences/proton-BSD-3-Clause.txt", LICENCE);
     let o = build(&c, &[]).0;
     assert_eq!(problem_codes(&o), vec!["runner.missing_field"]);
     assert_eq!(

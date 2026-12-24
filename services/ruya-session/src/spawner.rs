@@ -1197,8 +1197,11 @@ pub const PROFILE_SCAN_RUNTIME_SECS: u32 = 20;
 /// as a no-op (its nearest listed parent, `/`, is read-only already) and the strict table's
 /// writable `/home` then lands on `/var/home`, as `/home` is a link there (bootc). Sockets of every
 /// family: `socket()` is out of the system-call allow-list (`~@network-io`, kept right after
-/// `@system-service`, which it narrows), so a call ends the reader.
-pub const PROFILE_SCAN_PROPERTIES: [&str; 13] = [
+/// `@system-service`, which it narrows), so a call ends the reader. What the read-only tree does
+/// not close (RUY-2219): the profile's other processes, which it could signal (`PrivatePIDs`), a
+/// running app's `cgroup.freeze`, which it could open for writing (`ProtectControlGroups`), and
+/// the shared `/dev/shm` (one of its own).
+pub const PROFILE_SCAN_PROPERTIES: [&str; 16] = [
     "MemoryMax=512M",
     "TasksMax=16",
     "NoNewPrivileges=yes",
@@ -1212,6 +1215,9 @@ pub const PROFILE_SCAN_PROPERTIES: [&str; 13] = [
     "LockPersonality=yes",
     "RestrictNamespaces=yes",
     "CapabilityBoundingSet=",
+    "PrivatePIDs=yes",
+    "ProtectControlGroups=yes",
+    "TemporaryFileSystem=/dev/shm",
 ];
 
 /// The per-profile Steam reader (ADR-045): `ruya-library profile-scan` as `user`, in that user's
@@ -3826,6 +3832,9 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
             "LockPersonality=yes",
             "RestrictNamespaces=yes",
             "CapabilityBoundingSet=",
+            "PrivatePIDs=yes",
+            "ProtectControlGroups=yes",
+            "TemporaryFileSystem=/dev/shm",
         ] {
             want.push(format!("--property={p}"));
         }

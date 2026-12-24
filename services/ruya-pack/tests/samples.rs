@@ -30,11 +30,15 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// The sample's `package/` folder copied to `<scratch>/pkg`, with `stubs` (paths below the package
-/// root) written as stand-ins for what `build.sh` compiles.
+/// root) written as stand-ins for what `build.sh` compiles. What `build.sh` left in a developer's
+/// checkout (`payload/`, git-ignored) stays out: the committed folder is what is tested.
 fn staged(name: &str, stubs: &[&str]) -> (tempfile::TempDir, PathBuf) {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("pkg");
     copy_tree(&sample_root(name).join("package"), &dir);
+    if dir.join("payload").exists() {
+        std::fs::remove_dir_all(dir.join("payload")).unwrap();
+    }
     for s in stubs {
         put(&dir, s, b"stub payload, not a real program\n");
     }

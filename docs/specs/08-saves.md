@@ -257,7 +257,7 @@ A version is a **plain folder**: the files, copied by reflink where the disk can
 
 **systemd makes it** (measured by RUY-136, [`RESULTS.md`](../../scripts/spikes/saves-agent/RESULTS.md) §3): `StateDirectory=ruyaos/saves/<app-id>` with `StateDirectoryMode=0700` on the agent's unit makes the folder, sets its mode again on every run, and is the only part of the store that unit can write. That is why the path is under `~/.local/state`. A reading run of all apps names the folder of the stores with `-`, as a new profile has none.
 
-**Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). An app whose manifest asks for `~/.local/state` **read-only** can read it, as one that asks for `~/.var/app` read-only can read the live saves: the floor keeps those grants today. RUY-2219 withdraws both (decided by the architect, 2026-12-24).
+**Who else reaches it.** No sandboxed app can write it: the sandbox floor withdraws home and every writable home path (`01` §3 item 15). No app can read it either: the floor withdraws `~/.local/state`, `~/.var/app` and every other spelling of them read-only too (ADR-048 A15 amendment (n), RUY-2219; the check on an image is pending).
 
 A manifest names format, app id, commit and maker (ADR-064), app version, reason, time, slots, and each file's root, path, size and SHA-256. The agent does not trust its own store either: code that runs unsandboxed as the profile can change it (the known limit of ADR-022).
 
