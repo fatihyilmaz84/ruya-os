@@ -142,16 +142,17 @@ GameHeader {
     }
 
     // The oldest first: the latest two show, so what stops the player or just happened comes last (04 §5.16 "Status lines").
-    // `reason`: the line that says why the first button is dimmed; at most one.
+    // `reason`: the line that says why the first button is dimmed. Its state can outlast that button (a job runs, the game closes),
+    // so each one names the button it explains; at most one is true.
     status: [
         // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that reason instead.
         { name: "detailPlayWith", shown: about.isRom && about.romStatusLine !== "", text: about.romStatusLine,
-          reason: about.romBlockedReason !== "" },
+          reason: primaryKind === "play" && about.romBlockedReason !== "" },
         // A port that needs your copy: what its state means, then one more line (04 §5.10).
         { name: "detailPortCopy", shown: about.isPort && about.portCopy.statusText !== "", text: about.portCopy.statusText,
-          reason: ["importing", "absent"].includes(about.portCopy.copyState) },
+          reason: (primaryKind === "import" && about.portCopy.copyState === "importing") || (primaryKind === "play" && about.portCopy.copyState === "absent") },
         { name: "detailPortNote", shown: about.isPort && about.portCopy.noteText !== "", tone: about.portCopy.noteTone, text: about.portCopy.noteText,
-          reason: about.portCopy.copyState === "nodrive" },
+          reason: primaryKind === "import" && about.portCopy.copyState === "nodrive" },
         // A game installed more than once says which installation Play uses (RUY-137).
         { name: "detailInstallations", shown: about.installations.length > 1, text: InstallationText.playUses(about.installations) },
         { name: "detailDownload", shown: downloadLine !== "" && !jobs.working && !about.installed && !jobs.refused, text: downloadLine },
@@ -167,8 +168,8 @@ GameHeader {
         { name: "detailCompat", shown: !about.compatible, bold: true, reason: primaryKind === "install" || primaryKind === "update",
           text: about.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
         // No launch path (a Steam game): what to do, where the buttons would stand.
-        { name: "detailNoLaunch", shown: about.noLaunch && primaryKind === "", text: qsTr("Start this game from Steam for now.") },
-        { name: "detailPhase", shown: jobs.working, reason: true,
+        { name: "detailNoLaunch", shown: about.noLaunch && primaryKind === "", keep: true, text: qsTr("Start this game from Steam for now.") },
+        { name: "detailPhase", shown: jobs.working, reason: primaryKind === "busy",
           text: qsTr("%1 · %2 % · It keeps going if you leave this page.", "%1 is the phase, as Downloading…").arg(jobs.phaseText()).arg(about.job ? about.job.percent : 0) },
         { name: "detailError", shown: jobs.errorText.length > 0, tone: "error", text: jobs.errorText }
     ]

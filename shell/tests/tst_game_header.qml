@@ -442,6 +442,15 @@ Item {
             verify(!part(screen, "line0").visible)
             compare(head.lostStatus?.name, "line0", "the page is told which one")
             verify(head.textTop >= head.topEdge - head.spareTop)
+            // A line that says what no button can stays: the buttons go lower by what it lacks, no more.
+            const foot = head.coverBottom
+            set(screen, { status: [Object.assign({}, lines(1)[0], { keep: true })] })
+            verify(part(screen, "line0").visible && head.lostStatus === null)
+            fuzzyCompare(head.coverBottom - foot, 10 * screen.u, 1)
+            verify(head.textTop >= head.topEdge - head.spareTop - 1)
+            set(screen, { status: lines(1) })
+            compare(head.coverBottom, foot)
+            compare(head.roomStep, 7)
             head.spareTop = 0
             settle(screen)
             compare(head.roomStep, 5)

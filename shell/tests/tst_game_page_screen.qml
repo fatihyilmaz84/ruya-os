@@ -350,11 +350,12 @@ Item {
         function test_a_page_with_no_button_shows_its_focus_data() {
             const rows = []
             for (const h of [720, 1080])
-                for (const ui of [100, 125, 150, 200])
-                    rows.push({ tag: h + "p " + ui + " %", w: h * 16 / 9, h: h, ui: ui })
+                for (const [ui, overscan] of [[100, 0.05], [125, 0.05], [150, 0.05], [200, 0], [200, 0.05]])
+                    rows.push({ tag: h + "p " + ui + " %, safe area " + overscan * 100 + " %", w: h * 16 / 9, h: h, ui: ui, overscan: overscan })
             return rows
         }
         function test_a_page_with_no_button_shows_its_focus(data) {
+            DeviceSettings.overscan = data.overscan
             host.width = data.w
             host.height = data.h
             Display.setUiScale(data.ui)
@@ -376,12 +377,15 @@ Item {
             tryCompare(part("gameHeaderLines"), "opacity", 1)
             verify(title.visible && at(title).y >= barFoot() - 0.5, "the title stands below the bar: " + at(title).y)
             verify(reason.visible && at(reason).y > at(title).y, "with the reason under it")
-            const seen = find("hintShade").y - at(fact).y
-            verify(seen >= fact.height / 2, "the fact is over the shade: " + seen + " of " + fact.height)
+            // The shade starts clear: the fact still reads that far into it.
+            const over = at(fact).y + fact.height - find("hintShade").y
+            const tight = data.ui === 200 && data.overscan > 0
+            verify(over <= (tight ? 24 : 10) * page().u, "the fact ends " + over / page().u + " below the shade's top")
+            verify(tight || over <= fact.height / 4, "three quarters of it stand above the shade")
             verify(at(fact).y >= at(reason).y + reason.height)
             if (data.ui === 200) {
                 const gap = at(part("detailInformation")).y - at(header).y - header.coverBottom
-                fuzzyCompare(gap, Theme.spaceM * page().u, 1, "the gap over the first block gave way")
+                fuzzyCompare(gap, (tight ? Theme.spaceM : Theme.spaceXxl) * page().u, 1, "the gap over the first block gave way where it had to")
                 keyClick(Qt.Key_Right)
                 keyClick(Qt.Key_Left)
                 verify(fact.activeFocus && page().atRest)
@@ -769,9 +773,28 @@ Item {
             { name: "needs-copy", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" } },
             { name: "needs-copy-section", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" }, go: () => downTo("copyRow_note") },
             { name: "copy-away", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" }, go: () => keyClick(Qt.Key_Return) },
+            { name: "copy-away-removing", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" }, go: () => {
+                Play.mockSetInstalled("com.example.blipquestdx", 1)
+                Play.mockPauseAtPercent(50)
+                Play.remove("play.com.example.blipquestdx", true)
+                tryVerify(() => page().job?.percent === 50, 15000)
+                keyClick(Qt.Key_Return)
+            } },
+            { name: "steam-gear", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => steamWithGear() },
+            { name: "steam-gear-safe-area-10", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => {
+                DeviceSettings.overscan = 0.1
+                steamWithGear()
+            } },
             { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detailTrustRow" },
             { name: "app", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
         ]
+        // Another installation of the game, and Play set to the Steam one.
+        function steamWithGear() {
+            Library.linkInstallations(tc.steam, tc.puzzle)
+            Library.setPreferredInstallation(tc.steam, tc.steam)
+            tryVerify(() => part("detail_options") !== null && part("detailNoLaunch").visible, 3000)
+            part("detail_options").forceActiveFocus()
+        }
         function down(n) {
             for (let i = 0; i < n; ++i)
                 keyClick(Qt.Key_Down)

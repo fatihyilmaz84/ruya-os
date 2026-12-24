@@ -554,6 +554,91 @@ Item {
             compare(toasts(), [data.ui === 100 ? "Another change is running. Try again in a moment." : line])
         }
 
+        // A port whose copy is away, or that needs one, while Play removes it: the button says the job, so the job's line is its reason, never
+        // the port's, which still holds. On the page it is enough; where it has no room Accept says it.
+        function test_a_job_on_a_port_says_its_phase_data() {
+            const rows = []
+            for (const [name, id] of [["copy away", "play.com.example.blipquestdx"], ["needs a copy", "play.com.example.pongremix"]])
+                for (const ui of [100, 125, 150, 200])
+                    rows.push({ tag: name + ", " + ui + " %", app: id, ui: ui })
+            return rows
+        }
+        function test_a_job_on_a_port_says_its_phase(data) {
+            Display.setUiScale(data.ui)
+            start("romports")
+            Play.mockSetInstalled(data.app.slice("play.".length), 1)
+            open({ id: "flatpak:" + data.app })
+            const header = part("detailHeader")
+            verify(header.primaryDimmed(), "dimmed before the job, for another reason")
+            Play.mockPauseAtPercent(50)
+            Play.remove(data.app, true)
+            tryVerify(() => page().job !== null && page().job.percent === 50, 15000)
+            compare(header.primaryKind, "busy")
+            verify(part("detailPrimary").activeFocus)
+            const line = header.status.find(s => s.name === "detailPhase").text, onPage = data.ui === 100
+            verify(line.includes("50 %"), line)
+            compare(part("detailPhase").visible, onPage, "step " + header.roomStep)
+            compare(tc.shell.hintList.some(h => h.action === "accept"), !onPage, "A is named where it says something new")
+            clearToasts()
+            keyClick(Qt.Key_Return)
+            compare(toasts(), [onPage ? "Another change is running. Try again in a moment." : line])
+        }
+
+        // While the game closes the button says so itself: Accept has nothing to add, and the hint bar names no A for the port's old reason.
+        function test_a_closing_port_names_no_accept_data() {
+            return [100, 125, 150, 200].map(ui => ({ tag: ui + " %", ui: ui }))
+        }
+        function test_a_closing_port_names_no_accept(data) {
+            Display.setUiScale(data.ui)
+            start("romports")
+            open({ id: "flatpak:play.com.example.blipquestdx" })
+            const header = part("detailHeader")
+            Session.mockIgnoreStop(true)
+            Session.launch("play.com.example.blipquestdx", "p2")
+            tryVerify(() => part("detailRunning").visible || ["resume", "close"].includes(header.primaryKind), 5000)
+            Session.stop(Session.running[0].instance)
+            tc.shell.closingInstances = [Session.running[0].instance]       // as the closing screen leaves it at "Wait at Home"
+            tryCompare(header, "primaryKind", "closing", 5000)
+            tryVerify(() => part("detailPrimary").activeFocus && part("detailPrimary").dimmed, 2000)
+            compare(header.unseenReason, null)
+            verify(!tc.shell.hintList.some(h => h.action === "accept"), "no A that says nothing")
+            clearToasts()
+            keyClick(Qt.Key_Return)
+            compare(toasts(), [])
+        }
+
+        // A Steam game with a second installation has the gear, so its header is not the one of a page without a stop: what to do instead of
+        // Play still stands there, whole, at every size.
+        function test_steam_with_the_gear_says_how_to_start_it_data() {
+            const rows = []
+            for (const lang of ["en", "tr"])
+                for (const [ui, overscan] of [[100, 0.05], [125, 0.05], [150, 0], [150, 0.1], [200, 0], [200, 0.05], [200, 0.1]])
+                    for (const h of [1080, 720])
+                        rows.push({ tag: lang + ", " + ui + " %, safe area " + overscan * 100 + " %, " + h + "p", lang: lang, ui: ui, overscan: overscan, h: h })
+            return rows
+        }
+        function test_steam_with_the_gear_says_how_to_start_it(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            Library.linkInstallations("steam:730", tc.puzzle)
+            tryVerify(() => Library.items.some(i => (i.installations ?? []).length === 2), 2000)
+            const game = Library.items.find(i => (i.installations ?? []).length === 2).id
+            Library.setPreferredInstallation(game, "steam:730")
+            tryVerify(() => Library.items.find(i => i.id === game)?.source === "steam", 2000)
+            open({ id: game })
+            layOut(data.ui, data.overscan)
+            const header = part("detailHeader"), line = part("detailNoLaunch")
+            compare(header.primaryKind + ">" + header.secondaryKeys, ">options")
+            verify(part("detail_options").activeFocus)
+            tryVerify(() => line.visible && !line.truncated, 1000, "step " + header.roomStep)
+            tryVerify(() => titleStands() && wordsUnderTheBar(page()).length === 0, 1000, wordsUnderTheBar(page()).join("; "))
+            // What gives way is the space under the buttons, only where nothing else is left, and never more than the shade's clear top.
+            const gear = part("detail_options"), under = (find("hintShade").y - at(gear).y - gear.height) / page().u
+            verify(data.ui === 200 && data.overscan === 0.1 ? under >= -20 && under < 0 : under >= 27.5, "the buttons end " + under + " over the shade")
+        }
+
         // ---- its inks ----
 
         function path(name) { return artFixtures + "/" + name + ".png" }

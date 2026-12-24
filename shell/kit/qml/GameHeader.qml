@@ -41,9 +41,10 @@ import RuyaKit
 //             why in a status line or a toast. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
-//   status    [{ text, name, tone, bold, shown, reason }]: the lines above the buttons, the latest last; the latest two show. `tone`
+//   status    [{ text, name, tone, bold, shown, reason, keep }]: the lines above the buttons, the latest last; the latest two show. `tone`
 //             "" (`text`), "warning" (`warningText`) or "error" (`errorText`), `bold` DemiBold, `shown` false hides the line,
-//             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`)
+//             `reason` true: it says why the dimmed primary button is dimmed (`unseenReason`). `keep` true, only for the latest: it says
+//             what nothing else can (there is no button to press), so "Room" never takes it; where it has no room the buttons go lower
 //   (default) items between the summary and the status lines (a progress bar, a trust row, a note in place of the buttons):
 //             they stack in a column as wide as the text (`textWidth`). They are never dropped for want of room: keep them low
 //
@@ -114,7 +115,15 @@ Item {
     readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, Math.round(coverFoot) - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
     readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 840 * u // token-ok: component-local, 04 §5.16 (the whole text column: the longest row of buttons needs it)
-    readonly property real coverBottom: Math.round(coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
+    readonly property real coverBottom: Math.round((coverShown || coverFoot + 88 * u <= shadeTop ? coverFoot : shadeTop - 28 * u) + keptDrop) // token-ok: component-local, 04 §5.16
+    // How much lower the buttons stand for a `keep` line that has no room beside the title in one line: into the shade's clear top.
+    readonly property real keptDrop: {
+        const kept = status.findIndex(s => s.keep === true && s.shown !== false)
+        if (coverShown || kept < 0 || actions.length === 0)
+            return 0
+        const needed = smallTitleLine + statusHeight([kept]) + Theme.spaceM * u + buttons.height
+        return Math.max(0, needed - (shadeTop - 28 * u - topEdge + spareTop)) // token-ok: component-local, 04 §5.16
+    }
     readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
 
     readonly property real textX: coverShown ? coverWidth + Theme.spaceXl * u : 0
