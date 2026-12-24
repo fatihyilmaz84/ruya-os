@@ -2386,7 +2386,7 @@ mod tests {
     #[test]
     fn a_launch_goes_through_the_saves_gate() {
         use crate::saves_runs::{Ended, Place, RunKind, Trigger as SavesTrigger};
-        use zbus::connection::{socket::Channel, Builder};
+        use ruya_contract_test::pair::{served, within_a_minute};
         let (gate, heard) = Gate::new();
         gate.signed_in("p1");
         let spawner: DynSpawner = Box::new(FakeSpawner::new().with_app(APP));
@@ -2406,20 +2406,8 @@ mod tests {
         };
         let runs = || lock(&shared).running_apps("p1").iter().any(|a| a == APP);
         let version = gate.begin(place.clone(), runs).expect("nothing runs");
-        let late = async {
-            async_io::Timer::after(Duration::from_secs(60)).await;
-            panic!("it waits for ever");
-        };
-        let test = async {
-            let (here, there) = Channel::pair();
-            let guid = zbus::Guid::generate();
-            let end = |socket| {
-                let end = Builder::authenticated_socket(socket, guid.clone());
-                end.expect("a socket").p2p()
-            };
-            let service = end(here).serve_at(OBJECT_PATH, iface).expect("served");
-            let pair = futures_lite::future::zip(service.build(), end(there).build()).await;
-            let (_service, client) = (pair.0.expect("serves"), pair.1.expect("connected"));
+        within_a_minute(async {
+            let (_service, client) = served(OBJECT_PATH, iface).await;
             let call = async {
                 let name = Some(BUS_NAME);
                 let reply = client
@@ -2439,8 +2427,7 @@ mod tests {
             };
             let (answer, ()) = futures_lite::future::zip(call, agent).await;
             assert_eq!(answer.0, "ok");
-        };
-        futures_lite::future::block_on(futures_lite::future::or(test, late));
+        });
         assert!(runs());
         assert_eq!(gate.begin(place, runs).err(), Some(Ended::Running));
         let app = || (("p1".to_owned()), APP.to_owned());

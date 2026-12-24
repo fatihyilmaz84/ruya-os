@@ -31,4 +31,3 @@ ruya-seqpacket = { path = "../ruya-seqpacket" }  # app-run's BARRIER=1 with its 
 ruya-saves = { path = "../ruya-saves" }  # the real service core behind the saves feed's tests (RUY-146)
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"
-zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: Launch, and the saves feed's calls to the real Saves1, over a connected pair, no bus (RUY-146)

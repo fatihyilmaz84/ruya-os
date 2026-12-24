@@ -3,10 +3,9 @@
 
 use std::io::{Read, Write};
 
-use futures_lite::future::{block_on, or, zip};
+use ruya_contract_test::pair::{served, within_a_minute};
 use ruya_saves::dbus::{SavesIface, OBJECT_PATH};
 use ruya_saves::service::Saves;
-use zbus::connection::{socket::Channel, Builder};
 
 use super::*;
 
@@ -181,21 +180,9 @@ fn a_run_is_over_before_its_service_gives_it_up() {
 /// The arguments and replies of every call are those of the interface ruya-saves serves.
 #[test]
 fn the_calls_are_the_ones_saves1_takes() {
-    let late = async {
-        async_io::Timer::after(Duration::from_secs(60)).await;
-        panic!("it waits for ever");
-    };
-    let test = async {
-        let (here, there) = Channel::pair();
-        let guid = zbus::Guid::generate();
-        let end = |socket| {
-            let end = Builder::authenticated_socket(socket, guid.clone());
-            end.expect("a socket").p2p()
-        };
+    within_a_minute(async {
         let iface = SavesIface::new(Saves::new("0".repeat(32)), true);
-        let service = end(here).serve_at(OBJECT_PATH, iface).expect("served");
-        let (_service, client) = zip(service.build(), end(there).build()).await;
-        let client = client.expect("connected");
+        let (_service, client) = served(OBJECT_PATH, iface).await;
         let mut signals = MessageStream::from(&client);
         let bus = Bus(client);
         let to = SAVES_NAME;
@@ -229,6 +216,5 @@ fn the_calls_are_the_ones_saves1_takes() {
         assert_eq!(put, Ok("ok".to_owned()));
         let put = bus.put_result(to, &run, Ended::Failed, vec![]).await;
         assert_eq!(put, Ok("not-found".to_owned()));
-    };
-    block_on(or(test, late));
+    });
 }
