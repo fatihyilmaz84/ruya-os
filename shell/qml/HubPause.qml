@@ -57,6 +57,9 @@ QtObject {
     property var thawing: []
     // The Freezes on their way (the Hub's and the belt's, below); an instance leaves it with the answer.
     property var freezing: []
+    // What waits for the player and was seen frozen since: what the belt may freeze again. Steam never is, and a game that
+    // starts while Steam waits behind Home has to run until its window is there (RUY-2258).
+    property var paused: []
 
     function forget(instance) {
         if (asked.includes(instance))
@@ -69,27 +72,34 @@ QtObject {
         return instance !== "" && (run === instance || Session.running.some(r => r.instance === run && r.parent === instance))
     }
 
-    // `instance`, or a game of it, was asked to be frozen: what its Thaw brings back. The sleep marks only the game, as the
-    // Steam client is never frozen (ADR-042), while an X11 game's window counts as Steam's own (its X server's process):
-    // the instance in front can be either of the two (RUY-2258).
+    // The parent of the game `instance`, "" for any other app.
+    function parentOf(instance) {
+        return Session.running.find(r => r.instance === instance)?.parent ?? ""
+    }
+
+    // `instance` waits for the player: it was asked to be frozen, or a game of it, or its parent. The sleep marks only the
+    // game, as the Steam client is never frozen (ADR-042), the Hub asks for the one in front, and that can be either of the
+    // two: an X11 game's window counts as Steam's own (its X server's process), a Wayland game's as the game (RUY-2258).
     function holds(instance) {
-        return asked.some(i => isOf(i, instance))
+        return asked.some(i => isOf(i, instance)) || asked.includes(parentOf(instance))
     }
 
     // The Thaw brings the games of `instance` back with it: none of them stays in `asked`, or the belt would freeze it again.
     function thaw(instance) {
         if (holds(instance))
             asked = asked.filter(i => !isOf(i, instance))
+        paused = paused.filter(i => !isOf(i, instance))
         if (!thawing.includes(instance))
             thawing = thawing.concat([instance])
         Session.thaw(instance)
     }
 
-    // Thaws `instance` if it was frozen here.
+    // Thaws `instance` if it was frozen here; with its parent when that is what was asked for.
     function release(instance) {
         if (holds(instance)) {
+            const parent = parentOf(instance)
             resuming(instance)
-            thaw(instance)
+            thaw(asked.includes(parent) ? parent : instance)
         }
     }
 
@@ -101,10 +111,10 @@ QtObject {
 
     // An instance this object asked to freeze (or is thawing) covers its children: the service freezes
     // a parent's games with it and thaws them with it (ADR-041 point 7, ADR-042), so they are not
-    // frozen behind this object's back.
+    // frozen behind this object's back. A game it holds covers its parent as well: a change of profile freezes
+    // Steam too, and Steam's Thaw would wake the game that waits for the player (RUY-2258).
     function covered(r) {
-        return asked.includes(r.instance) || thawing.includes(r.instance)
-            || (r.parent !== undefined && r.parent !== "" && (asked.includes(r.parent) || thawing.includes(r.parent)))
+        return holds(r.instance) || thawing.includes(r.instance) || thawing.includes(parentOf(r.instance))
     }
 
     // An app the sleep froze (ADR-051) waits for the player: it is this object's to resume from now on, and
@@ -135,11 +145,13 @@ QtObject {
     // first (a Resume, Switch to and B are never undone). Only a running instance is frozen again: a
     // game being closed (Close game, a thermal stop) is thawed on purpose so that it can quit.
     function rebelt() {
+        paused = Session.running.filter(r => holds(r.instance) && (r.frozen === true || paused.includes(r.instance)))
+                                .map(r => r.instance)
         if (profile === "")
             return
         for (const r of Session.running) {
             if (r.profile === profile && r.frozen !== true && r.state === "running" && r.instance !== front
-                    && asked.includes(r.instance) && !freezing.includes(r.instance)) {
+                    && paused.includes(r.instance) && !freezing.includes(r.instance)) {
                 freezing = freezing.concat([r.instance])
                 Session.freeze(r.instance)
             }

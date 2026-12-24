@@ -631,7 +631,7 @@ void MockSessionBackend::thaw(const QString &instance)
         } else {
             setChildrenFrozen(instance, false);
             const int i = indexOf(instance);
-            if (!neverFrozen(i)) {
+            if (!neverFrozen(i) || m_running.at(i).frozen) {   // a change of profile freezes Steam too
                 m_calls.append(QStringLiteral("thaw ") + instance);
                 setFrozen(i, false, {});
             }

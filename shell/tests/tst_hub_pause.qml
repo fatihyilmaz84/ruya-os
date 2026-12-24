@@ -1305,33 +1305,153 @@ Item {
         }
 
         // RUY-2258: the sleep freezes a Steam game and never Steam (ADR-042). An X11 game's window counts as Steam's own, a
-        // Wayland game's as the game: both wake to the Hub, and Resume brings the game back for good.
-        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes_data() {
+        // Wayland game's as the game, so the instance in front is either of the two. steamGame(own): Steam runs, its game
+        // with it, and the game's window is in front: { steam, game, app }.
+        function steamWindows() {
             return [{ tag: "x11", own: false }, { tag: "wayland", own: true }]
         }
-        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes(data) {
-            start()
+        function steamGame(own) {
             const steamId = "com.valvesoftware.Steam"
             Session.launch(steamId, "p2")
             tryVerify(() => Session.running.some(r => r.appId === steamId && r.state === "running"), 2000)
             const steam = Session.running.find(r => r.appId === steamId).instance
             const game = Session.mockStartChild(steam, "steam:70")
             tryVerify(() => recordOf(game) !== undefined && recordOf(game).state === "running", 2000)
-            const front = data.own ? game : steam
-            const app = createTemporaryObject(pidAppComponent, host, { appId: steamId, pid: Session.mockPidOf(front) })
+            return { steam: steam, game: game, app: steamWindow(own ? game : steam) }
+        }
+        function steamWindow(instance) {
+            const app = createTemporaryObject(pidAppComponent, host, { appId: "com.valvesoftware.Steam", pid: Session.mockPidOf(instance) })
             tc.shell.addApp(app, "p2")
-            tryVerify(() => app.activeFocus && tc.shell.recordOf(app).instance === front, 2000, "the game's window is in front")
+            tryVerify(() => tc.shell.recordOf(app).instance === instance, 2000, "the shell knows the window's instance")
+            return app
+        }
+        function homeOverIt() {
+            openHub()
+            goTo("home")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
+        }
+        function verifyItRunsOn(run) {
+            tryVerify(() => run.app.activeFocus && !recordOf(run.game).frozen, 2000, "the game is back in front")
+            wait(300)                                        // the belt's turns
+            verify(!recordOf(run.game).frozen, "and it is not frozen again")
+            verify(!recordOf(run.steam).frozen, "Steam runs too")
+            verify(!tc.shell.appFrozen(tc.shell.recordOf(run.app)), "its window is no paused game's")
+        }
 
+        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes_data() { return steamWindows() }
+        function test_a_steam_game_that_slept_frozen_wakes_under_the_hub_and_resumes(data) {
+            start()
+            const run = steamGame(data.own)
+            tryVerify(() => run.app.activeFocus, 2000)
             Session.mockSleep()
             tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000, "the Hub opens over it, on Resume")
-            verify(recordOf(game).frozen && !recordOf(steam).frozen, "the game alone is frozen")
-            verify(tc.shell.appFrozen(tc.shell.recordOf(app)), "its window is a paused game's")
+            verify(recordOf(run.game).frozen && !recordOf(run.steam).frozen, "the game alone is frozen")
+            verify(tc.shell.appFrozen(tc.shell.recordOf(run.app)), "its window is a paused game's")
             Session.mockWake()
             keyClick(Qt.Key_Return)                          // Resume
-            tryVerify(() => app.activeFocus && !recordOf(game).frozen, 2000, "Resume brings the game back")
+            verifyItRunsOn(run)
+            compare(Session.mockCalls(), ["freeze " + run.game, "thaw " + run.game])
+        }
+
+        // Its Running card's Accept is launchApp(): the mock's Library has no Steam item, so there is no card to press.
+        function test_a_steam_game_behind_home_sleeps_frozen_and_comes_back_data() {
+            return [{ tag: "x11", own: false, pause: false }, { tag: "wayland", own: true, pause: false },
+                    { tag: "x11, paused by the Hub", own: false, pause: true }, { tag: "wayland, paused by the Hub", own: true, pause: true }]
+        }
+        function test_a_steam_game_behind_home_sleeps_frozen_and_comes_back(data) {
+            start()
+            DeviceSettings.pauseGamesInHub = data.pause
+            const run = steamGame(data.own)
+            homeOverIt()
+            Session.mockSleep()
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+            Session.mockWake()
+            wait(200)
+            verify(recordOf(run.game).frozen && !find("systemPanel").open, "it waits behind Home")
+            tc.shell.launchApp("com.valvesoftware.Steam", "Steam", "")
+            verifyItRunsOn(run)
+        }
+
+        // A change of profile freezes Steam itself as well (ADR-046 point 2). Back again, the game still waits behind Home.
+        function test_a_steam_game_that_slept_behind_home_waits_through_a_change_of_profile_data() { return steamWindows() }
+        function test_a_steam_game_that_slept_behind_home_waits_through_a_change_of_profile(data) {
+            start()
+            DeviceSettings.pauseGamesInHub = false
+            const run = steamGame(data.own)
+            homeOverIt()
+            Session.mockSleep()
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+            Session.mockWake()
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => recordOf(run.steam).frozen, 2000, "Steam is frozen with its profile away")
+            signInAda()
+            wait(300)
+            verify(!tc.shell.appOpen, "Home is in front")
+            verify(recordOf(run.game).frozen, "the game still waits")
+            tc.shell.launchApp("com.valvesoftware.Steam", "Steam", "")
+            verifyItRunsOn(run)
+        }
+
+        // In front when the profile changed: both run again when it is back.
+        function test_a_steam_game_in_front_runs_again_when_its_profile_is_back_data() { return steamWindows() }
+        function test_a_steam_game_in_front_runs_again_when_its_profile_is_back(data) {
+            start()
+            const run = steamGame(data.own)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => recordOf(run.steam).frozen && recordOf(run.game).frozen, 2000)
+            signInAda()
+            verifyItRunsOn(run)
+        }
+
+        // Steam waits behind Home (the Hub asked for its Freeze, which Steam itself never gets) and a game of it is started: it
+        // runs, or its window would never come (seen on the Dell, 0.0.132: frozen 4 s after its start, before its window).
+        function test_a_steam_game_started_while_steam_waits_behind_home_runs_data() { return steamWindows() }
+        function test_a_steam_game_started_while_steam_waits_behind_home_runs(data) {
+            start()
+            const first = steamGame(false)
+            homeOverIt()
+            tryVerify(() => recordOf(first.game).frozen, 2000, "the game that was in front is paused")
+            const game = Session.mockStartChild(first.steam, "steam:80")
+            tryVerify(() => recordOf(game) !== undefined && recordOf(game).state === "running", 2000)
             wait(300)                                        // the belt's turns
-            verify(!recordOf(game).frozen, "and it is not frozen again")
-            compare(Session.mockCalls(), ["freeze " + game, "thaw " + game])
+            verify(!recordOf(game).frozen, "it runs before its window is there")
+            verify(recordOf(first.game).frozen, "the paused one waits")
+            const app = steamWindow(data.own ? game : first.steam)
+            verifyItRunsOn({ steam: first.steam, game: game, app: app })
+        }
+
+        // The belt still holds a paused Steam game: thawed by something else behind Home, it is frozen again.
+        function test_a_paused_steam_game_thawed_behind_home_is_frozen_again() {
+            start()
+            const run = steamGame(false)
+            homeOverIt()
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+            Session.thaw(run.game)
+            tryVerify(() => Session.mockCalls().filter(c => c === "freeze " + run.game).length === 2, 2000, "the belt asks again")
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+        }
+
+        // The Hub is open over Steam and the game's own window comes under it (RUY-2116): Resume is the game's, and the belt
+        // does not freeze Steam, which would take the game with it.
+        function test_a_steam_game_whose_window_comes_under_steams_hub_resumes_data() {
+            return [{ tag: "awake", sleeps: false }, { tag: "slept", sleeps: true }]
+        }
+        function test_a_steam_game_whose_window_comes_under_steams_hub_resumes(data) {
+            start()
+            const run = steamGame(false)
+            openHub()
+            tryVerify(() => recordOf(run.game).frozen, 2000)
+            run.app = steamWindow(run.game)
+            if (data.sleeps) {
+                Session.mockSleep()
+                wait(100)
+                Session.mockWake()
+            }
+            keyClick(Qt.Key_Escape)
+            verifyItRunsOn(run)
         }
 
         // A page or Home in front (the Power page's suspend): the game behind it sleeps frozen, no Hub opens,
