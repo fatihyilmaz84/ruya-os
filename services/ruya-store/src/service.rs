@@ -5538,6 +5538,38 @@ directory=launcher
     }
 
     #[test]
+    fn the_queue_goes_on_past_a_refused_update() {
+        const NEXT: &str = "org.ruya.Next";
+        let s = store(
+            fake()
+                .with_app("ruyaos", ESCAPER, 1)
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_metadata(ESCAPER, PAIR)
+                .with_app("ruyaos", NEXT, 1)
+                .with_installed("ruyaos", NEXT, 1)
+                .with_update(NEXT)
+                .with_metadata(NEXT, "[Context]\n"),
+        );
+        s.update(ESCAPER, &mut none);
+        s.update(NEXT, &mut none);
+        drain(&s);
+        let ends: Vec<_> = s
+            .list_jobs()
+            .iter()
+            .map(|j| (j.app.clone(), j.status))
+            .collect();
+        assert!(
+            ends.contains(&(ESCAPER.to_owned(), Some(JobStatus::Refused))),
+            "{ends:?}"
+        );
+        assert!(
+            ends.contains(&(NEXT.to_owned(), Some(JobStatus::Ok))),
+            "{ends:?}"
+        );
+    }
+
+    #[test]
     fn another_version_of_the_console_offers_a_refused_update_again() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
