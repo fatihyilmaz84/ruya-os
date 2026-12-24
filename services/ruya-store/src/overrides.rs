@@ -416,32 +416,30 @@ pub fn render_beside(
     Ok(out)
 }
 
-/// What is left of the withdrawals of an override (`over`) once the version of `metadata` is
-/// deployed over the one of `replaced`: without the negations `replaced` needed that would lay an
-/// empty folder into one the app now keeps (amendment (o) point 6), and without the private
-/// folders `metadata` keeps a grant on. `None` when there is neither, so nothing is written.
-pub fn settle_args(
-    metadata: &str,
-    replaced: &str,
-    over: &str,
-) -> Result<Option<Vec<String>>, String> {
-    let mut stale: BTreeSet<String> = escape::kept_folders(metadata)
-        .map_err(unreadable("metadata"))?
-        .into_iter()
-        .map(|folder| format!("--persist={folder}"))
-        .collect();
-    for negation in escape::negations(replaced).map_err(unreadable("metadata"))? {
-        if let Some(path) = negation.strip_prefix("--nofilesystem=") {
-            if escape::inside_a_kept_folder(metadata, path).map_err(unreadable("metadata"))? {
-                stale.insert(negation);
+/// What is left of the withdrawals of an override (`over`) for the version installed now, whose
+/// metadata reads as `metadata`: without the negations that lie inside a folder it keeps, each an
+/// empty folder that loses what the app writes there (amendment (o) point 6), and without the
+/// private folders it keeps a grant on. Whichever version or hand they came from: they take nothing
+/// away that the kept folder does not give. `None` when there is neither, so nothing is written.
+pub fn settle_args(metadata: &str, over: &str) -> Result<Option<Vec<String>>, String> {
+    let kept = escape::kept_folders(metadata).map_err(unreadable("metadata"))?;
+    let mut left = Vec::new();
+    let mut gone = false;
+    for arg in Context::parse(over).withdrawal_args() {
+        let stale = match arg.split_once('=') {
+            Some(("--nofilesystem", path)) => {
+                escape::inside_a_kept_folder(metadata, path).map_err(unreadable("metadata"))?
             }
+            Some(("--persist", folder)) => kept.contains(folder),
+            _ => false,
+        };
+        if stale {
+            gone = true;
+        } else {
+            left.push(arg);
         }
     }
-    let (gone, left): (Vec<String>, Vec<String>) = Context::parse(over)
-        .withdrawal_args()
-        .into_iter()
-        .partition(|arg| stale.contains(arg));
-    Ok((!gone.is_empty()).then_some(left))
+    Ok(gone.then_some(left))
 }
 
 /// Whether the Flatpak that printed `version` (`flatpak --version`: "Flatpak 1.18.4") has
@@ -899,25 +897,27 @@ mod tests {
             "an unreadable installed version does not stop its update"
         );
         // Deployed: neither is left, and nothing lies over a part of the folder it keeps.
-        assert_eq!(settle_args(v2, v1, &over), Ok(Some(vec![])));
-        // Not deployed: nothing to settle.
-        assert_eq!(settle_args(v1, v1, &over), Ok(None));
+        assert_eq!(settle_args(v2, &over), Ok(Some(vec![])));
+        // Not deployed: the version there still needs both.
+        assert_eq!(settle_args(v1, &over), Ok(None));
         // An admin's withdrawal and the negations that harm nothing stay.
         let more = "[Context]\nshared=!network;\nfilesystems=!~/Games/Heroic;!~/Mods/x;\n\
                     persistent=Games;Mods;\n";
-        let was = "[Context]\nfilesystems=~/Games/Heroic;~/Mods/x;\n";
         assert_eq!(
-            settle_args(v2, was, more),
+            settle_args(v2, more),
             Ok(Some(args(&[
                 "--unshare=network",
                 "--nofilesystem=~/Mods/x",
                 "--persist=Mods"
             ])))
         );
-        // A negation no earlier version needed is someone's own: it stays.
+        // Wherever a negation came from, inside a kept folder it only loses data.
         let own = "[Context]\nfilesystems=!~/Games/mine;\n";
-        assert_eq!(settle_args(v2, v1, own), Ok(None));
-        assert!(settle_args("no keyfile", "", "").is_err());
+        assert_eq!(settle_args(v2, own), Ok(Some(vec![])));
+        // The withdrawal of the kept folder itself is an admin's: it stays.
+        let whole = "[Context]\nfilesystems=!~/Games;\n";
+        assert_eq!(settle_args(v2, whole), Ok(None));
+        assert!(settle_args("no keyfile", "").is_err());
     }
 
     #[test]
