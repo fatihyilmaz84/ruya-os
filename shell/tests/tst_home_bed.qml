@@ -228,11 +228,11 @@ Item {
                     for (const y of [20, 230, 300, 420, 500, 640, 720]) {
                         const px = Math.floor(x * k), py = Math.floor(y * k)
                         const cx = (px + 0.5) / image.width, cy = (py + 0.5) / image.height
-                        const past = cx - bed.textRight / tc.shell.width, below = (cy * tc.shell.height - bed.textTop) / tc.shell.u
-                        const want = ThemeMath.homeShaded(Theme, art, cx, cy, past, below), got = image.pixel(px, py)
+                        const right = bed.textRight / tc.shell.width, below = (cy * tc.shell.height - bed.textTop) / tc.shell.u
+                        const want = ThemeMath.homeShaded(Theme, art, cx, cy, right, below), got = image.pixel(px, py)
                         verify(Math.abs(got.r - want.r) < 0.012 && Math.abs(got.g - want.g) < 0.012 && Math.abs(got.b - want.b) < 0.012,
                                place + " at " + x + "," + y + ": " + got + ", wanted " + want)
-                        fuzzyCompare(light.bedAt(cx, cy), ThemeMath.textBedAt(past, below), 0.0001)
+                        fuzzyCompare(light.bedAt(cx, cy), ThemeMath.textBedAt(cx, right, below), 0.0001)
                     }
                 }
             }

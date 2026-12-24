@@ -123,6 +123,54 @@ Item {
             }
         }
 
+        // The header's words over the brightest and the darkest artwork, where they really stand, with a name and lines as long as
+        // the column takes: large text 3:1, small text 4.5:1, on every theme (04 §5.16 "Contrast"). At 100 % the bed is not lifted.
+        function test_the_words_read_at_every_size_data() {
+            const rows = []
+            for (const ui of [100, 125, 150, 200])
+                for (const overscan of [0, 0.05, 0.1])
+                    rows.push({ tag: ui + " %, safe area " + overscan * 100 + " %", ui: ui, overscan: overscan })
+            return rows
+        }
+        function test_the_words_read_at_every_size(data) {
+            DeviceSettings.overscan = data.overscan
+            Display.setUiScale(data.ui)
+            start()
+            open({ appId: "org.example.Racer" })
+            const header = part("detailHeader"), artwork = find("detailArtwork"), u = page().u
+            header.title = "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
+            header.facts = ["A maker whose name is long as well", "Last played yesterday", "Played for 128 hours in all, more or less"]
+            tryVerify(() => header.titleLabel.truncated || header.titleLabel.lineCount > 1, 2000)
+            waitForRendering(tc.shell)
+            const words = [[header.titleLabel, 7 * u, 3]]              // accents rise out of the line box, on Linux by 7
+            for (const label of [header.factsLabel, header.summaryLabel]) {
+                if (label.visible)
+                    words.push([label, 0, 4.5])
+            }
+            const weak = []
+            for (const [label, over, floor] of words) {
+                const from = at(label), right = (from.x + label.contentWidth) / tc.shell.width
+                const above = (artwork.coverBottom - from.y + over) / u
+                const rise = Math.max(0, (artwork.coverBottom - artwork.textTop) / u - ThemeMath.pageArt.bedText)
+                let low = 22, where = ""
+                for (const key of Themes.keys) {
+                    const t = Themes.snapshot(Themes.byKey(key))
+                    for (const art of [Qt.rgba(1, 1, 1, 1), Qt.rgba(0, 0, 0, 1)]) {
+                        const ratio = ThemeMath.contrast(t.text, ThemeMath.pageArtShaded(t, art, right, above, artwork.textRight / tc.shell.width, rise))
+                        if (ratio < low) {
+                            low = ratio
+                            where = key
+                        }
+                    }
+                }
+                if (low < floor)
+                    weak.push(label.objectName + ": " + low.toFixed(2) + " on " + where + " at x " + Math.round(right * tc.shell.width))
+            }
+            compare(weak.join("; "), "")
+            if (data.ui === 100)
+                compare(findChild(artwork, "pageArtBed").lift, 0, "the bed as designed")
+        }
+
         // The rings of the header's buttons and of every block's stop are whole: inside the view, at the top and at the sides.
         function test_no_ring_is_cut_data() {
             return [{ tag: "100 %", ui: 100 }, { tag: "150 %", ui: 150 }, { tag: "200 %", ui: 200 }]

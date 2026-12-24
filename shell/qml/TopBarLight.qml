@@ -30,10 +30,10 @@ Item {
     function bedAt(x, y) {
         if (!bed || bed.settledRight <= 0)
             return 0
-        const past = x - bed.settledRight / frame.width
-        if (past >= ThemeMath.pageArt.bedReach)
+        const right = bed.settledRight / frame.width
+        if (x - right >= ThemeMath.pageArt.bedReach)
             return 0            // right of it: an item there does not follow its height, so no scroll measures it again
-        return ThemeMath.textBedAt(past, (y * frame.height - bed.settledTop) / bed.u)
+        return ThemeMath.textBedAt(x, right, (y * frame.height - bed.settledTop) / bed.u)
     }
 
     // The light under `from`..`to` across and `top`..`bottom` down (fractions of the frame), or null (see above). Read in a binding, it follows

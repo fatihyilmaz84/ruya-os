@@ -128,7 +128,7 @@ Item {
             for (const right of [400, 600, 800, 1056, 1152, 1248]) {
                 for (let x = right; x >= box[1]; x -= 32) {
                     for (let y = box[2]; y <= box[3]; y += 12) {
-                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, (x - right) / 1920, y + lead)
+                        const pixel = ThemeMath.homeShaded(t, art, x / 1920, (top + y) / 1080, right / 1920, y + lead)
                         const ground = box[4] ? ThemeMath.over(box[4], pixel) : pixel
                         const ratio = ThemeMath.contrast(t.text, ground)
                         if (ratio < low) {
@@ -278,15 +278,17 @@ Item {
                 row(rows, "text on focusFill" + where, t.text, ThemeMath.over(t.focusFill, veiled), 4.7)
                 row(rows, "ring" + where, t.focusRing, veiled, 6.9)
             }
-            // The header's text at 100 % UI size over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
-            // right end, short and long texts) and by height, however high its top line starts: 3.8 from a title's highest ink, 5.0
-            // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
-            for (let i = 0; i < ends.length; ++i) {
-                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y + tc.headerInk, y + 42, 3.8], [y, y + 42, 702, 5]]))) {
+            // The header's text over the sharp artwork and its shade, at every point of the text column (its left edge to the text's
+            // right end, short and long texts) and by height, however high its top line starts: from a title's highest ink, and
+            // from 42 below its line down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
+            // Then the right ends of a larger UI size or safe area (up to 1776: 200 %): the floors of 04 §7 for large and small text.
+            const widths = [["", 408, [600, 900, 1248], 3.8, 5], [" and far right", 96, [1344, 1440, 1536, 1632, 1728, 1776, 1824], 3, 4.5]]
+            for (const [i, textTop, wide] of [].concat(...[0, 1].map(i => [].concat(...[376, 341, 254, 200].map(y => widths.map(w => [i, y, w])))))) {
+                for (const [top, foot, min] of [[textTop + tc.headerInk, textTop + 42, wide[3]], [textTop + 42, 702, wide[4]]]) {
                     let least = null
                     let low = 22
-                    for (const right of [600, 900, 1248]) {
-                        for (let x = 408; x <= right; x += 24) {
+                    for (const right of wide[2]) {
+                        for (let x = right; x >= wide[1]; x -= 24) {
                             for (let y = top; y <= foot; y += 6) {
                                 const pixel = ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop)
                                 const ratio = ThemeMath.contrast(t.text, pixel)
@@ -297,7 +299,7 @@ Item {
                             }
                         }
                     }
-                    row(rows, "text on the shaded artwork from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
+                    row(rows, "text on the shaded artwork" + wide[0] + " from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
                 }
             }
 

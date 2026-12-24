@@ -31,8 +31,11 @@ Item {
     readonly property real solidY: Math.min(1, (sums.bedClear - sums.bedSolid) * u / Math.max(1, height))
     readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software && shader.status !== ShaderEffect.Error
 
+    // Over a text that ends far right the bed stands higher, as there is no scrim to help it.
+    readonly property real lift: ThemeMath.textBedLift(textRight / Math.max(1, parent?.width ?? 0)) * u
+
     visible: textRight > 0
-    y: textTop - (sums.bedClear - sums.bedText) * u
+    y: textTop - (sums.bedClear - sums.bedText) * u - lift
     width: textRight + sums.bedReach * (parent?.width ?? 0)
     height: Math.max(0, (parent?.height ?? 0) - y)
 
