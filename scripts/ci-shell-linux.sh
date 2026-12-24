@@ -31,7 +31,7 @@ trap 'rm -rf "$src" "$ctx"' EXIT
 # Keep the dnf line equal to ci.yml's "Install Qt" step (scripts/lint-ci-lines.ps1 compares them).
 read -r -d '' cfile <<'EOS'
 FROM registry.fedoraproject.org/fedora:44
-RUN dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats dbus-daemon findutils gawk
+RUN dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats pulseaudio-libs-devel dbus-daemon findutils gawk
 EOS
 read -r -d '' inner <<'EOS'
 set -u

@@ -29,10 +29,12 @@
 #   (h) a .qml/.js file under apps/ or samples/ that names an internal kit type (ArtRing, BlurredCopy, FadeMask, GameHeaderButtons, LineBox, MovingBadge, PictureFade; RUY-2180,
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
-#   (i) QtMultimedia's SoundEffect, the QML type or <QSoundEffect>, in the shell (shell/qml, shell/src,
-#       shell/compositor), the kit, an app or a sample: it can destroy a finished cue on the audio thread and hang
-#       the program (RUY-2198, QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this
-#       rule goes). The shell plays a cue with SoundCue, an app through Sfx; shell/kit/cues/CueOutput.h says why.
+#   (i) sound through Qt's own output in the shell (shell/qml, shell/src, shell/compositor), the kit, an app or a
+#       sample (ADR-015 A4.3, both amendments). QtMultimedia's SoundEffect, the QML type or <QSoundEffect>: it can
+#       destroy a finished cue on the audio thread and hang the program (RUY-2198, QTBUG-151895). The QML types
+#       AudioOutput and Video (`Video {`; VideoOutput is legal): Qt's output aborts the process when it opens
+#       after a sound server restart (RUY-2201). The shell plays a cue with SoundCue and a MediaPlayer's sound with
+#       PlayerSound, an app plays a cue through Sfx; shell/kit/cues (CueOutput.h, SoundConnection.h) says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -62,8 +64,9 @@ $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.Reg
 # (g) A QtMultimedia header, by module folder or by class header (<QSoundEffect>, <qmediaplayer.h>, <QAudioSink>, ...).
 $MultimediaRe = [regex]::new('^QtMultimedia(/|$)|^Q(SoundEffect|Media|Audio|Video|Camera|ImageCapture|ScreenCapture|WindowCapture)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
-# (i) QtMultimedia's sound effect: the QML type, and its header.
+# (i) QtMultimedia's sound effect and its other QML types with an output of Qt's, and the effect's header.
 $SoundEffectRe = [regex]'(?<!\w)SoundEffect\b'
+$QtOutputRe = [regex]'(?<![\w])(AudioOutput\b|Video(?=\s*\{))'
 $SoundEffectHeaderRe = [regex]::new('(^|/)QSoundEffect(\.h)?$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
 function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
@@ -283,6 +286,9 @@ function Invoke-Lint([string]$repo) {
             if ($f.Extension -in @(".qml", ".js")) {
                 $code = [regex]::Replace((ConvertTo-CodeOnly $text), '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
                 $hits = @($SoundEffectRe.Matches($code))
+                foreach ($m in $QtOutputRe.Matches($code)) {
+                    $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses QtMultimedia's $($m.Groups[1].Value), whose output aborts the program after a sound server restart (RUY-2201); in the shell a MediaPlayer gets a PlayerSound (shell/src/sound)")
+                }
             } else {
                 $code = $text
                 $hits = @($IncludeRe.Matches($code) | Where-Object { $SoundEffectHeaderRe.IsMatch($_.Groups[2].Value) })
@@ -371,6 +377,9 @@ if ($SelfTest) {
         "a cue player include in an app" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"CueOutput.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
         "a cue player include in a sample" = @({ Write-Fx "samples/demo/Bad.cpp" "#include <CueOutput.h>`n" }, '^samples/demo/Bad\.cpp:1: includes the cue player''s header CueOutput\.h')
         "a SoundEffect in the kit's QML" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^shell/kit/qml/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
+        "an AudioOutput in the shell's QML" = @({ Write-Fx "shell/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`n// an AudioOutput in prose is fine`nItem { VideoOutput {} MediaPlayer { audioOutput: AudioOutput {} } }`n" }, '^shell/qml/Bad\.qml:4: uses QtMultimedia''s AudioOutput')
+        "a Video in the kit's QML" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { VideoOutput {} Video {} }`n" }, '^shell/kit/qml/Bad\.qml:3: uses QtMultimedia''s Video,')
+        "an AudioOutput in an app" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport QtMultimedia as M`nItem { M.AudioOutput {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses QtMultimedia''s AudioOutput')
         "a SoundEffect in an app" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^apps/demo/qml/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
         "a SoundEffect in a sample" = @({ Write-Fx "samples/demo/Bad.qml" "import QtQuick`nimport QtMultimedia`nItem { SoundEffect {} }`n" }, '^samples/demo/Bad\.qml:3: uses QtMultimedia''s SoundEffect')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
