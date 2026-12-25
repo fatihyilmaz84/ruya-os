@@ -4,7 +4,7 @@ import RuyaKit
 
 // The filter bar of a content page (RUY-1912, 04 §5.8, 02 §1.11): one row 76 u high (`buttonHeight`) across the
 // page's place, its items `spaceS` apart. Left to right: the Search field, one chip per chosen filter value, "+N more"
-// when the chips do not fit, Clear all with two or more filters on (the search words count as one); at the right end
+// when the chips do not fit, Clear all with two or more filters on or with search words; at the right end
 // the buttons (Filter, Sort & view), each opening its FilterSheet in `overlay` (the page's modal layer).
 //
 // Everything is data and names nothing of Games (the Store adopts it with other groups):
@@ -19,7 +19,7 @@ import RuyaKit
 //   cleared()                Clear all: every filter and the search words
 //   searchRequested()        Accept on the Search field (the owner opens its TextEntry)
 //   exitUp() / exitDown()    Up / Down from the bar (the nav above, the grid below)
-// Left/Right move along the bar and stop at its ends. Back, LB/RB and the rest bubble to the page; a held Back stops
+// Left/Right move along the bar and stop at its ends. A held Up or Down stops at the bar: only a new press leaves it. Back, LB/RB and the rest bubble to the page; a held Back stops
 // here (one level: the press that closed a sheet does not leave the page as well). Entering the bar (forceActiveFocus)
 // lands on the item it last had, else on the first button.
 FocusScope {
@@ -60,7 +60,7 @@ FocusScope {
         return out
     }
     readonly property int filterCount: chosenValues.length + (query !== "" ? 1 : 0)
-    readonly property bool clearShown: filterCount >= 2
+    readonly property bool clearShown: filterCount >= 2 || query !== ""
     // Indexes into `buttons` of the buttons that are there.
     readonly property var shownButtons: {
         const out = []
@@ -76,38 +76,86 @@ FocusScope {
     // which stays before Clear all. Real text widths: a TextMetrics in the pill's own font measures a label exactly as
     // the pill lays it out, so the fold is a function (it sets the metrics' text), run at once on every change of what
     // it reads.
-    readonly property real room: width - searchChip.width - gap - (buttonRow.width > 0 ? buttonRow.width + gap : 0)
+    property real room: 0
     function moreText(n) {
-        return qsTr("+%1 more").arg(n)
+        return squeeze >= 2 ? "+" + n : qsTr("+%1 more").arg(n)
+    }
+
+    // What gives way where even the wholly folded bar is wider than its place (a large UI size, a wide overscan; 04 §5.8
+    // "Room"), each step on top of the one before: 0 nothing; 1 the buttons are their icons; 2 so is the Search field, and
+    // "+N more" is "+N"; 3 Clear all goes (the Search field and the sheets still clear each filter). The accessible names stay.
+    property int squeeze: 0
+    readonly property int squeezeMost: 3
+    readonly property bool clearDrawn: clearShown && squeeze < 3
+
+    function searchWidthAt(level) {
+        if (level >= 2)
+            return measureButton.iconOnlyWidth
+        return measureButton.widthFor(query === "" ? textWidth(measureGhost, qsTr("Search"))
+                                                   : Math.min(textWidth(measureButton, query), searchCap * u))
+    }
+    function buttonsWidthAt(level) {
+        let sum = 0
+        for (const i of shownButtons)
+            sum += (level >= 1 ? measureButton.iconOnlyWidth : pillWidth(measureButton, buttons[i].title ?? "")) + gap
+        return sum
+    }
+    function roomAt(level) {
+        return width - searchWidthAt(level) - gap - buttonsWidthAt(level)
+    }
+    // The least the chips take at `level`: all of them folded, and Clear all.
+    function leastWidthAt(level) {
+        const n = chosenValues.length
+        const parts = []
+        if (n > 0)
+            parts.push(pillWidth(measureGhost, level >= 2 ? "+" + n : qsTr("+%1 more").arg(n)))
+        if (clearShown && level < 3)
+            parts.push(pillWidth(measureGhost, qsTr("Clear all")))
+        return parts.reduce((a, b) => a + b, 0) + Math.max(0, parts.length - 1) * gap
+    }
+    function squeezeNeeded() {
+        let level = 0
+        while (level < squeezeMost && width > 0 && leastWidthAt(level) > roomAt(level) + 0.5)
+            ++level
+        return level
     }
     TextMetrics { id: metrics }
-    function pillWidth(pill, words) {
+    function textWidth(pill, words) {
         metrics.font = pill.labelFont
         metrics.text = words
-        return pill.widthFor(metrics.advanceWidth)
+        return metrics.advanceWidth
+    }
+    function pillWidth(pill, words) {
+        return pill.widthFor(textWidth(pill, words))
     }
     // Measures only: never shown, never focused (the chip's and the plain pill's paddings and fonts).
     FilterChip { id: measureChip; visible: false; u: bar.u; removable: true; filterOn: true; maxTextWidth: bar.chipCap }
     FilterChip { id: measureGhost; visible: false; u: bar.u; weight: Font.Normal }
+    FilterChip { id: measureButton; visible: false; u: bar.u; iconName: "sort" }
     readonly property real chipCap: 320            // token-ok: component-local, the chip's label cap (04 §5.8)
+    readonly property real searchCap: 240          // token-ok: component-local, the search words' cap (04 §5.8)
 
     // { entries: [{ id, kind, group, value, label }] in bar order, xs: { id: x }, folded: N }
     property var plan: ({ entries: [], xs: ({}), folded: 0 })
     readonly property int foldedCount: plan.folded
-    readonly property var foldInputs: [chosenValues, room, clearShown, qsTr("Clear all"), moreText(0), u]
+    readonly property var foldInputs: [chosenValues, width, query, shownButtons, buttons, clearShown, qsTr("Clear all"), qsTr("Search"), qsTr("+%1 more"), u,
+                                       measureChip.labelFont, measureChip.implicitWidth, measureGhost.labelFont, measureGhost.implicitWidth,
+                                       measureButton.labelFont, measureButton.implicitWidth, measureButton.iconOnlyWidth]
     onFoldInputsChanged: relayout()
     Component.onCompleted: relayout()
 
     function relayout() {
+        squeeze = squeezeNeeded()
+        room = roomAt(squeeze)
         const chips = chosenValues
         const chipWidths = chips.map(c => pillWidth(measureChip, c.label))
-        const clearW = clearShown ? pillWidth(measureGhost, qsTr("Clear all")) : 0
+        const clearW = clearDrawn ? pillWidth(measureGhost, qsTr("Clear all")) : 0
         let shown = chips.length
         let moreW = 0
         for (; shown > 0; --shown) {
             const folded = chips.length - shown
             moreW = folded > 0 ? pillWidth(measureGhost, moreText(folded)) : 0
-            const widths = chipWidths.slice(0, shown).concat(folded > 0 ? [moreW] : [], clearShown ? [clearW] : [])
+            const widths = chipWidths.slice(0, shown).concat(folded > 0 ? [moreW] : [], clearDrawn ? [clearW] : [])
             const total = widths.reduce((a, b) => a + b, 0) + Math.max(0, widths.length - 1) * gap
             if (total <= room + 0.5)
                 break
@@ -120,12 +168,12 @@ FocusScope {
             entries.push({ id: "more", kind: "more", group: "", value: "", label: "" })
             widths.push(moreW)
         }
-        if (clearShown) {
+        if (clearDrawn) {
             entries.push({ id: "clear", kind: "clear", group: "", value: "", label: "" })
             widths.push(clearW)
         }
         // Their x, from the Search field's right edge, `spaceS` apart.
-        let x = searchChip.width + gap
+        let x = searchWidthAt(squeeze) + gap
         const xs = {}
         for (let k = 0; k < entries.length; ++k) {
             xs[entries[k].id] = x
@@ -285,20 +333,20 @@ FocusScope {
     // ---- the sheets ----
     property Item sheetOpener: null
     property int sheetButton: -1
-    function openSheet(buttonIndex, startGroup, opener) {
+    function openSheet(buttonIndex, startGroup, startValue, opener) {
         const b = buttons[buttonIndex]
         sheetOpener = opener
         sheetButton = buttonIndex
         sheet.title = b.title ?? ""
         sheet.groupKeys = b.groupKeys ?? []
-        sheet.open(startGroup)
+        sheet.open(startGroup, startValue)
     }
-    // "+N more": the sheet that holds the first group with a chosen value, on that group.
+    // "+N more": the sheet that holds the first value without a chip, on that value.
     function openMore(opener) {
-        const first = chosenValues.length > 0 ? chosenValues[0].group : ""
-        const at = shownButtons.find(i => (buttons[i].groupKeys ?? []).indexOf(first) >= 0)
+        const first = chosenValues[chosenValues.length - foldedCount]
+        const at = shownButtons.find(i => (buttons[i].groupKeys ?? []).indexOf(first.group) >= 0)
         if (at !== undefined)
-            openSheet(at, first, opener)
+            openSheet(at, first.group, first.value, opener)
     }
     function sheetClosed() {
         // The opener if it is still on the bar, else the sheet's button, else the first button.
@@ -333,7 +381,8 @@ FocusScope {
         text: bar.query !== "" ? bar.query : qsTr("Search")
         placeholder: bar.query === ""
         filterOn: bar.query !== ""
-        maxTextWidth: bar.query !== "" ? 240 : 0                  // token-ok: component-local, the search words' cap (04 §5.8)
+        iconOnly: bar.squeeze >= 2
+        maxTextWidth: bar.query !== "" ? bar.searchCap : 0
         accessibleName: bar.query !== "" ? qsTr("Search: %1. Press %2 to change").arg(bar.query).arg(bar.acceptWord) : qsTr("Search")
         onActiveFocusChanged: if (activeFocus) bar.noteFocus(searchChip)
         onAccepted: bar.searchRequested()
@@ -402,11 +451,12 @@ FocusScope {
                 visible: bar.shownButtons.indexOf(index) >= 0
                 u: bar.u
                 iconName: modelData.icon ?? ""
+                iconOnly: bar.squeeze >= 1
                 text: modelData.title ?? ""
                 accessibleName: bar.holdsFilters(index) && bar.filterCount > 0
                                 ? qsTr("%1, %n filter(s) on", "", bar.filterCount).arg(text) : text
                 onActiveFocusChanged: if (activeFocus) bar.noteFocus(button)
-                onAccepted: bar.openSheet(index, "", button)
+                onAccepted: bar.openSheet(index, "", "", button)
             }
         }
     }
@@ -425,10 +475,12 @@ FocusScope {
             step(1)
             break
         case Qt.Key_Up:
-            exitUp()
+            if (!event.isAutoRepeat)
+                exitUp()
             break
         case Qt.Key_Down:
-            exitDown()
+            if (!event.isAutoRepeat)
+                exitDown()
             break
         default:
             // A held Back that closed a sheet repeats here: one level, so the repeats do not leave the page too.

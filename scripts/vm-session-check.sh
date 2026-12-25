@@ -7,6 +7,7 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause]
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
@@ -119,6 +120,8 @@ uid="$(id -u ruya-shell)"
 fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
+# wait_for (ADR-058): lib/vm-wait.sh, where vm-queue.ps1 and vm-reboot-check.ps1 copy it.
+. "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; exit 1; }
 # RUY-404: the Freeze part and the shell-restart step stop the compositor (and the first one enables
 # the shell's linger). A run that aborts in between (Ctrl-C, ssh drop, `exit`) leaves the VM without
 # a shell; this EXIT trap starts it again and takes back only the linger this run enabled. The flags
@@ -653,12 +656,19 @@ sign_in() {
     case "$out" in *'"wrong-pin"'*|*'"pin-required"'*) out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$1" 1234 2>&1)";; esac
     echo "$out"
 }
-# start_monitor: a fresh $work/signals.log fed by busctl monitor of Session1; sets $mon.
+# --- session_signals begin (test-vm-checks.sh sources these lines)
+# start_monitor: a fresh $work/signals.log with the signals of Session1; sets $mon. Signals only: ruya-session also calls
+# Saves1.AppStarted, before the app starts (RUY-2281).
 start_monitor() {
     : > "$work/signals.log"
-    busctl --system --json=short monitor "$svc" >> "$work/signals.log" 2>&1 &
+    busctl --system --json=short monitor --match "type='signal',path='$path',interface='$ifc'" >> "$work/signals.log" 2>&1 &
     mon=$!
     sleep 2
+}
+# app_process <user>: the sleeper's process. AppStarted says that Flatpak has made the instance; the sandbox then still
+# starts its command (0.4 to 0.9 s later in the VM, RUY-2281).
+app_process() {
+    wait_for 10 pgrep -u "$1" -f "sleep 3000" >/dev/null && ok "the app's process runs as $1" || bad "no sleep process of $1 within 10 s"
 }
 # Waits for a line of the signal log (an extended-regex pattern), up to $2 seconds; $3 is an optional label.
 wait_sig() {
@@ -670,6 +680,7 @@ wait_sig() {
     wait_report bad "${3:-signal: $1}" "$n" "$2"
     return 1
 }
+# --- session_signals end
 # RUY-679: a client of a profile that is not signed in meets two defences: ruya-session freezes its
 # unit ("froze <unit>: its profile is not signed in"), and the compositor refuses its connection about
 # 20 ms later. A frozen client never sees the broken connection, so it does not exit. Either ends the
@@ -1166,7 +1177,7 @@ restart)
     inst="$(echo "$out" | unit_of)"
     [ -n "$inst" ] && ok "Launch answered ok ($inst)" || { bad "Launch: $out"; exit 1; }
     wait_sig "\"member\":\"AppStarted\".*$sleeper" 30 && ok "AppStarted arrived" || bad "no AppStarted within 30 s"
-    pgrep -u "$user" -f "sleep 3000" >/dev/null && ok "the app runs" || bad "no sleep process of $user"
+    app_process "$user"
     kill "$mon" 2>/dev/null
     t_restart="$(date +%s)"
     systemctl restart ruya-session && ok "ruya-session restarted" || bad "restart failed"
@@ -1858,7 +1869,7 @@ check)
     run="$(running)"; echo "$run"
     echo "$run" | grep -q "$inst" && echo "$run" | grep -q '"running"' && ok "ListRunning shows it as running" || bad "ListRunning: $run"
     echo "$run" | grep -q "\"$pid\"" && ok "ListRunning names the profile $pid" || bad "profile missing from ListRunning"
-    pgrep -u "$user" -f "sleep 3000" >/dev/null && ok "the app's process runs as $user" || bad "no sleep process of $user"
+    app_process "$user"
     pgrep -u ruya-shell -f "sleep 3000" >/dev/null && bad "an app process runs as ruya-shell" || ok "no app process runs as ruya-shell"
     pgrep -u root -f "sleep 3000" >/dev/null && bad "an app process runs as root" || ok "no app process runs as root"
     # 2>&1 into a pipe: a call over -M hands its stderr to PID 1, which SELinux lets write a pipe

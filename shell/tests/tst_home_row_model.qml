@@ -19,6 +19,8 @@ Item {
         readonly property real now: 1800000000
         readonly property var standard: [{ id: "continue", hidden: false }, { id: "pinned", hidden: false }, { id: "added", hidden: false }]
 
+        function cleanup() { DeviceSettings.language = "en" }
+
         // An item played `played` (0: never) and in the library for `age` days (undefined: not known).
         function item(id, played, age) {
             return { id: id, title: id, lastPlayed: played, added: age === undefined ? 0 : now - age * day, installations: [{ id: id }] }
@@ -65,6 +67,14 @@ Item {
                                     { id: "continue", title: "Continue playing", hidden: false }])
             compare(model.hiddenItems.map(i => i.id), ["c", "a"], "each once")
             compare(model.titleOf("someday"), "")
+        }
+
+        function test_hidden_items_stand_in_the_ui_languages_order() {
+            const model = make({ items: ["Dama", "Çay", "Cep"].map(t => ({ id: t, title: t, installations: [{ id: t }] })),
+                                 hiddenIds: ["Dama", "Çay", "Cep"] })
+            compare(model.hiddenItems.map(i => i.id), ["Çay", "Cep", "Dama"])
+            DeviceSettings.language = "tr"
+            compare(model.hiddenItems.map(i => i.id), ["Cep", "Çay", "Dama"])
         }
 
         function test_no_row_before_the_home_is_read() {

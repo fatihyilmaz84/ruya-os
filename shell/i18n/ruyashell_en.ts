@@ -730,49 +730,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppsPage</name>
     <message>
-        <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+63"/>
+        <location filename="../qml/AppsPage.qml" line="+9"/>
         <source>Apps</source>
         <translation>Apps</translation>
     </message>
     <message>
-        <location line="-39"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Resume</source>
-        <translation>Resume</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Open</source>
-        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
-        <translation>Open</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Options</source>
-        <translation>Options</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Back</source>
-        <translation>Back</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Sections</source>
-        <translation>Sections</translation>
-    </message>
-    <message>
-        <location line="+50"/>
-        <source>Loading…</source>
-        <translation>Loading…</translation>
-    </message>
-    <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>No apps yet. Apps you install from the Store show up here.</translation>
     </message>
@@ -3563,74 +3526,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamesPage</name>
     <message>
-        <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+95"/>
+        <location filename="../qml/GamesPage.qml" line="+8"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-78"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Open</source>
-        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
-        <translation>Open</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Options</source>
-        <translation>Options</translation>
-    </message>
-    <message>
-        <location line="-3"/>
-        <location line="+4"/>
-        <location line="+3"/>
-        <source>Back</source>
-        <translation>Back</translation>
-    </message>
-    <message>
-        <location line="-7"/>
-        <location line="+1"/>
-        <location line="+4"/>
-        <location line="+3"/>
-        <source>Sections</source>
-        <translation>Sections</translation>
-    </message>
-    <message>
-        <location line="-9"/>
-        <source>Resume</source>
-        <translation>Resume</translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Show</source>
-        <translation>Show</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>All</source>
-        <translation>All</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Steam</source>
-        <translation>Steam</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Flatpak</source>
-        <translation>Flatpak</translation>
-    </message>
-    <message>
-        <location line="+47"/>
-        <source>Loading…</source>
-        <translation>Loading…</translation>
-    </message>
-    <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>No games yet — visit the Store</source>
         <translation>No games yet — visit the Store</translation>
     </message>
@@ -4562,7 +4463,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+115"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
@@ -4597,23 +4498,23 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-228"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+210"/>
+        <location line="+211"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-210"/>
+        <location line="-211"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -4629,7 +4530,7 @@ This can&apos;t be undone.</translation>
         <translation>Loading…</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+102"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -4830,6 +4731,128 @@ This can&apos;t be undone.</translation>
         <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Force quit loses unsaved progress.</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryPage</name>
+    <message>
+        <location filename="../qml/LibraryPage.qml" line="+59"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sections</source>
+        <translation>Sections</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Resume</source>
+        <translation>Resume</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Options</source>
+        <translation>Options</translation>
+    </message>
+    <message>
+        <location line="+40"/>
+        <source>Search</source>
+        <translation>Search</translation>
+    </message>
+    <message>
+        <location line="+63"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryQuery</name>
+    <message>
+        <location filename="../qml/LibraryQuery.qml" line="+113"/>
+        <source>ROM</source>
+        <comment>Filter value: games of the console&apos;s ROM collection</comment>
+        <translation>ROM</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Store (Flatpak)</source>
+        <translation>Store (Flatpak)</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>System</source>
+        <comment>Filter group: the consoles the games are for</comment>
+        <translation>System</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sort</source>
+        <comment>Heading over the sort orders</comment>
+        <translation>Sort</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently played</source>
+        <translation>Recently played</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Name</source>
+        <comment>Sort order</comment>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently added</source>
+        <translation>Recently added</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>View</source>
+        <comment>Heading over the card size</comment>
+        <translation>View</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Card size</source>
+        <translation>Card size</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Small</source>
+        <translation>Small</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Medium</source>
+        <translation>Medium</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Filter</source>
+        <translation>Filter</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sort &amp; view</source>
+        <translation>Sort &amp; view</translation>
     </message>
 </context>
 <context>
@@ -6254,7 +6277,12 @@ This can&apos;t be undone.</translation>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+21"/>
+        <source>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</source>
+        <translation>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Undo the last update</source>
         <translation>Undo the last update</translation>
     </message>
@@ -6264,7 +6292,7 @@ This can&apos;t be undone.</translation>
         <translation>The game goes back to how it was before. Saved games and settings stay on this console.</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-86"/>
         <source>Close the game to roll it back.</source>
         <translation>Close the game to roll it back.</translation>
     </message>
@@ -6309,7 +6337,7 @@ This can&apos;t be undone.</translation>
         <translation>It can&apos;t be installed. Get a fresh copy from the developer.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</source>
         <translation>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</translation>
     </message>

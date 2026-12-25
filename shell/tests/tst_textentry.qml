@@ -29,6 +29,21 @@ Item {
         u: host.height / 1080
     }
 
+    // A page with a pane with a row, the row being what opens the keyboard.
+    Component {
+        id: standComponent
+        FocusScope {
+            objectName: "stand"
+            property Item pane: innerPane
+            property Item row: innerRow
+            FocusScope {
+                id: innerPane
+                focus: true
+                Item { id: innerRow; focus: true }
+            }
+        }
+    }
+
     SignalSpy { id: acceptedSpy; target: entry; signalName: "accepted" }
     SignalSpy { id: cancelledSpy; target: entry; signalName: "cancelled" }
 
@@ -288,6 +303,33 @@ Item {
             tryVerify(() => page.activeFocus)
             compare(cancelledSpy.count, 1)
             compare(page.keysSeen, 0)
+        }
+
+        // The opener goes while the keyboard is up: what it stood in gets the focus, the nearest scope that still shows.
+        function test_a_gone_opener_hands_the_focus_to_what_it_stood_in_data() {
+            const rows = []
+            for (const how of ["done", "cancel"]) {
+                rows.push({ tag: how + ", the row is hidden", how: how, go: s => s.row.visible = false, to: s => s.pane })
+                rows.push({ tag: how + ", the row is disabled", how: how, go: s => s.row.enabled = false, to: s => s.pane })
+                rows.push({ tag: how + ", the row is destroyed", how: how, go: s => s.row.destroy(), to: s => s.pane })
+                rows.push({ tag: how + ", the pane too", how: how, go: s => s.pane.visible = false, to: s => s })
+                rows.push({ tag: how + ", all of it stays", how: how, go: s => {}, to: s => s.row })
+            }
+            return rows
+        }
+        function test_a_gone_opener_hands_the_focus_to_what_it_stood_in(data) {
+            const stand = createTemporaryObject(standComponent, page)
+            stand.row.forceActiveFocus()
+            verify(stand.row.activeFocus)
+            openEntry("Search", "", { allowEmpty: true })
+            data.go(stand)
+            wait(0)                                    // a destroyed row goes with the next turn
+            keyClick(data.how === "done" ? Qt.Key_Menu : Qt.Key_Escape)
+            verify(!entry.shown)
+            compare([acceptedSpy.count, cancelledSpy.count], data.how === "done" ? [1, 0] : [0, 1])
+            verify(data.to(stand).activeFocus)
+            keyClick(Qt.Key_Down)
+            compare(page.keysSeen, 1, "a key is heard again")
         }
 
         function test_controller_shortcuts() {

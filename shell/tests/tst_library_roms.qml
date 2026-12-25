@@ -122,7 +122,7 @@ Item {
         }
 
         // Games: a ROM's card is the title alone (RUY-1870: no system line, no disc count), the cartridge's card also
-        // its state; the ROM Manager filter shows the two; no app here plays it, so Accept opens the page and starts nothing.
+        // its state; the ROM filter shows the two; no app here plays it, so Accept opens the page and starts nothing.
         function test_games_shows_rom_cards_and_filters_them() {
             start()
             openGames()
@@ -145,12 +145,13 @@ Item {
             DeviceSettings.language = "en"
             verify(!findChild(find("gameCard_steam:730"), "artCardDetail").visible, "no detail line for another game")
             keyClick(Qt.Key_Up)
-            verify(find("gamesFilter").activeFocus)
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Right)
-            compare(find("gamesFilter").value, "rom")
-            tryCompare(grid, "count", 2)
+            tryVerify(() => findChild(find("gamesBar"), "filterButton_0").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("filterSheetRow_source_rom").activeFocus, 2000, "ROM is the first source")
+            keyClick(Qt.Key_Return)
+            compare(grid.count, 2)
+            keyClick(Qt.Key_Escape)
+            verify(findChild(find("gamesBar"), "filterButton_0").activeFocus)
             keyClick(Qt.Key_Down)
             verify(grid.activeFocus, "Down returns to the grid")
             keyClick(Qt.Key_Return)

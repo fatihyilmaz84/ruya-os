@@ -75,9 +75,10 @@ if ($halves) {
     $scp = @($o[0..($o.Count - 3)] + @("-P", "2222"))
     $files = @($halves.files | ForEach-Object { Join-Path $PSScriptRoot $_ })
     scp @scp @files root@127.0.0.1:/root/ 2>$null | Out-Null
-    if ($halves.lib) {   # the check sources $here/lib/vm-flatpak-rt.sh, where vm-queue.ps1 ships it
+    if ($halves.lib) {   # the check sources them as $here/lib/<name>, where vm-queue.ps1 ships them
         ssh @o root@127.0.0.1 "mkdir -p /root/lib" 2>$null | Out-Null
-        scp @scp (Join-Path $PSScriptRoot "lib\vm-flatpak-rt.sh") root@127.0.0.1:/root/lib/ 2>$null | Out-Null
+        $libs = @("vm-flatpak-rt.sh", "vm-wait.sh" | ForEach-Object { Join-Path $PSScriptRoot "lib\$_" })
+        scp @scp @libs root@127.0.0.1:/root/lib/ 2>$null | Out-Null
     }
     $before = ssh @o root@127.0.0.1 "bash /root/$($halves.script) $($halves.mode)" 2>$null
     $before

@@ -21,6 +21,7 @@ pub mod fixes;
 pub mod init;
 pub mod inspect;
 pub mod keys;
+pub mod pe;
 pub mod pkg;
 pub mod png;
 pub mod report;

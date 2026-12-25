@@ -368,6 +368,19 @@ Item {
                     "Retro Station can list all your games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.")
         }
 
+        function test_systems_of_one_size_stand_in_the_ui_languages_order() {
+            start()
+            openApp(retro)
+            ask("all", {})
+            waitCard()
+            card().systems = ["Dama", "Çay", "Cep"].map(n => ({ id: n, name: n, entries: 3, bytes: 0 }))
+            compare(card().systemRows.map(s => s.name), ["Çay", "Cep", "Dama"])
+            DeviceSettings.language = "tr"
+            const order = card().systemRows.map(s => s.name)
+            DeviceSettings.language = "en"
+            compare(order, ["Cep", "Çay", "Dama"])
+        }
+
         // More systems than two lines hold: as many as fit, then "and %n more". (The mock has six systems: the card is
         // handed thirty, as its read would hand them.)
         function test_all_games_cuts_the_systems_line_with_and_more() {

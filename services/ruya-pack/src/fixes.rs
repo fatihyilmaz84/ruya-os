@@ -19,6 +19,8 @@ pub mod codes {
     pub const BUILD_OUTPUT_INSIDE: &str = "build.output_inside";
     /// A file or zip over 4 GiB cannot be copied to a FAT32 drive.
     pub const SIZE_FAT32: &str = "size.fat32";
+    /// A Windows package starts a 32-bit program without `permissions.multiarch`.
+    pub const RUN_NEEDS_MULTIARCH: &str = "run.needs_multiarch";
     /// `init` found files already in the folder.
     pub const INIT_NOT_EMPTY: &str = "init.not_empty";
     /// The command line is wrong.
@@ -59,6 +61,7 @@ pub mod codes {
         BUILD_SIGNATURE_DROPPED,
         BUILD_OUTPUT_INSIDE,
         SIZE_FAT32,
+        RUN_NEEDS_MULTIARCH,
         INIT_NOT_EMPTY,
         USAGE,
         IO,
@@ -90,6 +93,7 @@ const FIXES: &[(&str, &str)] = &[
     ("build.signature_dropped", "Run ruya-pack sign on the new package: a signature covers play.files, which the build just wrote."),
     ("build.output_inside", "Choose an output file outside the package folder with -o."),
     ("size.fat32", "Format the USB drive as exFAT: FAT32 cannot hold a file of 4 GiB or more."),
+    ("run.needs_multiarch", "Set permissions.multiarch to true in play.json, or ship the 64-bit program: the console's sandbox kills 32-bit code without that permission."),
     ("init.not_empty", "Choose an empty or new folder, or pass --force to add the skeleton files that are missing."),
     ("usage.error", "Run ruya-pack --help for the commands and options."),
     ("io.error", "Check that the path exists, that you may read it, and that the disk is not full."),

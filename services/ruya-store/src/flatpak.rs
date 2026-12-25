@@ -310,6 +310,21 @@ impl FlatpakError {
         }
     }
 
+    /// Whether a network or a helper that went away can be the cause, so a job that ends with it while the system goes
+    /// down was cut off (`Store::run_next`). A missing runtime too: Flatpak skips a remote it cannot reach when it looks
+    /// for the runtime, and then says that it was not found.
+    pub fn may_be_cut_off(&self) -> bool {
+        match self {
+            FlatpakError::Network(_) | FlatpakError::Other(_) | FlatpakError::MissingRuntime(_) => {
+                true
+            }
+            FlatpakError::DiskFull(_)
+            | FlatpakError::Refused(..)
+            | FlatpakError::Signature(_)
+            | FlatpakError::Cancelled => false,
+        }
+    }
+
     /// What Flatpak said, never empty for a failure; "" for a cancel (no failure).
     pub fn detail(&self) -> &str {
         match self {
@@ -585,6 +600,17 @@ pub fn classify_error(stderr: &str) -> FlatpakError {
         "server returned status",
         "unable to load summary",
         "failed to connect",
+        // libcurl's own words (curl_easy_strerror) behind Flatpak's and OSTree's "While fetching <url>: [<code>] ". Not a
+        // refused certificate (60) nor a failed write (23): those are no lost connection.
+        "could not connect",
+        "couldn't connect",
+        "timeout was reached",
+        "ssl connect error",
+        "server returned nothing",
+        "failed sending data to the peer",
+        "failure when receiving data from the peer",
+        "transferred a partial file",
+        "framing layer",
     ]) {
         FlatpakError::Network(line)
     } else if (text.contains("runtime") || text.contains("sdk"))
@@ -1887,6 +1913,47 @@ mod tests {
         ];
         for (text, want) in cases {
             assert_eq!(classify_error(text).job_status(), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_connection_curl_lost_is_the_network() {
+        // The message formats of Flatpak 1.18 and OSTree 2026.4 with the texts of curl_easy_strerror (libcurl 8.18; the
+        // "Couldn't" ones are older libcurl's).
+        let summary = "While fetching https://dl.flathub.org/repo/summary.idx";
+        let pull = "While pulling app/org.x.App/x86_64/stable from remote flathub: While fetching https://dl.flathub.org/repo/objects/ab/cd.filez";
+        for lost in [
+            "[5] Could not resolve proxy name",
+            "[6] Could not resolve hostname",
+            "[6] Couldn't resolve host name",
+            "[7] Could not connect to server",
+            "[7] Couldn't connect to server",
+            "[16] Error in the HTTP2 framing layer",
+            "[18] Transferred a partial file",
+            "[28] Timeout was reached",
+            "[35] SSL connect error",
+            "[52] Server returned nothing (no headers, no data)",
+            "[55] Failed sending data to the peer",
+            "[56] Failure when receiving data from the peer",
+            "[92] Stream error in the HTTP/2 framing layer",
+        ] {
+            for before in [summary, pull] {
+                let text = format!("{before}: {lost}");
+                let error = classify_error(&text);
+                assert_eq!(error.job_status(), JobStatus::Network, "{text}");
+                assert_eq!(error.detail(), text);
+            }
+        }
+        for other in [
+            "[23] Failed writing received data to disk/application",
+            "[60] SSL peer certificate or SSH remote key was not OK",
+        ] {
+            let text = format!("{pull}: {other}");
+            assert_eq!(
+                classify_error(&text).job_status(),
+                JobStatus::Failed,
+                "{text}"
+            );
         }
     }
 

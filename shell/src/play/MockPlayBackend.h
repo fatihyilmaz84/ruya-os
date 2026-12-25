@@ -8,7 +8,7 @@
 #include <functional>
 
 // In-memory ruya-play (the service is RUY-100, not built yet): follows api/dbus/org.ruyaos.Play1.xml,
-// method statuses and job statuses included. One drive ("vol-stick", "Game disk") with 13 packages, each
+// method statuses and job statuses included. One drive ("vol-stick", "Game disk") with 16 packages, each
 // a fixture for one outcome:
 //   starhopper    a Wine game with a full permission set, developer tier, key new      -> ok
 //   pixelforest   a native game, official tier, key same, build 3 (build 2 installed) -> ok
@@ -24,6 +24,8 @@
 //   hugegame      bigger than the free space                                           -> disk-full
 //   flaky         fails while committing                                               -> failed
 //   offlinegame   its platform needs the network and there is none                     -> offline
+//   pongremix     needs the player's own copy of a game (requires.rom)                  -> ok
+//   unbuilt       no play.files: never built, the record names no game                  -> invalid-package
 // A remove (RUY-816) of an installed app is a job of the same queue, phase "removing"; it forgets the
 // installed build. An install over an installed build keeps that build (RUY-1245): GetPrevious names it
 // (version "1.<build>.0"; for pixelforest the diff of its fixture, reversed), and a rollback is a job

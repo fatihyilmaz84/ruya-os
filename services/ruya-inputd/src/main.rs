@@ -4,14 +4,19 @@
 //! contract on the session bus with no devices and the profiles p1..p3; controller profiles are
 //! kept under `$STATE_DIRECTORY/profiles` (default: `ruya-inputd-session` in the temp directory).
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
 use ruya_inputd::accounts::FixedAccounts;
 use ruya_inputd::book::{Book, DirStore};
-use ruya_inputd::dbus::{serve, DynBackend, Shared};
+use ruya_inputd::dbus::{instance, serve, DynBackend, Shared};
 use ruya_inputd::owners::Owners;
 use ruya_inputd::routing::{NullBackend, Router};
 
+const USAGE: &str = "usage: ruya-inputd [--session]\n\
+     Serves org.ruyaos.Input1 on the system bus; --session: on the session bus, for development.";
+
 fn main() {
-    let session = std::env::args().any(|a| a == "--session");
+    let session = session_or_end(USAGE);
     if !session {
         #[cfg(target_os = "linux")]
         {
@@ -27,6 +32,11 @@ fn main() {
             std::process::exit(1);
         }
     }
+    let fatal = |err: ruya_bus::Error| -> ! {
+        eprintln!("ruya-inputd: fatal: {err}");
+        std::process::exit(1)
+    };
+    let instance = block_on(instance(true)).unwrap_or_else(|err| fatal(err));
     let accounts = FixedAccounts(vec![
         ("p1".into(), 1001),
         ("p2".into(), 1002),
@@ -40,8 +50,5 @@ fn main() {
     router.set_book(Book::new(Box::new(DirStore::new(state.join("profiles")))));
     router.set_owners(Owners::load(state.clone()));
     let (shared, notices) = Shared::new(router);
-    if let Err(err) = futures_lite::future::block_on(serve(false, shared, notices)) {
-        eprintln!("ruya-inputd: fatal: {err}");
-        std::process::exit(1);
-    }
+    fatal(block_on(serve(&instance, shared, notices)))
 }

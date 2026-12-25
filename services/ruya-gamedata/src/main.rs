@@ -23,6 +23,9 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
+use ruya_bus::Instance;
 use ruya_fd_door::open::ViewOpener;
 use ruya_gamedata::art;
 use ruya_gamedata::collection::{Collection, Shared, Work};
@@ -44,8 +47,13 @@ use ruya_gamedata::{devices, volume};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 use zbus::object_server::SignalEmitter;
 
+const USAGE: &str =
+    "usage: ruya-gamedata [--session]\n\
+     Serves org.ruyaos.GameData1 on the system bus; --session: on the session bus, for development.";
+
 fn main() {
-    if let Err(err) = run() {
+    let session = session_or_end(USAGE);
+    if let Err(err) = run(session) {
         eprintln!("ruya-gamedata: fatal: {err}");
         std::process::exit(1);
     }
@@ -74,10 +82,11 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 
 /// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
 /// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`). A
-/// folder that is not there (a development machine) is skipped without a word.
-fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
+/// folder that is not there (a development machine) is skipped without a word. Whether the index is in
+/// doubt (`pending::Swept::in_doubt`).
+fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) -> bool {
     let (state, collection) = (&folders.state, &folders.collection);
-    match (CollectionDir::open(collection), StateDir::open(state)) {
+    let in_doubt = match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
             let swept = pending::sweep(&mut fs, &mut store, index);
             if swept.named > 0 {
@@ -86,12 +95,14 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
                     swept.named, swept.unlisted
                 );
             }
+            swept.in_doubt
         }
         (Err(e), _) | (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
             eprintln!("ruya-gamedata: not swept: {e}");
+            true
         }
-        _ => {}
-    }
+        _ => false,
+    };
     match ruya_fs::Dir::open(stage) {
         Ok(dir) => {
             let jobs = pending::sweep_staging(&dir);
@@ -107,6 +118,7 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
         }
         Err(_) => {}
     }
+    in_doubt
 }
 
 /// The art folder's stale files, removed at the start (`ArtStore::sweep`; `entries`, the index's
@@ -225,9 +237,9 @@ fn follow_devices(
     Ok(())
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
-    let session = std::env::args().any(|a| a == "--session");
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", SYSTEMS_FILE))?;
     let state = path_from("RUYA_GAMEDATA_STATE", index::STATE_DIR);
     let (index, clean) = match Index::read(&state, &systems) {
@@ -256,7 +268,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         art: path_from("RUYA_GAMEDATA_ART", art::ART_DIR),
         art_view: path_from("RUYA_GAMEDATA_ART_VIEW", art::ART_VIEW_DIR),
     };
-    sweep(
+    let in_doubt = sweep(
         &folders,
         &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
@@ -282,6 +294,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
+    if in_doubt {
+        iface.shared().doubt_index();
+    }
     sweep_art(&iface.art(), entries.as_ref());
     let covers = Covers::new(
         iface.shared(),
@@ -308,10 +323,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         iface.places().media.clone(),
     );
 
-    let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
-    announce_jobs(&connection, &jobs)?;
-    look_for_locations(&connection, shared.clone(), drives, &state_folder)?;
-    follow_devices(&connection, shared.clone(), importable, scans, media)?;
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await
+    })?;
+    let connection = instance.connection();
+    announce_jobs(connection, &jobs)?;
+    look_for_locations(connection, shared.clone(), drives, &state_folder)?;
+    follow_devices(connection, shared.clone(), importable, scans, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Work>();
     shared.on_wake(Box::new(move |work| {
         // The thread ends only with the process: a send cannot fail but at exit.
@@ -332,7 +351,5 @@ fn run() -> Result<(), Box<dyn Error>> {
         })?;
     shared.wake_unidentified();
     shared.wake_art_all();
-    futures_lite::future::block_on(std::future::pending::<()>());
-    drop(connection);
-    Ok(())
+    Err(block_on(instance.lost()).into())
 }

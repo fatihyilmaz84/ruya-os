@@ -722,6 +722,60 @@ out="$(SEC_INPUT_CHECK="$sec/sig/vm-input-check.sh" bash "$here/vm-security-chec
 expect_contains "signals runs vm-input-check.sh signals" "$out" "ran signals step: signals"
 [ "$rc" = 3 ] && pass "signals passes the step's exit status on" || fail "signals: exit $rc, wanted 3"
 
+# --- one instance of each service (RUY-2270) ---
+echo "vm-security-check.sh instance: a second start of a service"
+inst="$sec/inst"; mkdir -p "$inst/bin" "$inst/usr" "$inst/policy"
+touch "$inst/policy/org.ruyaos.Play1.conf" "$inst/policy/org.ruyaos.Input1.conf"
+printf '#!/bin/sh\nexit "${FAKE_START:-0}"\n' > "$inst/bin/systemctl"
+# the owner is in a file, so that a fake service can take the name over
+cat > "$inst/bin/busctl" <<'SHIMEOF'
+#!/bin/sh
+for a in "$@"; do name="$a"; done
+[ "$name" = "${FAKE_UNOWNED:-}" ] && exit 1
+cat "$FAKE_OWNER"
+SHIMEOF
+cat > "$inst/usr/ruya-play" <<'SHIMEOF'
+#!/bin/sh
+me="$(basename "$0")"; name=org.ruyaos.Play1; [ "$me" = ruya-inputd ] && name=org.ruyaos.Input1
+case "${1:-}" in
+"${FAKE_IGNORES:-none}") ;;
+--help) echo "usage: $me [--session]"; exit 0 ;;
+"") ;;
+*) echo "usage: $me [--session]" >&2; exit 2 ;;
+esac
+[ -n "${FAKE_TAKES:-}" ] && { echo '{"type":"s","data":[":1.99"]}' > "$FAKE_OWNER"; [ "$FAKE_TAKES" = serves ] && exit 0; }
+echo "$me: fatal: already running: $name has an owner" >&2
+exit 1
+SHIMEOF
+cp "$inst/usr/ruya-play" "$inst/usr/ruya-inputd"
+chmod +x "$inst"/bin/* "$inst"/usr/*
+runinst() {
+    echo '{"type":"s","data":[":1.7"]}' > "$inst/owner"
+    FAKE_OWNER="$inst/owner" SEC_BINDIR="${BINDIR:-$inst/usr}" SEC_BUSPOLICY="${BUS:-$inst/policy}" PATH="$inst/bin:$PATH" \
+        bash "$here/vm-security-check.sh" instance 2>&1
+}
+out="$(runinst)"; rc=$?
+expect_contains "a second start is refused: PASS" "$out" "PASS: instance: ruya-play: a second start: exit 1, org.ruyaos.Play1 keeps its owner"
+expect_contains "Input1 is ruya-inputd's" "$out" "PASS: instance: ruya-inputd: --help: exit 0"
+[ "$rc" = 0 ] && pass "instance: exit 0" || fail "instance: exit $rc: $out"
+out="$(FAKE_TAKES=serves runinst)"; rc=$?
+expect_contains "a second start that serves: FAIL" "$out" "FAIL: instance: ruya-play: a second start: exit 0, wanted 1"
+[ "$rc" = 1 ] && pass "instance: a failure is exit 1" || fail "instance with a failure: exit $rc"
+out="$(FAKE_TAKES=refused runinst)"
+expect_contains "a second start that takes the name: FAIL" "$out" "FAIL: instance: ruya-inputd: a second start changed the owner of org.ruyaos.Input1"
+out="$(FAKE_IGNORES=--help runinst)"
+expect_contains "--help that starts the service: FAIL" "$out" "FAIL: instance: ruya-play: --help: exit 1, wanted 0"
+out="$(FAKE_IGNORES=--no-such-argument runinst)"
+expect_contains "an unknown argument that starts the service: FAIL" "$out" "FAIL: instance: ruya-play: an unknown argument: exit 1, wanted 2"
+out="$(FAKE_UNOWNED=org.ruyaos.Play1 runinst)"
+expect_contains "a service that does not run: FAIL, not a skip" "$out" "FAIL: instance: ruya-play: org.ruyaos.Play1 has no owner"
+out="$(FAKE_START=1 runinst)"
+expect_contains "ruya-saves that does not start: FAIL" "$out" "FAIL: instance: ruya-saves does not start"
+out="$(BINDIR="$inst/none" runinst)"
+expect_contains "no program: FAIL" "$out" "FAIL: instance: org.ruyaos.Play1: no program"
+out="$(BUS="$sec/bus/empty" runinst)"
+expect_contains "no service at all: FAIL" "$out" "FAIL: instance: no org.ruyaos.*.conf in"
+
 # --- the X11 assertions (RUY-436, ADR-034 point 5) ---
 echo "vm-security-check.sh: the X11 isolation assertions"
 out="$(runsec)"
@@ -1291,6 +1345,45 @@ expect_contains "steam_scope_game: an empty probe (a reaper in the client's scop
 rm -f "$tmp/n"
 expect_contains "steam_scope_game: exit 3 is retried until decided" "$(sg late.scope)" "70"
 expect_contains "steam_scope_game: always undecided is ?" "$(sg stuck.scope)" "?"
+
+# --- vm-session-check.sh: AppStarted is Session1's signal, the app's process follows it (RUY-2281) ---
+# ruya-session calls Saves1.AppStarted(profile, app) before the app starts, and a monitor of its bus name sees that call.
+# The fake monitor shows the call too, unless a match asks for signals, and the signal when $as/started is there.
+as="$tmp/app-started"; mkdir -p "$as/bin"
+sed -n '/^# --- session_signals begin/,/^# --- session_signals end/p' "$here/vm-session-check.sh" > "$as/lib.sh"
+[ -s "$as/lib.sh" ] && pass "vm-session-check.sh has the session_signals block" || fail "no session_signals block in vm-session-check.sh"
+cat > "$as/bin/busctl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    *"--match type='signal',path='/org/ruyaos/Session1',interface='org.ruyaos.Session1'"*) ;;
+    *) echo '{"type":"method_call","interface":"org.ruyaos.Saves1","member":"AppStarted","payload":{"data":["p1","test.App"]}}' ;;
+esac
+[ -e "$AS/started" ] && echo '{"type":"signal","interface":"org.ruyaos.Session1","member":"AppStarted","payload":{"data":["unit","test.App"]}}'
+exit 0
+EOF
+# The process is ruya-p1's and there from the third look on; never with $as/dead. A look for anyone's process finds nothing.
+cat > "$as/bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = "-u ruya-p1 -f sleep 3000" ] || exit 1
+echo x >> "$AS/looks"
+[ ! -e "$AS/dead" ] && [ "$(wc -l < "$AS/looks")" -ge 3 ] && echo 42
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$as/bin/sleep"
+chmod +x "$as/bin/"*
+as_run() { # <commands>
+    AS="$as" PATH="$as/bin:$PATH" bash -c 'svc=org.ruyaos.Session1; path=/org/ruyaos/Session1; ifc=org.ruyaos.Session1; work="$AS"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_report() { echo "wait $1"; }
+        . "$1"; . "$2"; eval "$3"' _ "$here/lib/vm-wait.sh" "$as/lib.sh" "$1" 2>&1
+}
+as_wait='start_monitor; wait "$mon"; wait_sig "\"member\":\"AppStarted\".*test.App" 2'
+expect_contains "session check: the call of Saves1.AppStarted is not taken for the signal" "$(as_run "$as_wait")" "wait bad"
+touch "$as/started"
+expect_contains "session check: the signal AppStarted ends the wait" "$(as_run "$as_wait")" "wait ok"
+expect_contains "session check: the app's process may come after AppStarted" "$(as_run 'app_process ruya-p1')" "PASS: the app's process runs as ruya-p1"
+touch "$as/dead"
+expect_contains "session check: an app without a process is a FAIL" "$(as_run 'wait_for() { shift; "$@"; }; app_process ruya-p1')" "FAIL: no sleep process of ruya-p1"
+[ "$(grep -c '^    app_process "\$user"$' "$here/vm-session-check.sh")" = 2 ] && pass "vm-session-check.sh check and restart wait for the process" || fail "vm-session-check.sh: check and restart do not both use app_process"
+grep -qF -- "monitor --match \"type='signal',path='\$path',interface='\$ifc'\"" "$here/vm-sample-check.sh" && pass "vm-sample-check.sh listens to signals only" || fail "vm-sample-check.sh takes ruya-session's calls for its signals"
 
 # --- vm-session-check.sh display: the refused client (RUY-679) -------------------------------------
 # Passes on AppExited, or on the unit frozen with "its profile is not signed in"; fails on neither.
@@ -4187,8 +4280,10 @@ FAIL libbad.so.1: OSError: version V_1.10.0 not found
 ok libother.so.2" ] && pass "vm-play-check.sh libprobe: each library in its own child, an abort is a FAIL line and the next one is still tried" || fail "libprobe: '$out'"
 [ "$(cat "$lp/seen")" = "/app/runners/R/files/lib/x86_64-linux-gnu:/runtime" ] && pass "vm-play-check.sh libprobe: the runner's x86_64-linux-gnu folder comes first in LD_LIBRARY_PATH" || fail "libprobe: LD_LIBRARY_PATH is '$(cat "$lp/seen")'"
 # The signals of Session1 as `busctl --json=short monitor` prints them: one object per line, the arguments in
-# payload.data. Two apps, two exits of the first, a line that is no JSON and a signal of another member.
+# payload.data. Two apps, two exits of the first, a line that is no JSON, a signal of another member and ruya-session's call of
+# Saves1.AppStarted, whose second argument is the app as well (RUY-2281).
 cat > "$lp/signals.log" <<'EOF'
+{"type":"method_call","interface":"org.ruyaos.Saves1","member":"AppStarted","payload":{"signature":"ss","data":["p1","play.a"]}}
 {"type":"signal","interface":"org.ruyaos.Session1","member":"AppStarted","payload":{"signature":"ss","data":["ruya-app-ruya-p1-play.a.service","play.a"]}}
 Monitoring bus message stream.
 {"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-play.b.service","play.b",7,"crashed"]}}
@@ -5809,6 +5904,9 @@ if tool == "systemctl":
     gamedata = args[-1:] == ["ruya-gamedata.service"]
     if gamedata and args[0] == "stop":
         index_flush()
+        # RUY-2237: the running service writes a plan until it is stopped.
+        if os.path.exists(os.path.join(rt, "late-plan")):
+            os.replace(os.path.join(rt, "late-plan"), os.path.join(rt, "state", "pending.json"))
         open(os.path.join(rt, "stopped"), "w").close()
     elif gamedata and args[0] == "restart":
         index_flush()
@@ -7790,6 +7888,13 @@ rm -f "$rt/state/pending.json"
 expect_lacks "roms drive-change: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/work/ram-saved.img" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
     && pass "roms drive-change: the disk, the kept volume and the planted index are gone afterwards" || fail "roms drive-change: left the disk, the kept volume or its index"
+# RUY-2237: the service writes a plan while the check begins: it is stopped first, so that plan is kept too.
+printf '%s' "$change_plan" > "$rt/late-plan"
+out="$(roms fd)"
+expect_contains "roms fd: ends passed with a plan written late" "$out" "ALL CHECKS PASSED"
+[ "$(cat "$rt/state/pending.json" 2>&1)" = "$change_plan" ] && [ ! -e "$rt/late-plan" ] \
+    && pass "roms fd: a plan the service wrote until it was stopped is back" || fail "roms fd: a plan the service wrote until it was stopped is lost"
+rm -f "$rt/late-plan" "$rt/state/pending.json"
 # A run that was killed while it kept or put back the index and the plan: the machine's own plan is lost at no point.
 kept="$rt/work/index-backup"
 for case in "before the plan was put away:state" "after the plan was put away:kept" "after the plan was put back:state"; do
@@ -8756,13 +8861,14 @@ for t in busctl systemctl id nsenter flatpak sync; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sr/fake.py" "$t" > "$sr/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$sr/bin/chown"
+printf '#!/bin/sh\nexit 0\n' > "$sr/bin/ldd"   # the runtime is made of $rtroot, not of this host's libraries
 # setpriv <options> [--] <command> and runuser -u <user> -- <command>: the command
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in --) shift; break ;; -u) shift 2 ;; -*) shift ;; *) break ;; esac; done\nexec "$@"\n' > "$sr/bin/setpriv"
 cp "$sr/bin/setpriv" "$sr/bin/runuser"
 chmod +x "$sr/bin/"*
 saves_runs() { # <mode>: FAKE_BUG in the environment; keeps what the mode before it left
     FAKE_WORLD="$sr/world" SAVES_HOMES="$sr/world/homes" SAVES_CGROUPS="$sr/world/cgroup" SAVES_PROC="$sr/world/proc" SAVES_SHM="$sr/world/shm" \
-        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 PATH="$sr/bin:$shims:$PATH" \
+        SAVES_SYSRQ="$sr/world/sysrq" SAVES_VENDOR="$sr/world/vendor" SAVES_WORK="$sr/world/work" SAVES_DEPLOYS="$sr/world/deploys" SAVES_BIG=1000 RT_SRC_ROOT="$rtroot/src" PATH="$sr/bin:$shims:$PATH" \
         SAVES_RUN_WAIT=2 bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-146 the fake answers at once; only a withheld event waits it out
 }
 fresh_world() {

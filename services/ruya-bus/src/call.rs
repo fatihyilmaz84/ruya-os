@@ -3,18 +3,24 @@
 use std::future::Future;
 use std::time::Duration;
 
+/// `work`'s result, or `None` when it takes longer than `limit`.
+pub async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
+    futures_lite::future::or(async { Some(work.await) }, async {
+        async_io::Timer::after(limit).await;
+        None
+    })
+    .await
+}
+
 /// The answer of `call`, or an error sentence when it fails or takes longer than `limit`.
 pub async fn ask_within<T>(
     limit: Duration,
     call: impl Future<Output = zbus::Result<T>>,
 ) -> Result<T, String> {
-    futures_lite::future::or(async { Some(call.await) }, async {
-        async_io::Timer::after(limit).await;
-        None
-    })
-    .await
-    .ok_or_else(|| format!("no answer in {} s", limit.as_secs_f32()))?
-    .map_err(|err| err.to_string())
+    within(limit, call)
+        .await
+        .ok_or_else(|| format!("no answer in {} s", limit.as_secs_f32()))?
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

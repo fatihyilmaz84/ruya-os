@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <QDateTime>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
@@ -652,6 +653,21 @@ void MockLibraryBackend::reset(const QString &scenario)
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
+        // "collection": 2,000 games, the default eight and ROMs on 24 systems (RUY-1913: the filters of a large library, a long
+        // System list), three of them with letters a search and an order have to know.
+        if (scenario == QLatin1String("collection")) {
+            const char *const systems[] = {
+                "Atari 2600", "Atari 7800", "ColecoVision", "Dreamcast", "Game Boy", "Game Boy Advance", "Game Boy Color", "GameCube",
+                "Game Gear", "Intellivision", "Master System", "Mega Drive", "Neo Geo Pocket", "NES", "Nintendo 64", "Nintendo DS",
+                "PC Engine", "PlayStation", "PlayStation 2", "PSP", "Saturn", "Super Nintendo Entertainment System", "Wii", "WonderSwan"};
+            const char *const named[] = {"Çay Bahçesi", "İstanbul Yolu", "Zürich Nights"};
+            for (int n = 0; m_items.size() < 2002; ++n) {
+                const int system = n % int(std::size(systems));
+                const QByteArray title = n < int(std::size(named)) ? QByteArray(named[n]) : "Cartridge " + QByteArray::number(n).rightJustified(4, '0');
+                m_items.append(rom(("c" + QByteArray::number(n, 16).rightJustified(31, '0')).constData(), title.constData(),
+                                   ("sys" + QByteArray::number(system)).constData(), systems[system], 1, 1));
+            }
+        }
         // "steamonly": what a player without a single Flatpak app has.
         if (scenario == QLatin1String("steamonly"))
             m_items.removeIf([](const LibraryItem &i) { return i.source != QLatin1String("steam"); });
@@ -882,12 +898,15 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         games.append(game);
     }
     std::sort(games.begin(), games.end(), before);
+    QHash<QString, QStringList> sameTitle;
+    for (const LibraryItem &g : std::as_const(games))
+        sameTitle[titleKey(g.title)].append(g.id);
     for (LibraryItem &g : games) {
         const QString key = titleKey(g.title);
-        for (const LibraryItem &other : std::as_const(games)) {
-            if (!key.isEmpty() && other.id != g.id && titleKey(other.title) == key)
-                g.suggestions.append(other.id);
-        }
+        if (key.isEmpty())
+            continue;
+        g.suggestions = sameTitle.value(key);
+        g.suggestions.removeAll(g.id);
     }
     return games;
 }

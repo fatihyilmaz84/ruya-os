@@ -321,6 +321,7 @@ impl Dir {
         Ok(Space {
             size: st.f_blocks.saturating_mul(st.f_frsize),
             free: st.f_bavail.saturating_mul(st.f_frsize),
+            block: st.f_frsize,
         })
     }
 
@@ -338,6 +339,11 @@ pub(crate) fn file_mode(file: &File) -> io::Result<u32> {
 /// Set the permission bits of an open file (its owner may, whatever it was opened for).
 pub(crate) fn set_file_mode(file: &File, bits: u32) -> io::Result<()> {
     Ok(rfs::fchmod(file, mode(bits))?)
+}
+
+/// [`crate::drop_cached`]: all of the file, to its end.
+pub(crate) fn drop_cached(file: &File) -> io::Result<()> {
+    Ok(rfs::fadvise(file, 0, None, rfs::Advice::DontNeed)?)
 }
 
 /// [`crate::share_bytes`]: `FICLONE`. A file system without reflinks (`EOPNOTSUPP`, ext4, tmpfs),

@@ -5,16 +5,24 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
+use ruya_bus::Instance;
 use ruya_profiles::accounts::NoAccounts;
 use ruya_profiles::dbus::{DynAccounts, ProfilesIface, BUS_NAME, OBJECT_PATH};
 use ruya_profiles::service::ProfileService;
 use ruya_profiles::store::{file_in, Store};
 
+const USAGE: &str =
+    "usage: ruya-profiles [--session]\n\
+     Serves org.ruyaos.Profiles1 on the system bus; --session: on the session bus, for development.";
+
 /// The state directory: the store is `profiles/profiles.toml` in it (`store::file_in`, RUY-1130).
 const STATE_DIR: &str = "/var/lib/ruyaos";
 
 fn main() {
-    if let Err(err) = run() {
+    let session = session_or_end(USAGE);
+    if let Err(err) = run(session) {
         eprintln!("ruya-profiles: fatal: {err}");
         std::process::exit(1);
     }
@@ -29,10 +37,10 @@ fn system_accounts(session: bool) -> DynAccounts {
     Box::new(NoAccounts)
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
     // Before the store is read: no peer reaches it through /proc/<pid>/root (RUY-1130).
     ruya_profiles::process::refuse_peer_access()?;
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     // RUYA_PROFILES_FILE (development) names the store file itself. In the image the directory is
     // the unit's StateDirectory, owned by ruya-profiles; a store this user cannot read (an older
     // image wrote it as root) stops the service (`Store::open`): it never starts empty.
@@ -48,5 +56,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let iface = ProfilesIface::new(ProfileService::new(store, system_accounts(session)));
 
-    ruya_bus::serve_forever(session, BUS_NAME, OBJECT_PATH, iface)
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        instance.take_name().await?;
+        Err(instance.lost().await.into())
+    })
 }

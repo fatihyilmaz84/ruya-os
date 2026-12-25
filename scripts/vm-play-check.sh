@@ -931,7 +931,8 @@ recommit_check() { # <id>
 # signals <monitor.log> <member> <app id>: one line per Session1 signal <member> of the app in a
 # `busctl --json=short monitor` log: the instance, then the arguments after the app id (AppStarted:
 # "inst"; AppExited: "inst 0 quit", the exit code and the reason; LaunchFailed, ADR-060:
-# "inst launch.rom_cancelled", the launcher's code). Other lines are skipped.
+# "inst launch.rom_cancelled", the launcher's code). Other lines are skipped, a call of the same name too: ruya-session calls
+# Saves1.AppStarted(profile, app) before the app starts (RUY-2281).
 signals() {
     python3 - "$1" "$2" "$3" <<'PY'
 import json, sys
@@ -941,7 +942,7 @@ for line in open(log, encoding="utf-8", errors="replace"):
         msg = json.loads(line)
     except ValueError:
         continue
-    if msg.get("member") != member:
+    if msg.get("type") != "signal" or msg.get("member") != member:
         continue
     data = (msg.get("payload") or {}).get("data") or []
     if len(data) > 1 and data[1] == app:

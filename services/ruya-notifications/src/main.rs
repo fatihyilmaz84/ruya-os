@@ -8,23 +8,32 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use futures_lite::future::block_on;
+use ruya_bus::args::session_or_end;
+use ruya_bus::Instance;
 use ruya_notifications::dbus::{
     follow_profiles_once, watch_profiles, DynStore, NotificationsIface, BUS_NAME, OBJECT_PATH,
 };
 use ruya_notifications::service::{Notifications, Profiles};
 use ruya_notifications::store::FileStore;
 
+const USAGE: &str =
+    "usage: ruya-notifications [--session]\n\
+     Serves org.ruyaos.Notifications1 on the system bus; --session: on the session bus, for development.";
+
 const DEFAULT_DIR: &str = "/var/lib/ruyaos/notifications";
 
 fn main() {
-    if let Err(err) = run() {
+    let session = session_or_end(USAGE);
+    if let Err(err) = run(session) {
         eprintln!("ruya-notifications: fatal: {err}");
         std::process::exit(1);
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let bus = ruya_bus::bus(session)?.method_timeout(Duration::from_secs(10));
+    let instance = block_on(Instance::open(bus, BUS_NAME))?;
     let dir = std::env::var_os("RUYA_NOTIFICATIONS_DIR").map_or_else(
         || {
             if session {
@@ -51,23 +60,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let store: DynStore = Box::new(store);
     let iface = NotificationsIface::new(Notifications::new(store, loaded, start), session);
 
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .method_timeout(Duration::from_secs(10))
-            .serve_at(OBJECT_PATH, iface)?
-            .build()
-            .await?;
+    block_on(async {
+        instance.serve_at(OBJECT_PATH, iface).await?;
         // The profile list is read before the name is taken, so the shell's first Post can be
         // checked against it; if Profiles1 is not there yet the watcher keeps asking.
-        let answering = follow_profiles_once(&connection).await;
-        connection.request_name(BUS_NAME).await?;
-        watch_profiles(connection.clone(), answering).await;
-        std::future::pending::<()>().await;
-        Ok::<(), Box<dyn Error>>(())
+        let answering = follow_profiles_once(instance.connection()).await;
+        instance.take_name().await?;
+        let watch = watch_profiles(instance.connection().clone(), answering);
+        Err(instance.until_lost(watch).await.into())
     })
 }

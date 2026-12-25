@@ -50,7 +50,7 @@ Item {
         property string query: ""
         property var sources: ["rom", "steam", "flatpak", "play"]
         property int systemCount: 6
-        property var sizes: ["s", "m", "l"]
+        property var sizes: ["s", "m"]
 
         property var sourceNames: ({ rom: "ROM", steam: "Steam", flatpak: "Store (Flatpak)", play: ".play" })
         function systemKey(i) { return i === 0 ? "pc" : "sys" + (i < 10 ? "0" : "") + i }
@@ -70,7 +70,7 @@ Item {
                            { key: "name", label: "Name", on: sort === "name" },
                            { key: "added", label: "Recently added", on: sort === "added" }] },
                 { key: "view", title: "View", kind: "choice", label: "Card size",
-                  values: sizes.map(k => ({ key: k, label: ({ s: "Small", m: "Medium", l: "Large" })[k], on: size === k })) }
+                  values: sizes.map(k => ({ key: k, label: ({ s: "Small", m: "Medium" })[k], on: size === k })) }
             ]
         }
         function set(group, value, state) {
@@ -99,7 +99,7 @@ Item {
             query = ""
             sources = ["rom", "steam", "flatpak", "play"]
             systemCount = 6
-            sizes = ["s", "m", "l"]
+            sizes = ["s", "m"]
             sourceNames = ({ rom: "ROM", steam: "Steam", flatpak: "Store (Flatpak)", play: ".play" })
         }
     }
@@ -141,6 +141,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.reducedMotion = false
+            Display.setUiScale(0)
             host.width = 1920
             host.height = 1080
         }
@@ -235,13 +236,14 @@ Item {
             tryCompare(face, "color", Theme.focusFill)
             compare(face.border.width, Theme.focusRingWidth)
             compare(face.border.color, Theme.focusRing)
-            // The Search field: a placeholder in textDim, then the query in the filter-on look.
+            // The Search field: a Regular placeholder with no fill of its own, then the query in the filter-on look.
             const search = findChild(bar, "filterSearch")
-            compare(findChild(search, "chipLabel").color, Theme.textDim)
+            compare(findChild(search, "chipLabel").color, Theme.text)
+            compare(findChild(search, "chipLabel").font.weight, Font.Normal)
             compare(findChild(search, "chipLabel").text, "Search")
             owner.query = "zelda"
             compare(findChild(search, "chipLabel").text, "zelda")
-            compare(findChild(search, "chipLabel").color, Theme.text)
+            compare(findChild(search, "chipLabel").font.weight, Theme.weightDemiBold)
             tryCompare(findChild(search, "chipFace"), "color", Theme.selectedFill)
             compare(findChild(search, "chipFace").border.width, 0)
         }
@@ -264,13 +266,17 @@ Item {
             compare(c.Accessible.name.indexOf("A ROM source with a name far longer than any chip may draw"), 0, "the whole name is the accessible name")
         }
 
-        function test_clear_all_with_two_filters_and_the_search_words_count() {
+        function test_clear_all_with_two_filters_or_search_words() {
             const bar = makeBar()
             verify(!findChild(bar, "filterClear"))
             owner.set("source", "rom", true)
             verify(!findChild(bar, "filterClear"), "one filter: no Clear all")
+            owner.set("source", "rom", false)
             owner.query = "zelda"
-            verify(findChild(bar, "filterClear"), "the search words count as one")
+            verify(findChild(bar, "filterClear"), "words alone have it")
+            compare(bar.filterCount, 1)
+            owner.set("source", "rom", true)
+            verify(findChild(bar, "filterClear"))
             compare(bar.filterCount, 2)
             compare(button(bar, 0).Accessible.name, "Filter, 2 filters on")
             compare(button(bar, 1).Accessible.name, "Sort & view")
@@ -324,6 +330,37 @@ Item {
             owner.on = ({ "source:rom": true, "system:pc": true })
             tryVerify(() => !shown(findChild(bar, "filterMore")))
             compare(bar.foldedCount, 0)
+        }
+
+        // A place too narrow for the folded bar (a large UI size): the buttons are icons first, then the Search field, then
+        // Clear all goes; nothing overlaps at any width, and with the room the words come back.
+        function rightOf(bar, item) { return item.mapToItem(bar, item.width, 0).x }
+        function standsApart(bar) {
+            return bar.stops().every((s, i, all) => i === 0 || s.mapToItem(bar, 0, 0).x >= rightOf(bar, all[i - 1]) + Theme.spaceS - 0.5)
+        }
+        function test_a_narrow_bar_gives_way_in_steps() {
+            for (const v of ["rom", "steam", "flatpak"])
+                owner.set("source", v, true)
+            owner.query = "a very long search for something"
+            const bar = makeBar()
+            const word = i => findChild(button(bar, i), "chipLabel").visible
+            const seen = []
+            for (let w = 1728; w >= 620; w -= 12) {
+                bar.width = w
+                tryVerify(() => Math.abs(rightOf(bar, button(bar, 1)) - w) < 0.5)
+                if (!seen.includes(bar.squeeze))
+                    seen.push(bar.squeeze)
+                tryVerify(() => standsApart(bar), 1000, "at " + w + " two items overlap")
+                compare([word(0), word(1)], [bar.squeeze < 1, bar.squeeze < 1])
+                compare(findChild(findChild(bar, "filterSearch"), "chipLabel").visible, bar.squeeze < 2)
+                compare(shown(findChild(bar, "filterClear")), bar.squeeze < 3)
+            }
+            compare(seen, [0, 1, 2, 3])
+            compare(button(bar, 0).Accessible.name, "Filter, 4 filters on", "a screen reader still says it")
+            compare(findChild(findChild(bar, "filterMore"), "chipLabel").text, "+3")
+            bar.width = 1728
+            compare(bar.squeeze, 0)
+            tryVerify(() => shown(findChild(bar, "filterClear")) && word(0))
         }
 
         function test_focus_order_left_right_stop_at_the_ends() {
@@ -388,6 +425,16 @@ Item {
             compare(findChild(bar, "filterSearch").Accessible.name, "Search")
             owner.query = "mario"
             verify(findChild(bar, "filterSearch").Accessible.name.indexOf("Search: mario. Press ") === 0)
+        }
+
+        // A held key stops at the bar; a new press leaves it.
+        function test_a_held_up_or_down_does_not_leave_the_bar() {
+            const bar = makeBar()
+            for (const [key, spy] of [[Qt.Key_Up, upSpy], [Qt.Key_Down, downSpy]]) {
+                keySender.hold(host.Window.window, key, 5)
+                compare(spy.count, 1, "the press, not its repeats")
+            }
+            compare(page.leaked, [])
         }
 
         function test_accept_on_a_chip_removes_it_and_focus_goes_next_else_previous_else_filter() {
@@ -588,6 +635,95 @@ Item {
             host.height = 1080
         }
 
+        // A large UI size leaves less than the sheet's height between y 170 and the shade: it starts higher, at most at the
+        // safe edge (5 %: 54 px), and never reaches into the shade.
+        function test_a_large_ui_size_moves_the_sheet_up_data() {
+            return [ { tag: "150 %, long list", scale: 1.5, systems: 60, button: 0, top: 54, bottom: 834 },
+                     { tag: "125 %, two sources", scale: 1.25, systems: 1, button: 0, top: 212.5, bottom: 675 },
+                     { tag: "200 %, sort and view", scale: 2, systems: 6, button: 1, top: 54, bottom: 770 } ]
+        }
+        function test_a_large_ui_size_moves_the_sheet_up(data) {
+            owner.systemCount = data.systems
+            if (data.systems === 1)
+                owner.sources = ["rom", "steam"]
+            const bar = makeBar({ u: data.scale })
+            button(bar, data.button).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const sheet = sheetOf(bar)
+            tryCompare(sheet, "slide", 0)
+            const r = rectOf(findChild(sheet, "filterSheetPanel"))
+            fuzzyCompare(r.y, data.top, 1)
+            fuzzyCompare(r.y + r.h, data.bottom, 3)
+            verify(rowsInView(findChild(sheet, "filterSheetPane")).some(row => row.activeFocus), "the focused row is whole")
+        }
+
+        // A single-choice group starts on the value that is on, in a sheet that scrolls too; any other on its first row.
+        function test_a_sheet_opens_on_the_value_that_is_on_data() {
+            return [{ tag: "100 %", u: 1 }, { tag: "200 %", u: 2 }]
+        }
+        function test_a_sheet_opens_on_the_value_that_is_on(data) {
+            owner.sort = "added"
+            owner.set("source", "steam", true)
+            const bar = makeBar({ u: data.u })
+            button(bar, 1).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const chosen = row(bar, "sort", "added")
+            verify(chosen.activeFocus)
+            tryVerify(() => isInView(chosen, sheetOf(bar).pane.viewport), 1000, "and it is whole")
+            keyClick(Qt.Key_Escape)
+            button(bar, 0).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            verify(row(bar, "source", "rom").activeFocus, "Filter opens at the top")
+        }
+
+        // At a large UI size the next row shows, cut, in what is left under the last whole one: the scroll cue where the only
+        // whole row may have the focus. At 100 % rows are whole (test_long_list_scrolls_by_whole_rows_with_six_rows_and_peeks).
+        function test_the_next_row_peeks_at_a_large_ui_size_data() {
+            return [125, 150, 200].map(s => ({ tag: s + " %", scale: s }))
+        }
+        function test_the_next_row_peeks_at_a_large_ui_size(data) {
+            owner.systemCount = 60
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            const bar = makeBar({ u: data.scale / 100 })
+            keyClick(Qt.Key_Return)
+            const pane = sheetOf(bar).pane
+            const seen = []
+            for (let i = 0; i < 12; ++i) {
+                tryVerify(() => rowsInView(pane).some(r => r.activeFocus), 1000, "the focused row is whole")
+                const view = pane.viewport
+                const whole = rowsInView(pane)
+                const next = pane.settingRows()[pane.settingRows().indexOf(whole[whole.length - 1]) + 1]
+                const left = pane.height - next.mapToItem(view, 0, 0).y
+                const cut = left >= Theme.spaceS * pane.u
+                compare(view.height, cut ? pane.height : whole[whole.length - 1].mapToItem(view, 0, 0).y + whole[0].height)
+                if (cut)
+                    compare(pane.peekBelow, next)
+                seen.push(cut)
+                keyClick(Qt.Key_Down)
+            }
+            verify(seen.includes(true), "somewhere on the way there is room for it")
+            verify(sheetOf(bar).modalHints.some(h => h.text === "Groups"))
+        }
+
+        // Room for a label and one row only: a sheet opened after the other one was scrolled still starts with its label.
+        function test_a_low_sheet_opens_with_its_label() {
+            const bar = makeBar({ u: 2 })
+            keyClick(Qt.Key_Return)
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Escape)
+            button(bar, 1).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            verify(row(bar, "sort", "played").activeFocus)
+            const view = findChild(sheetOf(bar), "filterSheetPane").viewport
+            const label = findChild(pageOverlay, "filterSheetLabel_sort")
+            verify(label)
+            // The view starts at the label's text: its headroom is scrolled past.
+            tryVerify(() => Math.abs(label.mapToItem(view, 0, label.headroom).y) < 1, 1000, "the label is on top")
+            verify(isInView(row(bar, "sort", "played"), view), "and its first row is whole")
+        }
+
         function test_long_list_scrolls_by_whole_rows_with_six_rows_and_peeks() {
             owner.systemCount = 60
             const bar = makeBar()
@@ -719,12 +855,12 @@ Item {
             verify(size.activeFocus)
             compare(size.Accessible.name, "Card size, Medium")
             keyClick(Qt.Key_Right)
-            compare(argsOf(chosenSpy, 1), ["view", "l"])
-            compare(owner.size, "l")
-            keyClick(Qt.Key_Return)                   // after Large: Small
-            compare(argsOf(chosenSpy, 2), ["view", "s"])
+            compare(argsOf(chosenSpy, 1), ["view", "s"], "after Medium: Small")
+            compare(owner.size, "s")
+            keyClick(Qt.Key_Return)
+            compare(argsOf(chosenSpy, 2), ["view", "m"])
             keyClick(Qt.Key_Left)
-            compare(argsOf(chosenSpy, 3), ["view", "l"])
+            compare(argsOf(chosenSpy, 3), ["view", "s"])
             verify(size.activeFocus, "Left acts on the Card size row only")
             compare(chosenSpy.count, 4)
             compare(page.leaked, [])
@@ -771,7 +907,7 @@ Item {
             compare(toggledSpy.count, 1, "a held Accept on a row toggles once")
         }
 
-        function test_more_opens_on_the_first_group_with_a_value_and_returns_there() {
+        function test_more_opens_on_the_first_folded_value_and_returns_there() {
             owner.systemCount = 30
             for (let i = 1; i < 16; ++i)
                 owner.set("system", owner.systemKey(i), true)
@@ -784,11 +920,16 @@ Item {
             const sheet = sheetOf(bar)
             verify(sheet.shown)
             compare(sheet.title, "Filter")
-            verify(row(bar, "system", "pc").activeFocus, "on the System group, the first with a chosen value")
+            const first = 16 - bar.foldedCount
+            verify(first > 1)
+            verify(row(bar, "system", owner.systemKey(first)).activeFocus, "on the first value without a chip")
             keyClick(Qt.Key_Escape)
             verify(more.activeFocus, "+N more is still there: back on it")
             // Turn values off in the sheet until nothing folds: +N more goes, the focus returns to Filter.
             keyClick(Qt.Key_Return)
+            for (let i = 0; i < first; ++i)
+                keyClick(Qt.Key_Up)
+            verify(row(bar, "system", "pc").activeFocus)
             for (let i = 1; i < 16; ++i) {
                 keyClick(Qt.Key_Down)
                 keyClick(Qt.Key_Return)

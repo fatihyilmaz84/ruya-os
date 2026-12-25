@@ -175,6 +175,27 @@ Item {
             compare(toastTexts().length, 0, "no error shown")
         }
 
+        // The network leaves the scan list while its password is typed: the pane has the focus again, on the row now at its place.
+        function test_a_network_that_goes_under_the_keyboard_data() {
+            return [{ tag: "cancel", key: Qt.Key_Escape }, { tag: "done", key: Qt.Key_Menu }]
+        }
+        function test_a_network_that_goes_under_the_keyboard(data) {
+            openNetworkPane()
+            goTo("wifi_wifi-home", 1)
+            keyClick(Qt.Key_Return)
+            const entry = find("wifiPasswordEntry")
+            tryVerify(() => entry.shown && entry.activeFocus)
+            typeText("password")
+            Network.mockClearNetworks()
+            tryVerify(() => find("wifi_wifi-home") === null, 3000, "its row is gone")
+            verify(entry.activeFocus, "the keyboard keeps the focus")
+            keyClick(data.key)
+            verify(!entry.shown)
+            tryVerify(() => find("rowScan").activeFocus, 2000, "the row now at its place")
+            keyClick(Qt.Key_Left)
+            tryVerify(() => find("categoryList").activeFocus, 2000, "the keys work")
+        }
+
         function test_wrong_password() {
             openNetworkPane()
             goTo("wifi_wifi-home", 1)

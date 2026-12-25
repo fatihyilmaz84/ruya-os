@@ -721,49 +721,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppsPage</name>
     <message>
-        <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+63"/>
+        <location filename="../qml/AppsPage.qml" line="+9"/>
         <source>Apps</source>
         <translation>Uygulamalar</translation>
     </message>
     <message>
-        <location line="-39"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Resume</source>
-        <translation>Devam et</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Open</source>
-        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
-        <translation>Aç</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Options</source>
-        <translation>Seçenekler</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Back</source>
-        <translation>Geri</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Sections</source>
-        <translation>Bölümler</translation>
-    </message>
-    <message>
-        <location line="+50"/>
-        <source>Loading…</source>
-        <translation>Yükleniyor…</translation>
-    </message>
-    <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>Henüz uygulama yok. Mağaza’dan kurduğunuz uygulamalar burada görünür.</translation>
     </message>
@@ -3548,74 +3511,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamesPage</name>
     <message>
-        <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+95"/>
+        <location filename="../qml/GamesPage.qml" line="+8"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
     <message>
-        <location line="-78"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Open</source>
-        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
-        <translation>Aç</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Options</source>
-        <translation>Seçenekler</translation>
-    </message>
-    <message>
-        <location line="-3"/>
-        <location line="+4"/>
-        <location line="+3"/>
-        <source>Back</source>
-        <translation>Geri</translation>
-    </message>
-    <message>
-        <location line="-7"/>
-        <location line="+1"/>
-        <location line="+4"/>
-        <location line="+3"/>
-        <source>Sections</source>
-        <translation>Bölümler</translation>
-    </message>
-    <message>
-        <location line="-9"/>
-        <source>Resume</source>
-        <translation>Devam et</translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Show</source>
-        <translation>Göster</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>All</source>
-        <translation>Tümü</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Steam</source>
-        <translation>Steam</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Flatpak</source>
-        <translation>Flatpak</translation>
-    </message>
-    <message>
-        <location line="+47"/>
-        <source>Loading…</source>
-        <translation>Yükleniyor…</translation>
-    </message>
-    <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>No games yet — visit the Store</source>
         <translation>Henüz oyun yok — Mağaza&apos;yı ziyaret et</translation>
     </message>
@@ -4536,7 +4437,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+109"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+115"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
@@ -4571,23 +4472,23 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+329"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-228"/>
         <source>Install cancelled</source>
         <translation>Kurulum iptal edildi</translation>
     </message>
     <message>
         <location line="+140"/>
-        <location line="+210"/>
+        <location line="+211"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-210"/>
+        <location line="-211"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -4603,7 +4504,7 @@ Bu geri alınamaz.</translation>
         <translation>Yükleniyor…</translation>
     </message>
     <message>
-        <location line="+101"/>
+        <location line="+102"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -4802,6 +4703,128 @@ Bu geri alınamaz.</translation>
         <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Zorla kapatınca kaydedilmemiş ilerleme kaybolur.</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryPage</name>
+    <message>
+        <location filename="../qml/LibraryPage.qml" line="+59"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sections</source>
+        <translation>Bölümler</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Resume</source>
+        <translation>Devam et</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <comment>Hint: A on a game or app card: it starts, or its game page opens</comment>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Options</source>
+        <translation>Seçenekler</translation>
+    </message>
+    <message>
+        <location line="+40"/>
+        <source>Search</source>
+        <translation>Ara</translation>
+    </message>
+    <message>
+        <location line="+63"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryQuery</name>
+    <message>
+        <location filename="../qml/LibraryQuery.qml" line="+113"/>
+        <source>ROM</source>
+        <comment>Filter value: games of the console&apos;s ROM collection</comment>
+        <translation>ROM</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Store (Flatpak)</source>
+        <translation>Mağaza (Flatpak)</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Source</source>
+        <translation>Kaynak</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>System</source>
+        <comment>Filter group: the consoles the games are for</comment>
+        <translation>Sistem</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sort</source>
+        <comment>Heading over the sort orders</comment>
+        <translation>Sıralama</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently played</source>
+        <translation>Son oynanan</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Name</source>
+        <comment>Sort order</comment>
+        <translation>Ad</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently added</source>
+        <translation>Son eklenen</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>View</source>
+        <comment>Heading over the card size</comment>
+        <translation>Görünüm</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Card size</source>
+        <translation>Kart boyutu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Small</source>
+        <translation>Küçük</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Medium</source>
+        <translation>Orta</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Filter</source>
+        <translation>Filtre</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sort &amp; view</source>
+        <translation>Sırala ve görünüm</translation>
     </message>
 </context>
 <context>
@@ -6214,7 +6237,12 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+21"/>
+        <source>This package isn&apos;t finished. Build it with ruya-pack, or get a finished copy from the developer.</source>
+        <translation>Bu paket tamamlanmamış. Paketi ruya-pack ile oluşturun ya da geliştiriciden tamamlanmış bir kopya alın.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Undo the last update</source>
         <translation>Son güncellemeyi geri al</translation>
     </message>
@@ -6224,7 +6252,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun önceki hâline döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-86"/>
         <source>Close the game to roll it back.</source>
         <translation>Geri almak için önce oyunu kapatın.</translation>
     </message>
@@ -6269,7 +6297,7 @@ Bu geri alınamaz.</translation>
         <translation>Kurulamaz. Geliştiriciden yeni bir kopya alın.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>This game is not signed, so it may not have this permission: %1. Ask the developer for a signed version.</source>
         <translation>Bu oyun imzalı değil, bu yüzden şu izni alamaz: %1. Geliştiriciden imzalı bir sürüm isteyin.</translation>
     </message>

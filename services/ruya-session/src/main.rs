@@ -7,7 +7,10 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
-use ruya_session::app_run::Subcommand;
+use futures_lite::future::block_on;
+use ruya_bus::args::{Mode, Start, Usage};
+use ruya_bus::Instance;
+use ruya_session::app_run::{self, Subcommand};
 use ruya_session::dbus::{
     adopt_late, adopt_running, forward, watch_active_profile, DynSpawner, FreezerTurn,
     SessionIface, Shared, SharedUsage, BUS_NAME, OBJECT_PATH,
@@ -25,28 +28,47 @@ use ruya_session::spawner::{
 use ruya_session::usage::SystemZone;
 use ruya_session::usage_store::FileStore;
 use ruya_session::usage_tracker::Tracker;
+use ruya_session::{steam_probe, steam_tool, stop_setup};
+
+const USAGE: Usage = Usage {
+    text: "usage: ruya-session [--session]\n\
+           Serves org.ruyaos.Session1 on the system bus; --session: on the session bus, for development.\n\
+           Its units run, as the profile's user: app-run [--x11] <app id> [launch args] | x11-cleanup <app id>\n\
+           | steam-default-tool | steam-probe <scope> | kill-setup <scope>...",
+    modes: &[
+        Mode::with_args(app_run::SUBCOMMAND),
+        Mode::with_args(app_run::X11_CLEANUP),
+        Mode::alone(steam_tool::SUBCOMMAND),
+        Mode::with_args(steam_probe::SUBCOMMAND),
+        Mode::with_args(stop_setup::SUBCOMMAND),
+    ],
+};
 
 fn main() {
-    // `app-run [--x11] <app id> [launch args]` / `x11-cleanup <app id>`: the main process of every
-    // app launch unit (RUY-1481) and the ExecStopPost of an X11-mode one (ADR-034), as the
-    // profile user (`ruya_session::app_run`).
-    let args: Vec<String> = std::env::args().collect();
-    // `steam-default-tool`: the ExecStartPre of the Steam unit, as the profile user (RUY-35).
-    if args.get(1).map(String::as_str) == Some(ruya_session::steam_tool::SUBCOMMAND) {
-        ruya_session::steam_tool::main_step();
-        return;
+    let session = match USAGE.read() {
+        Start::Service { session } => session,
+        Start::Mode { word, args } => return step(word, &args),
+    };
+    if let Err(err) = run(session) {
+        eprintln!("ruya-session: fatal: {err}");
+        std::process::exit(1);
     }
-    // `steam-probe <scope>`: which Steam game a scope of Steam's run is, as the profile user
-    // (ADR-041 point 2, RUY-1052).
-    if args.get(1).map(String::as_str) == Some(ruya_session::steam_probe::SUBCOMMAND) {
-        std::process::exit(ruya_session::steam_probe::main_step(&args[2..]));
+}
+
+/// The steps of the units this service makes, each as the profile's user.
+fn step(word: &str, args: &[String]) {
+    match word {
+        // The ExecStartPre of the Steam unit (RUY-35).
+        steam_tool::SUBCOMMAND => return steam_tool::main_step(),
+        // Which Steam game a scope of Steam's run is (ADR-041 point 2, RUY-1052).
+        steam_probe::SUBCOMMAND => std::process::exit(steam_probe::main_step(args)),
+        // Ends an app that is stopped before anything of it runs (RUY-2097).
+        stop_setup::SUBCOMMAND => std::process::exit(stop_setup::main_step(args)),
+        _ => {}
     }
-    // `kill-setup <scope>...`: ends an app that is stopped before anything of it runs, as the
-    // profile user (RUY-2097).
-    if args.get(1).map(String::as_str) == Some(ruya_session::stop_setup::SUBCOMMAND) {
-        std::process::exit(ruya_session::stop_setup::main_step(&args[2..]));
-    }
-    match ruya_session::app_run::subcommand(&args) {
+    // The main process of every app launch unit (RUY-1481) and the ExecStopPost of an X11-mode one
+    // (ADR-034) (`ruya_session::app_run`).
+    match app_run::subcommand(word, args) {
         Subcommand::AppRun {
             mode,
             app_id,
@@ -54,15 +76,9 @@ fn main() {
         } => app_run(mode, &app_id, &app_args),
         Subcommand::Cleanup { app_id } => x11_cleanup(&app_id),
         Subcommand::Bad(msg) => {
-            // A malformed helper call never falls through to the service (RUY-801 review).
             eprintln!("ruya-session: {msg}");
-            std::process::exit(ruya_session::app_run::EXIT_REFUSED);
+            std::process::exit(app_run::EXIT_REFUSED);
         }
-        Subcommand::Service => {}
-    }
-    if let Err(err) = run() {
-        eprintln!("ruya-session: fatal: {err}");
-        std::process::exit(1);
     }
 }
 
@@ -198,8 +214,8 @@ fn system_spawner(_events: Sender<UnitEvent>) -> Result<DynSpawner, Box<dyn Erro
     Err("the real spawner needs Linux and systemd; use --session for development".into())
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let dev = std::env::args().any(|a| a == "--session");
+fn run(dev: bool) -> Result<(), Box<dyn Error>> {
+    let instance = block_on(Instance::open(ruya_bus::bus(dev)?, BUS_NAME))?;
     let (tx, rx): (Sender<UnitEvent>, Receiver<UnitEvent>) = async_channel::unbounded();
     type Setup = (
         DynSpawner,
@@ -262,18 +278,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let scan_tx = scans.as_ref().map(|(tx, _)| tx.clone());
     let usage: SharedUsage = Arc::new(Mutex::new(tracker));
 
-    futures_lite::future::block_on(async {
-        let builder = if dev {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
+    block_on(async {
         let mut iface = SessionIface::new(session.clone(), usage.clone(), !dev);
         if let Some(gate) = &gate {
             iface = iface.with_saves(gate.clone());
         }
         let turn = iface.freezer_turn();
-        let connection = builder.serve_at(OBJECT_PATH, iface)?.build().await?;
+        instance.serve_at(OBJECT_PATH, iface).await?;
+        let connection = instance.connection();
         ruya_session::lifecycle::run(
             session.clone(),
             notices,
@@ -287,19 +299,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         // Apps that kept running through a restart are taken over, and play runs that never
         // ended (crash, power cut) end at their last heartbeat, before the name is taken: the
         // first `ListRunning` of the shell already sees them.
-        let settled = adopt_running(&connection, &session, &usage, !dev).await;
-        connection.request_name(BUS_NAME).await?;
-        feed_library_of(&connection, scans);
-        feed_saves_of(&connection, &session, saves);
+        let settled = adopt_running(connection, &session, &usage, !dev).await;
+        instance.take_name().await?;
+        feed_library_of(connection, scans);
+        feed_saves_of(connection, &session, saves);
         let adopt = async {
-            adopt_late(&connection, &session, &usage, !dev, settled).await;
+            adopt_late(connection, &session, &usage, !dev, settled).await;
             // Who runs is known now: ruya-saves may be told (`saves_runs::Trigger::Adopted`).
             if let Some(gate) = &gate {
                 let _ = gate.triggers().try_send(SavesTrigger::Adopted);
             }
         };
         // A profile that leaves has its apps frozen (T-165): the watcher follows Profiles1.
-        futures_lite::future::zip(
+        let work = futures_lite::future::zip(
             futures_lite::future::zip(
                 forward(
                     connection.clone(),
@@ -323,14 +335,13 @@ fn run() -> Result<(), Box<dyn Error>> {
                 futures_lite::future::zip(
                     // Before the system goes down, every app quits (RUY-888), and before it sleeps
                     // every app is frozen (ADR-051; logind, system mode).
-                    follow_logind_of(&connection, &session, turn, !dev),
+                    follow_logind_of(connection, &session, turn, !dev),
                     // A new owner of Platform1 gets the open launch records again (ADR-048
                     // A15 amendment k.1).
                     watch_platform(connection.clone(), session.clone()),
                 ),
             ),
-        )
-        .await;
-        Ok::<(), Box<dyn Error>>(())
+        );
+        Err(instance.until_lost(work).await.into())
     })
 }

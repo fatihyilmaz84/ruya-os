@@ -46,8 +46,9 @@
 //!    A duplicate is judged by the sha1s the helper gave, as it is never copied and the mover
 //!    hashes what it copies only: a wrong one leaves out the helper's own entry, no more;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
-//!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
-//!    (the service's state, beside the index): the start-up [`sweep`](crate::pending::sweep) removes only what it names;
+//!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the
+//!    job's planned sets are written to `pending.json` (the service's state, beside the index): the
+//!    start-up [`sweep`](crate::pending::sweep) removes only what it names;
 //! 4. the index would stay within `MAX_INDEX` (`index-full`);
 //! 5. the set is copied into the hidden folder `<system>/.<id>/` (`layout::temp_set_name`), member
 //!    by member: the staged file is opened by ruya-fs's confined walk (`O_NOFOLLOW`, a regular file
@@ -74,20 +75,23 @@
 //!    flushed, renamed to `<system>/<id>` and its parent flushed. A set that fails at any member
 //!    or at the confirm removes its hidden folder: no half set.
 //!
-//! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete, FixMatch and SetSystem,
-//! `manage.rs`, take it too; readers never take it). The change's `pending.json` ([`Plan`](crate::pending::Plan)) is the
-//! sets an earlier change or the start-up sweep kept for the next start, then its own; when it
-//! ends, the kept ones are written back. A `pending.json` that does not read refuses the change
-//! (it may name folders to remove).
+//! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete, FixMatch and
+//! SetSystem, `manage.rs`, take it too; readers never take it). The change's `pending.json`
+//! ([`Plan`](crate::pending::Plan)) is the sets an earlier change or the start-up sweep kept for
+//! the next start, then its own; when it ends, the kept ones are written back. A `pending.json`
+//! that does not read refuses the change (it may name folders to remove).
 //!
 //! **Per job** the index is written once, after every set is in place (`Shared::write`: the file
 //! first, then the index in memory). A write that fails removes the job's new folders, and their
-//! entries are `index-failed`; a write that reports an error after its rename is read back, and
-//! when that cannot tell, the sets and the plan are left to the next start. Then `pending.json` is emptied. A crash at any point leaves hidden
-//! folders, or whole set folders the index does not name; both are in `pending.json`, so the next
-//! start removes them ([`sweep`](crate::pending::sweep)) and no half set or unlisted set stays. Locks: the index is read
-//! once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
+//! entries are `index-failed`; after one that reports an error and may have been done all the same
+//! (`IndexWrite::Unknown`) the sets and the plan are left to the next start. Then `pending.json` is
+//! emptied. A crash at any point leaves hidden folders, or whole set folders the index does not
+//! name; both are in `pending.json`, so the next start removes them
+//! ([`sweep`](crate::pending::sweep)) and no half set or unlisted set stays. Locks: the index is
+//! read once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
 //! no lock; the write lock is held for the swap only.
+//!
+//! Games that go between the console and a drive are `relocate.rs`'s.
 
 use sha1::{Digest, Sha1};
 use std::collections::HashSet;
@@ -108,7 +112,7 @@ use ruya_systems::{after_header, display_text, Boot, Group, OpenOnRead, ReadAt, 
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
-/// The one table of the mover's problems: the enum, its list and both words of each value are made
+/// The one table of the problems of the mover, and of a move's (`relocate.rs`): the enum, its list and both words of each value are made
 /// from it, so a value without a reason does not build and none is missing from `ALL`. (The
 /// helper's `codes!` also gives each value its number on the wire; these never go over it.)
 macro_rules! problems {
@@ -141,6 +145,8 @@ macro_rules! problems {
         }
     };
 }
+
+pub(crate) use problems;
 
 problems! {
     /// Why one entry was not copied in: its stable code (the job's problems, RUY-1384), then its
@@ -2342,39 +2348,40 @@ mod tests {
         assert_eq!(Index::read(state.path(), &systems()).unwrap().0.len(), 1);
     }
 
-    /// Review r1: an index write that reports an error after its rename is read back. The new
-    /// index in place counts as written; no answer leaves the sets and the plan to the next start,
-    /// which keeps every set the file names.
+    /// Review r1: an index write that reports an error after its rename is read back. The new index
+    /// in place, which may not outlast a power cut (RUY-2237), and no answer both leave the sets and the plan to
+    /// the next start, which keeps every set the file names and removes the others.
     #[test]
     fn an_index_write_that_errs_after_its_rename_is_read_back() {
-        let mut w = World::new();
-        w.store.index_flush_fails = true;
-        let a = w.stage.entry(0, &[("A.nes", b"a")]);
-        let moved = w.run(&[a]).unwrap();
-        assert_eq!(problems(&moved), ["ok"]);
-        assert_eq!(w.reread().len(), 1);
-        assert!(w.pending().is_empty());
-        w.store.index_unreadable = true;
-        let b = w.stage.entry(0, &[("B.nes", b"b")]);
-        let moved = w.run(&[b]).unwrap();
-        assert_eq!(problems(&moved), ["index-failed"]);
-        assert!(moved.added.is_empty());
-        let b_dir = format!("nes/{}", id(2));
-        assert!(
-            w.tree().contains(&b_dir),
-            "not removed while the file may name it"
-        );
-        assert_eq!(w.pending().len(), 1);
-        w.store.index_flush_fails = false;
-        w.store.index_unreadable = false;
-        let swept = w.restart();
-        assert_eq!(
-            (swept.named, swept.unlisted),
-            (1, 0),
-            "the file names it: kept"
-        );
-        assert!(w.tree().contains(&b_dir));
-        assert_eq!(w.reread().len(), 2);
+        for (unreadable, lost) in [(false, false), (false, true), (true, false)] {
+            let what = format!("unreadable: {unreadable}, lost: {lost}");
+            let mut w = World::new();
+            let a = w.stage.entry(0, &[("A.nes", b"a")]);
+            assert_eq!(problems(&w.run(&[a]).unwrap()), ["ok"]);
+            let old = w.store.read_index().unwrap().unwrap();
+            w.store.index_flush_fails = true;
+            w.store.index_unreadable = unreadable;
+            let b = w.stage.entry(0, &[("B.nes", b"b")]);
+            let moved = w.run(&[b]).unwrap();
+            assert_eq!(problems(&moved), ["index-failed"], "{what}");
+            assert!(moved.added.is_empty());
+            let b_dir = format!("nes/{}", id(2));
+            assert!(
+                w.tree().contains(&b_dir),
+                "not removed while the file may name it"
+            );
+            assert_eq!(w.pending().len(), 1);
+            w.store.index_flush_fails = false;
+            w.store.index_unreadable = false;
+            if lost {
+                w.store.write_index(&old).unwrap();
+            }
+            let swept = w.restart();
+            assert_eq!((swept.named, swept.unlisted), (1, usize::from(lost)));
+            assert_eq!(w.tree().contains(&b_dir), !lost, "{what}");
+            assert_eq!(w.reread().len(), if lost { 1 } else { 2 });
+            assert!(w.pending().is_empty());
+        }
     }
 
     /// ADR-048 A18 (RUY-1899): an xiso whose root holds `default.xbe`.

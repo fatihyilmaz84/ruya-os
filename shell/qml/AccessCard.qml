@@ -74,8 +74,8 @@ RomDoorDialog {
         return s ? s.name : (asked.system ?? "")
     }
     // The systems that hold games, largest first (then by name).
-    readonly property var systemRows: (systems ?? []).filter(s => s.entries > 0)
-                                                     .sort((a, b) => b.entries - a.entries || a.name.localeCompare(b.name))
+    readonly property var systemRows: DeviceSettings.language === undefined ? [] : (systems ?? []).filter(s => s.entries > 0)
+        .sort((a, b) => b.entries - a.entries || Collator.compare(a.name, b.name))
     readonly property int totalGames: systemRows.reduce((sum, s) => sum + s.entries, 0)
     readonly property int systemGames: (systemOf(asked.system ?? "") ?? { entries: 0 }).entries
 

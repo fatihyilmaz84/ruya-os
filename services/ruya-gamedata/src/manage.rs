@@ -56,7 +56,7 @@ use crate::ident::Tables;
 use crate::index::{Change, Entry, MAX_PAGE, MAX_TITLE};
 use crate::layout;
 use crate::locations::{DriveSource, Reach};
-use crate::pending::{PendingSet, Plan};
+use crate::pending::{dirs_of, PendingSet, Plan};
 use crate::status::Status;
 use ruya_systems::display_text;
 
@@ -220,7 +220,11 @@ fn remove_sets<C: SetFolders>(
         }
     }
     if !left && !inside.is_empty() {
-        plan.end(store);
+        // Before the plan forgets them: a folder a power cut brought back would stay for ever.
+        match fs.flush_moves(&dirs_of(&inside)) {
+            Ok(()) => plan.end(store),
+            Err(e) => eprintln!("ruya-gamedata: Delete: not flushed, the plan stays: {e}"),
+        }
     }
     if art.remove(&removed).is_err() {
         eprintln!("ruya-gamedata: Delete: some art is left to the next start's sweep");
@@ -501,6 +505,27 @@ mod tests {
         assert!(w.path(&format!("needs-system/{set}/Disc.cue")).exists());
         assert_eq!(w.pending().len(), 1, "kept for the next start");
         assert_eq!(w.restart().unlisted, 1);
+        assert_eq!(agrees(&w).len(), 1);
+    }
+
+    /// A removal that is not flushed stays planned, as a power cut can bring the folder back: of a Delete, and
+    /// of the start's sweep, which removes it (again) and flushes.
+    #[test]
+    fn a_removal_that_is_not_flushed_stays_planned() {
+        let (mut w, set, _) = planted();
+        w.fs.fail_next_flush(1);
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Ok(vec![set.clone()])
+        );
+        assert_eq!(w.pending().len(), 1);
+        w.fs.fail_next_flush(1);
+        let index = w.reread();
+        let swept = crate::pending::sweep(&mut w.fs, &mut w.store, Some(&index));
+        assert_eq!((swept.unlisted, swept.kept), (1, true));
+        assert_eq!(w.pending().len(), 1);
+        assert!(!w.restart().kept);
+        assert!(w.pending().is_empty());
         assert_eq!(agrees(&w).len(), 1);
     }
 

@@ -3,27 +3,29 @@
 //! second writer: it takes the changes' lock (`Shared::try_job`: `busy`, never a wait), plans in
 //! `pending.json` and writes the index through `Shared::write`.
 //!
-//! **Which entries are filed** ([`judge`], under one read lock): each of `ids` in its order, but one
-//! that is under the system already (nothing to do), one no entry has (`not-found`) and one whose
-//! members an entry of the system has exactly (`duplicate`, `twins::SameEntries`; a disc whose
-//! whole set is there is none, A28 point 3), and one that is not there now (`unavailable`, A42 point 7). The hashes compared are those the entry has under the
-//! system: the index keeps a file's under every copier-header rule (A37, `Entry::filed`), so no
-//! file is opened. Of two with the same members in one call the first is
-//! filed and the second is its duplicate; when the first fails, the second takes its reason.
+//! **Which entries are filed** ([`judge`], under one read lock): each of `ids` in its order, but
+//! one that is under the system already (nothing to do), one no entry has (`not-found`) and one
+//! whose members an entry of the system has exactly (`duplicate`, `twins::SameEntries`; a disc
+//! whose whole set is there is none, A28 point 3), and one that is not there now (`unavailable`,
+//! A42 point 7). The hashes compared are those the entry has under the system: the index keeps a
+//! file's under every copier-header rule (A37, `Entry::filed`), so no file is opened. Of two with
+//! the same members in one call the first is filed and the second is its duplicate; when the first
+//! fails, the second takes its reason.
 //!
 //! **One change**: one plan names every move (`from` and `dir`), each set's folder is renamed whole
 //! (`SetFolders::move_set`; one that cannot be is `failed`, it stays where it was, and the others
 //! go on), the folders are flushed once, the box art of the moved entries, which showed another
-//! game, is removed (A36 point 10, `ArtStore::write_index_without`), then the index is written once. A flush or an index write
-//! that fails takes every move back, and nothing is filed. A crash at any step is put right by the
-//! start's sweep (`pending::sweep`), which renames each folder to where the index says; so is an
-//! index write of which it cannot be told whether it happened.
+//! game, is removed (A36 point 10, `ArtStore::write_index_without`), then the index is written
+//! once. A flush or an index write that fails takes every move back, and nothing is filed. A crash
+//! at any step is put right by the start's sweep (`pending::sweep`), which renames each folder to
+//! where the index says; so is an index write of which it cannot be told whether it happened.
 //!
 //! **A set on a drive** (ADR-048 A42, `drive_sets.rs`) is moved first: the plan names it with its
-//! location, its folder is renamed and the drive flushed, with the changes' lock let go; then, under that
-//! lock again, all ids are judged again, the internal sets are moved and the index is written once
-//! for all; last the plan drops the drive's sets. When an import or another change has the lock by then it
-//! is not waited for: the folders go back, nothing is filed and the call is `busy`. When the process dies, or the drive is pulled:
+//! location, its folder is renamed and the drive flushed, with the changes' lock let go; then,
+//! under that lock again, all ids are judged again, the internal sets are moved and the index is
+//! written once for all; last the plan drops the drive's sets. When an import or another change has
+//! the lock by then it is not waited for: the folders go back, nothing is filed and the call is
+//! `busy`. When the process dies, or the drive is pulled:
 //!
 //! | After | On the drive | The index | At the next attach (`drive_sets::settle`) |
 //! |---|---|---|---|
@@ -36,11 +38,12 @@
 //! the index the entry does not open (`failed`). A set whose drive left is `unavailable`, one that could
 //! not be moved or flushed is `failed`, and the other ids go on.
 //!
-//! **After it** ([`Entry::filed`](crate::index::Entry::filed)): a filed entry has no match, so the index write wakes the
-//! identification of the system, and then the cover fetch is woken for all of them, also when the
-//! index was not written, as their art is gone. One wake each, however many entries.
+//! **After it** ([`Entry::filed`](crate::index::Entry::filed)): a filed entry has no match, so the
+//! index write wakes the identification of the system, and then the cover fetch is woken for all of
+//! them, also when the index was not written, as their art is gone. One wake each, however many
+//! entries.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::art::ArtStore;
 use crate::collection::{Collection, IndexWrite, Shared};
@@ -49,7 +52,7 @@ use crate::fsio::{SetFolders, StateStore};
 use crate::index::{Change, Entry, MAX_PAGE};
 use crate::layout;
 use crate::locations::DriveSource;
-use crate::pending::{moved_already, PendingSet, Plan};
+use crate::pending::{dirs_of, moved_already, PendingSet, Plan};
 use crate::status::Status;
 use crate::twins::SameEntries;
 
@@ -382,14 +385,6 @@ fn outcome(
 /// Where a planned move starts.
 fn from_of(s: &PendingSet) -> &str {
     s.from.as_deref().unwrap_or(&s.dir)
-}
-
-/// The system folders these moves change.
-fn dirs_of(moves: &[PendingSet]) -> BTreeSet<&str> {
-    moves
-        .iter()
-        .flat_map(|s| [from_of(s), s.dir.as_str()])
-        .collect()
 }
 
 /// Moves the index does not name are taken back (each folder renamed to `from` again). Those that

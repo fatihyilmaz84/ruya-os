@@ -12,6 +12,7 @@ ruya-profiles-client = { path = "../ruya-profiles-client" }  # who exists: a del
 ruya-fs = { path = "../ruya-fs" }  # Steam files read below the root, never through a link, with a size cap (RUY-960)
 ruya-vdf = { path = "../ruya-vdf" }  # the one Steam VDF reader (RUY-960)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 serde_json = "1"  # play.json and trust.json of a .play app; already built for ruya-play, no new download
 ruya-play-art = { path = "../ruya-play-art" }  # art_roles, shared with ruya-play, and the picture roles' limits; never its decoders (ADR-063 point 1, tests/icons.rs)

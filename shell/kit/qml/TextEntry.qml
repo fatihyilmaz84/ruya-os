@@ -16,6 +16,9 @@ import RuyaKit
 // so after the user has typed on a physical keyboard (until the next D-pad key) Return means
 // Done and Escape means Cancel.
 // The layout is data (layoutFor): rows of keys with a width in key units.
+// When it closes, the item that opened it has the focus again. An opener that has gone meanwhile (its row left the list, its
+// page has nothing left to search) hands it to what it stood in: the nearest focus scope around it that still shows, a pane
+// or a page, which then settles as it does whenever it gets the focus back.
 // At a large UI size the whole keyboard is drawn in a smaller unit, `du`, so it lies between the top safe edge and
 // the hint bar and within the screen width less 96 u (04 §5.15, RUY-2126). The item must fill the window, not a box inside the safe
 // margins, and `u` is the hint bar's.
@@ -87,6 +90,28 @@ FocusScope {
     signal cancelled()
 
     property Item previousFocus: null
+    // The focus scopes `previousFocus` stood in, from the inside out, up to the first one that holds this entry too. Kept from
+    // the opening: an item that is gone has no parent to ask.
+    property var scopesAround: []
+
+    function scopesOf(item) {
+        const holdsEntry = scope => {
+            for (let p = entry.parent; p; p = p.parent) {
+                if (p === scope)
+                    return true
+            }
+            return false
+        }
+        const found = []
+        for (let p = item?.parent ?? null; p && !holdsEntry(p); p = p.parent) {
+            if (p.activeFocus)          // around the item with the focus, only a scope has it too
+                found.push(p)
+        }
+        return found
+    }
+    function canTakeFocus(item) {
+        return item !== null && item.visible === true && item.enabled === true
+    }
 
     function open(title, initialText, options) {
         const o = options ?? {}
@@ -103,16 +128,21 @@ FocusScope {
         focusRow = 1
         focusCol = 0
         previousFocus = Window.activeFocusItem
+        scopesAround = scopesOf(previousFocus)
         shown = true
         forceActiveFocus()
     }
 
     function close() {
+        const had = activeFocus
+        const scopes = scopesAround
+        let back = canTakeFocus(previousFocus) ? previousFocus : null
         shown = false
-        const back = previousFocus
         previousFocus = null
-        if (back && back.visible && back.enabled)
-            back.forceActiveFocus()
+        scopesAround = []
+        if (!back && had)
+            back = scopes.find(s => canTakeFocus(s)) ?? null
+        back?.forceActiveFocus()
     }
 
     function finish() {
