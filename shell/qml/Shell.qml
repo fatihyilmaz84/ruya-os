@@ -1373,8 +1373,10 @@ FocusScope {
                 focusApp(open.item)
             } else if (st.item !== "" && !run)
                 sayBusy(st.appId)
-            else
+            else {
+                hubPause.release((run ?? runOfApp(st.appId))?.instance ?? "")     // it slept before its window came (RUY-2285)
                 Notifications.showNamed(NamedToasts.running, st.title, "info")
+            }
             return
         }
         if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
@@ -1897,6 +1899,7 @@ FocusScope {
         objectName: "hubPause"
         overlayOpen: root.overlayUp()
         front: root.appOpen && root.quickMenuApp ? root.quickMenuApp.instance : ""
+        windows: root.shownApps.map(r => root.instanceOfWindow(r)?.instance ?? "")
         pauseOn: DeviceSettings.pauseGamesInHub
         profile: root.signedIn ? Profiles.activeProfile : ""
         // Only the Hub's close is timed, not "Who's playing?" (RUY-405).
@@ -1968,6 +1971,7 @@ FocusScope {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
             const run = runOfApp(appId)
+            hubPause.release(run?.instance ?? "")       // it slept before its window came (RUY-2285)
             Notifications.showNamed(NamedToasts.notReady, run ? titleOfRun(run) : titleOfApp(appId), "info", "", "", "",
                                     { answersPlayer: true })     // over an app: the player pressed its card in the Hub
             return

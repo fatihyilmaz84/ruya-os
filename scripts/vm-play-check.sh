@@ -162,7 +162,8 @@
 #          RUY-1039: in the app's sandbox, with the runner's files/lib/x86_64-linux-gnu first in
 #          LD_LIBRARY_PATH as the proton script has it, libSDL2, libSDL3, libudev, libvulkan, libfreetype,
 #          libgnutls and libpulse each load (a child process per library: an abort is a FAIL line); and
-#          with a held uinput pad (vm-input-probe.py pad, next to this script) routed by the shell, the
+#          with a held uinput pad (vm-input-probe.py pad, next to this script; there before the sign-in,
+#          hold_pad: the check locks the console first, RUY-2285) routed by the shell, the
 #          winebus winedevice holds the virtual pad's /dev/input/event* during the first launch
 #   bundled RUY-1248 (05 section 6.2, the epic's definition of done): which runner a launch uses. The Windows
 #          sample (zip: /root/hello-play-wine.play.zip) installed as a copy whose component is `source: newest`
@@ -1658,7 +1659,7 @@ start_app() {
 # RUY-1342: prepare_pads <app id>: what the shell does before Session1.Launch (Shell.qml launchApp, RUY-837):
 # Input1.PreparePads(app id, lprof). check.exe has no window, so SetRoute "app" never comes, and without this
 # nothing asks ruya-inputd for the profile's virtual pad. It first waits for the held pad to be seated (the
-# probe's "joined" line: only a seated pad has a virtual pad). ruya-inputd destroys prepared pads that no
+# probe's "joined ok 1" line: only a seated pad has a virtual pad). ruya-inputd destroys prepared pads that no
 # SetRoute binds within 60 s ("prepared pads for <app id> were not used in 60 s"), so call it right before
 # start_app.
 # --- prepare_pads begin (test-vm-checks.sh sources these lines)
@@ -1667,14 +1668,54 @@ inpath=/org/ruyaos/Input1
 prepare_pads() {
     local n=0 out
     if [ -n "$lpad" ]; then
-        until grep -q '^joined ' "$work/pad.log" 2>/dev/null || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
-        grep -q '^joined ' "$work/pad.log" 2>/dev/null \
-            || { bad "the held pad was not seated within 15 s ($(head -2 "$work/pad.log" 2>&1 | tr '\n' ' '))"; return 1; }
+        until grep -qx 'joined ok 1' "$work/pad.log" 2>/dev/null || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
+        grep -qx 'joined ok 1' "$work/pad.log" 2>/dev/null \
+            || { bad "the held pad was not seated within 15 s ($(tail -2 "$work/pad.log" 2>&1 | tr '\n' ' '))"; return 1; }
     fi
     out="$(as_shell busctl --system call "$insvc" "$inpath" "$insvc" PreparePads ss "$1" "$lprof")"
     [ "$out" = 's "ok"' ] && ok "Input1.PreparePads of $1 answered ok" || { bad "Input1.PreparePads of $1: $out"; return 1; }
 }
 # --- prepare_pads end
+
+# hold_pad: the "physical" pad of the winebus check (vm-input-probe.py, 1200 s), there before the profile signs in, as a
+# player's is. One that comes while a profile is signed in is a new controller: the shell asks "Who's playing?" for it,
+# and that prompt, which nobody here answers, pauses the game behind it as soon as it has a window (RUY-2285).
+# seat_pad: once lprof is signed in the pad becomes its player 1 (the shell would do it on the pad's first press).
+# prompt_absent: the shell did not ask for the pad (asking makes it the navigator, a line of Ruya Input's journal).
+# --- hold_pad begin (test-vm-checks.sh sources these lines)
+hold_pad() {
+    local pdir n=0
+    pdir="$(dirname "$0")"
+    [ -f "$pdir/vm-input-probe.py" ] || { bad "no $pdir/vm-input-probe.py: copy it next to this script (the winebus pad check)"; return 1; }
+    busctl --system call "$psvc" "$ppath" "$psvc" Lock >/dev/null 2>&1 || bad "Profiles1.Lock before the pad comes"
+    lpadt="$(date +%s)"
+    : > "$work/pad.cmd"
+    : > "$work/pad.log"
+    python3 "$pdir/vm-input-probe.py" pad 1200 --commands "$work/pad.cmd" > "$work/pad.log" 2>&1 &
+    lpad=$!
+    until grep -qE '^pad (id|not listed)' "$work/pad.log" || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
+    grep -q '^pad id ' "$work/pad.log" || { bad "the held pad is not in Input1's device list ($(head -2 "$work/pad.log" | tr '\n' ' '))"; return 1; }
+}
+# Ruya Input knows the profile a moment after Profiles1 does, and refuses the join until then.
+seat_pad() {
+    local n=0
+    [ -n "$lpad" ] || return 0
+    until as_shell busctl --system call "$insvc" "$inpath" "$insvc" ListPlayers 2>/dev/null | grep -F "\"profile\" s \"$lprof\"" > /dev/null; do
+        [ "$n" -lt 15 ] || { bad "Ruya Input has no seat for $lprof 15 s after the sign-in"; return 1; }
+        sleep 1; n=$((n + 1))
+    done
+    echo "join $lprof" >> "$work/pad.cmd"
+}
+prompt_absent() {
+    local id
+    [ -n "$lpad" ] || return 0
+    id="$(sed -n 's/^pad id //p' "$work/pad.log")"
+    if journalctl -b --since "@$lpadt" -u ruya-inputd.service -o cat --no-pager 2>/dev/null | grep -xF "ruya-inputd: navigator $id" > /dev/null; then
+        bad "the shell asks Who's playing? for the held pad: the prompt pauses the game"; return 1
+    fi
+    ok "no Who's playing? is open over the start"
+}
+# --- hold_pad end
 
 # stop_app: Session1.Stop of the running instance (linst).
 stop_app() {
@@ -1800,7 +1841,7 @@ launch_windows_rollback() {
 
 # launch-windows: the Windows sample, offline, with a 32-bit command-line program.
 launch_windows_checks() {
-    local app="play.$appid" user="ruya-$lprof" data pdir report runner perms want got ref game module next
+    local app="play.$appid" user="ruya-$lprof" data report runner perms want got ref game module next
     data="/var/home/$user/.var/app/$app/data"
     # ${prefix} of a Proton runner is <data>/proton/pfx (05 section 6.2.1); check.exe saves in Documents.
     report="$data/proton/pfx/drive_c/users/steamuser/Documents/Hello Play/check.txt"
@@ -1818,29 +1859,27 @@ launch_windows_checks() {
     echo "$perms" | grep -qx '\[Context\] features=multiarch' && ok "$app may run 32-bit code (features=multiarch)" || bad "$app has no multiarch permission: $perms"
     echo "$perms" | grep -q 'shared=network' && bad "$app has the network permission" || ok "$app has no network permission"
     rm -rf "/var/home/$user/.var/app/$app"
+    hold_pad                        # before the sign-in, as a player's pad is
     sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return; }
+    seat_pad
     start_monitor
     echo "--- offline"
     # The flag first: if `on` stops half-way, the cleanup still puts back what it took.
     lrouted=1
     offline on "$work" || { bad "the default routes could not be taken away"; return; }
     ip route get 1.1.1.1 >/dev/null 2>&1 && bad "the guest still has a route to the internet" || ok "the guest has no route to the internet"
-    # RUY-1039: a "physical" pad is held, so the shell's route makes the virtual pad when the game starts; a
+    # RUY-1039: a "physical" pad is held (hold_pad), so the shell's route makes the virtual pad when the game starts; a
     # background watcher looks for the winebus winedevice holding that pad's event node while the game runs.
-    pdir="$(dirname "$0")"
-    if [ -f "$pdir/vm-input-probe.py" ]; then
-        python3 "$pdir/vm-input-probe.py" pad 1200 --join "$lprof" > "$work/pad.log" 2>&1 &
-        lpad=$!
+    if [ -n "$lpad" ]; then
         watch_winebus "$work/winebus.txt" 600 &
         lwatch=$!
-    else
-        bad "no $pdir/vm-input-probe.py: copy it next to this script (the winebus pad check)"
     fi
     echo "--- first launch: a new prefix, the setup step, check.exe"
     # The game has no window for SetRoute: ask for the virtual pad as the shell does. A refusal is a FAIL line;
     # the launch goes on (its winebus check then says what is missing).
     lsince="$(date '+%Y-%m-%d %H:%M:%S')"
     prepare_pads "$app"
+    prompt_absent
     start_app "$app" 1 || return
     # The first launch makes the prefix (GE-Proton) and runs the setup step: minutes in a VM.
     expect_exit "$app" 1 600 '0 quit' "check.exe ends by itself" || return

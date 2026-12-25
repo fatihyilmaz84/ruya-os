@@ -1130,6 +1130,91 @@ Item {
             compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
         }
 
+        // A window of `appId` that comes and is shown: the item.
+        function windowComes(appId) {
+            const app = createTemporaryObject(appComponent, host, { appId: appId })
+            tc.shell.addApp(app, "p2")
+            return app
+        }
+
+        // RUY-2285: a Windows game's setup opens and closes windows for minutes. One of them under the Hub paused the game,
+        // and with that window gone no Resume reached it: it stood still for good.
+        function test_a_starting_game_whose_window_closes_under_the_hub_starts_on() {
+            start()
+            const instance = launchOther("org.example.Puzzle", "Block Puzzle")
+            openHub()                                        // over the launch splash
+            const setup = windowComes("org.example.Puzzle")
+            tryVerify(() => recordOf(instance).frozen === true, 2000, "paused with its setup window")
+            setup.destroy()
+            tryVerify(() => recordOf(instance).frozen === false, 2000, "it starts on with no window left")
+            verify(find("systemPanel").open, "under the open Hub")
+            compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
+            const game = windowComes("org.example.Puzzle")
+            tryVerify(() => recordOf(instance).frozen === true, 2000, "paused again as its next window comes")
+            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "and the Hub says so")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => game.activeFocus && recordOf(instance).frozen === false, 2000, "B resumes it")
+        }
+
+        // The window closed as fast as it came: the Freeze is still on its way (the VM's run, 2 ms).
+        function test_a_window_that_only_flashes_under_the_hub_leaves_the_game_running() {
+            start()
+            const instance = launchOther("org.example.Puzzle", "Block Puzzle")
+            openHub()
+            const setup = windowComes("org.example.Puzzle")
+            tryVerify(() => Session.mockCalls().length > 0 || freezeSpy.count > 0, 2000, "the Freeze went out")
+            tc.shell.removeApp(setup)
+            setup.destroy()
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home")
+            tryVerify(() => freezeSpy.count === 1 && recordOf(instance).frozen === false, 2000, "the game runs")
+            wait(100)
+            compare(recordOf(instance).frozen, false)
+        }
+
+        // A window whose app is not known may be the paused game's: the game waits on.
+        function test_a_paused_game_waits_while_a_windows_app_is_unknown() {
+            start()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            const instance = launchedSpy.signalArguments[0][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            const app = windowComes("")                      // names no app: the only one that runs
+            tryVerify(() => app.activeFocus, 2000)
+            openHubAndPause(instance)
+            goTo("home")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
+            Session.launch("org.example.Painter", "p2")      // two that run: whose window it is cannot be told
+            tryVerify(() => Session.running.length === 2 && Session.running.every(r => r.state === "running"), 2000)
+            wait(100)
+            verify(recordOf(instance).frozen, "the game is still paused")
+            compare(Session.mockCalls(), ["freeze " + instance])
+        }
+
+        // ADR-051: what the sleep froze waits for the player, also with no window; its card and "Switch to" resume it.
+        function test_a_starting_game_that_slept_before_its_window_came_resumes_data() {
+            return [{ tag: "card", resume: () => tc.shell.launchApp("org.example.Puzzle", "Block Puzzle", "") },
+                    { tag: "switch to", resume: () => tc.shell.switchToApp("org.example.Puzzle") }]
+        }
+        function test_a_starting_game_that_slept_before_its_window_came_resumes(data) {
+            start()
+            const instance = launchOther("org.example.Puzzle", "Block Puzzle")
+            const setup = windowComes("org.example.Puzzle")
+            tryVerify(() => setup.activeFocus, 2000)
+            tc.shell.removeApp(setup)
+            setup.destroy()
+            Session.mockSleep()
+            tryVerify(() => recordOf(instance).frozenBy === "sleep", 2000)
+            Session.mockWake()
+            wait(100)
+            compare(Session.mockCalls(), ["freeze " + instance], "the wake thaws nothing")
+            data.resume()
+            tryVerify(() => recordOf(instance).frozen === false, 2000, "the player's act does")
+            compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
+        }
+
         // "Switch to" an app that runs closes the Hub at once: the app is not paused for that moment.
         function test_switch_to_a_running_app_does_not_freeze_it() {
             start()
