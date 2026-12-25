@@ -201,7 +201,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     put(
         &b,
         "components/proton/bin/proton",
-        b"A stand-in for GE-Proton: no program.\n",
+        b"This file takes the place of the start script of a GE-Proton in this test. It holds only these words.\n",
     );
     put(
         &b,
@@ -222,7 +222,7 @@ fn a_bundled_valve_proton_is_not_replaced_by_the_system_ge_proton_but_a_ge_copy_
     put(
         &c,
         "components/proton/bin/proton",
-        b"A stand-in for GE-Proton: no program.\n",
+        b"This file takes the place of the start script of a GE-Proton in this test. It holds only these words.\n",
     );
     put(
         &c,
