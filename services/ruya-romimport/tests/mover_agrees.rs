@@ -468,15 +468,14 @@ struct Stick(tempfile::TempDir);
 impl DriveSource for Stick {
     fn open(&self, folder: &str) -> io::Result<OpenDrive> {
         assert_eq!(folder, "STICK");
-        let root = ruya_fs::Dir::open(self.0.path())?;
         Ok(OpenDrive {
+            root: ruya_fs::Dir::open(self.0.path())?,
             mount: 7,
             read_only: false,
             disk: Disk {
-                block: root.space()?.block,
+                block: 4096,
                 largest_file: u64::MAX,
             },
-            root,
         })
     }
 }
