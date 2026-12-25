@@ -26,22 +26,30 @@ Item {
     // The Hold ring stands where the panel is (02 §1.4b): the panel slides out, the scrim stays.
     property bool stepsAside: false
 
-    // The app in front, or null: { appId, title, picture, started, frozen } (started: unix seconds;
-    // frozen: Session1 froze it, T-457, so the game card says "Paused").
-    property var app: null
-    // The other running apps (T-467): [{ appId, title, picture, hasWindow }], the running strip's tiles.
-    // One with no window yet (hasWindow false) says so in its name.
-    property var others: []
-
-    readonly property bool hasApp: app !== null
+    // An app is in front: Back resumes it.
+    property bool hasApp: false
+    // The running apps (Shell.hubApps), the one in front first, then the last used first.
+    property var apps: []
+    // Their order as the Hub opened: it stays while the Hub is open, whatever comes to the front meanwhile. An app that starts
+    // comes last.
+    property var appOrder: []
+    readonly property var listedApps: {
+        const place = a => appOrder.includes(a.key) ? appOrder.indexOf(a.key) : appOrder.length
+        return apps.slice().sort((a, b) => place(a) - place(b))
+    }
+    onAppsChanged: if (open) appOrder = listedApps.map(a => a.key)
+    // The Apps tab has a Home button: an app or a page lies under the Hub.
+    property bool homeOffered: false
+    // The app whose Options menu is open over the Hub ("" for none).
+    property string optionsKey: ""
     // What the app in front is (the shell's `frontKind`, RUY-1856): "game", "app", or "" while that cannot be said yet; until
     // then no tab goes for it. Read only while `hasApp`.
     property string appKind: "game"
     readonly property alias panel: panel
 
-    signal closeRequested()           // Back or the game card (Resume)
+    signal closeRequested()           // Back, or A on the app in front (Resume)
     signal homeRequested()
-    signal closeGameRequested()
+    signal appOptionsRequested(string key, Item item)    // the Options menu of the app `key`, placed at its row
     signal switchToRequested(string appId)
     signal powerRequested(string action)    // suspend | restart | poweroff | switch (PowerChoices)
     signal settingsRequested(string category) // a tab's link to Settings: the shell leaves the Hub and opens it ("" its first)
@@ -84,12 +92,12 @@ Item {
             active: menu.open
             heading: menu.regionHeading
             onBar: menu.onBar
-            app: menu.app
-            others: menu.others
-            appIsGame: menu.appKind === "game"
+            apps: menu.listedApps
+            homeOffered: menu.homeOffered
+            optionsKey: menu.optionsKey
             onResumeRequested: menu.closeRequested()
             onHomeRequested: menu.homeRequested()
-            onCloseGameRequested: menu.closeGameRequested()
+            onOptionsRequested: (key, item) => menu.appOptionsRequested(key, item)
             onSwitchToRequested: appId => menu.switchToRequested(appId)
         }
     }
@@ -183,7 +191,7 @@ Item {
     function backToFirstTab() {
         tabs.reset()
         endSwap()
-        tab.restart()
+        tab.list.toFirst()
         focusRows()
     }
 
@@ -217,11 +225,10 @@ Item {
         }
     }
 
-    // Where the focus is in the tab's rows (HubRowList).
+    // Where the focus is in the tab's rows (HubRowList): `currentRow` also while it is on the bar, `currentKey` "" then.
     readonly property var itemKeys: tab?.list.itemKeys ?? []
-    readonly property string currentRow: tab?.list.currentRow ?? ""
-    // The control that has the focus ("" on the bar).
-    readonly property string currentKey: onBar ? "" : (tab?.currentKey ?? "")
+    readonly property string currentRow: tab?.currentKey ?? ""
+    readonly property string currentKey: onBar ? "" : currentRow
 
     // The focus on the row with this key (the sheet over the Hub closed; a row that has gone leaves it where it is).
     function focusRowKey(key) {
@@ -229,14 +236,18 @@ Item {
         focusRows()
         takeFocus()
     }
-    // The focus back where the Hub had it.
-    function takeFocus() { frame.forceActiveFocus() }
+    // The focus back where the Hub had it; on the bar where the tab has no row left (the last app ended under its menu).
+    function takeFocus() {
+        if (!onBar && !tab.hasRows)
+            focusRows()
+        frame.forceActiveFocus()
+    }
 
-    // What the buttons do on the focused control: the hint bar's list (02 §1.6). B resumes on the game card too, but the verb is
-    // shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
+    // What the buttons do on the focused row: the hint bar's list (02 §1.6). B resumes on the row of the app in front too, but the
+    // verb is shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
     readonly property var ownHints: [
         ...(!onBar ? (tab?.hints ?? []) : tab?.hasRows ? [{ action: "accept", text: qsTr("Select") }] : []),
-        ...(currentKey === "resume" ? [] : [{ action: "back", text: hasApp ? qsTr("Resume") : qsTr("Close") }])
+        ...(!onBar && tab?.list.current?.resumes ? [] : [{ action: "back", text: hasApp ? qsTr("Resume") : qsTr("Close") }])
     ]
     readonly property var hints: hintProbe.implicitWidth <= width - 2 * marginX ? hintProbe.hints : ownHints
     HintBar {
@@ -246,9 +257,10 @@ Item {
         hints: [...menu.ownHints, { actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }]
     }
 
-    // Opens the Hub on its first tab: the game card over an app, else the first row there is, else the bar. Nothing of an
-    // earlier visit is remembered. Called by the shell after it has noted where the focus was.
+    // Opens the Hub on its first tab: the first row there is (the app in front, when one is), else the bar. Nothing of an earlier
+    // visit is remembered. Called by the shell after it has noted where the focus was.
     function present() {
+        appOrder = apps.map(a => a.key)
         backToFirstTab()
         takeFocus()
     }

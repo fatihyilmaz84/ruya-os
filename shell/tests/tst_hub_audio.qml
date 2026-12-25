@@ -135,7 +135,7 @@ Item {
             const title = find("hubPanelTitle")
             verify(title.visible)
             compare(title.text, "Audio")
-            verify(!find("hubGameCard"), "the tab replaces the game card")
+            verify(!HubKeys.frontRow(tc), "the tab replaces the app's row")
             compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:mic", "audio:micmute"])
             compare(focusedKey(), "audio:output", "the focus lands on the first row")
             tryVerify(() => find("quickMenuItem_audio:output")?.focused === true)
@@ -143,7 +143,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back closes the Hub: there is no level to go back to")
             tryCompare(find("systemPanel"), "visible", false)
-            verify(find("hubGameCard") !== null, "the first tab is there again before the next open")
+            verify(HubKeys.frontRow(tc) !== null, "the first tab is there again before the next open")
         }
 
         function test_guide_closes_the_hub_from_a_tab_and_the_next_open_starts_at_the_top() {
@@ -154,7 +154,7 @@ Item {
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Guide closes the Hub and resumes")
             openHub()
             compare(find("systemPanel").currentTab, "apps", "the last tab is not remembered")
-            compare(focusedKey(), "resume")
+            compare(focusedKey(), "app:org.example.Racer")
             keyClick(Qt.Key_Escape)
             tryVerify(() => app.activeFocus, 2000)
         }
@@ -532,7 +532,7 @@ Item {
             Audio.mockPlugInput("usb-mic")
             tryVerify(() => Audio.inputs.length === 2)
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000)
+            tryVerify(() => HubKeys.onFront(tc), 2000)
             Audio.toggleInputMute()
             tryCompare(Audio, "inputMuted", true)
             wait(500)

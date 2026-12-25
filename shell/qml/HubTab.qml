@@ -17,7 +17,11 @@ FocusScope {
     property string heading: ""
     // The focus is on the tab bar, not in the rows.
     property bool onBar: false
+    // The row whose Options menu is open over the Hub ("" for none).
+    property string optionsKey: ""
     property var rows: []
+    // Optional: the row that stands under them and does not scroll (HubRowList.foot).
+    property var foot: null
     // Optional, (key, at) => key: which row gets the focus when the row `key`, at place `at`, has gone. null: the row now there.
     property var focusAfter: null
 
@@ -30,9 +34,6 @@ FocusScope {
     // Up on the first row.
     signal upRequested()
 
-    // Every row on its first control, the first row current: an open of the Hub.
-    function restart() { list.restart() }
-
     focus: true
 
     HubRowList {
@@ -41,9 +42,11 @@ FocusScope {
         focus: true
         u: tab.u
         rows: tab.rows
+        foot: tab.foot
         focusAfter: tab.focusAfter
         heading: tab.heading
         onBar: tab.onBar
+        anchoredKey: tab.optionsKey
         onUpRequested: tab.upRequested()
     }
 }

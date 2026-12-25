@@ -18,9 +18,9 @@ import RuyaShell
 //     activate(): Accept (absent: Accept does nothing), verb: its hint,
 //     adjust(delta): Left/Right, delta -1 or +1 (slider),
 //     choices(): [{ id, name, current }] and select(id) (choice; `async` when the answer comes later),
-//     component (custom): what draws the row, `button` and spoken() its accessible role and name; a row of several controls, one
-//       focus stop, has controls(): [{ key, label, verb, activate }], column() and setColumn(at), and leftUp(), called before Up
-//       leaves it }
+//     options(item): the row has an Options menu (Menu, or A held; A then acts on its release); `item` is what it is placed at,
+//     component (custom): what stands in the row's pill (HubRowContent), `button` and spoken() its accessible role and name,
+//     resumes: Accept does what B does, so B's hint is left out }
 // The hints, the delegate, Accept and Left/Right all derive from `kind`. Descriptors hold no texts that move: the delegate reads
 // `value()` in a binding. No row is a slider today: the kind waits for a game's own settings (RUY-407).
 FocusScope {
@@ -35,105 +35,113 @@ FocusScope {
     // The focus is on the tab bar over the list: no row has it, and the list shows its top.
     property bool onBar: false
     onOnBarChanged: actions.reveal()
+    // A last row that stands under the list and does not scroll with it (a descriptor, null: none). Where the height has no room
+    // for it beside one row clear of both fades (the large UI sizes), it is the list's last row instead.
+    property var foot: null
+    readonly property bool footFixed: foot !== null && height >= 324 * u        // token-ok: the Hub, 04 §5.11
+    onFootChanged: rebuild()
+    onFootFixedChanged: rebuild()
+    // The focus is on it while it is fixed. The two are one after the other in `box`, and one of them has its focus.
+    property bool atFoot: false
+    onAtFootChanged: (atFoot ? footLoader : actions).focus = true
+    onActiveFocusChanged: if (!activeFocus) hold.cancel()
+    // The row whose Options menu is open ("" for none).
+    property string anchoredKey: ""
     // How high the heading stands over the rows, with its gap.
     readonly property real headingHeight: actions.headerItem ? (actions.headerItem as Item).height : 0
 
     signal upRequested()
-    // Other rows are there, and the current one is chosen.
-    signal rebuilt()
 
     readonly property alias contentHeight: actions.contentHeight
 
-    // The list's model holds the keys alone. Assigning a new array resets the current index, so it is replaced only when the keys
-    // changed (an app that exits while the Hub is open) and the current key is found again.
+    // Every row's key, the foot's last, and those of the rows in the list. Its model holds the keys alone and follows them
+    // (IdModel), so that a row keeps its item, and an Options menu its place, when another one comes or goes.
     property var itemKeys: []
-    readonly property string currentRow: itemKeys[actions.currentIndex] ?? ""
-    // The control that has the focus ("" while the list is empty).
-    readonly property string currentKey: controlsOf(currentRow)[columnIn(currentRow)] ?? ""
+    property var listKeys: []
+    // The row that has the focus ("" while there is none).
+    readonly property string currentKey: (atFoot ? itemKeys[itemKeys.length - 1] : listKeys[actions.currentIndex]) ?? ""
+    onCurrentKeyChanged: hold.cancel()
     onRowsChanged: {
         rebuild()
         settleChoices()
     }
 
     function rebuild() {
-        const next = rows.map(r => r.key)
-        if (JSON.stringify(next) === JSON.stringify(itemKeys))
+        const own = rows.map(r => r.key)
+        const next = foot === null ? own : own.concat([foot.key])
+        const inList = footFixed ? own : next
+        if (JSON.stringify([next, inList]) === JSON.stringify([itemKeys, listKeys]))
             return
-        const was = actions.currentIndex             // read before the new model resets it
-        const current = was >= 0 && was < itemKeys.length ? itemKeys[was] : ""
+        const was = atFoot ? itemKeys.length - 1 : actions.currentIndex             // read before the model moves it
+        const current = itemKeys[was] ?? ""
+        rowIds.sync(inList)
+        listKeys = inList
         itemKeys = next
-        // A row that vanished (a pad unplugged, the last other app) hands the focus to the row that took its place, unless its
-        // tab names another.
-        const kept = next.indexOf(current)
+        // A row that vanished (a pad unplugged, an app that ended) hands the focus to the row that took its place, else to the
+        // last one, unless its tab names another. The foot never takes it over: it does something else than the rows.
+        const kept = current === "" ? -1 : next.indexOf(current)
         const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
-        actions.currentIndex = at >= 0 ? at : Math.min(Math.max(0, was), next.length - 1)
-        rebuilt()
+        select(at >= 0 ? at : Math.min(Math.max(0, was), Math.max(0, own.length - 1)))
+    }
+    function select(at) {
+        atFoot = footFixed && at === itemKeys.length - 1
+        actions.currentIndex = Math.min(at, listKeys.length - 1)
     }
     function toFirst() {
-        actions.currentIndex = 0
+        select(0)
         actions.positionViewAtBeginning()
         actions.reveal()
-    }
-    // The rows as if new, on the first one.
-    function restart() {
-        itemKeys = []
-        rebuild()
-        toFirst()
     }
     // To the row `key`, where there is one.
     function toRow(key) {
         const at = itemKeys.indexOf(key)
         if (at >= 0)
-            actions.currentIndex = at
+            select(at)
     }
 
-    // ---- rows and their controls ---------------------------------------------------------------------------------------
-    function rowOf(key) { return rows.find(r => r.key === key) ?? null }
-    function controlsOf(rowKey) {
-        const row = rowOf(rowKey)
-        return row === null ? [] : row.controls ? row.controls().map(c => c.key) : [rowKey]
-    }
-    function columnIn(rowKey) { return rowOf(rowKey)?.column?.() ?? 0 }
-    // The row that a control sits in.
-    function rowKeyOf(key) { return rows.find(r => r.key === key || controlsOf(r.key).includes(key))?.key ?? key }
-    function controlOf(key) {
-        const row = rowOf(rowKeyOf(key))
-        return row !== null && row.controls ? (row.controls().find(c => c.key === key) ?? null) : row
-    }
-    // Left/Right in a row of several controls: the next one, stopping at the ends.
-    function stepColumn(row, delta) {
-        const at = row.column()
-        const next = Math.max(0, Math.min(row.controls().length - 1, at + delta))
-        if (next === at)
-            return
-        row.setColumn(next)
-        Sfx.navigate()
-    }
+    // ---- what a row does -----------------------------------------------------------------------------------------------
+    function rowOf(key) { return rows.find(r => r.key === key) ?? (foot?.key === key ? foot : null) }
+    readonly property var current: rowOf(currentKey)
     function activate(key) {
-        const control = controlOf(key)
-        if (control === null || (control.kind !== "choice" && !control.activate))
+        const row = rowOf(key)
+        if (row === null || (row.kind !== "choice" && !row.activate))
             return                          // a reading, or a pinned item with nothing to run: silent
         Sfx.select()
-        if (control.kind === "choice")
+        if (row.kind === "choice")
             stepChoice(key, 1)
         else
-            control.activate()
+            row.activate()
+    }
+    function openOptions() { current.options(actions.currentItem) }
+    // Accept on a row with an Options menu acts on its release, as on every card (02 §1.7).
+    AcceptHold {
+        id: hold
+        objectName: "hubHold"
+        onTapped: box.activate(box.currentKey)
+        onLongPressed: box.openOptions()
+    }
+    // Elsewhere a held A acts once: what it opened may have put another row under it (Power: Sleep).
+    function accept(event) {
+        if (current?.options)
+            event.accepted = hold.press(event)
+        else
+            ControlState.once(event, () => activate(currentKey))
     }
 
-    // What the buttons do on the focused control (Back is the owner's). Left/Right is named where it changes a value.
+    // What the buttons do on the focused row (Back is the owner's). Left/Right is named where it changes a value.
     readonly property var hints: {
-        const control = controlOf(currentKey)
-        if (control === null)
+        const row = current
+        if (row === null)
             return []
-        const accept = verb => control.activate ? [{ action: "accept", text: control.verb ?? verb }] : []
-        switch (control.kind) {
+        const accept = verb => row.activate ? [{ action: "accept", text: row.verb ?? verb }] : []
+        switch (row.kind) {
         case "slider": return [...accept(qsTr("Select")), { actions: ["left", "right"], text: qsTr("Adjust") }]
-        case "choice": return control.choices().length < 2 ? []
+        case "choice": return row.choices().length < 2 ? []
                               : [{ action: "accept", text: qsTr("Next") }, { actions: ["left", "right"], text: qsTr("Change") }]
         case "toggle": return accept(qsTr("Toggle"))
-        case "item": return [...accept(qsTr("Open")), ...(control.clear ? [{ action: "options", text: qsTr("Clear") }] : [])]
+        case "item": return [...accept(qsTr("Open")), ...(row.clear ? [{ action: "options", text: qsTr("Clear") }] : [])]
         }
-        return accept(qsTr("Open"))
+        return [...accept(qsTr("Open")), ...(row.options ? [{ action: "options", text: qsTr("Options") }] : [])]
     }
 
     // ---- choice rows ---------------------------------------------------------------------------------------------------
@@ -181,6 +189,8 @@ FocusScope {
         row.select(next.id)
     }
 
+    IdModel { id: rowIds }
+
     ListView {
         id: actions
         objectName: "hubRows"
@@ -188,13 +198,14 @@ FocusScope {
         Accessible.role: Accessible.List
         Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Ruya Hub")
 
-        anchors.fill: parent
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: box.height - (box.footFixed ? footLoader.height + Theme.spaceM * box.u : 0)
         spacing: Theme.spaceS * box.u
         interactive: false
         keyNavigationEnabled: true
         clip: true
         cacheBuffer: 4000 * box.u           // the lists are short: with every row there the content's height is no estimate
-        model: box.itemKeys
+        model: rowIds
         header: Item {
             width: actions.width
             height: box.heading !== "" ? name.height + Theme.spaceS * box.u : 0
@@ -211,8 +222,7 @@ FocusScope {
 
         // Brings the current row into view and keeps it clear of the fade at the edge that hides
         // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row
-        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle,
-        // one higher than the region shows its end (the running strip: its name is there, over it only room for the ring).
+        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle.
         function reveal() {
             const item = currentItem
             if (!item)
@@ -224,7 +234,7 @@ FocusScope {
             else if (currentIndex === 0 && item.y + item.height - originY <= height)
                 y = originY
             else if (item.height + 2 * fade > height)
-                y = item.y + Math.max(item.height - height, (item.height - height) / 2)
+                y = item.y + (item.height - height) / 2
             else if (item.y - y < fade)
                 y = item.y - fade
             else if (item.y + item.height - y > height - fade)
@@ -232,7 +242,7 @@ FocusScope {
             contentY = Math.max(originY, Math.min(originY + contentHeight - height, y))
         }
         // The current row's place decides. A row is current before the view has laid it out, at 0 or at an estimate: its real
-        // place comes with the layout, as a change of its y. A row may grow, too (the game card when "Paused" arrives).
+        // place comes with the layout, as a change of its y.
         onCurrentItemChanged: reveal()
         Connections {
             target: actions.currentItem
@@ -244,30 +254,32 @@ FocusScope {
         onOriginYChanged: reveal()
         // Not while the Hub is closed, nor for a list that is only being built.
         onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
-        // A held A acts once: what it opened may have put another row under it (Power: Sleep).
-        Keys.onReturnPressed: event => ControlState.once(event, () => box.activate(box.currentKey))
-        Keys.onEnterPressed: event => ControlState.once(event, () => box.activate(box.currentKey))
+        Keys.onReturnPressed: event => box.accept(event)
+        Keys.onEnterPressed: event => box.accept(event)
+        Keys.onReleased: event => { event.accepted = hold.release(event) }
         Keys.onPressed: event => {
             // Accepting a key also skips the list's own key navigation, so Up/Down are handled here.
-            const row = box.rowOf(box.currentRow)
+            const row = box.current
             const sideways = event.key === Qt.Key_Left || event.key === Qt.Key_Right
             const delta = event.key === (actions.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right) ? 1 : -1
             event.accepted = true
-            if (event.key === Qt.Key_Down) {
+            if (event.key === Qt.Key_Down && box.footFixed && currentIndex === count - 1) {
+                box.atFoot = true
+                Sfx.navigate()
+            } else if (event.key === Qt.Key_Down) {
                 incrementCurrentIndex()
             } else if (event.key === Qt.Key_Up && currentIndex <= 0) {
                 box.upRequested()
             } else if (event.key === Qt.Key_Up) {
-                if (row?.leftUp)
-                    row.leftUp()
                 decrementCurrentIndex()
             } else if (sideways) {
                 if (row?.kind === "slider")
                     row.adjust(delta)
                 else if (row?.kind === "choice")
                     box.stepChoice(row.key, delta)
-                else if (row?.controls)
-                    box.stepColumn(row, delta)
+            } else if (event.key === Qt.Key_Menu && row?.options) {
+                if (!event.isAutoRepeat)
+                    box.openOptions()
             } else if ((event.key === Qt.Key_Menu || event.key === Qt.Key_Delete) && row?.kind === "item") {
                 // Start clears the item, as in the centre sheet; a pinned one has no clear().
                 if (row.clear && !event.isAutoRepeat) {
@@ -281,12 +293,42 @@ FocusScope {
 
         delegate: HubRow {
             required property int index
-            required property string modelData
-            objectName: "quickMenuItem_" + modelData
+            required property string itemId
+            objectName: "quickMenuItem_" + itemId
             width: actions.width
             u: box.u
-            row: box.rowOf(modelData)
-            focused: ListView.isCurrentItem && actions.activeFocus
+            row: box.rowOf(itemId)
+            focused: ListView.isCurrentItem && !box.atFoot && actions.activeFocus
+            anchored: box.anchoredKey === itemId
+            holdShown: focused && hold.ringShown
+            holdProgress: hold.ringProgress
+        }
+    }
+
+    // Down from the last row leads here and Up back to it: the list stays on that row meanwhile. It is one button.
+    Loader {
+        id: footLoader
+        active: box.footFixed
+        visible: active
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: Theme.buttonHeight * box.u
+        Keys.onReturnPressed: event => box.accept(event)
+        Keys.onEnterPressed: event => box.accept(event)
+        Keys.onUpPressed: {
+            if (actions.count > 0) {
+                box.atFoot = false
+                Sfx.navigate()
+            } else {
+                box.upRequested()
+            }
+        }
+        Keys.onDownPressed: {}
+        sourceComponent: HubRow {
+            focus: true
+            objectName: "quickMenuItem_" + (box.foot?.key ?? "")
+            u: box.u
+            row: box.foot
+            focused: activeFocus
         }
     }
 
@@ -295,13 +337,13 @@ FocusScope {
     readonly property real gapBelow: actions.height - gapAbove - (actions.currentItem?.height ?? 0)
     function fadeHeight(gap) {
         const full = Theme.spaceL * u
-        return onBar ? full : Math.max(0, Math.min(full, gap))
+        return onBar || atFoot ? full : Math.max(0, Math.min(full, gap))
     }
     Rectangle {
         objectName: "hubMoreAbove"
         readonly property bool needed: actions.contentY > actions.originY + 1
         visible: needed
-        anchors { left: parent.left; right: parent.right; top: parent.top }
+        anchors { left: parent.left; right: parent.right; top: actions.top }
         height: box.fadeHeight(box.gapAbove)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.glassOpaque }
@@ -312,7 +354,7 @@ FocusScope {
         objectName: "hubMoreBelow"
         readonly property bool needed: actions.contentY + actions.height < actions.originY + actions.contentHeight - 1
         visible: needed
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; bottom: actions.bottom }
         height: box.fadeHeight(box.gapBelow)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.alpha(Theme.glassOpaque, 0) }

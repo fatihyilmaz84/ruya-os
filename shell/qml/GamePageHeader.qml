@@ -64,7 +64,7 @@ GameHeader {
         case "import": return qsTr("Import from USB")
         case "play": return about.isApp ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play")
         case "resume": return qsTr("Resume")
-        case "close": return about.isApp ? qsTr("Close app") : qsTr("Close game")
+        case "close": return qsTr("Close app")
         case "busy": return jobs.phaseText()
         case "closing": return qsTr("Closing…")
         }
@@ -95,9 +95,9 @@ GameHeader {
 
     function secondaryText(key) {
         switch (key) {
-        case "options": return qsTr("Game options")
+        case "options": return qsTr("App options")
         case "update": return qsTr("Update")
-        case "close": return about.isApp ? qsTr("Close app") : qsTr("Close game")
+        case "close": return qsTr("Close app")
         case "retry": return qsTr("Try again")
         }
         return ""

@@ -10,7 +10,7 @@ import RuyaShell
 // that something is happening. It is modal: it takes the focus and every key (Guide is the
 // shell's before it). After the shell's 20 s without a window it says
 // "Still starting" and offers Close, which has the focus (A on it, or B anywhere).
-// Closing mode (T-458, RUY-736): after Close game. Nothing to press until the shell's `forceQuitAfterMs`
+// Closing mode (T-458, RUY-736): after Close app. Nothing to press until the shell's `forceQuitAfterMs`
 // (5 s) without the game's end; then it is `stuck`: "<title> is not responding", "Force quit loses unsaved
 // progress.", and Force quit, which has the focus (A on it), or Wait at Home (B anywhere).
 // Reduced motion: `launchMs` is 0, so it appears and goes as a cut, and the dots stand still.
@@ -27,7 +27,7 @@ FocusScope {
     property bool pixelArt: false // the picture is a ROM's own screen: sharp, no zoom and no blur
     property bool started: false  // Session1 said ok: "Starting..."
     property bool slow: false     // 20 s without a window: "Still starting" and Close
-    // Closing mode (T-458): Close game was chosen. The line says "Closing <title>…", the dots run, there
+    // Closing mode (T-458): Close app was chosen. The line says "Closing <title>…", the dots run, there
     // is nothing to press (Back does not leave it; the shell ends it when the game has ended).
     property bool closing: false
     // Closing and the game has not ended in `forceQuitAfterMs` (RUY-736): it offers Force quit (A) and

@@ -1,14 +1,19 @@
 import QtQuick
 import RuyaShell
 
-// One row of the Ruya Hub's list (04 §5 "Quick menu"): a pill drawn from its descriptor (`row`, HubRowList), or for a row of the
-// kind "custom" the row's own component. The owner's list has the focus and the keys.
+// One row of the Ruya Hub's list (04 §5 "Quick menu"): a pill drawn from its descriptor (`row`, HubRowList); a row of the kind
+// "custom" has its own component in it. The owner's list has the focus and the keys.
 Rectangle {
     id: action
 
     property real u: 1
     property var row: null
     property bool focused: false            // the list has the focus and stands on this row
+    // Its Options menu is open: selected, without the ring (the focus is in the menu). A is held for that menu: the Hold ring.
+    property bool anchored: false
+    property bool holdShown: false
+    property real holdProgress: 0
+    readonly property bool ringed: focused && !anchored
 
     readonly property bool special: row !== null && row.kind === "custom"
     readonly property bool isChoice: row !== null && row.kind === "choice"
@@ -19,25 +24,50 @@ Rectangle {
     // (each reads `row` itself: the flags above may not have followed a changed `row` yet)
     readonly property string rowText: row !== null && row.kind !== "slider" && row.value ? row.value() : ""
     readonly property string sliderText: row !== null && row.kind === "slider" && row.value ? row.value() : ""
-    // A row of several controls is named by the one that Left/Right stand on.
-    readonly property string label: row === null ? "" : row.controls ? (row.controls()[row.column()]?.label ?? "") : row.label
+    readonly property string label: row === null ? "" : row.label
 
     Accessible.role: row !== null && row.button === true ? Accessible.Button : Accessible.MenuItem
     Accessible.name: row !== null && row.spoken ? row.spoken()
                      : isSlider ? qsTr("%1, %2").arg(label).arg(sliderText)
                      : rowText !== "" ? qsTr("%1, %2").arg(label).arg(rowText) : label
     height: special ? (content.item ? (content.item as Item).height : 0) : Theme.buttonHeight * u
-    radius: height / 2
-    color: special ? "transparent" : (focused ? Theme.focusFill : Theme.glass)
-    border.width: special ? 0 : (focused ? Theme.focusRingWidth * u : 1)
-    border.color: focused ? Theme.focusRing : Theme.glassBorder
+    radius: special ? Theme.radiusL * u : height / 2
+    color: anchored ? Theme.selectedFill : focused ? Theme.focusFill : Theme.glass
+    border.width: ringed ? Theme.focusRingWidth * u : 1
+    border.color: ringed ? Theme.focusRing : Theme.glassBorder
 
     HubRowContent {
         id: content
         width: parent.width
-        focused: action.focused
+        row: action.row
         active: action.special
         sourceComponent: action.special ? action.row.component : null
+    }
+    OptionsMark {
+        objectName: "hubOptionsMark"
+        anchors { right: parent.right; rightMargin: 26 * action.u; verticalCenter: parent.verticalCenter }    // token-ok: 04 §5.11
+        u: action.u
+        shown: action.ringed && !!action.row?.options && !holdRing.shown
+    }
+    HoldRing {
+        id: holdRing
+        objectName: "hubHoldRing"
+        anchors { right: parent.right; rightMargin: Theme.spaceXs * action.u; verticalCenter: parent.verticalCenter }
+        u: action.u
+        shown: action.holdShown
+        progress: action.holdProgress
+    }
+
+    // An action's glyph stands before its words, the two centred together (Home).
+    Icon {
+        id: actionIcon
+        objectName: "hubActionIcon"
+        visible: action.isAction && action.row.icon !== undefined
+        x: itemLabel.x - width - Theme.spaceS * action.u
+        anchors.verticalCenter: parent.verticalCenter
+        u: action.u
+        name: visible ? action.row.icon : ""
+        color: Theme.text
     }
 
     Text {
@@ -45,9 +75,10 @@ Rectangle {
         visible: !action.special && !action.isInfo && !action.isItem
         readonly property real leftEdge: Theme.spaceL * action.u
         // An action's words are centred; every other row starts at the left edge.
-        x: !action.isAction ? leftEdge : (action.width - width) / 2
+        x: !action.isAction ? leftEdge : (action.width - width + iconRoom) / 2
+        readonly property real iconRoom: actionIcon.visible ? actionIcon.width + Theme.spaceS * action.u : 0
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(implicitWidth, action.width - leftEdge - Theme.spaceL * action.u
+        width: Math.min(implicitWidth, action.width - leftEdge - iconRoom - Theme.spaceL * action.u
                         - (!action.isSlider ? panelValue.width + Theme.spaceM * action.u : 0))
         textFormat: Text.PlainText
         text: action.label

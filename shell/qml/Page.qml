@@ -112,7 +112,7 @@ FocusScope {
     // The Shell's Uninstall dialog (02 §1.7, RUY-499): the Options menu and the app page share it.
     property UninstallConfirm uninstallConfirm: null
 
-    // The Shell's runner of a game card's action, function (itemId, action): the game page's Close game (RUY-524).
+    // The Shell's runner of a game card's action, function (itemId, action): the game page's Close app (RUY-524).
     property var runOption: null
     // The Shell's one Play decision (Shell.playGame, RUY-1416): function (itemId, playWith, openPicker); the game page's
     // Play and a manager app's RomsManage.Play both go through it.

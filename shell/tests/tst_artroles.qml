@@ -205,19 +205,6 @@ Item {
             compare(splash.picture, data.art)
         }
 
-        function test_quick_menu_picture_data() { return artData() }
-        function test_quick_menu_picture(data) {
-            start()
-            runInFront(data.id)
-            compare(tc.shell.quickMenuApp.picture, data.art)
-        }
-
-        function test_running_strip_picture_is_the_tile_role_data() { return artData() }
-        function test_running_strip_picture_is_the_tile_role(data) {
-            start()
-            compare(tc.shell.cardArtOfRun({ item: "", appId: Library.sessionAppId(data.id) }), data.art)
-        }
-
         function test_home_recent_card_data() { return artData() }
         function test_home_recent_card(data) {
             start()

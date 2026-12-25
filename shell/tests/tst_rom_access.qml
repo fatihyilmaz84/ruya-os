@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 import "ItemTexts.js" as ItemTexts
 
 // RUY-1738 (ADR-048 A11.3, 04 §5.6 "The ROM door's shell surfaces"): an app's ROM request of scope `hash`,
@@ -870,10 +871,8 @@ Item {
             waitCard()
             Session.mockStopDelay(700)
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "the Hub over the card")
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Right)                           // Home | Close game is one row (T-471)
-            verify(find("quickMenuItem_closeGame").focused)
+            tryVerify(() => HubKeys.onFront(tc), 2000, "the Hub over the card")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => tc.shell.closingScreen, 2000)
             tryVerify(() => !find("systemPanel").open)

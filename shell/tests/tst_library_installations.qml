@@ -6,7 +6,7 @@ import "HubKeys.js" as HubKeys
 
 // One game, several installations (RUY-137, Library1 games): with the mock's "installations" scenario a
 // .play "Turbo Racer" sits next to the Flatpak one. Two games with one title until the player links them
-// (the "Same game as" row); then one game whose game options page (its "Game options" row, RUY-1684) has
+// (the "Same game as" row); then one game whose game options page (its "App options" row, RUY-1684) has
 // Play with, whose picker says which one Play starts; "Separate" splits it again. The menu opens on Home's
 // Recent card, and the focus is back on that card after each row. The game page says how many installations
 // there are and which one Play uses. Signs in as "Ada" (p2).
@@ -160,11 +160,11 @@ Item {
             compare(game().launch, racer, "a link never changes what Play starts")
             keyClick(Qt.Key_Menu)
             compare(rowIds(), ["play", "details", "gameOptions", "activity", "separate:" + play, "pin", "hide", "uninstall"],
-                    "Game options after Details (two installations); no Choose installation (RUY-1684)")
-            compare(rowLabel("gameOptions"), "Game options")
+                    "App options after Details (two installations); no Choose installation (RUY-1684)")
+            compare(rowLabel("gameOptions"), "App options")
             keyClick(Qt.Key_Escape)
             DeviceSettings.language = "tr"
-            tryVerify(() => tc.shell.gameRows(racer).find(r => r.id === "gameOptions").label === "Oyun seçenekleri", 2000)
+            tryVerify(() => tc.shell.gameRows(racer).find(r => r.id === "gameOptions").label === "Uygulama seçenekleri", 2000)
             verify(tc.shell.gameRows(racer).every(r => r.label !== "Kurulumu seç"), "no Choose installation in Turkish either")
             DeviceSettings.language = "en"
             focusOnTheCard()
@@ -183,7 +183,7 @@ Item {
         function picker() { return find("playWithPicker") }
         function pickerRow(id) { return findChild(picker(), "playWithRow_" + id) }
 
-        // The card's Game options row: the page opens with the focus on Play with.
+        // The card's App options row: the page opens with the focus on Play with.
         function openOptionsFromTheCard() {
             runRow("gameOptions")
             tryCompare(tc.shell, "currentPage", "gameOptions")

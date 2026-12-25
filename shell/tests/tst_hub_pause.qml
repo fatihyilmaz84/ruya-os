@@ -5,7 +5,7 @@ import "HubKeys.js" as HubKeys
 
 // The Ruya Hub pauses the game (T-457, 02 §1.6, ADR-033 point 3): opening the Hub over an app asks
 // Session1 to freeze it; Resume, B and Guide thaw it; Home leaves it frozen (its Running card thaws
-// it); Close game thaws, then stops; "Switch to" thaws the chosen app and leaves the old one frozen;
+// it); Close app thaws, then stops; "Switch to" thaws the chosen app and leaves the old one frozen;
 // with the setting off nothing is frozen or thawed; a failed freeze leaves the Hub open with no
 // "Paused". The mock Session logs every freeze, thaw and stop that reaches an app (mockCalls).
 // Signs in as "Ada" (p2), controller keys only.
@@ -252,8 +252,8 @@ Item {
             tryVerify(() => recordOf(both.racer.instance).frozen === true, 2000, "the app behind is frozen under the Hub")
             endGame(both.puzzle)
             verify(find("systemPanel").open, "no pad: the Hub stays")
-            tryVerify(() => find("hubGameCard") !== null && find("hubGameCard").visible
-                      && find("systemPanel").app.instance === both.racer.instance, 2000, "it shows the app behind")
+            tryVerify(() => HubKeys.frontRow(tc) !== null
+                      && tc.shell.quickMenuApp.instance === both.racer.instance, 2000, "it shows the app behind")
             tryVerify(() => find("systemActions").activeFocus, 2000, "with the focus")
             endGame(both.racer)
             tryVerify(() => !find("systemPanel").open, 2000, "and closes with it")
@@ -323,9 +323,9 @@ Item {
         function openHubAndPause(instance) {
             openHub()
             tryVerify(() => recordOf(instance).frozen === true, 2000, "the game is frozen")
-            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "the game card says Paused")
+            tryVerify(() => HubKeys.frontState(tc).startsWith("Paused"), 2000, "its row says Paused")
             compare(Session.mockCalls(), ["freeze " + instance])
-            verify(find("quickMenuItem_resume").focused, "the focus starts on Resume")
+            verify(HubKeys.onFront(tc), "the focus starts on Resume")
         }
 
         function focusedKey() {
@@ -521,8 +521,7 @@ Item {
             const run = playRacer()
             verify(!recordOf(run.instance).frozen)
             openHubAndPause(run.instance)
-            compare(find("hubCardState").text, "Paused", "under a minute: Paused alone")
-            verify(find("hubGameCard").paused)
+            compare(HubKeys.frontState(tc), "Paused")
             keyClick(Qt.Key_Return)                          // Resume
             tryVerify(() => run.app.activeFocus, 2000, "Resume gives the game the focus back")
             verify(!find("systemPanel").open)
@@ -591,7 +590,7 @@ Item {
             start()
             const run = playRacer()
             openHubAndPause(run.instance)
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance, "stop " + run.instance])
@@ -600,7 +599,7 @@ Item {
 
         // ADR-052 (RUY-1551): the paused game is killed from outside (a SIGKILL, the OOM killer) while the
         // Hub is open over it. Its window goes with its process, and ruya-session ends it with AppExited
-        // "killed" alone (no FrozenChanged). The Hub drops it: no Resume (no thaw), its game card goes, the
+        // "killed" alone (no FrozenChanged). The Hub drops it: no Resume (no thaw), its row goes, the
         // focus stays in the Hub, and B then leaves to Home with no Running card for it.
         function test_a_paused_game_killed_from_outside_is_dropped_from_the_hub_with_no_thaw() {
             start()
@@ -610,8 +609,8 @@ Item {
             run.app.destroy()
             Session.mockEndFromOutside(run.instance)
             tryVerify(() => recordOf(run.instance) === undefined, 2000, "ListRunning without it")
-            tryVerify(() => find("hubGameCard") === null || !find("hubGameCard").visible, 2000,
-                      "the Hub shows no card of the game")
+            tryVerify(() => HubKeys.frontRow(tc) === null && find("systemPanel").itemKeys.length === 0, 2000,
+                      "the Hub shows no row of the game")
             verify(find("systemPanel").open, "the Hub stays open")
             tryVerify(() => find("systemActions").activeFocus, 2000, "the focus stays in the Hub")
             compare(frozenSpy.count, 0, "no FrozenChanged before or after its end")
@@ -636,7 +635,7 @@ Item {
             tryVerify(() => puzzle.activeFocus, 2000, "the newest window is in front")
 
             openHubAndPause(puzzleInstance)
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            HubKeys.goTo(tc, "app:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => racer.app.activeFocus, 2000, "Turbo Racer is in front")
             compare(Session.mockCalls(), ["freeze " + puzzleInstance], "Turbo Racer was not frozen: nothing to thaw")
@@ -644,7 +643,7 @@ Item {
 
             openHub()                                        // over Turbo Racer now
             tryVerify(() => recordOf(racer.instance).frozen === true)
-            HubKeys.goTo(tc, "to:org.example.Puzzle")
+            HubKeys.goTo(tc, "app:org.example.Puzzle")
             keyClick(Qt.Key_Return)
             tryVerify(() => puzzle.activeFocus, 2000, "Block Puzzle is in front")
             compare(Session.mockCalls(), ["freeze " + puzzleInstance, "freeze " + racer.instance,
@@ -660,15 +659,15 @@ Item {
             openHub()
             wait(50)                                         // a freeze would be asked synchronously
             compare(Session.mockCalls(), [])
-            verify(!find("hubCardState").text.startsWith("Paused"))
+            verify(!HubKeys.frontState(tc).startsWith("Paused"))
             keyClick(Qt.Key_Escape)
             tryVerify(() => run.app.activeFocus, 2000, "B returns to the game")
             compare(Session.mockCalls(), [], "no Thaw either")
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000)
-            compare(Session.mockCalls(), ["stop " + run.instance], "Close game only stops")
+            compare(Session.mockCalls(), ["stop " + run.instance], "Close app only stops")
         }
 
         function test_a_failed_freeze_leaves_the_hub_open_and_shows_no_paused() {
@@ -681,8 +680,8 @@ Item {
             compare(freezeSpy.signalArguments[0][1], "failed")
             verify(find("systemPanel").open, "the Hub stays open")
             verify(find("systemActions").activeFocus, "with the focus")
-            verify(find("quickMenuItem_resume").focused)
-            compare(find("hubCardState").text, "Just started", "nothing is shown as paused")
+            verify(HubKeys.onFront(tc))
+            compare(HubKeys.frontState(tc), "Running", "nothing is shown as paused")
             verify(!recordOf(run.instance).frozen, "the game keeps running")
             compare(frozenSpy.count, 0)
             keyClick(Qt.Key_Escape)
@@ -832,7 +831,7 @@ Item {
             verify(recordOf(run.instance).frozen, "still frozen")
             Session.mockFailThaw(false)
             openHub()
-            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "the game card says Paused again")   // a reply, not an instant (T-463: flaky at the short motion scale)
+            tryVerify(() => HubKeys.frontState(tc).startsWith("Paused"), 2000, "its row says Paused again")   // a reply, not an instant (T-463: flaky at the short motion scale)
             keyClick(Qt.Key_Escape)
             tryVerify(() => recordOf(run.instance).frozen === false, 2000, "the second close thaws it")
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance, "thaw " + run.instance],
@@ -930,7 +929,7 @@ Item {
             compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
             const game = windowComes("org.example.Puzzle")
             tryVerify(() => recordOf(instance).frozen === true, 2000, "paused again as its next window comes")
-            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "and the Hub says so")
+            tryVerify(() => HubKeys.frontState(tc).startsWith("Paused"), 2000, "and the Hub says so")
             keyClick(Qt.Key_Escape)
             tryVerify(() => game.activeFocus && recordOf(instance).frozen === false, 2000, "B resumes it")
         }
@@ -1131,7 +1130,7 @@ Item {
             verify(!find("overlayPowerConfirm").shown)
             verify(find("systemPanel").open, "the Hub stays open over the game")
             verify(find("systemPanel").onFirstTab, "on the Hub's first row again")
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "the focus is on Resume")
+            tryVerify(() => HubKeys.onFront(tc), 2000, "the focus is on Resume")
         }
 
         // The wake leaves the game frozen and sends no Thaw; Resume thaws it and gives it the focus back.
@@ -1140,7 +1139,7 @@ Item {
             wait(100)                                        // the sweep's turns: it must not thaw the game
             verify(recordOf(run.instance).frozen, "the wake thaws nothing")
             compare(Session.mockCalls(), callsBefore, "no Thaw before the player's Resume")
-            verify(find("systemPanel").open && find("quickMenuItem_resume").focused, "the Hub waits on Resume")
+            verify(find("systemPanel").open && HubKeys.onFront(tc), "the Hub waits on Resume")
             keyClick(Qt.Key_Return)                          // Resume
             tryVerify(() => run.app.activeFocus, 2000, "Resume gives the game the focus back")
             compare(Session.mockCalls(), callsBefore.concat(["thaw " + run.instance]))
@@ -1181,8 +1180,8 @@ Item {
             verify(!find("systemPanel").open)
             Session.mockSleep()
             tryVerify(() => find("systemPanel").open, 2000, "the Hub opens over the game")
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "on Resume")
-            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "the game card says Paused")
+            tryVerify(() => HubKeys.onFront(tc), 2000, "on Resume")
+            tryVerify(() => HubKeys.frontState(tc).startsWith("Paused"), 2000, "its row says Paused")
             compare(Session.mockCalls(), ["freeze " + run.instance], "no Freeze of the Hub's own on top")
             wakeAndResume(run, ["freeze " + run.instance])
         }
@@ -1195,7 +1194,7 @@ Item {
             openHubAndPause(run.instance)
             Session.mockSleep()
             keyClick(Qt.Key_Return)                          // Resume, as the system goes to sleep
-            tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000,
+            tryVerify(() => find("systemPanel").open && HubKeys.onFront(tc), 2000,
                       "the Hub is back over the game")
             verify(recordOf(run.instance).frozen)
             compare(Session.mockCalls(), ["freeze " + run.instance], "the Thaw did nothing")
@@ -1243,7 +1242,7 @@ Item {
             const run = steamGame(data.own)
             tryVerify(() => run.app.activeFocus, 2000)
             Session.mockSleep()
-            tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000, "the Hub opens over it, on Resume")
+            tryVerify(() => find("systemPanel").open && HubKeys.onFront(tc), 2000, "the Hub opens over it, on Resume")
             verify(recordOf(run.game).frozen && !recordOf(run.steam).frozen, "the game alone is frozen")
             verify(tc.shell.appFrozen(tc.shell.recordOf(run.app)), "its window is a paused game's")
             Session.mockWake()
@@ -1376,7 +1375,7 @@ Item {
                 run.app = steamWindow(run.game)
             Session.mockSleep()
             keyClick(Qt.Key_Escape)
-            tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000, "the Hub is back, on Resume")
+            tryVerify(() => find("systemPanel").open && HubKeys.onFront(tc), 2000, "the Hub is back, on Resume")
             verify(recordOf(run.game).frozen)
             Session.mockWake()
             keyClick(Qt.Key_Return)
@@ -1395,7 +1394,7 @@ Item {
             if (data.sleeps) {
                 Session.mockSleep()
                 keyClick(Qt.Key_Escape)
-                tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000, "the Hub is back")
+                tryVerify(() => find("systemPanel").open && HubKeys.onFront(tc), 2000, "the Hub is back")
                 Session.mockWake()
                 HubKeys.goTo(tc, "home")
                 keyClick(Qt.Key_Return)
@@ -1516,7 +1515,7 @@ Item {
             playRacer(pictureAppComponent)
             Session.mockSleep()
             Session.mockWake()
-            tryVerify(() => find("systemPanel").open && find("hubCardState").text.startsWith("Paused"), 2000)
+            tryVerify(() => find("systemPanel").open && HubKeys.frontState(tc).startsWith("Paused"), 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/hub-6-after-wake.png")
         }

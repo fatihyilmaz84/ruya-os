@@ -4,9 +4,8 @@ import RuyaShell
 import "support"
 import "HubKeys.js" as HubKeys
 
-// The Ruya Hub over an app and over Home (02 §1.6): what Guide opens, its Apps tab (the game card with Resume, Home | Close
-// game, the running strip) and its Settings & power tab. The frame, its tabs and their keys are tst_hub_frame's. Controller keys
-// only. Signs in as "Ada" (p2).
+// The Ruya Hub over an app and over Home (02 §1.6): what Guide opens, how it fits, and its Settings & power tab. The frame,
+// its tabs and their keys are tst_hub_frame's, the rows of the Apps tab tst_hub_apps'. Controller keys only. Signs in as "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -49,8 +48,7 @@ Item {
         }
     }
 
-    // The Hub alone, at the size Shell gives it in this window (u = height / 1080), over a paused game
-    // with a title that takes two lines.
+    // The Hub alone, at the size Shell gives it in this window (u = height / 1080), over a paused game.
     Component {
         id: menuComponent
         QuickMenu {
@@ -59,8 +57,9 @@ Item {
             marginX: 40
             marginY: 40
             open: true
-            app: ({ appId: "org.example.Racer", title: "Turbo Racer Championship Edition: The Long Road Home",
-                    picture: "", started: Date.now() / 1000 - 12 * 60, instance: "x", frozen: true })
+            hasApp: true
+            homeOffered: true
+            apps: [HubKeys.appRecord("org.example.Racer", "Turbo Racer", { front: true, frozen: true })]
         }
     }
 
@@ -158,14 +157,6 @@ Item {
             return find("systemPanel").currentKey
         }
 
-        // How far the name under the strip is from the centre of the focused tile (0 when it is under it).
-        function nameOffsetFrom(appId) {
-            const strip = find("hubRunningStrip")
-            const tile = find("quickMenuItem_to:" + appId)
-            const name = find("hubRunningName")
-            return Math.abs(name.mapToItem(strip, name.width / 2, 0).x - tile.mapToItem(strip, tile.width / 2, 0).x)
-        }
-
         function hintVerbs() {
             const bar = find("hintBar")
             const parts = []
@@ -179,90 +170,17 @@ Item {
 
         // ---- the rows, focus and Back --------------------------------------------------------------------
 
-        function test_quick_hub_order() {
-            start()
-            const games = threeGames()
-            openHub()
-            verify(!games.hopper.activeFocus)
-            const menu = find("systemPanel")
-            compare(menu.itemKeys, ["resume", "leave", "running"], "the game card, Home | Close game, the strip: three focus stops")
-            compare(find("hubRows").count, 3)
-            compare(focusedKey(), "resume")
-            verify(find("quickMenuItem_resume").focused, "the game card has the focus on every open")
-            compare(find("hubGameCard").title, "Pixel Hopper", "the game in front")
-            // Down reaches every row in that order, one key press each, each on its first control.
-            for (const key of ["home", "to:org.example.Racer"]) {
-                keyClick(Qt.Key_Down)
-                compare(focusedKey(), key)
-                verify(find("quickMenuItem_" + key).focused, key + " has the focus ring")
-                verify(find("systemActions").activeFocus)
-                if (key === "to:org.example.Racer") {
-                    verify(find("hubRunningName").visible)
-                    verify(nameOffsetFrom("org.example.Racer") < 2, "on the first focus the name is under the tile: " + nameOffsetFrom("org.example.Racer"))
-                }
-            }
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "to:org.example.Racer", "the last row stays")
-            // Back closes the Hub and gives the game its focus.
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => games.hopper.activeFocus && !menu.open, 2000, "Back leaves the Hub")
-            // The next open starts at the game card again.
-            openHub()
-            compare(focusedKey(), "resume")
-            verify(find("quickMenuItem_resume").focused)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => games.hopper.activeFocus, 2000)
-        }
-
         function test_guide_then_a_resumes_and_b_resumes() {
             start()
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
             keyClick(Qt.Key_Return)                          // Guide then A, as fast as a player presses them
-            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "A on the game card resumes")
+            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "A on its row resumes")
             openHub()
-            compare(focusedKey(), "resume")
+            compare(focusedKey(), "app:org.example.Racer")
             compare(hintVerbs(), "accept Resume")
             keyClick(Qt.Key_Escape)
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "B resumes")
-        }
-
-        function test_left_and_right_move_inside_a_row_and_stop_at_the_ends() {
-            start()
-            const games = threeGames()
-            openHub()
-            HubKeys.goTo(tc, "home")
-            keyClick(Qt.Key_Left)
-            compare(focusedKey(), "home", "Left at the start stays")
-            keyClick(Qt.Key_Right)
-            compare(focusedKey(), "closeGame")
-            verify(find("quickMenuItem_closeGame").focused && !find("quickMenuItem_home").focused)
-            keyClick(Qt.Key_Right)
-            compare(focusedKey(), "closeGame", "Right at the end stays")
-            verify(find("systemPanel").open, "Left/Right never close the Hub")
-            // The strip: Racer, then Puzzle, and it stops there.
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "to:org.example.Racer")
-            keyClick(Qt.Key_Right)
-            compare(focusedKey(), "to:org.example.Puzzle")
-            verify(find("quickMenuItem_to:org.example.Puzzle").focused && !find("quickMenuItem_to:org.example.Racer").focused)
-            keyClick(Qt.Key_Right)
-            compare(focusedKey(), "to:org.example.Puzzle", "the strip stops at its end")
-            compare(find("systemPanel").currentTab, "apps", "and no Left/Right in a row changes the tab")
-            // Up and Down again: each row kept its column while the Hub is open.
-            keyClick(Qt.Key_Up)
-            compare(focusedKey(), "closeGame")
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "to:org.example.Puzzle")
-            // A new open starts every row on its first control.
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => games.hopper.activeFocus, 2000)
-            openHub()
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "home")
-            keyClick(Qt.Key_Down)
-            compare(focusedKey(), "to:org.example.Racer")
-            keyClick(Qt.Key_Escape)
         }
 
         // The Apps tab does not scroll at the sizes a TV is driven at (100 % UI size).
@@ -281,7 +199,8 @@ Item {
             const menu = find("systemPanel")
             const list = find("hubRows")
             const panel = find("guidePanel")
-            compare(list.count, 3, "the full tab (a game, two others) is measured")
+            compare(list.count, 3, "a game and two others")
+            verify(menu.tab.list.footFixed && find("quickMenuItem_home"), "with Home under them")
             tryCompare(menu, "settled", true)
             allRowsBuilt(list)
             verify(list.contentHeight <= list.height + 0.5, "the rows fit: " + list.contentHeight + " in " + list.height)
@@ -345,89 +264,13 @@ Item {
             compare(menu.hasApp, false)
             compare(menu.itemKeys, [], "nothing runs: no rows")
             verify(find("hubAppsEmpty").visible, "the tab says so")
-            verify(!find("quickMenuItem_resume") && !find("hubGameCard"), "no game card")
-            verify(!find("quickMenuItem_home") && !find("quickMenuItem_closeGame"), "no Home | Close game")
-            verify(!find("quickMenuItem_running"), "no strip")
+            verify(!find("quickMenuItem_home"), "no Home")
             tryVerify(() => find("statusTray").visible, 2000, "the status tray is there")
             verify(find("hubTabBar").activeFocus, "the focus is on the tab bar")
             compare(hintVerbs(), "back Close")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !menu.open)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back returns to Play")
-        }
-
-        function test_a_game_behind_home_puts_the_strip_first() {
-            start()
-            const app = playRacer()
-            openHub()
-            HubKeys.goTo(tc, "home")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => !tc.shell.appOpen && !find("systemPanel").open, 2000, "Home")
-            openHub()
-            compare(find("systemPanel").itemKeys, ["running"])
-            compare(focusedKey(), "to:org.example.Racer", "the focus starts on the strip")
-            verify(find("quickMenuItem_to:org.example.Racer").focused)
-            verify(nameOffsetFrom("org.example.Racer") < 2, "the name is under the tile on the first open: " + nameOffsetFrom("org.example.Racer"))
-            // No picture in this library: the tile is the tint and the initial, as every AppArt without one.
-            const tile = find("quickMenuItem_to:org.example.Racer")
-            compare(findChild(tile, "hubRunningArt").picture, "")
-            tryVerify(() => findChild(tile, "artMonogram").visible, 2000, "the initial is drawn (once the Hub has started to fade in)")
-            compare(findChild(tile, "artMonogram").text, "T")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "A switches to it")
-        }
-
-        // ---- the running strip --------------------------------------------------------------------------
-
-        function test_running_apps_show_their_art_and_a_switches() {
-            Library.resetMockForTests("art:" + artFixtures)
-            start()
-            const games = threeGames()
-            openHub()
-            tryVerify(() => find("hubRunningStrip") !== null, 2000, "the strip is there with two other apps")
-            const strip = find("hubRunningStrip")
-            for (const id of ["org.example.Racer", "org.example.Puzzle"]) {
-                const item = Library.items.find(i => Library.sessionAppId(i.id) === id)
-                const art = findChild(find("quickMenuItem_to:" + id), "hubRunningArt")
-                verify(art, id + " has a tile")
-                verify(item.art.tile.length > 0)
-                compare(art.picture, item.art.tile, id + "'s tile shows its Library card art")
-                tryCompare(art, "imageStatus", Image.Ready)
-            }
-            verify(!find("hubRunningName").visible, "no name while the strip has no focus")
-            HubKeys.goTo(tc, "to:org.example.Racer")
-            const name = find("hubRunningName")
-            verify(name.visible, "the focused tile's name is under it")
-            compare(name.text, "Turbo Racer")
-            compare(find("quickMenuItem_to:org.example.Racer").Accessible.name, "Switch to Turbo Racer")
-            compare(hintVerbs(), "accept Switch|back Resume")
-            // The focused tile's scale and ring stay inside the strip's view (its clip would cut them off).
-            const view = findChild(strip, "hubRunningView")
-            const card = findChild(find("quickMenuItem_to:org.example.Racer"), "hubRunningTile")
-            tryCompare(card, "scale", Theme.focusScale)
-            const ring = findChild(find("quickMenuItem_to:org.example.Racer"), "hubRunningRing")
-            verify(ring.visible)
-            const topLeft = ring.mapToItem(view, 0, 0)
-            const bottomRight = ring.mapToItem(view, ring.width, ring.height)
-            verify(topLeft.x >= -0.5 && topLeft.y >= -0.5, "the ring starts inside the strip: " + topLeft.x + ", " + topLeft.y)
-            verify(bottomRight.x <= view.width + 0.5 && bottomRight.y <= view.height + 0.5,
-                   "and ends inside it: " + bottomRight.x + ", " + bottomRight.y + " of " + view.width + " x " + view.height)
-            keyClick(Qt.Key_Right)
-            compare(name.text, "Block Puzzle", "the name follows the focus")
-            const tile = find("quickMenuItem_to:org.example.Puzzle")
-            const centre = tile.mapToItem(strip, tile.width / 2, 0).x
-            tryVerify(() => Math.abs(name.mapToItem(strip, name.width / 2, 0).x - centre) < 2, 2000, "the name is under that tile")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => games.puzzle.activeFocus && !find("systemPanel").open, 2000, "A switches to Block Puzzle")
-        }
-
-        function test_the_strip_is_absent_with_one_app() {
-            start()
-            playRacer()
-            openHub()
-            compare(find("systemPanel").itemKeys, ["resume", "leave"])
-            verify(!find("quickMenuItem_running") && !find("hubRunningStrip"), "no strip when nothing else runs")
-            keyClick(Qt.Key_Escape)
         }
 
         // ---- the Settings & power tab -----------------------------------------------------------------------
@@ -517,10 +360,7 @@ Item {
             const games = threeGames()
             openHub()
             const menu = find("systemPanel")
-            const controls = []
-            for (const row of menu.itemKeys)
-                controls.push(...menu.tab.list.controlsOf(row))
-            compare(controls, ["resume", "home", "closeGame", "to:org.example.Racer", "to:org.example.Puzzle"],
+            compare(menu.itemKeys, ["app:org.example.Platformer", "app:org.example.Puzzle", "app:org.example.Racer", "home"],
                     "nothing else: no Recent, no tiles, no Display, no Switch profile, no Volume")
             for (const gone of ["quickTile_wifi", "quickTile_bluetooth", "quickTile_mute", "quickTile_mic",
                                 "quickMenuItem_panel:display", "quickMenuItem_switch", "quickMenuItem_close",
@@ -564,9 +404,7 @@ Item {
             compare(hintVerbs(), "accept Resume")
             HubKeys.goTo(tc, "home")
             compare(hintVerbs(), "accept Home|back Resume", "the hint names the button")
-            HubKeys.goTo(tc, "closeGame")
-            compare(hintVerbs(), "accept Close game|back Resume")
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            HubKeys.goTo(tc, "app:org.example.Racer")
             compare(hintVerbs(), "accept Switch|back Resume")
             keyClick(Qt.Key_Escape)
         }
@@ -595,87 +433,6 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
-        // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
-        // over an app; the row key stays `closeGame`.
-        function test_the_leave_pill_says_game_over_a_game() {
-            start()
-            playRacer()
-            verify(tc.shell.frontIsGame)
-            openHub()
-            HubKeys.goTo(tc, "closeGame")
-            compare(find("quickMenuItem_closeGame").label, "Close game")
-            compare(find("quickMenuItem_closeGame").Accessible.name, "Close game")
-            compare(hintVerbs(), "accept Close game|back Resume")
-            keyClick(Qt.Key_Escape)
-        }
-
-        // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana ekran" and is read whole.
-        // At every size: a label's width does not scale exactly with the unit.
-        function test_a_long_leave_label_is_read_whole_data() {
-            return [{ tag: "720 100", h: 720, scale: 100 }, { tag: "720 125", h: 720, scale: 125 },
-                    { tag: "1080 100", h: 1080, scale: 100 }, { tag: "1080 125", h: 1080, scale: 125 }]
-        }
-        function test_a_long_leave_label_is_read_whole(data) {
-            host.width = data.h * 16 / 9
-            host.height = data.h
-            Display.setUiScale(data.scale)
-            DeviceSettings.language = "tr"
-            start()
-            Session.launch("org.example.Player", "p2")
-            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
-            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
-            tc.shell.addApp(app, "p2")
-            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
-            openHub()
-            tryVerify(() => find("hubLeaveLabel_closeGame") !== null)
-            const close = find("hubLeaveLabel_closeGame")
-            compare(close.text, "Uygulamayı kapat")
-            const home = find("quickMenuItem_home")
-            const pill = find("quickMenuItem_closeGame")
-            const row = find("hubLeaveRow")
-            verify(!close.truncated && !find("hubLeaveLabel_home").truncated, "both are whole in the Hub's frame")
-            // The frame's 688 u have room for the label in its half (RUY-2033): the rule shows in a narrower row.
-            row.width = 568 * tc.shell.u
-            verify(!close.truncated)
-            verify(!find("hubLeaveLabel_home").truncated)
-            verify(pill.width > home.width)
-            fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, row.width, 1)
-            keyClick(Qt.Key_Escape)
-        }
-
-        // Neither label fits its half: neither pill takes from the other, and both elide.
-        function test_two_leave_labels_too_long_keep_their_halves() {
-            DeviceSettings.language = "tr"
-            start()
-            playRacer()
-            openHub()
-            tryVerify(() => find("hubLeaveLabel_closeGame") !== null)
-            const row = find("hubLeaveRow")
-            row.width = 260 * tc.shell.u
-            const half = (row.width - row.spacing) / 2
-            fuzzyCompare(find("quickMenuItem_home").width, half, 0.5)
-            fuzzyCompare(find("quickMenuItem_closeGame").width, half, 0.5)
-            verify(find("hubLeaveLabel_home").truncated)
-            verify(find("hubLeaveLabel_closeGame").truncated)
-            keyClick(Qt.Key_Escape)
-        }
-
-        function test_the_leave_pill_says_app_over_an_app() {
-            start()
-            Session.launch("org.example.Player", "p2")                   // a Library item of kind "app"
-            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
-            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
-            tc.shell.addApp(app, "p2")
-            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
-            verify(!tc.shell.frontIsGame)
-            openHub()
-            HubKeys.goTo(tc, "closeGame")
-            compare(find("quickMenuItem_closeGame").label, "Close app")
-            compare(find("quickMenuItem_closeGame").Accessible.name, "Close app")
-            compare(hintVerbs(), "accept Close app|back Resume")
-            keyClick(Qt.Key_Escape)
-        }
-
         // ---- the layout at large UI sizes, alone in its frame (RUY-401; from tst_hub_pause, RUY-2033) ------------------
 
         // The frame stays and the region scrolls (RUY-2033): at every UI size (u = the 1080p unit x the size) each row is seen whole
@@ -683,15 +440,13 @@ Item {
         function test_each_row_is_seen_whole_at_every_ui_size_data() {
             return [{ tag: "100 %", scale: 1 }, { tag: "125 %", scale: 1.25 }, { tag: "150 %", scale: 1.5 }, { tag: "200 %", scale: 2 }]
         }
+        // Over a paused game, with `others` running behind it.
         function hubAt(scale, others) {
             const u = scale                                   // 1080p: the unit is 1 at 100 %
-            const list = [{ appId: "org.example.A", title: "Alpha", picture: "", hasWindow: true },
-                          { appId: "org.example.B", title: "Beta", picture: "", hasWindow: true }]
             const menu = createTemporaryObject(menuComponent, bigHost, {
                 u: u, marginX: 54, marginY: 54, bottomReserve: (Theme.glyphSize + Theme.spaceM) * u,
-                app: ({ appId: "org.example.Racer", title: "Turbo Racer", picture: "", started: Date.now() / 1000 - 12 * 60,
-                        instance: "x", frozen: true }),
-                others: list.slice(0, others) })
+                apps: [HubKeys.appRecord("org.example.Racer", "Turbo Racer", { front: true, frozen: true })]
+                      .concat(["Alpha", "Beta"].slice(0, others).map(n => HubKeys.appRecord("org.example." + n, n, {}))) })
             verify(menu)
             menu.present()
             tryCompare(menu, "settled", true)
@@ -704,119 +459,29 @@ Item {
         function test_each_row_is_seen_whole_at_every_ui_size(data) {
             const menu = hubAt(data.scale, 2)
             const list = findChild(menu, "hubRows")
-            tryCompare(list, "count", 3)
-            for (const key of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_Up]) {
+            tryCompare(list, "count", menu.tab.list.footFixed ? 3 : 4)
+            const down = [Qt.Key_Down, Qt.Key_Down, Qt.Key_Down], up = [Qt.Key_Up, Qt.Key_Up, Qt.Key_Up]
+            for (const key of [...down, ...up]) {
                 tryVerify(() => wholeIn(list), 3000, menu.currentRow + " lies inside the region")
                 keyClick(key)
             }
-            compare(menu.currentRow, "resume")
-            tryVerify(() => wholeIn(list), 3000, "Resume again")
-            compare(findChild(menu, "hubCardArt").width, 256 * data.scale, "the art keeps its size")
-            tryCompare(findChild(menu, "hubRunningStrip"), "nameLine", 0, 2000, "the strip's name line has closed")
-            tryCompare(findChild(menu, "hubMoreBelow"), "needed", data.scale > 1.25, 2000, "what has no room scrolls")
+            compare(menu.currentRow, "app:org.example.Racer")
+            tryVerify(() => wholeIn(list), 3000, "the first row again")
+            compare(findChild(menu, "hubAppCover").width, 80 * data.scale, "the cover keeps its size")
+            tryCompare(findChild(menu, "hubMoreBelow"), "needed", data.scale > 1, 2000, "what has no room scrolls")
         }
 
-        // RUY-401: the line for the focused tile's name takes no height while the strip has no focus.
-        function test_the_name_line_is_closed_until_a_row_has_focus() {
-            const menu = createTemporaryObject(menuComponent, host, {
-                others: [{ appId: "org.example.A", title: "Alpha", picture: "", hasWindow: true },
-                         { appId: "org.example.B", title: "Beta", picture: "", hasWindow: true }] })
-            verify(menu)
-            menu.present()
-            tryCompare(menu, "settled", true)
-            tryVerify(() => findChild(menu, "hubRunningStrip") !== null, 2000)
-            const strip = findChild(menu, "hubRunningStrip")
-            compare(menu.currentKey, "resume", "the game card has the focus")
-            compare(strip.nameLine, 0)
-            compare(strip.height, strip.view.height, "no gap under the tiles")
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            compare(menu.currentRow, "running")
-            tryVerify(() => strip.nameLine > 0 && strip.nameLine === strip.nameFull, 2000, "the strip shows the name")
-            verify(findChild(menu, "hubRunningName").visible)
-            keyClick(Qt.Key_Up)
-            tryCompare(strip, "nameLine", 0, 2000)
-            keyClick(Qt.Key_Escape)
-        }
-
-        // RUY-401: Up from the strip into Home | Close game lands on the nearest column, not the remembered one:
-        // the leftmost tile on Home, the rightmost (of two or three) on Close game; with one app, Home. With
-        // two apps the rightmost tile is the middle slot of the three-slot grid (a tie of the half width).
-        function test_up_from_the_strip_lands_on_the_nearest_column_data() {
-            const rows = []
-            for (const scale of [0.667, 1, 1.5])
-                for (const n of [1, 2, 3])
-                    rows.push({ tag: n + " apps at u " + scale, scale: scale, n: n })
-            return rows
-        }
-        function test_up_from_the_strip_lands_on_the_nearest_column(data) {
-            const all = [{ appId: "org.example.A", title: "Alpha", picture: "", hasWindow: true },
-                         { appId: "org.example.B", title: "Beta", picture: "", hasWindow: true },
-                         { appId: "org.example.C", title: "Gamma", picture: "", hasWindow: true }]
-            const menu = createTemporaryObject(menuComponent, bigHost, {
-                u: data.scale, marginX: 54, marginY: 54, bottomReserve: (Theme.glyphSize + Theme.spaceM) * data.scale,
-                others: all.slice(0, data.n) })
-            verify(menu)
-            menu.present()
-            tryCompare(menu, "settled", true)
-            tryVerify(() => findChild(menu, "hubRunningStrip") !== null, 2000)
-            const last = "to:org.example." + "ABC"[data.n - 1]
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Right)                          // Close game is the remembered column
-            compare(menu.currentKey, "closeGame")
-            keyClick(Qt.Key_Down)
-            compare(menu.currentRow, "running")
-            compare(menu.currentKey, "to:org.example.A")
-            keyClick(Qt.Key_Up)
-            compare(menu.currentKey, "home", "the leftmost tile goes up to Home")
-            keyClick(Qt.Key_Down)
-            for (let i = 1; i < data.n; ++i)
-                keyClick(Qt.Key_Right)
-            compare(menu.currentKey, last)                  // the rightmost tile
-            keyClick(Qt.Key_Up)
-            compare(menu.currentKey, data.n === 1 ? "home" : "closeGame",
-                    data.n === 1 ? "the only tile is the leftmost" : "the rightmost tile goes up to Close game")
-            keyClick(Qt.Key_Escape)
-        }
-
-        // RUY-401: B still resumes, but the hint bar over the game card names Resume once.
-        function test_the_game_card_hint_lists_resume_once() {
+        // RUY-401: B still resumes, but the hint bar on the row of the app in front names Resume once.
+        function test_the_front_apps_hint_lists_resume_once() {
             const menu = createTemporaryObject(menuComponent, host)
             verify(menu)
             menu.present()
-            compare(menu.currentKey, "resume")
-            compare(menu.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text), ["accept Resume", "tabPrev_tabNext Tabs"])
+            compare(menu.currentKey, "app:org.example.Racer")
+            compare(menu.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text), ["accept Resume", "options Options", "tabPrev_tabNext Tabs"])
             let closed = 0
             menu.closeRequested.connect(() => ++closed)
             keyClick(Qt.Key_Escape)
             compare(closed, 1, "B still resumes")
-        }
-
-        // A two-line title over "Paused · 12 min" is taller than the art: the game card grows (T-471), so its text
-        // never runs into the next row (Home | Close game).
-        function test_a_long_title_and_paused_fit_in_the_header() {
-            const menu = createTemporaryObject(menuComponent, host)
-            verify(menu)
-            menu.present()
-            const card = findChild(menu, "hubGameCard")
-            verify(card, "the game card is the first row")
-            const info = findChild(menu, "hubCardInfo")
-            const title = findChild(menu, "hubCardTitle")
-            const state = findChild(menu, "hubCardState")
-            const art = findChild(menu, "hubCardArt")
-            tryVerify(() => title.lineCount === 2, 2000, "the title takes two lines")
-            compare(state.text, "Paused · 12 min")
-            tryVerify(() => info.height >= title.height + state.height, 2000, "the text is laid out")   // the Column lays out on the next polish
-            verify(card.height >= info.height + 2 * card.pad, "the card holds all of its text")
-            verify(card.height >= art.height + 2 * card.pad, "and its art")
-            verify(art.width > 200 * menu.u, "the art is larger than the old header's (200 u)")
-            tryVerify(() => findChild(menu, "quickMenuItem_leave") !== null, 2000, "the list has built its next row")
-            const next = findChild(menu, "quickMenuItem_leave")
-            // The panel centres itself again as its rows are built: compare both positions at the same moment.
-            tryVerify(() => menu.settled && next.mapToItem(menu, 0, 0).y >= state.mapToItem(menu, 0, state.height).y, 2000,
-                      "the state ends above Home | Close game")
-            verify(next.mapToItem(menu, 0, 0).y >= state.mapToItem(menu, 0, state.height).y,
-                   "the state ends above Home | Close game (" + state.mapToItem(menu, 0, state.height).y + " > " + next.mapToItem(menu, 0, 0).y + ")")
         }
 
         // ---- Screenshots (dev.ps1 shots) ------------------------------------------------------------------
@@ -829,12 +494,12 @@ Item {
             threeGames(pictureAppComponent)
             Batteries.mockPopulate()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000)
+            tryVerify(() => HubKeys.onFront(tc), 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/hub-1-over-game.png")
-            HubKeys.goTo(tc, "to:org.example.Puzzle")
+            HubKeys.goTo(tc, "app:org.example.Puzzle")
             wait(400)
-            grabImage(tc.shell).save(shotsDir + "/hub-2-strip.png")
+            grabImage(tc.shell).save(shotsDir + "/hub-2-another-app.png")
             HubKeys.goTo(tc, "performance:overlay")
             wait(400)
             grabImage(tc.shell).save(shotsDir + "/hub-4-performance.png")
@@ -843,27 +508,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-5-power-tab.png")
         }
 
-        // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana ekran".
-        function test_zz_screenshots_hub_200_tr() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            host.width = 1920
-            host.height = 1080
-            Display.setUiScale(200)
-            DeviceSettings.language = "tr"
-            start()
-            Session.launch("org.example.Player", "p2")
-            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
-            const app = createTemporaryObject(pictureAppComponent, host, { appId: "org.example.Player" })
-            tc.shell.addApp(app, "p2")
-            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
-            openHub()
-            tryCompare(find("systemPanel"), "settled", true)
-            wait(800)
-            grabImage(tc.shell).save(shotsDir + "/hub-8-200-tr-app.png")
-        }
-
-        // RUY-401: the Hub at 100 and 150 % (a game with two others, the strip's name open; at 150 % a game alone too).
+        // RUY-401: the Hub at 100 and 150 % (a game with two others, the focus on the last; at 150 % a game alone too).
         function test_zz_screenshots_hub_at_ui_sizes() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -875,29 +520,13 @@ Item {
                 const menu = hubAt(size.scale, size.others)
                 if (size.others > 0) {
                     keyClick(Qt.Key_Down)
-                    keyClick(Qt.Key_Down)                     // the strip: its name line is open
+                    keyClick(Qt.Key_Down)
                 }
                 wait(500)
                 grabImage(host).save(shotsDir + "/hub-6-ui-" + size.name + ".png")
                 menu.destroy()
             }
             bigHost.scale = 1
-        }
-
-        // A game behind Home, no pictures in the library: the strip's tile is the tint and the initial.
-        function test_zz_screenshots_hub_strip_without_art() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            start()
-            playRacer(pictureAppComponent)
-            openHub()
-            HubKeys.goTo(tc, "home")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => !tc.shell.appOpen && !find("systemPanel").open, 2000)
-            keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_to:org.example.Racer").focused, 2000)
-            wait(800)
-            grabImage(tc.shell).save(shotsDir + "/hub-7-strip-no-art.png")
         }
 
         function test_zz_screenshots_hub_without_an_app() {

@@ -264,7 +264,7 @@ Page {
     // The link row that took the focus last (Your copy, Games that use this copy): A opens the other game.
     property Item focusedLink: null
     readonly property bool linkFocused: focusedLink !== null && focusedLink.activeFocus
-    readonly property var stopHints: gearFocused ? [{ action: "accept", text: qsTr("Game options") }, { action: "back", text: qsTr("Back") }]
+    readonly property var stopHints: gearFocused ? [{ action: "accept", text: qsTr("App options") }, { action: "back", text: qsTr("Back") }]
          : linkFocused ? [{ action: "accept", text: qsTr("Open") }, { action: "back", text: qsTr("Back") }]
          : activitySection.block.activeFocus ? activitySection.block.hints
          : shotsSection.strip.activeFocus ? shotsSection.hints

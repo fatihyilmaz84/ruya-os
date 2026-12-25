@@ -247,7 +247,7 @@ Item {
             goHome()
             openPage({ id: tc.puzzle })
             compare(find("detailPrimary").text, "Resume")
-            compare(find("detail_close").text, "Close game")
+            compare(find("detail_close").text, "Close app")
             verify(find("detailRunning").visible, "the Running badge")
             compare(find("detailRunning").text, "Running")
             verify(!find("detailUninstall").visible, "no Uninstall… while it runs")
