@@ -979,9 +979,10 @@ profile_and_test_apps() {
 # matches, and moves the mark to it: what is waited for next must come later.
 wait_work() {
     local n=0 at
-    while :; do   # vmt-wait: RUY-2050 a counted poll
+    while :; do
         at="$(tail -n +"$((work_mark + 1))" "$work/work.log" | grep -a -n -E "work-probe: .*$2" | head -1 | cut -d: -f1)"
         [ -n "$at" ] && break
+        # vmt-wait: RUY-2050 a counted poll
         [ "$n" -ge "$3" ] && { bad "$1: not within $3 s; the shell's last word: $(grep -a "work-probe: " "$work/work.log" | tail -1)"; return 1; }
         sleep 1; n=$((n + 1))
     done
