@@ -511,7 +511,8 @@ KBD_NODE, BTN_NODE, ROOT_NODE, OWN_NODE = ("/dev/input/event%d" % n for n in (40
 
 def power_world(**broken):
     world = {"own": OWN_NODE, "own tags": {"power-switch", "uaccess"}, "takes": {OWN_NODE, ROOT_NODE}, "props": {}, "tags": {},
-             "refused": None, "inhibits": True, "origin": "foreign", "deaf to": None, "going": "b false"}
+             "refused": None, "inhibits": True, "origin": "foreign", "deaf to": None, "going": "b false",
+             "stuck": None}
     world.update(broken)
     return world
 
@@ -527,9 +528,14 @@ def run_power(world):
                 KBD_NODE if kind == "keyboard" else BTN_NODE
 
         def press(self):
+            if self.node is None:
+                raise OSError("no device")
+            if self.node == world["stuck"]:
+                return False
             pressed.append((self.node, inhibited[0]))
             if self.node in world["takes"]:
                 journal.extend(t for t in probe.LOGIND_TAKES[:1 if self.kind == "keyboard" else 3] if t != world["deaf to"])
+            return True
 
         def close(self):
             pass
@@ -586,6 +592,8 @@ for case, broken, needle in (
         ("there is no power button", {"own": None}, "FAIL: the console's own power button None"),
         ("the profile cannot make the buttons", {"refused": ("buttons", "ruya-p1")}, "FAIL: ruya-p1 could not make a uinput buttons"),
         ("root's buttons cannot be made", {"refused": ("buttons", None)}, "FAIL: logind does not open root's own buttons"),
+        ("a foreign keyboard's keys are never pressed", {"stuck": KBD_NODE}, "FAIL: the keys of " + KBD_NODE + " were not pressed"),
+        ("root's keys are never pressed", {"stuck": ROOT_NODE}, "FAIL: the keys of " + ROOT_NODE + " were not pressed"),
         ("a foreign keyboard keeps ID_INPUT_KEY", {"props": {KBD_NODE: {"ID_INPUT_KEY": "1"}}}, "FAIL: add: the foreign keyboard"),
         ("foreign buttons keep ID_INPUT_SWITCH", {"props": {BTN_NODE: {"ID_INPUT_SWITCH": "1"}}}, "FAIL: add: the foreign buttons"),
         ("foreign buttons had the tag at change", {"tags": {(BTN_NODE, "change"): {"power-switch"}}}, "FAIL: change: the foreign buttons"),

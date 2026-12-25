@@ -1561,8 +1561,11 @@ class HeldDevice:
 
     def press(self):
         """Every key and switch once; back when the kernel has them."""
-        self.proc.stdin.write("press\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write("press\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            return False
         return self.proc.stdout.readline().strip() == "sent"
 
     def close(self):
@@ -1657,6 +1660,10 @@ def check_power_keys(expect, user):
         clean = clean and bool(cond)
         expect(cond, good, wrong)
 
+    def press(d):
+        if not d.press():
+            judge(False, "", f"the keys of {d.node} were not pressed: the counts below prove nothing")
+
     held, guard = [], None
     try:
         for kind in ("keyboard", "buttons"):
@@ -1681,6 +1688,8 @@ def check_power_keys(expect, user):
         seen = control.node and wait_for(lambda: logind_holds(control.node), 5)
         judge(seen, f"logind opens the same buttons when root vouches for them ({control.node})",
               f"logind does not open root's own buttons ({control.said!r}): the checks on the foreign ones prove nothing")
+        if not control.node:
+            return
         for d in foreign:
             judge(not logind_holds(d.node), f"logind does not open the foreign {d.node}", f"logind holds the foreign {d.node} open")
         for inhibited in (True, False):
@@ -1692,15 +1701,15 @@ def check_power_keys(expect, user):
                 freed = wait_for(lambda: "handle-power-key" not in logind_property("BlockInhibited"), 5)
                 expect(freed, "the inhibitor is gone", "handle-power-key is still inhibited: the second round proves less")
                 for d in foreign:
-                    d.press()
+                    press(d)
             guard = KeysInhibited()
             if not guard.up():
                 expect(False, "", f"logind is not inhibited ({logind_property('BlockInhibited')}): no key pressed")
                 return
             if inhibited:
                 for d in foreign:
-                    d.press()
-            control.press()
+                    press(d)
+            press(control)
             want = 1 if inhibited else 2
             wait_for(lambda: all(n >= want for n in taken().values()), 5)
             for text, n in taken().items():
