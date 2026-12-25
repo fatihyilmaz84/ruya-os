@@ -851,10 +851,9 @@ impl<P: PipeWire> Audio<P> {
     }
 
     /// Whether there is anything to try with these outputs: the sound, on `live`, is not where it
-    /// belongs. With no output that can be used, any that gives sound at all will do.
+    /// belongs.
     fn misplaced(&self, outputs: &[Output], live: Option<&str>) -> bool {
-        let target = self.target();
-        let there = live.is_some() && (target.is_none() || live == target);
+        let there = live.is_some() && live == self.target();
         !there && !outputs.is_empty()
     }
 
@@ -925,10 +924,8 @@ impl<P: PipeWire> Audio<P> {
     /// The change on trial goes back to the wanted output. The first reason counts.
     fn leave(&mut self, how: Ended) {
         let end = self.now() + LEAVE;
-        if let Some(trial) = self.trial.as_mut().filter(|t| t.leaving.is_none()) {
-            trial.leaving = Some((how, end));
-            // The player made the change, so the way back is tried whatever was given up before.
-            self.tries.clear();
+        if let Some(trial) = &mut self.trial {
+            trial.leaving.get_or_insert((how, end));
         }
     }
 
@@ -1027,6 +1024,7 @@ impl<P: PipeWire> Audio<P> {
             Err(_) if out.node.is_none() => return Status::Inactive,
             Err(_) => return Status::Failed,
         };
+        // The player's own change: whatever was given up before is tried again, the way back too.
         self.tries.clear();
         self.trial = Some(Trial {
             output: out.id,
@@ -1107,7 +1105,6 @@ impl<P: PipeWire> Audio<P> {
             && self.remember(&id) == Status::Ok;
         if kept {
             self.trial = None;
-            self.tries.clear();
             self.want(id);
             self.ended = Some(Ended::Kept);
             return Status::Ok;
@@ -3129,8 +3126,8 @@ mod tests {
     #[test]
     fn an_output_that_appears_anew_or_is_chosen_begins_the_tries_again() {
         let dir = tempfile::tempdir().unwrap();
-        // Its port, its card, the player.
-        for how in 0..3 {
+        // Its port, its card, the player: on trial, in use already, the table's pick again.
+        for how in 0..5 {
             let (mut a, _time) = given_up(dir.path());
             match how {
                 0 => {
@@ -3143,11 +3140,16 @@ mod tests {
                     card_comes_back(&mut a, "hdmi", "tv");
                     a.refresh().unwrap();
                 }
-                _ => {
+                2 | 3 => {
+                    if how == 3 {
+                        card_comes_back(&mut a, "analog", "spk");
+                        a.refresh().unwrap();
+                    }
                     a.choose("card:spk");
                     card_comes_back(&mut a, "hdmi", "tv");
                     a.refresh().unwrap();
                 }
+                _ => assert_eq!(a.reset_choice(), Status::Ok),
             }
             assert_eq!(in_use(&a), ["card:spk"], "{how}");
         }
@@ -3664,5 +3666,17 @@ mod tests {
         assert_eq!(a.take_ended(), Some(Ended::Reverted));
         assert_eq!(in_use(&a), ["card:spk"]);
         assert_eq!(a.set_output("card:hp"), Status::Ok);
+    }
+
+    #[test]
+    fn asked_again_a_refused_way_back_is_tried_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = dell(dir.path());
+        let _time = clock(&mut a);
+        a.set_output("card:tv");
+        a.pw.refuse = 1;
+        assert_eq!(a.revert_output(false), Status::Failed);
+        assert_eq!(a.revert_output(false), Status::Ok);
+        assert_eq!(in_use(&a), ["card:spk"]);
     }
 }
