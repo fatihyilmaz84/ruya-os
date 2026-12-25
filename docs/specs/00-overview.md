@@ -1544,6 +1544,7 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 | `AddLocation(volume s, owner s, args a{sv}) -> (s, location s, job s)`; `job` "" when there is nothing to check | `not-found`, `unsupported`, `read-only`, `twin`, `no-space`, `limit-reached`, `busy` |
 | `RemoveLocation(location s, args a{sv}) -> s` | `not-found`, `busy` |
 | `Move(filter a{sv}, location s, owner s, args a{sv}) -> (s, job s)`; `filter` is ManageList's, resolved once at the start | `not-found`, `unavailable`, `read-only`, `busy` |
+| `CountMove(filter a{sv}, location s) -> (s, entries u, bytes t, away u, readonly u, from s)`: what that Move would take. *Built (RUY-2290)* | `not-found`, `unavailable`, `read-only` |
 
 - `internal` is a valid target of Move and not of RemoveLocation.
 - Location record: add `read_only` b.
@@ -1551,12 +1552,16 @@ Consequences: exFAT, FAT and NTFS drives only. Whoever holds the drive can chang
 - Job record: kinds `rom-move` and `rom-check`; add `moved` u and `bytes_moved` t, 0 for other kinds. *Built (RUY-2277) for `rom-move`:* its phase is `copy` from start to end, its title the location's label ("" for `internal` and for a drive without one fit to show), and a byte counts half when it is copied and half when it is read back. *Built (RUY-2289) for `rom-check`:* phase `scan` from start to end, with `rate_bps` and `eta_s`; `bytes_total` is what lies in the sets' folders; it counts in `added`, `bytes_added`, `duplicates` and `problems`. What moved or was filed is written to the job table with every batch, so an `interrupted` job counts it too; the counts are 0 while it runs, as an import's. A refused game is one of JobProblems (GameData1.xml, Move, lists the codes). A job whose thread panics ends `failed`, `interrupted`, an import's too.
 - Every job record has `location` s, where the games go: `internal` or an id of ListLocations, opaque. The title is for showing only and never identifies the target. Both doors serve it.
 - New signal `LocationsChanged()`, to ruya-platform too. *Built (RUY-2234) with `read_only`:* sent when a location's `present` or `read_only` changed; also when one is added or removed (RUY-2235), and passed on to the admitted managers, who also hear it when GameData1 started again (a drive that left meanwhile is no change to it).
-- Platform1.RomsManage: `Move(filter a{sv}, location s)`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
+- Platform1.RomsManage: `Move(filter a{sv}, location s, args a{sv})`, `AddLocation(args a{sv})`, `RemoveLocation(location s, args a{sv})`, each `-> (s, request s)`, admin only. No path, volume or UUID crosses that door.
 - OpenRom starts to return `unavailable`.
 - *Accepted (architect, 2026-12-25), the apps' side:*
   - OpenRom answers `unavailable` for any id the app may open, whichever grant allows it, and `not-allowed` for every id without one. *Built (RUY-2239).*
   - No signal tells a reading app that `available` changed; it lists again when it shows its list, on Resume and after `unavailable`. *Built (RUY-2239).*
-  - RomsManage.Move takes `args a{sv}` too. `read-only` joins the door's statuses for Move. AddLocation's refusals stay in the shell; the app hears `failed`. GameData1 gains `CountMove`, for the shell's card. The three requests are served together with their cards. *Planned (RUY-2290).*
+  - RomsManage.Move takes `args a{sv}` too. `read-only` joins the door's statuses for Move. AddLocation's refusals stay in the shell; the app hears `failed`. GameData1 gains `CountMove`, for the shell's card. The three requests are served together with their cards.
+    - *Built (RUY-2290), the services' half:* CountMove. `entries` and `bytes` are the games a Move would take and leave out what is at the target already; `away` counts the ones no connected drive has and `readonly` those on a drive that cannot be written to, which are in neither; `from` is the one location all of `entries` are at, "" for several or none. It opens no drive and is never `busy`. `bytes` is no measure of the room a drive needs (clusters, folders). With `entries` 0 and some `away` or `readonly` the shell opens no card and the app hears `unavailable`.
+    - *Built (RUY-2290), the services' half:* the door's rules for the three requests. They are for an admin, and an admin's request (Delete too) ends `not-allowed` when the profile is no admin any more before the shell has answered; like a `cancelled`, that does not prove that nothing ran.
+    - *Planned (RUY-2290):* the shell's cards. Until they are in, ruya-platform publishes none of the three members and a call is `UnknownMethod`.
+    - *Planned (RUY-2307, 6c):* GameData1.Move itself refuses a move of an open game and one the target has no room for, before any Move card ships.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
