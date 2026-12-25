@@ -268,15 +268,13 @@ pub fn sweep<C: SetFolders>(
         return swept;
     }
     let mut all_done = true;
-    let mut moved_in: BTreeSet<&str> = BTreeSet::new();
+    let mut changed_in: BTreeSet<&str> = BTreeSet::new();
     for s in &sets {
         if let Some(from) = &s.from {
             let Some(index) = index else { continue };
+            changed_in.extend([from.as_str(), s.dir.as_str()]);
             match sweep_move(fs, index, from, s) {
-                Ok(Settled::Moved) => {
-                    swept.moved += 1;
-                    moved_in.extend([from.as_str(), s.dir.as_str()]);
-                }
+                Ok(Settled::Moved) => swept.moved += 1,
                 Ok(Settled::Removed) => swept.unlisted += 1,
                 Err(why) => {
                     eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
@@ -285,6 +283,7 @@ pub fn sweep<C: SetFolders>(
             }
             continue;
         }
+        changed_in.insert(&s.dir);
         match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
             Ok(()) => swept.named += 1,
             Err(e) => {
@@ -304,15 +303,16 @@ pub fn sweep<C: SetFolders>(
             }
         }
     }
-    if !moved_in.is_empty() {
-        if let Err(e) = fs.flush_moves(&moved_in) {
-            eprintln!("ruya-gamedata: sweep: the moved sets' folders are not flushed: {e}");
+    if !changed_in.is_empty() {
+        // Before the plan forgets them: a removed folder a power cut brought back would stay for ever.
+        if let Err(e) = fs.flush_moves(&changed_in) {
+            eprintln!("ruya-gamedata: sweep: the sets' folders are not flushed: {e}");
             all_done = false;
         }
     }
     if index.is_none() {
         eprintln!(
-            "ruya-gamedata: the index did not read cleanly: {PENDING_FILE} is kept, no set folder is removed"
+            "ruya-gamedata: the index did not read cleanly or is not flushed: {PENDING_FILE} is kept, no set folder is removed"
         );
         swept.kept = true;
     } else if all_done {
