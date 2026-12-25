@@ -162,7 +162,7 @@ QtObject {
 
     // A whole that waits with no window left runs on (above). Not while a window's app is unknown: it may be the game's.
     function runWindowless() {
-        if (profile === "" || windows.includes(""))
+        if (windows.includes(""))
             return
         for (const all of asked) {
             const parts = Session.running.filter(r => whole(r.instance) === all)

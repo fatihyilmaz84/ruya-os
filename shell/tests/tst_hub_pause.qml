@@ -1193,6 +1193,20 @@ Item {
             compare(Session.mockCalls(), ["freeze " + instance])
         }
 
+        // Signed out its window is not the shell's to show, but the game still has one: it waits on.
+        function test_a_game_paused_behind_home_waits_through_a_sign_out() {
+            start()
+            const run = racerFrozenBehindHome()
+            const calls = Session.mockCalls()
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signInAda()
+            tryVerify(() => tc.shell.shownApps.length === 1, 2000, "its window is back behind Home")
+            wait(100)
+            verify(recordOf(run.instance).frozen, "the game is still paused")
+            compare(Session.mockCalls().filter(c => c.startsWith("thaw")), calls.filter(c => c.startsWith("thaw")))
+        }
+
         // ADR-051: what the sleep froze waits for the player, also with no window; its card and "Switch to" resume it.
         function test_a_starting_game_that_slept_before_its_window_came_resumes_data() {
             return [{ tag: "card", resume: () => tc.shell.launchApp("org.example.Puzzle", "Block Puzzle", "") },
@@ -1209,7 +1223,11 @@ Item {
             tryVerify(() => recordOf(instance).frozenBy === "sleep", 2000)
             Session.mockWake()
             wait(100)
-            compare(Session.mockCalls(), ["freeze " + instance], "the wake thaws nothing")
+            launchOther("org.example.Painter", "Painter")
+            const other = windowComes("org.example.Painter")
+            tryVerify(() => other.activeFocus, 2000)
+            wait(100)
+            compare(Session.mockCalls(), ["freeze " + instance], "neither the wake nor another app's window thaws it")
             data.resume()
             tryVerify(() => recordOf(instance).frozen === false, 2000, "the player's act does")
             compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
