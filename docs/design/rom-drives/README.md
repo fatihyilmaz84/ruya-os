@@ -101,6 +101,7 @@ drive name is "the drive". In Turkish a drive name never takes a suffix: "SANDIS
 | `name-not-allowed` | A file name can't be used on a drive. | Dosya adı bir sürücüde kullanılamaz. |
 | `source-changed` | Its files changed since it was added. Delete it, then import it again. | Eklendiğinden beri dosyaları değişmiş. Silip yeniden içe aktarın. |
 | `changed` | This game was changed meanwhile. Try again. | Bu oyun bu sırada değişti. Yeniden deneyin. |
+| `in-use` | *No words yet* (RUY-2307): it was opened while the others moved, so it stayed. | |
 | `copy-failed` | It could not be copied. Try again. | Kopyalanamadı. Yeniden deneyin. |
 | `drive-gone` | The drive was unplugged. | Sürücünün bağlantısı kesildi. |
 | `drive-read-only` | The drive can't be written to. | Sürücüye yazılamıyor. |
@@ -153,7 +154,7 @@ SANDISK sürücüsünde değil." (Delete works then).
 
 Contract:
 
-- `CountMove` (RUY-2290, built) has `from` (one location, or several) for "from this console", and its `entries` and
+- `CountMove` (RUY-2290, RUY-2307, built) has `need`, the room to compare with a location's `free`, and `from` (one location, or several) for "from this console", and its `entries` and
   `bytes` leave out the games counted in `away`, as the boards assume. It also counts `readonly`, the games on a drive
   that cannot be written to, and `away` has those whose folder is gone from a connected drive: no board has words for either.
 - `ShowImport` (RUY-2058) must also open the result of a move or a check: an app never gets `JobProblems`.

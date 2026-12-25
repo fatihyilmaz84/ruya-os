@@ -22,6 +22,7 @@ use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
 use ruya_gamedata::location_changes::{add, candidate};
 use ruya_gamedata::locations::{look, DriveSource, EntryDoors, OpenDrive, HOME, MARKER};
 use ruya_gamedata::manage::delete;
+use ruya_gamedata::room::{need, Disk, CONSOLE};
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
 use ruya_jobs::table::TableFile;
@@ -46,7 +47,10 @@ impl DriveSource for Folders {
         Ok(OpenDrive {
             mount: root.unique_mount_id()?,
             read_only: false,
-            largest_file: u64::MAX,
+            disk: Disk {
+                block: root.space()?.block,
+                largest_file: u64::MAX,
+            },
             root,
         })
     }
@@ -118,11 +122,11 @@ fn refused_with(folder: &str) {
     let shared = collection();
     look(&shared, &doors.drives, &mut store, &|_| ());
     assert!(attached(&shared));
-    let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
+    let opened = shared.open_entry(&doors, GAME, None).map(|fds| fds.len());
     assert_eq!(opened, Ok(1), "all on one mount");
 
     bind(&media, folder);
-    let opened = shared.open_entry(&doors, GAME).map(|fds| fds.len());
+    let opened = shared.open_entry(&doors, GAME, None).map(|fds| fds.len());
     assert_eq!(opened, Err(Status::Failed), "a member below another mount");
     let again = collection();
     look(&again, &doors.drives, &mut store, &|_| ());
@@ -314,6 +318,120 @@ fn a_drive_empties_its_write_cache_before_the_index_and_the_plan() {
         assert_eq!(at_index.len(), 1);
         assert!(before < at_index[0], "{make}: the rename");
         assert!(at_index[0] < at_plan, "{make}: the removal");
+    }
+}
+
+/// What a move of `count` games with files of `sizes` asks for at `home`, and what they then take there. They are removed
+/// again.
+fn need_and_use(home: &Path, count: usize, sizes: &[u64]) -> (u64, u64) {
+    // A set of more than one file begins with its cue sheet.
+    let name = |n: usize| match (n, sizes.len()) {
+        (0, 1) => "a.nes".to_owned(),
+        (0, _) => "a.cue".to_owned(),
+        (n, _) => format!("a (track {n:03}).bin"),
+    };
+    let files: Vec<String> = (0..sizes.len()).map(name).collect();
+    let sha1 = "0".repeat(40);
+    let member = |(name, size): (&String, &u64)| {
+        format!(r#"{{"name": "{name}", "size": {size}, "sha1": "{sha1}"}}"#)
+    };
+    let members: Vec<String> = files.iter().zip(sizes).map(member).collect();
+    let id = |n: usize| format!("{n:032x}");
+    let primary = usize::from(sizes.len() > 1);
+    let entry = |n: usize| {
+        let (id, members) = (id(n), members.join(","));
+        format!(
+            r#"{{"id": "{id}", "system": "nes", "title": "A", "added": 1, "discs": 1, "primary": {primary}, "members": [{members}]}}"#
+        )
+    };
+    let entries: Vec<String> = (0..count).map(entry).collect();
+    let index = format!(r#"{{"version": 1, "entries": [{}]}}"#, entries.join(","));
+    let (index, left_out) = Index::parse(&index, &systems()).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+
+    let drive = Dir::open(home).unwrap();
+    let before = drive.space().unwrap();
+    let disk = Disk {
+        block: before.block,
+        largest_file: u64::from(u32::MAX),
+    };
+    for n in 0..count {
+        let set = home.join("nes").join(id(n));
+        std::fs::create_dir_all(&set).unwrap();
+        for (name, size) in files.iter().zip(sizes) {
+            std::fs::write(set.join(name), vec![1; *size as usize]).unwrap();
+        }
+    }
+    assert!(Command::new("sync").status().unwrap().success());
+    let used = before.free - drive.space().unwrap().free;
+    std::fs::remove_dir_all(home.join("nes")).unwrap();
+    assert!(Command::new("sync").status().unwrap().success());
+    (need(index.all(), Some(disk)), used)
+}
+
+/// RUY-2307: `room::need` is never less than what the games take on a real drive, and not much more, for the file
+/// systems and clusters locations are on and for the console's own, whose block is [`CONSOLE`]'s: many small games on the largest clusters, a set of many files, one
+/// game. What the file system says is the cluster it was made with. As above only for root, and where the
+/// program that makes it is.
+#[test]
+fn the_room_a_move_asks_for_is_what_a_drive_uses() {
+    let formats: [(&str, &[&str], u64); 7] = [
+        ("mkfs.xfs", &["-q"], CONSOLE.block),
+        ("mkfs.exfat", &["-c", "128K"], 128 << 10),
+        ("mkfs.exfat", &["-c", "4K"], 4 << 10),
+        ("mkfs.vfat", &["-F", "32", "-s", "128"], 64 << 10),
+        ("mkfs.vfat", &["-F", "32", "-s", "8"], 4 << 10),
+        ("mkfs.ntfs", &["-F", "-Q", "-c", "4096"], 4 << 10),
+        ("mkfs.ntfs", &["-F", "-Q", "-c", "65536"], 64 << 10),
+    ];
+    let hundred = [5000; 100];
+    let games: [(usize, &[u64]); 4] = [
+        (600, &[40_000]),
+        (20, &hundred),
+        (1, &[1]),
+        (40, &[1, 70_000]),
+    ];
+    for (make, options, cluster) in formats {
+        let what = format!("{make} {options:?}");
+        let tmp = tempfile::tempdir().unwrap();
+        let (image, at) = (tmp.path().join("image"), tmp.path().join("at"));
+        std::fs::create_dir(&at).unwrap();
+        // Holes: only what is written takes room here.
+        let file = std::fs::File::create(&image).unwrap();
+        file.set_len(5 << 30).unwrap();
+        let (image, at) = (image.to_str().unwrap(), at.to_str().unwrap());
+        let made = run(make, &[options, &[image]].concat());
+        if made.is_none() {
+            eprintln!("{what}: not made here: not run");
+            continue;
+        }
+        for (count, sizes) in games {
+            // Mounted for each: XFS gives the room of what was removed back later, at the latest when it is unmounted.
+            if run("mount", &["-o", "loop", image, at]).is_none() {
+                eprintln!("{what}: not mounted here: not run");
+                break;
+            }
+            let measured = std::panic::catch_unwind(|| {
+                let home = Path::new(at).join(HOME);
+                std::fs::create_dir_all(&home).unwrap();
+                let block = Dir::open(&home).unwrap().space().unwrap().block;
+                (block, need_and_use(&home, count, sizes))
+            });
+            unmount(Path::new(at));
+            let (block, (need, used)) = measured.unwrap();
+            assert_eq!(block, cluster, "{what}");
+            eprintln!("{what}: {count} games: need {need}, used {used}");
+            assert!(need >= used, "{what}: {count} games: {need} for {used}");
+            // NTFS has a short folder and a very short file in its table of files and gives them no cluster; XFS
+            // has a short folder in its inode.
+            let short = if matches!(make, "mkfs.ntfs" | "mkfs.xfs") {
+                2 * count as u64
+            } else {
+                0
+            };
+            let most = used + used * 3 / 10 + (24 + short) * block;
+            assert!(need <= most, "{what}: {count} games: {need} for {used}");
+        }
     }
 }
 
