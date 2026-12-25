@@ -125,7 +125,8 @@ flatpak override --system --env=SDL_VIDEODRIVER=dummy --env=SDL_AUDIODRIVER=dumm
 rm -rf "/var/home/$user/.var/app/$app"
 
 : > "$work/signals.log"
-busctl --system --json=short monitor "$svc" >> "$work/signals.log" 2>&1 &
+# Signals only: ruya-session also calls Saves1.AppStarted, before the app starts (RUY-2281).
+busctl --system --json=short monitor --match "type='signal',path='$path',interface='$ifc'" >> "$work/signals.log" 2>&1 &
 mon=$!
 sleep 2
 

@@ -611,6 +611,9 @@ try {
     $orderWarn = @(Get-QueueOrderWarnings $defaultChecks $Scripts)
     if ($orderWarn) { $problems.Add("vm-queue.ps1's default queue puts a check that needs a profile after one that signs out: $($orderWarn -join ' | ')") }
     foreach ($d in $defaultChecks) { if ($script:VmManualChecks.ContainsKey($d)) { $problems.Add("vm-queue.ps1's default queue lists '$d', which needs a person or a machine the queue lacks") } }
+    # `display` leaves its app open on purpose; the checks after it need a console on which nothing runs (RUY-2281).
+    $displayAt = [array]::IndexOf($defaultChecks, "vm-session-check.sh display")
+    if ($displayAt -ge 0 -and $defaultChecks[$displayAt + 1] -ne "vm-session-check.sh display-clean") { $problems.Add("vm-queue.ps1's default queue does not run 'vm-session-check.sh display-clean' right after 'display': its app would run on under the checks after it") }
     if ($defaultChecks.Count -lt 10 -or ($needing -join "|") -ne ($wantNeeding -join "|")) { $problems.Add("vm-queue.ps1 default checks ($($defaultChecks.Count)): those that sign a profile in are '$($needing -join ' | ')', want '$($wantNeeding -join ' | ')'") }
     # The dispatch reader on one fixture per shape (RUY-890): the canonical forms are read, every other
     # top-level mention of $1 (or of a name assigned from it) fails, never counts as single-mode.
