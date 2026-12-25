@@ -1,6 +1,6 @@
 //! What a change plans and what the start-up sweep takes back (ADR-048 A11 point 4; split from
 //! `mover.rs`, RUY-1809): the sets of `pending.json` ([`PendingSet`], [`Plan`]), the sweep that
-//! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. An import
+//! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. A set that moves between the console and a drive is planned at both (`relocate.rs`). An import
 //! (`mover::import`), Delete (`manage.rs`) and SetSystem (`set_system.rs`) write their plan here
 //! before they touch a folder.
 //!
@@ -12,7 +12,8 @@
 //! it, always from what was read under that same lock. Two read it without: `drive_sets::planned_at` and
 //! `drive_sets::settle`, which must not hold up an import while they work on a drive. That is safe: the
 //! file is replaced whole, so they read one state of it, and only a change that holds
-//! `Shared::placing`, as `settle`'s caller does, adds or drops a set of a location the index has; what others write
+//! `Shared::placing`, as `settle`'s caller does, adds or drops a set of a location the index has (a move adds
+//! those it is about to copy without it, and `Shared::copy_guard` has `settle` pass them over); what others write
 //! meanwhile (an import's own sets) keeps those as they are. `planned_at` only decides whether to take
 //! `placing`; `settle` reads the plan again under it. To drop what is settled the plan is read anew under
 //! `job` (`Shared::try_job`).

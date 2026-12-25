@@ -440,9 +440,10 @@ move_plan() { [ ! -e "$1/pending.json" ] || { [ ! -e "$2/pending.json" ] && mv "
 backup_index() {
     planted=1
     index_kept && return
+    # The service is stopped before anything: a plan or an index it wrote in between would not be in the backup.
     # Its plan (what a change left to do) goes first: carried out by a planted index it would remove real games. What
     # makes the backup whole comes last, at once.
-    private_dir "$index_backup" && move_plan "$state" "$index_backup" \
+    systemctl stop "$unit" && private_dir "$index_backup" && move_plan "$state" "$index_backup" \
         && if [ -f "$index" ]; then cp -p "$index" "$index_backup/index.new" && mv "$index_backup/index.new" "$index_backup/index.json"
         else : > "$index_backup/none"; fi \
         || { echo "FAIL: cannot keep $index and $state/pending.json in $index_backup: nothing is planted"; exit 1; }

@@ -2455,6 +2455,21 @@ mod tests {
         }
     }
 
+    /// The renames at the target are not flushed: the index does not name them, and the games stay.
+    #[test]
+    fn a_target_that_is_not_flushed_does_not_have_the_games() {
+        let mut b = Bench::at(STICK);
+        let (headed, small) = (b.headed.clone(), b.small.clone());
+        b.w.fs.fail_next_flush(1);
+        let (ended, told) = b.run(&[&headed, &small], None);
+        let why = |id: &str| (id.to_owned(), "copy-failed", String::new());
+        assert_eq!(
+            (ended, refused(&told)),
+            (Ended::Done, vec![why(&headed), why(&small)])
+        );
+        assert_eq!(b.whole("not flushed")[&small].as_deref(), STICK);
+    }
+
     /// Test 13: the plan is not written: nothing is copied, or nothing is switched.
     #[test]
     fn a_plan_that_is_not_written_stops_the_move() {
