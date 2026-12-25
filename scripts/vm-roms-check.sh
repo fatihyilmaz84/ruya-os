@@ -207,10 +207,15 @@
 #            false, and OpenRom is unavailable; with the drive back it opens again. Its record has the ROM record's keys and
 #            no other at each step. The app without a grant is not-allowed at each step, for the game and for an id no entry
 #            has, and an id no entry has is not-allowed to the first app too. Neither app was sent a signal of Platform1
-#            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). Apps, key and drive are
+#            but Lifecycle's by the time it heard a Resume the door sent after all that (the fence). CountMove, the numbers
+#            of the shell's card (RUY-2290), has the game while its drive is in and counts it as away when it is out. Then the
+#            ROM Manager, launched for the signed-in admin, asks for a Move of the game to the console, twice, and root plays
+#            the shell: refused, it hears cancelled and nothing moved; confirmed, it hears ok with the job, and the game is
+#            whole in the console and gone from the drive. While the door does not serve the drives' three requests each is
+#            UnknownMethod, and the Move says SKIP; one served without the others is a FAIL. Apps, key and drive are
 #            removed at the end and on exit; after a drive-door that was killed, `clean` removes the apps and, with a profile signed in, the key
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
-#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
+#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, CountMove, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move for a word that is
 #            no location, so nothing moves); ruya-platform's forwarded members ManageList, ManageSystems,
@@ -840,13 +845,14 @@ check_manage() {
     echo "--- manage: the ROM Manager's members (ADR-048 A12.2)"
     ghost="$(id_of 99)"
     # The shell's members: never ruya-platform's; the shell's calls reach the service.
-    platform_denied "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move a{sv}ssa{sv} 0 nowhere p1 0" \
+    platform_denied "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move a{sv}ssa{sv} 0 nowhere p1 0" "CountMove a{sv}s 0 internal" \
         LocationDrives "AddLocation ssa{sv} vol p1 0" "RemoveLocation sa{sv} $ghost 0" "Import ssa{sv} vol p1 0" \
         "${scan_members[@]}" "JobProblems s job-1"
     expect "ruya-shell may call Delete (an id no entry has: ok, none removed)" \
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
     # No location has that form: with a real one an empty filter would move the player's games.
     expect "ruya-shell may call Move (no such form of a location)" "$(shell_call Move 'a{sv}ssa{sv}' 0 nowhere p1 0)" '^ss "invalid-argument" ""$'
+    expect "ruya-shell may call CountMove (no such form of a location)" "$(shell_call CountMove 'a{sv}s' 0 nowhere)" '^sutus "invalid-argument" 0 0 0 ""$'
     expect "ruya-shell may call LocationDrives" "$(shell_call LocationDrives)" '^saa\{sv\} "ok"'
     expect "ruya-shell may call AddLocation (no such volume)" "$(shell_call AddLocation 'ssa{sv}' vol p1 0)" '^sss "not-found" "" ""$'
     expect "ruya-shell may call RemoveLocation (no such location)" "$(shell_call RemoveLocation 'sa{sv}' "$ghost" 0)" '^s "not-found"$'
@@ -3171,7 +3177,7 @@ dd_remove() {
     busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "roms.$sys" >/dev/null 2>&1
     for app in "$appa" "$appb"; do rm -f "$(dd_data "$app")"/drive.json "$(dd_data "$app")"/step-[123] "$(log_of "$app")"; done
     drop_apps
-    rm -f "$dd_insts"
+    rm -f "$dd_insts" "$dd_mgr" "$dd_serves" "$dd_said"
 }
 dd_close() { [ "$dd_up" = 0 ] || { dd_up=0; dd_side dd_remove; }; }
 # dd_killed: `clean` after a drive-door that was killed ($dd_insts is there from before its apps are installed until
@@ -3182,20 +3188,80 @@ dd_killed() {
       if signed_in >/dev/null; then dd_remove; else drop_apps; rm -f "$dd_insts"; fail=0; fi
       exit "$fail" ) || fail=1
 }
+# The requests of the games on drives (RUY-2290). $dd_mgr: the ROM Manager's instance folder; $dd_serves: yes, no or
+# half, whether the door serves them; $dd_said: what its probe has said; the shell's part is root's.
+dd_mgr="$work/door-manager"
+dd_serves="$work/door-serves"
+dd_said="$work/door-said"
+dd_unserved="error org.freedesktop.DBus.Error.UnknownMethod"
+dd_manager() {
+    local out serves
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    uid="$(id -u "$user")"
+    out="$(role_of "$pid")"
+    [ "$out" = admin ] || { bad "$pid is '$out': the ROM Manager's requests need the admin vm-goto.ps1 signs in"; return; }
+    rm_launch || return
+    echo "$inst" >> "$dd_insts"; echo "$dir" > "$dd_mgr"
+    out="$(mg_ask "$user" "$dir" drives | sed -n 's/^manage //p' | paste -sd, -)"
+    case "$out" in
+    "Move $dd_unserved,AddLocation $dd_unserved,RemoveLocation $dd_unserved") serves=no; ok "the door serves none of Move, AddLocation and RemoveLocation yet: each is UnknownMethod" ;;
+    "Move invalid-argument,AddLocation invalid-argument,RemoveLocation invalid-argument") serves=yes; ok "the ROM Manager's Move, AddLocation and RemoveLocation judge their arguments" ;;
+    *) serves=half; bad "Move, AddLocation and RemoveLocation of the ROM Manager: '$out', want each UnknownMethod or each invalid-argument" ;;
+    esac
+    echo "$serves" > "$dd_serves"
+}
+# dd_ask <when>: the ROM Manager asks for a Move of the game to the console and waits for the answer.
+dd_ask() {
+    rm -f "$dd_said"   # what an earlier request heard is not this one's
+    mg_ask "$user" "$(cat "$dd_mgr")" "Move=internal:$dr_one" "response=$mg_wait" > "$dd_said" 2>&1 &
+    mg_wait_out "$dd_said" '^manage Move '
+    grep -q '^manage Move ok [^ ]' "$dd_said" && ok "$1, the ROM Manager's Move is a request" || bad "$1, the ROM Manager's Move: '$(tail -n 1 "$dd_said")', want ok and a request"
+}
+# dd_answer <when> <status> [<job>]: that request ends with it, and the ROM Manager hears it.
+dd_answer() {
+    local req out want
+    req="$(sed -n 's/^manage Move ok //p' "$dd_said")"
+    out="$(busctl --system call "$dest" "$opath" "$manage" AnswerManage sss "$req" "$2" "${3:-}" 2>&1)"
+    [ "$out" = 's "ok"' ] || { bad "$1, AnswerManage $2 ${3:-}: $out"; return; }
+    mg_wait_out "$dd_said" '^response '
+    want="response $req $2${3:+ $3}"
+    out="$(grep '^response ' "$dd_said")"
+    [ "$out" = "$want" ] && ok "$1, the ROM Manager hears $2${3:+ and the job}" || bad "$1, the ROM Manager heard '$out', want '$want'"
+}
+# dd_counts <when> <entries, bytes, away and from>: the shell's CountMove of the game to the console.
+dd_counts() { expect "$1, CountMove says so" "$(shell_call CountMove 'a{sv}s' 1 ids as 1 "$dr_one" internal)" "^sutus \"ok\" $2\$"; }
+drive_door_requests() {
+    local sum
+    dd_side dd_manager || return
+    if [ "$(cat "$dd_serves")" = no ]; then echo "SKIP: a Move the ROM Manager asks for, refused and confirmed: the door does not serve it yet (RUY-2290)"; return; fi
+    sum="$(move_sums "$(move_root "$dr_place")" "$dr_one")"
+    dd_side dd_ask "refused" || return
+    dd_side dd_answer "refused" cancelled || return
+    expect "refused, the game is where it was" "$(move_places "$dr_one")" "^$dr_place\$"
+    dd_side dd_ask "confirmed" || return
+    move_whole "confirmed" internal 1 "$dr_one" || return
+    dd_side dd_answer "confirmed" ok "$mv_job" || return
+    expect "confirmed, the index has the game in the console" "$(move_places "$dr_one")" '^internal$'
+    if [ -n "$sum" ] && [ "$(move_sums "$coll" "$dr_one")" = "$sum" ]; then pass "confirmed, the game in the console is whole"; else bad "confirmed, the game in the console is not what it was"; fi
+    expect "confirmed, nothing of it is left on the drive" "$(move_sums "$(move_root "$dr_place")" "$dr_one")" '^$'
+}
 drive_door_steps() {
     local want
     want="ok 1 drive.nes=$(printf ruya-check-drive | sha1sum | cut -d' ' -f1)"
     dd_side dd_launch || return
     dd_side dd_step 1 "with the drive in" true "$want" || return
+    dd_counts "with the drive in" "1 16 0 \"$dr_place\""
     # A pull flushes nothing: what drive_home wrote has to be on the disk.
     sync -f "$ram_mp"
     ram_pull || { bad "the drive that was pulled out is still listed"; return; }
     drive_is_away "pulled out"
     dd_side dd_step 2 "pulled out" false "unavailable 0"
+    dd_counts "pulled out" '0 0 1 ""'
     ram_back exfat || return
     drive_is_there "plugged in again" || return
     dd_side dd_step 3 "plugged in again" true "$want"
     dd_side dd_silent
+    drive_door_requests
 }
 check_drive_door() {
     echo "--- drive-door: what a sandboxed app sees of a game on a drive (ADR-048 A42.1, RUY-2239)"

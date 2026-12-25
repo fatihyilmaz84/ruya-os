@@ -781,8 +781,8 @@
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Planned (as Move, with its card): an admin's request to use a drive for games. The player
-         chooses the drive on the shell's own card: the app names none and is told nothing of the
+    <!-- Planned (declared only, not served yet, as Move): an admin's request to use a drive for
+         games. The player chooses the drive on the shell's own card: the app names none and is told nothing of the
          drives that are plugged in. `args`: no key exists yet, any is "invalid-argument".
          The answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed", "busy"
          (a request of the instance is open), "rate-limited", "failed".
@@ -799,8 +799,8 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (as Move, with its card): an admin's request to stop using the location `location`
-         for games (32 lowercase hex digits; "internal" is "invalid-argument"). Its entries leave the
+    <!-- Planned (declared only, not served yet, as Move): an admin's request to stop using the
+         location `location` for games (32 lowercase hex digits; "internal" is "invalid-argument"). Its entries leave the
          collection, with the titles and matches that were chosen for them; every file stays on the
          drive. `args`: no key exists yet, any is "invalid-argument".
          The answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed", "busy"
