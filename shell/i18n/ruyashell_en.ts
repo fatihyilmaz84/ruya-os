@@ -748,22 +748,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AudioPane</name>
     <message>
-        <location filename="../qml/AudioPane.qml" line="+91"/>
+        <location filename="../qml/AudioPane.qml" line="+38"/>
         <source>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</source>
         <translation>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</translation>
     </message>
     <message>
-        <location line="-29"/>
-        <source>Not connected</source>
-        <translation>Not connected</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Current</source>
-        <translation>Current</translation>
-    </message>
-    <message>
-        <location line="+30"/>
+        <location line="+2"/>
         <source>That sound theme has more than %1 files.</source>
         <translation>That sound theme has more than %1 files.</translation>
     </message>
@@ -783,22 +773,27 @@ This can&apos;t be undone.</translation>
         <translation>That sound theme could not be used.</translation>
     </message>
     <message>
-        <location line="+97"/>
-        <source>Could not switch the audio output</source>
-        <translation>Could not switch the audio output</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+96"/>
         <source>Could not play the test sound</source>
         <translation>Could not play the test sound</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+9"/>
+        <source>Output</source>
+        <translation>Output</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No sound output</source>
+        <translation>No sound output</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <source>Test sound</source>
         <translation>Test sound</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
         <source>Master volume</source>
         <translation>Master volume</translation>
     </message>
@@ -4021,29 +4016,55 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubAudioTab</name>
     <message>
-        <location filename="../qml/HubAudioTab.qml" line="+8"/>
+        <location filename="../qml/HubAudioTab.qml" line="+15"/>
+        <source>No sound output</source>
+        <translation>No sound output</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Output</source>
         <translation>Output</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+0"/>
+        <source>Change</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The volume is 0</source>
+        <translation>The volume is 0</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Mute</source>
         <translation>Mute</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>On</source>
         <translation>On</translation>
     </message>
     <message>
-        <location line="-8"/>
-        <location line="+8"/>
+        <location line="-11"/>
+        <location line="+11"/>
         <source>Off</source>
         <translation>Off</translation>
     </message>
     <message>
-        <location line="-5"/>
+        <location line="-9"/>
+        <source>Test sound</source>
+        <translation>Test sound</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Play</source>
+        <comment>Hint: A plays the test sound</comment>
+        <translation>Play</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Microphone</source>
         <translation>Microphone</translation>
     </message>
@@ -4053,9 +4074,9 @@ This can&apos;t be undone.</translation>
         <translation>Mute microphone</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>Could not switch the audio output</source>
-        <translation>Could not switch the audio output</translation>
+        <location line="+10"/>
+        <source>Could not play the test sound</source>
+        <translation>Could not play the test sound</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -5449,20 +5470,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ModeConfirm</name>
     <message>
-        <location filename="../qml/ModeConfirm.qml" line="+31"/>
-        <location line="+146"/>
-        <source>Keep</source>
-        <translation>Keep</translation>
-    </message>
-    <message>
-        <location line="-146"/>
-        <location line="+1"/>
-        <location line="+136"/>
+        <location filename="../qml/ModeConfirm.qml" line="+20"/>
         <source>Revert</source>
         <translation>Revert</translation>
     </message>
     <message>
-        <location line="-56"/>
+        <location line="+18"/>
         <source>The setting could not be kept</source>
         <translation>The setting could not be kept</translation>
     </message>
@@ -5472,12 +5485,12 @@ This can&apos;t be undone.</translation>
         <translation>The previous one comes back when the time is up.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="-22"/>
         <source>Keep this resolution?</source>
         <translation>Keep this resolution?</translation>
     </message>
     <message numerus="yes">
-        <location line="+26"/>
+        <location line="+3"/>
         <source>If you do nothing, the previous setting comes back in %n second(s).</source>
         <translation>
             <numerusform>If you do nothing, the previous setting comes back in %n second.</numerusform>
@@ -5665,15 +5678,15 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 not connected</source>
-        <comment>A sound output that is not there; %1 is the device</comment>
-        <translation>%1 not connected</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Sound moved to %1</source>
         <comment>The sound output changed; %1 is the device</comment>
         <translation>Sound moved to %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound back on %1</source>
+        <comment>A new sound output was not kept; %1 is the one before</comment>
+        <translation>Sound back on %1</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -6161,6 +6174,97 @@ This can&apos;t be undone.</translation>
         <location line="+313"/>
         <source>No options for this yet.</source>
         <translation>No options for this yet.</translation>
+    </message>
+</context>
+<context>
+    <name>OutputConfirm</name>
+    <message>
+        <location filename="../qml/OutputConfirm.qml" line="+19"/>
+        <source>Do you hear the sound?</source>
+        <translation>Do you hear the sound?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The sound could not go back yet.</source>
+        <translation>The sound could not go back yet.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound could not go back to %1 yet.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>The sound could not go back to %1 yet.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The sound goes back.</source>
+        <translation>The sound goes back.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound goes back to %1.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>The sound goes back to %1.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>If you do nothing, the sound goes back in %n second(s).</source>
+        <translation>
+            <numerusform>If you do nothing, the sound goes back in %n second.</numerusform>
+            <numerusform>If you do nothing, the sound goes back in %n seconds.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>If you do nothing, the sound goes back to %1 in %n second(s).</source>
+        <comment>%1 is a sound output</comment>
+        <translation>
+            <numerusform>If you do nothing, the sound goes back to %1 in %n second.</numerusform>
+            <numerusform>If you do nothing, the sound goes back to %1 in %n seconds.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>I hear it</source>
+        <translation>I hear it</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No sound</source>
+        <translation>No sound</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Go back</source>
+        <translation>Go back</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>The setting could not be kept</source>
+        <translation>The setting could not be kept</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The previous one comes back when the time is up.</source>
+        <translation>The previous one comes back when the time is up.</translation>
+    </message>
+</context>
+<context>
+    <name>OutputPicker</name>
+    <message>
+        <location filename="../qml/OutputPicker.qml" line="+8"/>
+        <source>Sound output</source>
+        <translation>Sound output</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Current</source>
+        <translation>Current</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No sound heard</source>
+        <comment>Beside a sound output: the player said so</comment>
+        <translation>No sound heard</translation>
     </message>
 </context>
 <context>
@@ -7665,7 +7769,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+259"/>
+        <location filename="../qml/QuickMenu.qml" line="+265"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
@@ -8462,7 +8566,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1117"/>
+        <location filename="../qml/Shell.qml" line="+1123"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8472,7 +8576,7 @@ This can&apos;t be undone.</translation>
         <translation>restart</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+39"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Restart now</translation>
@@ -8498,7 +8602,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+289"/>
+        <location line="+296"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -8514,15 +8618,15 @@ This can&apos;t be undone.</translation>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-1147"/>
-        <location line="+891"/>
+        <location line="-1154"/>
+        <location line="+898"/>
         <location line="+261"/>
-        <location line="+1332"/>
+        <location line="+1366"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-3012"/>
+        <location line="-3074"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8532,7 +8636,7 @@ This can&apos;t be undone.</translation>
         <translation>turn off</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+38"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -8553,7 +8657,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1157"/>
+        <location line="+1164"/>
         <source>App options</source>
         <translation>App options</translation>
     </message>
@@ -8586,15 +8690,20 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-1145"/>
-        <location line="+898"/>
+        <location line="-1152"/>
+        <location line="+905"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1149"/>
-        <location line="+1153"/>
+        <location line="-1689"/>
+        <source>Could not switch the audio output</source>
+        <translation>Could not switch the audio output</translation>
+    </message>
+    <message>
+        <location line="+533"/>
+        <location line="+1160"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
@@ -8666,7 +8775,22 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+995"/>
+        <location line="+417"/>
+        <source>No sound output</source>
+        <translation>No sound output</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Muted</source>
+        <translation>Muted</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The volume is 0</source>
+        <translation>The volume is 0</translation>
+    </message>
+    <message>
+        <location line="+612"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8693,12 +8817,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-337"/>
+        <location line="-339"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2920"/>
+        <location line="-2959"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8720,13 +8844,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1084"/>
+        <location line="+1091"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1274"/>
+        <location line="+1308"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9803,13 +9927,13 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-26"/>
         <location line="+26"/>
-        <location line="+40"/>
+        <location line="+42"/>
         <location line="+8"/>
         <source>%1 %</source>
         <translation>%1 %</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-48"/>
         <source>Not connected</source>
         <translation>Not connected</translation>
     </message>
@@ -9861,11 +9985,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+3"/>
         <source>Output</source>
         <translation>Output</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+0"/>
+        <source>No sound output</source>
+        <translation>No sound output</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Controllers</source>
         <translation>Controllers</translation>
     </message>
@@ -10271,6 +10401,14 @@ This can&apos;t be undone.</translation>
         <location filename="../qml/TrailerPlayer.qml" line="+161"/>
         <source>The trailer can&apos;t play.</source>
         <translation>The trailer can&apos;t play.</translation>
+    </message>
+</context>
+<context>
+    <name>TrialConfirm</name>
+    <message>
+        <location filename="../qml/TrialConfirm.qml" line="+23"/>
+        <source>Keep</source>
+        <translation>Keep</translation>
     </message>
 </context>
 <context>

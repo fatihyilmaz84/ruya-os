@@ -36,6 +36,8 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             DeviceSettings.language = "en"
             SystemDetails.mockReset()
+            Audio.mockReset()
+            tryCompare(Audio, "noOutput", false)
             tryVerify(() => SystemDetails.valid)
             Storage.mockReset(false)
             Storage.mockSetSaveStatus("")
@@ -402,6 +404,14 @@ Item {
             verify(find("sysNote").text.indexOf("hiçbir yere gönderilmez") > 0)
             compare(find("sysAddresses").label, "Ağ adreslerini ekle")
             verify(find("sysSave").activeFocus, "focus stays on its row")
+        }
+
+        function test_no_sound_output_is_said() {
+            openSystemInfo()
+            verify(row("audio/output1") && !row("audio/output"))
+            for (const id of Audio.sinks.map(s => s.id))
+                Audio.mockUnplug(id)
+            tryVerify(() => row("audio/output")?.value === "No sound output" && !row("audio/output1"))
         }
 
         function test_the_report_is_saved_without_addresses_by_default() {

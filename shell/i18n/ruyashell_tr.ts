@@ -739,22 +739,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AudioPane</name>
     <message>
-        <location filename="../qml/AudioPane.qml" line="+91"/>
+        <location filename="../qml/AudioPane.qml" line="+38"/>
         <source>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</source>
         <translation>Konsol en fazla %1 ses teması tutar. Önce birini silin ya da aynı adlı bir temanın üzerine kopyalayarak değiştirin.</translation>
     </message>
     <message>
-        <location line="-29"/>
-        <source>Not connected</source>
-        <translation>Bağlı değil</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Current</source>
-        <translation>Geçerli</translation>
-    </message>
-    <message>
-        <location line="+30"/>
+        <location line="+2"/>
         <source>That sound theme has more than %1 files.</source>
         <translation>Bu ses temasında %1 dosyadan fazlası var.</translation>
     </message>
@@ -774,22 +764,27 @@ Bu geri alınamaz.</translation>
         <translation>Bu ses teması kullanılamadı.</translation>
     </message>
     <message>
-        <location line="+97"/>
-        <source>Could not switch the audio output</source>
-        <translation>Ses çıkışı değiştirilemedi</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+96"/>
         <source>Could not play the test sound</source>
         <translation>Deneme sesi çalınamadı</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+9"/>
+        <source>Output</source>
+        <translation>Çıkış</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No sound output</source>
+        <translation>Ses çıkışı yok</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <source>Test sound</source>
         <translation>Deneme sesi</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
         <source>Master volume</source>
         <translation>Ana ses</translation>
     </message>
@@ -4002,29 +3997,55 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubAudioTab</name>
     <message>
-        <location filename="../qml/HubAudioTab.qml" line="+8"/>
+        <location filename="../qml/HubAudioTab.qml" line="+15"/>
+        <source>No sound output</source>
+        <translation>Ses çıkışı yok</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+0"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The volume is 0</source>
+        <translation>Ses düzeyi 0</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Mute</source>
         <translation>Sessiz</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>On</source>
         <translation>Açık</translation>
     </message>
     <message>
-        <location line="-8"/>
-        <location line="+8"/>
+        <location line="-11"/>
+        <location line="+11"/>
         <source>Off</source>
         <translation>Kapalı</translation>
     </message>
     <message>
-        <location line="-5"/>
+        <location line="-9"/>
+        <source>Test sound</source>
+        <translation>Deneme sesi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Play</source>
+        <comment>Hint: A plays the test sound</comment>
+        <translation>Çal</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Microphone</source>
         <translation>Mikrofon</translation>
     </message>
@@ -4034,9 +4055,9 @@ Bu geri alınamaz.</translation>
         <translation>Mikrofonu sustur</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>Could not switch the audio output</source>
-        <translation>Ses çıkışı değiştirilemedi</translation>
+        <location line="+10"/>
+        <source>Could not play the test sound</source>
+        <translation>Deneme sesi çalınamadı</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -5407,20 +5428,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ModeConfirm</name>
     <message>
-        <location filename="../qml/ModeConfirm.qml" line="+31"/>
-        <location line="+146"/>
-        <source>Keep</source>
-        <translation>Koru</translation>
-    </message>
-    <message>
-        <location line="-146"/>
-        <location line="+1"/>
-        <location line="+136"/>
+        <location filename="../qml/ModeConfirm.qml" line="+20"/>
         <source>Revert</source>
         <translation>Geri al</translation>
     </message>
     <message>
-        <location line="-56"/>
+        <location line="+18"/>
         <source>The setting could not be kept</source>
         <translation>Ayar korunamadı</translation>
     </message>
@@ -5430,12 +5443,12 @@ Bu geri alınamaz.</translation>
         <translation>Süre dolunca önceki ayar geri gelir.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="-22"/>
         <source>Keep this resolution?</source>
         <translation>Bu çözünürlük korunsun mu?</translation>
     </message>
     <message numerus="yes">
-        <location line="+26"/>
+        <location line="+3"/>
         <source>If you do nothing, the previous setting comes back in %n second(s).</source>
         <translation>
             <numerusform>Hiçbir şey yapmazsanız önceki ayar %n saniye içinde geri gelir.</numerusform>
@@ -5622,15 +5635,15 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 not connected</source>
-        <comment>A sound output that is not there; %1 is the device</comment>
-        <translation>%1 bağlı değil</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Sound moved to %1</source>
         <comment>The sound output changed; %1 is the device</comment>
         <translation>Ses çıkışı: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound back on %1</source>
+        <comment>A new sound output was not kept; %1 is the one before</comment>
+        <translation>Ses döndü: %1</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -6116,6 +6129,95 @@ Bu geri alınamaz.</translation>
         <location line="+313"/>
         <source>No options for this yet.</source>
         <translation>Bunun için henüz seçenek yok.</translation>
+    </message>
+</context>
+<context>
+    <name>OutputConfirm</name>
+    <message>
+        <location filename="../qml/OutputConfirm.qml" line="+19"/>
+        <source>Do you hear the sound?</source>
+        <translation>Sesi duyuyor musunuz?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The sound could not go back yet.</source>
+        <translation>Ses henüz geri dönemedi.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound could not go back to %1 yet.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>Ses henüz %1 çıkışına dönemedi.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The sound goes back.</source>
+        <translation>Ses geri dönüyor.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The sound goes back to %1.</source>
+        <comment>%1 is a sound output</comment>
+        <translation>Ses %1 çıkışına dönüyor.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>If you do nothing, the sound goes back in %n second(s).</source>
+        <translation>
+            <numerusform>Bir şey yapmazsanız ses %n saniye içinde geri döner.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>If you do nothing, the sound goes back to %1 in %n second(s).</source>
+        <comment>%1 is a sound output</comment>
+        <translation>
+            <numerusform>Bir şey yapmazsanız ses %n saniye içinde %1 çıkışına döner.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>I hear it</source>
+        <translation>Duyuyorum</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No sound</source>
+        <translation>Ses yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Go back</source>
+        <translation>Geri dön</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>The setting could not be kept</source>
+        <translation>Ayar korunamadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The previous one comes back when the time is up.</source>
+        <translation>Süre dolunca önceki ayar geri gelir.</translation>
+    </message>
+</context>
+<context>
+    <name>OutputPicker</name>
+    <message>
+        <location filename="../qml/OutputPicker.qml" line="+8"/>
+        <source>Sound output</source>
+        <translation>Ses çıkışı</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Current</source>
+        <translation>Geçerli</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No sound heard</source>
+        <comment>Beside a sound output: the player said so</comment>
+        <translation>Ses duyulmadı</translation>
     </message>
 </context>
 <context>
@@ -7612,7 +7714,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+259"/>
+        <location filename="../qml/QuickMenu.qml" line="+265"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
@@ -8404,7 +8506,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1117"/>
+        <location filename="../qml/Shell.qml" line="+1123"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -8414,7 +8516,7 @@ Bu geri alınamaz.</translation>
         <translation>yeniden başlatma</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+39"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Şimdi yeniden başlat</translation>
@@ -8440,7 +8542,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+289"/>
+        <location line="+296"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -8456,15 +8558,15 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1147"/>
-        <location line="+891"/>
+        <location line="-1154"/>
+        <location line="+898"/>
         <location line="+261"/>
-        <location line="+1332"/>
+        <location line="+1366"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3012"/>
+        <location line="-3074"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8474,7 +8576,7 @@ Bu geri alınamaz.</translation>
         <translation>konsolu kapatma</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+38"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -8495,7 +8597,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1157"/>
+        <location line="+1164"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
@@ -8528,15 +8630,20 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1145"/>
-        <location line="+898"/>
+        <location line="-1152"/>
+        <location line="+905"/>
         <location line="+250"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1149"/>
-        <location line="+1153"/>
+        <location line="-1689"/>
+        <source>Could not switch the audio output</source>
+        <translation>Ses çıkışı değiştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+533"/>
+        <location line="+1160"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -8608,7 +8715,22 @@ Bu geri alınamaz.</translation>
         <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
-        <location line="+995"/>
+        <location line="+417"/>
+        <source>No sound output</source>
+        <translation>Ses çıkışı yok</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Muted</source>
+        <translation>Sessiz</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The volume is 0</source>
+        <translation>Ses düzeyi 0</translation>
+    </message>
+    <message>
+        <location line="+612"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -8635,12 +8757,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-337"/>
+        <location line="-339"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2920"/>
+        <location line="-2959"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8662,13 +8784,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1084"/>
+        <location line="+1091"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1274"/>
+        <location line="+1308"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9742,13 +9864,13 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-26"/>
         <location line="+26"/>
-        <location line="+40"/>
+        <location line="+42"/>
         <location line="+8"/>
         <source>%1 %</source>
         <translation>%%1</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-48"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
@@ -9800,11 +9922,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+3"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+0"/>
+        <source>No sound output</source>
+        <translation>Ses çıkışı yok</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Controllers</source>
         <translation>Kontrolcüler</translation>
     </message>
@@ -10207,6 +10335,14 @@ Bu geri alınamaz.</translation>
         <location filename="../qml/TrailerPlayer.qml" line="+161"/>
         <source>The trailer can&apos;t play.</source>
         <translation>Fragman oynatılamıyor.</translation>
+    </message>
+</context>
+<context>
+    <name>TrialConfirm</name>
+    <message>
+        <location filename="../qml/TrialConfirm.qml" line="+23"/>
+        <source>Keep</source>
+        <translation>Koru</translation>
     </message>
 </context>
 <context>

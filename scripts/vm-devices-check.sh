@@ -1558,7 +1558,7 @@ check)
     echo "--- channels and errors"
     busctl --system call "$svc" "$path" "$ifc" SetChannelVolume su media 40
     busctl --system call "$svc" "$path" "$ifc" SetChannelVolume su bass 40
-    busctl --system call "$svc" "$path" "$ifc" SetDefaultSink s nope
+    busctl --system call "$svc" "$path" "$ifc" SetOutput s nope
     busctl --system get-property "$svc" "$path" "$ifc" ChannelVolumes
 
     echo "--- another user is refused"

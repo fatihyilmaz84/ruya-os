@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Settings -> Display & motion -> Resolution / Refresh rate (T-198): a modal list of choices, one
-// row each, the screen's own recommendation and the one in use marked. Up/Down move (clamped),
+// Settings -> Display & motion -> Resolution / Refresh rate (T-198), and the sound outputs (OutputPicker): a modal
+// list of choices, one row each, the screen's own recommendation and the one in use marked. Up/Down move (clamped),
 // Accept chooses (chosen(key)) and closes, Back closes without choosing. The model is a list of
 // { key, label, note }: keys never change with the language, labels are computed by the caller.
 // Modal: it accepts every key. Focus returns to the item that had it before open().
@@ -35,9 +35,24 @@ FocusScope {
                 at = i
         }
         list.currentIndex = at
+        focusedKey = entries[at]?.key ?? ""
         list.positionViewAtIndex(at, ListView.Contain)
         shown = true
         list.forceActiveFocus()
+    }
+
+    // The entries can change while it is open (an output that comes or goes): the list stays on its entry, else on the one in
+    // use. A new model puts the list on its first row, so the entry is remembered by its key.
+    property string focusedKey: ""
+    onEntriesChanged: if (shown) Qt.callLater(keepPlace)
+    function keepPlace() {
+        if (!shown)
+            return
+        const at = [focusedKey, currentKey].map(k => entries.findIndex(e => e.key === k)).find(i => i >= 0) ?? 0
+        list.currentIndex = at
+        list.positionViewAtIndex(at, ListView.Contain)
+        if (activeFocus)
+            list.currentItem?.forceActiveFocus()
     }
 
     function close() {
@@ -47,6 +62,11 @@ FocusScope {
         if (target && target.visible && target.enabled)
             target.forceActiveFocus()
         closed()
+    }
+
+    function moveBy(delta) {
+        list.currentIndex += delta
+        focusedKey = entries[list.currentIndex].key
     }
 
     function choose() {
@@ -134,9 +154,9 @@ FocusScope {
             Sfx.back()
             picker.close()
         } else if (event.key === Qt.Key_Down && list.currentIndex < picker.entries.length - 1) {
-            list.incrementCurrentIndex()
+            moveBy(1)
         } else if (event.key === Qt.Key_Up && list.currentIndex > 0) {
-            list.decrementCurrentIndex()
+            moveBy(-1)
         }
         event.accepted = true
     }
