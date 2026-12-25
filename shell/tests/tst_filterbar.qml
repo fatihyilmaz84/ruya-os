@@ -326,6 +326,37 @@ Item {
             compare(bar.foldedCount, 0)
         }
 
+        // A place too narrow for the folded bar (a large UI size): the buttons are icons first, then the Search field, then
+        // Clear all goes; nothing overlaps at any width, and with the room the words come back.
+        function rightOf(bar, item) { return item.mapToItem(bar, item.width, 0).x }
+        function standsApart(bar) {
+            return bar.stops().every((s, i, all) => i === 0 || s.mapToItem(bar, 0, 0).x >= rightOf(bar, all[i - 1]) + Theme.spaceS - 0.5)
+        }
+        function test_a_narrow_bar_gives_way_in_steps() {
+            for (const v of ["rom", "steam", "flatpak"])
+                owner.set("source", v, true)
+            owner.query = "a very long search for something"
+            const bar = makeBar()
+            const word = i => findChild(button(bar, i), "chipLabel").visible
+            const seen = []
+            for (let w = 1728; w >= 620; w -= 12) {
+                bar.width = w
+                tryVerify(() => Math.abs(rightOf(bar, button(bar, 1)) - w) < 0.5)
+                if (!seen.includes(bar.squeeze))
+                    seen.push(bar.squeeze)
+                tryVerify(() => standsApart(bar), 1000, "at " + w + " two items overlap")
+                compare([word(0), word(1)], [bar.squeeze < 1, bar.squeeze < 1])
+                compare(findChild(findChild(bar, "filterSearch"), "chipLabel").visible, bar.squeeze < 2)
+                compare(shown(findChild(bar, "filterClear")), bar.squeeze < 3)
+            }
+            compare(seen, [0, 1, 2, 3])
+            compare(button(bar, 0).Accessible.name, "Filter, 4 filters on", "a screen reader still says it")
+            compare(findChild(findChild(bar, "filterMore"), "chipLabel").text, "+3")
+            bar.width = 1728
+            compare(bar.squeeze, 0)
+            tryVerify(() => shown(findChild(bar, "filterClear")) && word(0))
+        }
+
         function test_focus_order_left_right_stop_at_the_ends() {
             owner.set("source", "rom", true)
             owner.set("source", "steam", true)
@@ -586,6 +617,46 @@ Item {
                 fuzzyCompare(r.h, 370, 2)              // the Apps Filter sheet: one group of two rows
             host.width = 1920
             host.height = 1080
+        }
+
+        // A large UI size leaves less than the sheet's height between y 170 and the shade: it starts higher, at most at the
+        // safe edge (5 %: 54 px), and never reaches into the shade.
+        function test_a_large_ui_size_moves_the_sheet_up_data() {
+            return [ { tag: "150 %, long list", scale: 1.5, systems: 60, button: 0, top: 54, bottom: 834 },
+                     { tag: "125 %, two sources", scale: 1.25, systems: 1, button: 0, top: 212.5, bottom: 675 },
+                     { tag: "200 %, sort and view", scale: 2, systems: 6, button: 1, top: 54, bottom: 770 } ]
+        }
+        function test_a_large_ui_size_moves_the_sheet_up(data) {
+            owner.systemCount = data.systems
+            if (data.systems === 1)
+                owner.sources = ["rom", "steam"]
+            const bar = makeBar({ u: data.scale })
+            button(bar, data.button).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            const sheet = sheetOf(bar)
+            tryCompare(sheet, "slide", 0)
+            const r = rectOf(findChild(sheet, "filterSheetPanel"))
+            fuzzyCompare(r.y, data.top, 1)
+            fuzzyCompare(r.y + r.h, data.bottom, 3)
+            verify(rowsInView(findChild(sheet, "filterSheetPane")).some(row => row.activeFocus), "the focused row is whole")
+        }
+
+        // Room for a label and one row only: a sheet opened after the other one was scrolled still starts with its label.
+        function test_a_low_sheet_opens_with_its_label() {
+            const bar = makeBar({ u: 2 })
+            keyClick(Qt.Key_Return)
+            for (let i = 0; i < 6; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Escape)
+            button(bar, 1).forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            verify(row(bar, "sort", "played").activeFocus)
+            const view = findChild(sheetOf(bar), "filterSheetPane").viewport
+            const label = findChild(pageOverlay, "filterSheetLabel_sort")
+            verify(label)
+            // The view starts at the label's text: its headroom is scrolled past.
+            tryVerify(() => Math.abs(label.mapToItem(view, 0, label.headroom).y) < 1, 1000, "the label is on top")
+            verify(isInView(row(bar, "sort", "played"), view), "and its first row is whole")
         }
 
         function test_long_list_scrolls_by_whole_rows_with_six_rows_and_peeks() {

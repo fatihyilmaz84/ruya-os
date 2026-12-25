@@ -68,6 +68,16 @@ Item {
             Notifications.pending = []
         }
 
+        function row(name) { return find("filterSheetRow_" + name) }
+        function filterButton() { return findChild(find("gamesBar"), "filterButton_0") }
+        // From the grid's top row into the Filter sheet: its first row (Steam, in the default library) has the focus.
+        function openFilter() {
+            keyClick(Qt.Key_Up)
+            tryVerify(() => filterButton().activeFocus, 2000, "Up from the first row reaches Filter")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => row("source_steam").activeFocus, 2000, "the sheet opens on its first row")
+        }
+
         function test_grid_and_filter() {
             start("")
             const grid = find("gamesGrid")
@@ -75,14 +85,18 @@ Item {
             compare(grid.count, 8)
             tryVerify(() => find("gameCard_steam:620"), 2000, "a Steam game is shown")
             verify(!find("gameCard_flatpak:org.example.Player"), "an app is not")
+            openFilter()
+            keyClick(Qt.Key_Return)                      // Steam on
+            compare(grid.count, 5, "behind the sheet, at once")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)                      // and the Store
+            compare(grid.count, 8, "one of the two")
             keyClick(Qt.Key_Up)
-            verify(find("gamesFilter").activeFocus, "Up from the first row reaches the filter")
-            keyClick(Qt.Key_Right)
-            compare(find("gamesFilter").value, "steam")
-            tryCompare(grid, "count", 5)
-            keyClick(Qt.Key_Right)
-            compare(find("gamesFilter").value, "flatpak")
-            tryCompare(grid, "count", 3)
+            keyClick(Qt.Key_Return)                      // Steam off
+            compare(grid.count, 3)
+            verify(row("source_steam").activeFocus, "the focus stays in the sheet")
+            keyClick(Qt.Key_Escape)
+            verify(filterButton().activeFocus)
             keyClick(Qt.Key_Down)
             verify(grid.activeFocus, "Down returns to the grid")
         }
@@ -94,15 +108,19 @@ Item {
             tryVerify(() => grid.activeFocus && grid.count === 16, 2000)
             grid.currentIndex = 15
             verify(grid.rowsAbove() > 0, "scrolled")
-            find("gamesFilter").forceActiveFocus()
-            for (let i = 0; i < 4; ++i) {
-                keyClick(Qt.Key_Right)
-                compare(grid.currentIndex, grid.count > 0 ? 0 : -1, find("gamesFilter").value)
-                if (grid.count > 0) {
-                    compare(grid.currentItem.itemId, grid.ids[0])
-                    compare(grid.rowsAbove(), 0, "from the top")
-                    grid.currentIndex = grid.count - 1
-                }
+            find("gamesBar").forceActiveFocus()
+            tryVerify(() => filterButton().activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => row("source_steam").activeFocus)
+            for (const [key, count] of [[Qt.Key_Return, 5], [Qt.Key_Down, 5], [Qt.Key_Return, 16], [Qt.Key_Up, 16], [Qt.Key_Return, 11]]) {
+                keyClick(key)
+                compare(grid.count, count)
+                if (key !== Qt.Key_Return)
+                    continue
+                compare(grid.currentIndex, 0)
+                compare(grid.currentItem.itemId, grid.ids[0])
+                compare(grid.rowsAbove(), 0, "from the top")
+                grid.currentIndex = grid.count - 1
             }
         }
 
@@ -119,19 +137,21 @@ Item {
             return buttons.map(b => findChild(find("hintBar"), "hint_" + b)).map((h, i) => h ? buttons[i] + " " + h.verb : "").join("|")
         }
 
-        // RUY-542: on the filter row A steps the choice, so the bar says Next, not Select.
-        function test_filter_row_hints_say_what_a_does() {
+        // The bar's items say what A does (04 §5.8 "Hints"); its sheet says its own.
+        function test_the_bars_hints_say_what_a_does() {
             start("")
             const grid = find("gamesGrid")
             tryVerify(() => grid.activeFocus, 2000)
-            const verbs = () => hintVerbs(["accept", "left_right"])
-            compare(verbs(), "accept Open|", "on the grid A opens the game")
-            keyClick(Qt.Key_Up)
-            verify(find("gamesFilter").activeFocus)
-            tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Next")
-            compare(verbs(), "accept Next|left_right Change")
-            keyClick(Qt.Key_Down)
-            tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Open")
+            const verbs = () => hintVerbs(["accept", "options", "left_right", "back", "tabPrev_tabNext"])
+            compare(verbs(), "accept Open|options Options||back Back|tabPrev_tabNext Sections", "on the grid A opens the game")
+            openFilter()
+            tryVerify(() => verbs() === "accept Select|||back Close|", 2000, "a row of the sheet")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => verbs() === "accept Open|||back Back|tabPrev_tabNext Sections", 2000, "a button")
+            keyClick(Qt.Key_Left)
+            verify(find("filterChip_source_steam").activeFocus)
+            tryVerify(() => verbs() === "accept Remove|||back Back|tabPrev_tabNext Sections", 2000, "a chip")
         }
 
         // RUY-1337: a card grid says Open for a game, as the Apps page does for an app, and Resume while it runs;
@@ -210,11 +230,11 @@ Item {
             start("")
             const grid = find("gamesGrid")
             tryVerify(() => grid.activeFocus, 2000)
-            keyClick(Qt.Key_Up)
-            keyClick(Qt.Key_Right)
-            keyClick(Qt.Key_Right)
-            compare(find("gamesFilter").value, "flatpak")
-            tryCompare(grid, "count", 3)
+            openFilter()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)                      // the Store
+            keyClick(Qt.Key_Escape)
+            compare(grid.count, 3)
             keyClick(Qt.Key_Down)
             verify(grid.activeFocus)
             const shown = Notifications.shownCount

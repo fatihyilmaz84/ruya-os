@@ -4,8 +4,8 @@ import QtQml.Models
 import RuyaKit
 
 // The sheet of a filter bar's button (RUY-1912, 04 §5.8 "The sheets"; the Options-menu family): a modal in its owner's
-// modal layer (`FilterBar.overlay`, the page's), docked at the right safe-area edge, 640 u wide from y 170, as high as
-// its rows and at most down to y 898 (the hint shade's clear line). No scrim: the page stays visible and undimmed
+// modal layer (`FilterBar.overlay`, the page's), docked at the right safe-area edge, 640 u wide from y 170 (higher at a
+// large UI size), as high as its rows and at most down to the hint shade's clear line. No scrim: the page stays visible and undimmed
 // beside it. Fill `panel`, `radiusL`, `GlassLayers` and the `panel` shadow; the title `typeHeadline` DemiBold, then the
 // groups in a grouped `SettingsPane` (whole-row scroll, the peek rows, a label only with its first row, LB/RB jump a
 // group while it scrolls).
@@ -34,12 +34,16 @@ FocusScope {
 
     // ---- geometry (04 §5.8; design px times u) ----
     readonly property real panelWidth: 640 * u          // token-ok: component-local, the Quick menu's panel width (04 §5.8)
-    readonly property real panelTop: 170 * u            // token-ok: component-local, the Settings pane's top
-    readonly property real panelBottom: 898 * u         // token-ok: component-local, the hint shade's clear line
+    // The hint shade's clear line (y 898 at 100 %).
+    readonly property real panelBottom: Theme.bandBottom(height, u) - Theme.spaceXxl * u
+    // The Settings pane's top (y 170, at most 728 high). Where a large UI size leaves less above the shade, the panel starts
+    // as much higher as it needs, at most at the safe edge.
+    readonly property real panelTop: Math.max(Theme.bandTop(height), Math.min(170 * u, panelBottom - Math.min(naturalPanelHeight, 728 * u))) // token-ok: component-local, 04 §5.8
     readonly property real titleHeight: Math.round(Theme.typeHeadline * Theme.lineFactor * u)    // a fixed line box (41 u)
     // The column's top inside the sheet: `spaceM`, the title's line box, `spaceL` (101 u).
     readonly property real columnTop: Theme.spaceM * u + titleHeight + Theme.spaceL * u
-    readonly property real panelHeight: Math.min(panelBottom - panelTop, columnTop + pane.naturalHeight + Theme.spaceL * u)
+    readonly property real naturalPanelHeight: columnTop + pane.naturalHeight + Theme.spaceL * u
+    readonly property real panelHeight: Math.min(panelBottom - panelTop, naturalPanelHeight)
     // Where the panel rests (without the slide of its opening): its right edge on the right safe-area edge.
     readonly property real placedX: width - width * Theme.safeArea - panelWidth
 

@@ -223,7 +223,7 @@ Item {
             verify(findChild(bare, "artMonogram").visible, "an app with no art keeps the letter")
         }
 
-        function test_up_goes_to_the_nav_and_down_returns_to_the_card() {
+        function test_up_goes_to_the_bar_then_the_nav_and_down_returns_to_the_card() {
             start("apps")
             openApps()
             const grid = find("appsGrid")
@@ -231,8 +231,13 @@ Item {
             keyClick(Qt.Key_Right)
             compare(grid.currentIndex, 1)
             keyClick(Qt.Key_Up)
-            verify(find("sectionNav").activeFocus, "Up from the top row goes to the nav")
+            const sortButton = findChild(find("appsBar"), "filterButton_1")
+            tryVerify(() => sortButton.activeFocus, 2000, "Up from the top row goes to the bar: one source, so no Filter")
+            keyClick(Qt.Key_Up)
+            verify(find("sectionNav").activeFocus, "Up from the bar goes to the nav")
             compare(find("sectionNav").currentKey, "apps", "on the Apps pill")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => sortButton.activeFocus, 2000, "Down returns to the bar")
             keyClick(Qt.Key_Down)
             tryVerify(() => grid.activeFocus, 2000, "Down returns to the grid")
             compare(grid.currentIndex, 1, "to the card it left")
@@ -250,7 +255,7 @@ Item {
             keyClick(Qt.Key_Up)
             compare(grid.currentIndex, 0)
             keyClick(Qt.Key_Up)
-            verify(find("sectionNav").activeFocus)
+            verify(find("appsBar").activeFocus)
         }
 
         function test_accept_opens_an_app() {

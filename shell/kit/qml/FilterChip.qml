@@ -21,6 +21,7 @@ FocusScope {
     property bool placeholder: false      // the words are a placeholder: Regular in `textDim`
     property int weight: Theme.weightDemiBold
     property real maxTextWidth: 0         // design px; 0: the label is never elided
+    property bool iconOnly: false         // a bar too narrow for the words: the icon alone (the accessible name keeps them)
     // What a screen reader says (the whole label, also when it is elided on screen).
     property string accessibleName: text
 
@@ -41,8 +42,9 @@ FocusScope {
         return maxTextWidth > 0 ? Math.min(textWidth, maxTextWidth * u) : textWidth
     }
     readonly property font labelFont: label.font
+    readonly property real iconOnlyWidth: 2 * Theme.spaceL * u + Theme.iconM * u
 
-    implicitWidth: widthFor(label.implicitWidth)
+    implicitWidth: iconOnly ? iconOnlyWidth : widthFor(label.implicitWidth)
     implicitHeight: Theme.buttonHeight * u
     width: implicitWidth
     height: implicitHeight
@@ -76,6 +78,7 @@ FocusScope {
     Text {
         id: label
         objectName: "chipLabel"
+        visible: !chip.iconOnly
         anchors { left: parent.left; leftMargin: chip.padLeft + chip.leading; verticalCenter: parent.verticalCenter }
         // Its own width, not what is left of the chip's (fractional paddings would leave it a hair short and elide it).
         width: chip.labelWidthFor(implicitWidth)

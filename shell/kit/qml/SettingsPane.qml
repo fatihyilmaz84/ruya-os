@@ -297,6 +297,9 @@ FocusScope {
             ahead = Math.min(list.length - 1, ahead + 1)
         if (top < 0)
             top = place(Math.max(0, i - 1), ahead)
+        // No room for the look-ahead: a group's first row still brings its label.
+        if (top < 0 && i > 0 && isLabel(list[i - 1]))
+            top = place(i - 1, i)
         if (top < 0)
             top = place(i, i)
         flick.contentY = topOf(list[top < 0 ? i : top])

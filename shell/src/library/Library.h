@@ -161,7 +161,8 @@ public:
     // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
     // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile and art.hero are
     // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954) or
-    // "home:<dir>" (those, four of them new and never played, RUY-1881) or "versions" (sixteen games and four ROM games, two of them versions of one long name, RUY-2182) or "steamonly" (the default Steam items alone).
+    // "home:<dir>" (those, four of them new and never played, RUY-1881) or "versions" (sixteen games and four ROM games, two of them versions of one long name, RUY-2182) or "steamonly" (the default Steam items alone) or
+    // "collection" (2,000 games, most of them ROMs on 24 systems, RUY-1913).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
     // (ListItems, ListRunners and GetHome) are still due. No-ops with the D-Bus backend.
