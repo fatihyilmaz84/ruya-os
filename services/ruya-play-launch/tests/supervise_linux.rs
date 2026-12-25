@@ -302,13 +302,19 @@ fn nothing_is_said_of_a_normal_end_or_a_stop() {
         assert_eq!(s.launch().end().0, Some(code));
         assert!(s.journal().is_empty(), "{code}: {:?}", s.journal());
     }
-    let s = Scripts::new(&[(
-        "game",
-        "echo err: no >&2; echo up > up; exec sleep 60 2>/dev/null",
-    )]);
-    let mut launcher = s.launch();
-    line_of(&s.path("up"));
-    launcher.stop();
-    assert_eq!(launcher.end().0, Some(143));
-    assert!(s.journal().is_empty(), "{:?}", s.journal());
+    // Ended by the SIGTERM itself, and by the game's own hand because of it.
+    for (then, code) in [
+        ("echo up > up; exec sleep 60 2>/dev/null", 143),
+        (
+            "trap 'sleep 0.3; exit 1' TERM; echo up > up; while :; do sleep 0.1; done",
+            1,
+        ),
+    ] {
+        let s = Scripts::new(&[("game", &format!("echo err: no >&2; {then}"))]);
+        let mut launcher = s.launch();
+        line_of(&s.path("up"));
+        launcher.stop();
+        assert_eq!(launcher.end().0, Some(code));
+        assert!(s.journal().is_empty(), "{code}: {:?}", s.journal());
+    }
 }
