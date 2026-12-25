@@ -55,7 +55,7 @@ pub const EXIT_REFUSED: i32 = 2;
 /// The read of the instance id takes at most this much: the longest id, a newline and one byte
 /// more, so that a longer token is seen as one.
 pub const ID_READ_MAX: usize = MAX_INSTANCE_ID + 2;
-/// The `x11-cleanup` subcommand (the X11 unit's `ExecStopPost`, `x11::run_cleanup`).
+/// The `x11-cleanup` subcommand (after an X11 run's end, `x11::run_cleanup`).
 pub const X11_CLEANUP: &str = "x11-cleanup";
 
 /// How long app-run waits for its manager to close the barrier pipe after the launcher's code

@@ -1527,26 +1527,32 @@ printf '%s\n' "$k_other" "$k_thaw" > "$tmp/killed.log"
 out="$(runkill)"
 expect_contains "judge_killed_end: another instance's AppExited does not count" "$out" "FAIL: no AppExited for ruya-app-ruya-p1-a.service in the signals"
 expect_contains "judge_killed_end: no AppExited returns 1" "$out" "rc=1"
-# RUY-2300: Session1.Kill of a frozen X11 app. A fake manager that, killed while the unit is frozen, stops answering (the
-# Dell: it waits for the ExecStopPost it started in the frozen cgroup) unless the service thawed the unit first.
+# RUY-2300 and RUY-2311: the end of a frozen X11 app. A fake manager that stops answering when a process of the unit dies
+# while it is frozen and the unit has an ExecStopPost (it waits for the one it started in the frozen cgroup).
 kfxsrc="$tmp/kill-frozen-x11.sh"
 { sed -n '/^# --- judge_killed_end begin/,/^# --- judge_killed_end end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- wait_fstate begin/,/^# --- wait_unit_gone end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- kill_frozen_x11 begin/,/^# --- kill_frozen_x11 end/p' "$here/vm-session-check.sh"; } > "$kfxsrc"
-runkfx() { # <yes|no: the service thaws before the kill> [the unit's ExecStopPost]
-    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx"
-    KFX_THAWS="$1" KFX_POST="${2-x11-cleanup}" bash -c '
+runkfx() { # <kill|die>_frozen_x11 <yes|no: the service thaws before the kill> <the unit's ExecStopPost> <yes|no: the sweep cleans up>
+    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx/run/1001/ruya-x11/x.App" "$tmp/kfx/x"
+    KFX_THAWS="$2" KFX_POST="$3" KFX_CLEANS="$4" bash -c '
 ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
-work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App; : > "$work/signals.log"
+work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App run_user="$work/run" x11_sockets="$work/x"; : > "$work/signals.log"
+echo 4 > "$work/run/1001/ruya-x11/x.App/display"
+python3 -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$work/x/X4"
 launch() { echo "{\"member\":\"AppStarted\",\"data\":[\"u.service\",\"x.App\"]}" >> "$work/signals.log"; echo u.service; }
 unit_of() { cat; }
 wait_sig() { grep -E -q "$1" "$work/signals.log" && ok "$3" || { bad "$3"; return 1; }; }
 fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
 freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }
+dies() { [ ! -e "$work/frozen" ] || [ -z "$KFX_POST" ] || touch "$work/stuck"; }
+kill() { echo "kill $*" >> "$work/sc.log"; dies; }
 kill_app() {
     echo "s \"ok\""
-    if [ "$KFX_THAWS" = no ]; then touch "$work/stuck"; return; fi
-    rm -f "$work/frozen"; echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
+    [ "$KFX_THAWS" = no ] || rm -f "$work/frozen"
+    dies; [ ! -e "$work/stuck" ] || return
+    [ "$KFX_CLEANS" = no ] || rm -rf "$work/run/1001/ruya-x11/x.App" "$work/x/X4"
+    echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
 }
 timeout() { shift; "$@"; }
 id() { echo 1001; }
@@ -1559,27 +1565,40 @@ systemctl() {
         "kill -s "*) ;;
         "kill "*) rm -f "$work/stuck";;
         *ControlGroup*) echo "/user.slice/user-1001.slice/user@1001.service/app.slice/u.service";;
-        *ExecStopPost*) echo "ExecStopPost=$KFX_POST";;
+        *ExecStopPost*) [ -z "$KFX_POST" ] || echo "ExecStopPost=$KFX_POST";;
+        *MainPID*) echo 77;;
         *is-active*) echo inactive;;
         *"-p Version"*) [ ! -e "$work/stuck" ];;
     esac
 }
-. "$2"; . "$3"; trap - EXIT; kill_frozen_x11; echo "rc=$? held=$held_shell"; grep "^systemctl kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" 2>&1
+. "$2"; . "$3"; trap - EXIT; "$4"; echo "rc=$? held=$held_shell"; grep -E "^(systemctl )?kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" "$1" 2>&1
 }
-out="$(runkfx yes)"
-expect_contains "kill_frozen_x11: a kill that thaws first leaves the manager answering" "$out" "PASS: the manager of ruya-p1 answers"
-expect_contains "kill_frozen_x11: and ends killed" "$out" "PASS: reason killed"
+kfx_post="{ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session x11-cleanup x.App }"
+kfx_held=$'systemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
+out="$(runkfx kill_frozen_x11 yes "" yes)"
+expect_contains "kill_frozen_x11: a good run: the manager answers" "$out" "PASS: the manager of ruya-p1 answers"
+expect_contains "kill_frozen_x11: and it ends killed" "$out" "PASS: reason killed"
+expect_contains "kill_frozen_x11: and its X server leaves nothing" "$out" "PASS: nothing of its X server is left"
 expect_lacks "kill_frozen_x11: a good run has no FAIL" "$out" "FAIL"
-expect_lacks "kill_frozen_x11: a good run kills nothing through PID 1" "$out" "--kill-subgroup"
-expect_contains "kill_frozen_x11: the shell is held, then released" "$out" $'rc=0 held=no\nsystemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
-out="$(runkfx no)"
-expect_contains "kill_frozen_x11: a kill without the thaw fails: no AppExited" "$out" "FAIL: AppExited of the frozen app after Kill"
-expect_contains "kill_frozen_x11: and the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
-expect_contains "kill_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
-expect_contains "kill_frozen_x11: a hung manager returns 1" "$out" "rc=1 held=no"
-out="$(runkfx yes "")"
-expect_contains "kill_frozen_x11: a unit without an ExecStopPost proves nothing" "$out" "FAIL: its unit has no ExecStopPost: the Kill below tests nothing"
-for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
+expect_contains "kill_frozen_x11: the shell is held, then released, and nothing goes through PID 1" "$out" "rc=0 held=no"$'\n'"$kfx_held"
+out="$(runkfx kill_frozen_x11 no "" yes)"
+expect_contains "kill_frozen_x11: a kill without the thaw fails" "$out" "FAIL: no 'thawed u.service ... (before the kill)' line"
+out="$(runkfx kill_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "kill_frozen_x11: a unit with an ExecStopPost fails" "$out" "FAIL: its unit has a process for its end: ExecStopPost="
+out="$(runkfx kill_frozen_x11 yes "" no)"
+expect_contains "kill_frozen_x11: what the X server left fails, by name" "$out" "FAIL: its X server left $tmp/kfx/run/1001/ruya-x11/x.App $tmp/kfx/x/X4"
+out="$(runkfx die_frozen_x11 yes "" yes)"
+expect_contains "die_frozen_x11: its main process is killed" "$out" $'\nkill -KILL 77\n'
+expect_contains "die_frozen_x11: a good run: the manager answers, and the app can be ended" "$out" "PASS: the manager of ruya-p1 answers
+PASS: Kill answered ok
+PASS: AppExited of the frozen app after Kill
+PASS: nothing of its X server is left"
+expect_lacks "die_frozen_x11: a good run has no FAIL" "$out" "FAIL"
+out="$(runkfx die_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "die_frozen_x11: the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
+expect_contains "die_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
+expect_contains "die_frozen_x11: a hung manager returns 1, the shell released" "$out" "rc=1 held=no"
+for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' '        die_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
     printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill runs: $want" || fail "frozen-kill does not run: $want"
 done
 grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
