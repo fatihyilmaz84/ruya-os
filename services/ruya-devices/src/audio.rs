@@ -610,8 +610,9 @@ impl<P: PipeWire> Audio<P> {
             // Only what a read can end: not while the sound is still on it, nor before the read.
             Some((_, end)) => Some(end).filter(|_| !on(t) && self.again.at.is_none()),
         });
-        let settled = self.target().is_some() && self.target() == self.in_use();
-        let next = self.tries.next.filter(|_| !settled);
+        // Only when a read now would make that try: nothing is known while reads fail.
+        let tries = self.again.at.is_none() && self.misplaced(&self.outputs, self.in_use());
+        let next = self.tries.next.filter(|_| tries);
         [trial, next, self.again.at].into_iter().flatten().min()
     }
 
@@ -807,15 +808,22 @@ impl<P: PipeWire> Audio<P> {
         self.wanted = Some(id);
     }
 
+    /// Whether there is anything to try with these outputs: the sound, on `live`, is not where it
+    /// belongs. With no output that can be used, any that gives sound at all will do.
+    fn misplaced(&self, outputs: &[Output], live: Option<&str>) -> bool {
+        let target = self.target();
+        let there = live.is_some() && (target.is_none() || live == target);
+        !there && !outputs.is_empty()
+    }
+
     /// Puts the sound on the wanted output when it is on another one, and reads again what came
     /// of it. A try that fails is made again after a while (`RETRY`), as is one that something
     /// else undoes; then the console waits for the next event. `false`: nothing could be read.
     fn reach(&mut self, snap: &mut Snapshot) -> bool {
         let target = self.target().map(str::to_owned);
         let live = output_of(&snap.outputs, snap.default.as_deref()).map(|o| o.id.clone());
-        // With no output that can be used, any that gives sound at all will do.
-        let there = live.is_some() && (target.is_none() || live == target);
-        if there || snap.outputs.is_empty() || !self.may_try(&target, &snap.outputs) {
+        if !self.misplaced(&snap.outputs, live.as_deref()) || !self.may_try(&target, &snap.outputs)
+        {
             return true;
         }
         let find = |id: &str| snap.outputs.iter().find(|o| o.id == id);
@@ -1413,6 +1421,8 @@ pub struct FakePipeWire {
     pub refuse: u32,
     /// How often the sound was asked to move to an output.
     pub moves: u32,
+    /// How often it was read (a `pw-dump` each time on a console).
+    pub reads: u32,
     /// Make every read fail (PipeWire not up yet at boot).
     pub read_fails: bool,
     /// A sound card with profiles; when set it decides `sinks` and `outputs` (T-347).
@@ -1454,6 +1464,7 @@ impl FakePipeWire {
             broken: false,
             refuse: 0,
             moves: 0,
+            reads: 0,
             read_fails: false,
             card: None,
             volume_writes: 0,
@@ -1547,6 +1558,7 @@ impl Default for FakePipeWire {
 
 impl PipeWire for FakePipeWire {
     fn snapshot(&mut self) -> Result<Snapshot, String> {
+        self.reads += 1;
         if self.read_fails {
             return Err("PipeWire is not up".to_owned());
         }
@@ -3372,5 +3384,87 @@ mod tests {
         let mut a = dell(dir.path());
         assert_eq!(a.set_output("card:hp"), Status::Inactive);
         assert!(a.current().pending.is_none());
+    }
+
+    // --- RUY-1626 round 3: nothing is read without a wait ---
+
+    /// How often PipeWire is read in the next minute.
+    fn reads_in_a_minute(a: &mut Audio<FakePipeWire>, time: &Time) -> u32 {
+        let before = a.pw.reads;
+        time.pass(a, Duration::from_secs(60));
+        a.pw.reads - before
+    }
+
+    #[test]
+    fn a_card_that_goes_after_a_refused_switch_is_not_read_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.refuse = 1;
+        a.refresh().unwrap();
+        let card = card_gone(&mut a);
+        assert_eq!(reads_in_a_minute(&mut a, &time), 0);
+        a.pw.card = card;
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:spk"]);
+    }
+
+    #[test]
+    fn a_silent_pipewire_after_a_refused_switch_is_read_with_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        // Refused by itself, and on the way back when the time of a change is up.
+        for on_trial in [false, true] {
+            let (mut a, time) = if on_trial {
+                let mut a = dell(dir.path());
+                let time = clock(&mut a);
+                a.choose("card:spk");
+                a.set_output("card:tv");
+                (a, time)
+            } else {
+                back_on_hdmi(dir.path())
+            };
+            a.pw.broken = true;
+            time.pass(&mut a, CONFIRM);
+            a.refresh().unwrap();
+            assert_eq!(in_use(&a), ["card:tv"]);
+            a.pw.read_fails = true;
+            assert!(a.refresh().is_err());
+            let reads = reads_in_a_minute(&mut a, &time);
+            assert!((1..=RETRY.len() as u32).contains(&reads), "{reads}");
+            (a.pw.broken, a.pw.read_fails) = (false, false);
+            time.pass(&mut a, RETRY[RETRY.len() - 1]);
+            assert_eq!(in_use(&a), ["card:spk"], "on trial: {on_trial}");
+        }
+    }
+
+    #[test]
+    fn a_default_that_is_all_there_is_after_a_refused_switch_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.pw.refuse = 1;
+        a.refresh().unwrap();
+        // No output can be used any more, and the sound is still on one of them.
+        for profile in &mut a.pw.card.as_mut().unwrap().profiles {
+            profile.ports.iter_mut().for_each(|p| p.2 = Avail::No);
+        }
+        a.pw.sync_card();
+        a.refresh().unwrap();
+        assert_eq!(in_use(&a), ["card:tv"]);
+        assert_eq!(reads_in_a_minute(&mut a, &time), 0);
+    }
+
+    #[test]
+    fn a_switch_that_is_undone_at_once_is_made_again_only_after_a_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, time) = back_on_hdmi(dir.path());
+        a.refresh().unwrap();
+        assert_eq!(a.pw.moves, 2, "the profile and the default");
+        // It is there: read, and then undone.
+        a.refresh().unwrap();
+        card_comes_back(&mut a, "hdmi", "tv");
+        a.refresh().unwrap();
+        assert_eq!(a.pw.moves, 2, "not before its wait is over");
+        time.pass(&mut a, RETRY[0]);
+        assert_eq!(in_use(&a), ["card:spk"]);
     }
 }
