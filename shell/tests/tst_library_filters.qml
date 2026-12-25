@@ -146,6 +146,7 @@ Item {
         function page() { return find("page_" + tc.section) as LibraryPage }
         function bar() { return find(tc.section + "Bar") as FilterBar }
         function grid() { return find(tc.section + "Grid") as ArtGrid }
+        function entry() { return find(tc.section + "SearchEntry") as TextEntry }
         function verbs() {
             return ["accept", "options", "back", "tabPrev_tabNext"].map(b => findChild(find("hintBar"), "hint_" + b))
                 .filter(h => h).map(h => h.verb).join("|")
@@ -169,6 +170,60 @@ Item {
                 keyClick(Qt.Key_PageDown)
             tryCompare(tc.shell, "currentPage", section)
             tryVerify(() => grid().activeFocus && grid().count > 0, 5000, "the grid has focus")
+        }
+
+        // From the grid's top row to the Search field, types `words` and finishes with Start.
+        function search(words) {
+            if (!bar().activeFocus)
+                keyClick(Qt.Key_Up)
+            tryVerify(() => bar().activeFocus)
+            for (let i = 0; i < 12 && !part("filterSearch").activeFocus; ++i)
+                keyClick(Qt.Key_Left)
+            verify(part("filterSearch").activeFocus, "Search is the bar's first item")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry() !== null && entry().activeFocus, 2000, "the keyboard is up")
+            type(words)
+            keyClick(Qt.Key_Menu)
+            verify(!entry().shown)
+        }
+        function type(words) {
+            while (entry().text !== "")
+                keyClick(Qt.Key_Backspace)
+            for (const c of words)
+                keyClick(c)
+            compare(entry().text, words)
+        }
+
+        function test_both_pages_data() {
+            return [{ tag: "games", scenario: "manygames", word: "nine", hit: "flatpak:org.example.Game9" },
+                    { tag: "apps", scenario: "apps", word: "clock", hit: "flatpak:org.example.Clock" }]
+        }
+
+        function test_search_filters_when_done_data() { return test_both_pages_data() }
+        function test_search_filters_when_done(data) {
+            start(data.tag, data.scenario)
+            const all = grid().count
+            search(data.word)
+            compare(grid().ids, [data.hit])
+            verify(part("filterSearch").activeFocus, "back on the field")
+            compare(part("filterSearch").text, data.word)
+            verify(part("filterSearch").filterOn)
+            // Not while typing, and Cancel changes nothing.
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry().activeFocus)
+            compare([entry().title, entry().text], ["Search", data.word])
+            type("q")
+            compare(grid().ids, [data.hit], "not while typing")
+            keyClick(Qt.Key_Backspace)
+            keyClick(Qt.Key_Escape)
+            verify(!entry().shown && part("filterSearch").activeFocus)
+            compare(grid().ids, [data.hit])
+            compare(page().choice.query, data.word)
+            // Done with no words is no filter.
+            search("")
+            compare(grid().count, all)
+            compare(part("filterSearch").text, "Search")
+            verify(part("filterSearch").activeFocus)
         }
 
         function test_card_size_and_sort_in_the_sheet() {

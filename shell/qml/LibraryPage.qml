@@ -96,6 +96,10 @@ Page {
             onToggled: (group, value) => page.choose(LibraryQuery.toggled(page.choice, group, value))
             onChosen: (group, value) => page.choose(LibraryQuery.changed(page.choice, group, value))
             onCleared: page.choose(LibraryQuery.cleared(page.choice))
+            onSearchRequested: {
+                searchSlot.active = true
+                page.searchEntry.open(qsTr("Search"), page.choice.query, { allowEmpty: true })
+            }
             onExitUp: page.upFromTop()
             onExitDown: {
                 Sfx.navigate()
@@ -147,6 +151,26 @@ Page {
         Sfx.navigate()
         bar.forceActiveFocus()
     }
+
+    // The keyboard of the Search field, built at its first use. The words count when it is Done, not while typing.
+    Loader {
+        id: searchSlot
+        parent: page.overlay
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        active: false
+        sourceComponent: Component {
+            TextEntry {
+                objectName: page.section + "SearchEntry"
+                u: page.u
+                onAccepted: text => {
+                    if (text.trim() !== page.choice.query)
+                        page.choose(LibraryQuery.changed(page.choice, "query", text.trim()))
+                }
+            }
+        }
+    }
+    readonly property TextEntry searchEntry: searchSlot.item as TextEntry
 
     Component.onCompleted: page.toContent()
 }
