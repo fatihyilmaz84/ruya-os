@@ -1223,12 +1223,17 @@ and the focus on it, stay the same when it is added, unplugged and plugged in ag
 | can be used | Use for games…, Packages on this drive, Rescan, divider, Eject | as today |
 | in use | Look for new games, Packages on this drive, Rescan, divider, Stop using for games…, Eject | Games: "214 games · 18.4 GB" from `ListLocations`, in place of the scan's number |
 | in use, check running | the same with Stop looking (for who started it and an admin) in place of Look for new games | "Looking for games", bar 260 (120 from 150 %), percent; then Games |
-| in use, check ended with problems | as in use | a focusable row "3 games were not added" ("The check did not finish" for one that failed), chevron; A opens the result sheet. For who started it and an admin, until the drive is ejected or searched again |
+| in use, check ended with problems | as in use | a focusable row "3 games were not added" ("The search did not finish" for one that failed), chevron; A opens the result sheet. For who started it and an admin, until the drive is ejected or searched again |
 | can't be used | without Use for games; the menu's note says why | as today |
-| not connected | no menu: A opens the remove card, hint "Stop using…" | value "Not connected"; Games with the last known numbers |
+| not connected | no menu: A opens the remove card, hint "Stop using…" | value "Not connected", second line "Plug it in to play them" when it has games; Games with the last known numbers |
 
-From 200 % (the row of a drive that is not connected: from 150 %) these rows say their value on a second line instead of beside
-the label, without the bar: "3 games", under it "Not added". Cut short, "Bağlı değil" would say the opposite.
+The words to the player are "look" and "search", never "check". In Turkish the menu's row to stop is "Kullanmayı bırak…", as
+the hint of a drive that is away: "Oyunlar için kullanmayı bırak…" is wider than the menu. "Drives" stands close over a drive
+(`SettingsPane.grouped`), so at 200 % the focused drive is clear of the hint shade.
+
+From 200 % (the row of a drive that is not connected: from 150 %, without its "Plug it in…") these rows and the drive's own say
+their value on a second line instead of beside the label, without the bar: "3 games", under it "Not added"; "SANDISK", under it
+its free space, or "Read-only" or "Not supported" in its place. Cut short, "Bağlı değil" would say the opposite.
 
 Drives that are not connected stand after the connected drives in use, before the others.
 
@@ -1247,7 +1252,9 @@ the first two rows of the table. A drive without games says "Nothing on the driv
 | Games are being moved to … (eject) | Stop and eject; the first is Keep moving | secondary |
 | … was unplugged | Close game; the first is Keep playing | danger |
 
-While the drive is prepared both buttons are dimmed, the second reads "Setting up…" and keeps the focus, B does nothing.
+While the drive is prepared both buttons are dimmed, the second reads "Setting up…" and keeps the focus, B does nothing, and
+the card says "This can take a few minutes. Keep the drive connected." A question about a drive that goes ends as a refusal, "The
+drive is no longer connected.", without Try again; the card to stop using one stays, as that needs no drive.
 A refusal stays on the card: title "… can't be used for games", its sentence, Close (focus) and, where it can help, Try
 again. At 200 %: title 40, padding 32 and 40, gap 20 (`DialogCard.compact`), and the move card leaves out how a move works.
 
@@ -1267,8 +1274,9 @@ with the reason as second line; they take the focus and do nothing. One usable d
 - *A game:* "Stored on" is the first row of Details, full width (1200), A Move. With no drive it is a fact row. Away: Play and Delete…
   dimmed, one line for both.
 
-**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK no longer used" (Its files stay on the drive.),
-"SANDISK not set up" (the card was left), "SANDISK not searched", "SANDISK: no new games".
+**Answers that no card shows** are toasts, with the sentence as detail: "SANDISK no longer used" (Its games are still on the drive.),
+"SANDISK not set up" (the card was left), "SANDISK not searched", "SANDISK: no new games" (also when it found only games the library has),
+"Stopped. 3 games were added." after Stop looking, "Could not stop looking". Only the profile that asked sees them.
 
 **Result of a move or a check** (a check: built, RUY-2296, the `result` view of `ImportSheet.qml` with its words in `JobResult.qml`; a move: planned)**:** the import's result sheet. Its rows are the Problems
 view's (`ProblemList.qml`), all 126 u high when one sentence needs two lines, else 96 u. A problem of a check names a folder RuyaOS made by its

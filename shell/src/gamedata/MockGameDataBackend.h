@@ -88,6 +88,9 @@ public:
     // answers that). A location's drive keeps its volume id here; one that is not named is away. The games of a location
     // that is removed stay on its drive: AddLocation of it again starts a check that files them.
     void setDrives(const QVariantMap &drives);
+    // Another drive has the volume id `volume` now: a location on it, its facts and what was left on that drive go away with
+    // the first one.
+    void swapDrive(const QString &volume);
     // What ListLocations says of a location on `volume`, each only when given: `name` (default "Mock drive"), `entries`
     // and `bytes` in place of what the collection holds there.
     void setDriveFacts(const QString &volume, const QVariantMap &facts) { m_driveFacts.insert(volume, facts); }

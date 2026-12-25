@@ -23,6 +23,7 @@ Item {
     }
 
     SignalSpy { id: addedSpy; target: Storage; signalName: "driveAdded" }
+    SignalSpy { id: goneSpy; target: Storage; signalName: "volumeGone" }
     SignalSpy { id: listedSpy; target: Storage; signalName: "volumesChanged" }
 
     Component {
@@ -178,6 +179,26 @@ Item {
         }
 
         // A stick with two partitions: one toast naming the first and counting the second.
+        // A volume's id is a place: whoever kept it hears when its drive went, also when the next drive has the id at once.
+        function test_a_volume_is_gone_when_its_drive_is() {
+            Storage.mockPlugStick()
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick"))
+            goneSpy.clear()
+            listedSpy.clear()
+            Storage.mockSetLabel("vol-stick", "Renamed")
+            Storage.mockSetFree("vol-stick", 1000)
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick" && v.label === "Renamed" && v.freeBytes === 1000))
+            compare(goneSpy.count, 0, "the same drive")
+            Storage.mockSwapVolume("vol-stick", "KINGSTON")
+            tryCompare(goneSpy, "count", 1)
+            compare(goneSpy.signalArguments[0][0], "vol-stick")
+            verify(Storage.volumes.some(v => v.id === "vol-stick" && v.label === "KINGSTON"), "the new list is there")
+            Storage.eject("vol-stick")
+            tryCompare(goneSpy, "count", 2)
+            Storage.mockPlugStick()
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick"))
+            compare(goneSpy.count, 2)
+        }
         function test_two_partitions_of_one_drive_give_one_toast() {
             verify(Storage.groupWindowMs > 0, "the window is visible to QML (the waits below depend on it)")
             Storage.mockPlug(["vol-stick", "vol-stick-2"])

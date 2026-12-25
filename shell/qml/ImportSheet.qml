@@ -263,7 +263,7 @@ FocusScope {
         case "resultLoading": return qsTr("Loading…")
         case "resultNone": return qsTr("There were no problems.")
         case "resultFailed": return qsTr("The files can't be listed right now.")
-        case "resultGone": return qsTr("This result is no longer kept.")
+        case "resultGone": return qsTr("This result is no longer kept. Look for new games again.")
         }
         return ImportSession.reason === "busy" ? qsTr("The game library is busy. Try again in a moment.")
                                                : qsTr("Something went wrong. Try again.")

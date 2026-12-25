@@ -51,7 +51,7 @@ QtObject {
     // RemoveLocation's refusal, as addRefusal.
     function removeRefusal(status) {
         if (status === "busy")
-            return { text: qsTr("Games on it are being moved or checked. Wait until that is done, or stop it."), retry: true }
+            return { text: qsTr("Games on it are being moved or searched for. Wait until that is done, or stop it."), retry: true }
         return { text: qsTr("This could not be saved. Try again."), retry: true }
     }
 
@@ -86,6 +86,6 @@ QtObject {
         case "drive-read-only": return qsTr("The drive can't be written to any more.")
         case "collection-failed": return qsTr("The game library couldn't be saved. Restart the console, then try again.")
         }
-        return qsTr("The check stopped unexpectedly. Try again.")
+        return qsTr("The search stopped unexpectedly. Try again.")
     }
 }

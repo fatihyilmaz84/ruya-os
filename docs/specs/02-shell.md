@@ -536,6 +536,12 @@ read that is asked for while one is on its way follows it, once. A failed read l
 minutes: the card is busy meanwhile, a second one for the same drive is not sent, and when the pane is gone the answer is a
 toast. A drive is known by its volume and its location, so its row says "Not connected" as soon as the drive goes.
 
+A volume's id is a place (udisks' path of the partition): the next drive can get the id of the one that was pulled. `Storage`
+compares each list with the one before, by `drive` and `fs_uuid` too, and sends `volumeGone(id)` before the new list is
+announced. `GameDrives` then forgets what it knew by that id (the location stays, as away, also while `LocationDrives` fails; an
+answer on its way is not taken), and a `GameDriveCard` that asks about the drive ends its question: nothing is sent for the
+next drive. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.
+
 **Eject.** Before `Eject` the shell asks `HeldOpen` and `EntriesOn` for the volume, and looks for a move or check that uses it.
 
 1. A game of the drive is open in this profile: the card with Close game and eject. It closes the app in the usual way,

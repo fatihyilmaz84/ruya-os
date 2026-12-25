@@ -147,6 +147,8 @@ public:
     // The drives that are plugged in: volume id -> what the drive is ("free", "read-only", "unsupported", "twin",
     // "no-space", "failed": MockGameDataBackend::setDrives). A location's drive that is not among them is away.
     Q_INVOKABLE void mockSetDrives(const QVariantMap &drives);
+    // Another drive, with nothing on it, has the volume id `volume` now; the location that was on it is away.
+    Q_INVOKABLE void mockSwapDrive(const QString &volume);
     // What a location on `volume` is: { name, entries, bytes }, each only when given (MockGameDataBackend::setDriveFacts).
     Q_INVOKABLE void mockSetDriveFacts(const QString &volume, const QVariantMap &facts);
     // What the next checks find beside the games: { added, bytes, duplicates, problems } (MockGameDataBackend::setCheck).

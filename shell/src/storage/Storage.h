@@ -19,7 +19,7 @@ class Storage : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
-    // [{ id, drive, label, filesystem, sizeBytes, freeBytes, removable, mounted, mountPoint, readOnly }]
+    // An `id` is a place, see volumeGone. [{ id, drive, label, filesystem, sizeBytes, freeBytes, removable, mounted, mountPoint, readOnly }]
     Q_PROPERTY(QVariantList volumes READ volumes NOTIFY volumesChanged)
     // The console's own storage (the filesystem that holds /var): { valid, totalBytes, freeBytes,
     // appsBytes, dataBytes, systemBytes }. `valid` is false until the first reply; a part that is
@@ -94,6 +94,8 @@ public:
     Q_INVOKABLE void mockPlug(const QStringList &ids);
     Q_INVOKABLE void mockSetBusy(const QString &id, bool busy);
     Q_INVOKABLE void mockSetLabel(const QString &id, const QString &label);   // any text, as a drive could carry it
+    // Another drive, `label`, has the id `id` from now on: in place of the one that is plugged in, within one list.
+    Q_INVOKABLE void mockSwapVolume(const QString &id, const QString &label);
     Q_INVOKABLE void mockSetFree(const QString &id, double freeBytes);        // the free space of a volume, in bytes
     // mockHoldEject: eject() stays unanswered until released (false); mockEjectCalls counts the
     // eject() calls since the last reset; mockRepublish publishes the unchanged list again.
@@ -139,6 +141,9 @@ public:
     Q_INVOKABLE QStringList mockReadCalls() const;
 
 signals:
+    // The drive that had the id `id` in `volumes` is not there any more, also when another one has that id by now (an id is
+    // a place, not a drive): who kept the id forgets it here. Sent when `volumes` is the new list, before volumesChanged.
+    void volumeGone(const QString &id);
     void volumesChanged();
     void internalChanged();
     void scansChanged();
@@ -171,6 +176,7 @@ private:
 
     std::unique_ptr<StorageBackend> m_backend;
     QVariantList m_volumes;
+    QList<StorageVolume> m_listed; // the list `m_volumes` is made of
     QVariantMap m_internal;
     QVariantMap m_scans;
     QHash<QString, QVariantList> m_scanned; // per volume: [mountPoint, sizeBytes, freeBytes, readOnly] when scanned

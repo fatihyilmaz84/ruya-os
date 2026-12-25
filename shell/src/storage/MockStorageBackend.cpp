@@ -269,6 +269,18 @@ void MockStorageBackend::setLabel(const QString &id, const QString &label)
     publish();
 }
 
+void MockStorageBackend::swapVolume(const QString &id, const QString &label)
+{
+    const int at = indexOf(id);
+    if (at < 0)
+        return;
+    StorageVolume &vol = m_entries[at].vol;
+    vol.label = label;
+    vol.drive = QStringLiteral("drive-") + label;
+    vol.fsUuid = QStringLiteral("uuid-") + label;
+    publish();
+}
+
 void MockStorageBackend::setFree(const QString &id, qint64 freeBytes)
 {
     const int at = indexOf(id);
@@ -317,6 +329,7 @@ void MockStorageBackend::initState()
         Entry e;
         e.vol.id = QString::fromLatin1(id);
         e.vol.drive = QString::fromLatin1(drive);
+        e.vol.fsUuid = QStringLiteral("uuid-") + e.vol.id;
         e.vol.label = QString::fromLatin1(label);
         e.vol.filesystem = QString::fromLatin1(fs);
         e.vol.sizeBytes = size;

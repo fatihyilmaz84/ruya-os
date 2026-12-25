@@ -40,6 +40,8 @@ SettingsPane {
     // Install from USB, for the drive (RUY-98): the page of the .play packages on that drive.
     signal packagesRequested(string drive)
 
+    grouped: true              // "Drives" stands close over a drive at a big UI size, which keeps that out of the hint shade
+
     property Item overlay      // where the card, its PIN pad and the result sheet are parented
 
     readonly property var internal: Storage.internal
@@ -68,7 +70,7 @@ SettingsPane {
 
     function freeText() {
         return internalKnown()
-            ? qsTr("%1 free of %2").arg(Storage.formatBytes(internal.freeBytes)).arg(Storage.formatBytes(internal.totalBytes))
+            ? roomText(internal.freeBytes, internal.totalBytes)
             : "—"
     }
 
@@ -154,7 +156,7 @@ SettingsPane {
             rows.push(subRow(drive, "cat:games", qsTr("Games"), GameDriveText.holds(record)))
         const result = running || !drive.connected ? null : GameDrives.result(drive.location)
         if (result && result.status === "failed")
-            rows.push(subRow(drive, "result", qsTr("The check did not finish"), "", { briefName: qsTr("Check", "Noun: the check of a drive's games"), briefDetail: qsTr("Not finished") }))
+            rows.push(subRow(drive, "result", qsTr("The search did not finish"), "", { briefName: qsTr("Search", "Noun: the search for games on a drive"), briefDetail: qsTr("Not finished") }))
         else if (result)
             rows.push(subRow(drive, "result", qsTr("%n game(s) were not added", "", result.problems), "",
                              { briefName: qsTr("%n game(s)", "", result.problems), briefDetail: qsTr("Not added") }))
@@ -189,12 +191,18 @@ SettingsPane {
     }
 
     // The key a drive's rows have, by its volume's id and by its location's: the same drive keeps its rows when it starts to
-    // hold games, goes away and comes back, though it has only one of the two then. Made again with every list of rows.
+    // hold games, goes away and comes back, though it has only one of the two then. Made again with every list of rows. A key
+    // is never made of an id: the next drive can have the volume id of one that is away and keeps its row.
     property var driveKeys: ({})
+    property int keysMade: 0
+    function newKey() {
+        keysMade += 1
+        return String(keysMade)
+    }
 
     // The drives in the order they are shown: with games and connected, with games and away, the others.
     function shownDrives() {
-        const drive = (id, location, volume) => ({ key: driveKeys[location] ?? driveKeys[id] ?? (id !== "" ? id : location),
+        const drive = (id, location, volume) => ({ key: driveKeys[location] ?? driveKeys[id] ?? newKey(),
                                                    id: id, location: location, volume: volume, connected: volume !== null })
         const all = Storage.volumes.map(v => drive(v.id, GameDrives.locationOn(v.id), v))
         const away = GameDrives.away().map(l => drive("", l.id, null))
@@ -203,7 +211,7 @@ SettingsPane {
         const used = new Set()
         for (const d of list) {
             if (used.has(d.key))            // the key of a drive that is another one now
-                d.key = d.id !== "" ? d.id : d.location
+                d.key = newKey()
             used.add(d.key)
             if (d.id !== "")
                 keys[d.id] = d.key
@@ -221,9 +229,11 @@ SettingsPane {
             const row = { rowKey: "drive:" + d.key, sub: "", volId: d.id, locId: d.location, briefName: "", briefDetail: "", fraction: -1 }
             if (v)
                 out.push(Object.assign(row, { entryKind: "volume", name: v.label, removable: v.removable, mounted: v.mounted,
+                                              briefDetail: volumeBrief(v.mounted, v.readOnly, v.freeBytes),
                                               valueText: volumeValue(v.filesystem, v.mounted, v.readOnly, v.freeBytes, v.sizeBytes) }))
             else
                 out.push(Object.assign(row, { entryKind: "away", name: driveLabel(d.location), removable: true, mounted: false,
+                                              briefDetail: GameDriveText.gamesOn(GameDrives.record(d.location)) > 0 ? qsTr("Plug it in to play them", "Under a drive with games that is not connected") : "",
                                               valueText: qsTr("Not connected") }))
             const games = gameRows(d)
             out.push(...games)
@@ -409,10 +419,19 @@ SettingsPane {
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
             return qsTr("Not supported")
-        const parts = [Storage.filesystemName(fs), qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))]
+        const parts = [Storage.filesystemName(fs), roomText(free, size)]
         if (readOnly)
             parts.push(qsTr("Read-only"))
         return parts.join(" · ")
+    }
+
+    // The same on a line of its own at a big UI size, which is short: what matters most.
+    function volumeBrief(mounted, readOnly, free) {
+        return !mounted ? qsTr("Not supported") : readOnly ? qsTr("Read-only")
+                        : qsTr("%1 free", "The free space of a drive, a size").arg(Storage.formatBytes(free))
+    }
+    function roomText(free, size) {
+        return qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))
     }
 
     property string ejectingId         // the volume being ejected, "" if none
@@ -715,10 +734,10 @@ SettingsPane {
             // The hint names what A does, not "Select".
             acceptVerb: rowMode === "unsupported" ? qsTr("Why") : rowMode === "away" ? qsTr("Stop using…") : ""
             barWidth: Theme.uiScale >= 1.5 ? 120 : 260      // the label needs the room
-            // At a big UI size the rows about games say their value on a second line: cut short beside the label, "Bağlı değil"
-            // (not connected) would read "Bağlı" (connected).
+            // At a big UI size a drive and the rows about games say their value on a second line: cut short beside the label,
+            // "Bağlı değil" (not connected) would read "Bağlı" (connected).
             readonly property bool twoLines: entryKind === "away" ? Theme.uiScale >= 1.5
-                : Theme.uiScale >= 2 && entryKind === "scan" && locId !== "" && (sub === "check" || sub === "result" || sub === "cat:games")
+                : Theme.uiScale >= 2 && (entryKind === "volume" || locId !== "" && (sub === "check" || sub === "result" || sub === "cat:games"))
             barShown: fraction >= 0 && !twoLines
             anchored: entryKind === "volume" && pane.optionsOpenFor === volId
             u: pane.u
@@ -727,7 +746,8 @@ SettingsPane {
             width: parent ? parent.width - x : 0
             label: twoLines && briefName !== "" ? briefName : name
             value: twoLines ? "" : valueText
-            detail: !twoLines ? "" : briefDetail !== "" ? briefDetail : valueText
+            // One that is away says what to do about it where the state is beside its name.
+            detail: entryKind === "away" ? (twoLines ? valueText : briefDetail) : !twoLines ? "" : briefDetail !== "" ? briefDetail : valueText
             onActivated: {
                 if (rowMode === "unsupported")
                     Notifications.show(pane.unsupportedText(), "warning")

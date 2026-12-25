@@ -13,7 +13,8 @@ import RuyaShell
 // and the sentence of the service's answer, Close, and Try again where the answer can change). An "ok" closes it.
 //
 // GameDrives makes the calls and knows them when the card is gone (its page was left, the profile switched): the answer is
-// a toast then. `lookFor` is the way to "Look for new games", which asks nothing but the PIN.
+// a toast then. When the drive goes, a question about it is over ("The drive is no longer connected."): the next drive can
+// have the same volume id. A location's id is its own, so the question to stop using it stays. `lookFor` is the way to "Look for new games", which asks nothing but the PIN.
 //
 //   openAdd(volume, name)  openRemove(location, name, games)  lookFor(volume, name)   games: -1 while it is not known
 //   closed()               for any reason; the focus is back on what had it, when that can still take it
@@ -42,7 +43,7 @@ RomDoorDialog {
         title: refused ? qsTr("%1 is still in use for games") : qsTr("Stop using %1 for games?"),
         facts: games > 0 ? qsTr("Its %n game(s) leave the library, for every profile.", "", games) : "",
         body: games === 0 ? qsTr("Nothing on the drive changes.")
-            : qsTr("The files stay on the drive, and your saves on this console. Pins, names, matches and apps you chose for these games are lost."),
+            : qsTr("The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost."),
         go: qsTr("Stop using"),
         working: qsTr("Stop using"),
         kind: "danger"
@@ -50,7 +51,8 @@ RomDoorDialog {
     readonly property var addWords: ({
         title: refused ? qsTr("%1 can't be used for games") : qsTr("Use %1 for games?"),
         facts: qsTr("You can move games to it and play them from it."),
-        body: qsTr("A folder for games is added; nothing else on the drive changes. Games from another RuyaOS console join your library. Keep the drive connected while you play."),
+        body: busy ? qsTr("This can take a few minutes. Keep the drive connected.")
+            : qsTr("A folder for games is added; nothing else on the drive changes. Games from another RuyaOS console join your library. Keep the drive connected while you play."),
         go: qsTr("Use for games"),
         working: qsTr("Setting up…"),
         kind: "neutral"
@@ -146,12 +148,30 @@ RomDoorDialog {
                 card.close()
                 return
             }
-            const refusal = op === "remove" ? GameDriveText.removeRefusal(status) : GameDriveText.addRefusal(status)
-            card.refusalText = refusal.text
-            card.mayRetry = refusal.retry
-            card.step = "refused"
-            Sfx.error()
-            safeButton.forceActiveFocus()
+            card.refuse(status)
+        }
+    }
+    function refuse(status) {
+        const refusal = action === "remove" ? GameDriveText.removeRefusal(status) : GameDriveText.addRefusal(status)
+        refusalText = refusal.text
+        mayRetry = refusal.retry
+        step = "refused"
+        Sfx.error()
+        safeButton.forceActiveFocus()
+    }
+    Connections {
+        target: Storage
+        // "busy": the answer of the call says it.
+        function onVolumeGone(id) {
+            if (!card.shown || card.busy || card.action === "remove" || id !== card.target)
+                return
+            pad.close()
+            if (card.action === "look") {
+                GameDrives.sayRefusal("look", card.driveName, "not-found")
+                card.close()
+            } else {
+                card.refuse("not-found")
+            }
         }
     }
 

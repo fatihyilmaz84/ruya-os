@@ -26,7 +26,7 @@ QtObject {
     readonly property bool complete: job !== null && job.status === "ok"
     readonly property string glyph: complete ? (job.added > 0 ? "check_circle" : "info") : job !== null && job.status === "cancelled" ? "info" : "warning"
     readonly property bool warns: glyph === "warning"
-    readonly property string title: job === null ? "" : !complete ? qsTr("The check did not finish")
+    readonly property string title: job === null ? "" : !complete ? qsTr("The search did not finish")
         : job.added > 0 ? qsTr("%n game(s) added", "", job.added) : qsTr("No games added")
     readonly property var lines: {
         if (job === null)

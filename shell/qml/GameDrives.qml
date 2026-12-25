@@ -18,12 +18,18 @@ import RuyaShell
 //   add(volume, name, how)  AddLocation, `how` "add" (the player uses the drive) or "look" (for new games); false when one
 //                           is on its way for the volume. pending(volume): that `how`, "" for none
 //   remove(location, name)  RemoveLocation, as add(); removing(location)
-//   answered(op, id, status)  "add" or "remove", the volume's or the location's id, the status
+//   answered(op, id, status)  "add" or "remove", the volume's or the location's id, the status ("not-found" when the
+//                           drive went before it was "ok")
+//   sayRefusal(how, name, status)  the toast for a drive that was not set up ("add") or not searched ("look")
 //   check(location)         the newest check of a location, a Job record, or null
 //   result(location)        that check when it has something to tell the player: it failed, or did not add something. Until the
 //                           drive is ejected or checked again, and only for the profile that started it and an admin
 //   mayStop(job), stop(job)
 //   shownFor                the volume or location a card is open for: it shows the answer itself
+//
+// A volume's id is a place that the next drive can get (Storage.volumeGone): what is known by it is forgotten when its drive
+// goes, so a location is then away, whatever is plugged in there. Toasts are for the profile that asked, and only while it
+// is signed in.
 QtObject {
     id: self
 
@@ -33,9 +39,11 @@ QtObject {
     property bool locationsKnown: false
     property var driveStates: ({})           // volume id -> LocationDrives' `state`
     property bool statesFailed: false
-    property var volumeOf: ({})         // location id -> the volume it was last seen on
-    property var adding: ({})           // volume id -> { call, how, name }
-    property var leaving: ({})          // location id -> { call, name }
+    property var volumeOf: ({})         // location id -> the volume it is on, "" once that went
+    property var leftFrom: ({})         // volume id -> the location that was on it, until another drive is there
+    property var adding: ({})           // volume id (another key once its drive went) -> { call, how, name, by, volume, gone }
+    property var leaving: ({})          // location id -> { call, name, by, games }
+    property var watched: []            // checks whose end is told: { job, by, name, stop }, `stop` the CancelJob call or 0
     property var settled: ({})          // ids of checks that have nothing more to tell
     property string shownFor: ""
 
@@ -85,39 +93,60 @@ QtObject {
     function record(location) {
         return locations.find(l => l.id === location)
     }
+    function holder(volume) {
+        return Object.keys(volumeOf).find(l => volumeOf[l] === volume) ?? ""
+    }
     function locationOn(volume) {
-        if (!allowed)
-            return ""
-        const id = Object.keys(volumeOf).find(l => volumeOf[l] === volume) ?? ""
+        const id = allowed && volume !== "" ? holder(volume) : ""
         return id !== "" && (!locationsKnown || record(id)) ? id : ""
     }
-    // By the volume it was last seen on where that is known: Devices1 says at once that a drive went or came, and the
-    // service only after it.
+    // By its volume where that was known once: Devices1 says at once that a drive went, and the service only after it.
     function away() {
         return allowed ? locations.filter(l => volumeOf[l.id] !== undefined ? !connected(volumeOf[l.id]) : !l.present) : []
     }
     function stateOf(volume) {
         return statesFailed ? "failed" : driveStates[volume] ?? ""
     }
+    // The drive at `volume` went.
+    function forget(volume) {
+        const location = holder(volume)
+        if (location !== "") {
+            volumeOf = Object.assign({}, volumeOf, { [location]: "" })
+            leftFrom = Object.assign({}, leftFrom, { [volume]: location })
+        }
+        const states = Object.assign({}, driveStates)
+        delete states[volume]
+        driveStates = states
+        const asked = adding[volume]
+        if (asked) {
+            const calls = Object.assign({}, adding, { ["gone " + asked.call]: Object.assign({}, asked, { gone: true }) })
+            delete calls[volume]
+            adding = calls
+        }
+        drivesCall = 0                      // an answer that is on its way may still be of this drive
+        drivesAgain = false
+    }
 
     // ---- adding and removing ----
     function pending(volume) {
-        return adding[volume]?.how ?? ""
+        return allowed ? adding[volume]?.how ?? "" : ""
     }
     function removing(location) {
         return leaving[location] !== undefined
     }
     function add(volume, name, how) {
-        if (pending(volume) !== "")
+        if (adding[volume])
             return false
-        adding = Object.assign({}, adding, { [volume]: { call: GameData.addLocation(volume), how: how, name: name } })
+        adding = Object.assign({}, adding, { [volume]: { call: GameData.addLocation(volume), how: how, name: name,
+                                                         by: Profiles.activeProfile, volume: volume, gone: false } })
         changed()
         return true
     }
     function remove(location, name) {
         if (removing(location))
             return false
-        leaving = Object.assign({}, leaving, { [location]: { call: GameData.removeLocation(location), name: name } })
+        leaving = Object.assign({}, leaving, { [location]: { call: GameData.removeLocation(location), name: name, by: Profiles.activeProfile,
+                                                              games: GameDriveText.gamesOn(record(location)) } })
         changed()
         return true
     }
@@ -136,19 +165,35 @@ QtObject {
         const mine = take("adding", call)
         if (!mine)
             return
-        const [volume, asked] = mine
+        const asked = mine[1]
+        const told = status !== "ok" && asked.gone ? "not-found" : status
         if (status === "ok") {
-            volumeOf = Object.assign({}, volumeOf, { [location]: volume })
-            if (job === "")
+            volumeOf = Object.assign({}, volumeOf, { [location]: asked.gone ? volumeOf[location] ?? "" : asked.volume })
+            if (job !== "") {
+                watched = watched.concat([{ job: job, by: asked.by, name: asked.name, stop: 0 }])
+                tellEnds()                  // it can be over by now
+            } else {
                 settle(location)            // nothing is on the drive that the library does not have
-            if (job === "" && asked.how === "look")
-                Notifications.showNamed(NamedToasts.nothingNew, asked.name, "info", "", "usb", "", { answersPlayer: true })
-        } else if (asked.how === "look" || shownFor !== volume) {
-            Notifications.showNamed(asked.how === "look" ? NamedToasts.notSearched : NamedToasts.notSetUp, asked.name, "warning",
-                                    "", "", GameDriveText.addRefusal(status).text, { answersPlayer: true })
+                if (asked.how === "look")
+                    sayNothingNew(asked)
+            }
+        } else if ((asked.how === "look" || shownFor !== asked.volume) && stillHere(asked)) {
+            sayRefusal(asked.how, asked.name, told)
         }
         changed()
-        answered("add", volume, status)
+        answered("add", asked.volume, told)
+    }
+    // Whether who asked for it is the one a toast would be read by now.
+    function stillHere(asked) {
+        return asked.by === Profiles.activeProfile
+    }
+    function sayNothingNew(asked) {
+        if (stillHere(asked))
+            Notifications.showNamed(NamedToasts.nothingNew, asked.name, "info", "", "usb", "", { answersPlayer: true })
+    }
+    function sayRefusal(how, name, status) {
+        Notifications.showNamed(how === "look" ? NamedToasts.notSearched : NamedToasts.notSetUp, name, "warning", "", "",
+                                GameDriveText.addRefusal(status).text, { answersPlayer: true })
     }
     function removed(call, status) {
         const mine = take("leaving", call)
@@ -158,9 +203,10 @@ QtObject {
         const gone = status === "ok" || status === "not-found"
         if (gone) {
             readLocations()                 // "not-found": it was gone before, and no signal follows
-            Notifications.showNamed(NamedToasts.noLongerUsed, asked.name, "success", "", "",
-                                    qsTr("Its files stay on the drive."), { answersPlayer: true })
-        } else if (shownFor !== location) {
+            if (stillHere(asked))
+                Notifications.showNamed(NamedToasts.noLongerUsed, asked.name, "success", "", "",
+                                        asked.games > 0 ? qsTr("Its games are still on the drive.") : "", { answersPlayer: true })
+        } else if (shownFor !== location && stillHere(asked)) {
             Notifications.showNamed(NamedToasts.notChanged, asked.name, "warning", "", "",
                                     GameDriveText.removeRefusal(status).text, { answersPlayer: true })
         }
@@ -185,9 +231,22 @@ QtObject {
         if (job)
             settled = Object.assign({}, settled, { [job.id]: true })
     }
-    property real stopCall: 0
     function stop(job) {
-        stopCall = GameData.cancelJob(job.id)
+        if (!watched.some(w => w.job === job.id && w.stop !== 0))       // asked already
+            watched = watched.concat([{ job: job.id, by: Profiles.activeProfile, name: "", stop: GameData.cancelJob(job.id) }])
+    }
+    // The checks somebody waits for that are over: what was stopped, and a search that found nothing. Anything else has a row.
+    function tellEnds() {
+        const over = watched.map(w => ({ told: w, job: GameData.job(w.job) })).filter(e => e.job.state === "finished")
+        if (over.length === 0)
+            return
+        watched = watched.filter(w => !over.some(e => e.told === w))
+        for (const { told, job } of over) {
+            if (told.stop === 0 && job.status === "ok" && job.added === 0 && job.problems === 0)
+                sayNothingNew(told)
+            else if (told.stop !== 0 && job.status === "cancelled" && stillHere(told))
+                Notifications.show(GameDriveText.ended(job), "info", "", "usb", "", { answersPlayer: true })
+        }
     }
 
     property Connections service: Connections {
@@ -237,23 +296,34 @@ QtObject {
         }
         function onLocationsChanged() { self.refresh() }
         function onEntriesChanged() { self.readLocations() }
+        function onJobsChanged() { self.tellEnds() }
         function onAddLocationFinished(call, status, location, job) { self.added(call, status, location, job) }
         function onRemoveLocationFinished(call, status) { self.removed(call, status) }
         function onCancelJobFinished(call, status) {
-            if (call !== self.stopCall)
+            const asked = self.watched.find(w => w.stop === call)
+            if (!asked || status === "ok")
                 return
-            self.stopCall = 0
+            self.watched = self.watched.filter(w => w !== asked)
             // "not-found": it ended, and is no longer kept.
-            if (status !== "ok" && status !== "not-found")
+            if (status !== "not-found" && self.stillHere(asked))
                 Notifications.show(qsTr("Could not stop looking"), "warning", "", "", NamedToasts.tryAgain, { answersPlayer: true })
         }
     }
     property Connections drives: Connections {
         target: Storage
-        function onVolumesChanged() { self.readDrives() }
+        function onVolumeGone(id) { self.forget(id) }
+        function onVolumesChanged() {
+            const left = Object.assign({}, self.leftFrom)
+            for (const v of Storage.volumes)
+                delete left[v.id]
+            self.leftFrom = left
+            self.readDrives()
+        }
+        // The drive leaves the list before or after this answer.
         function onFinished(op, id, status) {
-            if (op === "eject" && status === "ok" && self.locationOn(id) !== "")
-                self.settle(self.locationOn(id))
+            const location = self.holder(id) !== "" ? self.holder(id) : self.leftFrom[id] ?? ""
+            if (op === "eject" && status === "ok" && location !== "")
+                self.settle(location)
         }
     }
 }

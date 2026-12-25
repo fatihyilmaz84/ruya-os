@@ -351,6 +351,12 @@ void GameData::mockSetDrives(const QVariantMap &drives)
         mock->setDrives(drives);
 }
 
+void GameData::mockSwapDrive(const QString &volume)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->swapDrive(volume);
+}
+
 void GameData::mockSetDriveFacts(const QString &volume, const QVariantMap &facts)
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))

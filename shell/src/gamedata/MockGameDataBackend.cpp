@@ -1116,6 +1116,19 @@ void MockGameDataBackend::setDrives(const QVariantMap &drives)
         announceLocations();
 }
 
+void MockGameDataBackend::swapDrive(const QString &volume)
+{
+    const QString elsewhere = volume + QStringLiteral("-away");
+    for (DriveLocation &location : m_locations) {
+        if (location.volume == volume)
+            location.volume = elsewhere;
+    }
+    m_driveFacts.insert(elsewhere, m_driveFacts.take(volume));
+    m_left.insert(elsewhere, m_left.take(volume));
+    m_drives.insert(volume, QStringLiteral("free"));
+    announceLocations();
+}
+
 void MockGameDataBackend::announceLocations()
 {
     QTimer::singleShot(0, this, [this] { emit locationsChanged(); });

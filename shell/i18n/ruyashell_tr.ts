@@ -2865,14 +2865,14 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameDriveCard</name>
     <message>
-        <location filename="../qml/GameDriveCard.qml" line="+42"/>
+        <location filename="../qml/GameDriveCard.qml" line="+43"/>
         <source>%1 is still in use for games</source>
         <translation>%1 hâlâ oyunlar için kullanılıyor</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Stop using %1 for games?</source>
-        <translation>%1 artık oyunlar için kullanılmasın mı?</translation>
+        <translation>%1 artık oyunlar için kullanılmasın&#xa0;mı?</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
@@ -2888,8 +2888,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The files stay on the drive, and your saves on this console. Pins, names, matches and apps you chose for these games are lost.</source>
-        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler ve uygulamalar kaybolur.</translation>
+        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost.</source>
+        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler ve uygulamalar kaybolur.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -2905,12 +2905,17 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Use %1 for games?</source>
-        <translation>%1 oyunlar için kullanılsın mı?</translation>
+        <translation>%1 oyunlar için kullanılsın&#xa0;mı?</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>You can move games to it and play them from it.</source>
         <translation>Oyunları bu sürücüye taşıyıp oradan oynayabilirsiniz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This can take a few minutes. Keep the drive connected.</source>
+        <translation>Bu birkaç dakika sürebilir. Sürücüyü çıkarmayın.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -2934,13 +2939,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+161"/>
+        <location line="+179"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-161"/>
-        <location line="+161"/>
+        <location line="-179"/>
+        <location line="+179"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -2993,7 +2998,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Games can&apos;t be set up on drives right now.</source>
-        <translation>Şu anda sürücülerde oyun kurulamıyor.</translation>
+        <translation>Sürücüler şu anda oyunlar için ayarlanamıyor.</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -3037,8 +3042,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>Games on it are being moved or checked. Wait until that is done, or stop it.</source>
-        <translation>Üzerindeki oyunlar taşınıyor ya da denetleniyor. Bitmesini bekleyin ya da durdurun.</translation>
+        <source>Games on it are being moved or searched for. Wait until that is done, or stop it.</source>
+        <translation>Üzerindeki oyunlar taşınıyor ya da aranıyor. Bitmesini bekleyin ya da durdurun.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3131,19 +3136,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>The check stopped unexpectedly. Try again.</source>
-        <translation>Denetim beklenmedik şekilde durdu. Yeniden deneyin.</translation>
+        <source>The search stopped unexpectedly. Try again.</source>
+        <translation>Arama beklenmedik şekilde durdu. Yeniden deneyin.</translation>
     </message>
 </context>
 <context>
     <name>GameDrives</name>
     <message>
-        <location filename="../qml/GameDrives.qml" line="+162"/>
-        <source>Its files stay on the drive.</source>
-        <translation>Dosyaları sürücüde kalır.</translation>
+        <location filename="../qml/GameDrives.qml" line="+208"/>
+        <source>Its games are still on the drive.</source>
+        <translation>Oyunları hâlâ sürücüde.</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+101"/>
         <source>Could not stop looking</source>
         <translation>Arama durdurulamadı</translation>
     </message>
@@ -3825,7 +3830,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HomeColumn</name>
     <message>
-        <location filename="../qml/HomeColumn.qml" line="+249"/>
+        <location filename="../qml/HomeColumn.qml" line="+250"/>
         <source>%1, row %2 of %3</source>
         <comment>The title of a row on Home; %1 is the title</comment>
         <translation>%1, satır %2 / %3</translation>
@@ -4537,8 +4542,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>This result is no longer kept.</source>
-        <translation>Bu sonuç artık saklanmıyor.</translation>
+        <source>This result is no longer kept. Look for new games again.</source>
+        <translation>Bu sonuç artık saklanmıyor. Yeni oyunları yeniden arayın.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -4931,8 +4936,8 @@ Bu geri alınamaz.</translation>
     <name>JobResult</name>
     <message>
         <location filename="../qml/JobResult.qml" line="+29"/>
-        <source>The check did not finish</source>
-        <translation>Denetim tamamlanmadı</translation>
+        <source>The search did not finish</source>
+        <translation>Oyun araması tamamlanmadı</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
@@ -5675,7 +5680,7 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>%1 not set up</source>
         <comment>A drive could not be used for games; %1 is its name</comment>
-        <translation>%1 kurulamadı</translation>
+        <translation>%1 ayarlanamadı</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -8443,7 +8448,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+291"/>
+        <location line="+289"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -8466,7 +8471,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2917"/>
+        <location line="-2915"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8491,7 +8496,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+958"/>
+        <location line="+956"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Gösterilecek şey yok</translation>
@@ -8639,7 +8644,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2827"/>
+        <location line="-2825"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8660,7 +8665,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1083"/>
+        <location line="+1081"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -8957,7 +8962,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+398"/>
+        <location filename="../qml/StoragePane.qml" line="+408"/>
         <source>%1 is still in use. Close what uses it and try again.</source>
         <translation>%1 hâlâ kullanımda. Kullanan uygulamayı kapatıp tekrar deneyin.</translation>
     </message>
@@ -8978,17 +8983,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <location line="+9"/>
         <source>Not supported</source>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="-340"/>
-        <location line="+341"/>
+        <location line="+4"/>
         <source>%1 free of %2</source>
         <translation>%2 içinde %1 boş</translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-314"/>
         <location line="+36"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
@@ -9041,19 +9046,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>The check did not finish</source>
-        <translation>Denetim tamamlanmadı</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Check</source>
-        <comment>Noun: the check of a drive&apos;s games</comment>
-        <translation>Denetim</translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <source>Not finished</source>
         <translation>Tamamlanmadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The search did not finish</source>
+        <translation>Oyun araması tamamlanmadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Search</source>
+        <comment>Noun: the search for games on a drive</comment>
+        <translation>Arama</translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
@@ -9085,12 +9090,24 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunamadı</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+256"/>
+        <source>%1 free</source>
+        <comment>The free space of a drive, a size</comment>
+        <translation>%1 boş</translation>
+    </message>
+    <message>
+        <location line="-195"/>
+        <source>Plug it in to play them</source>
+        <comment>Under a drive with games that is not connected</comment>
+        <translation>Oynamak için takın</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Not connected</source>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="+218"/>
+        <location line="+227"/>
         <source>Stop looking</source>
         <translation>Aramayı durdur</translation>
     </message>
@@ -9112,7 +9129,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+4"/>
         <source>Stop using for games…</source>
-        <translation>Oyunlar için kullanma…</translation>
+        <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
         <location line="+260"/>
@@ -9125,12 +9142,13 @@ Bu geri alınamaz.</translation>
         <translation>Kullanmayı bırak…</translation>
     </message>
     <message>
-        <location line="-302"/>
+        <location line="-311"/>
+        <location line="+6"/>
         <source>Read-only</source>
         <translation>Salt okunur</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+42"/>
         <source>Rescan</source>
         <translation>Yeniden tara</translation>
     </message>
@@ -9170,13 +9188,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-479"/>
-        <location line="+479"/>
+        <location line="-496"/>
+        <location line="+496"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-490"/>
+        <location line="-507"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -9191,7 +9209,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+483"/>
+        <location line="+500"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>
