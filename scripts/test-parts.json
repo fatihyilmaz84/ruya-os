@@ -39,7 +39,7 @@
         "docs/design/rom-manager-art/**",
         "shell/CLAUDE.md",
         "shell/assets/wallpapers/aurora.jpg",
-        "LICENSES/MIT.txt",
+        "LICENSES/**",
         "scripts/lint-private-state.ps1",
         "scripts/vm-platform-check.sh",
         "scripts/vm-play-check.sh",
