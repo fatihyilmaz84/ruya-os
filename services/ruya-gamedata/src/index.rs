@@ -932,6 +932,11 @@ impl Index {
         &self.kept_ids
     }
 
+    /// Whether an entry or a location of the file was left out (kept as the file has it).
+    pub fn has_left_out(&self) -> bool {
+        !self.kept.is_empty() || !self.kept_places.is_empty()
+    }
+
     /// True when an entry has `id`, a kept (left-out) one included: the mover draws another.
     pub fn has_id(&self, id: &str) -> bool {
         self.by_id.contains_key(id) || self.kept_ids.contains(id)

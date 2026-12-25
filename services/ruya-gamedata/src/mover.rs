@@ -84,8 +84,8 @@
 //! **Per job** the index is written once, after every set is in place (`Shared::write`: the file
 //! first, then the index in memory). A write that fails removes the job's new folders, and their
 //! entries are `index-failed`; after one that reports an error and may have been done all the same
-//! (`IndexWrite::Unknown`) the sets and the plan are left to the next start. Then `pending.json` is
-//! emptied. A crash at any point leaves hidden folders, or whole set folders the index does not
+//! (`IndexWrite::Unknown`) the sets and the plan are left until a later write succeeds, or to the
+//! next start. Then `pending.json` is emptied. A crash at any point leaves hidden folders, or whole set folders the index does not
 //! name; both are in `pending.json`, so the next start removes them
 //! ([`sweep`](crate::pending::sweep)) and no half set or unlisted set stays. Locks: the index is
 //! read once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
@@ -860,9 +860,10 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
             IndexWrite::Unknown(why) => {
                 // index.json may name the sets: nothing is removed and pending.json keeps them, so
-                // the next start keeps the listed ones and removes the others.
+                // the look after the next good write, or the next start, keeps the listed ones and
+                // removes the others.
                 (job.journal)(&format!(
-                    "ruya-gamedata: import: {why}; the job's sets are left to the next start"
+                    "ruya-gamedata: import: {why}; the job's sets are left as they are for now"
                 ));
                 for p in &placed {
                     outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);

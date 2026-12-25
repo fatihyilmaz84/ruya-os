@@ -273,7 +273,7 @@ pub fn sweep<C: SetFolders>(
         if let Some(from) = &s.from {
             let Some(index) = index else { continue };
             changed_in.extend([from.as_str(), s.dir.as_str()]);
-            match sweep_move(fs, index, from, s) {
+            match sweep_move(fs, folder_inside(index, &s.id), from, s) {
                 Ok(Settled::Moved) => swept.moved += 1,
                 Ok(Settled::Removed) => swept.unlisted += 1,
                 Err(why) => {
@@ -292,7 +292,7 @@ pub fn sweep<C: SetFolders>(
             }
         }
         let Some(index) = index else { continue };
-        if is_inside(index, &s.id, &s.dir) {
+        if folder_inside(index, &s.id) == Some(s.dir.as_str()) {
             continue;
         }
         match fs.remove_set(&s.dir, &s.id) {
@@ -329,74 +329,115 @@ pub(crate) fn dirs_of<'s>(sets: impl IntoIterator<Item = &'s PendingSet>) -> BTr
     sets.into_iter().flat_map(both).collect()
 }
 
-/// Whether `index` places the entry `id` in the internal collection, in the system folder `dir`: then the
-/// folder there is its set. One whose entry is on a drive now was moved there (`relocate.rs`).
-fn is_inside(index: &Index, id: &str, dir: &str) -> bool {
-    index
-        .get(id)
-        .is_some_and(|e| e.place().is_none() && layout::folder_of(&e.system) == dir)
+/// The system folder of the internal collection where `index` places the entry `id`: the folder there is its
+/// set. `None` for no entry, and for one that is on a drive now: it was moved there (`relocate.rs`).
+fn folder_inside<'i>(index: &'i Index, id: &str) -> Option<&'i str> {
+    let entry = index.get(id).filter(|e| e.place().is_none())?;
+    Some(layout::folder_of(&entry.system))
 }
 
-/// Put the planned sets of the entries `ids` in the internal collection where the index says, as the next
-/// start's [`sweep`] would: each loses its hidden folder, and its folder unless the index places the entry
-/// there; then the plan drops them. What cannot be done now is left to that start. The caller holds
-/// `Shared::job`.
-pub(crate) fn settle_inside<C: SetFolders>(
+/// Put the planned sets of the entries `ids` (`None`: of all) in the internal collection where the index says,
+/// as the next start's [`sweep`] would: each loses its hidden folder, and its folder unless the index places
+/// the entry there, and one a SetSystem moved goes to the folder the index names; then the plan drops
+/// them. What cannot be done now stays planned; whether nothing does. The sets a running move copies are
+/// passed over. The caller holds `Shared::job`, and `Shared::placing` unless `ids` are its own.
+pub(crate) fn settle_inside<C: SetFolders + ?Sized>(
     shared: &Shared,
     fs: &mut C,
     store: &mut dyn StateStore,
-    ids: &[String],
-) {
-    let Ok(plan) = Plan::read(&*store, "a move") else {
-        return;
+    ids: Option<&[String]>,
+) -> bool {
+    let Ok(plan) = Plan::read(&*store, "the planned sets") else {
+        return false;
     };
-    let planned: Vec<(PendingSet, bool)> = {
-        let Ok(c) = shared.read() else { return };
-        let Ok(index) = c.index() else { return };
-        if !shared.index_is_sure() {
-            return;
+    let planned: Vec<(PendingSet, Option<String>)> = {
+        let Ok(c) = shared.read() else { return false };
+        let Ok(index) = c.index() else { return false };
+        // As the start's: with an entry left out nobody knows which sets are not listed.
+        if !shared.index_is_sure() || (ids.is_none() && index.has_left_out()) {
+            return false;
         }
-        let sets = plan
-            .kept
-            .iter()
-            .filter(|s| s.location.is_none() && s.from.is_none() && ids.contains(&s.id));
-        sets.map(|s| (s.clone(), is_inside(index, &s.id, &s.dir)))
+        let is_asked = |s: &&PendingSet| match ids {
+            Some(ids) => ids.contains(&s.id),
+            None => !shared.is_copied_to(None, &s.id),
+        };
+        let sets = plan.kept.iter().filter(|s| s.location.is_none());
+        sets.filter(is_asked)
+            .map(|s| (s.clone(), folder_inside(index, &s.id).map(str::to_owned)))
             .collect()
     };
     let mut over: Vec<&PendingSet> = Vec::new();
-    for (s, is_inside) in &planned {
-        let mut cleared = fs.remove_set(&s.dir, &layout::temp_set_name(&s.id));
-        if !is_inside {
-            cleared = cleared.and_then(|()| fs.remove_set(&s.dir, &s.id));
-        }
-        match cleared {
+    for (s, folder) in &planned {
+        let settled = match &s.from {
+            Some(from) => sweep_move(fs, folder.as_deref(), from, s).map(|_| ()),
+            None => {
+                let hidden = layout::temp_set_name(&s.id);
+                let mut cleared = fs.remove_set(&s.dir, &hidden);
+                if folder.as_deref() != Some(s.dir.as_str()) {
+                    cleared = cleared.and_then(|()| fs.remove_set(&s.dir, &s.id));
+                }
+                cleared.map_err(|e| e.to_string())
+            }
+        };
+        match settled {
             Ok(()) => over.push(s),
-            Err(e) => eprintln!(
-                "ruya-gamedata: {}/{} is left to the next start: {e}",
-                s.dir, s.id
-            ),
+            Err(why) => eprintln!("ruya-gamedata: {}/{} stays planned: {why}", s.dir, s.id),
         }
     }
     if over.is_empty() {
-        return;
+        return planned.is_empty();
     }
     match fs.flush_moves(&dirs_of(over.iter().copied())) {
-        Ok(()) => drop(plan.forget(store, |s| over.contains(&s))),
-        Err(e) => eprintln!("ruya-gamedata: the collection is not flushed, the plan stays: {e}"),
+        Ok(()) => plan.forget(store, |s| over.contains(&s)) && over.len() == planned.len(),
+        Err(e) => {
+            eprintln!("ruya-gamedata: the collection is not flushed, the plan stays: {e}");
+            false
+        }
     }
 }
 
-/// A SetSystem's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
-/// folder renamed to the system the index names (from wherever of the two it is); both folders
-/// removed when the index no longer names the entry. An entry the index names under a third
+/// What the plan names in the internal collection, settled without a restart: due once an index write
+/// succeeds after one of unknown end, which had every change leave its sets where they were
+/// (`Shared::write`). For the thread that looks for the drives, on each look. Whether another try may do
+/// what this one could not; when a lock is taken whoever lets go of it asks for the next look.
+pub(crate) fn settle_left(
+    shared: &Shared,
+    fs: &mut dyn SetFolders,
+    store: &mut dyn StateStore,
+) -> bool {
+    if !shared.take_left_inside() {
+        return false;
+    }
+    // A move renames its copies into place under `placing` alone, before the index names them.
+    let placing = shared.try_placing_to_look().ok();
+    let job = placing.as_ref().and_then(|_| shared.job_or_look_later());
+    if job.is_none() {
+        shared.settle_inside_later();
+        return false;
+    }
+    if settle_inside(shared, fs, store, None) {
+        return false;
+    }
+    // One of unknown end again: the next good one asks.
+    let is_due = shared.index_is_sure();
+    if is_due {
+        shared.settle_inside_later();
+    }
+    is_due
+}
+
+/// A SetSystem's move between `<from>/<id>` and `<dir>/<id>` made to agree with the index, which has the
+/// entry in the internal folder `folder` ([`folder_inside`]): the
+/// folder renamed to that one (from wherever of the two it is); both folders
+/// removed when the index no longer names the entry there. An entry the index names under a third
 /// folder is left as it is (an error: the plan is kept, nothing is guessed).
-fn sweep_move<C: SetFolders>(
+fn sweep_move<C: SetFolders + ?Sized>(
     fs: &mut C,
-    index: &Index,
+    folder: Option<&str>,
     from: &str,
     s: &PendingSet,
 ) -> Result<Settled, String> {
-    let Some(entry) = index.get(&s.id).filter(|e| e.place().is_none()) else {
+    let Some(want) = folder else {
         // No entry names it here any more (a Delete after the move, or it is on a drive now): neither
         // folder is a set.
         for dir in [from, s.dir.as_str()] {
@@ -405,7 +446,6 @@ fn sweep_move<C: SetFolders>(
         }
         return Ok(Settled::Removed);
     };
-    let want = layout::folder_of(&entry.system);
     let other = if want == s.dir {
         from
     } else if want == from {

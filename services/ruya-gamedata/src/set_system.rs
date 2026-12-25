@@ -111,7 +111,7 @@ enum Judged {
 /// File the entries `ids` under `system` (module docs). `InvalidArgument` for no id, more than
 /// `MAX_PAGE`, one that is not an entry id or is there twice, and a system not in systems.toml;
 /// `Busy` while another change runs, or came while a drive was worked on (nothing filed); `Failed` when the index could not be read, or the plan, the
-/// flush or the index could not be written (logged; nothing filed, or the next start or attach decides).
+/// flush or the index could not be written (logged; nothing filed, or a later look or the next start decides).
 pub fn set_system<C: SetFolders, S: DriveSource>(
     shared: &Shared,
     art: &ArtStore,
@@ -284,9 +284,9 @@ fn file<C: SetFolders>(
             Err(Status::Failed)
         }
         IndexWrite::Unknown(why) => {
-            // index.json may name either system: the plan stays, the next start (the next attach after
-            // it for those on drives) puts the folders where the index says.
-            eprintln!("ruya-gamedata: SetSystem: {why}; the moves are left to the next start");
+            // index.json may name either system: the plan stays, and the look after the next good
+            // write, or the next start (the next attach after it for those on drives), puts the folders where the index says.
+            eprintln!("ruya-gamedata: SetSystem: {why}; the moves are left as they are for now");
             Err(Status::Failed)
         }
     }
@@ -420,19 +420,22 @@ fn take_back<C: SetFolders>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
     use super::*;
     use crate::collection::Work;
     use crate::fetch::tests::webp;
     use crate::fsio::CollectionDir;
     use crate::ident::tests::{encode, row, Ident};
     use crate::ident::Tables;
-    use crate::index::Filter;
+    use crate::index::{Filter, Index};
     use crate::locations::tests::Drives;
     use crate::manage;
-    use crate::pending::sweep;
+    use crate::pending::{pending_text, settle_left, sweep};
     use crate::testsupport::{
         agrees, art_files, art_of, crashed, id, image_systems, ok, planted, planted_in, problems,
-        sha1_of, with_art, World,
+        sha1_of, systems, with_art, World,
     };
 
     fn file_in(w: &mut World, ids: &[&String], system: &str) -> Result<Filed, Status> {
@@ -1023,6 +1026,83 @@ mod tests {
         assert_eq!(w.restart().moved, 2);
         // This write had happened.
         assert!(agrees(&w).iter().all(|(_, system)| system == "psx"));
+    }
+
+    /// RUY-2279: the next index write that succeeds makes the file known again, and asks for the look that puts
+    /// the folders back where the index says: the game opens without a restart. A failure is tried again,
+    /// and a lock that is taken is not waited for, but asks for a look when it is let go of.
+    #[test]
+    fn a_write_after_one_of_unknown_end_settles_the_console() {
+        let (mut w, set, one) = planted();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let looks = {
+            let asked = Arc::clone(&asked);
+            move || asked.swap(0, Ordering::SeqCst)
+        };
+        let shared = Arc::clone(&w.collection);
+        shared.on_look(Box::new(move || {
+            asked.fetch_add(1, Ordering::SeqCst);
+        }));
+        w.store.index_flush_fails = true;
+        assert_eq!(file_in(&mut w, &[&one], "psx"), Err(Status::Failed));
+        w.store.index_flush_fails = false;
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        assert_eq!((looks(), w.pending().len()), (0, 1), "nobody knows yet");
+        assert_eq!(file_in(&mut w, &[&set], "psx"), filed(&[&set]));
+        assert_eq!(looks(), 1);
+
+        let placing = shared.try_placing().unwrap();
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        drop(placing);
+        assert_eq!(looks(), 1, "a change of the drives ended");
+        let job = shared.job().unwrap();
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        assert_eq!((looks(), w.pending().len()), (0, 1));
+        drop(job);
+        assert_eq!(looks(), 1, "an import ended");
+        w.fs.fail_next_move(1);
+        assert!(settle_left(&shared, &mut w.fs, &mut w.store), "again");
+        assert_eq!(w.pending().len(), 1);
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        let mut games = [(set, "psx".to_owned()), (one, "nes".to_owned())];
+        games.sort();
+        let mut there = agrees(&w);
+        there.sort();
+        assert_eq!(there, games);
+        // Once is enough.
+        looks();
+        w.fs.fail_next_move(1);
+        assert!(!settle_left(&shared, &mut w.fs, &mut w.store));
+        drop(shared.job().unwrap());
+        assert_eq!(looks(), 0);
+    }
+
+    /// While the index left an entry out nothing in the console is removed by it, as at the start.
+    #[test]
+    fn a_left_out_entry_keeps_what_is_planned_in_the_console() {
+        let (mut w, set, one) = planted();
+        let text = w.store.read_index().unwrap().unwrap();
+        let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for e in doc["entries"].as_array_mut().unwrap() {
+            if e["id"] == one.as_str() {
+                e["system"] = "nosuch".into();
+            }
+        }
+        w.store.write_index(&doc.to_string()).unwrap();
+        let (index, left_out) = Index::read(w.state.path(), &systems()).unwrap();
+        assert_eq!(left_out.len(), 1);
+        w.collection = Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
+        let planned = [&set, &one].map(|id| PendingSet {
+            dir: "nes".into(),
+            id: id.clone(),
+            from: None,
+            location: None,
+        });
+        w.store.write_pending(&pending_text(&planned)).unwrap();
+        w.collection.settle_inside_later();
+        settle_left(&w.collection, &mut w.fs, &mut w.store);
+        assert_eq!(w.pending(), planned);
+        assert!(w.path(&format!("nes/{one}")).is_dir());
     }
 
     /// Moves that cannot be taken back are kept for the next start, those alone; when the way back

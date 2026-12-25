@@ -29,7 +29,7 @@ use ruya_gamedata::collection::{Collection, Shared, Work};
 use ruya_gamedata::covers::Covers;
 use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::fetch::Helper;
-use ruya_gamedata::fsio::{self, CollectionDir, StateDir};
+use ruya_gamedata::fsio::{self, CollectionDir, SetFolders, StateDir, StateStore};
 use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
@@ -158,18 +158,21 @@ fn announce_locations(connection: &zbus::Connection, news: News) {
 }
 
 /// The thread that looks for the locations' drives (`locations::run`, ADR-048 A42), each time
-/// `shared` is asked to; it carries out what the plan in the folder `state` names on them.
+/// `shared` is asked to; it carries out what the plan in the folder `state` names on them, and in the
+/// collection once an index that was in doubt is sure again.
 fn look_for_locations(
     connection: &zbus::Connection,
     shared: std::sync::Arc<Shared>,
     drives: MediaDrives,
     state: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    let mut store = match StateDir::open(state) {
-        Ok(store) => store,
+    let folders = CollectionDir::open(&drives.collection)
+        .and_then(|fs| StateDir::open(state).map(|store| (fs, store)));
+    let (mut fs, mut store) = match folders {
+        Ok(folders) => folders,
         Err(e) => {
-            // Without it there is no index, and so no location to look for.
-            eprintln!("ruya-gamedata: no drive is looked for: the state folder does not open: {e}");
+            // Without them there is no index, and so no location to look for.
+            eprintln!("ruya-gamedata: no drive is looked for: the collection or its state does not open: {e}");
             return Ok(());
         }
     };
@@ -185,7 +188,11 @@ fn look_for_locations(
         .spawn(move || {
             let announce = |news| shared.tell(news);
             let retry_after = &locations::RETRY_AFTER;
-            locations::run(&asked, &shared, &drives, &mut store, retry_after, &announce);
+            let left = (
+                &mut fs as &mut dyn SetFolders,
+                &mut store as &mut dyn StateStore,
+            );
+            locations::run(&asked, &shared, &drives, left, retry_after, &announce);
         })?;
     Ok(())
 }

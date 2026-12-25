@@ -185,7 +185,7 @@ pub(crate) struct Faulty {
 }
 
 impl Faulty {
-    fn new(root: &Path) -> Faulty {
+    pub(crate) fn new(root: &Path) -> Faulty {
         Faulty {
             inner: CollectionDir::open(root).unwrap(),
             creates: 0,

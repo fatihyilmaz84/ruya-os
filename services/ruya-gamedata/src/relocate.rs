@@ -48,13 +48,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use ruya_fs::Dir;
 use ruya_ids::ROM_RESERVE_BYTES;
 
-use crate::collection::{CopyGuard, IndexWrite, Shared};
+use crate::collection::{CopyGuard, IndexWrite, Shared, Turn};
 use crate::drive_sets::{self, holds_only, DriveSets};
 use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::{Change, Entry};
@@ -668,7 +667,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
                 Switched::NotWritten
             }
             IndexWrite::Unknown(why) => {
-                eprintln!("ruya-gamedata: a move: {why}; both copies are left to the next start");
+                eprintln!("ruya-gamedata: a move: {why}; both copies stay for now");
                 Switched::NotWritten
             }
         }
@@ -677,7 +676,8 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
     /// Steps 7 and 8, and the way back of what did not move: every planned set of `batch` (`ids`) is put
     /// where the index says, first at the sources, then at the target. What cannot be done now stays planned.
     /// While nobody knows what the index file has (`Shared::index_is_sure`) that is all of it: both copies stay for
-    /// the next start. The news of the drives' presence, to be told once the locks are let go.
+    /// the look after the next good write, or the next start. The news of the drives' presence, to be told once
+    /// the locks are let go.
     fn settle(&mut self, batch: &[Planned], ids: &[String]) -> Vec<crate::locations::News> {
         let mut sides: Vec<Side> = Vec::new();
         let sources: BTreeSet<Option<&str>> = batch.iter().map(|s| s.entry.place()).collect();
@@ -722,7 +722,7 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         let Some(job) = wait_for_job(shared, self.job.limits.poll, &|| false) else {
             return;
         };
-        pending::settle_inside(shared, self.job.fs, self.job.store, ids);
+        pending::settle_inside(shared, self.job.fs, self.job.store, Some(ids));
         drop(job);
     }
 
@@ -896,7 +896,7 @@ fn wait_for_job<'s>(
     shared: &'s Shared,
     poll: Duration,
     stop: &dyn Fn() -> bool,
-) -> Option<MutexGuard<'s, ()>> {
+) -> Option<Turn<'s>> {
     let begun = Instant::now();
     loop {
         match shared.try_job() {
@@ -1179,11 +1179,15 @@ mod tests {
             StateDir::open(self.state).unwrap()
         }
 
-        /// Devices1 lists nothing, then the drives again, and they are looked at.
+        /// Devices1 lists nothing, then the drives again, and they are looked at; what is left in the
+        /// console is settled too.
         fn look(&self) -> bool {
             see(self.shared, &[]);
             see(self.shared, &self.listed);
-            look(self.shared, self.drives, &mut self.store(), &|_| ())
+            let mut fs = CollectionDir::open(self.collection).unwrap();
+            self.shared.settle_inside_later();
+            pending::settle_left(self.shared, &mut fs, &mut self.store())
+                | look(self.shared, self.drives, &mut self.store(), &|_| ())
         }
 
         fn delete(&self, id: &str) -> Result<Vec<String>, Status> {
@@ -1374,12 +1378,14 @@ mod tests {
                 .collect()
         }
 
-        /// The mounted drives are listed and looked at, until no look is due.
+        /// The mounted drives are listed and looked at as `locations::run` does it, until no look is due.
         fn attach(&mut self) {
             self.drives.on_open(|_, _| ());
             see(&self.w.collection, &self.listed());
+            let w = &mut self.w;
             for _ in 0..4 {
-                if !look(&self.w.collection, &self.drives, &mut self.w.store, &|_| ()) {
+                let is_left = pending::settle_left(&w.collection, &mut w.fs, &mut w.store);
+                if !look(&w.collection, &self.drives, &mut w.store, &|_| ()) && !is_left {
                     return;
                 }
             }
@@ -1839,24 +1845,30 @@ mod tests {
     }
 
     /// Test 6: the drive is listed again and looked at, at every moment of the copy and of the read-back: the copy is
-    /// left alone, and what the plan names otherwise at the drive is settled all the same.
+    /// left alone, on the drive and in the console.
     #[test]
     fn a_look_during_a_copy_leaves_it_alone() {
-        let all = {
-            let mut b = Bench::new();
-            let (discs, headed) = (b.discs.clone(), b.headed.clone());
-            b.run(&[&discs, &headed], STICK).1.len()
-        };
-        for at in 1..all {
-            let mut b = Bench::new();
-            let (discs, headed) = (b.discs.clone(), b.headed.clone());
-            let (ended, told) = b.run_with(&[&discs, &headed], STICK, &|with, n, _| {
-                if n == at {
-                    assert!(!with.look(), "no other look is due");
+        for (from, to) in [(None, STICK), (STICK, None)] {
+            let all = {
+                let mut b = Bench::small_at(from);
+                let (discs, headed) = (b.discs.clone(), b.headed.clone());
+                b.run(&[&discs, &headed], to).1.len()
+            };
+            for at in 1..all {
+                let what = format!("to {to:?}, looked at {at}");
+                let mut b = Bench::small_at(from);
+                let (discs, headed) = (b.discs.clone(), b.headed.clone());
+                let (ended, told) = b.run_with(&[&discs, &headed], to, &|with, n, _| {
+                    if n == at {
+                        assert!(!with.look(), "no other look is due");
+                    }
+                });
+                assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "{what}");
+                let places = b.whole(&what);
+                for id in [&discs, &headed] {
+                    assert_eq!(places[id].as_deref(), to, "{what}");
                 }
-            });
-            assert_eq!((ended, refused(&told)), (Ended::Done, vec![]), "at {at}");
-            b.are_at(&[&discs, &headed], STICK, &format!("looked at {at}"));
+            }
         }
     }
 
@@ -2498,7 +2510,7 @@ mod tests {
                 let looking = shared.try_placing_to_look().unwrap();
                 has.send(()).unwrap();
                 std::thread::sleep(Duration::from_millis(100));
-                seen.send(shared.is_copied_to(PLACE, &id)).unwrap();
+                seen.send(shared.is_copied_to(Some(PLACE), &id)).unwrap();
                 drop(looking);
             });
             had.recv().unwrap();
@@ -2506,7 +2518,7 @@ mod tests {
         assert!(saw.recv().unwrap(), "a look would have removed the copy");
         assert_eq!(ended, Ended::Done);
         b.are_at(&[&small], STICK, "waited");
-        assert!(!b.w.collection.is_copied_to(PLACE, &small));
+        assert!(!b.w.collection.is_copied_to(Some(PLACE), &small));
     }
 
     /// `then` runs once: at the first open of a drive after the index was written, which is the end of a batch.
@@ -2671,12 +2683,47 @@ mod tests {
             assert_eq!(b.run(&[&small], to).0, Ended::Done);
             assert!(b.w.collection.index_is_sure());
             b.attach();
-            b.listed_whole("the next write");
-            b.w.restart();
-            b.attach();
-            let places = b.whole("the next write");
-            assert_eq!(places[&headed].as_deref(), from, "as memory had it");
-            assert_eq!(places[&small].as_deref(), to);
+            // Without a restart: the look settles the console and the drives.
+            for what in ["the next write", "restarted"] {
+                let places = b.whole(what);
+                assert_eq!(places[&headed].as_deref(), from, "as memory had it");
+                assert_eq!(places[&small].as_deref(), to);
+                b.w.restart();
+                b.attach();
+            }
+        }
+    }
+
+    /// An index write of unknown end, then one that fails before it touched the file: the file is as unknown as
+    /// before, and nothing is removed by what is in memory until the service starts again.
+    #[test]
+    fn an_index_write_that_fails_after_an_unknown_one_leaves_the_index_unsure() {
+        for (from, to) in [(None, STICK), (STICK, None), (STICK, STICK2)] {
+            for lost in [true, false] {
+                let what = format!("{from:?} to {to:?}, the new index is lost: {lost}");
+                let mut b = Bench::at(from);
+                let (headed, small) = (b.headed.clone(), b.small.clone());
+                let old = b.w.store.read_index().unwrap().unwrap();
+                b.w.store.index_flush_fails = true;
+                b.run(&[&headed], to);
+                b.w.store.index_flush_fails = false;
+                b.w.store.index_fails = true;
+                let (ended, _) = b.run(&[&small], to);
+                assert_eq!(ended, Ended::Failed(REASON_COLLECTION), "{what}");
+                b.w.store.index_fails = false;
+                assert!(!b.w.collection.index_is_sure(), "{what}");
+                b.attach();
+                if lost {
+                    b.w.store.write_index(&old).unwrap();
+                }
+                b.listed_whole(&what);
+                b.w.restart();
+                b.attach();
+                let places = b.whole(&what);
+                let want = if lost { from } else { to };
+                assert_eq!(places[&headed].as_deref(), want, "{what}");
+                assert_eq!(places[&small].as_deref(), from, "{what}");
+            }
         }
     }
 

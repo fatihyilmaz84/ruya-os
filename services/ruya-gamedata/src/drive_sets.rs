@@ -35,12 +35,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::MutexGuard;
 use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
 
-use crate::collection::{Placing, Shared};
+use crate::collection::{Placing, Shared, Turn};
 use crate::fsio::{CollectionFs, SetFolders, StateStore};
 use crate::index::MAX_MEMBERS;
 use crate::layout;
@@ -404,7 +403,8 @@ pub(crate) fn planned_at(store: &dyn StateStore, place: &str) -> bool {
 
 /// Put the sets the plan names at `place`, on the drive `fs`, where the index says (module docs): of the
 /// entries `only`, or all of them; none is begun once `stop` says so. `job` takes `Shared::job` for the
-/// plan's write, once the drive is done; `None` leaves the sets planned. The caller holds `Shared::placing`
+/// plan's write, once the drive is done; `None` leaves the sets planned, and a look is asked for when
+/// whoever has it lets go of it (`collection::Turn`). The caller holds `Shared::placing`
 /// and no other lock, and tells the presence.
 pub(crate) fn settle<'s, S: DriveSource>(
     shared: &'s Shared,
@@ -413,7 +413,7 @@ pub(crate) fn settle<'s, S: DriveSource>(
     fs: &mut DriveSets<'_, S>,
     only: Option<&[String]>,
     stop: &dyn Fn() -> bool,
-    job: &dyn Fn() -> Option<MutexGuard<'s, ()>>,
+    job: &dyn Fn() -> Option<Turn<'s>>,
 ) -> Settled {
     let mut settled = Settled::default();
     let Ok(plan) = Plan::read(&*store, "the drives") else {
@@ -422,7 +422,7 @@ pub(crate) fn settle<'s, S: DriveSource>(
     let mut planned: BTreeMap<String, Vec<PendingSet>> = BTreeMap::new();
     for s in plan.at(place) {
         // A running move's own sets are not what a change left.
-        let is_running = shared.is_copied_to(place, &s.id);
+        let is_running = shared.is_copied_to(Some(place), &s.id);
         if !is_running && only.is_none_or(|ids| ids.contains(&s.id)) {
             planned.entry(s.id.clone()).or_default().push(s);
         }
@@ -488,10 +488,12 @@ pub(crate) fn settle<'s, S: DriveSource>(
     }
     // Also when nothing was moved now: a try before this one may have ended before its flush.
     let forgotten = match fs.flush_moves(&dirs) {
-        Ok(()) => job().is_some_and(|_job| {
-            let is_over = |s: &PendingSet| s.is_at(place) && over.contains(s.id.as_str());
-            Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, is_over))
-        }),
+        Ok(()) => job()
+            .or_else(|| shared.job_or_look_later())
+            .is_some_and(|_job| {
+                let is_over = |s: &PendingSet| s.is_at(place) && over.contains(s.id.as_str());
+                Plan::read(&*store, "the drives").is_ok_and(|plan| plan.forget(store, is_over))
+            }),
         Err(e) => {
             let why = plain(&e.to_string());
             eprintln!("ruya-gamedata: a drive is not flushed, its sets stay planned: {why}");
@@ -612,7 +614,7 @@ mod tests {
 
     use super::*;
     use crate::locations::tests::{see, Drives, OTHER_UUID};
-    use crate::locations::{look, marker_text, News, Reach};
+    use crate::locations::{look, marker_text, run, News, Reach};
     use crate::manage::delete;
     use crate::pending::pending_text;
     use crate::set_system::{set_system, Filed, Reason};
@@ -1739,6 +1741,72 @@ mod tests {
         drop(job);
         assert!(!b.attach());
         b.agrees("ended");
+    }
+
+    /// RUY-2279: an import holds `job` for longer than the looks try. Its end asks for one look, which ends the
+    /// plan, and no import's end asks when nothing waited for it.
+    #[test]
+    fn a_plan_that_waited_for_an_import_is_ended_when_it_ends() {
+        const LONG: Duration = Duration::from_secs(20);
+        let mut b = Bench::new();
+        let set = b.set.clone();
+        let home = b.home().join("needs-system");
+        std::fs::rename(home.join(&set), home.join(format!(".{set}"))).unwrap();
+        b.plan(&[set_at(PLACE, "needs-system", &set, None)]);
+        let shared = Arc::clone(&b.w.collection);
+        let (ask, asked) = mpsc::channel();
+        let (tell, looked) = mpsc::channel();
+        let ask = Arc::new(Mutex::new((Some(ask), 0)));
+        let to = Arc::clone(&ask);
+        shared.on_look(Box::new(move || {
+            let mut to = to.lock().unwrap();
+            to.1 += 1;
+            if let Some(ask) = &to.0 {
+                ask.send(()).unwrap();
+            }
+        }));
+        let asks = || ask.lock().unwrap().1;
+        let (drives, w) = (&mut b.drives, &mut b.w);
+        std::thread::scope(|threads| {
+            // However this ends, the loop ends with its sender.
+            let _end = End(&ask);
+            let looking = &shared;
+            threads.spawn(move || {
+                let left = (&mut w.fs as &mut dyn SetFolders, &mut w.store as _);
+                let after = [Duration::from_millis(1); 3];
+                run(&asked, looking, &*drives, left, &after, &|_| {
+                    tell.send(()).unwrap();
+                });
+            });
+            let none_more = |what: &str| {
+                let more = looked.recv_timeout(Duration::from_millis(100));
+                assert!(more.is_err(), "{what}");
+            };
+            let import = shared.job().unwrap();
+            shared.look_again();
+            for _ in 0..4 {
+                looked.recv_timeout(LONG).expect("a look");
+            }
+            none_more("the looks gave up");
+            assert_eq!(asks(), 1);
+            drop(import);
+            looked.recv_timeout(LONG).expect("the look that was owed");
+            none_more("it is done");
+            assert_eq!(asks(), 2);
+            drop(shared.job().unwrap());
+            none_more("nothing waited");
+            assert_eq!(asks(), 2);
+        });
+        b.agrees("without another attach");
+    }
+
+    /// Takes the sender away when it is dropped.
+    struct End<'a>(&'a Mutex<(Option<mpsc::Sender<()>>, usize)>);
+
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().0 = None;
+        }
     }
 
     /// Point 5: the start drops the sets of a location the index does not have, and RemoveLocation those

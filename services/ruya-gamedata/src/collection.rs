@@ -64,6 +64,12 @@ pub struct Shared {
     /// The last index write is `IndexWrite::Unknown`, or the start could not flush the file: after a
     /// power cut it may not be what is in memory.
     unsure: AtomicBool,
+    /// The index became sure again, and what the plan names in the internal collection was left alone
+    /// until then: `pending::settle_left` is due.
+    left_inside: AtomicBool,
+    /// Planned sets could not leave the plan, as somebody held `job`: whoever lets go of it asks for a look
+    /// ([`Turn`]).
+    look_is_owed: AtomicBool,
     /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
     /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
     /// SetSystem's entries filed under another system) and the covers to fetch (RUY-1797); none
@@ -77,6 +83,25 @@ pub struct Shared {
     /// Sends what a look, or the end of a change on a drive, changed of the presence; none until the
     /// service sets it ([`Shared::on_news`]).
     news: OnceLock<Box<dyn Fn(News) + Send + Sync>>,
+}
+
+/// `Shared::job`, held by a change of the collection. When what a look or the end of a change settled could
+/// not leave the plan for it ([`Shared::job_or_look_later`]), a look is asked for as it is let go of,
+/// however long that took: an import can hold it for longer than a look tries.
+#[must_use]
+pub struct Turn<'a> {
+    shared: &'a Shared,
+    lock: Option<MutexGuard<'a, ()>>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        // First, so that the look finds it free.
+        drop(self.lock.take());
+        if self.shared.look_is_owed.swap(false, Ordering::SeqCst) {
+            self.shared.look_again();
+        }
+    }
 }
 
 /// `Shared::placing`, held by a change of the drives. A look that found it taken left its drive for later,
@@ -157,6 +182,8 @@ impl Shared {
             job: Mutex::new(()),
             placing: Mutex::new(()),
             unsure: AtomicBool::new(false),
+            left_inside: AtomicBool::new(false),
+            look_is_owed: AtomicBool::new(false),
             wake: OnceLock::new(),
             look: OnceLock::new(),
             copying: Mutex::new(None),
@@ -172,7 +199,8 @@ impl Shared {
     }
 
     /// Ask for a look at the locations' drives (`locations::look`): the volumes changed, an open found
-    /// another mount than the attached one, or a change of the drives ended ([`Placing`]).
+    /// another mount than the attached one, a change of the drives ended ([`Placing`]), or what waited for
+    /// `job` ([`Turn`]) or for an index that is sure ([`Self::write`]) can be done.
     pub fn look_again(&self) {
         if let Some(look) = self.look.get() {
             look();
@@ -319,15 +347,30 @@ impl Shared {
     }
 
     /// The changes' lock for an import job: a second job waits for the first to end.
-    pub fn job(&self) -> Result<MutexGuard<'_, ()>, Status> {
-        Ok(take(&self.job))
+    pub fn job(&self) -> Result<Turn<'_>, Status> {
+        Ok(self.turn(take(&self.job)))
     }
 
     /// The changes' lock for a Delete, a FixMatch or a SetSystem, which never wait: `Busy` while an import job
     /// or another change holds it. A change on a drive lets go of it while it reads and writes there, and
     /// takes it again, the same way, for the index write.
-    pub fn try_job(&self) -> Result<MutexGuard<'_, ()>, Status> {
-        try_lock(&self.job)
+    pub fn try_job(&self) -> Result<Turn<'_>, Status> {
+        Ok(self.turn(try_lock(&self.job)?))
+    }
+
+    fn turn<'a>(&'a self, lock: MutexGuard<'a, ()>) -> Turn<'a> {
+        Turn {
+            shared: self,
+            lock: Some(lock),
+        }
+    }
+
+    /// [`Self::try_job`] for the end of what was settled; when somebody holds the lock, a look is asked for
+    /// once it is let go of.
+    pub(crate) fn job_or_look_later(&self) -> Option<Turn<'_>> {
+        // Before it is asked for: who lets go of it in between sees it, or it is free now.
+        self.look_is_owed.store(true, Ordering::SeqCst);
+        self.try_job().ok()
     }
 
     /// The lock of a change of the drives: `Busy` while another one, or a look, is at work.
@@ -367,18 +410,29 @@ impl Shared {
         CopyGuard(self)
     }
 
-    /// Whether a move copies the set `id` to the location `place` now.
-    pub(crate) fn is_copied_to(&self, place: &str, id: &str) -> bool {
+    /// Whether a move copies the set `id` to the location `place` (`None`: the internal collection) now.
+    pub(crate) fn is_copied_to(&self, place: Option<&str>, id: &str) -> bool {
         take(&self.copying)
             .as_ref()
-            .is_some_and(|c| c.place.as_deref() == Some(place) && c.ids.contains(id))
+            .is_some_and(|c| c.place.as_deref() == place && c.ids.contains(id))
     }
 
     /// Whether the index file is known to be what is in memory: no folder is moved or removed by an
-    /// index that the next start may read otherwise. A write that ended by a panic left its lock poisoned,
-    /// and nobody knows how far it came.
+    /// index that the next start may read otherwise. The next write that succeeds makes it known again
+    /// ([`Self::write`]). A write that ended by a panic left its lock poisoned, and nobody knows how far it came.
     pub(crate) fn index_is_sure(&self) -> bool {
         !self.unsure.load(Ordering::SeqCst) && !self.writer.is_poisoned()
+    }
+
+    /// Whether planned sets of the internal collection wait to be settled since the index became sure again;
+    /// they do not from now on, until [`Self::settle_inside_later`].
+    pub(crate) fn take_left_inside(&self) -> bool {
+        self.left_inside.swap(false, Ordering::SeqCst)
+    }
+
+    /// The next look settles what the plan names in the internal collection (`pending::settle_left`).
+    pub(crate) fn settle_inside_later(&self) {
+        self.left_inside.store(true, Ordering::SeqCst);
     }
 
     /// From now on the index file is in doubt ([`Self::index_is_sure`]): the start could not flush what it
@@ -394,10 +448,12 @@ impl Shared {
     /// file that would be larger than `MAX_INDEX`. A write that reports an error is read back: the
     /// old text on disk is not written; the new one is `Unknown`, as the rename happened and its flush
     /// did not (a folder removed by it would be missing if a power cut brought the old index back); no
-    /// answer is `Unknown` too. Once written, the systems of the unidentified entries
+    /// answer is `Unknown` too. The first one that is written after that makes the file known again, and asks
+    /// for the look that carries out what waited for it. Once written, the systems of the unidentified entries
     /// the change added or replaced go to the wake ([`Shared::on_unidentified`]).
     pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let touched = unidentified_systems(change.added.iter().chain(&change.replaced));
+        let mut is_sure_again = false;
         let written = {
             let Ok(_writer) = self.writer.lock() else {
                 return IndexWrite::NotWritten("a lock is poisoned".to_owned());
@@ -405,12 +461,16 @@ impl Shared {
             let written = self.write_index(change, store);
             // Under the writers' lock: of two writes the later one says whether the file is known.
             match written {
-                IndexWrite::Written => self.unsure.store(false, Ordering::SeqCst),
+                IndexWrite::Written => is_sure_again = self.unsure.swap(false, Ordering::SeqCst),
                 IndexWrite::Unknown(_) => self.unsure.store(true, Ordering::SeqCst),
                 IndexWrite::NotWritten(_) => {}
             }
             written
         };
+        if is_sure_again {
+            self.left_inside.store(true, Ordering::SeqCst);
+            self.look_again();
+        }
         if written == IndexWrite::Written {
             self.wake_with(touched);
         }

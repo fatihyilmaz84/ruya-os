@@ -46,10 +46,9 @@
 //! written); a fetch that was running for the old match stores nothing (its precondition).
 
 use std::collections::HashSet;
-use std::sync::MutexGuard;
 
 use crate::art::ArtStore;
-use crate::collection::{IndexWrite, Shared};
+use crate::collection::{IndexWrite, Shared, Turn};
 use crate::drive_sets::{self, DriveSets};
 use crate::fsio::{SetFolders, StateStore};
 use crate::ident::Tables;
@@ -94,7 +93,7 @@ impl Fix {
 /// `Unavailable` when the drive of one of the entries is
 /// not there, or left meanwhile (nothing removed, ADR-048 A42 point 7); `Failed` when the index could
 /// not be read, the plan or the index could not be written or a set on a drive not put aside (logged;
-/// nothing removed, or the next start or attach finishes). The removed entries' art goes last (module
+/// nothing removed, or a later look or the next start finishes). The removed entries' art goes last (module
 /// docs), before the folders on drives, which can take long.
 pub fn delete<C: SetFolders, S: DriveSource>(
     shared: &Shared,
@@ -174,7 +173,7 @@ fn remove_sets<C: SetFolders>(
     art: &ArtStore,
     plan: &Plan,
     sets: &[PendingSet],
-    job: MutexGuard<'_, ()>,
+    job: Turn<'_>,
 ) -> Result<Vec<String>, Status> {
     if sets.is_empty() {
         return Ok(Vec::new());
@@ -202,9 +201,9 @@ fn remove_sets<C: SetFolders>(
             return Err(Status::Failed);
         }
         IndexWrite::Unknown(why) => {
-            // index.json may no longer name them: the plan stays, the next start (the next attach
-            // after it for those on drives) removes what it does not name and keeps the rest.
-            eprintln!("ruya-gamedata: Delete: {why}; the sets are left to the next start");
+            // index.json may no longer name them: the plan stays, and the look after the next good
+            // write, or the next start (the next attach after it for those on drives), removes what it does not name and keeps the rest.
+            eprintln!("ruya-gamedata: Delete: {why}; the sets are left as they are for now");
             return Err(Status::Failed);
         }
     }
