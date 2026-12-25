@@ -559,6 +559,30 @@ Item {
             ended(id, "cancelled", "")
             compare(calls("addLocation").length, 1, "only the test's own")
         }
+        // Why a drive can't be used can be read: whole, and not dimmed with its row.
+        function test_the_reasons_are_whole_data() { return test_the_cards_fit_data() }
+        function test_the_reasons_are_whole(data) {
+            const states = ["unsupported", "read-only", "twin", "added"]
+            plugAll(["vol-stick", "vol-stick-2"], { "vol-stick": "free", "vol-stick-2": "free" })
+            start()
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale === 100 ? 0 : data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            ask("add-location")
+            listUp()
+            for (const state of states) {
+                GameData.mockSetDrives({ "vol-stick": state === "added" ? "free" : state, "vol-stick-2": "free" })
+                if (state === "added")
+                    GameData.addLocation("vol-stick")
+                GameData.locationsChanged()
+                tryVerify(() => row("vol-stick").detail === GameDriveText.cannotChoose(state), 2000, state)
+                const detail = findChild(row("vol-stick"), "detail")
+                tryVerify(() => detail.width > 0 && !detail.truncated, 1000, state + " is whole: " + detail.text)
+                fuzzyCompare(detail.color.a, 1, 0.01)
+                const top = detail.parent.mapFromItem(findChild(row("vol-stick"), "label"), 0, 0).y
+                verify(top >= 0 && detail.y + detail.height <= row("vol-stick").height, "in its row")
+            }
+        }
         function test_back_on_the_list_is_cancel() {
             plugAll(["vol-stick", "vol-card"], { "vol-stick": "free", "vol-card": "free" })
             start()
@@ -574,6 +598,7 @@ Item {
             listUp()
             compare(find("driveSheetNoneText").text, "No drive to use. Connect a USB drive.")
             tryVerify(() => find("driveSheetCancel").activeFocus)
+            compare(tc.shell.hintList.map(h => h.action), ["accept", "back"])
             plugAll(["vol-stick"], { "vol-stick": "free" })
             tryVerify(() => row("vol-stick") !== null && row("vol-stick").activeFocus && !row("vol-stick").dimmed, 3000, "the drive is in the list")
             // Another one comes: the focus stays on it.

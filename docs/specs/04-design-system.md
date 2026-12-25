@@ -1273,7 +1273,7 @@ room compares `CountMove`'s `need`, which is a little more than the games' size.
 for more than one app, or an app of another profile, the title is "3 games are open" and no app is named.
 
 **Drive list for an app's request** (built, RUY-2290, `ManageDrive.qml`)**.** `GlassSheet` 1296, rows 112 high, 16 apart, two lines. Drives that can't be used are dimmed
-with the reason as second line; they take the focus and do nothing. One usable drive and no other: straight to the card. No drive:
+with the reason as second line, which is not dimmed (`SettingControl.detailExplains`) and wraps at a large UI size; they take the focus and do nothing. One usable drive and no other: straight to the card. No drive:
 "No drive to use. Connect a USB drive." and Cancel, until one comes.
 
 **ROM Manager.** Tabs: Systems, Storage, Import, Settings.

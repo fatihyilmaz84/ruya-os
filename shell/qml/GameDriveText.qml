@@ -96,7 +96,7 @@ QtObject {
             body: m.count === 1 ? qsTr("The game is copied and checked before its old copy goes. You can keep playing.")
                                 : qsTr("Each game is copied and checked before its old copy goes. You can keep playing."),
             left: [m.away > 0 ? qsTr("%n more are not on a connected drive. They stay where they are.", "", m.away) : "",
-                   m.readonly > 0 ? qsTr("%n more are on a drive that is read-only. They stay there.", "", m.readonly) : ""].filter(t => t !== "").join(" "),
+                   m.readonly > 0 ? qsTr("%n more are on a drive that is read-only. They stay there.", "", m.readonly) : ""].filter(t => t !== "").join("\n"),
             go: qsTr("Move", "Move games to another place")
         }
     }

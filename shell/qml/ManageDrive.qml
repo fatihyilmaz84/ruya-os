@@ -46,7 +46,7 @@ FocusScope {
         const seat = Profiles.activeProfile + "/" + (Profiles.active.role ?? "")
         return pending && seat !== "/" && Platform.mayManage(request.profile)
     }
-    readonly property var modalHints: choosing ? (usable(rows[list.currentIndex]) ? [{ action: "accept", text: qsTr("Select") }] : [])
+    readonly property var modalHints: choosing ? (rows.length === 0 || usable(rows[list.currentIndex]) ? [{ action: "accept", text: qsTr("Select") }] : [])
                                                  .concat([{ action: "back", text: qsTr("Cancel") }])
                                                : card.modalHints
 
@@ -425,6 +425,7 @@ FocusScope {
                     label: GameDriveText.driveName(modelData.label)
                     detail: modelData.detail
                     dimmed: !page.usable(modelData)
+                    detailExplains: dimmed
                     opacity: index === list.peekIndex && !activeFocus ? Theme.peekOpacity : 1
                     onActivated: page.accept(modelData)
                 }
