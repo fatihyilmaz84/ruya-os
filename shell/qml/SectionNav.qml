@@ -109,7 +109,7 @@ FocusScope {
         id: words
         u: nav.u
         Accessible.ignored: true
-        glass.objectName: "sectionNavGlass"
+        glassName: "sectionNavGlass"
         maximumWidth: nav.maximumWidth
         keys: nav.wordKeys
         labels: nav.wordKeys.map(k => nav.accessibleLabel(k))
@@ -140,7 +140,7 @@ FocusScope {
         x: nav.bellX
         u: nav.u
         Accessible.ignored: true
-        glass.objectName: "bellGlass"
+        glassName: "bellGlass"
         keys: [nav.bellKey]
         labels: [nav.accessibleLabel(nav.bellKey)]
         icons: [nav.iconOf(nav.bellKey)]

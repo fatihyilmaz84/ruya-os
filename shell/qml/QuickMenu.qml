@@ -4,13 +4,14 @@ import RuyaShell
 
 // The quick menu, the Quick Hub (04 §5, 02-shell §1.4/§1.5/§1.6, T-147, T-448, T-471): what Guide opens. A
 // 640 px panel on the left over a scrim, over the live app, the open page or Home. One screen, no scroll,
-// at most five focus stops (layout A, owner 2026-11-12):
+// at most four focus stops (layout A, owner 2026-11-12; no Volume row since RUY-2032):
 //   a status row first (clock, network, the muted microphone, device batteries; not focusable), then
 //   over an app: the game card (the app's art, title and "Paused · 12 min": the Resume control, focus first),
 //   Home | Close game (one row, Left/Right between them), the running strip (one art tile per other running
-//   app, Left/Right along it, Accept switches to it; absent when nothing else runs), Volume (Left/Right by 5,
-//   Accept mutes) and the panel icons (Audio, Controllers, Performance, Power: Left/Right between them,
-//   Accept opens the panel). Without an app: the strip, Volume and the icons; focus on the first that exists.
+//   app, Left/Right along it, Accept switches to it; absent when nothing else runs) and the panel icons
+//   (Audio, Controllers, Performance, Notifications, Power: Left/Right between them, Accept opens the panel).
+//   Without an app: the strip and the icons; focus on the first that exists. The Hub sets no volume (owner,
+//   2026-12-21): the volume keys do, with the volume OSD over it, and Settings > Audio.
 // Power (its icon) swaps the list for the power choices (Sleep, Restart, Turn off
 // as logind allows, then Switch profile and Back); a power choice asks the shell to open its confirmation
 // (`powerRequested`). Modal: every key is taken here. Up/Down move between the rows, Left/Right move inside
@@ -102,8 +103,8 @@ Item {
 
     // ---- the Quick Hub's rows (T-471) ---------------------------------------------------------------------
     // A row is one focus stop: "resume" (the game card), "leave" (Home | Close game), "running" (the strip),
-    // "volume" and "panels" (the icons). A row of several controls keeps the column Left/Right stand on;
-    // every open starts each row on its first control.
+    // and "panels" (the icons). A row of several controls keeps the column Left/Right stand on; every open
+    // starts each row on its first control.
     readonly property var leaveIds: ["home", "closeGame"]
     // The panel icons, in order (02 §1.6): the panels that exist, then Power (the power choices).
     readonly property var iconIds: [...panelIds, "power"]
@@ -163,7 +164,7 @@ Item {
 
     // ---- the Hub at large UI sizes (RUY-401) ----------------------------------------------------------------
     // The Hub never scrolls. Above 100 % UI size the game card's art and the running strip's tiles shrink to
-    // `artFit` (1 = full size) until the five rows fit the room; the text and the focus ring keep the UI size.
+    // `artFit` (1 = full size) until the rows fit the room; the text and the focus ring keep the UI size.
     // The line under the strip and under the icon row for the focused item's name opens with the focus, so the
     // fit counts it as open (`nameFull`): the art does not change when the focus moves.
     property real artFit: 1
@@ -178,7 +179,7 @@ Item {
     // What does not scale (the card's padding, the pills, the strip's margins, the name line, the gaps).
     readonly property real fixedHeight: {
         const pill = Theme.buttonHeight * u
-        return (hasApp ? 2 * Theme.spaceS * u + pill : 0) + (others.length > 0 ? 2 * Theme.spaceS * u : 0) + 2 * pill
+        return (hasApp ? 2 * Theme.spaceS * u + pill : 0) + (others.length > 0 ? 2 * Theme.spaceS * u : 0) + pill
                + nameFull + Math.max(0, itemKeys.length - 1) * Theme.spaceS * u
     }
     // What changes the room or the rows: the fit is worked out again (a function of these alone, no loop).
@@ -234,7 +235,7 @@ Item {
             keys.push("resume", "leave")
         if (others.length > 0)
             keys.push("running")
-        keys.push("volume", "panels")
+        keys.push("panels")
         return keys
     }
     // Assigning a new array resets the list's current index, so the keys are replaced only when they
@@ -270,25 +271,24 @@ Item {
     //       source and clears it; clear() clears it (Start, the Menu key; absent on a pinned item),
     //     icon: an icon name before an info row's text (optional),
     //     fraction(): 0..1, how far a slider's bar is full (slider),
-    //     activate(): Accept (toggle, action; a slider's is optional: Volume mutes), verb: the action's hint ("Open"),
+    //     activate(): Accept (toggle, action; a slider's is optional), verb: the action's hint ("Open"; a slider's too),
     //     adjust(delta): Left/Right, delta -1 or +1 (slider),
     //     choices(): [{ id, name, current }] and select(id) (choice; `async` when the answer comes later) }
     // The hint bar, the delegate, Accept and Left/Right all derive from `kind`. To add a panel: list it in
     // `panelIds`, give it a table in `panelDef` and an icon in `iconOf`; nothing else in this file changes. Keys
-    // are "<id>:<row>" (the shared "volume" row may also sit in a panel). Descriptors are built on demand, so a
-    // row that depends on the hardware (the microphone) is simply not in the table.
+    // are "<id>:<row>". Descriptors are built on demand, so a row that depends on the hardware (the microphone)
+    // is simply not in the table. No panel has a slider today: the kind waits for a game's own settings (RUY-407).
     function panelDef(id) {
         if (id === "audio") {
             return { title: qsTr("Audio"), rows: [
-                volumeRow(),
-                { key: "audio:mute", label: qsTr("Mute"), kind: "toggle",
-                  value: () => Audio.muted ? qsTr("On") : qsTr("Off"),
-                  activate: () => Audio.toggleMute() },
                 { key: "audio:output", label: qsTr("Output"), kind: "choice", async: true,
                   // an output whose route says "no" is not offered
                   choices: () => Audio.outputs.filter(o => o.available !== "no").map(o => ({ id: o.id, name: o.name, current: o.isDefault })),
                   value: () => (Audio.outputs.find(o => o.isDefault) ?? { name: "" }).name,
                   select: id => Audio.setOutput(id) },
+                { key: "audio:mute", label: qsTr("Mute"), kind: "toggle",
+                  value: () => Audio.muted ? qsTr("On") : qsTr("Off"),
+                  activate: () => Audio.toggleMute() },
                 ...(Audio.inputs.length > 0 ? [
                     { key: "audio:mic", label: qsTr("Microphone"), kind: "choice", async: true,
                       choices: () => Audio.inputs.map(i => ({ id: i.id, name: i.name, current: i.isDefault })),
@@ -415,17 +415,8 @@ Item {
         const def = panelDef(id)
         return def ? def.title : id
     }
-    // The Hub's Volume row, also the first row of the Audio panel: Left/Right by 5, Accept mutes.
-    function volumeRow() {
-        return { key: "volume", label: qsTr("Volume"), kind: "slider",
-                 fraction: () => Audio.muted ? 0 : Audio.volume / 100,
-                 value: () => Audio.muted ? qsTr("Muted") : String(Audio.volume),
-                 adjust: delta => Audio.stepVolume(5 * delta), activate: () => Audio.toggleMute() }
-    }
-    // The descriptor of a row of the panel now open (or the Volume row anywhere); null for the Hub's other rows.
+    // The descriptor of a row of the panel now open; null for the Hub's own rows.
     function rowOf(key) {
-        if (key === "volume")
-            return volumeRow()
         const def = panelId !== "" ? panelDef(panelId) : null
         return def ? (def.rows.find(r => r.key === key) ?? null) : null
     }
@@ -540,7 +531,7 @@ Item {
         const row = rowOf(key)
         if (row) {
             switch (row.kind) {
-            case "slider": return [...(row.activate ? [{ action: "accept", text: qsTr("Mute") }] : []),
+            case "slider": return [...(row.activate ? [{ action: "accept", text: row.verb ?? qsTr("Select") }] : []),
                                    { actions: ["left", "right"], text: qsTr("Adjust") }, back]
             case "choice": return row.choices().length < 2 ? [back]
                                   : [{ action: "accept", text: qsTr("Next") }, { actions: ["left", "right"], text: qsTr("Change") }, back]
@@ -606,8 +597,8 @@ Item {
         : paused ? (elapsed < 60 ? qsTr("Paused") : qsTr("Paused · %1").arg(DurationText.plain(elapsed)))
         : (elapsed < 60 ? qsTr("Just started") : qsTr("Running for %1").arg(DurationText.plain(elapsed)))
 
-    // Opens the menu on its first row: the game card over an app, else the running strip, else Volume. Nothing
-    // of an earlier visit is remembered (every row starts on its first control). Called by the shell after it
+    // Opens the menu on its first row: the game card over an app, else the running strip, else the icons.
+    // Nothing of an earlier visit is remembered (every row starts on its first control). Called by the shell after it
     // has noted where the focus was.
     function present() {
         powerMode = false
@@ -1002,23 +993,22 @@ Item {
                             required property int index
                             required property string modelData
                             readonly property bool focused: ListView.isCurrentItem && actions.activeFocus
-                            readonly property bool isVolume: modelData === "volume"
                             // The Quick Hub's own rows (T-471): drawn by their components, not as a pill.
                             readonly property bool isCard: modelData === "resume" && !menu.powerMode && menu.panelId === ""
                             readonly property bool isLeave: modelData === "leave" && !menu.powerMode && menu.panelId === ""
                             readonly property bool isStrip: modelData === "running" && !menu.powerMode && menu.panelId === ""
                             readonly property bool isIcons: modelData === "panels" && !menu.powerMode && menu.panelId === ""
                             readonly property bool special: isCard || isLeave || isStrip || isIcons
-                            // The row's descriptor (a panel's rows and the Volume row; null for the Hub's other rows).
+                            // The row's descriptor (a panel's rows; null for the Hub's own).
                             readonly property var row: menu.rowOf(modelData)
-                            readonly property bool isPanelRow: row !== null && !isVolume
+                            readonly property bool isPanelRow: row !== null
                             readonly property bool isChoice: row !== null && row.kind === "choice"
                             readonly property bool isInfo: row !== null && row.kind === "info"
                             readonly property bool isSlider: row !== null && row.kind === "slider"
                             readonly property bool isAction: row !== null && row.kind === "action"
             readonly property bool isItem: row !== null && row.kind === "item"
                             // (each reads `row` itself: the flags above may not have followed a changed `row` yet)
-                            readonly property string rowText: row !== null && !isVolume && row.kind !== "slider" && row.value ? row.value() : ""
+                            readonly property string rowText: row !== null && row.kind !== "slider" && row.value ? row.value() : ""
                             readonly property string sliderText: row !== null && row.kind === "slider" && row.value ? row.value() : ""
                             readonly property string label: menu.labelOf(modelData)
                             // The control of a row of several (Home | Close game, the strip, the icons) that Left/Right stand on.
@@ -1026,8 +1016,7 @@ Item {
 
                             objectName: "quickMenuItem_" + modelData
                             Accessible.role: isCard ? Accessible.Button : Accessible.MenuItem
-                            Accessible.name: isVolume ? (Audio.muted ? qsTr("Volume, muted") : qsTr("Volume %1").arg(Audio.volume))
-                                             : isCard ? qsTr("Resume %1, %2").arg(menu.app ? menu.app.title : "").arg(menu.appState)
+                            Accessible.name: isCard ? qsTr("Resume %1, %2").arg(menu.app ? menu.app.title : "").arg(menu.appState)
                                              : special ? menu.labelOf(control)
                                              : isSlider ? qsTr("%1, %2").arg(label).arg(sliderText)
                                              : isPanelRow && rowText !== "" ? qsTr("%1, %2").arg(label).arg(rowText) : label
@@ -1162,10 +1151,10 @@ Item {
                                 font.weight: Theme.weightDemiBold
                                 elide: Text.ElideRight
                             }
-                            // A slider row (Volume): a bar and the number (the same as the volume OSD).
+                            // A slider row: a bar and the number (the same as the volume OSD).
                             Rectangle {
                                 id: track
-                                objectName: action.isVolume ? "quickMenuVolumeTrack" : "quickMenuSliderTrack"
+                                objectName: "quickMenuSliderTrack"
                                 visible: action.isSlider
                                 anchors { left: itemLabel.right; leftMargin: Theme.spaceM * menu.u; right: valueText.left; rightMargin: Theme.spaceM * menu.u; verticalCenter: parent.verticalCenter }
                                 height: 12 * menu.u
@@ -1181,7 +1170,7 @@ Item {
                             }
                             Text {
                                 id: valueText
-                                objectName: action.isVolume ? "quickMenuVolumeValue" : "quickMenuSliderValue"
+                                objectName: "quickMenuSliderValue"
                                 visible: action.isSlider
                                 anchors { right: parent.right; rightMargin: Theme.spaceL * menu.u; verticalCenter: parent.verticalCenter }
                                 width: 70 * menu.u

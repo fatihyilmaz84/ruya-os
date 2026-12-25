@@ -764,11 +764,13 @@ Item {
 
         // RUY-401: the Hub never scrolls at 100, 125 and 150 % UI size (u = the 1080p unit x the size): the game
         // card's art and the strip's tiles shrink, the rows lie inside the list, with the focus on any row.
-        // At 150 % a game with two other apps is more than a 1080p screen holds at the UI size's text (the text
-        // and the pills keep their size): the art is at its smallest there and the list scrolls (the next test).
+        // Without the Volume row (RUY-2032) the art shrinks from 150 % with two other apps on. At 200 % that Hub is more
+        // than a 1080p screen holds at the UI size's text (the text and the pills keep their size): the art is at its
+        // smallest there and the list scrolls (the next test).
         function test_fits_at_every_ui_size_data() {
-            return [{ tag: "100 %", scale: 1, others: 2 }, { tag: "125 %", scale: 1.25, others: 2 },
-                    { tag: "150 %", scale: 1.5, others: 0 }]
+            return [{ tag: "100 %", scale: 1, others: 2, shrinks: false }, { tag: "125 %", scale: 1.25, others: 2, shrinks: false },
+                    { tag: "150 %, a game alone", scale: 1.5, others: 0, shrinks: false },
+                    { tag: "150 %", scale: 1.5, others: 2, shrinks: true }]
         }
         function hubAt(scale, others) {
             const u = scale                                   // 1080p: the unit is 1 at 100 %
@@ -788,35 +790,40 @@ Item {
             const menu = hubAt(data.scale, data.others)
             const list = findChild(menu, "systemActions")
             const more = findChild(menu, "hubMoreBelow")
-            tryCompare(list, "count", data.others > 0 ? 5 : 4)
+            tryCompare(list, "count", data.others > 0 ? 4 : 3)
             for (let step = 0; step < list.count; ++step) {     // the focus on every row: the name line is open in two of them
                 tryVerify(() => list.contentHeight <= list.height + 0.5, 3000,
                           "the rows fit at row " + step + ": " + list.contentHeight + " in " + list.height)
                 verify(!more.needed, "no scroll cue at row " + step)
                 for (let i = 0; i < list.count; ++i) {
+                    // (the list builds its rows as it grows: until then `contentHeight` is an estimate)
+                    tryVerify(() => list.itemAtIndex(i) !== null, 2000, "row " + i + " is built")
                     const row = list.itemAtIndex(i)
-                    verify(row, "row " + i + " is built")
                     // (the name line opens over focusMs: the row and the list settle together)
                     tryVerify(() => row.mapToItem(list, 0, 0).y >= -0.5 && row.mapToItem(list, 0, 0).y + row.height <= list.height + 0.5,
                               2000, menu.itemKeys[i] + " lies inside the list at row " + step)
                 }
                 keyClick(Qt.Key_Down)
             }
-            if (data.scale > 1)
-                verify(menu.artFit < 1, "the art shrank at " + data.tag)
-            else
-                compare(menu.artFit, 1, "nothing changes at 100 %")
+            if (data.shrinks) {
+                verify(menu.artFit < 1 && menu.artFit > menu.artFitMin, "the art shrank at " + data.tag + ": " + menu.artFit)
+                // No more than it had to: with the focus on the icons (their name line open) the rows take the whole room.
+                const room = findChild(menu, "hubListBox").room
+                tryVerify(() => Math.abs(room - list.contentHeight) < 2, 2000, "the rows take " + list.contentHeight + " of " + room)
+            } else {
+                compare(menu.artFit, 1, "nothing shrinks at " + data.tag)
+            }
             verify(findChild(menu, "hubCardArt").width <= 256 * data.scale + 0.5)
         }
 
         // RUY-401: where even the smallest art does not make the rows fit, the art is at its smallest and the
-        // list scrolls as before: the focused row is reachable (the game with two other apps at 150 %).
+        // list scrolls as before: the focused row is reachable (the game with two other apps at 200 %).
         function currentRowInView(list) {
             const r = list.itemAtIndex(list.currentIndex)
             return r && r.mapToItem(list, 0, 0).y + r.height <= list.height + 0.5
         }
         function test_the_art_is_at_its_smallest_where_the_rows_do_not_fit() {
-            const menu = hubAt(1.5, 2)
+            const menu = hubAt(2, 2)
             const list = findChild(menu, "systemActions")
             tryCompare(menu, "artFit", menu.artFitMin)
             for (let step = 0; step < 4; ++step)
@@ -1619,13 +1626,14 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-6-after-wake.png")
         }
 
-        // RUY-401: the Hub at 100 and 150 % (a game with two others; at 150 % a game alone, the strip's name open).
+        // RUY-401: the Hub at 100 and 150 % (a game with two others, the strip's name open; at 150 % a game alone too).
         function test_zz_screenshots_hub_at_ui_sizes() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             bigHost.transformOrigin = Item.TopLeft
             bigHost.scale = host.height / bigHost.height          // the 1080p screen, shown whole in the 720p window
-            const sizes = [{ name: "100", scale: 1, others: 2 }, { name: "125", scale: 1.25, others: 2 }, { name: "150", scale: 1.5, others: 0 }]
+            const sizes = [{ name: "100", scale: 1, others: 2 }, { name: "125", scale: 1.25, others: 2 }, { name: "150", scale: 1.5, others: 0 },
+                           { name: "150-others", scale: 1.5, others: 2 }]
             for (const size of sizes) {
                 const menu = hubAt(size.scale, size.others)
                 if (size.others > 0) {

@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // Volume indicator, bottom centre. Appears on any volume or mute change and hides by itself
-// `Theme.osdMs` after the last one. Display only: never focusable, never takes input.
+// `Theme.osdMs` after the last one, over an app and the open Hub too (RUY-2032). Display only: never focusable, never takes input.
 Item {
     id: osd
 
@@ -10,14 +10,12 @@ Item {
     property real marginY: 0
 
     property bool shown: false
-    // The quick menu has its own volume row, so the OSD stays away while it is open (T-147).
-    property bool quiet: false
 
     width: 520 * u
     height: 96 * u
     anchors.horizontalCenter: parent.horizontalCenter
     y: parent.height - marginY - height - 30 * u
-    opacity: shown && !quiet ? 1 : 0
+    opacity: shown ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.OutCubic } }
 

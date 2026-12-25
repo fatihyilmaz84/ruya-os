@@ -37,6 +37,37 @@ Item {
         }
     }
 
+    // The Ruya Hub's bar (04 §5.11, RUY-2031): glyph pills on an opaque panel 760 u wide, `spaceL` from its top.
+    readonly property var hubKeys: ["apps", "notifications", "downloads", "performance", "audio", "controllers", "power"]
+    readonly property var hubIcons: ({ apps: "apps", notifications: "notifications", downloads: "download", performance: "monitoring",
+                                       audio: "volume_up", controllers: "sports_esports", power: "power_settings_new",
+                                       game: "settings" })
+    Component {
+        id: panelBarComponent
+        Rectangle {
+            id: hubPanel
+            property real u: 1
+            property var keys: host.hubKeys
+            property alias bar: panelBar
+            width: 760 * u
+            height: 2 * Theme.spaceL * u + panelBar.height
+            radius: Theme.radiusL * u
+            color: Theme.glassOpaque
+            TabBar {
+                id: panelBar
+                objectName: "hubBar"
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Theme.spaceL * u
+                u: hubPanel.u
+                onPanel: true
+                keys: hubPanel.keys
+                labels: hubPanel.keys
+                icons: hubPanel.keys.map(k => host.hubIcons[k])
+                badgeLabels: hubPanel.keys.map(k => k === "notifications" ? "Notifications, new" : k === "downloads" ? "Downloads, downloading" : "")
+            }
+        }
+    }
+
     Component {
         id: buttonComponent
         DialogButton {
@@ -398,6 +429,126 @@ Item {
             compare(bar.Accessible.name, "Systems")
             compare(pill.Accessible.role, Accessible.PageTab)
             verify(pill.Accessible.selected)
+        }
+
+        // ---- TabBar on a panel, and the dot (RUY-2031, 04 §5.11) ---------------------------------
+
+        function makePanelBar(props) {
+            const panel = createTemporaryObject(panelBarComponent, stage, props ?? {})
+            verify(panel)
+            panel.bar.forceActiveFocus()
+            tryVerify(() => panel.bar.activeFocus)
+            return panel.bar
+        }
+        function dotsOf(bar) {
+            return bar.keys.filter(k => findChild(bar, "navDot_" + k).visible)
+        }
+
+        function test_tabbar_on_a_panel_has_a_plain_ground() {
+            const bar = makePanelBar()
+            const plain = findChild(bar, "tabBarPanelGround")
+            verify(plain)
+            compare(plain.color, Theme.glass)
+            compare(plain.border.width, 1)
+            compare(plain.border.color, Theme.glassBorder)
+            compare(plain.width, bar.width)
+            compare(plain.height, bar.height)
+            compare(plain.radius, bar.height / 2)
+            for (const name of ["glassBlur", "glassShadow", "glassFill", "liquidLoader"])
+                compare(findChild(bar, name), null, name + " is not there: no glass on glass")
+            const glassBar = makeBar()                       // any other bar, by default
+            verify(findChild(glassBar, "glassBlur"))
+            compare(findChild(glassBar, "tabBarPanelGround"), null)
+        }
+
+        function test_tabbar_on_a_panel_widths_data() {
+            return [{ tag: "six", keys: host.hubKeys.filter(k => k !== "downloads"), width: 492 },
+                    { tag: "seven", keys: host.hubKeys, width: 572 },
+                    { tag: "eight", keys: host.hubKeys.slice(0, 6).concat(["game", "power"]), width: 652 },
+                    { tag: "seven at 720p", keys: host.hubKeys, width: 572, u: 2 / 3 }]
+        }
+        function test_tabbar_on_a_panel_widths(data) {
+            const u = data.u ?? 1
+            const bar = makePanelBar({ keys: data.keys, u: u })
+            fuzzyCompare(bar.width, data.width * u, 0.01)
+            fuzzyCompare(bar.height, 92 * u, 0.01)
+            const first = findChild(bar, "navPill_apps")
+            fuzzyCompare(first.width, 76 * u, 0.01)
+            compare(first.width, first.height, "a round pill")
+            fuzzyCompare(findChild(bar, "navPill_notifications").x - first.width - first.x, 4 * u, 0.01)
+        }
+
+        function test_tabbar_dot_shows_for_the_listed_keys_but_not_on_the_current_tab() {
+            const bar = makePanelBar()
+            compare(dotsOf(bar), [])
+            bar.badgeKeys = ["notifications", "downloads"]
+            compare(dotsOf(bar), ["notifications", "downloads"])
+            const names = k => findChild(bar, "navPill_" + k).Accessible.name
+            compare(names("notifications"), "Notifications, new")
+            compare(names("downloads"), "Downloads, downloading")
+            compare(names("audio"), "audio")
+            keyClick(Qt.Key_Right)
+            compare(bar.selectedKey, "notifications")
+            compare(dotsOf(bar), ["downloads"], "the current tab's content says it")
+            compare(names("notifications"), "notifications")
+            compare(bar.Accessible.name, "notifications")
+            // An owner that opens a tab on Accept: a focused pill that is not the current tab keeps its dot.
+            bar.selectedKey = "apps"
+            compare(dotsOf(bar), ["notifications", "downloads"])
+            compare(bar.Accessible.name, "Notifications, new", "the bar speaks for the pill with the focus")
+            bar.badgeKeys = []
+            compare(dotsOf(bar), [])
+            compare(bar.Accessible.name, "notifications")
+        }
+
+        function test_tabbar_dot_geometry_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_tabbar_dot_geometry(data) {
+            const bar = makePanelBar({ u: data.u })
+            bar.badgeKeys = ["notifications"]
+            const pill = findChild(bar, "navPill_notifications")
+            const dot = findChild(bar, "navDot_notifications")
+            const at = dot.mapToItem(pill, 0, 0)
+            fuzzyCompare(dot.width, 18 * data.u, 0.01)
+            fuzzyCompare(dot.height, 18 * data.u, 0.01)
+            compare(dot.radius, dot.width / 2)
+            fuzzyCompare(at.y, 12 * data.u, 0.01, "from the top edge")
+            fuzzyCompare(pill.width - at.x - dot.width, 12 * data.u, 0.01, "from the right edge")
+            compare(dot.color, Theme.primaryFill)
+            fuzzyCompare(dot.border.width, 2 * data.u, 0.01)
+            compare(dot.border.color, Theme.glassOpaque)
+        }
+
+        // Seven tabs with the focus, six without it, eight; the two dots, dark and light, 1080p and 720p. No words: one
+        // language.
+        function test_zz_screenshots_tabbar_on_a_panel() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const theme of ["dreamglass", "daylight"]) {
+                DeviceSettings.theme = theme
+                for (const size of [[1920, 1080], [1280, 720]]) {
+                    const u = size[1] / 1080
+                    stage.width = size[0]
+                    stage.height = size[1]
+                    const sets = [host.hubKeys, host.hubKeys.filter(k => k !== "downloads"), host.hubKeys.slice(0, 6).concat(["game", "power"])]
+                    const panels = sets.map((keys, i) => createTemporaryObject(panelBarComponent, stage,
+                                                                               { u: u, keys: keys, x: 96 * u, y: (54 + i * 200) * u }))
+                    for (const p of panels)
+                        p.bar.badgeKeys = ["notifications", "downloads"]
+                    panels[1].bar.currentIndex = 3
+                    panels[2].bar.currentIndex = 1
+                    panels[0].bar.forceActiveFocus()
+                    tryVerify(() => findChild(panels[0].bar, "navGlide").active)
+                    wait(Theme.glideMs + 50)
+                    grabImage(stage).save(shotsDir + "/kit-tabbar-panel-" + theme + "-" + size[1] + ".png")
+                    for (const p of panels)
+                        p.destroy()
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+            stage.width = host.width
+            stage.height = host.height
         }
 
         // ---- DialogCard -------------------------------------------------------------------------

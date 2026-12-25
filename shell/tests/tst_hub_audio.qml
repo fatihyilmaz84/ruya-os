@@ -3,7 +3,7 @@ import QtTest
 import RuyaShell
 
 // The Audio panel and the microphone tile of Ruya Hub (T-450, 02 §1.6): from the Quick Hub's Audio entry
-// the player sets the volume, mutes, picks the output and the microphone and mutes it, without leaving
+// the player mutes, picks the output and the microphone and mutes it, without leaving
 // the game. Each control changes the mock's state and shows the answer; without a microphone there is no
 // microphone row and no tile; Back returns to the entry. Signs in as "Ada" (p2), controller keys only.
 Item {
@@ -128,7 +128,8 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
             tryCompare(find("systemPanel"), "swap", 1)
-            compare(focusedKey(), "volume", "the focus lands on the first actionable row")
+            compare(focusedKey(), "audio:output", "the focus lands on the first row")
+            verify(find("quickMenuItem_audio:output").focused)
             verify(find("systemActions").activeFocus)
         }
 
@@ -159,8 +160,8 @@ Item {
             verify(title.visible)
             compare(title.text, "Audio")
             verify(!find("hubGameCard"), "the panel replaces the game card")
-            compare(find("systemPanel").itemKeys, ["volume", "audio:mute", "audio:output", "audio:mic", "audio:micmute"])
-            compare(focusedKey(), "volume")
+            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute", "audio:mic", "audio:micmute"])
+            compare(focusedKey(), "audio:output")
             verify(find("systemActions").activeFocus)
             // Back: the Quick Hub again, on the entry that was opened; the Hub stays open.
             keyClick(Qt.Key_Escape)
@@ -190,35 +191,40 @@ Item {
 
         // ---- the controls ---------------------------------------------------------------------------
 
-        function test_volume_left_and_right_adjust_by_five_and_accept_mutes() {
+        // The Hub sets no volume (owner, 2026-12-21, RUY-2032): no Volume row, no slider, and Left/Right on the first row
+        // are the output's.
+        function test_the_panel_has_no_volume_row_and_no_slider() {
             start()
             openAudio()
+            const menu = find("systemPanel")
+            const list = find("systemActions")
             tryCompare(Audio, "volume", 50)
+            compare(find("quickMenuItem_volume"), null)
+            for (let i = 0; i < list.count; ++i) {
+                const row = list.itemAtIndex(i)
+                verify(row, "row " + i + " is built")
+                verify(!row.isSlider && !findChild(row, "quickMenuSliderTrack").visible, menu.itemKeys[i] + " is no slider")
+            }
             keyClick(Qt.Key_Right)
-            tryCompare(Audio, "volume", 55)
-            compare(find("quickMenuVolumeValue").text, "55", "the row shows the answer")
-            keyClick(Qt.Key_Left)
-            keyClick(Qt.Key_Left)
-            tryCompare(Audio, "volume", 45)
-            compare(find("quickMenuVolumeValue").text, "45")
-            compare(find("quickMenuItem_volume").Accessible.name, "Volume 45")
-            keyClick(Qt.Key_Return)
-            tryCompare(Audio, "muted", true)
-            compare(find("quickMenuVolumeValue").text, "Muted")
-            keyClick(Qt.Key_Return)
-            tryCompare(Audio, "muted", false)
-            verify(find("systemPanel").panelId === "audio" && find("systemActions").activeFocus)
+            tryCompare(Audio, "defaultSink", "analog-0")
+            compare(Audio.volume, 50, "the volume is untouched")
+            compare(Audio.muted, false)
         }
 
-        function test_the_volume_row_hint_is_adjust() {
+        function test_no_row_says_adjust() {
             start()
             openAudio()
-            compare(hintVerbs(), "accept Mute|left_right Adjust|back Back")
+            const menu = find("systemPanel")
+            compare(hintVerbs(), "accept Next|left_right Change|back Back", "the first row is the output")
+            for (const key of menu.itemKeys) {
+                goTo(key)
+                verify(hintVerbs().indexOf("Adjust") < 0, key + ": " + hintVerbs())
+            }
             keyClick(Qt.Key_Escape)
-            for (let i = 0; i < 20 && focusedKey() !== "volume"; ++i)
-                keyClick(Qt.Key_Up)
-            compare(focusedKey(), "volume")
-            compare(hintVerbs(), "accept Mute|left_right Adjust|back Close")
+            compare(focusedKey(), "panel:audio")
+            compare(hintVerbs(), "accept Open|back Close")
+            keyClick(Qt.Key_Up)
+            compare(focusedKey(), "panel:audio", "nothing above the icons over Home")
             keyClick(Qt.Key_Escape)
         }
 
@@ -459,7 +465,7 @@ Item {
             goTo("panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
-            compare(find("systemPanel").itemKeys, ["volume", "audio:mute", "audio:output"])
+            compare(find("systemPanel").itemKeys, ["audio:output", "audio:mute"])
             compare(find("quickMenuItem_audio:mic"), null)
             compare(find("quickMenuItem_audio:micmute"), null)
             keyClick(Qt.Key_Escape)
@@ -489,7 +495,7 @@ Item {
             start()
             playRacer()
             // The Quick Hub fits without scrolling (T-471): a tall reserve makes the list scroll, as a long panel does.
-            find("systemPanel").bottomReserve = 300
+            find("systemPanel").bottomReserve = 362      // three rows since RUY-2032: 300 and the height of the one that went
             openHub()
             const menu = find("systemPanel")
             const list = find("systemActions")
@@ -532,11 +538,11 @@ Item {
             start()
             playRacer()
             openHub()
-            goTo("volume")                                   // the row before the icons
+            goTo("home")                                     // the row before the icons
             const panel = find("systemPanel")
             const box = find("systemActions").parent
             const fade = find("hubMoreBelow").height
-            const row = find("quickMenuItem_volume")
+            const row = find("quickMenuItem_leave")
             const bottomOf = () => row.mapToItem(box, 0, 0).y + row.height
             verify(!find("hubMoreBelow").needed && bottomOf() <= box.height - fade + 1, "set up: the Hub fits, the row is clear")
             // The Hub fits with room to spare (T-471): take that room, then four fades more, so the row is under the fade.
