@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // A player's round avatar with their seat number (04 §5 "Player chip", RUY-629): the status cluster
-// (player 1 and the others) and the Hub's players row. Never focusable. `profileId` is a profile or a
+// (player 1 and the others), over the open Hub too. Never focusable. `profileId` is a profile or a
 // temporary guest; the name and colour follow Profiles. The number dot (28 u, `primaryFill`) overhangs
 // the circle by 6 u at the bottom right; it shows only while `showNumber` (two or more players). A held
 // seat draws the avatar at half opacity and a `schedule` glyph in the dot instead of the digit. `ring` outlines the

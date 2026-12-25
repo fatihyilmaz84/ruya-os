@@ -2,9 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// Who plays is visible (RUY-629, 04 section 5 "Player chip" and the Quick menu's players row): the top
-// bar shows player 1's chip with the name, then each other player's chip; the Ruya Hub gets a players
-// row while two or more play. Players are seated through the mock Input service (nothing in the shell
+// Who plays is visible (RUY-629, 04 section 5 "Player chip"): the top bar shows player 1's chip with the name, then
+// each other player's chip, over the open Ruya Hub too (RUY-2033). Players are seated through the mock Input service (nothing in the shell
 // joins one yet). Signs in as Ada (p2). `shots` saves Home with two players and the Hub with three and
 // four, in English and Turkish, at 1080p and 720p.
 Item {
@@ -114,7 +113,7 @@ Item {
         // Where the top bar's chip of seat `slot` is, in the cluster.
         function chipX(slot) { return find("playerChip_" + slot).mapToItem(find("statusTray"), 0, 0).x }
 
-        function test_one_player_is_todays_avatar_and_no_row() {
+        function test_one_player_is_todays_avatar() {
             openShell()
             const chip = find("playerChip_1")
             verify(chip && chip.visible)
@@ -123,12 +122,9 @@ Item {
             verify(!findChild(chip, "playerDot").visible, "no number dot for one player")
             compare(find("playerChip_2"), null)
             compare(find("activeProfileName").text, "Ada")
-            openHub()
-            verify(!find("hubPlayers").visible, "no players row for one player")
-            compare(find("hubPlayers").height, 0)
         }
 
-        function test_two_players_show_two_chips_and_the_hub_row() {
+        function test_two_players_show_two_chips_over_the_hub_too() {
             openShell()
             join(host.xbox, "p1")
             tryVerify(() => find("playerChip_2") !== null, 2000, "the second chip")
@@ -144,24 +140,18 @@ Item {
             compare(second.Accessible.name, "Player One, player 2")
             compare(first.Accessible.name, "Ada, player 1")
             openHub()
-            tryVerify(() => find("hubPlayers").visible, 2000, "the Hub's players row")
-            compare(findChild(find("hubPlayer_1"), "hubPlayerName").text, "Ada")
-            compare(findChild(find("hubPlayer_2"), "hubPlayerName").text, "Player One")
-            // The second player starts `spaceM` after the first.
-            const a = find("hubPlayer_1"), b = find("hubPlayer_2")
-            compare(b.x, a.x + a.width + Theme.spaceM * u())
+            tryVerify(() => find("statusTray").z > find("systemPanel").z, 2000, "the tray stands over the Hub")
+            verify(first.visible && find("playerChip_2").visible)
         }
 
-        function test_a_player_who_leaves_disappears_from_both() {
+        function test_a_player_who_leaves_disappears() {
             openShell()
             join(host.xbox, "p1")
             tryVerify(() => find("playerChip_2") !== null, 2000)
             openHub()
-            tryVerify(() => find("hubPlayers").visible, 2000)
             Input.leavePlayer(2)
             tryCompare(leaveSpy, "count", 1)
             tryVerify(() => find("playerChip_2") === null, 2000, "the top bar's chip is gone")
-            tryVerify(() => !find("hubPlayers").visible, 2000, "the Hub's row is gone")
             verify(!findChild(find("playerChip_1"), "playerDot").visible, "one player again: no dot")
         }
 
@@ -196,37 +186,6 @@ Item {
             verify(glass.x >= find("sectionNav").x + find("sectionNav").width, "the pill stays clear of the nav")
         }
 
-        function test_a_long_name_is_elided_at_110u() {
-            openShell()
-            rename("p1", "Alexandria Montgomery")
-            join(host.xbox, "p1")
-            openHub()
-            tryVerify(() => find("hubPlayers").visible && find("hubPlayer_2") !== null, 2000)
-            const longName = findChild(find("hubPlayer_2"), "hubPlayerName")
-            tryCompare(longName, "text", "Alexandria Montgomery")
-            compare(longName.width, 110 * u())
-            verify(longName.truncated, "elided at the end")
-        }
-
-        function test_four_players_wrap_the_hub_row_inside_the_panel() {
-            openShell()
-            seatFour()
-            openHub()
-            const row = find("hubPlayers")
-            tryVerify(() => row.visible && find("hubPlayer_4") !== null, 2000)
-            const entries = [1, 2, 3, 4].map(s => find("hubPlayer_" + s))
-            const ys = entries.map(e => e.y)
-            const lines = Array.from(new Set(ys)).sort((a, b) => a - b)
-            compare(lines.length, 2, "two lines: " + ys)
-            for (const e of entries)
-                verify(e.x + e.width <= row.width + 0.5, "inside the content width: " + e.x + "+" + e.width + " > " + row.width)
-            // The second line starts a chip and `spaceS` under the first (the entries are `spaceM - spaceS` short).
-            compare(lines[1] - lines[0], (48 + Theme.spaceS) * u())
-            const panel = find("guidePanel")
-            verify(row.mapToItem(panel, 0, row.height).y <= panel.height, "inside the panel")
-            compare(findChild(find("hubPlayer_4"), "hubPlayerName").text, "Guest")
-        }
-
         function test_the_hub_keeps_its_stops_focus_and_back() {
             openShell()
             openHub()
@@ -237,14 +196,11 @@ Item {
             tryVerify(() => !find("systemActions").activeFocus, 2000, "the Hub closes")
             seatFour()
             openHub()
-            tryVerify(() => find("hubPlayers").visible, 2000)
             compare(JSON.stringify(menu.itemKeys), keysOne, "the same stops")
             compare(menu.currentKey, startKey, "the same first focus")
             verify(find("systemActions").activeFocus)
-            for (const s of [1, 2, 3, 4]) {
-                verify(!find("hubPlayer_" + s).activeFocus, "a player entry never takes focus")
-                verify(!find("playerChip_" + s).activeFocus)
-            }
+            for (const s of [1, 2, 3, 4])
+                verify(!find("playerChip_" + s).activeFocus, "a player's chip never takes focus")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Up)
             compare(menu.currentKey, startKey)
@@ -253,7 +209,7 @@ Item {
         }
 
         // RUY-649: a seat held for a removed pad dims the chip, shows the waiting glyph for the number and
-        // reads ", held"; the pad back, and it is as before. Top bar and Hub row alike.
+        // reads ", held"; the pad back, and it is as before. Over the open Hub, where a pad is lost in a game.
         function test_a_held_seat_is_dimmed_with_a_glyph_and_read_as_held() {
             openShell()
             Input.mockSeatHoldMs(60000)
@@ -261,8 +217,7 @@ Item {
             openHub()
             // The Repeaters rebuild their chips when the seats change: find them afresh each time.
             const bar = () => find("playerChip_2")
-            const hub = () => findChild(find("hubPlayer_2"), "playerAvatar").parent
-            tryVerify(() => bar() !== null && find("hubPlayer_2") !== null, 2000)
+            tryVerify(() => bar() !== null, 2000)
             compare(findChild(bar(), "playerAvatar").opacity, 1.0)
             verify(!findChild(bar(), "playerHeldGlyph").visible)
             Input.mockRemoveDevice(host.xbox)
@@ -271,9 +226,6 @@ Item {
             verify(findChild(bar(), "playerHeldGlyph").visible, "the glyph in the dot")
             verify(!findChild(bar(), "playerDigit").visible, "in place of the number")
             compare(bar().Accessible.name, "Player One, player 2, held")
-            tryVerify(() => hub().held, 2000, "and the Hub's")
-            compare(findChild(hub(), "playerAvatar").opacity, 0.5)
-            compare(hub().Accessible.name, "Player One, player 2, held")
             // Player 1 is not held.
             compare(find("playerChip_1").Accessible.name, "Ada, player 1")
             verify(!find("playerChip_1").held)
@@ -283,7 +235,6 @@ Item {
             verify(findChild(bar(), "playerDigit").visible)
             verify(!findChild(bar(), "playerHeldGlyph").visible)
             compare(bar().Accessible.name, "Player One, player 2")
-            tryVerify(() => !hub().held, 2000)
         }
 
         function test_the_held_name_is_turkish() {
@@ -307,21 +258,6 @@ Item {
             tryCompare(find("playerChip_1"), "profileId", "p1")
             compare(find("playerChip_1").Accessible.name, "Player One, player 1")
             compare(Profiles.activeProfile, "p2", "the signed-in profile is unchanged")
-        }
-
-        // The Hub row's name is read once: the entry is hidden from assistive tech, its chip carries it.
-        function test_the_hub_row_names_each_player_once() {
-            openShell()
-            join(host.xbox, "p1")
-            openHub()
-            tryVerify(() => find("hubPlayer_2") !== null, 2000)
-            for (const s of [1, 2]) {
-                const entry = find("hubPlayer_" + s)
-                verify(entry.Accessible.ignored, "the entry wrapper is ignored")
-                const chip = findChild(entry, "playerAvatar").parent
-                verify(!chip.Accessible.ignored, "the chip is read")
-                compare(chip.Accessible.name, s === 1 ? "Ada, player 1" : "Player One, player 2")
-            }
         }
 
         function test_zz_screenshots() {
@@ -349,17 +285,16 @@ Item {
                     join(host.pro, "p3")
                     tryVerify(() => Input.players.length === 3, 2000)
                     openHub()
-                    tryVerify(() => find("hubPlayer_3") !== null, 2000)
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3.png")
                     Input.mockRemoveDevice(host.pro)
-                    tryVerify(() => find("hubPlayer_3") !== null && findChild(find("hubPlayer_3"), "playerAvatar").parent.held, 2000)
+                    tryVerify(() => find("playerChip_3") !== null && find("playerChip_3").held, 2000)
                     wait(300)
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3-held.png")
                     Input.mockAddDevice({ id: host.pro, family: "switch" })
-                    tryVerify(() => !findChild(find("hubPlayer_3"), "playerAvatar").parent.held, 2000)
+                    tryVerify(() => find("playerChip_3") !== null && !find("playerChip_3").held, 2000)
                     join(host.extra, newGuest())
-                    tryVerify(() => find("hubPlayer_4") !== null, 2000)
+                    tryVerify(() => find("playerChip_4") !== null, 2000)
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub4.png")
                     tc.shell.destroy()

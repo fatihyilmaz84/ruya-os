@@ -2309,6 +2309,7 @@ FocusScope {
         id: batteryInk
         objectName: "batteryInk"
         light: barLight
+        overScrim: statusTray.overHub
         under: batteryStatus
         // A low chip's number is in the warning ink: it must read too (ThemeMath.trayInk's `warning`).
         warning: statusTray.batteryDevices.slice(0, statusTray.chipCount).some(d => d.low === true)
@@ -2317,12 +2318,14 @@ FocusScope {
         id: profileInk
         objectName: "profileInk"
         light: barLight
+        overScrim: statusTray.overHub
         under: profileGroup
     }
     TopBarInk {
         id: clockInk
         objectName: "clockInk"
         light: barLight
+        overScrim: statusTray.overHub
         under: clock
     }
 
@@ -3201,7 +3204,8 @@ FocusScope {
         light: barLight
         maximumWidth: statusTray.navRoom
         // The bell's glass pill: Theme.spaceM left of the tray's first item, the one place that decides its x (RUY-1170).
-        bellX: statusTray.x - Theme.spaceM * root.u - bellWidth - x
+        bellX: statusTray.bellEdge - Theme.spaceM * root.u - bellWidth - x
+        bellOpacity: 1 - systemPanel.opacity
         notificationCount: NotificationCentre.unreadCount
         quiet: NotificationCentre.quiet
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
@@ -3233,13 +3237,25 @@ FocusScope {
         objectName: "statusTray"
         // Fades out when an app takes the screen, and is not drawn once settled (T-376).
         readonly property bool away: root.appOpen
-        opacity: away ? 0 : 1
-        visible: root.signedIn && (!away || opacity > 0)
-        Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+        // While the Hub shows, over an app too, the tray stands on its scrim, at the same place: above the Hub (z 20), under the
+        // notification sheet (20.5). Over an app and a splash it comes and goes with the Hub.
+        readonly property bool overHub: systemPanel.visible
+        z: overHub ? 20.2 : 0
+        opacity: overHub && (away || launchSplash.visible) ? systemPanel.opacity : away ? 0 : 1
+        visible: root.signedIn && fit.clock && (!away || opacity > 0)
+        Behavior on opacity { enabled: !statusTray.overHub; NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
         width: statusRow.width
         x: root.width - root.marginX - width
         y: root.marginY
+        // The left edge that the nav's bell keeps to: the Hub may take items from the tray, and the bell does not move for it.
+        readonly property real bellEdge: Math.min(pageEdge, x)
+        property real pageEdge: 0
+        Binding on pageEdge {
+            when: !statusTray.overHub
+            value: statusTray.x
+            restoreMode: Binding.RestoreNone
+        }
 
         // Room in the top bar (04 §5.5, RUY-2177): the nav, the bell and the tray never overlap. `navRoom` is what the nav
         // may take: the line less the bell, the gaps and the least the tray needs (avatar, widest clock, "+N"), so it does
@@ -3257,6 +3273,9 @@ FocusScope {
         // with the nav and the clock at their widest, so nothing comes or goes with the section or the minute.
         readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.widestWidth + Theme.spaceM * root.u)
                                      - (sectionNav.bellWidth + Theme.spaceM * root.u)
+        // What the Hub's panel leaves beside it, and what the glyphs that lead the tray over the Hub take of it.
+        readonly property real hubRoom: root.width - root.marginX - systemPanel.panelRight - Theme.spaceM * root.u
+        readonly property real glyphsWidth: hubGlyphs.fullWidth + Theme.spaceL * root.u
         // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
         // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
         // three full pads are not pushed out by a mouse at 5 % (that one shows in Settings and in its toast).
@@ -3279,14 +3298,16 @@ FocusScope {
         readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
         // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
         // other players have a place.
-        readonly property var fit: fitTray()
+        readonly property var fit: overHub ? fitOverHub(fitTray(), hubRoom) : fitTray()
         readonly property bool showsName: fit.name
         readonly property bool showsPlayers: fit.players
         readonly property int chipCount: fit.chips
         readonly property bool moreCompact: fit.compact
         // The pill stops growing here however much room there is (T-312): the name elides.
         readonly property real nameCap: 220 * root.u
-        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap, room - fixedWidth - Theme.spaceS * root.u - batteryWidth(chipCount, moreCompact)))
+        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap,
+                                                                           (overHub ? Math.min(room, hubRoom - glyphsWidth) : room) - fixedWidth - Theme.spaceS * root.u
+                                                                           - (fit.battery ? batteryWidth(chipCount, moreCompact) : 0)))
 
         // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
         // digit (8) for its number of digits, the "+N" the same, and the name's minimum is six wide
@@ -3327,18 +3348,50 @@ FocusScope {
         // time the most chips that fit with the "N more" chip: at least one if it fits in any form, first with the words
         // "N more", then without them; if none fits, the "N more" chip alone, with its words if they fit, else without.
         function fitTray() {
-            const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
-            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth
-            const counts = Array.from({ length: most }, (_, i) => most - i)
-            const forms = counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
-                                                                                [{ chips: 0, compact: false }, { chips: 0, compact: true }])
             for (const [name, players] of [[true, true], [false, true], [false, false]]) {
-                const rest = room - base - (name ? Theme.spaceS * root.u + nameMin : 0) - (players ? playersWidth : 0)
-                const form = forms.find(f => batteryWidth(f.chips, f.compact) <= rest + 0.5)
+                const rest = room - trayWidth({ clock: true, avatar: true, name: name, players: players })
+                const form = batteryForms().find(f => batteryWidth(f.chips, f.compact) <= rest + 0.5)
                 if (form)
-                    return { chips: form.chips, compact: form.compact, name: name, players: players }
+                    return Object.assign({ battery: true, name: name, players: players }, whole, form)
             }
-            return { chips: 0, compact: true, name: false, players: false }
+            return Object.assign({ battery: true, name: false, players: false }, whole, { chips: 0, compact: true })
+        }
+        // Over the Hub (04 §5.11): what a page shows and the two glyphs, less what the panel leaves no room for. First the battery
+        // chips go, down to none, then the name, the other players, the glyphs and the avatar; with no room for the clock
+        // there is no tray.
+        function fitOverHub(page, most) {
+            const forms = batteryForms()
+            const from = forms.findIndex(f => f.chips === page.chips && f.compact === page.compact)
+            const tries = forms.slice(Math.max(0, from)).map(f => Object.assign({}, page, f))
+            let left = Object.assign({}, page, { battery: false, chips: 0 })
+            tries.push(left)
+            for (const item of ["name", "players", "glyphs", "avatar"]) {
+                left = Object.assign({}, left, { [item]: false })
+                tries.push(left)
+            }
+            return tries.find(f => trayWidth(f) <= most + 0.5) ?? Object.assign({}, left, { clock: false })
+        }
+        readonly property var whole: ({ clock: true, avatar: true, glyphs: true })
+        // The battery group's forms, best first.
+        function batteryForms() {
+            const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
+            const counts = Array.from({ length: most }, (_, i) => most - i)
+            return counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
+                                                                          [{ chips: 0, compact: false }, { chips: 0, compact: true }])
+        }
+        // How wide the tray is with what `form` shows (`glyphs` only over the Hub), the name at its shortest.
+        function trayWidth(form) {
+            return probeClock.implicitWidth + (form.avatar ? (Theme.statusAvatarSize + Theme.spaceL) * root.u : 0)
+                   + (form.name ? Theme.spaceS * root.u + nameMin : 0) + (form.players ? playersWidth : 0)
+                   + (form.battery ? batteryWidth(form.chips, form.compact) : 0) + (form.glyphs ? glyphsWidth : 0)
+        }
+
+        // What leads the tray over the Hub. Outside its width: the tray keeps its place.
+        HubTrayGlyphs {
+            id: hubGlyphs
+            visible: statusTray.overHub && statusTray.fit.glyphs
+            anchors { right: statusRow.left; rightMargin: Theme.spaceL * root.u; verticalCenter: parent.verticalCenter }
+            u: root.u
         }
 
         // The tray's items, each in its own ink and its own layer for the glyph halo (busy art under it, 04 §5.5).
@@ -3353,7 +3406,7 @@ FocusScope {
             Row {
                 id: batteryStatus
                 objectName: "batteryStatus"
-                visible: statusTray.batteryDevices.length > 0
+                visible: statusTray.batteryDevices.length > 0 && statusTray.fit.battery
                 spacing: Theme.spaceM * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 layer.enabled: batteryInk.halo
@@ -3411,6 +3464,7 @@ FocusScope {
             Row {
                 id: profileGroup
                 objectName: "profileGroup"
+                visible: statusTray.fit.avatar
                 spacing: Theme.spaceS * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 layer.enabled: profileInk.halo
@@ -3879,6 +3933,7 @@ FocusScope {
         u: root.u
         marginX: root.marginX
         marginY: root.marginY
+        underTray: !compact || systemPanel.visible
     }
 
     // The hint bar (04 §5): one instance above everything, saying what the buttons do on the
@@ -4244,6 +4299,8 @@ FocusScope {
         objectName: "volumeOsd"
         z: 30
         u: root.u
+        marginX: root.marginX
+        panelRight: systemPanel.open ? systemPanel.panelRight : 0
         marginY: root.marginY
     }
 }

@@ -286,6 +286,7 @@ qt_add_qml_module(ruyashell
         qml/HubRowContent.qml
         qml/HubRowList.qml
         qml/HubTab.qml
+        qml/HubTrayGlyphs.qml
         qml/HubTabs.qml
         qml/QuickMenu.qml
         qml/HubAppsTab.qml

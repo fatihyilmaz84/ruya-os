@@ -10,6 +10,8 @@ Item {
     property real u: 1
     property real marginX: 0
     property real marginY: 0
+    // The status tray stands at the top right: the cards start under it.
+    property bool underTray: !compact
 
     readonly property int visibleCount: list.count - waitingCount
     // The cards that do not fit above the bottom safe margin wait behind the ones shown (`fit`).
@@ -139,7 +141,7 @@ Item {
     }
 
     // Over a game or an app that is not the console's own (02-shell 1.5) the toast is the compact variant: 480 u, title only, at the safe
-    // area (there is no top bar over an app).
+    // area (there is no top bar over an app), under the status tray while the Hub shows that.
     readonly property bool compact: Notifications.appInFront
     property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software   // overridable, so tests reach the GPU path offscreen
 
@@ -148,10 +150,11 @@ Item {
         objectName: "toastList"
         anchors {
             right: parent.right; rightMargin: layer.marginX
-            top: parent.top; topMargin: layer.marginY + (layer.compact ? 0 : Theme.spaceXxxl * layer.u)
+            top: parent.top; topMargin: layer.marginY + (layer.underTray ? Theme.spaceXxxl * layer.u : 0)
         }
         width: layer.compact ? 480 * layer.u : layer.cardWidth
         onCountChanged: Qt.callLater(layer.fit)
+        onYChanged: Qt.callLater(layer.fit)          // the Hub opened or closed over an app: other cards may fit
         height: Notifications.maxVisible * 200 * layer.u
         spacing: Theme.spaceS * layer.u
         interactive: false

@@ -4133,6 +4133,19 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>HubTrayGlyphs</name>
+    <message>
+        <location filename="../qml/HubTrayGlyphs.qml" line="+24"/>
+        <source>Not connected</source>
+        <translation>Not connected</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Microphone muted</source>
+        <translation>Microphone muted</translation>
+    </message>
+</context>
+<context>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+109"/>
@@ -7232,12 +7245,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+432"/>
-        <source>Not connected</source>
-        <translation>Not connected</translation>
-    </message>
-    <message>
-        <location line="-219"/>
+        <location filename="../qml/QuickMenu.qml" line="+211"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
@@ -7261,16 +7269,6 @@ This can&apos;t be undone.</translation>
         <location line="+72"/>
         <source>Back</source>
         <translation>Back</translation>
-    </message>
-    <message>
-        <location line="+151"/>
-        <source>%1, %2, microphone muted</source>
-        <translation>%1, %2, microphone muted</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>%1, %2</source>
-        <translation>%1, %2</translation>
     </message>
 </context>
 <context>
@@ -8066,7 +8064,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+288"/>
+        <location line="+291"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -8084,12 +8082,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1273"/>
+        <location line="+1324"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2857"/>
+        <location line="-2911"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8114,7 +8112,7 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+953"/>
+        <location line="+956"/>
         <source>Nothing to show</source>
         <comment>Home has no card because of what the player hid: every row, or the games and apps that a row would show</comment>
         <translation>Nothing to show</translation>
@@ -8230,7 +8228,7 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+938"/>
+        <location line="+989"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8262,7 +8260,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2767"/>
+        <location line="-2821"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8283,13 +8281,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1078"/>
+        <location line="+1081"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1215"/>
+        <location line="+1266"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9657,7 +9655,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+106"/>
+        <location filename="../qml/ToastLayer.qml" line="+108"/>
         <source>Controller battery low</source>
         <translation>Controller battery low</translation>
     </message>
@@ -9706,7 +9704,7 @@ This can&apos;t be undone.</translation>
         <translation>%1% left</translation>
     </message>
     <message numerus="yes">
-        <location line="+342"/>
+        <location line="+343"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>
@@ -9714,7 +9712,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-301"/>
+        <location line="-302"/>
         <source>Safe to remove</source>
         <translation>Safe to remove</translation>
     </message>
@@ -9799,7 +9797,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>VolumeOsd</name>
     <message>
-        <location filename="../qml/VolumeOsd.qml" line="+58"/>
+        <location filename="../qml/VolumeOsd.qml" line="+72"/>
         <source>Muted</source>
         <translation>Muted</translation>
     </message>

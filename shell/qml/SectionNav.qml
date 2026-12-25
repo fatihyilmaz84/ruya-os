@@ -29,6 +29,8 @@ FocusScope {
     readonly property var wordKeys: keys.filter(k => k !== bellKey)
     property real bellX: 0
     readonly property real bellWidth: implicitHeight
+    // The bell and its badge give way to the open Hub's tray glyphs, which lie in its place (Shell).
+    property real bellOpacity: 1
     // The room Shell leaves the words (04 §5.5 "Room in the top bar"), and the width that shows all of them.
     property real maximumWidth: Infinity
     readonly property alias compactWidth: words.compactWidth
@@ -138,6 +140,7 @@ FocusScope {
     TabBar {
         id: bell
         x: nav.bellX
+        opacity: nav.bellOpacity
         u: nav.u
         Accessible.ignored: true
         glassName: "bellGlass"
@@ -184,6 +187,7 @@ FocusScope {
         objectName: "bellBadge"
         readonly property Item bellItem: nav.bellPill
         visible: bellItem !== null && nav.notificationCount > 0
+        opacity: nav.bellOpacity
         height: 32 * nav.u // token-ok: the badge's size, 04 §5 "Bell"
         width: Math.max(height, badgeLabel.implicitWidth + 2 * Theme.spaceXs * nav.u)
         radius: height / 2

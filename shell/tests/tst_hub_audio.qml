@@ -412,23 +412,22 @@ Item {
             tryVerify(() => rowValue("audio:micmute") === "Mute microphone, Off")
         }
 
-        // The status row shows the muted microphone while it is muted (T-471: the Mute mic tile went into this panel).
-        function test_the_status_row_shows_the_muted_microphone() {
+        // The status tray shows the muted microphone over the Hub while it is muted (T-471: the Mute mic tile went into this panel).
+        function test_the_tray_shows_the_muted_microphone_over_the_hub() {
             start()
             const app = playRacer()
             openHub()
-            const glyph = find("hubMicMuted")
+            const glyph = find("hubTrayMicMuted")
             verify(!glyph.visible, "not muted: no glyph")
-            compare(find("hubStatus").Accessible.name.indexOf("microphone muted"), -1)
             HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
             HubKeys.goTo(tc, "audio:micmute")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", true)
-            tryVerify(() => glyph.visible, 2000, "the status row shows the muted microphone")
+            tryVerify(() => glyph.visible, 2000, "the tray shows the muted microphone")
             compare(glyph.name, "mic_off")
-            verify(find("hubStatus").Accessible.name.indexOf("microphone muted") > 0, "and says so")
+            compare(glyph.Accessible.name, "Microphone muted", "and says so")
             keyClick(Qt.Key_Return)
             tryCompare(Audio, "inputMuted", false)
             tryVerify(() => !glyph.visible, 2000, "and no longer when it is not")
@@ -444,7 +443,7 @@ Item {
             Audio.mockUnplugInput("mic-0")
             tryVerify(() => Audio.inputs.length === 0)
             openHub()
-            verify(!find("hubMicMuted").visible, "no microphone: no muted glyph in the status row")
+            verify(!find("hubTrayMicMuted").visible, "no microphone: no muted glyph in the tray")
             HubKeys.goTo(tc, "panel:audio")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "panelId", "audio")
@@ -478,7 +477,7 @@ Item {
             start()
             playRacer()
             // The Quick Hub fits without scrolling (T-471): a tall reserve makes the list scroll, as a long panel does.
-            find("systemPanel").bottomReserve = 362      // three rows since RUY-2032: 300 and the height of the one that went
+            find("systemPanel").bottomReserve = 440      // three rows and no status row (RUY-2032, RUY-2033)
             openHub()
             const menu = find("systemPanel")
             const list = find("systemActions")

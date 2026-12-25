@@ -414,20 +414,15 @@ Item {
 
         // ---- names -------------------------------------------------------------------------------------
 
-        function test_the_chips_and_the_hub_row_read_guest_and_guest_2() {
+        function test_the_chips_read_guest_and_guest_2() {
             signIn()
             seatGuest(host.pro)
             seatGuest(host.dualSense)
             tryVerify(() => find("playerChip_3") !== null, 2000)
             compare(find("playerChip_2").Accessible.name, "Guest, player 2")
             compare(find("playerChip_3").Accessible.name, "Guest 2, player 3")
-            openHub()
-            tryVerify(() => find("hubPlayers").visible, 2000)
-            compare(findChild(find("hubPlayer_2"), "hubPlayerName").text, "Guest")
-            compare(findChild(find("hubPlayer_3"), "hubPlayerName").text, "Guest 2")
             DeviceSettings.language = "tr"
-            tryVerify(() => findChild(find("hubPlayer_2"), "hubPlayerName").text === "Misafir", 2000)
-            tryVerify(() => findChild(find("hubPlayer_3"), "hubPlayerName").text === "Misafir 2", 2000)
+            tryVerify(() => find("playerChip_2").Accessible.name === "Misafir, 2. oyuncu", 2000)
             tryVerify(() => find("playerChip_3").Accessible.name === "Misafir 2, 3. oyuncu", 2000)
         }
 
@@ -509,9 +504,8 @@ Item {
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-guest2.png")
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => !prompt().shown, 2000)
-                    // The Hub row with a guest.
+                    // A guest in the tray over the Hub.
                     openHub()
-                    tryVerify(() => find("hubPlayers").visible, 2000)
                     wait(500)
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub.png")
                     tc.shell.destroy()

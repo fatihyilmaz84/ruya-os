@@ -25,6 +25,9 @@ Item {
     // The item shows its warning ink now (a low battery's number): the warning pair must read at 3:1 too, else the
     // halo goes on (ThemeMath.trayInk's `warning`).
     property bool warning: false
+    // The item stands over the open Hub's scrim, not over the bar's picture (RUY-2033): the theme's `text` and `warningText`, no
+    // halo, at once. The ink of the picture is still followed, so it is right the moment the Hub has gone.
+    property bool overScrim: false
 
     // The item's glyph box as fractions of the frame ({ from, to, top, bottom }), or null. Summing the place of every item up
     // to the frame makes the binding follow each of them (a Row moving its children, the tray growing to the left).
@@ -61,14 +64,16 @@ Item {
     // The ink the text heads for, and its warning pair (a low battery's number).
     readonly property color target: !pick ? Theme.text : pick.ink === "light" ? Theme.inkLight : Theme.inkDark
     readonly property color warningTarget: !pick ? Theme.warningText : pick.ink === "light" ? Theme.inkLightWarning : Theme.inkDarkWarning
-    // The ink as drawn right now (moving towards `target`).
-    property color color: target
-    property color warningColor: warningTarget
-    Behavior on color { ColorAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }   // tintMs is 0 under reduced motion: a jump
-    Behavior on warningColor { ColorAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }
+    // The ink on the picture right now (moving towards `target`), and the one to draw.
+    property color moving: target
+    property color movingWarning: warningTarget
+    readonly property color color: overScrim ? Theme.text : moving
+    readonly property color warningColor: overScrim ? Theme.warningText : movingWarning
+    Behavior on moving { ColorAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }   // tintMs is 0 under reduced motion: a jump
+    Behavior on movingWarning { ColorAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }
 
     // The glyph halo: on over busy art under this item only, in the other ink.
-    readonly property bool halo: pick !== null && pick.busy
+    readonly property bool halo: !overScrim && pick !== null && pick.busy
     readonly property color haloColor: Qt.alpha(pick && pick.ink === "dark" ? Theme.inkLight : Theme.inkDark, Theme.trayHaloAlpha)
 
     visible: false

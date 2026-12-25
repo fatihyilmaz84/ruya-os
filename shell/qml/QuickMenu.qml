@@ -5,13 +5,13 @@ import RuyaShell
 // The quick menu, the Quick Hub (04 §5, 02-shell §1.4/§1.5/§1.6, T-147, T-448, T-471): what Guide opens. A
 // 640 px panel on the left over a scrim, over the live app, the open page or Home. One screen, no scroll,
 // at most four focus stops (layout A, owner 2026-11-12; no Volume row since RUY-2032):
-//   a status row first (clock, network, the muted microphone, device batteries; not focusable), then
 //   over an app: the game card (the app's art, title and "Paused · 12 min": the Resume control, focus first),
 //   Home | Close game (one row, Left/Right between them), the running strip (one art tile per other running
 //   app, Left/Right along it, Accept switches to it; absent when nothing else runs) and the panel icons
 //   (Audio, Controllers, Performance, Notifications, Power: Left/Right between them, Accept opens the panel).
 //   Without an app: the strip and the icons; focus on the first that exists. The Hub sets no volume (owner,
-//   2026-12-21): the volume keys do, with the volume OSD over it, and Settings > Audio.
+//   2026-12-21): the volume keys do, with the volume OSD beside it, and Settings > Audio.
+// The clock, network, batteries and players are not here: the shell's status tray stands beside the panel (RUY-2033).
 // Power (its icon) swaps the list for the power choices (Sleep, Restart, Turn off
 // as logind allows, then Switch profile and Back); a power choice asks the shell to do it
 // (`powerRequested`). Modal: every key is taken here. The rows are tables, one file each (HubAppsTab, HubAudioTab, ...:
@@ -75,10 +75,8 @@ Item {
     signal notificationActionRequested(var item, string action)
     signal notificationOpenRequested(var item)
 
-    // The status row's content: at most two battery chips (lowest first, as the service sorts them)
-    // and a "+N" for the rest.
-    readonly property var chipIds: Batteries.chips.slice(0, 2).map(d => d.id)
-    readonly property int chipOverflow: Batteries.chips.length + Batteries.more.length - chipIds.length
+    // The panel's right edge while it stands: what the Hub leaves free beside it (the tray, the volume OSD).
+    readonly property real panelRight: marginX + panel.width
 
     // ---- the rows (T-471) ----------------------------------------------------------------------------------
     // The tables. The Quick Hub is the Apps tab's rows and the panel icons under them.
@@ -353,148 +351,7 @@ Item {
                 width: panel.width - 2 * panel.pad
                 spacing: Theme.spaceM * menu.u
 
-                // The status row (T-448): the clock, the network, the muted microphone (T-471) and the device
-                // batteries. Never focusable.
-                Item {
-                    id: status
-                    objectName: "hubStatus"
-                    width: parent.width
-                    height: Math.max(clock.implicitHeight, Theme.iconM * menu.u)
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: micMuted.visible ? qsTr("%1, %2, microphone muted").arg(clock.text).arg(networkText.text)
-                                                      : qsTr("%1, %2").arg(clock.text).arg(networkText.text)
-
-                    Text {
-                        id: clock
-                        objectName: "hubClock"
-                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                        text: TimeZone.clockText
-                        color: Theme.text
-                        font.pixelSize: Theme.typeHeadline * menu.u
-                        font.weight: Theme.weightDemiBold
-                    }
-                    Row {
-                        id: batteries
-                        objectName: "hubBatteries"
-                        visible: menu.chipIds.length > 0
-                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                        spacing: Theme.spaceM * menu.u
-                        Repeater {
-                            model: menu.chipIds
-                            BatteryChip {
-                                required property string modelData
-                                objectName: "hubBattery_" + modelData
-                                deviceId: modelData
-                                u: menu.u
-                            }
-                        }
-                        Text {
-                            objectName: "hubBatteryMore"
-                            visible: menu.chipOverflow > 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "+" + menu.chipOverflow
-                            color: Theme.textDim
-                            font.pixelSize: Theme.typeBody * menu.u
-                        }
-                    }
-                    Row {
-                        id: network
-                        objectName: "hubNetwork"
-                        anchors { right: batteries.visible ? batteries.left : parent.right
-                                  rightMargin: batteries.visible ? Theme.spaceM * menu.u : 0
-                                  verticalCenter: parent.verticalCenter }
-                        spacing: Theme.spaceXs * menu.u
-                        // The microphone is muted (the Audio panel's Mute microphone): the glyph says so mid-game.
-                        Icon {
-                            id: micMuted
-                            objectName: "hubMicMuted"
-                            visible: Audio.inputMuted && Audio.inputs.length > 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            u: menu.u
-                            name: "mic_off"
-                        }
-                        Item {
-                            visible: micMuted.visible
-                            width: Theme.spaceXs * menu.u
-                            height: 1
-                        }
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            u: menu.u
-                            name: Network.state === "disconnected" ? "wifi_off"
-                                  : (Network.primary.kind === "ethernet" ? "lan" : "wifi")
-                        }
-                        Text {
-                            id: networkText
-                            objectName: "hubNetworkName"
-                            anchors.verticalCenter: parent.verticalCenter
-                            textFormat: Text.PlainText      // a network's name comes from outside
-                            text: Network.state === "disconnected" ? qsTr("Not connected") : (Network.primary.name ?? "")
-                            width: Math.min(implicitWidth, Math.max(0, status.width - clock.implicitWidth
-                                            - (batteries.visible ? batteries.width + Theme.spaceM * menu.u : 0)
-                                            - (micMuted.visible ? micMuted.width + 2 * Theme.spaceXs * menu.u : 0)
-                                            - Theme.iconM * menu.u - 2 * Theme.spaceM * menu.u))
-                            elide: Text.ElideRight
-                            color: Theme.text
-                            font.pixelSize: Theme.typeBody * menu.u
-                        }
-                    }
-                }
-
-                // The players row (RUY-629, 04 §5 "Quick menu"): while two or more play, each a chip with its
-                // number and the name beside it; wraps to a second line `spaceS` below when they do not fit.
-                // Never focusable, no focus stop.
-                Item {
-                    id: playersRow
-                    objectName: "hubPlayers"
-                    readonly property var seated: Input.players.slice().sort((a, b) => a.slot - b.slot)
-                    visible: seated.length >= 2
-                    width: parent.width
-                    // The Flow's gap is `spaceM` both ways: its items are `spaceM - spaceS` short, so the lines are
-                    // `spaceS` apart, and the row gives that back below.
-                    readonly property real lineTrim: (Theme.spaceM - Theme.spaceS) * menu.u
-                    height: visible ? flow.implicitHeight + lineTrim : 0
-                    Flow {
-                        id: flow
-                        width: parent.width
-                        spacing: Theme.spaceM * menu.u
-                        Repeater {
-                            model: playersRow.seated
-                            Item {
-                                id: entry
-                                required property var modelData
-                                objectName: "hubPlayer_" + modelData.slot
-                                width: entryChip.width + Theme.spaceS * menu.u + entryName.width
-                                height: entryChip.height - playersRow.lineTrim
-                                // The chip inside carries the name; this wrapper is not read a second time.
-                                Accessible.ignored: true
-                                PlayerChip {
-                                    id: entryChip
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    u: menu.u
-                                    profileId: entry.modelData.profile
-                                    slot: entry.modelData.slot
-                                    held: entry.modelData.held === true
-                                    showNumber: true
-                                }
-                                Text {
-                                    id: entryName
-                                    objectName: "hubPlayerName"
-                                    x: entryChip.width + Theme.spaceS * menu.u
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    textFormat: Text.PlainText
-                                    text: entryChip.displayName
-                                    width: Math.min(implicitWidth, 110 * menu.u) // token-ok: component-local, 04 §5
-                                    elide: Text.ElideRight
-                                    color: Theme.text
-                                    font.pixelSize: Theme.typeCaption * menu.u
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // A panel's title row (T-450; the power choices' too): not focusable, under the status row.
+                // A panel's title row (T-450; the power choices' too): not focusable.
                 Item {
                     id: panelTitleText
                     visible: menu.openTab !== null
@@ -520,10 +377,8 @@ Item {
                     u: menu.u
                     live: menu.open
                     rows: menu.rows
-                    // The room under the status row and the title (gaps of the column).
-                    room: panel.room - 2 * panel.pad - status.height
-                          - (playersRow.visible ? playersRow.height + Theme.spaceM * menu.u : 0)
-                          - (panelTitleText.visible ? panelTitleText.height + Theme.spaceM * menu.u : 0) - Theme.spaceM * menu.u
+                    // The room under the title.
+                    room: panel.room - 2 * panel.pad - (panelTitleText.visible ? panelTitleText.height + Theme.spaceM * menu.u : 0)
                     // Changing from the Hub to a panel and back: the rows fade in and slide by `pageSlide`
                     // (both are 0 under reduced motion, so it is a cut).
                     opacity: menu.swap
