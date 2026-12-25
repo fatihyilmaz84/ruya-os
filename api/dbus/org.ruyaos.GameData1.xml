@@ -966,7 +966,7 @@
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
          `removed` those a Delete or a RemoveLocation removed, `changed` the one a FixMatch changed, those a SetSystem
-         filed, those the identification matched (IDENTIFICATION above), those whose box art
+         filed, those a move brought to their new place (one signal per batch), those the identification matched (IDENTIFICATION above), those whose box art
          arrived or was removed by DeleteArtwork, and those whose `available` changed as a drive
          came or went (one signal per drive). `behind` are those of which only `art_snap` or
          `art_title` changed (ADR-048 A40 point 4): the console's own pictures, so ruya-platform
