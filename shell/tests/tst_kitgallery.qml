@@ -527,6 +527,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             for (const theme of ["dreamglass", "daylight"]) {
                 DeviceSettings.theme = theme
+                tryCompare(Theme, "lightness", theme === "daylight" ? 1 : 0, 3000)          // its colours fade over tintMs
                 for (const size of [[1920, 1080], [1280, 720]]) {
                     const u = size[1] / 1080
                     stage.width = size[0]
