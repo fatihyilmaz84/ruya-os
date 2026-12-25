@@ -335,10 +335,16 @@ Item {
             start()
             openHub()
             HubKeys.openPower(tc)
-            const menu = find("systemPanel")
+            const menu = find("systemPanel"), guard = find("hubAcceptGuard")
             compare(focusedKey(), "suspend")
+            guard.interval = 60000                  // the moment after the row went lasts until the test ends it
+            const before = Power.lastAction
             Power.mockSetCapabilities("no", "yes", "yes")
             tryVerify(() => !menu.itemKeys.includes("suspend"))
+            keyClick(Qt.Key_Return)
+            wait(50)
+            compare(Power.lastAction, before, "an A meant for Sleep turns nothing off")
+            guard.stop()
             keyClick(Qt.Key_Return)
             tryCompare(Power, "lastAction", "poweroff")
         }

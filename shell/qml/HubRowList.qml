@@ -82,6 +82,8 @@ FocusScope {
         // A row that vanished (a pad unplugged, an app that ended) hands the focus to the row that took its place, else to the
         // last one, unless its tab names another. The foot never takes it over: it does something else than the rows.
         const kept = current === "" ? -1 : next.indexOf(current)
+        if (kept < 0 && current !== "")
+            acceptGuard.restart()
         const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
         select(at >= 0 ? at : Math.min(Math.max(0, was), Math.max(0, own.length - 1)))
     }
@@ -90,6 +92,7 @@ FocusScope {
         actions.currentIndex = Math.min(at, listKeys.length - 1)
     }
     function toFirst() {
+        acceptGuard.stop()
         select(0)
         actions.positionViewAtBeginning()
         actions.reveal()
@@ -132,9 +135,9 @@ FocusScope {
             ControlState.once(event, () => activate(currentKey))
     }
 
-    // A row went by the player's own press and handed the focus on: a second quick press of A is not meant for the row that has it now.
+    // A row went, by the player's own press or by itself, and handed the focus on: an A of that moment is not meant for the row
+    // that has it now. Up or Down ends that: the player has chosen a row.
     readonly property int acceptGuardMs: 500
-    function guardAccept() { acceptGuard.restart() }
     Timer {
         id: acceptGuard
         objectName: "hubAcceptGuard"
@@ -277,6 +280,8 @@ FocusScope {
             const sideways = event.key === Qt.Key_Left || event.key === Qt.Key_Right
             const delta = event.key === (actions.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right) ? 1 : -1
             event.accepted = true
+            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up)
+                acceptGuard.stop()
             if (event.key === Qt.Key_Down && box.footFixed && currentIndex === count - 1) {
                 box.atFoot = true
                 Sfx.navigate()
@@ -329,6 +334,7 @@ FocusScope {
         Keys.onReturnPressed: event => box.accept(event)
         Keys.onEnterPressed: event => box.accept(event)
         Keys.onUpPressed: {
+            acceptGuard.stop()
             if (actions.count > 0) {
                 box.atFoot = false
                 Sfx.navigate()

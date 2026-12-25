@@ -335,6 +335,21 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => games.racer.activeFocus && !hub().open, 2000, "it switches")
         }
+        // Up or Down after it chooses a row: A is meant for that one.
+        function test_rule_3_a_wanted_press_after_close_acts() {
+            start()
+            const games = threeGames()
+            openHub()
+            HubKeys.openOptions(tc, host.puzzle, "close")
+            keyClick(Qt.Key_Return)
+            compare(hub().currentKey, host.racer)
+            verify(findChild(tc.shell, "hubAcceptGuard").running)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            compare(hub().currentKey, host.racer)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => games.racer.activeFocus && !hub().open, 2000, "it switches")
+        }
         // The service would not stop it: it is listed again.
         function test_rule_3_a_refused_close_brings_the_row_back() {
             start()
@@ -450,6 +465,24 @@ Item {
             verify(!menu().shown)
             compare(hub().currentKey, data.next)
             tryVerify(() => HubKeys.rowOf(tc, data.next).focused, 2000)
+        }
+        // An app ends as the player presses A on its row: the row that takes its place does nothing with that press.
+        function test_rule_6_a_press_as_an_app_ends_does_not_switch() {
+            start()
+            const games = threeGames()
+            openHub()
+            HubKeys.goTo(tc, host.puzzle)
+            const guard = findChild(tc.shell, "hubAcceptGuard")
+            guard.interval = 60000                      // that moment lasts until the test ends it, on a slow machine too
+            Session.mockEndFromOutside(run(host.puzzle).instance)
+            games.puzzle.destroy()
+            tryVerify(() => !hub().itemKeys.includes(host.puzzle), 2000)
+            keyClick(Qt.Key_Return)
+            wait(50)
+            verify(hub().open && tc.shell.focusedApp === games.hopper, "nothing was switched to")
+            guard.stop()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => games.racer.activeFocus && !hub().open, 2000)
         }
         function test_rule_6_the_only_app_ends_in_its_menu() {
             start()

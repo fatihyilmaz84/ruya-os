@@ -249,9 +249,6 @@ Item {
         frame.forceActiveFocus()
     }
 
-    // An app was closed from its row: A does nothing for a moment (HubRowList).
-    function guardAccept() { tab.list.guardAccept() }
-
     // What the buttons do on the focused row: the hint bar's list (02 §1.6). B resumes on the row of the app in front too, but the
     // verb is shown once (RUY-401). The tabs' hint is the one that goes where the others need the room.
     readonly property var ownHints: [

@@ -1667,13 +1667,11 @@ FocusScope {
     readonly property bool hubOptionsOn: optionsOn && optionsSurface === "hub"
 
     // Close app in the Hub: the app in front goes under the closing screen to Home; another one ends behind the Hub, which stays.
-    // Its row takes the focus to the next one: a second quick press must not act there.
     function closeHubApp(app) {
         if (app.front) {
             closeFrontGame(false)
             return
         }
-        systemPanel.guardAccept()
         if (app.instance !== "")
             askToClose(app.instance)
         else
