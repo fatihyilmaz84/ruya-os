@@ -19,7 +19,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, keep-alive, `lead-clock.ps1 -
 - **Read `output/LEAD-NOTES-114-local.md` first** (not in git, this repository is public): branches that are never merged or pushed, and what stays inside the project.
 
 ## Next, in order
-1. The lanes above into train 27 or 28; before a gate: `cargo test --workspace --no-fail-fast --locked`, `lint-test-parts.ps1`, `dev.ps1 docs`.
+1. The lanes above into train 27 or 28; before a gate: `cargo test --workspace --no-fail-fast --locked`, `lint-test-parts.ps1`, `dev.ps1 docs`; after a merge conflict in QML also qmllint on the file and `dev.ps1 qml <its test>`.
 2. **Image 0.0.135** (worktree `image-0.0.129`; `play-vm-files.sh`, `image-chain.sh 0.0.135 oci`), VM list: `drive-check`, `drive-door`, `manage`, `drive-move`, `policy` (roms); session `frozen-kill`, `check`, `services-lost`, `display` + `display-clean`; `vm-x11-check.sh`; `vm-input-check.sh match` and `close`; `vm-app-check.sh flow`; `vm-saves-check.sh check`; `vm-audio-check.sh`; `vm-store-check.sh offline`, `vm-romfetch-check.sh offline`; `vm-play-check.sh launch-windows`. Evidence for: 2237, 2272, 2289, 2292, 2033, 2034, 2300, 2301, 2307, 2308, 2309, 2311, 2312.
 3. Then the Dell: the sound test above; freeze OutRun as p5 and Kill (2300, 2311); `dell-glass-check.sh`, `dell-hub-check.sh`.
 4. **ROM:** 2290 shell half (cards; put the words about moving back) after 2307 and 2296; 2297, 2298, 56, 57; 2310; 2318.

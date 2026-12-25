@@ -72,6 +72,6 @@ QtObject {
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, hidden, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
-                                 disconnected, batteryLow, notConnected, soundMovedTo, soundBackOn, soundTheme, rolledBackTo, profileCreated,
-                                 profileDeleted, importingFrom, noLongerUsed, notSetUp, notSearched, nothingNew]
+                                disconnected, batteryLow, soundMovedTo, soundBackOn, soundTheme, rolledBackTo, profileCreated, profileDeleted,
+                                importingFrom, noLongerUsed, notSetUp, notSearched, nothingNew]
 }
