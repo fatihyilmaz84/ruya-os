@@ -14,3 +14,6 @@ async-io = "2"  # its deadline
 async-lock = "3"  # holds an answer back; already in the tree through zbus
 tempfile = "3"  # the installations' folder; every user of this crate's tests has it already
 quick-xml = "0.37"  # reads the contract and zbus's introspection (already in the tree through ruya-store)
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"  # SIGTERM to a service under test; already in the tree

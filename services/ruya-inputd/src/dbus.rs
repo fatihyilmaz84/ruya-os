@@ -3,8 +3,10 @@
 //! core and emits what the core announces. No rules.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use ruya_bus::Instance;
@@ -588,6 +590,19 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
 /// The one process of the name, before it touches any device or state. `session`: on the session bus.
 pub async fn instance(session: bool) -> Result<Instance, ruya_bus::Error> {
     Instance::open(ruya_bus::bus(session)?, BUS_NAME).await
+}
+
+/// What a look for another process of the name found.
+pub type Opened = Result<Instance, ruya_bus::Error>;
+
+/// A look that goes on for as long as the bus takes to answer.
+pub type Look = Pin<Box<dyn Future<Output = Opened> + Send>>;
+
+/// What `look` finds within `limit`, or `look` itself when the bus has not answered yet: the navigation keys start
+/// without the bus, and whoever ends the look learns of another process then.
+pub async fn first_look(mut look: Look, limit: Duration) -> Result<Opened, Look> {
+    let found = ruya_bus::call::within(limit, &mut look).await;
+    found.ok_or(look)
 }
 
 /// Serves the object, takes the name and runs the signal and caller tasks until the connection

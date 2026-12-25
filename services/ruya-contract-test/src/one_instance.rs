@@ -46,6 +46,8 @@ impl Run {
         // Both addresses: whatever the program does, it finds no real bus.
         command
             .args(args)
+            // A relative path is in the folder too: never in the crate, and `untouched` sees it.
+            .current_dir(state)
             .env("DBUS_SESSION_BUS_ADDRESS", bus.address())
             .env("DBUS_SYSTEM_BUS_ADDRESS", bus.address())
             .envs(["HOME", "TMP", "TEMP", "TMPDIR", "STATE_DIRECTORY"].map(|key| (key, state)))
@@ -63,6 +65,13 @@ impl Run {
 
     fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.output.path().join(name)).expect("its output")
+    }
+
+    fn wait_for_name(&mut self, service: &Service, bus: &Bus) {
+        wait_until("it has the name", || {
+            assert!(self.is_running(), "it ended: {}", self.read("stderr"));
+            bus.owner(service.bus_name).is_some()
+        });
     }
 
     fn is_running(&mut self) -> bool {
@@ -96,6 +105,38 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// A service that ends in its own order (`ruya_bus::stop`): SIGTERM ends it with exit 0, its name given back, well
+/// before systemd kills it.
+#[cfg(target_os = "linux")]
+pub fn assert_ends_on_sigterm(service: &Service) {
+    /// The shortest `TimeoutStopSec=` of such a unit (ruya-saves).
+    const STOP_LIMIT: Duration = Duration::from_secs(10);
+    let bus = Bus::start();
+    let mut run = Run::start(service, &bus, &["--session"]);
+    run.wait_for_name(service, &bus);
+    let pid = run.child.id() as libc::pid_t;
+    let asked = Instant::now();
+    // SAFETY: a plain call; the child is not waited for yet, so the pid is still its own.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    wait_until("it ends", || {
+        let took = asked.elapsed();
+        assert!(took < STOP_LIMIT, "runs on: {}", run.read("stderr"));
+        !run.is_running()
+    });
+    assert_eq!(bus.owner(service.bus_name), None, "it kept the name");
+    let ended = run.end();
+    assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+}
+
+/// As its unit starts it, on a bus that takes the connection and never answers: it says `says` and goes on.
+#[cfg(target_os = "linux")]
+pub fn assert_goes_on_without_the_bus(service: &Service, says: &str) {
+    let bus = Bus::start();
+    let _silence = bus.silence();
+    let run = Run::start(service, &bus, &[]);
+    wait_until(says, || run.read("stderr").contains(says));
+}
+
 /// `--help` and an unknown argument end before the bus and any state; a second start ends as "already running" before
 /// its start-up work, also when it looked before the first one had the name; and the service ends with a failure when
 /// the bus is lost, so that systemd starts it again.
@@ -114,10 +155,7 @@ pub fn assert_one_instance(service: &Service) {
     assert_eq!(bus.asked_and_connected().1, 0, "the bus is touched");
 
     let mut first = start(&["--session"]);
-    wait_until("the first start has the name", || {
-        assert!(first.is_running(), "it ended: {}", first.read("stderr"));
-        bus.owner(service.bus_name).is_some()
-    });
+    first.wait_for_name(service, &bus);
     let owner = bus.owner(service.bus_name);
     // Nobody may replace it, and it replaces nobody.
     assert_eq!(owner.map(|o| o.flags), Some(DO_NOT_QUEUE));

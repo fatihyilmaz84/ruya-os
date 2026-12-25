@@ -173,6 +173,7 @@ impl Shared {
     /// Ends the service in order: nothing is known any more, the name goes, so that the next call starts a new
     /// process, and every call that came before is answered; then the connection closes. systemd stops a unit of
     /// Type=dbus as soon as its name is gone: its SIGTERM is one more [`Self::stop`] and cuts nothing off.
+    /// `connection` must be the last one held outside of it: a clone that lives on keeps this waiting for ever.
     pub async fn leave(&self, connection: Connection) -> zbus::Result<()> {
         let emitter = SignalEmitter::new(&connection, OBJECT_PATH)?;
         self.act(&emitter, |saves, now| {

@@ -46,7 +46,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         let lost = async { Err(instance.lost().await.into()) };
         or(leave, or(serve, lost)).await?;
         eprintln!("ruya-saves: ends");
-        shared.leave(instance.connection().clone()).await?;
+        shared.leave(instance.into_connection()).await?;
         Ok(())
     })
 }

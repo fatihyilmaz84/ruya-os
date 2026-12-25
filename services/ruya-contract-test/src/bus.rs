@@ -44,6 +44,7 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 pub struct Bus {
     port: u16,
     state: Shared,
+    silence: Arc<Mutex<()>>,
 }
 
 impl Bus {
@@ -52,12 +53,19 @@ impl Bus {
         let port = listener.local_addr().expect("its address").port();
         let state = Shared::default();
         let accepted = state.clone();
+        let silence = Arc::<Mutex<()>>::default();
+        let silent = silence.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
+                drop(silent.lock());
                 accept(stream, &accepted);
             }
         });
-        Self { port, state }
+        Self {
+            port,
+            state,
+            silence,
+        }
     }
 
     /// For `DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS`.
@@ -78,6 +86,12 @@ impl Bus {
     /// From now on `NameHasOwner` answers no: what a program sees that looked before the owner took the name.
     pub fn hide_owners(&self) {
         lock(&self.state).hides_owners = true;
+    }
+
+    /// As long as the answer is held, a program that connects is let in (by the kernel) and gets no answer; then it
+    /// gets a late one. Whoever is connected already notices nothing.
+    pub fn silence(&self) -> MutexGuard<'_, ()> {
+        self.silence.lock().expect("one silence")
     }
 
     /// The bus goes away: every connection is closed and none is taken any more.

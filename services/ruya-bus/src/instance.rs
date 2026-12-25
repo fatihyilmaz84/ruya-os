@@ -91,6 +91,12 @@ impl Instance {
         &self.connection
     }
 
+    /// The connection given away, for a service that ends in its own order: `graceful_shutdown` waits until nobody else
+    /// holds the connection, and an `Instance` that lives on holds it.
+    pub fn into_connection(self) -> Connection {
+        self.connection
+    }
+
     /// Serves `iface` at `path`, beside the other interfaces there. Before the name is taken, as clients call at once.
     pub async fn serve_at(&self, path: &'static str, iface: impl Interface) -> Result<(), Error> {
         if self.connection.object_server().at(path, iface).await? {

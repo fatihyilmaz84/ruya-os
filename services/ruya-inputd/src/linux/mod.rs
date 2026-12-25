@@ -19,13 +19,12 @@ use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AbsoluteAxisType, AttributeSet, Device, EventType, FFEffectType, InputEvent, Key};
 use futures_lite::future::block_on;
 use ruya_bus::notify::{watchdog_interval, Notifier};
-use ruya_bus::Instance;
 
 use crate::accounts::PasswdAccounts;
 use crate::acl;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
-use crate::dbus::{instance, serve, DynBackend, Shared};
+use crate::dbus::{first_look, instance, serve, DynBackend, Look, Opened, Shared};
 use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
@@ -38,6 +37,9 @@ use crate::udev::{database_properties, parse_monitor_message};
 use sys::UinputPad;
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
+/// How long the start waits for the bus to say whether another process serves Input1. A running bus says it in
+/// milliseconds; at boot the socket is there before the bus is (`After=dbus.socket`), and a bus can hang.
+const FIRST_LOOK: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(500);
 /// The tick while a button test runs: held-back axis values go out within half their interval.
 const TEST_TICK: Duration = Duration::from_millis(16);
@@ -759,12 +761,14 @@ fn is_final(why: &ruya_bus::Error) -> bool {
     }
 }
 
-/// Serves Input1. A bus that does not answer is asked again: the navigation keys need none.
+/// Serves Input1, once the first look has its answer. A bus that cannot be used is asked again: the navigation keys
+/// need none. Another process of the name ends this one, however late the bus says so.
 fn serve_input1(
-    mut opened: Result<Instance, ruya_bus::Error>,
+    first: Result<Opened, Look>,
     shared: &Arc<Shared>,
     notices: &async_channel::Receiver<Notice>,
 ) -> ! {
+    let mut opened = first.unwrap_or_else(block_on);
     loop {
         let why = match opened {
             Ok(instance) => block_on(serve(&instance, shared.clone(), notices.clone())),
@@ -782,10 +786,14 @@ fn serve_input1(
 
 pub fn run() -> io::Result<()> {
     // First of all: the wipe below would take the devices' marks from a running service.
-    let opened = match block_on(instance(false)) {
-        Err(why) if is_final(&why) => return Err(io::Error::other(why)),
-        opened => opened,
-    };
+    let first = block_on(first_look(Box::pin(instance(false)), FIRST_LOOK));
+    match &first {
+        Ok(Err(why)) if is_final(why) => return Err(io::Error::other(why.to_string())),
+        Ok(_) => {}
+        Err(_) => {
+            eprintln!("ruya-inputd: the bus does not answer; the navigation keys start without it")
+        }
+    }
     let notifier = Notifier::from_env();
     let (ff_tx, ff_rx) = mpsc::channel();
     let physicals: Physicals = Arc::default();
@@ -854,7 +862,7 @@ pub fn run() -> io::Result<()> {
     }
     {
         let shared = shared.clone();
-        thread::spawn(move || serve_input1(opened, &shared, &notices));
+        thread::spawn(move || serve_input1(first, &shared, &notices));
     }
 
     let mut scanner = Scanner {
