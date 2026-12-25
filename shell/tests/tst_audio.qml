@@ -398,7 +398,7 @@ Item {
 
         function test_pane_follows_hotplug() {
             openAudioPane()
-            compare(find("rowOutput").iconName, "volume_up")
+            compare([find("rowOutput").kind, find("rowOutput").iconName], ["page", "volume_up"])
             Audio.mockPlug("bt-headphones")
             tryCompare(find("rowOutput"), "value", "BT headphones")
             compare(find("rowOutput").iconName, "bluetooth")
@@ -439,6 +439,7 @@ Item {
             Audio.mockUnplug("analog-0")
             tryCompare(row, "value", "No sound output")
             tryVerify(() => !find("outputPicker").shown && row.activeFocus)
+            compare([row.kind, row.iconName], ["info", "volume_off"])
             verify(!find("rowTestSound").visible)
             verify(find("traySilent").visible)
             compare(find("traySilent").Accessible.name, "No sound output")
@@ -656,6 +657,7 @@ Item {
                     const tag = lang + "-" + scale
                     clearToasts()
                     Audio.setMuted(true)
+                    tryCompare(find("volumeOsd"), "shown", true)
                     tryVerify(() => find("rowOutput").visible)
                     find("rowOutput").forceActiveFocus()
                     tryCompare(find("volumeOsd"), "shown", false, 5000)

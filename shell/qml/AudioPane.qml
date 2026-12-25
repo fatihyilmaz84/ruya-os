@@ -146,10 +146,10 @@ SettingsPane {
     // The output in use; Accept opens the list (OutputPicker).
     SettingRow {
         objectName: "rowOutput"
-        kind: Audio.noOutput ? "info" : "action"
+        kind: Audio.noOutput ? "info" : "page"
         u: pane.u
         label: qsTr("Output")
-        iconName: pane.outputIcon(Audio.outputs.find(o => o.id === Audio.output)?.kind ?? "")
+        iconName: Audio.noOutput ? "volume_off" : pane.outputIcon(Audio.outputs.find(o => o.id === Audio.output)?.kind ?? "")
         value: Audio.noOutput ? qsTr("No sound output") : Audio.outputName
         onActivated: {
             outputSlot.active = true
