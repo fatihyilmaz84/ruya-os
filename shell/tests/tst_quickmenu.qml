@@ -712,7 +712,8 @@ Item {
             compare(menu.currentRow, "resume")
             tryVerify(() => wholeIn(list), 3000, "Resume again")
             compare(findChild(menu, "hubCardArt").width, 256 * data.scale, "the art keeps its size")
-            compare(findChild(menu, "hubMoreBelow").needed, data.scale > 1.25, "what has no room scrolls")
+            tryCompare(findChild(menu, "hubRunningStrip"), "nameLine", 0, 2000, "the strip's name line has closed")
+            tryCompare(findChild(menu, "hubMoreBelow"), "needed", data.scale > 1.25, 2000, "what has no room scrolls")
         }
 
         // RUY-401: the line for the focused tile's name takes no height while the strip has no focus.

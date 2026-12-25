@@ -9,9 +9,9 @@ import RuyaShell
 // status tray stands beside the panel.
 //
 // Focus: one FocusScope with two places, the bar and the region (whose tab has the list). LB/RB step the tabs from both; the
-// focus goes to the new tab's first row, or stays on the bar when it was there; a tab without a row leaves it on the bar. Back
-// closes the Hub from everywhere, as Guide does. Modal: every key is taken here. A power choice asks the shell to do it
-// (`powerRequested`). The fill is `glassOpaque` on every tier until the blurred glass of the Hub is built (B-003, 04 §3.6).
+// focus goes to the new tab's first row, or stays on the bar when the player went up to it; a tab without a row leaves it on the
+// bar. From the bar the way down is always to the first row. Back closes the Hub from everywhere, as Guide does. Modal: every
+// key is taken here. A power choice asks the shell to do it (`powerRequested`). The fill is `glassOpaque` on every tier until the blurred glass of the Hub is built (B-003, 04 §3.6).
 Item {
     id: menu
 
@@ -72,6 +72,8 @@ Item {
     readonly property bool onFirstTab: currentTab === "apps"
     // The bar has the focus, or gets it back when what lies over the Hub closes.
     readonly property bool onBar: bar.focus
+    // The player went to the bar himself (Up, or Left/Right on it); else the focus is there for want of a row.
+    property bool barChosen: false
 
     readonly property var tabComponents: ({ apps: appsTab, notifications: notificationsTab, performance: performanceTab, audio: audioTab,
                                             controllers: controllersTab, power: powerTab })
@@ -81,6 +83,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
             app: menu.app
             others: menu.others
             appIsGame: menu.appKind === "game"
@@ -96,6 +99,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
             onNotificationsRequested: menu.notificationsRequested()
             onNotificationActionRequested: (item, action) => menu.notificationActionRequested(item, action)
             onNotificationOpenRequested: item => menu.notificationOpenRequested(item)
@@ -107,6 +111,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
         }
     }
     Component {
@@ -115,6 +120,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
         }
     }
     Component {
@@ -123,6 +129,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
             onSettingsRequested: category => menu.settingsRequested(category)
         }
     }
@@ -132,6 +139,7 @@ Item {
             u: menu.u
             active: menu.open
             heading: menu.regionHeading
+            onBar: menu.onBar
             onSettingsRequested: category => menu.settingsRequested(category)
             onPowerRequested: action => menu.powerRequested(action)
         }
@@ -153,14 +161,24 @@ Item {
     }
     // The focus on the tab's current row, else on the bar.
     function focusRows() {
+        barChosen = false
         if (tab.hasRows)
             region.focus = true
         else
             bar.focus = true
     }
+    // From the bar into the rows: the first one, wherever the list stood (rows may have come over it meanwhile).
+    function enterRows() {
+        tab.list.toFirst()
+        focusRows()
+    }
     function step(delta) {
-        if (tabs.step(delta) && !onBar)      // the bar has its own sound
+        if (!tabs.step(delta))
+            return
+        if (!onBar)                          // the bar has its own sound
             Sfx.navigate()
+        else if (!barChosen)
+            focusRows()
     }
     function backToFirstTab() {
         tabs.reset()
@@ -189,6 +207,7 @@ Item {
     Connections {
         target: menu.tab
         function onUpRequested() {
+            menu.barChosen = true
             bar.focus = true
             Sfx.navigate()
         }
@@ -323,13 +342,18 @@ Item {
                     badgeKeys: tabs.badgeKeys
                     badgeLabels: tabs.badgeLabels
                     canAccept: menu.tab?.hasRows ?? false
-                    onCurrentIndexChanged: if (currentIndex !== tabs.currentIndex) tabs.step(currentIndex - tabs.currentIndex)
-                    onActivated: menu.focusRows()
+                    onCurrentIndexChanged: {
+                        if (currentIndex === tabs.currentIndex)
+                            return
+                        menu.barChosen = true
+                        tabs.step(currentIndex - tabs.currentIndex)
+                    }
+                    onActivated: menu.enterRows()
                     onDownRequested: {
                         if (!canAccept)
                             return
                         Sfx.navigate()
-                        menu.focusRows()
+                        menu.enterRows()
                     }
                     onStepRequested: direction => menu.step(direction)
                     onBackRequested: menu.closeRequested()

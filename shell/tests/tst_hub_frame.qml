@@ -163,9 +163,11 @@ Item {
             }
         }
 
-        // The current row lies inside the region.
+        // The current row lies inside the region, where the view has placed it (before that it is current at a place of its own).
         function rowWhole() {
             const rows = find("hubRows"), row = rows.currentItem
+            if (row === null || rows.itemAtIndex(rows.currentIndex) !== row)
+                return false
             const y = row.mapToItem(rows, 0, 0).y
             return y >= -0.5 && y + row.height <= rows.height + 0.5
         }
@@ -190,6 +192,102 @@ Item {
                     tryVerify(() => rowWhole(), 2000, key + ": " + hub().currentKey)
                 }
                 verify(rows.contentY <= Math.max(rows.originY, rows.originY + rows.contentHeight - rows.height) + 0.5, key + ": nothing empty under the last row")
+            }
+        }
+
+        // A row that becomes the current one before the view has laid out the new tab's rows is whole all the same: each row of
+        // each tab in the turn of the step itself, so that no layout can come between.
+        function test_a_row_chosen_before_the_layout_is_whole_data() { return sizes().filter(s => s.percent >= 150) }
+        function test_a_row_chosen_before_the_layout_is_whole(data) {
+            setSize(data.percent, data.overscan)
+            start()
+            play("org.example.Racer")
+            openHub()
+            for (const tab of host.six.slice(1)) {
+                HubKeys.openTab(tc, tab)
+                for (const row of hub().itemKeys) {
+                    HubKeys.openTab(tc, "apps")
+                    while (hub().currentTab !== tab)
+                        hub().step(1)
+                    hub().focusRowKey(row)
+                    compare(hub().currentRow, row)
+                    tryVerify(() => rowFocused(row) && ringClear(), 1000, row)
+                }
+            }
+        }
+        // The same with the keys: Down straight after RB.
+        function test_down_straight_after_a_step_shows_the_row_whole_data() { return sizes().filter(s => s.percent >= 150) }
+        function test_down_straight_after_a_step_shows_the_row_whole(data) {
+            setSize(data.percent, data.overscan)
+            start()
+            play("org.example.Racer")
+            openHub()
+            for (let round = 0; round < 6; ++round) {
+                for (const key of [Qt.Key_PageDown, Qt.Key_PageUp]) {
+                    for (let i = 1; i < host.six.length; ++i) {
+                        keyClick(key)
+                        for (let n = 0; n <= round % 3; ++n)
+                            keyClick(Qt.Key_Down)
+                        tryVerify(() => rowFocused(hub().currentKey) && rowWhole(), 1000, hub().currentTab + ": " + hub().currentKey)
+                    }
+                }
+            }
+        }
+
+        // The name in the region is whole or not drawn, never beside a cut; on the bar the region shows its top, name and all.
+        // A fade ends where the focused row begins, so that the ring is whole.
+        function topInRegion(item) { return item.mapToItem(find("hubRegion"), 0, 0).y }
+        // The running strip with its name line is a little higher than the region at 200 % with a 10 % edge (until RUY-2034 puts
+        // rows there): it shows its end, and what it draws, the tile's ring and the name, is whole.
+        function stripSeen() {
+            const strip = find("hubRunningStrip"), height = find("hubRegion").height, name = findChild(strip, "hubRunningName")
+            const ring = findChild(find("quickMenuItem_" + hub().currentKey), "hubRunningRing")
+            return topInRegion(ring) >= 0 && ring.mapToItem(find("hubRegion"), 0, ring.height).y <= topInRegion(name)
+                && topInRegion(name) + name.height <= height + 0.1
+        }
+        function ringClear() {
+            const row = find("hubRows").currentItem, full = Theme.spaceL * tc.shell.u
+            const above = topInRegion(row), below = find("hubRegion").height - above - row.height
+            if (hub().currentRow === "running") {
+                const strip = find("hubRunningStrip")
+                if (strip.nameLine !== strip.nameFull)
+                    return false                            // still growing
+                if (row.height > find("hubRegion").height)
+                    return stripSeen() && find("hubMoreAbove").height === 0 && find("hubMoreBelow").height === 0
+            }
+            return rowWhole() && Math.abs(find("hubMoreAbove").height - Math.min(full, above)) < 0.5
+                && Math.abs(find("hubMoreBelow").height - Math.min(full, below)) < 0.5
+        }
+        function nameWholeOrGone() {
+            const name = find("hubPanelTitleInRegion"), top = topInRegion(name)
+            if (!name.visible)
+                return name.text === "" || top < -0.5
+            return top >= -0.5 && top + name.height <= topInRegion(find("hubRows").currentItem)
+        }
+        function test_nothing_cuts_the_name_or_the_ring_data() { return sizes().filter(s => s.percent >= 150) }
+        function test_nothing_cuts_the_name_or_the_ring(data) {
+            setSize(data.percent, data.overscan)
+            start()
+            notes()
+            play("org.example.Racer")
+            play("org.example.Puzzle")
+            openHub()
+            const full = Theme.spaceL * tc.shell.u
+            for (const key of host.six) {
+                HubKeys.openTab(tc, key)
+                const rows = find("hubRows"), name = find("hubPanelTitleInRegion")
+                for (let i = 0; i < rows.count; ++i) {
+                    tryVerify(() => ringClear() && nameWholeOrGone(), 2000, hub().currentKey)
+                    keyClick(Qt.Key_Down)
+                }
+                for (let i = 0; i < rows.count; ++i)
+                    keyClick(Qt.Key_Up)
+                verify(bar().activeFocus)
+                tryVerify(() => rows.contentY === rows.originY, 2000, key + ": the bar shows the top")
+                compare(name.visible, name.text !== "", key + ": with the name")
+                fuzzyCompare(find("hubMoreBelow").height, full, 0.1, "no row has the ring: the whole fade")
+                keyClick(Qt.Key_Down)
+                tryVerify(() => ringClear() && nameWholeOrGone(), 2000, key + ": the first row again")
             }
         }
 
@@ -260,6 +358,65 @@ Item {
                 compare(hub().currentTab, data.tag)
                 verify(hub().open && app.keysSeen === 0)
             }
+        }
+
+        // Rows that come over the one the list stands on while the bar has the focus: the way down is to the first row.
+        function test_from_the_bar_it_is_the_first_row_whatever_came_data() {
+            return [{ tag: "nothing ran, Down", behind: false, key: Qt.Key_Down }, { tag: "nothing ran, A", behind: false, key: Qt.Key_Return },
+                    { tag: "a game behind Home, Down", behind: true, key: Qt.Key_Down },
+                    { tag: "a game behind Home, A", behind: true, key: Qt.Key_Return }]
+        }
+        function test_from_the_bar_it_is_the_first_row_whatever_came(data) {
+            start()
+            if (data.behind) {
+                play("org.example.Puzzle")
+                openHub()
+                HubKeys.goTo(tc, "home")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !tc.shell.appOpen && !hub().visible, 2000)
+            }
+            openHub()
+            if (data.behind) {
+                compare(hub().currentKey, "to:org.example.Puzzle")
+                keyClick(Qt.Key_Up)
+            }
+            verify(bar().activeFocus)
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is starting")
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => hub().hasApp && !hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is in front")
+            verify(bar().activeFocus, "the focus is still on the bar")
+            keyClick(data.key)
+            compare(hub().currentKey, "resume")
+            verify(hub().open)
+            tryVerify(() => rowFocused("resume"), 2000)
+        }
+
+        // The focus is on the tile of a game that is starting, and its window comes: the game card, not a row that slid there.
+        function test_a_starting_games_tile_hands_over_to_resume_data() {
+            return [{ tag: "alone", other: false, home: false }, { tag: "beside another", other: true, home: true },
+                    { tag: "over another", other: true, home: false }]
+        }
+        function test_a_starting_games_tile_hands_over_to_resume(data) {
+            start()
+            if (data.other)
+                play("org.example.Puzzle")
+            if (data.home) {
+                openHub()
+                HubKeys.goTo(tc, "home")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !tc.shell.appOpen && !hub().visible, 2000)
+            }
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Racer"), 2000)
+            openHub()
+            HubKeys.goTo(tc, "to:org.example.Racer")
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => hub().app?.appId === "org.example.Racer" && !hub().tab.others.some(o => o.appId === "org.example.Racer"), 2000, "it is in front")
+            compare(hub().currentKey, "resume")
+            tryVerify(() => rowFocused("resume"), 2000)
         }
 
         function test_left_and_right_on_the_bar_change_the_tab_and_stop_at_the_ends() {
@@ -333,13 +490,26 @@ Item {
             }
             compare([SoundPlayer.selectCount, SoundPlayer.navigateCount], [selects, moves], "silent")
             keyClick(Qt.Key_PageDown)
-            verify(bar().activeFocus, "a step from the bar stays on it")
-            compare(hints(), ["accept Select", "back Close", "tabPrev_tabNext Tabs"])
-            keyClick(Qt.Key_Down)
-            compare(hub().currentKey, "notifications:quiet")
+            compare(hub().currentKey, "notifications:quiet", "he did not go up to the bar: a step is onto the first row")
+            compare(SoundPlayer.navigateCount, moves + 1, "one sound")
             keyClick(Qt.Key_PageUp)
             compare(hub().currentTab, "apps")
             verify(bar().activeFocus, "from a row onto a tab without one: the bar")
+            keyClick(Qt.Key_PageDown)
+            compare(hub().currentKey, "notifications:quiet", "and on again")
+            keyClick(Qt.Key_Up)
+            compare(hints(), ["accept Select", "back Close", "tabPrev_tabNext Tabs"])
+            for (const key of [Qt.Key_PageUp, Qt.Key_PageDown]) {
+                keyClick(key)
+                verify(bar().activeFocus, "he went up to the bar: a step stays on it")
+            }
+            keyClick(Qt.Key_Escape)
+            tryCompare(hub(), "visible", false)
+            openHub()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_PageDown)
+            compare(hub().currentTab, "performance")
+            verify(bar().activeFocus, "so does he who uses it")
         }
 
         // Its words lie in the region at every size; the glyph goes where they need the room.
@@ -526,6 +696,37 @@ Item {
             compare(hub().currentKey, "performance:interval")
         }
 
+        // The game has left Session1's list and its window still stands: what it was cannot be said, so no tab goes for it.
+        function test_a_window_that_outlasts_its_game_takes_no_tab() {
+            start()
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => Session.running.length === 1, 2000)
+            const instance = Session.running[0].instance
+            const app = createTemporaryObject(appComponent, host, { appId: "", pid: Session.mockPidOf(instance) })
+            tc.shell.addApp(app, "p2")
+            tryCompare(tc.shell, "frontKind", "game", 2000)
+            openHub()
+            HubKeys.goTo(tc, "performance:interval")
+            Session.mockEndFromOutside(instance)
+            tryVerify(() => Session.running.length === 0, 2000)
+            compare(tc.shell.frontKind, "")
+            verify(tc.shell.focusedApp !== null, "the window stands")
+            verify(bar().keys.includes("performance"))
+            compare(hub().currentKey, "performance:interval")
+        }
+
+        // How long the game runs is read while the Hub shows it, never behind a closed one.
+        function test_the_apps_tabs_clock_rests_with_the_hub_closed() {
+            start()
+            play("org.example.Racer")
+            openHub()
+            verify(find("hubAppsClock").running)
+            keyClick(Qt.Key_Escape)
+            tryCompare(hub(), "visible", false)
+            verify(hub().hasApp && hub().currentTab === "apps", "the tab is there")
+            verify(!find("hubAppsClock").running)
+        }
+
         // The game ends with the Hub open and nothing else runs: no row is left, the bar has the focus.
         function test_the_last_row_goes() {
             start()
@@ -658,9 +859,9 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const to = shotsDir + "/hub-frame-"
             for (const lang of ["en", "tr"]) {
-                for (const percent of [125, 150, 200]) {
-                    const tag = "-" + percent + "-" + lang
-                    again(lang, percent, 0.05)
+                for (const size of [[125, 0.05], [150, 0.05], [200, 0.05], [200, 0.1]]) {
+                    const tag = "-" + size[0] + (size[1] === 0.1 ? "-edge-10-" : "-") + lang
+                    again(lang, size[0], size[1])
                     openHub()
                     shot(to + "empty" + tag)
                     keyClick(Qt.Key_Escape)
@@ -676,6 +877,10 @@ Item {
                     }
                     HubKeys.goTo(tc, "restart")
                     shot(to + "power-scrolled" + tag)
+                    HubKeys.goTo(tc, "settings")
+                    keyClick(Qt.Key_Up)
+                    keyClick(Qt.Key_PageUp)
+                    shot(to + "bar" + tag)
                 }
             }
         }

@@ -15,6 +15,8 @@ FocusScope {
     property bool active: false
     // The tab's name where it scrolls with the rows (04 §5.11 "Large UI sizes"), else "".
     property string heading: ""
+    // The focus is on the tab bar, not in the rows.
+    property bool onBar: false
     property var rows: []
     // Optional, (key, at) => key: which row gets the focus when the row `key`, at place `at`, has gone. null: the row now there.
     property var focusAfter: null
@@ -41,6 +43,7 @@ FocusScope {
         rows: tab.rows
         focusAfter: tab.focusAfter
         heading: tab.heading
+        onBar: tab.onBar
         onUpRequested: tab.upRequested()
     }
 }

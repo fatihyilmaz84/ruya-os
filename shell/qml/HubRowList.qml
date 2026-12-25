@@ -32,10 +32,15 @@ FocusScope {
     // HubTab.focusAfter of the tab whose rows these are.
     property var focusAfter: null
     property string heading: ""
+    // The focus is on the tab bar over the list: no row has it, and the list shows its top.
+    property bool onBar: false
+    onOnBarChanged: actions.reveal()
     // How high the heading stands over the rows, with its gap.
     readonly property real headingHeight: actions.headerItem ? (actions.headerItem as Item).height : 0
 
     signal upRequested()
+    // Other rows are there, and the current one is chosen.
+    signal rebuilt()
 
     readonly property alias contentHeight: actions.contentHeight
 
@@ -62,6 +67,7 @@ FocusScope {
         const kept = next.indexOf(current)
         const at = kept < 0 && current !== "" && focusAfter ? next.indexOf(focusAfter(current, was)) : kept
         actions.currentIndex = at >= 0 ? at : Math.min(Math.max(0, was), next.length - 1)
+        rebuilt()
     }
     function toFirst() {
         actions.currentIndex = 0
@@ -195,7 +201,8 @@ FocusScope {
             HubTabName {
                 id: name
                 objectName: "hubPanelTitleInRegion"
-                visible: box.heading !== ""
+                // Whole or not at all: the first row may need its room.
+                visible: box.heading !== "" && actions.contentY <= actions.originY + 0.5
                 width: parent.width
                 u: box.u
                 text: box.heading
@@ -204,29 +211,37 @@ FocusScope {
 
         // Brings the current row into view and keeps it clear of the fade at the edge that hides
         // rows (`spaceL` high, T-450): it is never drawn under a fade it could have been moved from. The first row
-        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle.
+        // shows what stands over it when both have room; a row too high to clear both fades stands in the middle,
+        // one higher than the region shows its end (the running strip: its name is there, over it only room for the ring).
         function reveal() {
-            const item = currentItem        // there before the view has laid out its rows (`itemAtIndex` is not)
+            const item = currentItem
             if (!item)
                 return
             const fade = Theme.spaceL * box.u
             let y = contentY
-            if (currentIndex === 0 && item.y + item.height - originY <= height)
+            if (box.onBar)
+                y = originY
+            else if (currentIndex === 0 && item.y + item.height - originY <= height)
                 y = originY
             else if (item.height + 2 * fade > height)
-                y = item.y + (item.height - height) / 2
+                y = item.y + Math.max(item.height - height, (item.height - height) / 2)
             else if (item.y - y < fade)
                 y = item.y - fade
             else if (item.y + item.height - y > height - fade)
                 y = item.y + item.height + fade - height
             contentY = Math.max(originY, Math.min(originY + contentHeight - height, y))
         }
-        // The region's height or the rows' heights change after the row was placed (the game card
-        // grows when "Paused" arrives): put the current row clear of the fades again.
+        // The current row's place decides. A row is current before the view has laid it out, at 0 or at an estimate: its real
+        // place comes with the layout, as a change of its y. A row may grow, too (the game card when "Paused" arrives).
+        onCurrentItemChanged: reveal()
+        Connections {
+            target: actions.currentItem
+            function onYChanged() { actions.reveal() }
+            function onHeightChanged() { actions.reveal() }
+        }
         onHeightChanged: reveal()
         onContentHeightChanged: reveal()
         onOriginYChanged: reveal()
-        onCurrentItemChanged: reveal()
         // Not while the Hub is closed, nor for a list that is only being built.
         onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
         // A held A acts once: what it opened may have put another row under it (Power: Sleep).
@@ -275,12 +290,19 @@ FocusScope {
         }
     }
 
+    // A fade's height: no more than the gap between the region's edge and the focused row, so that its ring is whole.
+    readonly property real gapAbove: (actions.currentItem?.y ?? 0) - actions.contentY
+    readonly property real gapBelow: actions.height - gapAbove - (actions.currentItem?.height ?? 0)
+    function fadeHeight(gap) {
+        const full = Theme.spaceL * u
+        return onBar ? full : Math.max(0, Math.min(full, gap))
+    }
     Rectangle {
         objectName: "hubMoreAbove"
         readonly property bool needed: actions.contentY > actions.originY + 1
         visible: needed
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: Theme.spaceL * box.u
+        height: box.fadeHeight(box.gapAbove)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.glassOpaque }
             GradientStop { position: 1.0; color: Qt.alpha(Theme.glassOpaque, 0) }
@@ -291,7 +313,7 @@ FocusScope {
         readonly property bool needed: actions.contentY + actions.height < actions.originY + actions.contentHeight - 1
         visible: needed
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: Theme.spaceL * box.u
+        height: box.fadeHeight(box.gapBelow)
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.alpha(Theme.glassOpaque, 0) }
             GradientStop { position: 1.0; color: Theme.glassOpaque }

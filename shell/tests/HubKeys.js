@@ -13,7 +13,8 @@ function tabOf(key) {
     return ["settings", "switch", "suspend", "restart", "poweroff"].includes(key) ? "power" : "apps"
 }
 
-// To the tab `name` with LB/RB; the focus ends where the Hub puts it.
+// To the tab `name` with LB/RB; the focus ends where the Hub puts it. Waits for all of its rows: the list builds the ones
+// after the first in the frames that follow.
 function openTab(tc, name) {
     const keys = tc.findChild(tc.shell, "hubTabBar").keys
     const menu = hub(tc)
@@ -21,6 +22,7 @@ function openTab(tc, name) {
         tc.keyClick(keys.indexOf(name) > keys.indexOf(menu.currentTab) ? Qt.Key_PageDown : Qt.Key_PageUp)
     tc.compare(menu.currentTab, name)
     tc.tryCompare(menu, "swap", 1)
+    tc.tryVerify(() => menu.itemKeys.every(k => tc.findChild(tc.shell, "quickMenuItem_" + k) !== null), 2000, name + ": every row is there")
 }
 
 // To the control `key` ("home", "to:<id>", "audio:output", "switch", ...): its tab, then Up/Down to its row and Left/Right

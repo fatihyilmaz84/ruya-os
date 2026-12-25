@@ -455,7 +455,7 @@ Item {
         function checkClear(way, saw) {
             const menu = find("systemPanel")
             const box = find("hubListBox")
-            const fade = find("hubMoreBelow").height
+            const fade = Theme.spaceL * tc.shell.u
             tryVerify(() => find("quickMenuItem_" + menu.currentRow)?.focused === true)
             const row = find("quickMenuItem_" + menu.currentRow)
             const top = row.mapToItem(box, 0, 0).y
@@ -507,7 +507,7 @@ Item {
             const panel = find("systemPanel")
             const list = find("hubRows")
             const box = list.parent
-            const fade = find("hubMoreBelow").height
+            const fade = Theme.spaceL * tc.shell.u
             const row = find("quickMenuItem_audio:mute")
             const bottomOf = () => row.mapToItem(box, 0, 0).y + row.height
             verify(!find("hubMoreBelow").needed && bottomOf() <= box.height - fade + 1, "set up: the rows fit, the row is clear")

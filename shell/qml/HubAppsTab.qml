@@ -56,6 +56,17 @@ HubTab {
         const at = others.findIndex(o => o.appId === runningId)
         return at >= 0 ? at : Math.max(0, Math.min(runningCol, others.length - 1))
     }
+    // The app of the focused tile has come to the front (a game that was starting): the game card is its place now. Asked
+    // when the app changes and when the rows have followed it: the strip still has the tile then, `others` comes after `app`.
+    function followTile() {
+        if (list.currentRow === "running" && others[runningIndex]?.appId === app?.appId)
+            list.toRow("resume")
+    }
+    onAppChanged: followTile()
+    Connections {
+        target: tab.list
+        function onRebuilt() { tab.followTile() }
+    }
     function restart() {
         leaveCol = 0
         runningCol = 0
@@ -133,6 +144,7 @@ HubTab {
     // How long the app has been running, read again every 15 s while the tab is shown.
     property real now: Date.now() / 1000
     Timer {
+        objectName: "hubAppsClock"
         interval: 15000
         repeat: true
         running: tab.active && tab.hasApp

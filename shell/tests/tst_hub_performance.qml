@@ -244,7 +244,7 @@ Item {
             start()
             openPerformance()
             const box = find("systemActions").parent
-            const fade = find("hubMoreBelow").height
+            const fade = Theme.spaceL * tc.shell.u
             for (let i = 0; i < 2; ++i) {
                 const row = find("quickMenuItem_" + focusedKey())
                 const top = row.mapToItem(box, 0, 0).y
