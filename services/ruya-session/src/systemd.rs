@@ -42,7 +42,8 @@
 //! connection one `systemctl show` per manager and second at most); `Stop` and the kill name
 //! every scope of the app.
 //! When a run's end is handed on, the app's leftover scopes are stopped and their `failed` state
-//! cleared first (`RunScopes::take_sweeps`, `spawner::sweep_commands`, T-435).
+//! cleared first (`RunScopes::take_sweeps`, `spawner::sweep_commands`, T-435), and what an X11
+//! run left is removed (`sweep_x_server`, RUY-2311).
 //!
 //! Steam's games are child instances (ADR-041, RUY-1052): a run whose app has `children = steam`
 //! in the app table has each new scope probed (`steam-probe` as the profile user,
@@ -72,17 +73,18 @@ use crate::follow::{
 };
 use crate::scope::{Ask, ChildScopes, Late, ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{
-    active_app_scopes, adopted_item, any_swap, app_scopes, cancel_reclaim_command, child_command,
-    control_command, control_groups_command, flatpak_app_installed, kill_command,
-    kill_setup_command, launch_command_in, list_scopes_command, park_audio_command,
+    active_app_scopes, adopted_item, any_swap, app_scopes, app_slice, cancel_reclaim_command,
+    child_command, control_command, control_groups_command, flatpak_app_installed, kill_run,
+    kill_scopes, kill_setup_command, launch_command_in, list_scopes_command, park_audio_command,
     parse_control_groups, parse_profile_users, parse_show, pulse_start_command, reclaim_amount,
     reclaim_command, steam_probe_command, steam_url_command, sweep_commands, unit_app_id,
-    unit_name, LineTail, RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES,
-    STARTED_TIMESTAMP, STEAM_URL_RUNTIME_SECS, STOP_VERB, SWAP_COMMAND, THAW_VERB,
+    unit_name, x11_cleanup_command, Answer, KillOs, LineTail, RunFollower, RunningUnit, ShowUnit,
+    SHOW_PROPERTIES, STARTED_TIMESTAMP, STEAM_URL_RUNTIME_SECS, STOP_VERB, SWAP_COMMAND,
+    SYSTEMCTL_LIMIT, THAW_VERB,
 };
 use crate::spawner::{
-    AdoptLister, AudioJob, AudioQueue, DisplayMode, Listing, ReclaimLedger, ScopeLister, Spawner,
-    StopBy, UnitEvent, PARK_RETRY,
+    AdoptLister, AudioJob, AudioQueue, DisplayMode, KillOutcome, Listing, ReclaimLedger,
+    ScopeLister, Spawner, StopBy, UnitEvent, PARK_RETRY,
 };
 use crate::steam_probe::{parse_answer, Verdict, MAX_ANSWER};
 use crate::stop_setup::KILLED_EXIT;
@@ -140,18 +142,18 @@ impl Sink for Gate {
     /// the SIGTERM, so it would end only at systemd's stop timeout. A thaw of what is not frozen
     /// changes nothing.
     fn stop(&self, stop: &Stop) {
+        let scopes = app_scopes_of(&stop.user, &stop.app_id).unwrap_or_default();
         control_app(
             &stop.user,
             &stop.unit,
             &stop.app_id,
+            &scopes,
             &[THAW_VERB, STOP_VERB],
-            |_| (),
-            || false,
         );
     }
 
-    /// On the thread of the watch, or of the stop whose listing missed them: one bounded command,
-    /// two with the player's Stop.
+    /// On the thread of the watch, or of the stop whose listing missed them: a few bounded
+    /// commands.
     fn late(&self, late: &Late) {
         let Late {
             unit,
@@ -164,14 +166,20 @@ impl Sink for Gate {
             "ruya-session: {unit}: {} came after its stop, stopped",
             scopes.join(" ")
         );
-        if *ask == Ask::Stop(StopBy::Player) {
-            kill_setup(user, scopes);
-        }
-        match child_command(user, verb_of(*ask), app_id, scopes) {
-            Ok(args) => {
-                run_bounded(&args, SYSTEMCTL_LIMIT);
+        match ask {
+            Ask::Stop(by) => {
+                if *by == StopBy::Player {
+                    kill_setup(user, scopes);
+                }
+                match child_command(user, STOP_VERB, app_id, scopes) {
+                    Ok(args) => {
+                        run_bounded(&args, SYSTEMCTL_LIMIT);
+                    }
+                    Err(err) => eprintln!("ruya-session: stopping the scopes of {unit}: {err}"),
+                }
             }
-            Err(err) => eprintln!("ruya-session: stopping the scopes of {unit}: {err}"),
+            // How it went is in the journal: nobody waits for it.
+            Ask::Kill => drop(kill_scopes(&Host, user, app_id, scopes)),
         }
     }
 
@@ -353,25 +361,26 @@ fn watch_user(
     }
 }
 
-/// How long one `systemctl` of `Stop`, the kill or a sweep may take: a manager that does not
-/// answer must not hold up its user's watch (a sweep runs on it) or a `Stop` for long.
-const SYSTEMCTL_LIMIT: Duration = Duration::from_secs(5);
-
 /// The scopes of `app_id` loaded in `user`'s manager (any state), by exact name: the glob
 /// listing filtered by `app_scopes`, so a sibling app whose id starts with `<app_id>-` is never
 /// among them (T-435). `None` when the manager could not be asked.
 fn app_scopes_of(user: &str, app_id: &str) -> Option<Vec<String>> {
-    let args = list_scopes_command(user, app_id)
-        .map_err(|err| eprintln!("ruya-session: {err}"))
-        .ok()?;
-    run_bounded(&args, SYSTEMCTL_LIMIT).map(|out| app_scopes(app_id, &out))
+    match ask(&list_scopes_command(user, app_id).ok()?, SYSTEMCTL_LIMIT) {
+        Answer::Said(out) => Some(app_scopes(app_id, &out)),
+        Answer::Refused | Answer::Silent => None,
+    }
 }
 
-/// The `systemctl` verb of what the core asks of a run.
-fn verb_of(ask: Ask) -> &'static [&'static str] {
-    match ask {
-        Ask::Stop(_) => STOP_VERB,
-        Ask::Kill => KILL_VERB,
+/// One `systemctl` for at most `limit`: its output, or whether the manager refused (its words are
+/// in the journal) or gave no answer at all.
+fn ask(args: &[String], limit: Duration) -> Answer {
+    match run_bounded_status(args, limit) {
+        Some((true, out)) => Answer::Said(out),
+        Some((false, _)) => {
+            eprintln!("ruya-session: {} failed", args.join(" "));
+            Answer::Refused
+        }
+        None => Answer::Silent,
     }
 }
 
@@ -398,30 +407,12 @@ fn kill_setup(user: &str, scopes: &[String]) {
 }
 
 /// `verbs`, one `systemctl` each and in order, on the run `unit` of `app_id` in `user`'s manager:
-/// the unit and every scope of the app, listed once now and named exactly (`app_scopes_of`,
-/// `control_command`, T-435); the kill (`KILL_VERB`) leaves out a unit that has ended already
-/// while a scope holds the run (`ended`, `kill_command`, RUY-736). Each is bounded
-/// (`SYSTEMCTL_LIMIT`); a failure is logged and the next verb still runs. `listed` gets the scopes
-/// before the first verb.
-fn control_app(
-    user: &str,
-    unit: &str,
-    app_id: &str,
-    verbs: &[&[&str]],
-    listed: impl FnOnce(&[String]),
-    ended: impl FnOnce() -> bool,
-) {
-    let scopes = app_scopes_of(user, app_id).unwrap_or_default();
-    listed(&scopes);
-    let mut ended = Some(ended);
+/// the unit and `scopes`, every scope of the app as just listed, named exactly (`app_scopes_of`,
+/// `control_command`, T-435). Each is bounded (`SYSTEMCTL_LIMIT`); a failure is logged and the
+/// next verb still runs.
+fn control_app(user: &str, unit: &str, app_id: &str, scopes: &[String], verbs: &[&[&str]]) {
     for verb in verbs {
-        let command = if *verb == KILL_VERB {
-            let ended = ended.take().is_some_and(|ended| ended());
-            kill_command(user, unit, app_id, &scopes, ended)
-        } else {
-            control_command(user, verb, unit, app_id, &scopes)
-        };
-        match command {
+        match control_command(user, verb, unit, app_id, scopes) {
             Ok(args) => {
                 run_bounded(&args, SYSTEMCTL_LIMIT);
             }
@@ -430,30 +421,95 @@ fn control_app(
     }
 }
 
-/// Clears what is left of the runs that ended (`spawner::sweep_commands`, on the app's own
-/// scopes as listed now): each `systemctl` is bounded (the stop is `--no-block`, so this is
-/// quick), and all of it is over before their ends are handed on.
+/// The system a kill works on (`spawner::kill_run`, `kill_scopes`).
+struct Host;
+
+/// Where the kernel shows the cgroups of `uid`'s apps.
+fn app_slice_dir(uid: u32) -> PathBuf {
+    PathBuf::from(format!("/sys/fs/cgroup{}", app_slice(uid)))
+}
+
+impl KillOs for Host {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn systemctl(&self, args: &[String], limit: Duration) -> Answer {
+        ask(args, limit)
+    }
+    fn app_cgroups(&self, user: &str) -> Result<(u32, Vec<String>), String> {
+        let uid = ruya_users::uid_of(user).ok_or_else(|| format!("no uid for {user}"))?;
+        let slice = app_slice_dir(uid);
+        match std::fs::read_dir(&slice) {
+            Ok(entries) => Ok((
+                uid,
+                entries
+                    .flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect(),
+            )),
+            // The manager is gone, and every app of it.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok((uid, Vec::new())),
+            Err(err) => Err(format!("{}: {err}", slice.display())),
+        }
+    }
+    fn lives(&self, uid: u32, name: &str) -> bool {
+        let path = app_slice_dir(uid).join(name);
+        match std::fs::read_to_string(path.join("cgroup.events")) {
+            Ok(events) => !events.lines().any(|line| line == "populated 0"),
+            Err(_) => path.exists(),
+        }
+    }
+    fn pause(&self) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Clears what is left of the runs that ended, all of it over before their ends are handed on, so
+/// the core can start no new run of the app meanwhile: the app's own scopes as listed now
+/// (`spawner::sweep_commands`; each `systemctl` is bounded, and the stop is `--no-block`, so this
+/// is quick), then the files of the run's X server (`sweep_x_server`), whether the scopes could be
+/// listed or not.
 fn sweep(sweeps: Vec<Sweep>) {
     for Sweep {
         user,
         app_id,
         by_player,
+        x_server,
     } in sweeps
     {
-        let Some(scopes) = app_scopes_of(&user, &app_id) else {
-            continue;
-        };
-        if by_player {
-            kill_setup(&user, &scopes);
+        if let Some(scopes) = app_scopes_of(&user, &app_id) {
+            sweep_scopes(&user, &app_id, &scopes, by_player);
         }
-        match sweep_commands(&user, &app_id, &scopes) {
-            Ok(commands) => {
-                for args in commands {
-                    run_bounded(&args, SYSTEMCTL_LIMIT);
-                }
+        if x_server {
+            sweep_x_server(&user, &app_id);
+        }
+    }
+}
+
+/// Stops the scopes that a run of `app_id` left and clears their `failed` state.
+fn sweep_scopes(user: &str, app_id: &str, scopes: &[String], by_player: bool) {
+    if by_player {
+        kill_setup(user, scopes);
+    }
+    match sweep_commands(user, app_id, scopes) {
+        Ok(commands) => {
+            for args in commands {
+                run_bounded(&args, SYSTEMCTL_LIMIT);
             }
-            Err(err) => eprintln!("ruya-session: no sweep for {app_id} of {user}: {err}"),
         }
+        Err(err) => eprintln!("ruya-session: no sweep for {app_id} of {user}: {err}"),
+    }
+}
+
+/// Removes what a run of `app_id` left of its X server (`x11::run_cleanup`, as the profile user:
+/// this service sees neither `/run/user` nor `/tmp`). Bounded; one that fails leaves a directory
+/// and a socket, which app-run clears at the app's next start.
+fn sweep_x_server(user: &str, app_id: &str) {
+    match x11_cleanup_command(user, app_id) {
+        Ok(args) => {
+            run_bounded(&args, PROBE_LIMIT);
+        }
+        Err(err) => eprintln!("ruya-session: no X cleanup for {app_id} of {user}: {err}"),
     }
 }
 
@@ -684,21 +740,29 @@ impl SystemdSpawner {
             .child(name)
     }
 
-    /// `verb` on a child's own scopes only (`child_command`), on its own thread like `systemctl`.
+    /// `ask` of a child's own scopes only (`child_command`), on its own thread like `systemctl`.
     fn child_systemctl(
         &self,
         child: ChildScopes,
         name: &str,
-        verb: &'static [&'static str],
-    ) -> Result<(), String> {
-        let args = child_command(&child.user, verb, &child.app_id, &child.scopes)?;
+        ask: Ask,
+    ) -> Result<KillOutcome, String> {
+        // Built here, so a child with nothing left is the caller's error, not only a log line.
+        let stop = child_command(&child.user, STOP_VERB, &child.app_id, &child.scopes)?;
         let failed = format!("cannot start a thread for {name}");
+        let (went, outcome) = async_channel::bounded(1);
         std::thread::Builder::new()
             .name("systemctl".to_owned())
-            .spawn(move || {
-                run_bounded(&args, SYSTEMCTL_LIMIT);
+            .spawn(move || match ask {
+                Ask::Stop(_) => {
+                    run_bounded(&stop, SYSTEMCTL_LIMIT);
+                }
+                Ask::Kill => {
+                    let killed = kill_scopes(&Host, &child.user, &child.app_id, &child.scopes);
+                    let _ = went.try_send(killed);
+                }
             })
-            .map(|_| ())
+            .map(|_| outcome)
             .map_err(|err| format!("{failed}: {err}"))
     }
 
@@ -707,18 +771,20 @@ impl SystemdSpawner {
     /// (or the kill after the grace time) is what the core acts on. The scopes are the app itself
     /// (every one of the app's, listed first and named exactly, `app_scopes_of`,
     /// `control_command`, T-435); the unit is its `flatpak run` front end. The kill
-    /// (`KILL_VERB`) leaves out a unit that has ended already while a scope holds the run
-    /// (`kill_command`, RUY-736). The run knows of it from before the listing until it is over
-    /// (`RunScopes::command`): a scope that starts meanwhile is asked the same, and the run's end is
-    /// not handed on while a command could still reach a relaunch.
-    fn systemctl(&self, unit: &str, ask: Ask) -> Result<(), String> {
-        let verb = verb_of(ask);
+    /// (`kill_run`) thaws first what is frozen (RUY-2300), and leaves out a unit that has ended
+    /// already while a scope holds the run (`kill_target`, RUY-736). The run knows of it from
+    /// before the listing until it is over (`RunScopes::command`): a scope that starts meanwhile is
+    /// asked the same, and the run's end is not handed on while a command could still reach a
+    /// relaunch. What the manager does not carry out of a kill PID 1 does (RUY-2311). How a kill
+    /// went is sent on the returned channel, before the run's end can be handed on; a stop sends
+    /// nothing.
+    fn systemctl(&self, unit: &str, ask: Ask) -> Result<KillOutcome, String> {
         if let Some(child) = self.child(unit) {
-            return self.child_systemctl(child, unit, verb);
+            return self.child_systemctl(child, unit, ask);
         }
         let (user, app_id) = self.owner_of(unit)?;
         // Checked here, so a bad name is the caller's error, not only a log line.
-        control_command(&user, verb, unit, &app_id, &[])?;
+        control_command(&user, STOP_VERB, unit, &app_id, &[])?;
         let failed = format!("cannot start a thread for {unit}");
         let unit = unit.to_owned();
         let gate = self.gate.clone();
@@ -731,24 +797,36 @@ impl SystemdSpawner {
             }
         };
         let undone = done.clone();
+        let (went, outcome) = async_channel::bounded(1);
         let spawned = std::thread::Builder::new()
             .name("systemctl".to_owned())
             .spawn(move || {
-                let listed = |scopes: &[String]| {
+                let listed = |found: bool| {
                     settle(&gate, |runs| {
-                        runs.command_listed(&unit, ask, !scopes.is_empty());
+                        runs.command_listed(&unit, ask, found);
                         Vec::new()
                     });
-                    if ask == Ask::Stop(StopBy::Player) {
-                        kill_setup(&user, scopes);
-                    }
                 };
-                control_app(&user, &unit, &app_id, &[verb], listed, || {
-                    gate.runs().unit_ended(&unit)
-                });
+                match ask {
+                    Ask::Stop(by) => {
+                        let scopes = app_scopes_of(&user, &app_id).unwrap_or_default();
+                        listed(!scopes.is_empty());
+                        if by == StopBy::Player {
+                            kill_setup(&user, &scopes);
+                        }
+                        control_app(&user, &unit, &app_id, &scopes, &[STOP_VERB]);
+                    }
+                    Ask::Kill => {
+                        let killed = kill_run(&Host, &user, &unit, &app_id, |found| {
+                            listed(found);
+                            gate.runs().unit_ended(&unit)
+                        });
+                        let _ = went.try_send(killed);
+                    }
+                }
                 done();
             });
-        spawned.map(|_| ()).map_err(|err| {
+        spawned.map(|_| outcome).map_err(|err| {
             undone();
             format!("{failed}: {err}")
         })
@@ -879,6 +957,9 @@ impl Spawner for SystemdSpawner {
             if has_children(&table, app_id) {
                 scopes.follow_children(&unit);
             }
+            if mode == DisplayMode::X11 {
+                scopes.has_x_server(&unit);
+            }
         }
         let job = Job {
             args,
@@ -907,10 +988,10 @@ impl Spawner for SystemdSpawner {
     }
 
     fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
-        self.systemctl(unit, Ask::Stop(by))
+        self.systemctl(unit, Ask::Stop(by)).map(|_| ())
     }
 
-    fn kill(&self, unit: &str) -> Result<(), String> {
+    fn kill(&self, unit: &str) -> Result<KillOutcome, String> {
         self.systemctl(unit, Ask::Kill)
     }
 
@@ -1139,6 +1220,9 @@ fn list_running_apps(gate: &Gate, adopt_failed: &std::sync::atomic::AtomicBool) 
                 if has_children(&table, &app_id) {
                     scopes.follow_children(&show.id);
                 }
+                // Its mode is not known: the app table or the app may have changed since. The
+                // cleanup after a Wayland run finds nothing to do.
+                scopes.has_x_server(&show.id);
             }
             mine.push(RunningUnit {
                 unit: show.id,

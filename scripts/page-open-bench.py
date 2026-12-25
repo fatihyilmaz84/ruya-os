@@ -6,16 +6,19 @@ summarises the shell's own probe lines from the journal,
 
 (milliseconds from the key press; maxFrame is the longest gap between two frames of the transition,
 docs/specs/02-shell.md section 1). Run it as root on the console (the Dell), with a profile signed in,
-on Home, nothing open:
+on Home, nothing open. The walk presses Accept only on the nav, which the shell must tell: --focus-log on restarts it with
+Qt's focus log (vm_walk.py), --focus-log off afterwards without. It leaves the console as it found it
+(vm_console_state.py; exit 1 when something stays different, 2 when the walk was not where it should be):
 
-  scp -i ~/.ssh/<key> scripts/page-open-bench.py scripts/vm_uinput_trust.py root@<dell>:/root/
+  scp -i ~/.ssh/<key> scripts/{page-open-bench,vm-inject-key,vm_walk,vm_console_state,vm_uinput_trust}.py root@<dell>:/root/
+  ssh -i ~/.ssh/<key> root@<dell> python3 /root/vm-inject-key.py --focus-log on
   ssh -i ~/.ssh/<key> root@<dell> python3 /root/page-open-bench.py --runs 10 --label "0.0.56 high"
 
 Scenarios (each run starts and ends on Home; --scenario picks one, default all three). Each first goes
-to the nav's Home pill (Up x3, Left x4), then:
-  home-settings   Right x4, Accept: Home -> Settings, then Back
-  store-settings  Right x3, Accept (Store), RB: Store -> Settings, then Back
-  store-games     Right x3, Accept (Store), Up x3 (the nav), Left x2, Accept: Store -> Games, then Back
+to the nav's Home pill (Up x3, Left x6), then:
+  home-settings   Right x5, Accept: Home -> Settings, then Back
+  store-settings  Right x4, Accept (Store), RB: Store -> Settings, then Back
+  store-games     Right x4, Accept (Store), Up x3 (the nav), Left x3, Accept: Store -> Games, then Back
 
 The first run of a scenario is printed apart from the rest (the first open builds more: the QML
 types, the singletons, the shader pipelines). For "first open after boot", reboot, sign in and run
@@ -26,67 +29,31 @@ compositor unit (systemctl edit ruya-compositor@tty1; restart it; remove the dro
 journal also carries Qt's per-frame render times, which --raw prints next to the probe lines.
 """
 import argparse
-import fcntl
 import os
 import re
 import statistics
-import struct
 import subprocess
 import sys
 import time
 
-import vm_uinput_trust  # root vouches for its keyboard (RUY-1063)
+import vm_console_state
+import vm_walk  # the keyboard, and a walk that presses Accept only on the item it names (RUY-2308)
 
-KEY = {"up": 103, "down": 108, "left": 105, "right": 106, "accept": 28, "back": 1,
-       "lb": 104, "rb": 109}
-
-# From Play, a row or any pill: Up until the nav (Up there is swallowed), then the Home pill.
-TO_NAV = ["up", "up", "up", "left", "left", "left", "left"]
+# From a fresh Home: Up until the nav (Up there is swallowed), then the Home pill. The nav is one item for the focus and
+# its pills only open pages: the page-open lines then say which pill it was.
+NAV = "sectionNav"
+TO_NAV = ["up", "up", "up"] + ["left@" + NAV] * 6
+SETTINGS, STORE, ACCEPT = ["right@" + NAV] * 5, ["right@" + NAV] * 4, ["return@" + NAV]
 SCENARIOS = {
-    "home-settings": (TO_NAV + ["right"] * 4 + ["accept"], "settings", ["settings"]),
-    "store-settings": (TO_NAV + ["right"] * 3 + ["accept", "!settle", "rb"], "settings", ["store", "settings"]),
-    "store-games": (TO_NAV + ["right"] * 3 + ["accept", "!settle", "up", "up", "up", "left", "left", "accept"],
+    "home-settings": (TO_NAV + SETTINGS + ACCEPT, "settings", ["settings"]),
+    "store-settings": (TO_NAV + STORE + ACCEPT + ["!settle", "rb"], "settings", ["store", "settings"]),
+    "store-games": (TO_NAV + STORE + ACCEPT + ["!settle", "up", "up", "up"] + ["left@" + NAV] * 3 + ACCEPT,
                     "games", ["store", "games"]),
 }
 
-EV_SYN, EV_KEY = 0, 1
-UI_SET_EVBIT = 0x40045564
-UI_SET_KEYBIT = 0x40045565
-UI_DEV_SETUP = 0x405C5503
-UI_DEV_CREATE = 0x5501
-UI_DEV_DESTROY = 0x5502
 LINE = re.compile(r"ruya-shell: page-open (\S+) create=(\d+) firstSwap=(\d+) afterAnim=(\d+)"
                   r" frames=(\d+) maxFrame=(\d+)")
 FIELDS = ["create", "firstSwap", "afterAnim", "maxFrame"]
-
-
-class Keyboard:
-    def __init__(self):
-        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
-        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
-        for code in KEY.values():
-            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
-        name = b"ruya-bench-keyboard".ljust(80, b"\0")
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x03, 0x1209, 0x0002, 1, name, 0))
-        fcntl.ioctl(self.fd, UI_DEV_CREATE)
-        self.trusted = vm_uinput_trust.trust(self.fd)
-        time.sleep(1.5)  # let the compositor adopt the new device
-
-    def emit(self, etype, code, value):
-        os.write(self.fd, struct.pack("llHHi", 0, 0, etype, code, value))
-
-    def press(self, name, gap):
-        self.emit(EV_KEY, KEY[name], 1)
-        self.emit(EV_SYN, 0, 0)
-        time.sleep(0.03)
-        self.emit(EV_KEY, KEY[name], 0)
-        self.emit(EV_SYN, 0, 0)
-        time.sleep(gap)
-
-    def close(self):
-        vm_uinput_trust.untrust(self.trusted)
-        fcntl.ioctl(self.fd, UI_DEV_DESTROY)
-        os.close(self.fd)
 
 
 def shell_uid():
@@ -99,19 +66,15 @@ def journal_since(uid, since):
     return out.splitlines()
 
 
-def run_once(kb, uid, name, gap, settle):
+def run_once(walker, uid, name, settle):
     keys, want, expected = SCENARIOS[name]
     since = time.time()
-    for k in keys:
-        if k == "!settle":
-            time.sleep(settle)
-        else:
-            kb.press(k, gap)
+    walker.run(vm_walk.parse_steps(["w%.1f" % settle if k == "!settle" else k for k in keys]))
     time.sleep(settle)
     lines = journal_since(uid, since - 0.5)
     probes = [m for m in (LINE.search(l) for l in lines) if m]
     keys_seen = [m.group(1) for m in probes]
-    kb.press("back", gap)
+    walker.run(vm_walk.parse_steps(["back"]))
     time.sleep(settle)
     if keys_seen[-len(expected):] != expected:
         raise RuntimeError("%s: expected page-open lines for %s, saw %s (is the shell on Home, nothing open?)"
@@ -146,13 +109,16 @@ def main():
 
     uid = shell_uid()
     names = sorted(SCENARIOS) if args.scenario == "all" else [args.scenario]
-    kb = Keyboard()
+    found = vm_console_state.read()
+    shell = vm_walk.Shell()
+    kb = vm_walk.Keyboard()
+    walker = vm_walk.Walker(shell, kb, hold=0.03, gap=args.gap)
     try:
         results = {}
         for name in names:
             rows = []
             for i in range(args.runs):
-                row, lines = run_once(kb, uid, name, args.gap, args.settle)
+                row, lines = run_once(walker, uid, name, args.settle)
                 rows.append(row)
                 if args.raw:
                     print("--- %s run %d" % (name, i + 1))
@@ -161,8 +127,12 @@ def main():
                 print("%s run %d: create=%d firstSwap=%d afterAnim=%d frames=%d maxFrame=%d"
                       % (name, i + 1, row["create"], row["firstSwap"], row["afterAnim"], row["frames"], row["maxFrame"]))
             results[name] = rows
+    except vm_walk.NotRun as e:
+        print("PAGE-OPEN BENCH NOT RUN: %s" % e)
+        return 2
     finally:
         kb.close()
+        back = vm_console_state.restore(found)
 
     print()
     print("page-open bench %s, %d run(s) per scenario (ms)" % (args.label, args.runs))
@@ -175,7 +145,8 @@ def main():
             print("%-15s rest:  %s" % ("", summary(rows[1:])))
             over = sum(1 for r in rows[1:] if r["maxFrame"] > 33)
             print("%-15s        runs with a frame over 33 ms: %d of %d" % ("", over, len(rows) - 1))
+    return 0 if back else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

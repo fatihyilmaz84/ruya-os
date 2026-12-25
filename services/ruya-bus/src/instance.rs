@@ -7,7 +7,7 @@ use std::fmt;
 use std::future::Future;
 
 use zbus::connection::Builder;
-use zbus::fdo::{DBusProxy, RequestNameFlags};
+use zbus::fdo::{DBusProxy, ObjectManager, RequestNameFlags};
 use zbus::names::BusName;
 use zbus::object_server::Interface;
 use zbus::Connection;
@@ -62,6 +62,20 @@ pub async fn take_name(connection: &Connection, name: &'static str) -> Result<()
     }
 }
 
+/// Connects so that every call is heard from the start. zbus reads calls from the first object on. For one given to the
+/// builder it is ready before it reads the socket; for one added later (`ObjectServer::at`) it starts a task and
+/// does not wait for it, and a call that is there before that task ran is dropped without an answer (RUY-2309).
+/// dbus-broker hands the call a service was started for over together with the name, so on a busy machine it was lost.
+/// The service's own objects need the connection first, so an empty one of zbus's goes in, and out again.
+async fn listening(bus: Builder<'_>) -> zbus::Result<Connection> {
+    // Not at "/": zbus panics when the last object there is removed.
+    const PATH: &str = "/org/ruyaos";
+    let connection = bus.serve_at(PATH, ObjectManager)?.build().await?;
+    let server = connection.object_server();
+    server.remove::<ObjectManager, _>(PATH).await?;
+    Ok(connection)
+}
+
 /// This process as the one that serves `name`: [`open`](Self::open) before the start-up work, then
 /// [`serve_at`](Self::serve_at) for each object, [`take_name`](Self::take_name) and
 /// [`until_lost`](Self::until_lost).
@@ -73,8 +87,9 @@ pub struct Instance {
 impl Instance {
     /// Connects, and refuses when `name` has an owner: a second start ends here, before it touches any state. Two
     /// starts at the same moment can both pass; [`take_name`](Self::take_name) then refuses the later one.
+    /// From here on every call is answered; one of an object that is not served yet with an error.
     pub async fn open(bus: Builder<'_>, name: &'static str) -> Result<Self, Error> {
-        let connection = bus.build().await?;
+        let connection = listening(bus).await?;
         let asked = BusName::try_from(name).map_err(zbus::Error::from)?;
         let owned = DBusProxy::new(&connection)
             .await?

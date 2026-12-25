@@ -1,0 +1,23 @@
+# Pads made through /dev/uhid (06-input.md section 3, RUY-2301). Before systemd's 70-power-switch.rules
+# and 70-uaccess.rules, see the end of the rule for ours; after 60-input-id.rules, which sets ID_INPUT_*.
+SUBSYSTEM!="input|hidraw", GOTO="ruya_input_uhid_end"
+
+# A HID device under /devices/virtual/misc/uhid was made through /dev/uhid. bluetoothd makes one for
+# every Bluetooth LE pad, always on the Bluetooth bus (the kernel names it 0005:...): hardware, not
+# matched here, and its name is the remote device's own words. One on the USB bus (0003:...) was made
+# by root or ruya-inputd: no remote device can choose that bus in this place.
+DEVPATH!="/devices/virtual/misc/uhid/0003:*", GOTO="ruya_input_uhid_end"
+
+# Made by root (a check's stand-in for a USB pad), which vouches for it: hardware, unless the next
+# rule says it is ours. ruya-inputd reads no device of this place before one of the two verdicts is there.
+ENV{RUYA_INPUT_ORIGIN}="trusted"
+
+# Ours: HID_PHYS starts with ruya-input/, as a line of its own (a name cannot stand in for it). No
+# marker is needed: only root and ruya-input open /dev/uhid. Every node of the device, hidraw,
+# touchpad, headset jack and mouse node included: ruya-input's, mode 0600, not for the shell's libinput.
+# The ID_INPUT_* that systemd's 70-*.rules turn into the tags power-switch and uaccess are emptied, so
+# the tags are never set. Taking a tag away later is not enough: when it was the device's last one,
+# udevd's message still carries it in CURRENT_TAGS, and logind opens the node (seen with systemd 259).
+SUBSYSTEMS=="hid", ATTRS{uevent}==e"*\nHID_PHYS=ruya-input/*", ENV{RUYA_INPUT_ORIGIN}="own", OWNER="ruya-input", MODE="0600", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_JOYSTICK}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_SWITCH}=""
+
+LABEL="ruya_input_uhid_end"

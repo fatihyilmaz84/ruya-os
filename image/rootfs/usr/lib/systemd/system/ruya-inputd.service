@@ -16,6 +16,7 @@ RestartSec=100ms
 WatchdogSec=5s
 # Its own unprivileged account (sysusers.d/ruyaos.conf, 06-input.md section 3): /dev/uinput as its
 # owner (70-ruya-input.rules; it gives the node's one ACL entry to the signed-in profile's user),
+# /dev/uhid through its group (pads that match the controller, RUY-2301),
 # physical pads by an ACL entry (74-ruya-input-acl.rules), and the devices it makes are its own:
 # each is marked in the RuntimeDirectory (own/inputN, which the udev rules test; readable by all,
 # as sysfs shows the same devices; emptied at every start). No capability is needed.
@@ -31,6 +32,7 @@ NoNewPrivileges=yes
 DevicePolicy=closed
 DeviceAllow=char-input rw
 DeviceAllow=/dev/uinput rw
+DeviceAllow=/dev/uhid rw
 # No PrivateNetwork: udevd broadcasts its monitor messages in the host's network namespace, and
 # the service re-asserts its virtual pads' ACL after each of them. AF_NETLINK is that monitor;
 # AF_UNIX the system bus; no IP family at all.

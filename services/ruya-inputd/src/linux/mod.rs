@@ -568,7 +568,8 @@ impl Scanner {
         for node in todo {
             // A parentless device (made through uinput: ours, a profile's, Steam's) is never read
             // as a physical pad, whatever its phys, unless root vouched for it (06 section 3 rule 1,
-            // `origin`). Not remembered: root's marker may come with a later event.
+            // `origin`), nor is a pad of ours made through uhid. Not remembered: root's marker, or
+            // udev's verdict on a uhid pad, may come with a later event.
             let Some(devpath) = sys_devpath(&node.path) else {
                 continue;
             };

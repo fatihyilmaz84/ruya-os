@@ -14,6 +14,12 @@
 # in the guest over SSH: the Profiles service must list a profile after the wizard, and its
 # ActiveProfile must be set after the sign-in. A step that does not show its evidence in time
 # fails with its name.
+#
+# Every Accept is pressed only while the focus is on the item it is for (RUY-2308): the shell is restarted with Qt's focus
+# log (scripts/vm_walk.py, through vm-inject-key.py in the guest), and a step that finds the focus elsewhere stops with
+# "VM-GOTO NOT RUN" (exit 2) and the item's name. A page is opened with RB until the shell says it opened, a Settings
+# category is walked to by its name. The log stays on until the shell's next restart. Sound and look are compared with
+# the start (vm_console_state.py; the profile and the apps are what this script is for).
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)][string]$Target,
@@ -31,29 +37,41 @@ $Key = Join-Path $env:USERPROFILE ".ssh\ruyaos_dev"
 $Svc = "org.ruyaos.Profiles1"
 $Path = "/org/ruyaos/Profiles1"
 
-# Target -> keys from the home shelf (tiles: games media store settings power; Settings
-# categories as the admin of the VM sees them: myprofile profiles network bluetooth display audio storage ...).
+# Target -> the steps from Home (vm_walk.py).
 $targets = @{
     "home"              = @()
-    "store"             = @("right", "right", "ret")
-    "settings-myprofile" = @("right", "right", "right", "ret")
-    "settings-profiles" = @("right", "right", "right", "ret", "down")
-    "settings-network"  = @("right", "right", "right", "ret", "down", "down")
-    "settings-audio"    = @("right", "right", "right", "ret", "down", "down", "down", "down", "down")
-    "settings-system"   = @("right", "right", "right", "ret", "down", "down", "down", "down", "down", "down", "down", "down", "down")
+    "store"             = @("page=store")
+    "settings-myprofile" = @("page=settings", "to=category_myprofile")
+    "settings-profiles" = @("page=settings", "to=category_profiles")
+    "settings-network"  = @("page=settings", "to=category_network")
+    "settings-audio"    = @("page=settings", "to=category_audio")
+    "settings-system"   = @("page=settings", "to=category_system")
 }
 if (-not $targets.ContainsKey($Target)) {
     throw "vm-goto: unknown target '$Target'. Known: $(($targets.Keys | Sort-Object) -join ', ')"
 }
 
+# Scratch known_hosts (see vm-reboot-check.ps1): each fresh disk has a new host key.
+$SshOptions = @("-i", $Key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no",
+    "-o", "UserKnownHostsFile=$(Join-Path (Split-Path -Parent $PSScriptRoot) 'output\vm-known_hosts')", "-o", "LogLevel=ERROR")
 function Invoke-Guest {
     param([Parameter(Mandatory)][string]$Command)
-    # Scratch known_hosts (see vm-reboot-check.ps1): each fresh disk has a new host key.
-    $knownHosts = Join-Path (Split-Path -Parent $PSScriptRoot) "output\vm-known_hosts"
-    $out = & ssh -i $Key -p $SshPort -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no `
-        -o "UserKnownHostsFile=$knownHosts" -o LogLevel=ERROR root@127.0.0.1 $Command 2>&1
+    $out = & ssh @SshOptions -p $SshPort root@127.0.0.1 $Command 2>&1
     if ($LASTEXITCODE -ne 0) { throw "vm-goto: SSH to the VM failed ($Command): $out" }
     return ($out | Out-String)
+}
+
+function Stop-NotRun([string]$Why) {
+    Write-Host "VM-GOTO NOT RUN: $Why" -ForegroundColor Red
+    exit 2
+}
+
+# Steps of vm_walk.py in the guest; NOT RUN when the focus is not where they expect it.
+function Invoke-Walk {
+    param([Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][string[]]$Walk)
+    $quoted = ($Walk | ForEach-Object { "'$_'" }) -join " "
+    $out = & ssh @SshOptions -p $SshPort root@127.0.0.1 "python3 /root/vm-inject-key.py $quoted" 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { Stop-NotRun "step '$Step': $($out -join ' ')" }
 }
 
 function Get-ProfileCount {
@@ -114,17 +132,18 @@ function Wait-Lit {
     }
 }
 
-function Send-Keys {
-    param([string[]]$Keys, [string]$Text)
+# One Accept (the keyboard's Enter; kp_enter on the PIN pad), after $Text if given: only with the focus on $On.
+function Send-Accept {
+    param([Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][string]$On, [string]$Text, [string]$Key = "ret")
     $keyScript = Join-Path $PSScriptRoot "vm-keys.ps1"
+    Invoke-Walk $Step @("focus=$On")
     if ($Text) {
         & $keyScript -Text $Text -DelayMs 400 -Port $Port | Out-Null
         Start-Sleep -Milliseconds $SettleMs
+        Invoke-Walk $Step @("focus=$On")
     }
-    foreach ($k in $Keys) {
-        & $keyScript $k -DelayMs 400 -Port $Port | Out-Null
-        Start-Sleep -Milliseconds $SettleMs
-    }
+    & $keyScript $Key -DelayMs 400 -Port $Port | Out-Null
+    Start-Sleep -Milliseconds $SettleMs
 }
 
 # Fails within seconds when the VM is not there.
@@ -137,37 +156,55 @@ if ("$status" -notmatch 'VM status: running') {
 }
 if (-not (Test-Path $Key)) { throw "vm-goto: SSH key $Key not found" }
 
-$count = Get-ProfileCount
-if ($count -eq 0) {
-    Write-Host "vm-goto: no profile yet, running the wizard"
-    Wait-Lit "wizard shown"
+$helpers = @((Join-Path $PSScriptRoot "vm-inject-key.py"), (Join-Path $PSScriptRoot "vm_walk.py"),
+    (Join-Path $PSScriptRoot "vm_uinput_trust.py"), (Join-Path $PSScriptRoot "vm_console_state.py"))
+& scp @SshOptions -P $SshPort @helpers "root@127.0.0.1:/root/" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "vm-goto: the key walker could not be copied to the VM" }
+$Found = "/run/ruya-vm-goto.json"
+[void](Invoke-Guest "python3 /root/vm_console_state.py save $Found")
+
+$walked = $false
+try {
+    $count = Get-ProfileCount
+    if ($count -gt 0) {
+        Write-Host "vm-goto: $count profile(s) found, starting from the picker"
+        [void](Invoke-Guest "busctl --system call $Svc $Path $Svc Lock")
+    }
+    # The restart (a console that was left anywhere starts at the wizard or the picker) with the focus log on.
+    $out = & ssh @SshOptions -p $SshPort root@127.0.0.1 "python3 /root/vm-inject-key.py --focus-log on" 2>&1
+    if ($LASTEXITCODE -ne 0) { Stop-NotRun "the shell's focus log: $out" }
+    Wait-Lit "shell shown"
     Start-Sleep -Milliseconds $SettleMs
-    Send-Keys -Keys @("ret")                                  # welcome
-    Send-Keys -Keys @("ret")                                  # language: English
-    Send-Keys -Keys @("ret", "ret")                           # where are you (T-213): region, city
-    Send-Keys -Keys @("ret")                                  # network
-    Send-Keys -Keys @("ret")                                  # name row: opens the keyboard
-    Send-Keys -Text $AdminName -Keys @("ret")                 # type, accept
-    Send-Keys -Keys @("ret")                                  # "Choose a PIN and finish"
-    Send-Keys -Text $Pin -Keys @("kp_enter")
-    Send-Keys -Text $Pin -Keys @("kp_enter")                  # confirm
-    Wait-Until "create profile" { (Get-ProfileCount) -gt 0 }
+
+    if ($count -eq 0) {
+        Write-Host "vm-goto: no profile yet, running the wizard"
+        Send-Accept "welcome" "keySink"
+        Send-Accept "language: English" "setupLanguageRow"
+        Send-Accept "region" "setupZoneRegion_.*"                 # where are you (T-213)
+        Send-Accept "city" "setupZoneCity_.*"
+        Send-Accept "network" "keySink"
+        Send-Accept "name row" "setupNameRow"                     # opens the keyboard
+        Send-Accept "name" "setupNameEntry" -Text $AdminName
+        Send-Accept "choose a PIN and finish" "setupCreateRow"
+        Send-Accept "PIN" "keyCell" -Text $Pin -Key "kp_enter"
+        Send-Accept "PIN again" "keyCell" -Text $Pin -Key "kp_enter"
+        Wait-Until "create profile" { (Get-ProfileCount) -gt 0 }
+        Start-Sleep -Milliseconds $SettleMs
+        Send-Accept "all set" "keySink"                           # -> the picker
+    }
+
+    # Picker -> PIN pad -> home.
+    Send-Accept "picker" "ProfileCard"
+    Send-Accept "PIN pad" "keyCell" -Text $Pin -Key "kp_enter"
+    Wait-Until "sign in" { (Get-ActiveProfile) -ne "" }
     Start-Sleep -Milliseconds $SettleMs
-    Send-Keys -Keys @("ret")                                  # "You're all set" -> picker
-} else {
-    Write-Host "vm-goto: $count profile(s) found, restarting the shell to start from the picker"
-    [void](Invoke-Guest "busctl --system call $Svc $Path $Svc Lock")
-    [void](Invoke-Guest "systemctl restart ruya-compositor@tty1")
-    Start-Sleep -Seconds 5
-    Wait-Until "shell restart" { (Get-Lit) -gt 0.02 }
-    Start-Sleep -Milliseconds $SettleMs
+
+    if ($targets[$Target]) { Invoke-Walk $Target $targets[$Target] }
+    & (Join-Path $PSScriptRoot "vm-screenshot.ps1") $Target -Port $Port
+    $walked = $true
+} finally {
+    $back = & ssh @SshOptions -p $SshPort root@127.0.0.1 "python3 /root/vm_console_state.py restore $Found --ignore profile,apps" 2>&1
+    $same = $LASTEXITCODE -eq 0
+    if (-not $same -or -not $walked) { Write-Host ($back | Out-String).Trim() }
 }
-
-# Picker -> PIN pad -> home.
-Send-Keys -Keys @("ret")
-Send-Keys -Text $Pin -Keys @("kp_enter")
-Wait-Until "sign in" { (Get-ActiveProfile) -ne "" }
-Start-Sleep -Milliseconds $SettleMs
-
-Send-Keys -Keys $targets[$Target]
-& (Join-Path $PSScriptRoot "vm-screenshot.ps1") $Target -Port $Port
+if (-not $same) { Write-Host "VM-GOTO FAIL: the console is not as it was found" -ForegroundColor Red; exit 1 }

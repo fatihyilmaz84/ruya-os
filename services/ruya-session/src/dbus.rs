@@ -18,12 +18,12 @@ use crate::saves_runs::{Gate, Launching, STOP_WAIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
 };
-use crate::spawner::{flatpak_app_version, Listing, Spawner, UnitEvent};
+use crate::spawner::{all_killed, flatpak_app_version, KillOutcome, Listing, Spawner, UnitEvent};
 use crate::steam_tool::STEAM_APP_ID;
 use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
 use crate::usage_tracker::{clear_route, may_read, Attention, ClearRoute, LiveApp, Tracker};
-use ruya_bus::call::ask_within;
+use ruya_bus::call::{ask_within, within};
 use ruya_flatpak::installation_for;
 use ruya_ids::{parse_item, valid_profile_id, ItemId};
 
@@ -114,6 +114,26 @@ fn take_stop_signals(session: &mut Session<DynSpawner, ProfileSnapshot>) -> Vec<
         .into_iter()
         .map(RecordSignal::Frozen);
     stopping.chain(frozen).collect()
+}
+
+/// How long after its call Session1.Kill answers at the latest: before the shell's D-Bus call gives
+/// up (Qt's 25 s). A kill itself is over sooner (`spawner::MANAGER_KILL_LIMIT` and the two after
+/// it); this also holds when something else holds it up.
+const KILL_ANSWER_LIMIT: Duration = Duration::from_secs(20);
+
+/// What Session1.Kill answers: the core's `status`, or `Failed` when one of the `kills` it sent
+/// did not work, or has not said so by `until`: something of the app may still live, and stays
+/// `stopping`.
+async fn kill_status(status: Status, kills: Vec<KillOutcome>, until: Instant) -> Status {
+    let left = until.saturating_duration_since(Instant::now());
+    match within(left, all_killed(kills)).await {
+        Some(true) => status,
+        Some(false) => Status::Failed,
+        None => {
+            eprintln!("ruya-session: a kill has not ended in time");
+            Status::Failed
+        }
+    }
 }
 
 /// Sends `signals` in order.
@@ -545,8 +565,8 @@ async fn fetch_active_profile(connection: &Connection) -> zbus::Result<String> {
     proxy.get_property::<String>("ActiveProfile").await
 }
 
-/// How long the signed-in profile is waited for where a hung ruya-profiles must not hold up the
-/// freezer's turn or the event pump.
+/// How long the signed-in profile is waited for: a hung ruya-profiles must not hold up a call's
+/// answer, the freezer's turn or the event pump.
 const PROFILE_LIMIT: Duration = Duration::from_secs(2);
 /// When `watch_active_profile` asks again after a read that failed, each time after the one before. The
 /// next signal of Profiles1 begins the series again.
@@ -675,13 +695,7 @@ impl SessionIface {
         if !self.system {
             return Ok(None);
         }
-        match fetch_active_profile(connection).await {
-            Ok(a) => Ok(Some(a)),
-            Err(err) => {
-                eprintln!("ruya-session: Profiles1 ActiveProfile not readable: {err}");
-                Err(())
-            }
-        }
+        read_active_profile(connection).await.map(Some).ok_or(())
     }
 
     /// Freeze or Thaw (T-457): the signed-in profile is asked of `Profiles1` (system mode), then the
@@ -879,24 +893,31 @@ impl SessionIface {
     }
 
     /// Force quit (RUY-736): the signed-in profile is asked of `Profiles1` (system mode), then the
-    /// core sends the kill, and `AppStopping` goes out for each instance it put in `stopping`.
-    /// AppExited "killed" follows when the run has ended.
+    /// core sends the kill, and `AppStopping` goes out for each instance it put in `stopping`. The
+    /// answer waits for the kill itself, without the session lock and until `KILL_ANSWER_LIMIT`:
+    /// "ok" only when it was carried out (RUY-2311). AppExited "killed" follows when the run has
+    /// ended.
     async fn kill(
         &self,
         instance: &str,
         #[zbus(connection)] connection: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> String {
+        let until = Instant::now() + KILL_ANSWER_LIMIT;
         let Ok(active) = self.active(connection).await else {
             return "failed".to_owned();
         };
-        let (status, signals) = {
+        let (status, signals, kills) = {
             let mut session = lock(&self.session);
             let status = session.kill(instance, active.as_deref(), Instant::now);
-            (status, take_stop_signals(&mut session))
+            (
+                status,
+                take_stop_signals(&mut session),
+                session.take_kills(),
+            )
         };
         emit_record_signals(&emitter, signals).await;
-        status.as_str().to_owned()
+        kill_status(status, kills, until).await.as_str().to_owned()
     }
 
     async fn freeze(
@@ -1571,7 +1592,9 @@ pub async fn forward(
 mod tests {
     use super::*;
     use crate::session::{FrozenBy, Status};
-    use crate::spawner::{unit_name, AdoptGate, FakeSpawner};
+    use crate::spawner::{
+        unit_name, AdoptGate, FakeSpawner, GONE_LIMIT, MANAGER_KILL_LIMIT, PID1_KILL_LIMIT,
+    };
 
     const APP: &str = "org.ruyaos.Racer";
 
@@ -1918,11 +1941,55 @@ mod tests {
         assert!(take_stop_signals(&mut s).is_empty());
         drop(s);
 
-        // Kill of a running app: AppStopping alone (a Kill thaws nothing).
+        // Kill of a running app: AppStopping alone (a Kill announces no thaw).
         let (shared, unit, _) = signed_in_session();
         let mut s = lock(&shared);
         assert_eq!(s.kill(&unit, None, Instant::now), Status::Ok);
         assert_eq!(take_stop_signals(&mut s), [stopping(&unit, APP)]);
+    }
+
+    #[test]
+    fn kill_answers_how_the_kill_went() {
+        let kill = |spawner: FakeSpawner| {
+            let mut s: Session<DynSpawner, ProfileSnapshot> = Session::new(
+                Box::new(spawner.with_app(APP)),
+                ProfileSnapshot::new(["p1".to_owned()]),
+                vec![],
+            );
+            let (_, unit) = s.launch(APP, "p1", 0, &[]);
+            let status = s.kill(&unit, None, Instant::now);
+            let kills = s.take_kills();
+            assert!(s.take_kills().is_empty(), "taken once");
+            let until = Instant::now() + Duration::from_secs(5);
+            let answer = futures_lite::future::block_on(kill_status(status, kills, until));
+            (answer, s.is_stopping(APP, "p1"))
+        };
+        assert_eq!(kill(FakeSpawner::new()), (Status::Ok, true));
+        // RUY-2311: neither the user's manager nor PID 1 ended it. Never "ok"; it is stopping
+        // still, and the next Kill tries again.
+        let stuck = FakeSpawner::new().failing_kill_later(&unit_name("ruya-p1", APP));
+        assert_eq!(kill(stuck), (Status::Failed, true));
+        // Refused at once: nothing was sent, and it runs on.
+        assert_eq!(
+            kill(FakeSpawner::new().failing_kill()),
+            (Status::Failed, false)
+        );
+    }
+
+    #[test]
+    fn kill_answers_in_time_when_the_kill_says_nothing() {
+        let spawner = FakeSpawner::new().hanging_kill();
+        let kills = vec![spawner.kill("u.service").expect("sent")];
+        let asked = Instant::now();
+        let until = asked + Duration::from_millis(100);
+        let answer = futures_lite::future::block_on(kill_status(Status::Ok, kills, until));
+        assert_eq!(answer, Status::Failed);
+        assert!(asked.elapsed() >= Duration::from_millis(100), "waited");
+        // The kill's own bounds, after the read of the profile, end before the answer's, and that
+        // before the shell gives up (Qt's default for a D-Bus call).
+        let kill = MANAGER_KILL_LIMIT + PID1_KILL_LIMIT + GONE_LIMIT;
+        assert!(PROFILE_LIMIT + kill < KILL_ANSWER_LIMIT);
+        assert!(KILL_ANSWER_LIMIT < Duration::from_secs(25));
     }
 
     #[test]

@@ -91,14 +91,15 @@
 #                          lo alone reads as no network; the test app asks for all devices and not dri; the
 #                          probe looks at /dev/bus/usb; the override's devices entries are read in any order
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
-#                          profiles with the module next to it, a probe FAIL fails
+#                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
+#                          whose judgments test-vm-input-probe.py provokes one by one
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
 #                          Input1.PreparePads before its first launch (prepare_pads); vm-roms-check.sh judges the top
 #                          mount of the view only, and its fd step prints the entry's own OpenEntry journal lines
-#   - the input udev rules (RUY-1063, test-udev-input-rules.py): /dev/uinput, ruya-inputd's marked devices, foreign
-#                          ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
+#   - the input udev rules (RUY-1063, RUY-2301, test-udev-input-rules.py): pads made through /dev/uhid,
+#                          /dev/uinput, ruya-inputd's marked devices, foreign ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
 #                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN
 # Needs bash and python3 (python on Windows). Exit 0 = all pass.
 set -u
@@ -861,6 +862,11 @@ out="$(python3 "$here/test-vm-x11-client.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-x11-client.py exit 0" || fail "test-vm-x11-client.py exit $rc"
+echo "vm_walk.py and vm_console_state.py: no key where the focus is not known, the console left as it was (RUY-2308)"
+out="$(python3 "$here/test-vm-walk.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-vm-walk.py exit 0" || fail "test-vm-walk.py exit $rc"
 echo "vm-input-probe.py: the signal listener (RUY-594)"
 out="$(python3 "$here/test-vm-input-probe.py" 2>&1)"; rc=$?
 echo "$out"
@@ -871,7 +877,7 @@ out="$(python3 "$here/test-vm-platform-probe.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-platform-probe.py exit 0" || fail "test-vm-platform-probe.py exit $rc"
-echo "the input udev rules: own, foreign and trusted devices (RUY-1063)"
+echo "the input udev rules: own, foreign and trusted devices (RUY-1063), pads made through /dev/uhid (RUY-2301)"
 out="$(python3 "$here/test-udev-input-rules.py" 2>&1)"; rc=$?
 echo "$out" | sed 's/^/    /'
 [ "$rc" = 0 ] && pass "test-udev-input-rules.py exit 0" || fail "test-udev-input-rules.py exit $rc"
@@ -881,10 +887,10 @@ out="$(python3 "$here/test-dell-perf-stats.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-dell-perf-stats.py exit 0" || fail "test-dell-perf-stats.py exit $rc"
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
     bash -n "$here/$s" 2>/dev/null && pass "$s parses" || fail "$s does not parse"
 done
-for s in dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
     grep -q 'lib/dell-common.sh' "$here/$s" && ! grep -q '^r() {' "$here/$s" && pass "$s uses lib/dell-common.sh, not its own ssh helper"         || fail "$s has its own ssh helper or does not source lib/dell-common.sh"
 done
 out="$(bash "$here/dell-perf-bench.sh" --compare 2>&1)"
@@ -1521,6 +1527,82 @@ printf '%s\n' "$k_other" "$k_thaw" > "$tmp/killed.log"
 out="$(runkill)"
 expect_contains "judge_killed_end: another instance's AppExited does not count" "$out" "FAIL: no AppExited for ruya-app-ruya-p1-a.service in the signals"
 expect_contains "judge_killed_end: no AppExited returns 1" "$out" "rc=1"
+# RUY-2300 and RUY-2311: the end of a frozen X11 app. A fake manager that stops answering when a process of the unit dies
+# while it is frozen and the unit has an ExecStopPost (it waits for the one it started in the frozen cgroup).
+kfxsrc="$tmp/kill-frozen-x11.sh"
+{ sed -n '/^# --- judge_killed_end begin/,/^# --- judge_killed_end end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- wait_fstate begin/,/^# --- wait_unit_gone end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- kill_frozen_x11 begin/,/^# --- kill_frozen_x11 end/p' "$here/vm-session-check.sh"; } > "$kfxsrc"
+runkfx() { # <kill|die>_frozen_x11 <yes|no: the service thaws before the kill> <the unit's ExecStopPost> <yes|no: the sweep cleans up>
+    rm -rf "$tmp/kfx"; mkdir -p "$tmp/kfx/run/1001/ruya-x11/x.App" "$tmp/kfx/x"
+    KFX_THAWS="$2" KFX_POST="$3" KFX_CLEANS="$4" bash -c '
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; sleep() { :; }
+work="$1/kfx"; user=ruya-p1 pid=p1 x11_sleeper=x.App run_user="$work/run" x11_sockets="$work/x"; : > "$work/signals.log"
+echo 4 > "$work/run/1001/ruya-x11/x.App/display"
+python3 -c "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$work/x/X4"
+launch() { echo "{\"member\":\"AppStarted\",\"data\":[\"u.service\",\"x.App\"]}" >> "$work/signals.log"; echo u.service; }
+unit_of() { cat; }
+wait_sig() { grep -E -q "$1" "$work/signals.log" && ok "$3" || { bad "$3"; return 1; }; }
+fstate() { [ -e "$work/frozen" ] && echo frozen || echo running; }
+freeze_app() { touch "$work/frozen"; echo "s \"ok\""; }
+dies() { [ ! -e "$work/frozen" ] || [ -z "$KFX_POST" ] || touch "$work/stuck"; }
+kill() { echo "kill $*" >> "$work/sc.log"; dies; }
+kill_app() {
+    echo "s \"ok\""
+    [ "$KFX_THAWS" = no ] || rm -f "$work/frozen"
+    dies; [ ! -e "$work/stuck" ] || return
+    [ "$KFX_CLEANS" = no ] || rm -rf "$work/run/1001/ruya-x11/x.App" "$work/x/X4"
+    echo "{\"member\":\"AppExited\",\"data\":[\"u.service\",\"x.App\",9,\"killed\"]}" >> "$work/signals.log"
+}
+timeout() { shift; "$@"; }
+id() { echo 1001; }
+ps() { echo "Ds kernel_clone"; }
+journalctl() { [ "$KFX_THAWS" = no ] || echo "ruya-session: thawed u.service app-x-1.scope (before the kill)"; }
+systemctl() {
+    echo "systemctl $*" >> "$work/sc.log"
+    case "$*" in
+        *"show user@1001.service"*) echo 42;;
+        "kill -s "*) ;;
+        "kill "*) rm -f "$work/stuck";;
+        *ControlGroup*) echo "/user.slice/user-1001.slice/user@1001.service/app.slice/u.service";;
+        *ExecStopPost*) [ -z "$KFX_POST" ] || echo "ExecStopPost=$KFX_POST";;
+        *MainPID*) echo 77;;
+        *is-active*) echo inactive;;
+        *"-p Version"*) [ ! -e "$work/stuck" ];;
+    esac
+}
+. "$2"; . "$3"; trap - EXIT; "$4"; echo "rc=$? held=$held_shell"; grep -E "^(systemctl )?kill" "$work/sc.log"' _ "$tmp" "$trapsrc" "$kfxsrc" "$1" 2>&1
+}
+kfx_post="{ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session x11-cleanup x.App }"
+kfx_held=$'systemctl kill -s STOP ruya-compositor@tty1\nsystemctl kill -s CONT ruya-compositor@tty1'
+out="$(runkfx kill_frozen_x11 yes "" yes)"
+expect_contains "kill_frozen_x11: a good run: the manager answers" "$out" "PASS: the manager of ruya-p1 answers"
+expect_contains "kill_frozen_x11: and it ends killed" "$out" "PASS: reason killed"
+expect_contains "kill_frozen_x11: and its X server leaves nothing" "$out" "PASS: nothing of its X server is left"
+expect_lacks "kill_frozen_x11: a good run has no FAIL" "$out" "FAIL"
+expect_contains "kill_frozen_x11: the shell is held, then released, and nothing goes through PID 1" "$out" "rc=0 held=no"$'\n'"$kfx_held"
+out="$(runkfx kill_frozen_x11 no "" yes)"
+expect_contains "kill_frozen_x11: a kill without the thaw fails" "$out" "FAIL: no 'thawed u.service ... (before the kill)' line"
+out="$(runkfx kill_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "kill_frozen_x11: a unit with an ExecStopPost fails" "$out" "FAIL: its unit has a process for its end: ExecStopPost="
+out="$(runkfx kill_frozen_x11 yes "" no)"
+expect_contains "kill_frozen_x11: what the X server left fails, by name" "$out" "FAIL: its X server left $tmp/kfx/run/1001/ruya-x11/x.App $tmp/kfx/x/X4"
+out="$(runkfx die_frozen_x11 yes "" yes)"
+expect_contains "die_frozen_x11: its main process is killed" "$out" $'\nkill -KILL 77\n'
+expect_contains "die_frozen_x11: a good run: the manager answers, and the app can be ended" "$out" "PASS: the manager of ruya-p1 answers
+PASS: Kill answered ok
+PASS: AppExited of the frozen app after Kill
+PASS: nothing of its X server is left"
+expect_lacks "die_frozen_x11: a good run has no FAIL" "$out" "FAIL"
+out="$(runkfx die_frozen_x11 yes "$kfx_post" yes)"
+expect_contains "die_frozen_x11: the manager that hangs is named, with its state" "$out" "FAIL: the manager of ruya-p1 gives no answer within 5 s (Ds kernel_clone)"
+expect_contains "die_frozen_x11: a hung manager is freed through PID 1" "$out" "systemctl kill --signal=SIGKILL --kill-whom=cgroup --kill-subgroup=app.slice/u.service user@1001.service"
+expect_contains "die_frozen_x11: a hung manager returns 1, the shell released" "$out" "rc=1 held=no"
+for want in 'ensure_signed_in && flatpak install' '        kill_frozen_x11' '        die_frozen_x11' 'drop_test_apps "$x11_sleeper" "$wclient"'; do
+    printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill runs: $want" || fail "frozen-kill does not run: $want"
+done
+grep -q -F '[ "$id" = "$x11_sleeper" ] && sockets=(--socket=x11)' "$here/vm-session-check.sh" \
+    && pass "the X11 sleeper has the x11 socket alone" || fail "vm-session-check.sh: the X11 sleeper is not built with the x11 socket"
 # judge_adopted_frozen: what the restarted ruya-session lists of an adopted frozen run, and its unit's FreezerState.
 runadopt() { printf '%s' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_adopted_frozen ruya-app-ruya-p1-a.service $2; echo \"rc=\$?\"" 2>&1; }
 a_json() { printf '{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"ruya-app-ruya-p1-a.service"},"frozen":{"type":"b","data":%s}}]]}' "$1"; }
@@ -2684,6 +2766,27 @@ expect_contains "uinput runs the probe as p1 with p2 as the other, the module ne
     "probe uinput --user ruya-p1 --profile p1 --other ruya-p2 module"
 out="$(FAKE_PROBE_FAIL=1 runuinput "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "uinput with a failing probe: exit 1" || fail "uinput with a failing probe: exit $rc"
+# --- vm-input-check.sh match (RUY-2301): the probe gets both profiles' users and vm_uhid_pad.py, a probe FAIL fails ---
+# (its judgments: test-vm-input-probe.py)
+echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
+cp "$here/vm_uhid_pad.py" "$ui/with/"
+sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
+runmatch() { # <dir>
+    : > "$tmp/match.log"
+    FAKE_LOG="$tmp/match.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" match 2>&1
+}
+out="$(runmatch "$ui/alone")"; rc=$?
+expect_contains "match without the probe: FAIL" "$out" "vm-input-probe.py is missing: copy it next to this script"
+[ "$rc" = 1 ] && pass "match without the probe: exit 1" || fail "match without the probe: exit $rc"
+out="$(runmatch "$ui/nomod")"; rc=$?
+expect_contains "match without vm_uhid_pad.py: FAIL" "$out" "vm_uhid_pad.py is missing: copy it next to this script"
+[ "$rc" = 1 ] && pass "match without the module: exit 1" || fail "match without the module: exit $rc"
+out="$(runmatch "$ui/with")"; rc=$?
+[ "$rc" = 0 ] && pass "match with a passing probe: exit 0" || fail "match with a passing probe: exit $rc ($out)"
+expect_contains "match runs the probe as p1's user with p2's as the other, the module next to it" "$(cat "$tmp/match.log")" \
+    "probe match --user ruya-p1 --other ruya-p2 module"
+out="$(FAKE_PROBE_FAIL=1 runmatch "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "match with a failing probe: exit 1" || fail "match with a failing probe: exit $rc"
 # --- vm-input-check.sh players (RUY-121): the second profile is made and removed, the probe gets it ---------
 echo "vm-input-check.sh players: the probe, the second profile and its removal"
 pl="$tmp/players"; mkdir -p "$pl/bin" "$pl/alone" "$pl/with" "$pl/tmp"
@@ -4077,6 +4180,21 @@ mdrun() { # mdrun <parent exists: 0|1> [leftover file in a drive's mount point]:
 [ "$(mdrun 0)" = "parent=gone usb=gone" ] && pass "play: the run removes /run/media/ruya-shell when it made it (udisks makes it 0750 with an ACL)" || fail "play: the run left the 0755 mount-point parent behind: $(mdrun 0)"
 [ "$(mdrun 1)" = "parent=present usb=gone" ] && pass "play: the run keeps a /run/media/ruya-shell that was there before it" || fail "play: the run removed a mount-point parent it did not make: $(mdrun 1)"
 [ "$(mdrun 0 left)" = "parent=present usb=present" ] && pass "play: a mount point that is not empty (still mounted) stays, with its parent" || fail "play: the run removed a non-empty mount point or its parent: $(mdrun 0 left)"
+# RUY-2308: the watcher sees a winedevice that holds the pad for half a second only, and no other holder of the node.
+ww="$tmp/winebus"; mkdir -p "$ww/sys/event6/device" "$ww/sys/event7/device" "$ww/proc/41/fd" "$ww/proc/42/fd" "$ww/proc/self"
+echo usb-0000:00:14.0-1/input0 > "$ww/sys/event6/device/phys"; echo ruya-input/pad1 > "$ww/sys/event7/device/phys"
+echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/proc/41/maps"; ln -s /dev/input/event6 "$ww/proc/41/fd/5"    # winebus, the physical pad
+echo "7f00-7f01 r-xp /usr/bin/other" > "$ww/proc/42/maps"; echo other > "$ww/proc/42/comm"; ln -s /dev/input/event7 "$ww/proc/42/fd/3"
+sed -n '/^# --- watch_winebus begin/,/^# --- watch_winebus end/p' "$here/vm-play-check.sh" > "$ww/watch.sh"; echo 'watch_winebus "$@"' >> "$ww/watch.sh"
+bash "$ww/watch.sh" "$ww/out" 1 "$ww/proc" "$ww/sys"
+[ ! -s "$ww/out" ] && [ "$(cat "$ww/out.others")" = "other (42)" ] && pass "play: the winebus watcher takes neither a physical pad nor another holder, and names that one" \
+    || fail "play: the winebus watcher said '$(cat "$ww/out")', others '$(cat "$ww/out.others")'"
+rm "$ww/out.others"; bash "$ww/watch.sh" "$ww/out" 20 "$ww/proc" "$ww/sys" & wwpid=$!
+n=0; until [ -s "$ww/out.others" ] || [ "$n" -ge 200 ]; do "$real_sleep" 0.1; n=$((n + 1)); done
+mkdir -p "$ww/new/fd"; echo "7f00-7f01 r-xp /app/runners/x/winebus.so" > "$ww/new/maps"; ln -s /dev/input/event7 "$ww/new/fd/9"
+mv "$ww/new" "$ww/proc/43"; "$real_sleep" 0.5; mv "$ww/proc/43" "$ww/new"
+kill "$wwpid" 2>/dev/null; wait "$wwpid" 2>/dev/null
+[ "$(cat "$ww/out")" = "43 /dev/input/event7" ] && pass "play: the winebus watcher sees a winedevice that lived half a second" || fail "play: the winebus watcher missed a winedevice of half a second: '$(cat "$ww/out")'"
 # RUY-1373: launch-windows prints the virtual pads and inputd's journal when no winebus process held one.
 pd="$tmp/pad-diag"; mkdir -p "$pd/shims" "$pd/sys/event3/device" "$pd/sys/event4/device"
 echo ruya-input/pad0 > "$pd/sys/event3/device/phys"; echo "Ruya Virtual Pad" > "$pd/sys/event3/device/name"; echo usb-0000:00:14.0-1/input0 > "$pd/sys/event4/device/phys"
@@ -9278,7 +9396,7 @@ elif tool == "busctl":
             state["profile"] = ""
     else:
         state["profile"] = first
-        print('s "ok"')
+        print("Call failed: Connection timed out" if "lost" in bugs and first == "vm-saves-0" else 's "ok"')
 with open(state_file, "w", encoding="utf-8") as f:
     json.dump(state, f)
 PYEOF
@@ -9288,7 +9406,7 @@ done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$sv/bin/setpriv"; chmod +x "$sv/bin/setpriv"
 saves() { # <mode>; FAKE_BUG in the environment
     rm -f "$sv/state.json"
-    FAKE_STATE="$sv/state.json" SAVES_SWITCHES=6 SAVES_WAIT=1 PATH="$sv/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-2243 the fake answers at once; only a process that never ends waits it out
+    FAKE_STATE="$sv/state.json" SAVES_SWITCHES=6 SAVES_LOAD=1 SAVES_WAIT=1 PATH="$sv/bin:$shims:$PATH" bash "$here/vm-saves-check.sh" "$1" 2>&1  # vmt-wait: RUY-2243 the fake answers at once; only a process that never ends waits it out
 }
 out="$(saves check)"
 for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit has User=ruya-saves" "PASS: the unit has CapabilityBoundingSet=" \
@@ -9298,7 +9416,7 @@ for want in "PASS: ruya-saves exists and is in no other group" "PASS: the unit h
     "PASS: ruya-platform may not call DeleteVersion" "PASS: ruya-platform may not call SignedIn" \
     "PASS: with nobody signed in it ends" "PASS: a call starts it" "PASS: and the process is the same" "PASS: another profile is answered again" \
     "PASS: and the next call signs it in" "PASS: in a new process" "PASS: which knows nothing of the first" \
-    "PASS: 6 switches in a row are no fault" "PASS: and ends it" "PASS: each end was a clean one" "PASS: ruya-session runs again" "ALL CHECKS PASSED"; do
+    "PASS: 6 switches in a row beside 1 busy loops are no fault" "PASS: and ends it" "PASS: each end was a clean one" "PASS: ruya-session runs again" "ALL CHECKS PASSED"; do
     expect_contains "saves check: $want" "$out" "$want"
 done
 expect_lacks "saves check: no FAIL when all is well" "$out" "FAIL"
@@ -9308,7 +9426,7 @@ for case in "unit:root:FAIL: the unit lacks User=ruya-saves" "unit:grouped:FAIL:
     "unit:exposed:FAIL: its exposure is over 1.6" "unit:unmeasured:FAIL: its exposure is over 1.6, or not known" \
     "bus:open:FAIL: nobody may not call it" "bus:door_shut:FAIL: ruya-platform may call Keep" "bus:door_wide:FAIL: ruya-platform may not call DeleteVersion" "bus:shell_in:FAIL: ruya-shell may not call TakeRun" \
     "life:stays:FAIL: with nobody signed in it still runs" "life:keeps:FAIL: which knows nothing of the first" \
-    "life:limit:FAIL: switch" "life:cut:FAIL: switch 1: Call failed: Remote peer disconnected" "life:crash:FAIL: the unit's result is 'exit-code'"; do
+    "life:limit:FAIL: switch" "life:cut:FAIL: switch 1: Call failed: Remote peer disconnected" "life:lost:FAIL: switch 1: Call failed: Connection timed out" "life:crash:FAIL: the unit's result is 'exit-code'"; do
     sv_mode="${case%%:*}"; case="${case#*:}"
     out="$(FAKE_BUG="${case%%:*}" saves "$sv_mode")"
     expect_contains "saves $sv_mode: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -13777,9 +13895,10 @@ if tool == "probe":
 if tool == "key":
     # Return in the manager: it opens the system, and the kit's words about the cover are in the app's log (art, RUY-1800).
     if "key_fails" in bugs:
-        sys.exit(1)
+        print("NOT RUN: the focus is on 'homePlay', not on 'app:.*': return was not pressed")
+        sys.exit(2)
     st["keys"] = st.get("keys", 0) + 1
-    seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
+    seen = args[:1] == ["--since"] and args[2:] == ["return@app:.*"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
     if seen and "art_silent" not in bugs:
         words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is decoded (webp, 200 x 300)"
         st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
@@ -13988,7 +14107,7 @@ grep -q '"keys": 1' "$rmx/art/state.json" && grep -q '"inst": {}' "$rmx/art/stat
     && pass "rom manager art: one press, and the app and the entry are gone at the end" || fail "rom manager art: $(head -c 400 "$rmx/art/state.json")"
 for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_apphost:FAIL: nothing of the app's host in its log" \
-    "key_fails:FAIL: the key could not be injected" \
+    "key_fails:FAIL: the key was not pressed: NOT RUN: the focus is on 'homePlay'" \
     "art_silent:in the app's log after 2 presses of Return: " \
     "no_webp:in the app's log after 1 presses of Return: ruya-platform-binding: the box art of $rm_id: it is no webp picture" \
     "hub_left:FAIL: a Hub is open over Home"; do

@@ -1,10 +1,11 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // Full-screen apps (T-147): Play -> launch splash -> the app's window gets the focus; Guide opens the
 // quick menu over the app; Home leaves the app running behind (a Running pill, Accept resumes);
-// Close game stops it; a launch that fails, crashes or hangs; toasts wait while an app is in front.
+// Close app stops it; a launch that fails, crashes or hangs; toasts wait while an app is in front.
 // The mock Session answers the launch; the app window is a stand-in item the test hands to
 // Shell.addApp, as the compositor does on Linux. Controller keys only. Signs in as "Ada" (p2), whose
 // newest library item is the Flatpak game Turbo Racer (the mock Steam games have no Session1 path).
@@ -183,10 +184,9 @@ Item {
             tryVerify(() => find("systemActions").activeFocus, 2000, "the quick menu opens over the app")
             verify(!app.activeFocus)
             compare(find("hubRows").currentIndex, 0)
-            verify(find("quickMenuItem_resume").focused, "Resume has the focus")
-            tryVerify(() => find("hubGameCard") !== null, 2000, "the game card is there")
-            compare(find("hubCardTitle").text, "Turbo Racer")
-            compare(find("hubCardState").text, "Just started")
+            verify(HubKeys.onFront(tc), "Resume has the focus")
+            compare(HubKeys.frontName(tc), "Turbo Racer")
+            compare(HubKeys.frontState(tc), "Running")
             compare(hintVerbs(), "accept Resume")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Up)
@@ -199,7 +199,7 @@ Item {
             compare(app.keys.length, 0)
 
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Return)                          // Resume
             tryVerify(() => app.activeFocus && !find("systemPanel").open)
         }
@@ -209,8 +209,7 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             compare(find("systemPanel").hasApp, false)
-            verify(!find("hubGameCard"), "no game card")
-            verify(!find("quickMenuItem_resume"))
+            verify(!HubKeys.frontRow(tc), "no app has a row")
             verify(!find("quickMenuItem_home"))
             verify(!find("quickMenuItem_volume"), "no volume row (RUY-2032)")
             // Nothing runs: the tab has no row, the focus is on the tab bar.
@@ -249,13 +248,12 @@ Item {
 
         function leaveByHubsHome() {
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
-            keyClick(Qt.Key_Down)
-            verify(find("quickMenuItem_home").focused)
+            tryVerify(() => HubKeys.onFront(tc))
+            HubKeys.goTo(tc, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000)
         }
-        // The game in front ends by itself, or the player leaves it by the Hub's Home or its Close game.
+        // The game in front ends by itself, or the player leaves it by the Hub's Home or its Close app.
         function leave(how, app) {
             if (how === "home") {
                 leaveByHubsHome()
@@ -579,7 +577,7 @@ Item {
             keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             verify(find("quickMenuItem_home").focused)
             keyClick(Qt.Key_Return)                          // Home
@@ -625,7 +623,7 @@ Item {
             tryVerify(() => tc.shell.windowOf("org.example.Racer") !== undefined, 2000, "the record takes the id")
             compare(tc.shell.windowOf("org.example.Racer").item, app)
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                          // Home
             tryVerify(() => find("homeRow_continue").focused, 2000)
@@ -638,10 +636,8 @@ Item {
             // The quick menu over it closes that instance.
             const instance = Session.running[0].instance
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Right)                           // Home | Close game is one row (T-471)
-            verify(find("quickMenuItem_closeGame").focused)
+            tryVerify(() => HubKeys.onFront(tc))
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryCompare(stoppedSpy, "count", 1)
             compare(stoppedSpy.signalArguments[0][0], instance)
@@ -651,7 +647,7 @@ Item {
             start()
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homePlay").activeFocus)
@@ -666,10 +662,8 @@ Item {
             const app = playRacer()
             const instance = Session.running[0].instance
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Right)                           // Home | Close game is one row (T-471)
-            verify(find("quickMenuItem_closeGame").focused)
+            tryVerify(() => HubKeys.onFront(tc))
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryCompare(stoppedSpy, "count", 1)
             compare(stoppedSpy.signalArguments[0][0], instance)
@@ -678,7 +672,7 @@ Item {
             tryCompare(exitedSpy, "count", 1)
             compare(exitedSpy.signalArguments[0][3], "quit")
             tryVerify(() => !find(tc.racerCard).running, 2000, "the pill is gone after AppExited")
-            compare(Session.running.length, 0)
+            tryVerify(() => Session.running.length === 0, 2000)     // the list follows AppExited with its own answer
             compare(Notifications.model.count, 0, "a normal quit is silent")
             tc.shell.removeApp(app)                          // the compositor drops the window
             wait(100)
@@ -689,13 +683,11 @@ Item {
 
         // ---- the closing screen (T-458) ---------------------------------------------------------
 
-        // Guide, down to Close game, Accept: the game is asked to stop and the closing screen comes up.
+        // Guide, the app's Options menu, Close app: the game is asked to stop and the closing screen comes up.
         function closeGameFromHub() {
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Right)                           // Home | Close game is one row (T-471)
-            verify(find("quickMenuItem_closeGame").focused)
+            tryVerify(() => HubKeys.onFront(tc))
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
         }
 
@@ -960,14 +952,12 @@ Item {
             tryVerify(() => puzzle.activeFocus, 2000, "the newest window is in front")
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
-            compare(find("hubCardTitle").text, "Block Puzzle")
-            // The strip is a ListView: its tiles are made with the next frame, not with the key.
-            tryVerify(() => find("quickMenuItem_to:org.example.Racer"), 2000, "the other running app is listed")
-            const item = find("quickMenuItem_to:org.example.Racer")
-            compare(item.label, "Switch to Turbo Racer")
-            verify(!find("quickMenuItem_to:org.example.Puzzle"), "the app in front is not")
-            keyClick(Qt.Key_Down)                            // Home | Close game
-            keyClick(Qt.Key_Down)                            // the running strip (T-471)
+            compare(HubKeys.frontName(tc), "Block Puzzle")
+            // The rows after the first are made with the next frame, not with the key.
+            tryVerify(() => find("quickMenuItem_app:org.example.Racer"), 2000, "the other running app is listed")
+            const item = find("quickMenuItem_app:org.example.Racer")
+            compare(item.label, "Turbo Racer")
+            keyClick(Qt.Key_Down)
             verify(item.focused)
             keyClick(Qt.Key_Return)
             tryVerify(() => racer.activeFocus, 2000, "Turbo Racer is in front")
@@ -1123,7 +1113,7 @@ Item {
             keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                          // Home
             tryVerify(() => find("homeRow_continue").focused)
@@ -1217,7 +1207,7 @@ Item {
 
             // The Hub over the game: the player looks at the shell, so warnings and errors are drawn too.
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             tryVerify(() => toastTexts().includes("Careful") && toastTexts().includes("Broken"), 2000,
                       "warnings and errors show over the Hub")
             compare(Notifications.pendingCount, 2, "the quick menu over the app keeps the info toasts waiting")
@@ -1284,7 +1274,7 @@ Item {
             tc.shell.focusApp(app)
             tryVerify(() => app.activeFocus, 2000)
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused, 2000)
+            tryVerify(() => HubKeys.onFront(tc), 2000)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/appflow-3-quick-menu-over-app.png")
             keyClick(Qt.Key_VolumeDown)
@@ -1308,7 +1298,7 @@ Item {
             start()
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
-            tryVerify(() => find("quickMenuItem_resume").focused)
+            tryVerify(() => HubKeys.onFront(tc))
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("homePlay").activeFocus, 2000)     // Home as the player left it (RUY-2100)

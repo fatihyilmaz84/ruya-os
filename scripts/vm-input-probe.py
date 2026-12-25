@@ -65,6 +65,7 @@ import argparse
 import errno
 import fcntl
 import glob
+import grp
 import json
 import os
 import pwd
@@ -1512,6 +1513,23 @@ def cmd_mkdev(args):
             os.close(fd)
 
 
+def opens_as(user, node):
+    """Whether `user` can open `node` read-write, and what the open said."""
+    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", "--write", node],
+                         capture_output=True, text=True).stdout.strip()
+    return out == "open ok", out
+
+
+def udev_props(node):
+    out = subprocess.run(["udevadm", "info", "-q", "property", "-n", node], capture_output=True, text=True).stdout
+    return dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+
+
+def journal_since(since, unit="ruya-inputd"):
+    return subprocess.run(["journalctl", "-u", unit, "--since", since, "--no-pager", "-o", "cat"],
+                          capture_output=True, text=True).stdout
+
+
 def cmd_uinput(args):
     """RUY-1063 (06 section 3 rule 1), with the shell UP (the ruya-shell ACL entry could not fail without it):
     /dev/uinput opens for the signed-in profile's user only, for the other after a switch, for neither after a
@@ -1532,23 +1550,11 @@ def cmd_uinput(args):
     def expect(cond, good, wrong):
         ok(good) if cond else bad(wrong)
 
-    def opens(user):
-        out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open",
-                              "--write", "/dev/uinput"], capture_output=True, text=True).stdout.strip()
-        return out == "open ok", out
-
-    def props(node):
-        out = subprocess.run(["udevadm", "info", "-q", "property", "-n", node], capture_output=True, text=True).stdout
-        return dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
-
-    def journal_since(since):
-        return subprocess.run(["journalctl", "-u", "ruya-inputd", "--since", since, "--no-pager", "-o", "cat"],
-                              capture_output=True, text=True).stdout
-
     if not shell_running():
         bad("the shell is not running: the check of the ruya-shell ACL entry would pass on any node")
         return fails
     me, other = args.user, args.other
+    uinput = "/dev/uinput"
     other_profile = other[len("ruya-"):] if other.startswith("ruya-") else other
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     bus = Bus()
@@ -1558,13 +1564,13 @@ def cmd_uinput(args):
         # 1. Criterion 6: the signed-in profile only, the other after a switch, neither when locked.
         expect(bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile]) == "ok", "SetRoute shell me",
                "SetRoute shell me failed")
-        a, b = opens(me), opens(other)
+        a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(a[0] and not b[0], f"/dev/uinput opens for {me}, not for {other} ({b[1]})", f"signed in {me}: {me} {a[1]}, {other} {b[1]}")
         bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", other_profile])
-        a, b = opens(me), opens(other)
+        a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(b[0] and not a[0], f"after the switch /dev/uinput opens for {other}, not for {me}", f"switched: {me} {a[1]}, {other} {b[1]}")
         bus.call(SVC, PATH, IFC, "SetRoute", ["locked", "", "", ""])
-        a, b = opens(me), opens(other)
+        a, b = opens_as(me, uinput), opens_as(other, uinput)
         expect(not a[0] and not b[0], "locked: /dev/uinput opens for neither", f"locked: {me} {a[1]}, {other} {b[1]}")
         owner, named = acl_users("/dev/uinput")
         expect(owner == "ruya-input" and not named, "locked: /dev/uinput is ruya-input's with no named entry",
@@ -1585,7 +1591,7 @@ def cmd_uinput(args):
             subprocess.run(["udevadm", "settle", "--timeout=10"])
             wait_for(lambda: acl_users(node)[1] == [me], 3)
             owner, named = acl_users(node)
-            pr = props(node)
+            pr = udev_props(node)
             tags = udev_tags(node)
             expect(pr.get("RUYA_INPUT_ORIGIN") == "foreign", f"{kind} {sysname}: RUYA_INPUT_ORIGIN=foreign",
                    f"{kind} {sysname}: origin {pr.get('RUYA_INPUT_ORIGIN')!r}")
@@ -1626,8 +1632,8 @@ def cmd_uinput(args):
         subprocess.run(["udevadm", "settle", "--timeout=10"])
         expect(os.path.isfile(f"/run/ruya-input/own/{nav}"), f"the navigation keyboard {nav} has its marker",
                f"no /run/ruya-input/own/{nav}: {os.listdir('/run/ruya-input/own') if os.path.isdir('/run/ruya-input/own') else 'no dir'}")
-        expect(props(nav_node).get("RUYA_INPUT_ORIGIN") == "own" and "uaccess" in udev_tags(nav_node),
-               f"{nav_node}: RUYA_INPUT_ORIGIN=own with the uaccess tag", f"{nav_node}: {props(nav_node).get('RUYA_INPUT_ORIGIN')!r}, tags {sorted(udev_tags(nav_node))}")
+        expect(udev_props(nav_node).get("RUYA_INPUT_ORIGIN") == "own" and "uaccess" in udev_tags(nav_node),
+               f"{nav_node}: RUYA_INPUT_ORIGIN=own with the uaccess tag", f"{nav_node}: {udev_props(nav_node).get('RUYA_INPUT_ORIGIN')!r}, tags {sorted(udev_tags(nav_node))}")
         spid = subprocess.run(["pgrep", "-u", "ruya-shell", "-x", "ruya-shell"], capture_output=True, text=True).stdout.split()
         held_open = spid and wait_for(lambda: any(os.path.realpath(os.path.join(f"/proc/{spid[0]}/fd", f)) == nav_node
                                                    for f in os.listdir(f"/proc/{spid[0]}/fd")), 5)
@@ -1648,9 +1654,9 @@ def cmd_uinput(args):
             bad("no virtual pad in the route app")
             return fails
         subprocess.run(["udevadm", "settle", "--timeout=10"])
-        expect(os.path.isfile(f"/run/ruya-input/own/{vsys}") and props(vnode).get("RUYA_INPUT_ORIGIN") == "own",
+        expect(os.path.isfile(f"/run/ruya-input/own/{vsys}") and udev_props(vnode).get("RUYA_INPUT_ORIGIN") == "own",
                f"the virtual pad {vsys} has its marker and RUYA_INPUT_ORIGIN=own",
-               f"the virtual pad {vsys}: marker {os.path.isfile(f'/run/ruya-input/own/{vsys}')}, origin {props(vnode).get('RUYA_INPUT_ORIGIN')!r}")
+               f"the virtual pad {vsys}: marker {os.path.isfile(f'/run/ruya-input/own/{vsys}')}, origin {udev_props(vnode).get('RUYA_INPUT_ORIGIN')!r}")
     finally:
         for p in held:
             try:
@@ -1663,6 +1669,121 @@ def cmd_uinput(args):
             bus.close()
         if pad:
             pad.close()
+    return fails
+
+
+MATCH_MODULES = ("uhid", "hid_playstation", "hid_nintendo")
+MATCH_OWN, MATCH_ROOT = "RuyaOS Check Own Pad", "RuyaOS Check Root Pad"
+# What a Bluetooth LE pad may call itself: our HID_PHYS on a line of its own.
+MATCH_LE = "RuyaOS Check LE Pad\nHID_PHYS=ruya-input/le"
+MATCH_LOCKED = {"owner": "ruya-input", "acl": ["group::---", "other::---", "user::rw-"], "origin": "own",
+                "tags": [], "libinput": "1"}
+
+
+def match_state(node):
+    """What udev and the ACL say about one node: the parts the rules of RUY-2301 set."""
+    acl = [l for l in subprocess.run(["getfacl", "-pcE", node], capture_output=True, text=True).stdout.splitlines() if l]
+    pr = udev_props(node)
+    return {"owner": acl_users(node)[0], "acl": sorted(acl), "origin": pr.get("RUYA_INPUT_ORIGIN", ""),
+            "tags": sorted(udev_tags(node) & {"uaccess", "power-switch"}), "libinput": pr.get("LIBINPUT_IGNORE_DEVICE", "")}
+
+
+def uhid_node():
+    """Owner, group, mode and named ACL entries of /dev/uhid, and who else is in its group."""
+    st = os.stat("/dev/uhid")
+    group = grp.getgrgid(st.st_gid)
+    others = sorted(set(group.gr_mem) | {p.pw_name for p in pwd.getpwall() if p.pw_gid == st.st_gid} - {"ruya-input"})
+    return {"owner": pwd.getpwuid(st.st_uid).pw_name, "group": group.gr_name, "mode": oct(st.st_mode & 0o777),
+            "named": acl_users("/dev/uhid")[1], "others in the group": others}
+
+
+def uhid_stand_in(*args, **kw):
+    try:
+        import vm_uhid_pad
+    except ImportError:
+        sys.exit("vm_uhid_pad.py is missing: copy it next to vm-input-probe.py (RUY-2301)")
+    return vm_uhid_pad.StandIn(*args, **kw)
+
+
+def cmd_match(args):
+    """RUY-2301 (06 section 3), with the shell UP: /dev/uhid is root:ruya-input 0660 and opens for ruya-input
+    only, the drivers of the matched pads are loaded, and every node (pad, motion, touchpad, headset jack,
+    mouse, hidraw) of a USB DualSense made through it with HID_PHYS ruya-input/... is ruya-input's, 0600, own,
+    untagged, at add and after a change; no profile and not the shell opens one, ruya-inputd does not read it
+    and logind does not watch it. Two pads show that this can fail: root's USB one with another phys, and one
+    as bluetoothd makes it whose name spells our phys, are hardware and ruya-inputd reads them."""
+    fails = 0
+
+    def expect(cond, good, wrong):
+        nonlocal fails
+        fails += 0 if cond else 1
+        print(f"PASS: {good}" if cond else f"FAIL: {wrong}", flush=True)
+
+    if not shell_running():
+        expect(False, "", "the shell is not running: the checks of its ACL entry and of logind's would pass on any node")
+        return fails
+    for m in MATCH_MODULES:
+        expect(os.path.isdir(f"/sys/module/{m}"), f"module {m} is loaded", f"module {m} is not loaded (modules-load.d/ruyaos-input.conf)")
+    have = uhid_node()
+    want = {"owner": "root", "group": "ruya-input", "mode": "0o660", "named": [], "others in the group": []}
+    expect(have == want, "/dev/uhid is root:ruya-input 0660, no named entry, nobody else in the group", f"/dev/uhid: {have}")
+    for user, may in (("ruya-input", True), (args.user, False), (args.other, False), ("ruya-shell", False)):
+        got, said = opens_as(user, "/dev/uhid")
+        expect(got == may, f"{user} {'opens' if may else 'cannot open'} /dev/uhid", f"{user} on /dev/uhid: {said!r}")
+
+    since = time.strftime("%Y-%m-%d %H:%M:%S")
+    held = []
+
+    def make(phys, mac, bus, name):
+        pad = uhid_stand_in(phys, mac, bus, name)
+        held.append(pad)
+        # The driver's four input devices (Bluetooth: no headset jack), hidraw, and what mousedev adds.
+        n = 5 if bus == "usb" else 4
+        made = wait_for(lambda: len([k for _, k in pad.nodes() if k != "mouse"]) >= n, 10)
+        subprocess.run(["udevadm", "settle", "--timeout=10"])
+        nodes = pad.nodes()
+        expect(made, f"{name!r}: the kernel's driver made its nodes ({len(nodes)})", f"{name!r}: only {nodes}")
+        return nodes
+
+    try:
+        own = make("ruya-input/check", "02:52:59:23:01:01", "usb", MATCH_OWN)
+        for action in ("add", "change"):
+            if action == "change":
+                for node, _ in own:
+                    subprocess.run(["udevadm", "trigger", "--action=change", f"--name-match={node}"])
+                subprocess.run(["udevadm", "settle", "--timeout=10"])
+            for node, name in own:
+                state = match_state(node)
+                expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, untagged", f"{action}: {node} ({name}): {state}")
+        for user in (args.user, args.other, "ruya-shell"):
+            opened = [node for node, _ in own if opens_as(user, node)[0]]
+            expect(own and not opened, f"{user} opens no node of our pad", f"{user} opens {opened or 'nothing, but there was no node'}")
+
+        hardware = [(MATCH_ROOT, "trusted", make("vm-check/uhid0", "02:52:59:23:01:02", "usb", MATCH_ROOT)),
+                    (MATCH_LE, "", make("02:00:00:00:00:01", "02:52:59:23:01:03", "bt", MATCH_LE))]
+
+        def listed():
+            return [d.get("name", "") for d in (devices() or [])]
+
+        for name, origin, nodes in hardware:
+            node = next((n for n, _ in nodes if n.startswith("/dev/input/event")), None)  # the driver makes the pad first
+            if not node:
+                continue
+            state = match_state(node)
+            expect(state["origin"] == origin and state["tags"] == ["uaccess"] and "user:ruya-input:rw-" in state["acl"],
+                   f"{name!r} is hardware (origin {origin!r}, uaccess, ruya-input's entry)", f"{name!r}: {state}")
+            word = name.split("\n")[0]
+            expect(wait_for(lambda: any(word in n for n in listed()), 6), f"ruya-inputd reads {name!r}", f"ListDevices has no {name!r}: {listed()}")
+        # Both stand-ins were read, so the scanner has been by: ours must not be among them.
+        expect(MATCH_OWN not in " ".join(listed()) and f"using {MATCH_OWN}" not in journal_since(since),
+               "ruya-inputd did not read our pad", f"ruya-inputd reads our pad: {listed()}")
+        watched = [n for n, _ in own if f"Watching system buttons on {n} " in journal_since(since, "systemd-logind")]
+        expect(not watched, "logind watches no node of our pad for a power key", f"logind watches {watched}")
+    finally:
+        for pad in held:
+            pad.close()
+    left = wait_for(lambda: not [p for p in held if p.nodes()], 5)
+    expect(left, "the nodes are gone with their maker", f"nodes left: {[p.nodes() for p in held]}")
     return fails
 
 
@@ -2436,6 +2557,9 @@ def main():
     ui.add_argument("--user", required=True)
     ui.add_argument("--profile", required=True)
     ui.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
+    ma = sub.add_parser("match")
+    ma.add_argument("--user", required=True)
+    ma.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
     sub.add_parser("restart")
     p = sub.add_parser("pad")
     p.add_argument("seconds", type=float)
@@ -2522,6 +2646,8 @@ def main():
         sys.exit(1 if cmd_nodes(args) else 0)
     if args.cmd == "uinput":
         sys.exit(1 if cmd_uinput(args) else 0)
+    if args.cmd == "match":
+        sys.exit(1 if cmd_match(args) else 0)
     if args.cmd == "hold":
         sys.exit(1 if cmd_hold(args) else 0)
     if args.cmd == "owner":

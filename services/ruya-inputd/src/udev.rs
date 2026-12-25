@@ -13,8 +13,8 @@ pub struct UdevEvent {
     pub devpath: String,
     /// `/dev/input/event17` (absent on the input device itself)
     pub devname: String,
-    /// `RUYA_INPUT_ORIGIN` (the udev rules' verdict on a parentless device: `own`, `trusted`,
-    /// `foreign`; "" for hardware).
+    /// `RUYA_INPUT_ORIGIN` (the udev rules' verdict on a parentless device or a uhid one on the USB
+    /// bus: `own`, `trusted`, `foreign`; "" for hardware).
     pub origin: String,
 }
 

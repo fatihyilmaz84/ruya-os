@@ -1420,7 +1420,7 @@ Item {
             compare([tc.shell.quickMenuApp.title, tc.shell.quickMenuApp.appId], ["Ashen Odyssey", tc.emu])
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            compare(find("hubCardTitle").text, "Ashen Odyssey", "the Hub names the game")
+            compare(HubKeys.frontName(tc), "Ashen Odyssey", "the Hub names the game")
             find("systemPanel").open = false
             tryVerify(() => app.activeFocus, 2000)
             sendHome(app)
@@ -1433,7 +1433,7 @@ Item {
             compare(hintWords(), "Resume,Options,Sections")
             compare(tc.shell.gameRows(tc.rom).map(r => r.id), ["resume", "close", "details", "gameOptions", "activity", "pin", "hide"])
             compare([tc.second, emulator].map(i => tc.shell.gameRows(i)[0].id), ["play", "play"])
-            compare(tc.shell.quickMenuOthers.map(o => o.title), ["Ashen Odyssey"], "the Hub's strip")
+            compare(tc.shell.hubApps.filter(a => !a.front).map(o => o.title), ["Ashen Odyssey"], "the Hub's rows")
 
             tc.shell.openSection("games")
             const grid = find("gamesGrid")

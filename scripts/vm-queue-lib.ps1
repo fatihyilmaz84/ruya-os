@@ -196,6 +196,20 @@ function Get-QueueOrderWarnings([string[]]$Checks, [string]$ScriptsDir) {
     return $warn.ToArray()
 }
 
+# What is wrong with a queue that leaves the app of `vm-session-check.sh display` running (RUY-2308), or $null. The mode
+# keeps its window open for a screenshot and `display-clean` ends it: any check in between meets an app that has the
+# focus and the pads, and fails for it. $Checks in the order they run (Get-QueueOrder).
+function Get-QueueDisplayProblem([string[]]$Checks) {
+    $names = @($Checks | ForEach-Object { (@($_ -split "\s+" | Where-Object { $_ }) -join " ") })
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        if ($names[$i] -ne "vm-session-check.sh display") { continue }
+        if ($i + 1 -lt $names.Count -and $names[$i + 1] -eq "vm-session-check.sh display-clean") { continue }
+        $next = if ($i + 1 -lt $names.Count) { "'$($names[$i + 1])' would run with its app in front" } else { "its app would stay" }
+        return "'vm-session-check.sh display' without 'vm-session-check.sh display-clean' right after it: $next. Add it there, or give -KeepDisplay when the checks after it need that app installed"
+    }
+    return $null
+}
+
 # What a script dispatches (the lint's side of the `# modes:` line; the queue never guesses):
 # @{ modes = <sorted modes>; default = <the mode a bare call runs, or $null>; unreadable = <lines it could not read> }.
 #

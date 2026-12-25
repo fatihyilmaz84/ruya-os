@@ -6,7 +6,7 @@ import "HubKeys.js" as HubKeys
 // A window finds its running game by its process, not by the app id it gives itself (T-459,
 // 02 §1.5, §1.6): a pygame game's window calls itself "python3.12", so the shell asks
 // Session1.InstanceOfPid for the client's pid and the window record takes that instance. The Hub's
-// title, Close game, the Running card, Resume, "Switch to" and the pause all go by it; with no
+// title, Close app, the Running card, Resume, "Switch to" and the pause all go by it; with no
 // instance at all, Close says it could not close the game instead of going Home silently. The mock
 // Session gives every launched instance a made-up pid (mockPidOf). Signs in as "Ada" (p2).
 Item {
@@ -154,13 +154,13 @@ Item {
             start()
             const run = playRacer()
             openHub()
-            compare(find("hubCardTitle").text, tc.shell.titleOfApp("org.example.Racer"),
+            compare(HubKeys.frontName(tc), tc.shell.titleOfApp("org.example.Racer"),
                     "the Hub's title is the game's, not python3.12")
-            verify(find("hubCardTitle").text !== "python3.12")
+            verify(HubKeys.frontName(tc) !== "python3.12")
             compare(tc.shell.quickMenuApp.instance, run.instance)
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub pauses the game")
             compare(Session.mockCalls(), ["freeze " + run.instance])
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance, "stop " + run.instance])
@@ -201,10 +201,10 @@ Item {
             tryVerify(() => windowRecord(puzzle).instance === puzzleInstance)
 
             openHub()
-            compare(tc.shell.quickMenuOthers.map(o => o.appId), ["org.example.Racer"],
+            compare(tc.shell.hubApps.filter(a => !a.front).map(o => o.appId), ["org.example.Racer"],
                     "the other window is named by its instance's app")
-            compare(tc.shell.quickMenuOthers[0].title, tc.shell.titleOfApp("org.example.Racer"))
-            HubKeys.goTo(tc, "to:org.example.Racer")
+            compare(tc.shell.hubApps.filter(a => !a.front)[0].title, tc.shell.titleOfApp("org.example.Racer"))
+            HubKeys.goTo(tc, "app:org.example.Racer")
             keyClick(Qt.Key_Return)
             tryVerify(() => racer.app.activeFocus, 2000, "Turbo Racer is in front")
             compare(tc.shell.quickMenuApp.instance, racer.instance)
@@ -222,13 +222,13 @@ Item {
             compare(Session.running.length, 0)
             openHub()
             compare(tc.shell.quickMenuApp.instance, "")
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             compare(Notifications.model.get(0).kind, "warning")
             verify(find("systemPanel").open, "the Hub stays open: no silent Home")
             verify(tc.shell.appOpen)
-            verify(find("quickMenuItem_closeGame").focused, "the focus stays on Close game")
+            verify(HubKeys.onFront(tc), "the focus is back on the app's row")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
         }
 
@@ -264,11 +264,11 @@ Item {
             const puzzle = launchBare("org.example.Puzzle")
             unmappedWindow()
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             verify(find("systemPanel").open, "the Hub stays open")
-            verify(find("quickMenuItem_closeGame").focused, "the focus stays on Close game")
+            verify(HubKeys.onFront(tc), "the focus is back on the app's row")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [], "no game was stopped")
             verify(recordOf(racer) !== undefined && recordOf(puzzle) !== undefined)
         }
@@ -280,7 +280,7 @@ Item {
             unmappedWindow({ pid: 99998, appId: "superfluous-returnz" })
             unmappedWindow()
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000)
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
@@ -297,7 +297,7 @@ Item {
             tryVerify(() => windowRecord(other).instance === puzzle)
             unmappedWindow()
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), ["stop " + racer])
@@ -315,7 +315,7 @@ Item {
             tryVerify(() => app.activeFocus, 2000)
             verify(windowRecord(app).pending, "the answer is on its way")
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             verify(find("systemPanel").open, "nothing happens before the answer")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
@@ -348,7 +348,7 @@ Item {
             tc.shell.addApp(app, "p2")
             tryVerify(() => app.activeFocus, 2000)
             openHub()
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Could not close the running app"), 2000)
             verify(find("systemPanel").open)
@@ -368,7 +368,7 @@ Item {
             compare(windowRecord(app).instance, "")
             openHub()
             compare(tc.shell.quickMenuApp.instance, instance, "the lone game no other window claims is the window's (T-467)")
-            HubKeys.goTo(tc, "closeGame")
+            HubKeys.toClose(tc)
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
             verify(Session.mockCalls().includes("stop " + instance))

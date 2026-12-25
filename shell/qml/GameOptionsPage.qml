@@ -4,7 +4,7 @@ import RuyaShell
 
 // A game's options (RUY-1415, RUY-1684; 04 §5.6, the RUY-838 comment "Design: Play with"; 02 §1.8): a Settings sub-page
 // like CompatibilityPage, opened with params { id } (a Library item id) by the game page's gear and by the card's
-// Options menu ("Game options"), for every item GameOptions.has(): its rows are GameOptions' rules.
+// Options menu ("App options"), for every item GameOptions.has(): its rows are GameOptions' rules.
 //  - Play with (which program or copy starts the game); Accept opens the picker (PlayWithPicker, built on its first
 //    opening):
 //     - a ROM game: which app; value and detail follow Library1's answer (PlayWithState). No candidate: "None
@@ -130,7 +130,7 @@ Page {
             label: qsTr("Play with")
             value: page.isRom ? page.playWith.value : InstallationText.label(InstallationText.preferredOf(page.installationList) ?? {})
             detail: page.isRom ? page.playWith.detail
-                  : qsTr("%n installations", "Game options: how many installations the game has", page.installationList.length)
+                  : qsTr("%n installations", "App options: how many installations the game has", page.installationList.length)
             hints: page.canPick ? [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
                  : page.canFind ? [{ action: "accept", text: qsTr("Open") }, { action: "back", text: qsTr("Back") }]
                  : page.backOnlyHints

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 
 // Who drives the UI (RUY-38, ADR-017 points 2 and 9, 06 §11.3), through the Shell and the mock
 // service, which keeps ruya-inputd's rule (routing.rs `navigates`): before a sign-in every pad
@@ -8,7 +9,7 @@ import RuyaShell
 // is a ForeignInput and moves nothing; Input.setNavigator gives one pad the UI (the pad of "Who's
 // playing?", RUY-122) and player 1's pad does nothing meanwhile, Guide included. Player 1's pad lost
 // over a game (its seat held, RUY-627) opens the Hub, which pauses the game; the pad back drives it
-// and Accept on the game card resumes. Over Home nothing opens. Since RUY-122 (the seat gate on) an
+// and Accept on the game's row resumes. Over Home nothing opens. Since RUY-122 (the seat gate on) an
 // unseated pad's press opens "Who's playing?" (tst_whos_playing.qml has the prompt itself), and a seat 1
 // without a pad gets one only through it. Pads are driven with Input.mockPadButton (the service's keys
 // on "RuyaOS Navigation"), the keyboard with keyClick.
@@ -262,21 +263,21 @@ Item {
             compare(record.id, host.xbox)
             Input.mockRemoveDevice(host.xbox)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub opens")
-            verify(find("quickMenuItem_resume").focused, "the focus is on the game card")
+            verify(HubKeys.onFront(tc), "the focus is on the game's row")
             tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the Hub's pause froze the game")
             compare(Session.mockCalls(), ["freeze " + run.instance])
             // The keyboard navigates meanwhile; no other pad does.
             keyClick(Qt.Key_Down)
-            verify(!find("quickMenuItem_resume").focused)
+            verify(!HubKeys.onFront(tc))
             keyClick(Qt.Key_Up)
-            verify(find("quickMenuItem_resume").focused)
+            verify(HubKeys.onFront(tc))
             Input.mockPadButton(host.dualSense, "south")
             tryVerify(() => find("whosPlaying").shown, 2000, "an unseated pad does not resume: it asks")
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !find("whosPlaying").shown && find("quickMenuItem_resume").focused, 2000,
-                      "Not now: back to the Hub's game card")
+            tryVerify(() => !find("whosPlaying").shown && HubKeys.onFront(tc), 2000,
+                      "Not now: back to the game's row in the Hub")
             verify(find("systemPanel").open)
-            // The pad is back within the hold: it drives the Hub, Accept on the game card resumes.
+            // The pad is back within the hold: it drives the Hub, Accept on the game's row resumes.
             Input.mockAddDevice(record)
             tryVerify(() => Input.players.length === 1 && Input.players[0].held === false, 2000, "the seat is the pad's again")
             Input.mockPadButton(host.xbox, "south")
@@ -291,7 +292,7 @@ Item {
             const run = playRacer()
             Input.mockRemoveDevice(host.xbox)
             tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
-            verify(find("quickMenuItem_resume").focused)
+            verify(HubKeys.onFront(tc))
             keyClick(Qt.Key_Escape)
             tryVerify(() => run.app.activeFocus && !find("systemPanel").open, 2000, "Back resumes the game")
         }
@@ -320,7 +321,7 @@ Item {
 
         // Player 1's pad does not come back within the hold, so the Hub it opened would freeze the game for
         // good without a keyboard: another pad's press opens the prompt over the Hub, Ada's card (no PIN, no Move)
-        // makes it player 1 (the prompt closes back to the Hub), and its Accept on the game card resumes.
+        // makes it player 1 (the prompt closes back to the Hub), and its Accept on the game's row resumes.
         function test_after_the_hold_another_pad_joins_as_player_1_and_resumes_the_game() {
             signInWithXbox()
             const run = playRacer()
@@ -336,7 +337,7 @@ Item {
             compare(find("whosPlayingCards").currentIndex, 1, "Ada, player 1 without a pad, first")
             Input.mockPadButton(host.dualSense, "south")          // Ada: no PIN, no Move
             tryVerify(() => Input.players[0].device_id === host.dualSense, 2000, "the DualSense is player 1")
-            tryVerify(() => !find("whosPlaying").shown && find("quickMenuItem_resume").focused, 2000, "back to the Hub")
+            tryVerify(() => !find("whosPlaying").shown && HubKeys.onFront(tc), 2000, "back to the Hub")
             Input.mockPadButton(host.dualSense, "south")
             tryVerify(() => run.app.activeFocus && !find("systemPanel").open, 2000, "the DualSense resumes the game")
             tryVerify(() => Session.mockCalls().length === 2, 2000)

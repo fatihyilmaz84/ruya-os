@@ -33,7 +33,7 @@
 # through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime decoded the picture for its card. A picture the runtime
 # cannot read says `it is no webp picture` there, and that line is the FAIL. The picture on the screen is not looked at.
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_walk.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh scripts/lib/vm-artwork.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
 set -u
@@ -192,7 +192,7 @@ check_rom_manager_art() {
     wait_for "$mg_wait" rm_logged "ruya-apphost: " || { bad "nothing of the app's host in its log $mg_wait s after the launch"; return; }
     until rm_art_said || [ "$n" -ge 2 ]; do
         n=$((n + 1))
-        python3 "$rm_inject" return >/dev/null 2>&1 || { bad "the key could not be injected (is /dev/uinput there?)"; return; }
+        out="$(python3 "$rm_inject" --since "$t0" 'return@app:.*' 2>&1)" || { bad "the key was not pressed: $out"; return; }
         wait_for "$rm_art_wait" rm_art_said
     done
     rm_logged "$rm_cover_read" && ok "the app decoded the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \

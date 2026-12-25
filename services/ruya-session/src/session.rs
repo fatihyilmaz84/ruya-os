@@ -27,8 +27,8 @@ use crate::directory::ProfileDirectory;
 use crate::rom_play::PlayChoice;
 use crate::saves_runs::Trigger as SavesTrigger;
 use crate::spawner::{
-    app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, StopBy,
-    UnitEvent,
+    app_env, unit_app_id, with_pulse_server, AdoptLister, KillOutcome, Listing, ScopeLister,
+    Spawner, StopBy, UnitEvent,
 };
 use crate::steam_tool::{steam_run_url, STEAM_APP_ID};
 use async_channel::Sender;
@@ -348,7 +348,7 @@ impl SaveWait {
 /// Which stop `stop_tree` makes (RUY-1099).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StopKind {
-    /// `Stop` (Close game): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
+    /// `Stop` (Close app): the save wait, then the SIGTERM and the whole `STOP_GRACE`.
     Close,
     /// `stop_all` (power off): the save wait counts inside `STOP_GRACE`, so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
@@ -484,6 +484,8 @@ pub struct Session<S, D> {
     frozen_changes: Vec<FrozenChange>,
     /// Entries into `stopping` not yet taken by the adapter (`take_stopping`).
     stopping: Vec<StoppingNotice>,
+    /// The kills of `kill` not yet taken by the adapter (`take_kills`).
+    kills: Vec<KillOutcome>,
     /// The last sound request per profile user (`app_audio`: frozen apps, running apps), kept
     /// while it has a frozen app (T-466).
     audio_sent: HashMap<String, (Vec<String>, Vec<String>)>,
@@ -519,6 +521,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             instances: Vec::new(),
             frozen_changes: Vec::new(),
             stopping: Vec::new(),
+            kills: Vec::new(),
             audio_sent: HashMap::new(),
             last_active: None,
             adopted_all: true,
@@ -1074,7 +1077,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     }
 
     /// `stop` (`StopKind::Close`) or the stop of `stop_all` (`StopKind::PowerOff`: the grace
-    /// counts from the `Stopping`, also for an instance whose Close game still waits for its save, or
+    /// counts from the `Stopping`, also for an instance whose Close app still waits for its save, or
     /// whose own wait settled while a child of it still waits).
     fn stop_tree(&mut self, instance: &str, clock: impl Clock, kind: StopKind) -> Status {
         let Some(at) = self.instances.iter().position(|i| i.unit == instance) else {
@@ -1250,7 +1253,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// Returns each instance asked, with the outcome; an app already stopping is `Ok` and keeps
     /// its grace. With `with_lifecycle` (RUY-1099) each one gets the save wait of `stop`, all at
     /// once, but its grace counts from its `Stopping`: the save window is part of `STOP_GRACE`
-    /// (an instance whose Close game still waits for its save too), so the bound of
+    /// (an instance whose Close app still waits for its save too), so the bound of
     /// `shutdown::STOP_ALL_WAIT` holds.
     pub fn stop_all(&mut self, clock: impl Clock + Copy) -> Vec<(String, Status)> {
         let units: Vec<String> = self.instances.iter().map(|i| i.unit.clone()).collect();
@@ -1270,8 +1273,9 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
 
     /// Ends the app at once (RUY-736, the closing screen's Force quit): SIGKILL to the unit, if it
     /// is still loaded, and every scope of the app (`Spawner::kill`). A starting, running, stopping
-    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check); a
-    /// frozen one is not thawed (the kill ends it anyway). The instance is then stopping and its end
+    /// or frozen app of the signed-in profile (`active`; `None` in development mode, no check). The
+    /// kill itself thaws a frozen one first (`Spawner::kill`, ADR-052 point 6), and that thaw is not
+    /// announced: `AppExited` is its only signal. The instance is then stopping and its end
     /// is "killed". `tick` sends no second kill for it; a second `kill` does. `clock` gives the
     /// start of the stop for an app that was not stopping yet.
     ///
@@ -1307,9 +1311,12 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// The kill of the one instance at `at`.
     fn kill_at(&mut self, at: usize, clock: impl Clock) -> Status {
         let inst = &mut self.instances[at];
-        if let Err(err) = self.spawner.kill(&inst.unit) {
-            eprintln!("ruya-session: killing {} failed: {err}", inst.unit);
-            return Status::Failed;
+        match self.spawner.kill(&inst.unit) {
+            Ok(outcome) => self.kills.push(outcome),
+            Err(err) => {
+                eprintln!("ruya-session: killing {} failed: {err}", inst.unit);
+                return Status::Failed;
+            }
         }
         eprintln!("ruya-session: killing {} (Kill)", inst.unit);
         if inst.reclaim == Reclaim::Sent {
@@ -1649,6 +1656,13 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         std::mem::take(&mut self.stopping)
     }
 
+    /// How the kills that `kill` sent since the last call go, its children's included: the adapter
+    /// waits for them without the session lock and answers "failed" when one did not work
+    /// (`spawner::all_killed`, RUY-2311).
+    pub fn take_kills(&mut self) -> Vec<KillOutcome> {
+        std::mem::take(&mut self.kills)
+    }
+
     /// The listing of the running app units as a closure for the caller to run without the
     /// session lock (RUY-621): `loginctl` and a `systemctl` per profile may take seconds, and a
     /// `Session1` call must not wait for them. `adopt_listed` takes its result.
@@ -1852,7 +1866,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     // start, so no `Started` follows it and this is never reached then. The grace
                     // stays counted from the first Stop (`stop_asked`).
                     let sent = if inst.kill_sent {
-                        Some(("killing", self.spawner.kill(&inst.unit)))
+                        Some(("killing", self.spawner.kill(&inst.unit).map(|_| ())))
                     } else if inst.stop_asked.is_some() {
                         Some(("stopping", self.spawner.stop(&inst.unit, inst.stop_by)))
                     } else {
@@ -1915,7 +1929,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// frozen again (`freeze_at`). When it or a child of it is frozen, app-run cannot reap the
     /// dead game and end, so the unit is thawed (the unit and the app's remaining own scopes), a
     /// reclaim still running cancelled first as in `thaw_one`; a failed thaw is followed by a kill
-    /// (cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
+    /// (which tries the thaw once more; cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
     /// reported as usual ("killed" for a signal, "crashed" for a non-zero exit). Nothing is
     /// announced here: no `FrozenChange`, no `Resume`; the app's end is its only signal. This
     /// thaw is not a Thaw call: the sleep does not gate it. An unknown or ended unit, and a second
@@ -4258,11 +4272,18 @@ mod tests {
         assert_eq!(s.freeze(&unit, Some("p1"), Instant::now()), Status::Ok);
         let calls = s.spawner.calls().len();
         assert_eq!(s.kill(&unit, Some("p1"), Instant::now()), Status::Ok);
-        // Not thawed first: the kill ends a frozen process anyway.
+        // The kill thaws by itself (`spawner::thaw_and_kill`), and that thaw is not announced.
         assert_eq!(
             s.spawner.calls()[calls..],
             [format!("kill {unit}")],
             "only the kill"
+        );
+        assert_eq!(
+            s.take_frozen_changes()
+                .iter()
+                .map(|c| c.frozen)
+                .collect::<Vec<_>>(),
+            [true]
         );
         assert_eq!(s.list()[0].state, State::Stopping);
         // A second Kill sends it again.
@@ -4647,6 +4668,24 @@ mod tests {
         );
         // Both ends are "killed".
         assert_eq!(reason(s.on_event(exited(&child, 0, false))), (0, "killed"));
+    }
+
+    #[test]
+    fn the_kill_of_a_parent_fails_when_that_of_its_child_does() {
+        // RUY-2311: the parent's own kill comes last and works; the game may still live.
+        let all_killed = |s: &mut Session<FakeSpawner, ProfileSnapshot>, unit: &str| {
+            assert_eq!(s.kill(unit, Some("p1"), Instant::now()), Status::Ok);
+            let kills = s.take_kills();
+            (
+                kills.len(),
+                futures_lite::future::block_on(crate::spawner::all_killed(kills)),
+            )
+        };
+        let (mut s, steam, _) = steam_with_game(FakeSpawner::new());
+        assert_eq!(all_killed(&mut s, &steam), (2, true));
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new());
+        s.spawner = s.spawner.observer().failing_kill_later(&child);
+        assert_eq!(all_killed(&mut s, &steam), (2, false));
     }
 
     #[test]
@@ -5617,7 +5656,7 @@ mod tests {
         let t1 = t0 + Duration::from_secs(3);
         s.tick(t1 - Duration::from_millis(1));
         assert!(!s.spawner.calls().contains(&format!("stop {unit}")));
-        // Settled: the SIGTERM, and Close game's whole grace starts now.
+        // Settled: the SIGTERM, and Close app's whole grace starts now.
         assert_eq!(s.saved(&unit, t1), Status::Ok);
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance, "settled once");
@@ -5724,7 +5763,7 @@ mod tests {
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         // The answer that comes late changes nothing.
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance);
-        // Close game: the whole grace from the SIGTERM.
+        // Close app: the whole grace from the SIGTERM.
         killed_at(&mut s, &unit, t1 + STOP_GRACE);
     }
 

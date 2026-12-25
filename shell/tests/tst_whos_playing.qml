@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "HubKeys.js" as HubKeys
 import "SettingsNav.js" as SettingsNav
 
 // "Who's playing?" for a new controller (RUY-122, ADR-017 points 2-3 and 6, 02 §1.9), through the Shell
@@ -365,7 +366,7 @@ Item {
             keyClick(Qt.Key_Escape)                                 // Not now
             tryVerify(() => !prompt().shown && find("systemPanel").open && find("systemActions").activeFocus, 2000,
                       "the lost-pad Hub opens with the focus")
-            verify(find("quickMenuItem_resume").focused)
+            verify(HubKeys.onFront(tc))
             wait(50)
             compare(Session.mockCalls(), ["freeze " + run.instance], "frozen throughout, no Thaw")
             compare(run.app.keysSeen, 0)

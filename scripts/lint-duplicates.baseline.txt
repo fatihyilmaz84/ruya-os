@@ -1,7 +1,6 @@
 # Pairs of files that share MinTokens=80 or more tokens (lint-duplicates.ps1, RUY-889). Each line is debt:
 # share the code and delete the line. Never add a line to get a new copy through; the baseline only shrinks.
 # fileA | fileB | duplicated tokens   # reason
-scripts/dell-glass-check.sh | scripts/dell-hub-check.sh | 104  # debt
 scripts/vm-boot-shots.ps1 | scripts/vm-lib.ps1 | 93  # debt
 scripts/vm-devices-check.sh | scripts/vm-storage-check.sh | 114  # debt
 scripts/vm-goto.ps1 | scripts/vm-screenshot.ps1 | 82  # debt

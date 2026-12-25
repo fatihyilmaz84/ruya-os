@@ -952,7 +952,7 @@ Item {
             const u = data.u
             const header = makeHeader({ u: u })
             header.actions = [{ key: "play", text: "Play", primary: true, name: "hdrPlay" },
-                              { key: "options", text: "Game options", icon: "settings", name: "hdrGear" }]
+                              { key: "options", text: "App options", icon: "settings", name: "hdrGear" }]
             const play = header.actionItems()[0]
             const gear = header.actionItems()[1]
             compare(gear.objectName, "hdrGear")
@@ -961,7 +961,7 @@ Item {
             fuzzyCompare(gear.height, Theme.rowHeight * u, 0.01)
             tryVerify(() => Math.abs(gear.x - (play.width + Theme.spaceM * u)) < 0.01, 2000, "spaceM after Play")
             verify(!findChild(gear, "buttonLabel").visible)
-            compare(gear.Accessible.name, "Game options")
+            compare(gear.Accessible.name, "App options")
             gear.forceActiveFocus()
             tryVerify(() => gear.activeFocus)
             verify(findChild(gear, "buttonIcon").filled)
