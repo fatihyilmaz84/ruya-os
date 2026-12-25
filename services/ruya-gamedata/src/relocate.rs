@@ -500,27 +500,20 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         // Nobody settles a drive from here on but this job.
         drop(guard);
         let mut ended = stopped;
-        let mut is_known = true;
         if !matches!(ended, Some(Ended::Failed(_))) {
             match self.place(batch) {
                 Err(lost) => ended = Some(Ended::Failed(lost.code())),
                 Ok(()) => {
                     self.judge_sources(batch);
-                    let switched = self.switch(batch);
-                    is_known = switched != Switched::Unknown;
-                    match switched {
+                    match self.switch(batch) {
                         Switched::Done => {}
                         Switched::Cancelled => ended = Some(Ended::Cancelled),
-                        Switched::NotWritten | Switched::Unknown => {
+                        Switched::NotWritten => {
                             ended = Some(Ended::Failed(REASON_COLLECTION));
                         }
                     }
                 }
             }
-        }
-        if !is_known {
-            // The file may name either place: both copies and the plan stay for the next start.
-            return ended;
         }
         let news = self.settle(batch, &ids);
         drop(placing);
@@ -660,14 +653,15 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
             }
             IndexWrite::Unknown(why) => {
                 eprintln!("ruya-gamedata: a move: {why}; both copies are left to the next start");
-                Switched::Unknown
+                Switched::NotWritten
             }
         }
     }
 
     /// Steps 7 and 8, and the way back of what did not move: every planned set of `batch` (`ids`) is put
     /// where the index says, first at the sources, then at the target. What cannot be done now stays planned.
-    /// The news of the drives' presence, to be told once the locks are let go.
+    /// While nobody knows what the index file has (`Shared::index_is_sure`) that is all of it: both copies stay for
+    /// the next start. The news of the drives' presence, to be told once the locks are let go.
     fn settle(&mut self, batch: &[Planned], ids: &[String]) -> Vec<crate::locations::News> {
         let mut sides: Vec<(Option<(String, Mounted)>, Vec<String>)> = Vec::new();
         let sources: BTreeSet<Option<&str>> = batch.iter().map(|s| s.entry.place()).collect();
@@ -889,9 +883,8 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
 enum Switched {
     /// Written, or there was nothing to write.
     Done,
+    /// Or nobody knows whether it was.
     NotWritten,
-    /// Nobody knows.
-    Unknown,
     Cancelled,
 }
 
@@ -1873,6 +1866,19 @@ mod tests {
                 b.attach();
                 b.whole(&what);
                 assert_eq!(b.w.reread().get(&headed).unwrap().system, "psx");
+
+                // One without a header has the same files under the other system.
+                let mut b = Bench::at(from);
+                let small = b.small.clone();
+                let (_, told) = b.run_with(&[&headed, &small], to, &|with, n, _| {
+                    if n == at {
+                        assert_eq!(with.file(&small, "psx"), [small.clone()]);
+                    }
+                });
+                let why = (small.clone(), "changed", String::new());
+                assert_eq!(refused(&told), [why], "{what}");
+                b.attach();
+                assert_eq!(b.whole(&what)[&headed].as_deref(), to);
 
                 let mut b = Bench::at(from);
                 let known = row(b"the dump", "A row's title", "Europe");
