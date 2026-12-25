@@ -285,10 +285,10 @@ void DBusGameDataBackend::addLocation(quint64 call, const QString &volume, const
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("AddLocation"));
     msg << volume << owner << QVariantMap();
-    // (s, s, s): the location, and a job that is always "" (it adds a new or an empty folder only).
     ask(m_bus, this, msg, 3, [this, call](const QString &status, const QDBusMessage &reply) {
-        emit addLocationFinished(call, status,
-                                 status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+        const bool added = status == QLatin1String("ok");
+        emit addLocationFinished(call, status, added ? reply.arguments().at(1).toString() : QString(),
+                                 added ? reply.arguments().at(2).toString() : QString());
     }, AddLocationListMs + DriveFlushMs);
 }
 

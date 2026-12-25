@@ -29,6 +29,7 @@ pub mod art;
 pub mod art_folder;
 pub mod changes;
 pub mod check;
+pub mod check_job;
 pub mod collection;
 pub mod covers;
 pub mod dbus;

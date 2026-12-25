@@ -44,8 +44,8 @@ Item {
         function ask(method, ...args) {
             let reply = null
             let call = -1
-            const done = (n, status, value) => { if (n === call) reply = [status, value] }
-            const answered = { listLocations: "locationsFinished" }[method] ?? method + "Finished"
+            const done = (n, ...answer) => { if (n === call) reply = answer }
+            const answered = { listLocations: "locationsFinished", listManagedEntries: "entriesFinished" }[method] ?? method + "Finished"
             GameData[answered].connect(done)
             call = GameData[method](...args)
             tryVerify(() => reply !== null, 2000, method + " answered")
@@ -300,7 +300,7 @@ Item {
             verify(/^[0-9a-f]{32}$/.test(location))
             tryCompare(changedSpy, "count", 1)
             compare(states()[0], "vol-a " + location + " added")
-            compare(ask("addLocation", "vol-a"), ["ok", location], "again: the same location")
+            compare(ask("addLocation", "vol-a"), ["ok", location, ""], "again: the same location, nothing to check")
             const added = GameData.mockCalls().filter(c => c.op === "addLocation")
             compare([added[0].volume, added[0].owner], ["vol-a", "p1"], "for the active profile")
 
@@ -408,6 +408,69 @@ Item {
             compare(held(there).entries, 2, "nothing goes on")
         }
 
+        // The games of a location that was removed stay on its drive: adding the drive again answers with the location and
+        // the job that brings them back, under their ids (RUY-2289, ADR-048 A42.11).
+        function checks() {
+            const there = drive()
+            moves({ ids: [e1, e2, e3] }, there)
+            step(3)
+            compare(ask("removeLocation", there)[0], "ok")
+            compare(held("internal").entries, total - 3, "its games left the list")
+            const [status, location, id] = ask("addLocation", "vol-a")
+            compare(status, "ok")
+            verify(id !== "")
+            tryVerify(() => GameData.job(id).state === "running", 2000)
+            return [location, id]
+        }
+        function test_a_drive_that_is_added_again_brings_its_games_back() {
+            const [location, id] = checks()
+            const bytes = (4 + 700 + 32) * 1024 * 1024
+            let job = GameData.job(id)
+            compare([job.kind, job.title, job.location, job.phase, job.mine, job.bytesTotal, job.added],
+                    ["rom-check", "Mock drive", location, "scan", true, bytes, 0])
+            compare(held(location).entries, 0, "the location is there first")
+            compare(ask("addLocation", "vol-a")[0], "busy", "one job at a time")
+            step(1)
+            job = GameData.job(id)
+            compare([held(location).entries, job.phase, job.rateBps > 0], [2, "scan", true])
+            step(1)
+            job = GameData.job(id)
+            compare([job.state, job.status, job.added, job.bytesAdded, job.moved], ["finished", "ok", 3, bytes, 0])
+            compare([held(location).entries, held(location).bytes], [3, bytes])
+            const ids = ask("listManagedEntries", { location: location }, 0, 500)[1].map(e => e.id)
+            compare(ids.sort(), [e1, e2, e3].sort(), "under their own ids")
+            compare(ask("addLocation", "vol-a"), ["ok", location, ""], "nothing is left to check")
+        }
+
+        // What was added when a check ends early stays, and adding the drive again goes on with the rest.
+        function test_a_check_that_was_cut_short_goes_on_data() {
+            return [{ tag: "drive-gone", status: "failed", reason: "drive-gone" },
+                    { tag: "cancelled", status: "cancelled", reason: "" },
+                    { tag: "interrupted", status: "failed", reason: "interrupted" }]
+        }
+        function test_a_check_that_was_cut_short_goes_on(data) {
+            const [location, id] = checks()
+            step(1)
+            if (data.tag === "drive-gone") {
+                GameData.mockSetDrives({})
+                step(1)
+                GameData.mockSetDrives({ "vol-a": "free" })
+            } else if (data.tag === "cancelled") {
+                compare(ask("cancelJob", id)[0], "ok")
+            } else {
+                GameData.mockRestart()
+            }
+            tryVerify(() => GameData.known && GameData.job(id).state === "finished", 2000)
+            const job = GameData.job(id)
+            compare([job.status, job.reason, job.added, job.moved], [data.status, data.reason, 2, 0])
+            compare(held(location).entries, 2)
+            const again = ask("addLocation", "vol-a")
+            compare(again.slice(0, 2), ["ok", location])
+            tryVerify(() => GameData.job(again[2]).state === "running", 2000)
+            step(2)
+            compare([GameData.job(again[2]).added, held(location).entries], [1, 3], "the rest alone")
+        }
+
         function test_what_a_move_refuses() {
             const there = drive()
             const absent = "0".repeat(31) + "9"
@@ -433,8 +496,8 @@ Item {
         function test_a_drive_that_cannot_be_a_location(data) {
             signIn("p1", "1234")
             GameData.mockSetDrives({ "vol-a": data.tag })
-            compare(ask("addLocation", "vol-a"), [data.tag, ""])
-            compare(ask("addLocation", "vol-gone"), ["not-found", ""])
+            compare(ask("addLocation", "vol-a"), [data.tag, "", ""])
+            compare(ask("addLocation", "vol-gone"), ["not-found", "", ""])
             compare(ask("listLocations")[1].length, 1)
             compare(changedSpy.count, 0)
         }
@@ -443,7 +506,7 @@ Item {
             GameData.mockSetDrives({ "vol-a": "free" })
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            compare(ask("addLocation", "vol-a"), ["not-allowed", ""])
+            compare(ask("addLocation", "vol-a"), ["not-allowed", "", ""])
             compare(changedSpy.count, 0)
             GameData.mockRestart()
             tryCompare(changedSpy, "count", 1, 2000, "a new GameData1 may have other locations")

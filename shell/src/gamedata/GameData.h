@@ -33,7 +33,7 @@ class GameData : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool mock READ isMock CONSTANT)
-    // The import and move jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
+    // The import, move and check jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
     // first, each gameDataJobRecord(): the Job record in camelCase with `service` "gamedata" and
     // `mine` (started for the active profile; recomputed when it changes).
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
@@ -100,7 +100,8 @@ public:
     // "read-only", "unsupported" or "twin". No drive is opened. Answered by locationDrivesFinished.
     Q_INVOKABLE quint64 locationDrives();
     // AddLocation for the active profile: the volume becomes a location of the collection, a folder RuyaOS/ROMs of its
-    // own; nothing on the drive is deleted or overwritten. Answered by addLocationFinished.
+    // own; nothing on the drive is deleted or overwritten. The games that are in that folder already are read and added
+    // under their old ids, as a job of kind "rom-check". Answered by addLocationFinished.
     Q_INVOKABLE quint64 addLocation(const QString &volume);
     // RemoveLocation: the console forgets the location and its games; no file is deleted, and it works while the drive
     // is away. Answered by removeLocationFinished.
@@ -182,8 +183,9 @@ signals:
     void cancelJobFinished(quint64 call, const QString &status);
     void locationsFinished(quint64 call, const QString &status, const QVariantList &locations);
     void locationDrivesFinished(quint64 call, const QString &status, const QVariantList &drives);
-    // `location`: the new location's id, or the one the drive already was; "" unless "ok".
-    void addLocationFinished(quint64 call, const QString &status, const QString &location);
+    // `location`: the new location's id, or the one the drive already was; `job`: the id of the check of the games that
+    // are on the drive, "" when there are none the console does not know. Both "" unless "ok".
+    void addLocationFinished(quint64 call, const QString &status, const QString &location, const QString &job);
     void removeLocationFinished(quint64 call, const QString &status);
     // `job`: the job's id; "" when every entry is there already, and unless "ok".
     void moveFinished(quint64 call, const QString &status, const QString &job);

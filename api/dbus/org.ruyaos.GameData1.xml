@@ -105,8 +105,9 @@
   location's id; whether it is attached is in memory alone, by the id of its mount, which every open
   compares again. Of two drives of one location the first keeps it. The entries of a drive that is not
   attached stay in every list with `available` false, keep their art, match, title and default app, and
-  count as known: an import of the same game is a duplicate. AddLocation makes a drive a location and
-  RemoveLocation takes it out of the index, with its entries and never a file. At most 16 locations.
+  count as known: an import of the same game is a duplicate. AddLocation makes a drive a location, and
+  a job of it (kind "rom-check") files the games that are in its folder already, under the ids they have
+  there; RemoveLocation takes it out of the index, with its entries and never a file. At most 16 locations.
 
   System ids are [a-z0-9_]{1,32} ("all" and "manage" are reserved) and come from one data file,
   /usr/share/ruyaos/systems.toml (id, name, libretro database name). Entry ids are 32 lowercase
@@ -740,12 +741,14 @@
 
          Job record (a{sv}), keys:
            id           s  the job id ("job-<n>", never reused), what CancelJob takes
-           kind         s  "rom-import" or "rom-move"
-           title        s  a label to show: the drive an import reads, the location a move goes to; ""
-                           when that has none fit to show, and for "internal". It never says which
-                           one it is: that is `location`
-           location     s  where the games go: "internal" (always for an import) or the location's id,
-                           as in ListLocations, also when that location was removed since
+           kind         s  "rom-import", "rom-move" or "rom-check" (AddLocation's: the games in a
+                           location's folder that the index does not have are read and filed)
+           title        s  a label to show: the drive an import reads, the location a move goes to or
+                           a check is of; "" when that has none fit to show, and for "internal". It
+                           never says which one it is: that is `location`
+           location     s  where the games go, for a check where they are: "internal" (always for an
+                           import) or the location's id, as in ListLocations, also when that location
+                           was removed since
            state        s  "running" or "finished"
            status       s  "" while it runs, then "ok", "failed" or "cancelled"
            reason       s  why it ended "failed": "interrupted", "no-space", "bad-archive" (the
@@ -755,28 +758,32 @@
                            collection's free space or index could not be read or its plan
                            written). A move: "interrupted"; "drive-gone" or "drive-read-only", the
                            drive it moves to is lost, or every drive it moves from; or
-                           "collection-failed". "" otherwise
+                           "collection-failed". A check: "interrupted", "drive-gone",
+                           "helper-failed" or "collection-failed". "" otherwise
            phase        s  what the player waits for (ADR-048 A41): "scan" (the drive is looked at,
                            nothing is copied yet), "copy" (the games are copied from the drive, the
                            long part; also inside one large file) or "add" (they are put into the
                            collection, mostly under a second; CancelJob comes too late). The phase it
-                           ended in once it is finished. A move is copying throughout, and CancelJob
-                           always comes in time
+                           ended in once it is finished. A move is copying throughout and a check stays in
+                           the first one, and CancelJob always comes in time for both
            percent      u  bytes_done of bytes_total, at most 99; 0 while bytes_total is 0; 100 once
                            it ended "ok" and only then
            bytes_done   t  the bytes of the games that are behind it, copied or refused, the file
                            being copied included; a move reads each copy back from the disk, and a
                            byte counts half when it is copied and half when it is read; never more than bytes_total when that is known,
-                           never less than before; bytes_total in "add"
+                           never less than before; bytes_total in "add". A check: the bytes of the
+                           sets that were read or refused
            bytes_total  t  the bytes of every game of the chosen `systems` that the scan of `args`
                            found, the ones the collection has already too (they are copied before that
                            is certain), from the job's start on. An Import without a scan: 0 (unknown)
                            until "add", then the bytes of the games it copied, or bytes_done when
                            that is more (refused files count there). It never shrinks. A move: the
-                           bytes of every game it was started with
+                           bytes of every game it was started with. A check: the bytes of the files
+                           in every set's folder it reads, 0 until they are counted
            rate_bps     t  bytes really copied a second in "copy" (a refused file that is behind the
                            job at once is no speed), smoothed over about 5 s; 0 while unknown (the
-                           first second, 10 s without a byte) and outside "copy"
+                           first second, 10 s without a byte) and outside "copy", but for a check, whose rate is of
+                           what it reads
            eta_s        u  seconds left at that rate; 0 while unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
@@ -786,10 +793,10 @@
            duplicates   u  the games it found there already or a second time on the drive, alone or
                            as a disc of a set
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
-                           helper did not finish
+                           helper did not finish; 0 for a check
            problems     u  everything else it refused (what JobProblems names, without the
                            duplicates); a move: the games that stay where they were
-           moved        u  the games that are at their new location now; 0 for an import
+           moved        u  the games that are at their new location now; 0 for an import and a check
            bytes_moved  t  the bytes of the files of those games
 
          The last seven are what the job did (ADR-048 A21 point 3): 0 while it runs, final once it
@@ -809,7 +816,8 @@
          name of the game's first file and `member` of the one it is about, "" for the whole
          game): the problems first, then the games that were there already
          (reason "duplicate"; a copy of a game this job could not add has that game's problem
-         instead, ADR-048 A30), each in the job's order, the first 16 in all; the Job
+         instead, ADR-048 A30; of a check AddLocation's comment has the codes, `file` is the folder or
+         the file on the drive, relative to its root, and `member` ""), each in the job's order, the first 16 in all; the Job
          record's `problems` and `duplicates` count them all. Kept as long as the job, across a
          restart too; empty while it runs. The names are what is on the player's drive, so they are
          the shell's: no other record or signal carries them, and Platform1 does not forward this
@@ -827,6 +835,7 @@
          "cancelled" and adds nothing: in the phases "scan" and "copy" the helper's connection is
          closed at once; in "add" it is no longer cancelled and ends as it would (JobChanged tells).
          A move ends "cancelled" too; the games that were copied whole by then are moved, and stay so.
+         A check too: the games that were read whole by then are filed, and stay so.
          A finished job is "ok" and stays as it ended. Statuses: "ok", "not-allowed", "not-found",
          "failed". -->
     <method name="CancelJob">
@@ -906,15 +915,14 @@
 
     <!-- The shell makes the folder `RuyaOS/ROMs` on the Devices1 volume `volume` a location of the
          collection (LOCATIONS above), for `owner`, the profile the player is, and is answered its
-         id. `job` is "": the check of a folder that holds games already is a later step, and until
-         then such a folder is "failed". `args`: no key exists yet, any is "invalid-argument".
+         id. `args`: no key exists yet, any is "invalid-argument".
 
          The drive is opened with Import's checks. The folder and the marker are made when they are
          missing and flushed to the drive, and only then the index gets the location, so a crash or a
-         pull leaves nothing listed. What is on the drive is never changed or removed: a folder that
-         holds anything but the marker, empty folders of systems and the sets the index has at this
-         location is "failed" and is left as it is; so is a marker that is broken, larger than
-         4 KiB, a link or of a later version. A marker decides which location it is:
+         pull leaves nothing listed. What is on the drive is never changed or removed. A marker that is
+         broken, larger than 4 KiB, a link or of a later version is "failed", as is a file or a link
+         where the console's folder or a system's is to be, and a system's folder with more than
+         100 000 names. A marker decides which location it is:
            none, and the index does not know the drive  a new location, named after the drive's label
            none, and the drive is a known location's    that location again; its games show as gone
            of a location the index does not have        a location of that id
@@ -923,12 +931,39 @@
            of a location whose drive is another one     that location is on this drive now when the
                                                         other is not plugged in, else "twin"
            of another location than this drive's        "failed": remove one of the two first
+
+         `job` is the check of what the folder holds besides the marker, empty folders of systems and
+         the sets the index has at this location; "" when there is nothing else. The location is there
+         first, without those games, and the job (kind "rom-check", ListJobs) files them (ADR-048
+         A42.11): the import helper reads every set `<system>/<entry id>/`, which must be one game
+         by systems.toml's names, and it becomes an entry with that id and that system, with a new
+         `added` and the title its file gives; what the player had chosen for it is gone. Added in
+         batches (EntriesChanged's `added`), as they are read. Whatever is not filed stays on the drive
+         as it is and is one of the job's problems; JobProblems' codes of a check, beside those of
+         an import that are about a set ("not-one-game", "member-missing", "link-or-device",
+         "unreadable", ...), "index-full" and "duplicate" (the collection has the game: this copy is
+         not listed):
+           "unfinished-change"  (failed)       a folder `.<entry id>`: a change of a game that was cut
+                                               short, on this console or another
+           "id-taken"           (failed)       another entry has the id
+           "bad-folder"         (bad-name)     in a system's folder: a name that is no entry id, or a
+                                               file where a set is to be
+           "unknown-system"     (unsupported)  a name that is no system of systems.toml
+           "too-many-files"     (too-many-files)  the sets of this system after the first 100 000 of
+                                               the drive, or a set's folder with too many names
+           "took-too-long"      (unreadable)   the helper's time (an hour) was over before the set,
+                                               which was asked for alone, was read
+         After a cancel, a pull or a stop of the service, AddLocation of the drive again checks what the
+         index does not have by then, also on a drive that is read-only since. A drive that is only
+         plugged in again is not checked.
          The answer takes as long as the drive does: the listing at most 30 seconds, the flush after it
-         has no limit, so a caller waits longer than D-Bus's usual 25 seconds.
+         has no limit, so a caller waits longer than D-Bus's usual 25 seconds. The check is not waited
+         for.
          It is attached when this answers; LocationsChanged and, for its games, EntriesChanged were
          sent. Statuses: "ok", "invalid-argument", "not-allowed" (an empty owner), "not-found",
          "unsupported", "read-only", "twin", "no-space", "limit-reached", "busy", "failed" (also
-         when the drive left meanwhile). -->
+         when the drive left meanwhile; and when the location was added but its check could not be
+         started: ask again). -->
     <method name="AddLocation">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="volume" type="s" direction="in"/>
@@ -966,8 +1001,9 @@
       <arg name="available" type="b"/>
     </signal>
 
-    <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
-         sent once per job after its index is written, entries that need a system included),
+    <!-- The collection changed: `added` are the entry ids an import or a check job added (each set ONCE,
+         entries that need a system included; an import sends them once, after its index is written, a
+         check once per batch),
          `removed` those a Delete or a RemoveLocation removed, `changed` the one a FixMatch changed, those a SetSystem
          filed, those a move brought to their new place (one signal per batch), those the identification matched (IDENTIFICATION above), those whose box art
          arrived or was removed by DeleteArtwork, and those whose `available` changed as a drive

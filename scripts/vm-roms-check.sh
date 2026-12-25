@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move manage ident art default-app clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature ntfs room progress access drive-access drive-attach drive-location drive-change drive-move drive-check manage ident art default-app clean seed seedids seedart
 # needs: profile check policy default-app
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan zips signature
@@ -188,6 +188,14 @@
 #            counted at the disk (judged on exFAT and FAT, printed on NTFS), and on NTFS it is printed whether the fsync of
 #            a folder is enough for a rename in it. This runs in the unit itself, so its syscall filter has what the move
 #            needs (fadvise, syncfs). It cannot prove what a drive's own write cache does: this disk has none
+#   drive-check  a drive that holds games already is added (ADR-048 A42.11, RUY-2289): an exFAT and an NTFS volume in turn,
+#            with the games of drive-move moved to it. RemoveLocation, then AddLocation answers the same location and a job,
+#            whose real helper reads them: they are listed under the same ids, whole, and open. Beside them lie a set whose
+#            id a game of the console has, the hidden folder of a cut change, a folder of no system and (NTFS) a link in a
+#            set's place: each is one problem by its code. Added again there is no job but for those. The drive slowed, the
+#            check is cancelled, the drive pulled out while it is read (the job ends drive-gone and calls no game unreadable)
+#            and the service killed; added again after each, the games are all there. The import helper's user cannot write
+#            to a set's folder it holds. Every file and folder of the drive is the same after each step
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, LocationDrives, AddLocation, RemoveLocation, Import, Scan,
 #            ScanResult, CancelScan) is AccessDenied
@@ -317,6 +325,8 @@ mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 sc_dup="$(id_of 30)"
 # drive-access and drive-attach (drive-location: the location): the entry whose file is on the drive, and the location there.
 dr_one="$(id_of 35)"; dr_place="$(id_of 36)"; dr_two="$(id_of 37)"; dr_other="$(id_of 38)"
+# drive-check: a cut change's hidden folder, and a link in a set's place.
+ck_cut="$(id_of 39)"; ck_link="$(id_of 40)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01; snap_token=c0ffee03; title_token=c0ffee04
@@ -2657,7 +2667,7 @@ ram_pull() { ram_slot_find && echo 1 > "$ram_out" && wait_for "$roms_wait" ram_u
 ram_back() { echo '- - -' > "$sys_dir/class/scsi_host/host${ram_slot%%:*}/scan" && ram_mounted "$1"; }
 # disk_read_kib: what was read from the disk itself since it was plugged in.
 disk_read_kib() { awk '{ print int($3 / 2) }' "$sys_dir/block/$(basename "$(ram_disk)")/stat" 2>/dev/null; }
-# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. <bytes_done>".
+# $move_job_of <job>, ListJobs' JSON on stdin: "<kind> <state> <status> <reason> <phase> moved=.. bytes_moved=.. problems=.. location=.. added=.. <bytes_done>".
 move_job_of='
 import json, sys
 try:
@@ -2668,7 +2678,7 @@ for owner, rec in jobs:
     get = lambda k: rec.get(k, {}).get("data", "-")
     if get("id") == sys.argv[1]:
         print(get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
-              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location")), get("bytes_done"))
+              *("%s=%s" % (k, get(k)) for k in ("moved", "bytes_moved", "problems", "location", "added")), get("bytes_done"))
 '
 move_look() { mv_said="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$move_job_of" "$mv_job")"; }
 move_ended() { move_look; case "$mv_said" in *" finished "*) return 0 ;; esac; return 1; }
@@ -2872,21 +2882,131 @@ move_steps() {
     else bad "$1, the drive cannot be made read-only"; fi
     case "$mv_kind" in exfat|vfat) ;; *) move_measures "$1" ;; esac
 }
-check_drive_move() {
+# on_move_drives <steps> <kind>...: the steps on each such volume, which has room for the games.
+on_move_drives() {
     # The console keeps a reserve free (ruya_ids::ROM_RESERVE_BYTES, 2 GiB); 128 MiB for the copy's folder and the index.
     local free need=$((2048 + 2 * mv_mib + 128))
-    echo "--- drive-move: games move between the console and a drive (ADR-048 A42.8, RUY-2277)"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     free="$(df -BM --output=avail "$coll" | tail -1 | tr -dc '0-9')"
     if [ "$free" -lt "$need" ]; then bad "$free MiB free for the collection, $need MiB needed"; return; fi
     backup_index
-    for mv_kind in exfat vfat clean; do
+    for mv_kind in "${@:2}"; do
         ram_ready "$mv_kind" $((2 * mv_mib + 32)) || continue
-        move_steps "$(ram_name "$mv_kind")"
+        "$1" "$(ram_name "$mv_kind")"
         wait_for "$roms_wait" fast_disk
         ram_unplug
     done
     unplant
+}
+check_drive_move() {
+    echo "--- drive-move: games move between the console and a drive (ADR-048 A42.8, RUY-2277)"
+    on_move_drives move_steps exfat vfat clean
+}
+
+# drive-check (RUY-2289, ADR-048 A42.11), with drive-move's games and helpers.
+# check_tree: every file and folder of the drive, names and bytes.
+check_tree() { (cd "$ram_mp" && { find . -print; find . -type f -exec sha1sum {} +; } | sort); }
+# check_beside: what is on the drive beside the two games: a set with the id of a game of the console, a cut change, a folder of
+# no system and, where the file system has links, one in a set's place.
+check_beside() {
+    as ruya-shell sh -c 'umask 022; mkdir -p "$1/$2" "$1/$3" "$1/Photos" && printf ruya-check-theirs > "$1/$2/theirs.nes" && printf ruya-check-cut > "$1/$3/cut.nes" && printf ruya-check-photo > "$1/Photos/two.jpg"' \
+        sh "$ram_mp/RuyaOS/ROMs" "$sys/$dr_other" "$sys/.$ck_cut" || return 1
+    case "$mv_kind" in exfat|vfat) ;; *) as ruya-shell ln -s "$dr_one" "$ram_mp/RuyaOS/ROMs/$sys/$ck_link" ;; esac
+}
+# check_start <when> [plugged]: AddLocation answers the location it was, and the job of its check in $mv_job.
+check_start() {
+    local dr_said=""
+    if [ "${2:-}" = plugged ]; then wait_for "$roms_wait" drive_taken "$ram_vid"; else drive_taken "$ram_vid"; fi
+    mv_job="$(echo "$dr_said" | sed -n "s/^sss \"ok\" \"$dr_place\" \"\(job-[0-9]*\)\"\$/\1/p")"
+    if [ -n "$mv_job" ]; then pass "$1, AddLocation answers the same location and a job"
+    else bad "$1, AddLocation answers '$dr_said', want ok, $dr_place and a job"; return 1; fi
+}
+# check_same <when>: nothing on the drive changed.
+check_same() {
+    if [ "$(check_tree)" = "$ck_tree" ]; then pass "$1, every file and folder of the drive is the same"
+    else bad "$1, the drive changed: $(diff <(echo "$ck_tree") <(check_tree) | head -5 | tr '\n' ' ')"; fi
+}
+# check_whole <when> <added> [plugged]: such a check ends ok with so many games added, and both are there.
+check_whole() {
+    check_start "$1" "${3:-}" || return 1
+    wait_for "$imp_wait" move_ended
+    expect "$1, the job ends ok" "$mv_said" "^rom-check finished ok - scan moved=0 bytes_moved=0 problems=$ck_problems location=$dr_place added=$2 "
+    move_one "$1" "$dr_place" "$dr_one" "$dr_two"
+    check_same "$1"
+}
+# check_running <when>: the location forgotten, and its check begun on the slowed drive.
+check_running() {
+    drive_forgotten "$1"
+    wait_for "$roms_wait" slow_disk || { bad "$1, the drive is not slowed"; return 1; }
+    echo 3 > "$drop_caches"
+    check_start "$1" || return 1
+    wait_for "$imp_wait" move_begun 0
+    case "$mv_said" in "rom-check running "*) pass "$1, the games are being read (${mv_said##* } bytes)" ;; *) bad "$1, the job is '$mv_said', want it running: nothing is cut short"; return 1 ;; esac
+}
+# check_cut <when> <how it ends>: what the job is after it was cut short, the drive fast and in again.
+check_cut() {
+    expect "$1, the job says so" "$mv_said" "^rom-check finished $2 scan moved=0 bytes_moved=0 problems=[0-9]+ location=$dr_place added=[01] "
+    check_same "$1"
+}
+# check_steps <the volume's name>
+check_steps() {
+    local dl_files ck_tree ck_problems=3 mv_job="" mv_said="" mv_one mv_two said
+    drive_players "$1" && drive_marked || return
+    dl_files="$(drive_files)"
+    move_plant || { bad "$unit did not answer after the restart with three games and a location in its index"; return; }
+    mv_one="$(move_sums "$coll" "$dr_one")"; mv_two="$(move_sums "$coll" "$dr_two")"
+    wait_for "$roms_wait" drive_location_present True
+    move_whole "$1, to the drive" "$dr_place" 2 "$dr_one" "$dr_two" || return
+    check_beside || { bad "$1, ruya-shell cannot write to the drive"; return; }
+    case "$mv_kind" in exfat|vfat) ;; *) ck_problems=4 ;; esac
+    ck_tree="$(check_tree)"
+
+    drive_forgotten "$1, removed"
+    expect "$1, removed, its games left the list" "$(move_places "$dr_one")" '^$'
+    check_same "$1, removed"
+    check_whole "$1, added again" 2 || return
+    said="$(job_problems "$mv_job")"
+    expect "$1, the id of the console's game is taken" "$said" "^PROBLEM RuyaOS/ROMs/$sys/$dr_other/theirs.nes\|\|failed\|id-taken\$"
+    expect "$1, that game is the console's still" "$(move_places "$dr_other")" '^internal$'
+    expect "$1, a cut change is left alone" "$said" "^PROBLEM RuyaOS/ROMs/$sys/\.$ck_cut\|\|failed\|unfinished-change\$"
+    expect "$1, a folder of no system is told" "$said" '^PROBLEM RuyaOS/ROMs/Photos\|\|unsupported\|unknown-system$'
+    [ "$ck_problems" = 3 ] || expect "$1, a link is not followed" "$said" "^PROBLEM RuyaOS/ROMs/$sys/$ck_link\|\|[a-z-]+\|link-or-device\$"
+    expect "$1, the import helper's user reads a set and changes nothing" \
+        "$(probe drive-refuses "$imp_user" "$stage_group" "$ram_mp/RuyaOS/ROMs/$sys/$dr_two" disc.cue | tr -d '\r')" "^HANDED mkdir=EACCES create=EACCES write=EACCES unlink=EACCES read=ok "
+    check_whole "$1, asked again" 0 || return
+
+    check_running "$1, cancelled" || { fast_disk; return; }
+    expect "$1, CancelJob answers ok" "$(shell_call CancelJob ssb "$mv_job" check true)" '^s "ok"$'
+    wait_for "$imp_wait" move_ended
+    wait_for "$roms_wait" fast_disk
+    check_cut "$1, cancelled" 'cancelled -'
+    check_whole "$1, after a cancel" '[12]' || return
+
+    check_running "$1, pulled out" || { fast_disk; return; }
+    ram_pull || { bad "$1, pulled out, the drive is still listed"; return; }
+    wait_for "$imp_wait" move_ended
+    wait_for "$roms_wait" fast_disk
+    ram_back "$mv_kind" || return
+    check_cut "$1, pulled out" 'failed drive-gone'
+    said="$(job_problems "$mv_job")"
+    # By its code: "unreadable" is the reason of others too.
+    if [[ "$said" == "STATE ok "* ]] && ! echo "$said" | grep -q '|unreadable$'; then pass "$1, pulled out, no game is called unreadable"
+    else bad "$1, pulled out, a game of the drive is called unreadable: '$(echo "$said" | tr '\n' ' ')'"; fi
+    wait_for "$roms_wait" drive_location_present True
+    check_whole "$1, plugged in again" '[12]' plugged || return
+
+    check_running "$1, killed" || { fast_disk; return; }
+    systemctl kill -s KILL "$unit"
+    wait_for "$roms_wait" fast_disk
+    restart_unit || { bad "$1, killed, $unit did not answer after the restart"; return; }
+    move_look
+    check_cut "$1, killed" 'failed interrupted'
+    wait_for "$roms_wait" drive_location_present True
+    check_whole "$1, after the service was killed" '[12]' plugged
+}
+check_drive_check() {
+    echo "--- drive-check: a drive that holds games already is added (ADR-048 A42.11, RUY-2289)"
+    on_move_drives check_steps exfat clean
 }
 
 # default-app (RUY-1817): the helpers are vm-platform-check.sh's (its ok, bad, pid, work, ...), so the mode runs alone.
@@ -3009,8 +3129,8 @@ clean) { [ -d "$index_backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; 
 seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|ntfs|room|progress|access|drive-access|drive-attach|drive-location|drive-change|drive-move|drive-check|manage|ident|art|default-app|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -3030,6 +3150,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = drive-location ] && check_drive_location
 [ "$mode" = check ] || [ "$mode" = drive-change ] && check_drive_change
 [ "$mode" = check ] || [ "$mode" = drive-move ] && check_drive_move
+[ "$mode" = check ] || [ "$mode" = drive-check ] && check_drive_check
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 [ "$mode" = check ] || [ "$mode" = art ] && check_art

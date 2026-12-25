@@ -1041,6 +1041,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | A `.play` install runs | An installation is running and has to start again. | Süren kurulumun baştan başlaması gerekecek. |
 | A ROM import runs | An import is running and has to start again. | Süren içe aktarmanın baştan başlaması gerekecek. |
 | A ROM move runs | A ROM move is running and has to start again. | Süren ROM taşıma işleminin baştan başlaması gerekecek. |
+| A ROM check runs | A ROM check is running and has to start again. | Süren ROM denetiminin baştan başlaması gerekecek. |
 | The OS update downloads | An update is downloading. It goes on later. | Bir güncelleme indiriliyor. Daha sonra devam eder. |
 | A removal, a check, a rollback or any other job runs | A task is running and has to start again. | Süren bir işin baştan başlaması gerekecek. |
 | Several jobs, of any kind | Several tasks are running and have to start again. | Süren birkaç işin baştan başlaması gerekecek. |
@@ -1048,6 +1049,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | Sleep, a `.play` install runs | An installation is running. It waits until the console wakes. | Bir kurulum sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, a ROM import runs | An import is running. It waits until the console wakes. | Bir içe aktarma sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, a ROM move runs | A ROM move is running. It waits until the console wakes. | Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler. |
+| Sleep, a ROM check runs | A ROM check is running. It waits until the console wakes. | Bir ROM denetimi sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, the OS update downloads | An update is downloading. It waits until the console wakes. | Bir güncelleme indiriliyor. Konsol uyanana kadar bekler. |
 | Sleep, any other job runs | A task is running. It waits until the console wakes. | Bir iş sürüyor. Konsol uyanana kadar bekler. |
 | Sleep, several jobs | Several tasks are running. They wait until the console wakes. | Birkaç iş sürüyor. Konsol uyanana kadar bekler. |

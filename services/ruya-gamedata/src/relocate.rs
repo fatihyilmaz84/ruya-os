@@ -757,16 +757,9 @@ impl<'a, C: CollectionFs, S: DriveSource> Run<'a, C, S> {
         }
     }
 
-    /// `take`, a lock, asked for until it is there; `None` when the job is cancelled before.
+    /// [`Control::turn`], also once when the job is cancelled already: what is copied can still move.
     fn turn<T>(&self, take: impl Fn() -> Result<T, Status>) -> Option<T> {
-        loop {
-            // Also once when it is cancelled already: what is copied can still move.
-            match take() {
-                Ok(lock) => return Some(lock),
-                Err(_) if self.job.control.cancelled() => return None,
-                Err(_) => std::thread::sleep(self.job.limits.poll),
-            }
-        }
+        self.job.control.turn(self.job.limits.poll, take)
     }
 
     fn target_place(&self) -> Option<&str> {

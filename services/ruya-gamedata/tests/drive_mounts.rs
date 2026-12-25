@@ -206,6 +206,7 @@ fn not_added(folder: &str) {
             },
             &mut StateDir::open(&state).unwrap(),
             &candidate(&volumes, Path::new(MEDIA), "sdb1").unwrap(),
+            &mut |_, _, _| panic!("there is nothing to check"),
         );
         assert_eq!(
             added.map(|_| ()),

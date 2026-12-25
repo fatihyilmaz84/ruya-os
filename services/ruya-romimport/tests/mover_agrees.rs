@@ -7,17 +7,26 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Cursor};
+use std::path::Path;
 
 use common::*;
+use ruya_gamedata::check::{Answer, Heard, Told};
+use ruya_gamedata::check_job::{Asked, CheckJob, Limits};
 use ruya_gamedata::collection::{Collection, Shared};
 use ruya_gamedata::fsio::{CollectionDir, StagedStat, Staging, StateDir};
-use ruya_gamedata::import::staged;
-use ruya_gamedata::index::{Dump, Entry, Index, Member, Shape, MAX_INDEX};
+use ruya_gamedata::import::{staged, Ending};
+use ruya_gamedata::index::{Entry, Index, Place, MAX_INDEX};
+use ruya_gamedata::jobs::{Jobs, JOBS_FILE, JOBS_FORMAT};
+use ruya_gamedata::location_changes::{self, Found};
+use ruya_gamedata::locations::{DriveSource, Mounted, OpenDrive, HOME, MARKER};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
-use ruya_romimport::digest::hex;
+use ruya_gamedata::volume::Volume;
+use ruya_jobs::record::ROM_CHECK;
+use ruya_jobs::table::TableFile;
 use ruya_romimport::stage::{MemoryStage, Stage};
-use ruya_romimport::wire::{CheckSet, Checked, Message, Request, Wanted};
+use ruya_romimport::wire::{Message, Request, Wanted};
 use ruya_systems::fixture::{chd_container, saturn_disc, xiso};
+use ruya_systems::Systems;
 
 const HELPER: u32 = 977;
 /// The one entry only its bytes tell is no game: staged for the `""` row, then dropped (A20.6).
@@ -452,50 +461,93 @@ fn a_disc_beside_its_whole_set_is_a_duplicate_whichever_is_walked_first() {
     );
 }
 
-/// The entry `ruya-gamedata` can make of a checked set filed as `like` says (its id, system, title and
-/// time are not the helper's).
-fn entry_of(checked: &Checked, like: &Entry) -> Entry {
-    let systems = systems();
-    let dumps: Vec<Dump> = checked
-        .readings
-        .iter()
-        .map(|r| Dump {
-            header: r.header,
-            sha1: hex(&r.sha1),
+/// A drive at a folder of the host's, mounted once.
+struct Stick(tempfile::TempDir);
+
+impl DriveSource for Stick {
+    fn open(&self, folder: &str) -> io::Result<OpenDrive> {
+        assert_eq!(folder, "STICK");
+        Ok(OpenDrive {
+            root: ruya_fs::Dir::open(self.0.path())?,
+            mount: 7,
+            read_only: false,
+            largest_file: u64::MAX,
         })
-        .collect();
-    let header = match checked.members.as_slice() {
-        [file] => systems.header_len(&like.system, file.size) as u32,
-        _ => 0,
-    };
-    let of_the_dump = dumps.iter().find(|d| d.header == header);
-    let members = checked.members.iter().map(|m| Member {
-        name: m.name.clone(),
-        size: m.size,
-        sha1: of_the_dump.map_or_else(|| hex(&m.sha1), |d| d.sha1.clone()),
-    });
-    let shape = Shape {
-        primary: usize::from(checked.primary),
-        discs: usize::from(checked.discs),
-        header,
-    };
-    Entry::new(
-        like.id.clone(),
-        like.system.clone(),
-        like.title.clone(),
-        shape,
-        members.collect(),
-        like.added,
-        &systems,
-    )
-    .and_then(|e| e.with_dumps(dumps, &systems))
-    .expect("an entry of the index")
+    }
 }
 
-/// ADR-048 A42.11: every entry an import filed, checked where it lies in a location's folder, gives the
-/// same entry again: the members in their order, the primary, the discs, the header and every reading;
-/// also a set that the player filed under another system, and with what other systems and players leave
-/// beside the files.
+/// AddLocation of `stick` into a collection that knows nothing of it, and the check it starts, with the
+/// real helper over the same files (`home`): the entries of the index then, and the location's id.
+fn added(stick: &Stick, home: &FakeDrive) -> (Vec<Entry>, String) {
+    let state = tempfile::tempdir().expect("the state folder");
+    let mut store = StateDir::open(state.path()).expect("the state");
+    let shared = Shared::new(Collection::new(systems(), Ok(Index::default())));
+    let table = TableFile::new(state.path().join(JOBS_FILE), JOBS_FORMAT);
+    let jobs = Jobs::load(table, 0);
+    let volume = Volume {
+        id: "v".into(),
+        fs_uuid: "6257-3969".into(),
+        label: "STICK".into(),
+        filesystem: "exfat".into(),
+        removable: true,
+        mounted: true,
+        read_only: false,
+        mount_point: "/run/media/ruya-shell/STICK".into(),
+    };
+    let media = Path::new("/run/media/ruya-shell");
+    let volumes = [volume];
+    shared
+        .change_presence(|presence| presence.see(&volumes, media))
+        .expect("the presence");
+    let candidate = location_changes::candidate(&volumes, media, "v").expect("a drive");
+    let mut started = None;
+    let mut start = |place: &Place, at: Mounted, found: Found| {
+        started = Some(Asked {
+            location: place.id.clone(),
+            at,
+            found,
+        });
+        let goes = (place.name.as_str(), place.id.as_str());
+        Ok(jobs.start(ROM_CHECK, "p1", goes, 0, 0)?.0)
+    };
+    let place = location_changes::add(&shared, &jobs, stick, &mut store, &candidate, &mut start)
+        .expect("the location");
+    let job = place.job.expect("a check");
+    let mut ask = |_: &ruya_fs::Dir, sets, _: &Systems, _: &mut Told<'_>| {
+        let run = request(home, &Request::Check(sets), MemoryStage::new());
+        let answers = run.messages.iter().filter_map(|m| match m {
+            Message::Checked(c) => Some(Answer::Game(c.clone())),
+            Message::CheckProblem(p) => panic!("{p:?}"),
+            _ => None,
+        });
+        Ok(Heard {
+            answers: answers.collect(),
+            ending: Ending::Done,
+        })
+    };
+    let check = CheckJob {
+        shared: &shared,
+        jobs: &jobs,
+        id: &job,
+        control: &Default::default(),
+        drives: stick,
+        store: &mut store,
+        announce: &|_| {},
+        limits: Limits::SERVICE,
+        index_cap: MAX_INDEX,
+    };
+    check.run(&mut ask, started.expect("its work"), &|| 0);
+    let named = jobs.problems(&job).expect("it has ended");
+    assert!(named.is_empty(), "{named:?}");
+    let collection = shared.read().expect("the collection");
+    let index = collection.index().expect("its index");
+    (index.all().to_vec(), place.location)
+}
+
+/// ADR-048 A42.11: every entry an import filed, on a drive that is added again, is the same entry again, at
+/// the location: its id, system and title, the members in their order, the primary, the discs, the header and
+/// every reading; also a set that the player filed under another system, and with what other systems and
+/// players leave beside the files. Nothing on the drive changes but its marker.
 #[test]
 fn a_check_of_a_filed_set_gives_the_entry_the_import_made() {
     let mut drive = drive();
@@ -528,8 +580,16 @@ fn a_check_of_a_filed_set_gives_the_entry_the_import_made() {
     assert_eq!(filed.values().filter(|e| e.header() > 0).count(), 3);
 
     let mut home = FakeDrive::new();
-    let mut sets = Vec::new();
-    for (n, e) in filed.values().enumerate() {
+    let stick = Stick(tempfile::tempdir().expect("the drive"));
+    let mut put = |path: String, bytes: Vec<u8>| {
+        let on_disk = stick.0.path().join("RuyaOS/ROMs").join(&path);
+        std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+        std::fs::write(on_disk, &bytes).unwrap();
+        home.file(&path, bytes);
+    };
+    let systems = systems();
+    let mut want = Vec::new();
+    for (n, e) in filed.into_values().enumerate() {
         let from = match e.system.as_str() {
             "" => ruya_ids::NEEDS_SYSTEM_DIR,
             system => system,
@@ -539,27 +599,42 @@ fn a_check_of_a_filed_set_gives_the_entry_the_import_made() {
         let at = format!("{folder}/{}", e.id);
         for m in &e.members {
             let file = collection.path().join(from).join(&e.id).join(&m.name);
-            home.file(&format!("{at}/{}", m.name), std::fs::read(file).unwrap());
+            put(format!("{at}/{}", m.name), std::fs::read(file).unwrap());
         }
         for beside in ["Game.srm", "._Game.nes", ".DS_Store", "Thumbs.db", "x.zip"] {
-            home.file(&format!("{at}/{beside}"), *b"beside");
+            put(format!("{at}/{beside}"), b"beside".to_vec());
         }
-        sets.push(CheckSet {
-            folder: folder.to_owned(),
-            id: e.id.clone(),
+        want.push(match folder == from {
+            true => e,
+            false => e.filed(folder, &systems).expect("another system"),
         });
     }
-    let run = request(&home, &Request::Check(sets), MemoryStage::new());
-    let checked: Vec<Entry> = run
-        .messages
-        .iter()
-        .filter_map(|m| match m {
-            Message::Checked(c) => Some(c),
-            Message::CheckProblem(p) => panic!("{p:?}"),
-            _ => None,
-        })
-        .zip(filed.values())
-        .map(|(c, e)| entry_of(c, e))
-        .collect();
-    assert_eq!(checked, filed.into_values().collect::<Vec<_>>());
+    let before = files(stick.0.path());
+    let (got, location) = added(&stick, &home);
+    let mut after = files(stick.0.path());
+    after.retain(|path, _| !path.ends_with(Path::new(HOME).join(MARKER)));
+    assert_eq!(after, before);
+    let sorted = |mut entries: Vec<Entry>| {
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
+        entries
+    };
+    let place = Some(location.as_str());
+    let want = want.iter().map(|e| e.moved_to(place, &systems).unwrap());
+    assert_eq!(sorted(got), sorted(want.collect()));
+}
+
+/// Every file below `root`, with its bytes.
+fn files(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut todo = vec![root.to_owned()];
+    while let Some(dir) = todo.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => todo.push(path),
+                false => drop(found.insert(path.clone(), std::fs::read(path).unwrap())),
+            }
+        }
+    }
+    found
 }

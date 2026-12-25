@@ -89,6 +89,11 @@ fn the_helper_has_its_seccomp_filter_and_its_limits() {
     assert_eq!(one(&helper, "SystemCallArchitectures"), "native");
     assert_eq!(one(&helper, "MemoryMax"), "512M");
     assert_eq!(one(&helper, "RuntimeMaxSec"), "1h");
+    assert_eq!(
+        ruya_gamedata::check_job::Limits::SERVICE.helper.as_secs(),
+        60 * 60,
+        "the time by which ruya-gamedata tells a set that took too long"
+    );
     assert_eq!(one(&helper, "TasksMax"), "1");
     assert_eq!(one(&helper, "ProtectSystem"), "strict");
     for key in [

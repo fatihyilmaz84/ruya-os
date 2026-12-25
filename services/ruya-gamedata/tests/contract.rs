@@ -30,7 +30,7 @@ use ruya_gamedata::set_system::{Kept, Reason};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
 use ruya_gamedata::volume::Volume;
-use ruya_jobs::record::{ROM_IMPORT, ROM_JOB_KINDS, ROM_MOVE};
+use ruya_jobs::record::{ROM_CHECK, ROM_IMPORT, ROM_JOB_KINDS, ROM_MOVE};
 use ruya_romimport_wire::problem::REASONS;
 use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
 use ruya_romimport_wire::Problem;
@@ -1200,20 +1200,25 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
         .start(ROM_IMPORT, "p1", ("STICK", "internal"), 0, 1_764_460_800)
         .unwrap();
     jobs.finish(&first, "ok", "", 1_764_460_900);
-    jobs.start(ROM_MOVE, "p2", ("", "internal"), 0, 1_764_461_000)
+    let (second, _) = jobs
+        .start(ROM_MOVE, "p2", ("", "internal"), 0, 1_764_461_000)
+        .unwrap();
+    jobs.finish(&second, "failed", "drive-gone", 1_764_461_100);
+    jobs.start(ROM_CHECK, "p1", ("STICK", ENTRY_A), 0, 1_764_461_200)
         .unwrap();
     let (status, listed) = iface.list_jobs_reply();
-    assert_eq!((status.as_str(), listed.len()), ("ok", 2));
+    assert_eq!((status.as_str(), listed.len()), ("ok", 3));
     assert_eq!(
         listed
             .iter()
             .map(|(owner, _)| owner.as_str())
             .collect::<Vec<_>>(),
-        ["p1", "p2"]
+        ["p1", "p2", "p1"]
     );
     let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
         ("a finished import", record_signatures(&listed[0].1)),
-        ("a running move", record_signatures(&listed[1].1)),
+        ("a failed move", record_signatures(&listed[1].1)),
+        ("a running check", record_signatures(&listed[2].1)),
     ];
     assert_record_served(FILE, "Job", &samples);
     let kinds = quoted_values(&read_contract(FILE), "Job", "kind").unwrap();
@@ -1388,10 +1393,18 @@ fn move_refuses_what_is_not_of_its_form_and_leaves_out_what_is_there() {
     assert_eq!(refused.err(), Some(Status::Failed));
 
     let xml = repo_file("api/dbus/org.ruyaos.GameData1.xml");
-    let (before, _) = xml.split_once("<method name=\"Move\">").unwrap();
-    let (_, comment) = before.rsplit_once("<!--").unwrap();
+    let comment = |method: &str| {
+        let method = format!("<method name=\"{method}\">");
+        let (before, _) = xml.split_once(&method).unwrap();
+        before.rsplit_once("<!--").unwrap().1
+    };
     for problem in ruya_gamedata::relocate::Problem::ALL {
-        assert!(comment.contains(problem.code()), "{}", problem.code());
+        let code = problem.code();
+        assert!(comment("Move").contains(code), "{code}");
+    }
+    for problem in ruya_gamedata::check_job::Problem::ALL {
+        let code = problem.code();
+        assert!(comment("AddLocation").contains(code), "{code}");
     }
 }
 

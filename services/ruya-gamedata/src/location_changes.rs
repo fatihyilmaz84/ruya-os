@@ -2,20 +2,21 @@
 //! (AddLocation), [`remove`] (RemoveLocation) and [`drives`] (LocationDrives, which drives a location
 //! could be on). Which locations are there, and how a drive is opened, is `locations.rs`'s.
 //!
-//! **AddLocation** of a folder that is new, or that holds only what the index knows. In this order:
-//! the drive is opened and checked (`DriveSource`); its marker is read; [`judge`] says from the
+//! **AddLocation**, in this order: the drive is opened and checked (`DriveSource`); its marker is read; [`judge`] says from the
 //! marker and the index what this drive is ([`Verdict`]), or why it is refused; the folder is listed
-//! ([`look_through`]); then `RuyaOS/ROMs` and the marker are written (a temporary name, flushed,
+//! ([`look_through`]), by names alone; then `RuyaOS/ROMs` and the marker are written (a temporary name, flushed,
 //! renamed) and the file system is flushed; the drive is opened again and must be the same mount; and
 //! last, under the changes' lock and judged again, the index gets the record. A crash or a pull before
 //! that leaves nothing listed: at most a folder with a marker the index does not know, whose id the
 //! next AddLocation takes over.
 //!
+//! What the folder holds that the index does not know there ([`Found`]) is the check's (`check_job.rs`), a
+//! job that is started under the same turn as the index write, right after it. So the location is there first, without those
+//! games, and an AddLocation of a location's own drive starts the check again for what is still not known.
+//!
 //! **What is on the drive is the player's.** Nothing there is changed or removed but the marker and
-//! its own temporary file, no mode or owner is set (the files are ruya-shell's by the mount), and
-//! nothing is written to a folder that holds anything the index does not know: that is `failed` until
-//! the check of another console's drive exists (RUY-2238). A marker that is there is never written
-//! over, not even a broken one.
+//! its own temporary file, and no mode or owner is set (the files are ruya-shell's by the mount). A marker
+//! that is there is never written over, not even a broken one.
 //!
 //! **Locks.** `Shared::placing` is held by the one change of the drives that is at work (a Delete or a
 //! SetSystem there is one too, `drive_sets.rs`), and never waited for. No other lock is held while the
@@ -31,10 +32,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use ruya_fs::Dir;
+use ruya_romimport_wire::wire::CheckSet;
+use ruya_romimport_wire::Problem as HelperProblem;
 
 use crate::art::ArtStore;
 use crate::changes::ChangedIds;
+use crate::check_job::Problem as CheckProblem;
 use crate::collection::{Collection, IndexWrite, Shared};
+use crate::drive_sets::is_litter;
 use crate::fsio::{random_id_bytes, StateStore};
 use crate::index::{Change, Place, PlaceChange, MAX_PLACES};
 use crate::jobs::Jobs;
@@ -44,6 +49,7 @@ use crate::locations::{
     MARKER, MAX_LISTED,
 };
 use crate::pending::Plan;
+use crate::refusals::Refusals;
 use crate::status::Status;
 use crate::volume::{self, Volume};
 
@@ -252,17 +258,53 @@ fn whole(dir: &Dir, stop: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
     Ok(listing.names)
 }
 
-/// The sets of `known` (by their system's folder) that are in `home`. An error, which names nothing
-/// of the drive, for anything else in it but the marker, what a marker's write left, and the folders
-/// of `systems`: it is somebody's.
+/// What a location's folder holds that the index does not know there: a check's work (`check_job.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The folders that may be sets, by their names: at most [`MAX_LISTED`].
+    pub sets: Vec<CheckSet>,
+    /// What is none, by its name alone.
+    pub refusals: Refusals,
+}
+
+impl Found {
+    fn is_empty(&self) -> bool {
+        self.sets.is_empty() && self.refusals.named().is_empty()
+    }
+
+    /// The name `set` in the system folder `folder`, which the index does not have there.
+    fn note(&mut self, folder: &str, set: String) {
+        let hidden = set.strip_prefix('.').is_some_and(ruya_ids::valid_entry_id);
+        let problem = match () {
+            _ if ruya_ids::valid_entry_id(&set) => {
+                let folder = folder.to_owned();
+                self.sets.push(CheckSet { folder, id: set });
+                return;
+            }
+            // Whose it is, and whether it is whole, nobody can say: a change that was cut short, here or on
+            // another console, whose plan may still name it.
+            _ if hidden => CheckProblem::UnfinishedChange,
+            _ if is_litter(&set) => return,
+            _ => CheckProblem::BadFolder,
+        };
+        let path = format!("{HOME}/{folder}/{set}");
+        self.refusals.add(problem, &path, "");
+    }
+}
+
+/// The sets of `known` (by their system's folder) that are in `home`, and what else is but the marker,
+/// what a marker's write left, and what other systems leave there. An error, which names nothing of the
+/// drive, when it was not read whole, or a folder of `systems` is none.
 fn look_through(
     home: &Dir,
     systems: &HashSet<String>,
     known: &BTreeMap<String, Vec<String>>,
     stop: &dyn Fn() -> bool,
-) -> Result<HashSet<String>, String> {
+    max: usize,
+) -> Result<(HashSet<String>, Found), String> {
     let ours = ruya_fs::temp_name(MARKER.as_ref());
     let mut there = HashSet::new();
+    let mut found = Found::default();
     for name in whole(home, stop)? {
         // A listing asks only every so many names, and a drive can have many short ones.
         if stop() {
@@ -278,20 +320,33 @@ fn look_through(
             return Err("the marker's temporary file is no file".to_owned());
         }
         if name != NEEDS_SYSTEM_DIR && !systems.contains(&name) {
-            return Err("its folder holds something the console did not put there".to_owned());
+            if !is_litter(&name) {
+                let path = format!("{HOME}/{name}");
+                found.refusals.add(CheckProblem::UnknownSystem, &path, "");
+            }
+            continue;
         }
         let dir = home
             .walk_on_mount(name.as_ref())
             .map_err(|e| plain(&e.to_string()))?;
         let sets: HashSet<&String> = known.get(&name).into_iter().flatten().collect();
+        let mut are_too_many = false;
         for set in whole(&dir, stop)? {
-            if !sets.contains(&set) {
-                return Err("a system's folder holds something the index does not know".to_owned());
+            if sets.contains(&set) {
+                there.insert(set);
+            } else if found.sets.len() >= max && ruya_ids::valid_entry_id(&set) {
+                are_too_many = true;
+            } else {
+                found.note(&name, set);
             }
-            there.insert(set);
+        }
+        if are_too_many {
+            // Once for the folder.
+            let path = format!("{HOME}/{name}");
+            found.refusals.add(HelperProblem::TooManyFiles, &path, "");
         }
     }
-    Ok(there)
+    Ok((there, found))
 }
 
 /// What an AddLocation does next: its tests act there, as a pull or a crash does.
@@ -310,21 +365,30 @@ enum Step {
 pub struct Added {
     pub location: String,
     pub news: News,
+    /// The check of what its folder holds besides, "" when there is nothing; the error is a check that did
+    /// not start.
+    pub job: Result<String, Status>,
 }
+
+/// Starts the check of what was found at a location, on the drive that is attached so; its job's id. Called
+/// while `Shared::job` is held.
+pub type StartCheck<'a> = dyn FnMut(&Place, Mounted, Found) -> Result<String, Status> + 'a;
 
 /// AddLocation (module docs) of the drive `wanted` ([`candidate`]). Blocking, for as long as the
 /// drive takes. `Busy` while a job, another AddLocation or RemoveLocation, or at its end another
 /// change of the collection runs; `NotFound` when the service does not see the volume (any more);
 /// [`judge`]'s refusals; `ReadOnly` when the drive cannot be written to, unless it is a location
 /// already; `NoSpace`; `Failed` for everything else (logged), a drive that left meanwhile among it.
+/// `check` is called when there is something to check, once the location is in the index and attached.
 pub fn add(
     shared: &Shared,
     jobs: &Jobs,
     drives: &impl DriveSource,
     store: &mut dyn StateStore,
     wanted: &Candidate,
+    check: &mut StartCheck<'_>,
 ) -> Result<Added, Status> {
-    add_by_steps(shared, jobs, drives, store, wanted, &|_| Ok(()))
+    add_by_steps(shared, jobs, drives, store, wanted, check, &|_| Ok(()))
 }
 
 fn add_by_steps(
@@ -333,6 +397,7 @@ fn add_by_steps(
     drives: &impl DriveSource,
     store: &mut dyn StateStore,
     Candidate { seen, name }: &Candidate,
+    check: &mut StartCheck<'_>,
     before: &dyn Fn(Step) -> io::Result<()>,
 ) -> Result<Added, Status> {
     // Its end asks for a look: also because one that began before the marker was there may still say that
@@ -369,10 +434,10 @@ fn add_by_steps(
     if drive.read_only && !is_added {
         return refuse(Status::ReadOnly, "the drive is mounted read-only");
     }
-    let there = match &home {
-        Some(home) => look_through(home, &systems, &known, &stop)
+    let (there, found) = match &home {
+        Some(home) => look_through(home, &systems, &known, &stop, MAX_LISTED)
             .or_else(|why| refuse(Status::Failed, &why))?,
-        None => HashSet::new(),
+        None => Default::default(),
     };
 
     let place = match &verdict {
@@ -446,9 +511,14 @@ fn add_by_steps(
         .change_presence(|presence| presence.attach(&place.id, attached))
         .unwrap_or_default();
     news.locations |= !is_added;
+    let job = match found.is_empty() {
+        true => Ok(String::new()),
+        false => check(&place, at, found),
+    };
     Ok(Added {
         location: place.id,
         news,
+        job,
     })
 }
 
@@ -568,6 +638,20 @@ mod tests {
         jobs: Jobs,
         drives: Drives,
         listed: Vec<Volume>,
+        /// What each check was started with.
+        checks: Vec<(Place, Mounted, Found)>,
+        /// No check starts.
+        starts_none: bool,
+    }
+
+    /// What was found: the sets as `<folder>/<id>`, and the problems as (code, path).
+    fn found(found: &Found) -> (Vec<String>, Vec<(&str, &str)>) {
+        let sets = found.sets.iter();
+        let named = found.refusals.named().iter();
+        (
+            sets.map(|s| format!("{}/{}", s.folder, s.id)).collect(),
+            named.map(|p| (p.code.name(), p.file.as_str())).collect(),
+        )
     }
 
     impl Bench {
@@ -582,6 +666,8 @@ mod tests {
                 games: [set, file],
                 drives: Drives::new(),
                 listed: Vec::new(),
+                checks: Vec::new(),
+                starts_none: false,
             }
         }
 
@@ -632,12 +718,26 @@ mod tests {
         ) -> Result<Added, Status> {
             let wanted = candidate(&self.listed, Path::new(MEDIA), &format!("v-{folder}"))?;
             let shared = std::sync::Arc::clone(&self.w.collection);
+            let (checks, starts_none) = (&mut self.checks, self.starts_none);
+            let mut check = |place: &Place, at: Mounted, found: Found| {
+                // As the job finds it.
+                let c = shared.read().unwrap();
+                assert!(c.index().unwrap().places().contains(place));
+                assert_eq!(c.presence().at(&place.id).unwrap().mounted(), at);
+                assert!(shared.try_job().is_err(), "under the turn of the write");
+                if starts_none {
+                    return Err(Status::Failed);
+                }
+                checks.push((place.clone(), at, found));
+                Ok(format!("job-{}", checks.len()))
+            };
             add_by_steps(
                 &shared,
                 &self.jobs,
                 &self.drives,
                 &mut self.w.store,
                 &wanted,
+                &mut check,
                 before,
             )
         }
@@ -848,9 +948,10 @@ mod tests {
         }
         let systems = HashSet::from(["nes", "psx"].map(String::from));
         let look = |stop: &dyn Fn() -> bool| {
-            look_through(&Dir::open(&home).unwrap(), &systems, &BTreeMap::new(), stop)
+            let home = Dir::open(&home).unwrap();
+            look_through(&home, &systems, &BTreeMap::new(), stop, MAX_LISTED)
         };
-        assert_eq!(look(&|| false), Ok(HashSet::new()));
+        assert_eq!(look(&|| false), Ok(Default::default()));
         let asked = std::cell::Cell::new(0);
         let second = || {
             asked.set(asked.get() + 1);
@@ -886,7 +987,9 @@ mod tests {
             Ok(())
         };
         let shared = std::sync::Arc::clone(&b.w.collection);
-        let added = add_by_steps(&shared, &b.jobs, &b.drives, &mut b.w.store, &wanted, &swap);
+        let (jobs, drives, store) = (&b.jobs, &b.drives, &mut b.w.store);
+        let none = &mut |_: &Place, _, _| panic!("nothing to check");
+        let added = add_by_steps(&shared, jobs, drives, store, &wanted, none, &swap);
         assert_eq!(added, Err(Status::Failed));
         assert!(b.places().is_empty());
     }
@@ -918,25 +1021,121 @@ mod tests {
         assert_eq!(b.places(), [(marker, OTHER_UUID.into())]);
     }
 
-    /// Rule 2: what is not the console's own and empty makes the folder `failed`: nothing is
+    /// ADR-048 A42.11: the location is added with what its folder holds, all of which stays as it is, but for a
+    /// marker where there was none; the check gets the sets, and each other name with what is wrong with it. What
+    /// other systems leave behind is nothing.
+    #[test]
+    fn a_folder_that_holds_anything_is_added_and_checked() {
+        let set = id(0xab);
+        let set = set.as_str();
+        let big = set.to_uppercase();
+        for (path, sets, problems) in [
+            (
+                format!("nes/{set}/a.nes"),
+                vec![format!("nes/{set}")],
+                vec![],
+            ),
+            (
+                format!("needs-system/{set}/a.bin"),
+                vec![format!("needs-system/{set}")],
+                vec![],
+            ),
+            ("Game.nes".into(), vec![], vec!["unknown-system Game.nes"]),
+            (".hidden".into(), vec![], vec!["unknown-system .hidden"]),
+            ("roms/a.nes".into(), vec![], vec!["unknown-system roms"]),
+            ("NES/x/a".into(), vec![], vec!["unknown-system NES"]),
+            (
+                format!("nes/.{set}/a.nes"),
+                vec![],
+                vec!["unfinished-change nes/.SET"],
+            ),
+            ("nes/a.nes".into(), vec![], vec!["bad-folder nes/a.nes"]),
+            ("nes/.x/a".into(), vec![], vec!["bad-folder nes/.x"]),
+            (format!("nes/{big}/a"), vec![], vec!["bad-folder nes/BIG"]),
+            (".DS_Store".into(), vec![], vec![]),
+            ("nes/._x".into(), vec![], vec![]),
+            ("nes/Thumbs.db".into(), vec![], vec![]),
+        ] {
+            for marked in [false, true] {
+                let mut b = Bench::new();
+                b.plug("STICK", OTHER_UUID);
+                let home = b.drives.home("STICK");
+                write_file(&home.join(&path), "mine");
+                let marker = home.join(MARKER);
+                if marked {
+                    std::fs::write(&marker, marker_text(PLACE)).unwrap();
+                }
+                let before = tree(&b.root("STICK"));
+                let added = b.add("STICK").unwrap();
+                assert_eq!(b.places().len(), 1, "{path}");
+                assert!(added.news.locations);
+                let mut after = tree(&b.root("STICK"));
+                if !marked {
+                    after.retain(|(path, _)| *path != marker);
+                }
+                assert_eq!(after, before, "{path}: only a marker is new");
+                if sets.is_empty() && problems.is_empty() {
+                    assert_eq!((added.job, b.checks.len()), (Ok(String::new()), 0));
+                    continue;
+                }
+                assert_eq!(added.job, Ok("job-1".into()), "{path}");
+                let [(place, at, what)] = b.checks.as_slice() else {
+                    panic!("one check: {:?}", b.checks)
+                };
+                assert_eq!((&place.id, &*at.folder), (&added.location, "STICK"));
+                let want: Vec<String> = problems
+                    .iter()
+                    .map(|p| p.replace("SET", set).replace("BIG", &big))
+                    .map(|p| p.replace(' ', " RuyaOS/ROMs/"))
+                    .collect();
+                let (is, named) = found(what);
+                let named: Vec<String> = named.iter().map(|(c, p)| format!("{c} {p}")).collect();
+                assert_eq!((is, named), (sets.clone(), want), "{path}");
+            }
+        }
+    }
+
+    /// A check that does not start is told, and the location is there: its news are for everybody.
+    #[test]
+    fn a_check_that_does_not_start_leaves_the_location() {
+        let mut b = Bench::new();
+        b.plug_marked("STICK", OTHER_UUID, PLACE, &[("nes", id(7))]);
+        b.starts_none = true;
+        let added = b.add("STICK").unwrap();
+        assert_eq!(added.job, Err(Status::Failed));
+        assert!(added.news.locations);
+        assert_eq!(b.places().len(), 1);
+        b.starts_none = false;
+        assert_eq!(b.add("STICK").unwrap().job, Ok("job-1".into()), "again");
+    }
+
+    /// At most so many sets are taken from a drive: each folder with more is a problem once, and a known set
+    /// after them is still there.
+    #[test]
+    fn the_sets_of_one_check_are_bounded() {
+        let mut b = Bench::new();
+        let sets = [
+            ("nes", id(7)),
+            ("nes", id(8)),
+            ("nes", id(9)),
+            ("psx", id(10)),
+        ];
+        b.plug_marked("STICK", OTHER_UUID, PLACE, &sets);
+        let systems = HashSet::from(["nes", "psx"].map(String::from));
+        let known = BTreeMap::from([("psx".to_owned(), vec![id(10)])]);
+        let home = Dir::open(&b.drives.home("STICK")).unwrap();
+        let (there, what) = look_through(&home, &systems, &known, &|| false, 2).unwrap();
+        assert_eq!(there, HashSet::from([id(10)]));
+        assert_eq!(what.sets.len(), 2);
+        assert_eq!(found(&what).1, [("too-many-files", "RuyaOS/ROMs/nes")]);
+    }
+
+    /// Rule 2: a file or a folder where the console's own is to be makes the folder `failed`: nothing is
     /// written, not even a marker, and what is there is as it was.
     #[test]
-    fn a_folder_that_holds_anything_is_left_alone() {
-        let set = id(7);
-        let set = set.as_str();
+    fn a_folder_that_cannot_be_the_consoles_is_left_alone() {
         for (what, file) in [
-            ("a file", "RuyaOS/ROMs/Game.nes".to_owned()),
-            ("a hidden file", "RuyaOS/ROMs/.hidden".into()),
-            ("a folder of the player", "RuyaOS/ROMs/roms/a.nes".into()),
-            ("a set", format!("RuyaOS/ROMs/nes/{set}/a.nes")),
-            ("a half set", format!("RuyaOS/ROMs/nes/.{set}/a.nes")),
-            ("a loose file", "RuyaOS/ROMs/nes/a.nes".into()),
-            (
-                "a set that needs a system",
-                format!("RuyaOS/ROMs/needs-system/{set}/a.bin"),
-            ),
-            ("a system of another case", "RuyaOS/ROMs/NES/x/a".into()),
-            ("a file named as a system", "RuyaOS/ROMs/nes".into()),
+            ("a file named as a system", "RuyaOS/ROMs/nes".to_owned()),
             ("a file at RuyaOS", "RuyaOS".into()),
             ("a file at ROMs", "RuyaOS/ROMs".into()),
             (
@@ -961,14 +1160,19 @@ mod tests {
         }
     }
 
-    /// Rule 2: an empty folder that no system has is the player's too.
+    /// An empty folder that no system has is the player's too: it is told and stays.
     #[test]
-    fn an_empty_folder_of_the_player_is_no_empty_home() {
+    fn an_empty_folder_of_the_player_is_told() {
         let mut b = Bench::new();
         b.plug("STICK", OTHER_UUID);
-        std::fs::create_dir_all(b.drives.home("STICK").join("Photos")).unwrap();
-        assert_eq!(b.add("STICK"), Err(Status::Failed));
-        assert_eq!(b.marker("STICK"), None);
+        let photos = b.drives.home("STICK").join("Photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        b.add("STICK").unwrap();
+        assert_eq!(
+            found(&b.checks[0].2).1,
+            [("unknown-system", "RuyaOS/ROMs/Photos")]
+        );
+        assert!(photos.is_dir());
     }
 
     /// Rule 2, the other side: the empty folders of systems and what a marker's write left.
@@ -1049,7 +1253,7 @@ mod tests {
 
     /// Rule 3: this location's own drive is `ok`, nothing written on it or in the index, also when
     /// it is read-only; it is attached, with the sets that are gone told. A set the index does not
-    /// know is `failed`.
+    /// know there is checked, and only that one.
     #[test]
     fn the_locations_own_drive_is_ok_and_nothing_is_written() {
         let mut b = Bench::with_a_location();
@@ -1069,12 +1273,17 @@ mod tests {
 
         let set = b.drives.home("STICK").join("nes").join(id(7));
         std::fs::create_dir(&set).unwrap();
-        assert_eq!(b.add("STICK"), Err(Status::Failed));
+        assert!(b.checks.is_empty(), "there was nothing to check");
+        assert_eq!(b.add("STICK").unwrap().job, Ok("job-1".into()));
         std::fs::remove_dir(&set).unwrap();
         // A set of the index in another system's folder is none it knows there.
         let elsewhere = b.drives.home("STICK").join("psx").join(&b.games[1]);
         std::fs::create_dir_all(&elsewhere).unwrap();
-        assert_eq!(b.add("STICK"), Err(Status::Failed));
+        assert_eq!(b.add("STICK").unwrap().job, Ok("job-2".into()));
+        let sets = b.checks.iter().map(|c| found(&c.2).0);
+        let want = [format!("nes/{}", id(7)), format!("psx/{}", b.games[1])];
+        assert_eq!(sets.collect::<Vec<_>>().concat(), want);
+        assert_eq!(b.w.store.index_writes, writes, "the check's, not ours");
         assert_eq!(b.reach(1), Reach::Here, "it stays attached");
     }
 
@@ -1149,7 +1358,7 @@ mod tests {
     }
 
     /// Rule 4: the player emptied the location's drive: it gets the same marker again, and its games
-    /// show as gone, on the mount it was attached on too. With a set left it is not empty.
+    /// show as gone, on the mount it was attached on too. A set that is left is checked.
     #[test]
     fn a_wiped_drive_gets_its_marker_again() {
         for attached in [true, false] {
@@ -1161,8 +1370,9 @@ mod tests {
             }
             let home = b.drives.home("STICK");
             std::fs::remove_file(home.join(MARKER)).unwrap();
-            assert_eq!(b.add("STICK"), Err(Status::Failed), "a set is left");
-            assert!(!home.join(MARKER).exists());
+            assert_eq!(b.add("STICK").unwrap().job, Ok("job-1".into()));
+            assert_eq!(b.marker("STICK").as_deref(), Some(PLACE));
+            assert_eq!(found(&b.checks[0].2).0, [format!("nes/{}", b.games[1])]);
             std::fs::remove_dir_all(b.root("STICK").join("RuyaOS")).unwrap();
             let added = b.add("STICK").unwrap();
             assert_eq!(added.location, PLACE);
@@ -1406,9 +1616,10 @@ mod tests {
             look_at(&b.w.collection, &b.drives);
             assert!(b.drives.opened().is_empty(), "no drive was opened");
             assert_eq!(b.remove(PLACE), Err(Status::NotFound));
-            // Its games are there, and the index does not know them (RUY-2238's check).
+            // Its games are there, and the index does not know them: they are checked.
             if plugged {
-                assert_eq!(b.add("STICK"), Err(Status::Failed));
+                assert_eq!(b.add("STICK").unwrap().job, Ok("job-1".into()));
+                assert_eq!(found(&b.checks[0].2).0, [format!("nes/{on_drive}")]);
             }
         }
     }
@@ -1472,10 +1683,11 @@ mod tests {
                 .filter(|to| to.starts_with(&root))
                 .count()
         };
-        write_file(&b.drives.home("STICK").join("x"), "mine");
+        write_file(&b.drives.home("STICK").join("nes"), "mine");
         assert_eq!(b.add("STICK"), Err(Status::Failed));
         assert_eq!(held(), 0);
-        std::fs::remove_file(b.drives.home("STICK").join("x")).unwrap();
+        std::fs::remove_file(b.drives.home("STICK").join("nes")).unwrap();
+        write_file(&b.drives.home("STICK").join("x"), "mine");
         b.add("STICK").unwrap();
         assert_eq!(held(), 0);
     }

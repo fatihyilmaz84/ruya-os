@@ -6324,6 +6324,8 @@ if tool == "busctl":
                 save([])
             if not asked:
                 print('saa{sv} "ok" 0')
+                if bugs & {"ck_new_id", "ck_lost"}:
+                    print('withheld: "available" b true')
                 return
             e = asked[0]
             up = (os.path.isdir(os.path.join(home, e["system"], e["id"])) and there if e.get("location")
@@ -6334,16 +6336,21 @@ if tool == "busctl":
     if member in ("ListJobs", "JobProblems", "CancelJob") and os.path.exists(job_p):
         job = json.load(open(job_p, encoding="utf-8"))
         if member == "CancelJob":
-            move_end(status="cancelled")
+            move_end(status="ok" if "ck_not_stopped" in bugs else "cancelled")
             shutil.rmtree(job["part"], ignore_errors=True)
             json.dump({"version": 1, "sets": []}, open(os.path.join(rt, "state", "pending.json"), "w", encoding="utf-8"))
             print('s "ok"')
         elif member == "ListJobs":
             rec = {k: var("s", job.get(k, "")) for k in ("id", "state", "status", "reason", "location")}
-            rec.update(kind=var("s", "rom-move"), phase=var("s", "copy"), moved=var("u", job["moved"]), problems=var("u", len(job["problems"])),
+            rec.update(kind=var("s", job.get("kind", "rom-move")), phase=var("s", "scan" if "kind" in job else "copy"), added=var("u", job.get("added", 0)), moved=var("u", job["moved"]), problems=var("u", len(job["problems"])),
                        bytes_moved=var("t", job["bytes"]), bytes_done=var("t", job["done"]))
             print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
         else:
+            if "kind" in job:
+                # RUY-2289 (drive-check): (file, reason, code) each.
+                print(json.dumps(var("saa{sv}", ["ok", [{"file": var("s", f), "member": var("s", ""), "reason": var("s", r), "code": var("s", c)}
+                                                        for f, r, c in job["problems"]]])))
+                sys.exit(0)
             print(json.dumps(var("saa{sv}", ["ok", [{"file": var("s", "large.nes"), "member": var("s", "large.nes"), "reason": var("s", "too-large"), "code": var("s", c)}
                                                     for c in job["problems"]]])))
         sys.exit(0)
@@ -6455,7 +6462,53 @@ if tool == "busctl":
             if "loc_touches" in bugs:
                 open(os.path.join(os.environ["ROMS_MEDIA"], "NTFS", "Photos", "one.jpg"), "a").write("!")
             doc["locations"] = [{"id": eid, "name": "check", "fs_uuid": disk_uuid()}]
-            print('sss "ok" "%s" ""' % eid)
+            # RUY-2289 (drive-check): what is on the drive and not in the index is a job: the sets are filed, or each is a problem.
+            # ck_no_job: there is none; ck_new_id: a set gets another id; ck_writes: the check leaves a file on the drive;
+            # ck_follows: a link is no problem; ck_takes: a taken id is filed; ck_settles: a cut change is removed; ck_unread: a pull
+            # calls a game unreadable; ck_not_stopped: a cancel says ok; ck_lost: a killed job's sets are not looked at again.
+            known, sets, found = [e["id"] for e in doc["entries"]], [], []
+            for system in sorted(n for n in os.listdir(home) if n != "ruyaos-location.json"):
+                if system != "nes":
+                    found.append(("RuyaOS/ROMs/" + system, "unsupported", "unknown-system"))
+                    continue
+                for one in sorted(os.listdir(os.path.join(home, system))):
+                    at, folder = "RuyaOS/ROMs/%s/%s" % (system, one), os.path.join(home, system, one)
+                    if one.startswith("."):
+                        found.append((at, "failed", "unfinished-change"))
+                        if "ck_settles" in bugs:
+                            shutil.rmtree(folder)
+                    elif os.path.isfile(folder):   # what the fixture's ln makes
+                        if "ck_follows" not in bugs:
+                            found.append((at, "unreadable", "link-or-device"))
+                    elif one in known and [e for e in doc["entries"] if e["id"] == one and e.get("location") != eid]:
+                        found.append((at + "/" + sorted(os.listdir(folder))[0], "failed", "id-taken"))
+                        if "ck_takes" in bugs:
+                            [e for e in doc["entries"] if e["id"] == one][0]["location"] = eid
+                    elif one not in known:
+                        sets.append((system, one, folder))
+            was = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
+            if "ck_lost" in bugs and was.get("reason") == "interrupted" and "kind" in was:
+                sets = []
+            if (sets or found) and "ck_no_job" not in bugs:
+                job = {"id": "job-1", "kind": "rom-check", "state": "finished", "status": "ok", "moved": 0, "bytes": 0, "done": 0, "added": 0,
+                       "problems": found, "part": "", "location": eid}
+                if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000":
+                    job.update(state="running", status="", done=7)
+                    if "ck_unread" in bugs:
+                        found.append(("RuyaOS/ROMs/nes/x", "unreadable", "unreadable"))
+                else:
+                    for system, one, folder in sets:
+                        members = [{"name": n, "size": os.path.getsize(os.path.join(folder, n)), "sha1": "0" * 40} for n in sorted(os.listdir(folder))]
+                        doc["entries"].append({"id": one[::-1] if "ck_new_id" in bugs else one, "system": system, "title": "check",
+                                               "primary": 0, "discs": 1, "added": 1, "members": members, "location": eid})
+                    job.update(added=len(sets), done=sum(os.path.getsize(os.path.join(f, n)) for _, _, f in sets for n in os.listdir(f)))
+                    if "ck_writes" in bugs:
+                        open(os.path.join(home, "nes", "ruya.tmp"), "w").close()
+                json.dump(job, open(job_p, "w", encoding="utf-8"))
+                json.dump(doc, open(os.path.join(rt, "loaded-index"), "w", encoding="utf-8"))
+                print('sss "ok" "%s" "job-1"' % eid)
+            else:
+                print('sss "ok" "%s" ""' % eid)
         elif rest[1] not in [l["id"] for l in doc.get("locations", [])]:
             print('s "not-found"')
             sys.exit(0)
@@ -6465,6 +6518,7 @@ if tool == "busctl":
         else:
             if "loc_remove_keeps" not in bugs:
                 doc["locations"] = []
+                doc["entries"] = [e for e in doc["entries"] if e.get("location", "internal") == "internal"]
             if there and "loc_remove_wipes" in bugs:
                 os.remove(marker)
             print('s "ok"')
@@ -8135,6 +8189,44 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
     roms_case drive-move "$case"
     rm -rf "$rt/pulled" "$rt/drive-ro"
+done
+rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
+
+#@@ section roms-drive-check uses roms-fake
+# RUY-2289: drive-check, an exFAT and an NTFS drive with games on it are added, and every way the check is cut short.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+mkdir -p "$rt/scsi_debug" "$rt/sys/class/scsi_device/3:0:0:0/device" "$rt/sys/class/scsi_host/host3" "$rt/sys/block/ntfs-disk"
+: > "$rt/drop_caches"; : > "$rt/scsi_debug/ndelay"; echo "1 0 100 0 0" > "$rt/sys/block/ntfs-disk/stat"
+out="$(roms drive-check)"
+for name in exFAT "clean NTFS"; do
+    for want in "$name, removed, its games left the list" "$name, removed, every file and folder of the drive is the same" \
+        "$name, added again, AddLocation answers the same location and a job" "$name, added again, the job ends ok" \
+        "$name, added again, the index has 23 once, at its place" "$name, added again, the listed copy of 25 is whole" "$name, added again, 25 opens" \
+        "$name, added again, every file and folder of the drive is the same" "$name, added again, the player's files on the drive are the same" \
+        "$name, the id of the console's game is taken" "$name, that game is the console's still" "$name, a cut change is left alone" \
+        "$name, a folder of no system is told" "$name, the import helper's user reads a set and changes nothing" "$name, asked again, the job ends ok" \
+        "$name, cancelled, the games are being read" "$name, cancelled, the job says so" "$name, after a cancel, the index has 23 once, at its place" \
+        "$name, pulled out, the job says so" "$name, pulled out, no game is called unreadable" "$name, plugged in again, the index has 25 once, at its place" \
+        "$name, killed, the job says so" "$name, after the service was killed, the job ends ok" "$name, after the service was killed, 23 opens"; do
+        expect_contains "roms drive-check: $want" "$out" "PASS: $want"
+    done
+done
+expect_contains "roms drive-check: a link is no set" "$out" "PASS: clean NTFS, a link is not followed"
+expect_lacks "roms drive-check: exFAT has no links" "$out" "exFAT, a link"
+expect_contains "roms drive-check: ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "roms drive-check: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/ntfs-disk" ] && [ ! -e "$rt/pulled" ] && [ ! -d "$rt/coll/nes" ] && [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] \
+    && pass "roms drive-check: the disk, the games and the planted index are gone afterwards" || fail "roms drive-check: left the disk, its games or its index"
+# Bugs that break lines of their own share a run; the mode ends at the first step the rest cannot do without.
+for case in "ck_no_job:FAIL: exFAT, added again, AddLocation answers 'sss \"ok\"" "ck_new_id:FAIL: exFAT, added again, the index has 23 once, at its place" \
+    "ck_writes,ck_follows,ck_takes:FAIL: exFAT, added again, the drive changed" "ck_writes,ck_follows,ck_takes:FAIL: clean NTFS, a link is not followed" \
+    "ck_writes,ck_follows,ck_takes:FAIL: exFAT, that game is the console's still" \
+    "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, added again, the drive changed" "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, cancelled, the job says so" \
+    "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, pulled out, a game of the drive is called unreadable" \
+    "ck_lost,mv_not_told:FAIL: exFAT, killed, the job says so" "ck_lost:FAIL: exFAT, after the service was killed, the index has 23 once, at its place" \
+    "loc_remove_keeps:FAIL: exFAT, removed, the location is still listed"; do
+    roms_case drive-check "$case"
+    rm -rf "$rt/pulled"
 done
 rm -rf "$rt/ntfs-disk" "$rt/pulled" "$rt/drive-kept" "$rt/media/ruya-shell/NTFS" "$rt/state/pending.json" "$rt/scsi_debug" "$rt/drop_caches" "$rt/sys" "$rt/move-job"
 
