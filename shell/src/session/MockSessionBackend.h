@@ -115,8 +115,8 @@ public:
     void wake();
     void setFailFreeze(bool fail) { m_failFreeze = fail; }
     void setFailThaw(bool fail) { m_failThaw = fail; }
-    // InstanceOfPid answers after `ms` instead of at once (T-459).
-    void setPidAnswerDelay(int ms) { m_pidDelayMs = ms; }
+    // InstanceOfPid answers after `ms` instead of at once (T-459); negative: held until the next call here, which gives the held ones.
+    void setPidAnswerDelay(int ms);
     // Stop takes `ms` to end the app (negative: the default, a third of the start time), T-458.
     void setStopDelay(int ms) { m_stopDelayMs = ms; }
     // A stopped app is reported "killed" but stays in the running list (T-458).
@@ -197,6 +197,8 @@ private:
     int m_next = 1;
     int m_startMs = 300;
     int m_pidDelayMs = 0;
+    struct PidAnswer { int pid; QString status; QString instance; };
+    QList<PidAnswer> m_heldPidAnswers;
     int m_stopDelayMs = -1;
     int m_listTimeoutMs = -1;
     bool m_stubbornStop = false;
