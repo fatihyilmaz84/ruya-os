@@ -183,6 +183,8 @@ pub struct Store<F: Flatpak> {
     /// Where the refused updates are kept (beside the job table); `None` keeps them in memory.
     refused_file: Option<StateFile>,
     clock: Box<dyn Clock>,
+    /// Whether the system is going down (`shutdown::going_down`), asked when Flatpak failed a job.
+    going_down: Box<dyn Fn() -> bool + Send + Sync>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
     /// Written (held exclusively) across every read-modify-write of an override (withdraw,
@@ -241,6 +243,7 @@ impl<F: Flatpak> Store<F> {
             stats_file: None,
             refused_file: None,
             clock: Box::new(SystemClock),
+            going_down: Box::new(|| false),
             boot: String::new(),
         }
     }
@@ -248,6 +251,12 @@ impl<F: Flatpak> Store<F> {
     /// Sets the clock (tests; the service uses the system's).
     pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
         self.clock = clock;
+        self
+    }
+
+    /// Sets how the store learns that the system is going down (the service asks the service manager).
+    pub fn with_going_down(mut self, going_down: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.going_down = going_down;
         self
     }
 
@@ -351,6 +360,7 @@ impl<F: Flatpak> Store<F> {
             stats_file: Some(stats_file),
             refused_file: Some(refused_file),
             clock: Box::new(SystemClock),
+            going_down: Box::new(|| false),
             boot: String::new(),
         }
     }
@@ -1645,6 +1655,18 @@ impl<F: Flatpak> Store<F> {
             &mut |p| self.note_progress(&job.id, p),
             &mut |deploy| self.floor_before_deploy(&job.op, deploy, &running),
         );
+        // The network may have gone first. The job stays the running one, which holds the queue: at the next start
+        // `recover` finds what the end of the service would have left a moment later.
+        if let Err(err) = &result {
+            if err.may_be_cut_off() && (self.going_down)() {
+                eprintln!(
+                    "ruya-store: {} was cut off, the system is going down: {}",
+                    job.id,
+                    err.detail()
+                );
+                return false;
+            }
+        }
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
         let done = match &result {
@@ -3713,6 +3735,106 @@ mod tests {
         assert_eq!(jobs[0].state, JobState::Finished);
         assert_eq!(jobs[0].status, Some(JobStatus::Failed));
         assert_eq!(jobs[0].reason, Reason::Interrupted);
+    }
+
+    #[test]
+    fn a_job_that_fails_while_the_system_goes_down_is_interrupted_and_so_is_the_queue() {
+        for error in [
+            FlatpakError::Network("Could not connect to server".into()),
+            FlatpakError::Other("No such ref".into()),
+            FlatpakError::MissingRuntime("the runtime was not found".into()),
+        ] {
+            let what = format!("{error:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake();
+            f.fail_next(error);
+            let first = file_store(f, &file).with_going_down(Box::new(|| true));
+            first.install(RACER, &mut |_| {});
+            first.install(PUZZLE, &mut |_| {});
+            let events = drain(&first);
+            assert_eq!(finished(&events), [], "{what}: nothing is told as failed");
+            assert_eq!(drain(&first), [], "{what}: the next one is not started");
+            drop(first);
+
+            let jobs = file_store(fake(), &file).list_jobs();
+            assert_eq!(jobs.len(), 2, "{what}");
+            for job in jobs {
+                assert_eq!(job.status, Some(JobStatus::Failed), "{what}: {}", job.app);
+                assert_eq!(job.reason, Reason::Interrupted, "{what}: {}", job.app);
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_the_network_cannot_cause_stays_itself_while_the_system_goes_down() {
+        for (error, status, reason) in [
+            (
+                FlatpakError::DiskFull("no space".into()),
+                JobStatus::DiskFull,
+                Reason::None,
+            ),
+            (
+                FlatpakError::Refused(RefusedFor::Length, "too long".into()),
+                JobStatus::Refused,
+                Reason::OverrideFull,
+            ),
+            (
+                FlatpakError::Signature("bad signature".into()),
+                JobStatus::Signature,
+                Reason::None,
+            ),
+        ] {
+            let said = error.detail().to_owned();
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake();
+            f.fail_next(error);
+            let first = file_store(f, &file).with_going_down(Box::new(|| true));
+            let (_, id) = first.install(RACER, &mut |_| {});
+            assert_eq!(finished(&drain(&first)), [(id.clone(), status)]);
+            drop(first);
+
+            let job = job_of(&file_store(fake(), &file), &id);
+            assert_eq!(
+                (job.status, job.reason, job.detail),
+                (Some(status), reason, said)
+            );
+        }
+    }
+
+    #[test]
+    fn a_job_the_player_stopped_stays_stopped_while_the_system_goes_down() {
+        for pause in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+            let first = Arc::new(file_store(f, &file).with_going_down(Box::new(|| true)));
+            let (_, id) = first.install(RACER, &mut |_| {});
+            {
+                let (store, id) = (Arc::downgrade(&first), id.clone());
+                first.flatpak.at_step(1, move || {
+                    let store = store.upgrade().expect("the store that runs the job");
+                    let status = if pause {
+                        store.pause_job(&id, &mut |_| {})
+                    } else {
+                        store.cancel_job(&id, &mut |_| {})
+                    };
+                    assert_eq!(status, Status::Ok);
+                });
+            }
+            drain(&first);
+            drop(first);
+
+            let job = job_of(&file_store(fake(), &file), &id);
+            let want = if pause {
+                (JobState::Paused, None)
+            } else {
+                (JobState::Finished, Some(JobStatus::Cancelled))
+            };
+            assert_eq!((job.state, job.status), want);
+            assert_ne!(job.reason, Reason::Interrupted);
+        }
     }
 
     #[test]

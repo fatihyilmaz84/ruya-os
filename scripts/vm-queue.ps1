@@ -43,7 +43,7 @@
 # test app the pad half launches); the script checks the app is installed and says so before it reboots anything.
 param(
     [string[]]$Checks = @(
-        "vm-session-check.sh check", "vm-session-check.sh display", "vm-session-check.sh restart", "vm-session-check.sh frozen-kill", "vm-session-check.sh frozen-adopt",
+        "vm-session-check.sh check", "vm-session-check.sh display", "vm-session-check.sh display-clean", "vm-session-check.sh restart", "vm-session-check.sh frozen-kill", "vm-session-check.sh frozen-adopt",
         "vm-session-check.sh services-lost",
         "vm-x11-check.sh",
         "vm-sounds-check.sh",
