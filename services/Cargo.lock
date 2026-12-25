@@ -1871,6 +1871,7 @@ dependencies = [
  "ruya-fs",
  "ruya-gamedata",
  "ruya-ids",
+ "ruya-jobs",
  "ruya-play-format",
  "ruya-romimport-wire",
  "ruya-seqpacket",

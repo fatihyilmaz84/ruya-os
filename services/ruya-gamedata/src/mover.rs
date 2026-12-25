@@ -112,7 +112,7 @@ use ruya_systems::{after_header, display_text, Boot, Group, OpenOnRead, ReadAt, 
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
-/// The one table of the problems of the mover, and of a move's (`relocate.rs`): the enum, its list and both words of each value are made
+/// The one table of the problems of the mover, of a move (`relocate.rs`) and of a check (`check_job.rs`): the enum, its list and both words of each value are made
 /// from it, so a value without a reason does not build and none is missing from `ALL`. (The
 /// helper's `codes!` also gives each value its number on the wire; these never go over it.)
 macro_rules! problems {
@@ -128,7 +128,7 @@ macro_rules! problems {
             pub const ALL: &'static [$name] = &[$($name::$variant),+];
 
             /// The exact name, in the job's record and the journal.
-            pub fn code(self) -> &'static str {
+            pub const fn code(self) -> &'static str {
                 match self {
                     $($name::$variant => $code,)+
                 }
@@ -303,11 +303,14 @@ fn check_form(e: &StagedEntry) -> Result<String, Outcome> {
     if !e.members.iter().all(|m| staged.insert(m.staged)) {
         return Err(Problem::BadEntry.into());
     }
-    let title = cut(ruya_systems::title(&e.members[0].name), MAX_TITLE);
-    if !display_text(title, MAX_TITLE) {
-        return Err(Problem::BadEntry.into());
-    }
-    Ok(title.to_owned())
+    Ok(title_of(&e.members[0].name).ok_or(Problem::BadEntry)?)
+}
+
+/// The title of a new entry whose first member (a set's descriptor) is the file `first`: its stem, cut;
+/// `None` when that is not fit to show.
+pub(crate) fn title_of(first: &str) -> Option<String> {
+    let title = cut(ruya_systems::title(first), MAX_TITLE);
+    display_text(title, MAX_TITLE).then(|| title.to_owned())
 }
 
 /// The group the mover files an entry under (ADR-048 A18 point 6), and the group the import's

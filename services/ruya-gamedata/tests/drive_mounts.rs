@@ -206,6 +206,7 @@ fn not_added(folder: &str) {
             },
             &mut StateDir::open(&state).unwrap(),
             &candidate(&volumes, Path::new(MEDIA), "sdb1").unwrap(),
+            &mut |_, _, _| panic!("there is nothing to check"),
         );
         assert_eq!(
             added.map(|_| ()),
@@ -314,6 +315,39 @@ fn a_drive_empties_its_write_cache_before_the_index_and_the_plan() {
         assert!(before < at_index[0], "{make}: the rename");
         assert!(at_index[0] < at_plan, "{make}: the removal");
     }
+}
+
+/// The bytes this thread has had read from a disk.
+fn read_from_disk() -> u64 {
+    let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+    let read = io.lines().find_map(|l| l.strip_prefix("read_bytes: "));
+    read.unwrap().parse().unwrap()
+}
+
+/// Whether a drive still answers is asked of its device: the marker, which the kernel has in memory, is read
+/// from the disk again. Where the build's folder is on no disk (tmpfs) that cannot be seen.
+#[test]
+fn an_answer_of_a_drive_comes_from_its_disk() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fill(&tmp.path().join("STICK"));
+    let marker = std::fs::File::open(tmp.path().join("STICK").join(HOME).join(MARKER)).unwrap();
+    marker.sync_all().unwrap();
+    let drives = Folders {
+        media: tmp.path().to_path_buf(),
+    };
+    let drive = drives.open("STICK").unwrap();
+    let before = read_from_disk();
+    ruya_fs::drop_cached(&marker).unwrap();
+    std::io::read_to_string(&marker).unwrap();
+    if read_from_disk() == before {
+        eprintln!("the build's folder is on no disk: not run");
+        return;
+    }
+    let before = read_from_disk();
+    std::fs::read(tmp.path().join("STICK").join(HOME).join(MARKER)).unwrap();
+    assert_eq!(read_from_disk(), before, "it is in memory");
+    drives.answers(&drive).unwrap();
+    assert!(read_from_disk() > before, "and read again");
 }
 
 /// The folder `folder` of the drive OTHER, mounted over that of STICK.

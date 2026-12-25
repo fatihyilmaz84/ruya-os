@@ -136,6 +136,7 @@ QList<QVariantMap> recordList(const QVariant &value)
 
 const QString RomImport = QStringLiteral("rom-import");
 const QString RomMove = QStringLiteral("rom-move");
+const QString RomCheck = QStringLiteral("rom-check");
 const QString Internal = QStringLiteral("internal");
 constexpr quint64 DriveFree = 64 * 1024 * MiB; // of a location on a drive that can be written to
 
@@ -157,8 +158,9 @@ QVariantMap jobRecord(const QString &id, const QString &kind, const QString &tit
                       quint64 bytesTotal, const JobCounts &counts = {})
 {
     const bool ended = state == QLatin1String("finished");
-    const bool copying = !ended && phase == QLatin1String("copy");
-    const quint64 rate = copying && bytesDone > 0 ? MockRate : 0;
+    // A check has the rate of what it reads.
+    const bool hasRate = !ended && (phase == QLatin1String("copy") || kind == RomCheck);
+    const quint64 rate = hasRate && bytesDone > 0 ? MockRate : 0;
     // The service's percent: 100 is a job that ended ok, and no other.
     const quint64 percent = ended && status == QLatin1String("ok") ? 100
         : bytesTotal > 0                                           ? std::min<quint64>(99, bytesDone * 100 / bytesTotal)
@@ -328,9 +330,10 @@ void MockGameDataBackend::reset()
     m_jobProblems.clear();
     m_steps.clear();
     m_stepJob.clear();
-    m_moveTarget.clear();
-    m_moved.clear();
+    m_jobTarget.clear();
+    m_placed.clear();
     m_places.clear();
+    m_left.clear();
 }
 
 void MockGameDataBackend::setEntries(const QMap<QString, quint64> &entries)
@@ -785,7 +788,7 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
                                       const QString &phase, quint64 done, const JobCounts &counts = {}) {
             return jobRecord(job, RomImport, QStringLiteral("MOCK USB"), Internal, state, status, reason, phase, done, bytes, counts);
         };
-        m_moveTarget.clear();
+        m_jobTarget.clear();
         m_steps.clear();
         if (m_jobFailure.isEmpty()) {
             // As the service tells one large file: its bytes grow while it is copied.
@@ -816,7 +819,7 @@ void MockGameDataBackend::startJob(const QString &owner, const QVariantMap &firs
     const GameDataJob started{owner, first};
     m_jobs.append(started);
     m_stepJob = started.id();
-    m_moved.clear();
+    m_placed.clear();
     // The first JobChanged: before the reply when it overtakes it, else after it; the steps
     // after it follow one per turn unless the job is held.
     const auto announce = [this, started] {
@@ -910,7 +913,7 @@ void MockGameDataBackend::move(quint64 call, const QVariantMap &filter, const QS
             } else {
                 m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100), {}});
             }
-            m_moveTarget = location;
+            m_jobTarget = location;
             startJob(owner, at(running, QString(), QString(), 0),
                      [this, call, status, job] { emit moveFinished(call, status, job); });
             return;
@@ -923,10 +926,11 @@ void MockGameDataBackend::endJob(GameDataJob &job, const QString &status, const 
 {
     JobCounts counts;
     if (job.id() == m_stepJob) {
-        counts.moved = quint32(m_moved.size());
+        const bool isCheck = job.record.value(QStringLiteral("kind")).toString() == RomCheck;
+        (isCheck ? counts.added : counts.moved) = quint32(m_placed.size());
         for (const QVariantMap &record : std::as_const(m_records)) {
-            if (m_moved.contains(record.value(QStringLiteral("id")).toString()))
-                counts.bytesMoved += bytesOf(record);
+            if (m_placed.contains(record.value(QStringLiteral("id")).toString()))
+                (isCheck ? counts.bytesAdded : counts.bytesMoved) += bytesOf(record);
         }
         m_steps.clear();
         m_stepJob.clear();
@@ -942,17 +946,18 @@ void MockGameDataBackend::nextStep()
     const auto job = std::find_if(m_jobs.begin(), m_jobs.end(), [this](const GameDataJob &j) { return j.id() == m_stepJob; });
     if (job == m_jobs.end())
         return;
-    if (!m_moveTarget.isEmpty() && moveIsLost()) {
+    if (!m_jobTarget.isEmpty() && targetIsLost()) {
         endJob(*job, QStringLiteral("failed"), QStringLiteral("drive-gone"));
     } else {
         const JobStep step = m_steps.takeFirst();
-        for (const QString &id : step.moved) {
-            if (m_moveTarget == Internal)
+        for (const QString &id : step.placed) {
+            fileLeft(id);
+            if (m_jobTarget == Internal)
                 m_places.remove(id);
             else
-                m_places.insert(id, m_moveTarget);
+                m_places.insert(id, m_jobTarget);
         }
-        m_moved += step.moved;
+        m_placed += step.placed;
         job->record = step.record;
     }
     emit jobChanged(GameDataJob(*job));
@@ -960,10 +965,24 @@ void MockGameDataBackend::nextStep()
         QTimer::singleShot(0, this, [this] { nextStep(); });
 }
 
-bool MockGameDataBackend::moveIsLost() const
+void MockGameDataBackend::fileLeft(const QString &id)
 {
-    return m_moveTarget != Internal && std::none_of(m_locations.cbegin(), m_locations.cend(), [this](const DriveLocation &l) {
-        return l.id == m_moveTarget && m_drives.contains(l.volume);
+    for (QList<QVariantMap> &left : m_left) {
+        const auto it = std::find_if(left.begin(), left.end(),
+                                     [&id](const QVariantMap &r) { return r.value(QStringLiteral("id")).toString() == id; });
+        if (it != left.end()) {
+            m_records.append(*it);
+            left.erase(it);
+            sortLikeTheService(m_records);
+            return;
+        }
+    }
+}
+
+bool MockGameDataBackend::targetIsLost() const
+{
+    return m_jobTarget != Internal && std::none_of(m_locations.cbegin(), m_locations.cend(), [this](const DriveLocation &l) {
+        return l.id == m_jobTarget && m_drives.contains(l.volume);
     });
 }
 
@@ -1151,8 +1170,45 @@ void MockGameDataBackend::addLocation(quint64 call, const QString &volume, const
             announceLocations();
         }
         location = locationOn(volume)->id;
+        if (!m_left.value(volume).isEmpty()) {
+            startCheck(call, *locationOn(volume), owner);
+            return;
+        }
     }
-    later([this, call, status, location] { emit addLocationFinished(call, status, location); });
+    later([this, call, status, location] { emit addLocationFinished(call, status, location, QString()); });
+}
+
+void MockGameDataBackend::startCheck(quint64 call, const DriveLocation &location, const QString &owner)
+{
+    JobCounts counts;
+    QStringList ids;
+    for (const QVariantMap &record : m_left.value(location.volume)) {
+        ids.append(record.value(QStringLiteral("id")).toString());
+        counts.bytesAdded += bytesOf(record);
+    }
+    counts.added = quint32(ids.size());
+    const quint64 bytes = counts.bytesAdded;
+    const QString job = QStringLiteral("job-%1").arg(++m_jobCount);
+    const auto at = [&](const QString &state, const QString &status, const QString &reason, quint64 done,
+                        const JobCounts &counts = {}) {
+        return jobRecord(job, RomCheck, QStringLiteral("Mock drive"), location.id, state, status, reason,
+                         QStringLiteral("scan"), done, bytes, counts);
+    };
+    const QString running = QStringLiteral("running");
+    const QString finished = QStringLiteral("finished");
+    m_steps.clear();
+    if (m_jobFailure.isEmpty()) {
+        // Two batches, as a move's.
+        const QStringList firstBatch = ids.mid(0, (ids.size() + 1) / 2);
+        m_steps.append({at(running, QString(), QString(), bytes * 60 / 100), firstBatch});
+        m_steps.append({at(finished, QStringLiteral("ok"), QString(), bytes, counts), ids.mid(firstBatch.size())});
+    } else {
+        m_steps.append({at(finished, QStringLiteral("failed"), m_jobFailure, bytes * 15 / 100), {}});
+    }
+    m_jobTarget = location.id;
+    startJob(owner, at(running, QString(), QString(), 0), [this, call, id = location.id, job] {
+        emit addLocationFinished(call, QStringLiteral("ok"), id, job);
+    });
 }
 
 void MockGameDataBackend::removeLocation(quint64 call, const QString &location)
@@ -1166,15 +1222,23 @@ void MockGameDataBackend::removeLocation(quint64 call, const QString &location)
             status = QStringLiteral("invalid-argument"); // "internal" included
         else if (jobRunning())
             status = QStringLiteral("busy");
-        else if (m_locations.removeIf([&location](const DriveLocation &l) { return l.id == location; }) == 0)
+        else if (std::none_of(m_locations.cbegin(), m_locations.cend(),
+                              [&location](const DriveLocation &l) { return l.id == location; }))
             status = QStringLiteral("not-found");
         else
             status = QStringLiteral("ok");
         if (status == QLatin1String("ok")) {
-            // Its games leave the list with it.
-            m_records.removeIf([this, &location](const QVariantMap &record) {
-                return placeOf(record.value(QStringLiteral("id")).toString()) == location;
+            const auto it = std::find_if(m_locations.cbegin(), m_locations.cend(),
+                                         [&location](const DriveLocation &l) { return l.id == location; });
+            // Its games leave the list with it, and stay on the drive.
+            QList<QVariantMap> &left = m_left[it->volume];
+            m_records.removeIf([this, &location, &left](const QVariantMap &record) {
+                const bool isThere = placeOf(record.value(QStringLiteral("id")).toString()) == location;
+                if (isThere)
+                    left.append(record);
+                return isThere;
             });
+            m_locations.erase(it);
             m_places.removeIf([&location](const auto &at) { return at.value() == location; });
             announceLocations();
         }

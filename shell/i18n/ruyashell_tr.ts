@@ -3928,7 +3928,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+119"/>
+        <location filename="../qml/HubRowList.qml" line="+123"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4708,7 +4708,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>LibraryPage</name>
     <message>
-        <location filename="../qml/LibraryPage.qml" line="+59"/>
+        <location filename="../qml/LibraryPage.qml" line="+62"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -6799,7 +6799,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PowerChoices</name>
     <message>
-        <location filename="../qml/PowerChoices.qml" line="+15"/>
+        <location filename="../qml/PowerChoices.qml" line="+26"/>
         <source>Sleep</source>
         <translation>Uyku</translation>
     </message>
@@ -7577,6 +7577,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>A ROM check is running. It waits until the console wakes.</source>
+        <translation>Bir ROM denetimi sürüyor. Konsol uyanana kadar bekler.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A ROM check is running and has to start again.</source>
+        <translation>Süren ROM denetiminin baştan başlaması gerekecek.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
         <translation>Bir güncelleme indiriliyor. Konsol uyanana kadar bekler.</translation>
     </message>
@@ -7696,7 +7706,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+60"/>
+        <location filename="../qml/SectionNav.qml" line="+62"/>
         <source>Home</source>
         <translation>Ana ekran</translation>
     </message>
@@ -8069,12 +8079,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1324"/>
+        <location line="+1325"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2911"/>
+        <location line="-2912"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -8215,7 +8225,7 @@ Bu geri alınamaz.</translation>
         <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
-        <location line="+989"/>
+        <location line="+990"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -8247,7 +8257,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2821"/>
+        <location line="-2822"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -8274,7 +8284,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1266"/>
+        <location line="+1267"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9780,7 +9790,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>VolumeOsd</name>
     <message>
-        <location filename="../qml/VolumeOsd.qml" line="+72"/>
+        <location filename="../qml/VolumeOsd.qml" line="+73"/>
         <source>Muted</source>
         <translation>Sessiz</translation>
     </message>

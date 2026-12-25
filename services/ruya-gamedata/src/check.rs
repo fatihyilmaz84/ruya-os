@@ -1,7 +1,7 @@
 //! The import helper's check of sets that lie on a drive already (ADR-048 A42.11): another console filed
 //! them there, or this one before the location was removed. [`ask`] sends one request of at most
 //! `wire::MAX_CHECK` sets with the descriptor of the console's folder on the drive alone, and [`hear`]
-//! reads the answers. Not used yet: the job that files what was checked is ROM drives 5b (RUY-2289).
+//! reads the answers. The job that asks, and files what was checked, is `check_job.rs`.
 //!
 //! **What an answer is worth.** The helper is an unprivileged process that has just read a hostile
 //! drive. The wire takes only what an import could have sent (`wire::decode`: names, order, primary,
@@ -19,6 +19,7 @@
 //! while the helper reads). No lock is held.
 
 use std::io;
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use ruya_romimport_wire::names::shown;
@@ -40,6 +41,10 @@ pub enum Answer {
     Refused { problem: Problem, name: String },
 }
 
+/// Told while the helper reads, at most once a second: the answers so far, and the bytes it has read. A
+/// break ends the check there ([`Ending::Broken`]).
+pub type Told<'a> = dyn FnMut(&[Answer], u64) -> ControlFlow<()> + 'a;
+
 /// What a check brought.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
@@ -50,8 +55,8 @@ pub struct Heard {
 }
 
 /// Ask the helper at `socket` for a check of `sets` in `home`, the console's folder on a drive, and hear
-/// it out; `progress` is told how many sets are answered and the bytes read so far. A cancel of
-/// `control` ends the wait. The error is a helper that is not reached: no set was looked at.
+/// it out; `told` hears the answers so far ([`Told`]). A cancel of `control` ends the wait. The error is a
+/// helper that is not reached: no set was looked at.
 #[cfg(target_os = "linux")]
 pub fn ask(
     socket: &Path,
@@ -59,13 +64,13 @@ pub fn ask(
     home: &ruya_fs::Dir,
     sets: Vec<CheckSet>,
     systems: &Systems,
-    progress: &mut dyn FnMut(usize, u64),
+    told: &mut Told<'_>,
 ) -> io::Result<Heard> {
     use std::os::fd::AsFd as _;
     let asked = sets.len();
     let request = ruya_romimport_wire::wire::Request::Check(sets);
     let conn = crate::import::ask_helper(socket, control, &request, &[home.as_fd()]);
-    let heard = conn.map(|mut conn| hear(&mut conn, asked, systems, progress));
+    let heard = conn.map(|mut conn| hear(&mut conn, asked, systems, told));
     control.on_cancel(None);
     heard
 }
@@ -78,7 +83,7 @@ pub fn ask(
     _home: &ruya_fs::Dir,
     _sets: Vec<CheckSet>,
     _systems: &Systems,
-    _progress: &mut dyn FnMut(usize, u64),
+    _told: &mut Told<'_>,
 ) -> io::Result<Heard> {
     Err(crate::import::no_helper(socket))
 }
@@ -88,15 +93,15 @@ pub fn hear(
     conn: &mut dyn Exchange,
     asked: usize,
     systems: &Systems,
-    progress: &mut dyn FnMut(usize, u64),
+    told: &mut Told<'_>,
 ) -> Heard {
     let mut answers: Vec<Answer> = Vec::new();
     let broken = |why: &str| Some(Ending::Broken(format!("the reply broke the wire: {why}")));
     let ending = converse(conn, |msg| {
         let (set, answer) = match msg {
             Message::Progress { bytes, .. } => {
-                progress(answers.len(), bytes);
-                return None;
+                let stopped = told(&answers, bytes).is_break();
+                return stopped.then(|| Ending::Broken("the job ended it".to_owned()));
             }
             Message::Checked(checked) => {
                 if !fits(&checked, systems) {
@@ -185,13 +190,22 @@ mod tests {
         Systems::parse(snes).expect("the test's systems")
     }
 
+    /// The progress at which the test's listener ends the check.
+    const ENDS_IT: u64 = 13;
+
     fn heard_of(asked: usize, messages: Vec<io::Result<Vec<u8>>>) -> (Heard, Vec<(usize, u64)>) {
         let mut told = Vec::new();
         let heard = hear(
             &mut FakeConn(messages.into()),
             asked,
             &systems(),
-            &mut |sets, bytes| told.push((sets, bytes)),
+            &mut |answers, bytes| {
+                told.push((answers.len(), bytes));
+                match bytes {
+                    ENDS_IT => ControlFlow::Break(()),
+                    _ => ControlFlow::Continue(()),
+                }
+            },
         );
         (heard, told)
     }
@@ -290,6 +304,20 @@ mod tests {
             assert_eq!(heard.ending, want);
             assert_eq!(heard.answers, [Answer::Game(game(0))], "{want:?}");
         }
+    }
+
+    /// The job ends a check whose answers it has no use for: what came stands, and nothing more is read.
+    #[test]
+    fn the_listener_can_end_it() {
+        let progress = Message::Progress {
+            files: 1,
+            bytes: ENDS_IT,
+            copied: ENDS_IT,
+        };
+        let messages = sent(&[Message::Checked(game(0)), progress, done()]);
+        let (heard, told) = heard_of(1, messages);
+        assert_eq!(heard.ending, Ending::Broken("the job ended it".into()));
+        assert_eq!((heard.answers.len(), told), (1, vec![(1, ENDS_IT)]));
     }
 
     /// An answer past the last set is none, so a helper cannot make the list longer than the request.

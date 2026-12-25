@@ -271,6 +271,7 @@ Item {
                 break
             case "move":
             case "move ended":
+            case "check":
                 GameData.mockHoldJob(true)
                 Profiles.switchTo("p2", "")
                 tryCompare(Profiles, "activeProfile", "p2")
@@ -281,6 +282,14 @@ Item {
                 tryCompare(addedSpy, "count", 1)
                 GameData.move({ system: "psx" }, addedSpy.signalArguments[0][2])
                 tryVerify(() => GameData.jobs.length === 1 && GameData.jobs[0].state === "running", 2000)
+                if (what === "check") {
+                    for (let i = 0; i < 3; ++i)
+                        GameData.mockStepJob()
+                    GameData.removeLocation(addedSpy.signalArguments[0][2])
+                    GameData.addLocation("vol-usb")
+                    tryCompare(addedSpy, "count", 2)
+                    tryVerify(() => GameData.jobs.length === 2 && GameData.jobs[1].state === "running", 2000)
+                }
                 if (what === "move ended") {
                     GameData.mockHoldJob(false)
                     GameData.mockStepJob()
@@ -362,6 +371,9 @@ Item {
                   ends: [["A ROM move is running and has to start again.", "Süren ROM taşıma işleminin baştan başlaması gerekecek."]],
                   sleep: [["A ROM move is running. It waits until the console wakes.", "Bir ROM taşıma işlemi sürüyor. Konsol uyanana kadar bekler."]] },
                 { tag: "move ended", ends: [], sleep: [] },
+                { tag: "check",
+                  ends: [["A ROM check is running and has to start again.", "Süren ROM denetiminin baştan başlaması gerekecek."]],
+                  sleep: [["A ROM check is running. It waits until the console wakes.", "Bir ROM denetimi sürüyor. Konsol uyanana kadar bekler."]] },
                 { tag: "scan", ends: [], sleep: [] },
                 { tag: "update",
                   ends: [["An update is downloading. It goes on later.", "Bir güncelleme indiriliyor. Daha sonra devam eder."]],

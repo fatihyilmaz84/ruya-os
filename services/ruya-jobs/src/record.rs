@@ -27,8 +27,10 @@ pub const REASON_INTERRUPTED: &str = "interrupted";
 pub const ROM_IMPORT: &str = "rom-import";
 /// The kind of a move of entries between locations (its `Move`, RUY-2277).
 pub const ROM_MOVE: &str = "rom-move";
+/// The kind of a check of the games that are on a drive already (its `AddLocation`, RUY-2289).
+pub const ROM_CHECK: &str = "rom-check";
 /// The kinds of the ROM collection's jobs (ruya-gamedata's), the only ones the ROM Manager sees.
-pub const ROM_JOB_KINDS: &[&str] = &[ROM_IMPORT, ROM_MOVE];
+pub const ROM_JOB_KINDS: &[&str] = &[ROM_IMPORT, ROM_MOVE, ROM_CHECK];
 
 /// The key of [`ROM_JOB_KEYS`] that ruya-gamedata never serves: the manager door computes it per
 /// recipient from the job's owner (ADR-048 A12.2 point 1).
@@ -356,7 +358,7 @@ mod tests {
         want.sort();
         assert_eq!(served, want);
         assert_eq!(gamedata_job_keys().count(), ROM_JOB_KEYS.len() - 1);
-        assert_eq!(ROM_JOB_KINDS, ["rom-import", "rom-move"]);
+        assert_eq!(ROM_JOB_KINDS, ["rom-import", "rom-move", "rom-check"]);
     }
 
     #[test]

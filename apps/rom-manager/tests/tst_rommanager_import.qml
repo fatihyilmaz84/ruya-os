@@ -898,7 +898,7 @@ Item {
 
         // ---- other kinds of job, the list that is not known, the card without a label ----------------
 
-        // The door's jobs include the collection's moves (kind "rom-move"): they are no import. Not a row, not the drive
+        // The door's jobs include the collection's moves (kind "rom-move") and checks ("rom-check"): they are no import. Not a row, not the drive
         // row's company, not the end of the empty state; the imports beside them are as they were.
         function test_a_move_job_is_no_import() {
             put({ id: "m1", kind: "rom-move", title: "Move to the big disk" })
@@ -910,6 +910,7 @@ Item {
             compare(app.page.jobs.list.length, 0)
 
             put({ id: "m2", kind: "rom-move", title: "Move again", started: now - 10 })
+            put({ id: "c1", kind: "rom-check", title: "The big disk", phase: "scan", started: now - 5 })
             put({ id: "j1" })
             put({ id: "m1", kind: "rom-move", state: "finished", status: "ok", percent: 100, finished: now - 60 })
             tryVerify(() => app.page.jobs.list.length === 1)

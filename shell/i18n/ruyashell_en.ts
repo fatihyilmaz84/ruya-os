@@ -3944,7 +3944,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubRowList</name>
     <message>
-        <location filename="../qml/HubRowList.qml" line="+119"/>
+        <location filename="../qml/HubRowList.qml" line="+123"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -4736,7 +4736,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>LibraryPage</name>
     <message>
-        <location filename="../qml/LibraryPage.qml" line="+59"/>
+        <location filename="../qml/LibraryPage.qml" line="+62"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -6840,7 +6840,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PowerChoices</name>
     <message>
-        <location filename="../qml/PowerChoices.qml" line="+15"/>
+        <location filename="../qml/PowerChoices.qml" line="+26"/>
         <source>Sleep</source>
         <translation>Sleep</translation>
     </message>
@@ -7626,6 +7626,16 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>A ROM check is running. It waits until the console wakes.</source>
+        <translation>A ROM check is running. It waits until the console wakes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A ROM check is running and has to start again.</source>
+        <translation>A ROM check is running and has to start again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>An update is downloading. It waits until the console wakes.</source>
         <translation>An update is downloading. It waits until the console wakes.</translation>
     </message>
@@ -7745,7 +7755,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+60"/>
+        <location filename="../qml/SectionNav.qml" line="+62"/>
         <source>Home</source>
         <translation>Home</translation>
     </message>
@@ -8120,12 +8130,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-256"/>
         <location line="+261"/>
-        <location line="+1324"/>
+        <location line="+1325"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2911"/>
+        <location line="-2912"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -8266,7 +8276,7 @@ This can&apos;t be undone.</translation>
         <translation>Last update undone</translation>
     </message>
     <message>
-        <location line="+989"/>
+        <location line="+990"/>
         <location line="+22"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -8298,7 +8308,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2821"/>
+        <location line="-2822"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8325,7 +8335,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+1266"/>
+        <location line="+1267"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>
@@ -9835,7 +9845,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>VolumeOsd</name>
     <message>
-        <location filename="../qml/VolumeOsd.qml" line="+72"/>
+        <location filename="../qml/VolumeOsd.qml" line="+73"/>
         <source>Muted</source>
         <translation>Muted</translation>
     </message>

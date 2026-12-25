@@ -267,6 +267,22 @@ pub fn open_drive(_media: &Path, name: &str, _var_dev: u64) -> io::Result<ruya_f
     ))
 }
 
+/// Where the kernel lists its block devices by their numbers, `<major>:<minor>`: a device that was pulled is
+/// taken off it, also while a mount of it is still there.
+pub const BLOCK_DEVICES: &str = "/sys/dev/block";
+
+/// Whether the block device `dev` (an `st_dev`) is in `list` ([`BLOCK_DEVICES`]). A list that is not there at
+/// all says nothing of a device.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_listed(list: &Path, dev: u64) -> bool {
+    let (major, minor) = (rustix::fs::major(dev), rustix::fs::minor(dev));
+    // The entry is a link; what it leads to does not count.
+    match std::fs::symlink_metadata(list.join(format!("{major}:{minor}"))) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => !list.is_dir(),
+        _ => true,
+    }
+}
+
 /// `st_dev` of `path` (the collection's folder, on /var).
 pub fn device_of(path: &Path) -> io::Result<u64> {
     #[cfg(target_os = "linux")]
@@ -306,6 +322,20 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
             .collect()
+    }
+
+    /// A device is there while the kernel lists its numbers; without a list nothing is said to be gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_is_there_while_it_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("block");
+        let (one, two) = (rustix::fs::makedev(8, 17), rustix::fs::makedev(8, 1));
+        assert!(is_listed(&list, one), "no list");
+        std::fs::create_dir(&list).unwrap();
+        std::os::unix::fs::symlink("../../devices/gone", list.join("8:17")).unwrap();
+        assert!(is_listed(&list, one));
+        assert!(!is_listed(&list, two));
     }
 
     fn media() -> &'static Path {

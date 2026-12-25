@@ -100,6 +100,9 @@ QtObject {
         case "gamedata:rom-move":
             return sleep ? qsTr("A ROM move is running. It waits until the console wakes.")
                          : qsTr("A ROM move is running and has to start again.")
+        case "gamedata:rom-check":
+            return sleep ? qsTr("A ROM check is running. It waits until the console wakes.")
+                         : qsTr("A ROM check is running and has to start again.")
         case "update:os":
             return sleep ? qsTr("An update is downloading. It waits until the console wakes.")
                          : qsTr("An update is downloading. It goes on later.")
