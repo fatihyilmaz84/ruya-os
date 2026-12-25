@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use futures_lite::StreamExt;
+use ruya_bus::Instance;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
@@ -584,30 +585,32 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
     }
 }
 
-/// Owns the name, serves the object and runs the signal and caller tasks until the connection
-/// ends. `system` false: the session bus (`--session`).
+/// The one process of the name, before it touches any device or state. `session`: on the session bus.
+pub async fn instance(session: bool) -> Result<Instance, ruya_bus::Error> {
+    Instance::open(ruya_bus::bus(session)?, BUS_NAME).await
+}
+
+/// Serves the object, takes the name and runs the signal and caller tasks until the connection
+/// ends; answers why it does not serve (any more).
 pub async fn serve(
-    system: bool,
+    instance: &Instance,
     shared: Arc<Shared>,
     notices: async_channel::Receiver<Notice>,
-) -> zbus::Result<()> {
-    let builder = if system {
-        zbus::connection::Builder::system()?
-    } else {
-        zbus::connection::Builder::session()?
-    };
-    let connection = builder
-        .name(BUS_NAME)?
-        .serve_at(OBJECT_PATH, InputIface::new(shared.clone()))?
-        .build()
-        .await?;
+) -> ruya_bus::Error {
+    let iface = InputIface::new(shared.clone());
+    if let Err(err) = instance.serve_at(OBJECT_PATH, iface).await {
+        return err;
+    }
+    if let Err(err) = instance.take_name().await {
+        return err;
+    }
     eprintln!("ruya-inputd: serving {BUS_NAME}");
-    futures_lite::future::zip(
+    let connection = instance.connection();
+    let work = futures_lite::future::zip(
         announce(connection.clone(), notices),
-        follow_callers(connection, shared),
-    )
-    .await;
-    Ok(())
+        follow_callers(connection.clone(), shared),
+    );
+    instance.until_lost(work).await
 }
 
 /// Follows `NameOwnerChanged`: a unique name that leaves the bus may be the route's caller.

@@ -17,13 +17,15 @@ use std::time::{Duration, Instant};
 
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AbsoluteAxisType, AttributeSet, Device, EventType, FFEffectType, InputEvent, Key};
+use futures_lite::future::block_on;
 use ruya_bus::notify::{watchdog_interval, Notifier};
+use ruya_bus::Instance;
 
 use crate::accounts::PasswdAccounts;
 use crate::acl;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
-use crate::dbus::{serve, DynBackend, Shared};
+use crate::dbus::{instance, serve, DynBackend, Shared};
 use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
@@ -31,7 +33,7 @@ use crate::nodes::{Ignored, Node};
 use crate::origin::{self, ORIGIN_PROPERTY, OWN_DIR};
 use crate::owners::Owners;
 use crate::pad::{code, Normalizer, OutEvent, PadLayout, Range, Rumble};
-use crate::routing::{Backend, Created, PadInfo, PadKey, Router, VirtualId, VirtualSpec};
+use crate::routing::{Backend, Created, Notice, PadInfo, PadKey, Router, VirtualId, VirtualSpec};
 use crate::udev::{database_properties, parse_monitor_message};
 use sys::UinputPad;
 
@@ -748,7 +750,42 @@ fn run_ff(shared: Arc<Shared>, calls: mpsc::Receiver<FfCall>) {
     }
 }
 
+/// Why Input1 is not served, when only a new process can help: another one has the name, or the bus is lost.
+fn is_final(why: &ruya_bus::Error) -> bool {
+    use ruya_bus::Error::{AlreadyRunning, Bus, Lost};
+    match why {
+        AlreadyRunning(_) | Lost(_) => true,
+        Bus(_) => false,
+    }
+}
+
+/// Serves Input1. A bus that does not answer is asked again: the navigation keys need none.
+fn serve_input1(
+    mut opened: Result<Instance, ruya_bus::Error>,
+    shared: &Arc<Shared>,
+    notices: &async_channel::Receiver<Notice>,
+) -> ! {
+    loop {
+        let why = match opened {
+            Ok(instance) => block_on(serve(&instance, shared.clone(), notices.clone())),
+            Err(why) => why,
+        };
+        if is_final(&why) {
+            eprintln!("ruya-inputd: fatal: {why}");
+            std::process::exit(1);
+        }
+        eprintln!("ruya-inputd: Input1 not served: {why}; retrying in 5 s");
+        thread::sleep(Duration::from_secs(5));
+        opened = block_on(instance(false));
+    }
+}
+
 pub fn run() -> io::Result<()> {
+    // First of all: the wipe below would take the devices' marks from a running service.
+    let opened = match block_on(instance(false)) {
+        Err(why) if is_final(&why) => return Err(io::Error::other(why)),
+        opened => opened,
+    };
     let notifier = Notifier::from_env();
     let (ff_tx, ff_rx) = mpsc::channel();
     let physicals: Physicals = Arc::default();
@@ -817,14 +854,7 @@ pub fn run() -> io::Result<()> {
     }
     {
         let shared = shared.clone();
-        thread::spawn(move || loop {
-            let result =
-                futures_lite::future::block_on(serve(true, shared.clone(), notices.clone()));
-            if let Err(err) = result {
-                eprintln!("ruya-inputd: Input1 not served: {err}; retrying in 5 s");
-            }
-            thread::sleep(Duration::from_secs(5));
-        });
+        thread::spawn(move || serve_input1(opened, &shared, &notices));
     }
 
     let mut scanner = Scanner {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# modes: check measure signals
+# modes: check measure signals instance
 # Security posture of a booted image against image/security-baseline.json (T-424). Runs in the VM as
 # root, like the other vm-*-check.sh (the lead's queue copies it to /root together with the baseline):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-security-check.sh image/security-baseline.json root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-security-check.sh [check|measure|signals]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-security-check.sh [check|measure|signals|instance]
 # Steps (each prints PASS or FAIL lines; any FAIL makes the exit status 1):
 #   units     every ruya-*.service in the image: systemd-analyze security exposure <= its baseline value; a row with a
 #             "user" also needs that User= in the unit as installed (RUY-1137: ruya-platform is not root, ADR-047)
@@ -24,6 +24,9 @@
 # `vm-input-check.sh signals` from this directory (copy it and vm-input-probe.py next to this script): plain bus clients as root
 # and ruya-shell hear Input1's TestInput and UserActive while a pad is pressed; as nobody, a profile user, ruya-link and
 # ruya-library they hear none (and do hear the bus's own NameOwnerChanged, so the silence is the policy's).
+# `instance` (RUY-2270; not part of `check`: it starts ruya-saves, which the bus starts on a call) runs every service of the
+# bus policies a second time, as root: `--help` prints the usage (exit 0), an unknown argument prints it on stderr (exit 2), and
+# a plain start ends as "already running" (exit 1). The bus name has the same owner after each, so the unit still serves.
 # `measure` prints a draft baseline of THIS system (to update the baseline file: review the diff, and give
 # every looser value a "reason" in the same commit). A missing tool is a FAIL, never a SKIP.
 # Host tests (scripts/test-vm-checks.sh) set SEC_* variables to point at fixtures and put fakes in PATH.
@@ -43,7 +46,44 @@ shadow="${SEC_SHADOW:-/etc/shadow}"
 buspolicy="${SEC_BUSPOLICY:-/usr/share/dbus-1/system.d}"
 
 mode="${1:-check}"
-case "$mode" in check|measure|signals) ;; *) echo "usage: $0 [check|measure|signals]"; exit 2 ;; esac
+case "$mode" in check|measure|signals|instance) ;; *) echo "usage: $0 [check|measure|signals|instance]"; exit 2 ;; esac
+
+if [ "$mode" = instance ]; then
+    bindir="${SEC_BINDIR:-/usr/bin}"
+    failed=0
+    ok() { echo "PASS: instance: $*"; }
+    bad() { echo "FAIL: instance: $*"; failed=1; }
+    owner() { busctl --system --json=short call org.freedesktop.DBus / org.freedesktop.DBus GetNameOwner s "$1" 2>/dev/null; }
+    # again <what> <exit status> <text its output has> [args...]: one more start of $prog; the owner of $name stays $before
+    again() {
+        local what="$1" want="$2" text="$3" out rc
+        shift 3
+        out="$(timeout 20 "$prog" "$@" 2>&1 </dev/null)"; rc=$?
+        [ "$rc" = "$want" ] || { bad "$svc: $what: exit $rc, wanted $want: $out"; return; }
+        case "$out" in *"$text"*) ;; *) bad "$svc: $what does not say '$text': $out"; return ;; esac
+        [ "$(owner "$name")" = "$before" ] || { bad "$svc: $what changed the owner of $name"; return; }
+        ok "$svc: $what: exit $rc, $name keeps its owner"
+    }
+    systemctl start ruya-saves.service || bad "ruya-saves does not start"
+    seen=0
+    for conf in "$buspolicy"/org.ruyaos.*.conf; do
+        [ -e "$conf" ] || continue
+        seen=$((seen + 1))
+        name="$(basename "$conf" .conf)"
+        svc="${name#org.ruyaos.}"; svc="ruya-$(printf '%s' "${svc%1}" | tr '[:upper:]' '[:lower:]')"
+        [ "$svc" = ruya-input ] && svc=ruya-inputd
+        prog="$bindir/$svc"
+        [ -x "$prog" ] || { bad "$name: no program $prog"; continue; }
+        before="$(owner "$name")"
+        [ -n "$before" ] || { bad "$svc: $name has no owner, so a second start proves nothing"; continue; }
+        again "--help" 0 "usage: $svc" --help
+        again "an unknown argument" 2 "usage: $svc" --no-such-argument
+        again "a second start" 1 "already running: $name has an owner"
+    done
+    [ "$seen" -gt 0 ] || bad "no org.ruyaos.*.conf in $buspolicy"
+    if [ "$failed" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
+    exit "$failed"
+fi
 
 if [ "$mode" = signals ]; then
     # A missing script is a FAIL, never a skip.

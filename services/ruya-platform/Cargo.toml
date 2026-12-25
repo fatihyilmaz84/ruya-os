@@ -20,6 +20,7 @@ ruya-platform-identify = { path = "../ruya-platform-identify" }  # the identity 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # the per-profile permission files (already in the tree)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 async-io = "2"  # the deadline of a Stopping's wait; already in the tree through zbus
 async-lock = "3"  # one read of the installed apps at a time (ADR-064); already in the tree through zbus
@@ -31,7 +32,6 @@ async-executor = "1"  # the ROM door's work after a reply was sent (RUY-1357); a
 # and test with `--features dev-mock`.
 ruya-contract-test = { path = "../ruya-contract-test", optional = true }  # the conformance runner reads the contract's comments with the one XML reader
 libc = { version = "0.2", optional = true }  # the conformance runner asks for its uid and an fd's mode; already in the tree through ruya-users
-ruya-bus = { path = "../ruya-bus", optional = true }  # the mock removes its state on SIGTERM (stop::on_stop)
 sha1 = { version = "0.10", optional = true }  # the mock's collection: each member's SHA-1 from the bytes it serves (RUY-1307); RustCrypto, already in the tree (ruya-gamedata)
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -41,7 +41,7 @@ rustix = { version = "1", default-features = false, features = ["std", "net"] }
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with the pidfd (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [features]
-dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:ruya-bus", "dep:sha1", "ruya-systems/image-copy"]
+dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy"]
 
 [[bin]]
 name = "ruya-platform"

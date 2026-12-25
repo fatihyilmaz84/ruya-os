@@ -7,6 +7,9 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use futures_lite::future::block_on;
+use ruya_bus::args::{self, Start, Usage};
+use ruya_bus::Instance;
 use ruya_devices::audio::{Audio, FakePipeWire};
 use ruya_devices::backlight::Backlight;
 use ruya_devices::battery::{Batteries, FakeUPower, RawDevice, KIND_GAMING_INPUT};
@@ -44,18 +47,30 @@ use ruya_devices::thermal::{
 };
 use ruya_devices::time::{FakeTimedate, Time};
 
+const DISPLAY_GUARD: &str = "--display-guard";
+const DISPLAY_LIST: &str = "--display-list";
+const PARK_AUDIO: &str = "--park-audio";
+const USAGE: Usage = Usage {
+    text: "usage: ruya-devices [--session | --display-guard [--state-dir <dir>] | --display-list [<dir>]\n\
+           \x20      | --park-audio ruya-<id> --frozen=<ids> --running=<ids>]\n\
+           Serves org.ruyaos.Devices1 on the system bus; --session: on the session bus, for development.",
+    modes: &[
+        args::Mode::with_args(DISPLAY_GUARD),
+        args::Mode::with_args(DISPLAY_LIST),
+        args::Mode::with_args(PARK_AUDIO),
+    ],
+};
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--display-guard") {
-        return display_guard(&args);
-    }
-    if let Some(at) = args.iter().position(|a| a == "--display-list") {
-        return display_list(args.get(at + 1).map(PathBuf::from));
-    }
-    if let Some(at) = args.iter().position(|a| a == "--park-audio") {
-        return park_audio(&args[at + 1..]);
-    }
-    if let Err(err) = run() {
+    let session = match USAGE.read() {
+        Start::Service { session } => session,
+        Start::Mode { word, args } => match word {
+            DISPLAY_GUARD => return display_guard(&args),
+            DISPLAY_LIST => return display_list(args.first().map(PathBuf::from)),
+            _ => return park_audio(&args),
+        },
+    };
+    if let Err(err) = run(session) {
         log::info(&format!("fatal: {err}"));
         std::process::exit(1);
     }
@@ -473,8 +488,8 @@ async fn follow_system(
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let session = std::env::args().any(|a| a == "--session");
+fn run(session: bool) -> Result<(), Box<dyn Error>> {
+    let instance = block_on(Instance::open(ruya_bus::bus(session)?, BUS_NAME))?;
     let store = state_file().map_or_else(Store::in_memory, |p| Store::at(&p));
     let choice_store = state_file().map_or_else(ChoiceStore::in_memory, |p| {
         ChoiceStore::at(&p.with_file_name("outputs.toml"))
@@ -585,57 +600,69 @@ fn run() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let connection = builder
-            .name(BUS_NAME)?
-            .serve_at(OBJECT_PATH, AudioIface::new(audio.clone()))?
-            .serve_at(OBJECT_PATH, NetworkIface::new(net.clone()))?
+    block_on(async {
+        instance
+            .serve_at(OBJECT_PATH, AudioIface::new(audio.clone()))
+            .await?;
+        instance
+            .serve_at(OBJECT_PATH, NetworkIface::new(net.clone()))
+            .await?;
+        instance
             .serve_at(
                 OBJECT_PATH,
                 BatteriesIface::new(batteries.clone(), bluetooth.clone()),
-            )?
+            )
+            .await?;
+        instance
             .serve_at(
                 OBJECT_PATH,
                 BluetoothIface::new(bluetooth.clone(), input.clone(), batteries.clone()),
-            )?
+            )
+            .await?;
+        instance
             .serve_at(
                 OBJECT_PATH,
                 StorageIface::new(storage.clone(), usage.clone(), scans.clone()),
-            )?
-            .serve_at(OBJECT_PATH, ThermalIface::new(monitor.clone()))?
-            .serve_at(OBJECT_PATH, TimeIface::new(time.clone(), session))?
+            )
+            .await?;
+        instance
+            .serve_at(OBJECT_PATH, ThermalIface::new(monitor.clone()))
+            .await?;
+        instance
+            .serve_at(OBJECT_PATH, TimeIface::new(time.clone(), session))
+            .await?;
+        instance
             .serve_at(
                 OBJECT_PATH,
                 DisplayIface::new(display.clone(), Arc::new(Backlight::system())),
-            )?
+            )
+            .await?;
+        instance
             .serve_at(
                 OBJECT_PATH,
                 SystemIface::new(system.clone(), performance.clone()),
-            )?
-            .build()
+            )
             .await?;
+        instance.take_name().await?;
+        let connection = instance.connection().clone();
         if let Err(err) = announce_network(&connection, &first_network).await {
             log::warn(&format!("emitting network signals failed: {err}"));
         }
-        // The fakes have nothing to follow (they change only through calls): just stay up.
-        if session {
+        let follow = async {
+            if !session {
+                return follow_system(
+                    connection, audio, net, batteries, bluetooth, input, storage, usage, monitor,
+                    time, system, smart,
+                )
+                .await;
+            }
+            // The fakes have nothing to follow (they change only through calls): just stay up.
             let _keep = (
                 connection, audio, net, batteries, bluetooth, input, storage, usage, monitor, time,
                 system, display, smart,
             );
-            futures_lite::future::pending::<()>().await;
-        } else {
-            follow_system(
-                connection, audio, net, batteries, bluetooth, input, storage, usage, monitor, time,
-                system, smart,
-            )
-            .await;
-        }
-        Ok::<(), Box<dyn Error>>(())
+            std::future::pending::<()>().await;
+        };
+        Err(instance.until_lost(follow).await.into())
     })
 }

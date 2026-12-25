@@ -1,6 +1,6 @@
 [package]
 name = "ruya-bus"
-description = "RuyaOS: the one way a service that does nothing else serves its interface on the bus (the system bus, or the session bus with --session), and sd_notify"
+description = "RuyaOS: the one way a service reads its arguments and serves on the bus (the system bus, or the session bus with --session) as the only process of its name, and sd_notify"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,6 @@ async-io = "2"  # the limit of a call; already in the tree through zbus
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"  # sigwait: a stop is taken by a thread, not by a handler (already in the tree)
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # a bus of the test's own (RUY-2270)

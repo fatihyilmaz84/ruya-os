@@ -10,6 +10,7 @@ rust-version.workspace = true
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
 ruya-accounts = { path = "../ruya-accounts" }  # may_be_profile_uid: the uids a profile user has (RUY-1153)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+ruya-bus = { path = "../ruya-bus" }  # the arguments, serving as the only process of its name (RUY-2270), sd_notify: READY and the watchdog (RUY-2225)
 futures-lite = "2"
 async-channel = "2"  # router notices to the D-Bus signal task; already in the tree through zbus
 sha2 = "0.10"  # stable device ids: SHA-256 of a machine salt and the serial/MAC (06-input.md §4.1)
@@ -19,7 +20,6 @@ serde_json = "1"  # controller profiles, schema v1 (06-input.md §7); already in
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "=0.12.2"
-ruya-bus = { path = "../ruya-bus" }  # sd_notify: READY and the watchdog (RUY-2225)
 libc = "0.2"  # uinput, EVIOCSFF and xattr calls, the udev netlink monitor (already in the tree)
 
 [dev-dependencies]

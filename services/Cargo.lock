@@ -1462,6 +1462,7 @@ dependencies = [
  "async-io",
  "futures-lite",
  "libc",
+ "ruya-contract-test",
  "zbus",
 ]
 
@@ -1492,6 +1493,7 @@ dependencies = [
  "blocking",
  "futures-lite",
  "libc",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",
@@ -1610,6 +1612,7 @@ dependencies = [
  "libc",
  "quick-xml",
  "ruya-artvet-wire",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",
@@ -1635,6 +1638,7 @@ name = "ruya-notifications"
 version = "0.1.0"
 dependencies = [
  "futures-lite",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-ids",
  "ruya-profiles-client",
@@ -1718,6 +1722,7 @@ dependencies = [
  "futures-lite",
  "image",
  "rustix",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",
@@ -1798,6 +1803,7 @@ name = "ruya-profiles"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "futures-lite",
  "password-hash",
  "rustix",
  "ruya-accounts",
@@ -2025,6 +2031,7 @@ dependencies = [
  "blocking",
  "futures-lite",
  "libc",
+ "ruya-bus",
  "ruya-calendar",
  "ruya-contract-test",
  "ruya-fs",
