@@ -9,8 +9,16 @@
 #    is foreign (below) and reaches neither the shell nor ruya-inputd's pad reader.
 KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="ruya-input", MODE="0600", OPTIONS+="static_node=uinput"
 
+# 1b. /dev/uhid, for ruya-inputd's pads that match the controller (RUY-2301): root stays the owner
+#    (bluetoothd opens it for Bluetooth LE pads, as root without a capability to pass file modes),
+#    ruya-input opens it as the group, which has no other member. Never an entry for a profile.
+KERNEL=="uhid", SUBSYSTEM=="misc", OWNER="root", GROUP="ruya-input", MODE="0660", OPTIONS+="static_node=uhid"
+
 SUBSYSTEM!="input", GOTO="ruya_input_end"
 KERNEL!="event*", GOTO="ruya_input_end"
+
+# A pad of ours made through /dev/uhid: 69-ruya-input-uhid.rules has done everything.
+DEVPATH=="/devices/virtual/misc/uhid/*", ENV{RUYA_INPUT_ORIGIN}=="own", GOTO="ruya_input_end"
 
 # A parentless input device (/devices/virtual/input/inputN) was made through uinput, and nothing
 # in sysfs or udev names its creator; its phys is whatever the creator wrote. It is FOREIGN unless

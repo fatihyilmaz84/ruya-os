@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: caps check close confirm coop fallback forget guide hold join nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
+# modes: caps check close confirm coop fallback forget guide hold join match nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
 # signs-out: fallback shell
 # Checks Ruya Input (ruya-inputd, org.ruyaos.Input1, RUY-3 / T-367) inside a running VM, as root:
 # the service runs as ruya-input, a uinput "physical" pad gets a virtual Xbox 360-style pad for
@@ -9,9 +9,9 @@
 # is back within 0.5 s. The restart step (RUY-597) runs three kills and passes when the MEDIAN is at most
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|start|useractive|signals|players|seathold|coop|join]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
 # `startpad` (RUY-837) with the shell stopped like `twopads`: a uinput pad signs the profile in; the profile user opens no
@@ -92,6 +92,12 @@
 # or power-switch tag, LIBINPUT_IGNORE_DEVICE=1) and ruya-inputd logs no "using" line for them; after a restart of
 # ruya-inputd its navigation keyboard has its marker (/run/ruya-input/own/inputN), RUYA_INPUT_ORIGIN=own and uaccess,
 # the shell holds the new node open, and a virtual pad made in the route app carries the marker too. Run it alone.
+# `match` (RUY-2301, 06 section 3) with the shell running: pads made through /dev/uhid (vm_uhid_pad.py next to this script).
+# /dev/uhid is root:ruya-input 0660 and opens for ruya-input, not for a profile user or ruya-shell; uhid, hid_playstation and
+# hid_nintendo are loaded; every node of a stand-in DualSense with HID_PHYS ruya-input/check (pad, motion, touchpad, headset
+# jack, mouse, hidraw) is ruya-input's, 0600, own, untagged at add and after a change, nobody else opens it, ruya-inputd does
+# not read it and logind does not watch it; two more stand-ins (root's with another phys, one on the Bluetooth bus whose name
+# spells our phys) are hardware that ruya-inputd reads. RUY-2305 extends it with the service's own pads. Run it alone.
 # `nodes` (RUY-446) checks the virtual pad node (phys ruya-input/pad<n>) the way 06 section 3 rule 3 says: ruya-input's,
 # user rw and nothing for group and other (getfacl; stat's group bits show the ACL mask), no uaccess tag, no ACL entry for
 # ruya-shell, the profile user's entry; the navigation keyboard keeps uaccess, a ruya-input/kbm* node that ruya-inputd did
@@ -156,10 +162,11 @@ fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # The probe in a directory the profile users can read, with the modules it imports: its D-Bus client
-# (vm_dbus.py, RUY-157) and the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063).
+# (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063) and the
+# uhid stand-ins (vm_uhid_pad.py, RUY-2301).
 install_probe() {
     install -m 0644 "$probe" "$1/vm-input-probe.py"
-    for m in vm_dbus.py vm_uinput_trust.py; do
+    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
     return 0
@@ -942,6 +949,19 @@ stopped_shell_probe() {
     ok "the compositor is started again"
 }
 
+# The probe's `$1` with the shell left running, from a directory the profile users can read; its lines are shown as they
+# are, and a FAIL: line, a traceback or a non-zero exit fails the check.
+probe_run() {
+    local dir out rc=0
+    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    chmod 0755 "$dir"
+    install_probe "$dir"
+    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" "$@" 2>&1)" || rc=$?
+    [ -n "$out" ] && echo "$out"
+    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
+    rm -rf "$dir"
+}
+
 # RUY-583: Start reaches the shell as Qt.Key_Menu (KEY_COMPOSE through xkb; KEY_MENU would be Qt.Key_MenuKB).
 count_shell_log() {
     journalctl -b _UID="$suid" --since "$since" --no-pager -o cat | grep -a -c "$1"
@@ -1221,34 +1241,32 @@ owner)
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe owner
     rm -rf "$dir"
     ;;
+match)
+    two_profiles
+    [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
+    for f in vm-input-probe.py vm_uhid_pad.py; do
+        [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
+    done
+    systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
+    echo "--- /dev/uhid, and a pad made through it is ours: every node closed, nobody reads it (RUY-2301)"
+    probe_run match --user "ruya-$me" --other "ruya-$other"
+    ;;
 uinput)
     two_profiles
     [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me signs in, $other is the other" || { bad "need two profiles"; exit 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; exit 1; }
     [ -f "$here/vm_uinput_trust.py" ] || { bad "vm_uinput_trust.py is missing: copy it next to this script"; exit 1; }
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
-    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    chmod 0755 "$dir"
-    install_probe "$dir"
     echo "--- /dev/uinput for the signed-in profile only; what a profile makes is foreign; ruya-inputd's devices are marked (RUY-1063)"
-    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" uinput --user "ruya-$me" --profile "$me" --other "ruya-$other" 2>&1)" && rc=0 || rc=$?
-    [ -n "$out" ] && echo "$out"
-    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
-    rm -rf "$dir"
+    probe_run uinput --user "ruya-$me" --profile "$me" --other "ruya-$other"
     ;;
 nodes)
     two_profiles
     [ -n "$me" ] && ok "profile $me" || { bad "need a profile"; exit 1; }
-    dir="$(mktemp -d /var/tmp/ruya-input-check.XXXXXX)"
-    chmod 0755 "$dir"
-    install_probe "$dir"
     # The shell stays UP (RUY-581): with it stopped, logind has no session to give an ACL entry and
     # "no ruya-shell entry" could not fail. The probe itself fails when the shell is not running.
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
-    out="$(cd "$dir" && python3 "$dir/vm-input-probe.py" nodes --user "ruya-$me" --profile "$me" 2>&1)" && rc=0 || rc=$?
-    [ -n "$out" ] && echo "$out"
-    if [ "$rc" -ne 0 ] || printf '%s\n' "$out" | grep -qE '^(FAIL:|Traceback )'; then fail=1; fi
-    rm -rf "$dir"
+    probe_run nodes --user "ruya-$me" --profile "$me"
     ;;
 hold)
     two_profiles

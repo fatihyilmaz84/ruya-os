@@ -91,14 +91,15 @@
 #                          lo alone reads as no network; the test app asks for all devices and not dri; the
 #                          probe looks at /dev/bus/usb; the override's devices entries are read in any order
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
-#                          profiles with the module next to it, a probe FAIL fails
+#                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
+#                          whose judgments test-vm-input-probe.py provokes one by one
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
 #                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
 #                          Input1.PreparePads before its first launch (prepare_pads); vm-roms-check.sh judges the top
 #                          mount of the view only, and its fd step prints the entry's own OpenEntry journal lines
-#   - the input udev rules (RUY-1063, test-udev-input-rules.py): /dev/uinput, ruya-inputd's marked devices, foreign
-#                          ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
+#   - the input udev rules (RUY-1063, RUY-2301, test-udev-input-rules.py): pads made through /dev/uhid,
+#                          /dev/uinput, ruya-inputd's marked devices, foreign ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
 #                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN
 # Needs bash and python3 (python on Windows). Exit 0 = all pass.
 set -u
@@ -871,7 +872,7 @@ out="$(python3 "$here/test-vm-platform-probe.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-platform-probe.py exit 0" || fail "test-vm-platform-probe.py exit $rc"
-echo "the input udev rules: own, foreign and trusted devices (RUY-1063)"
+echo "the input udev rules: own, foreign and trusted devices (RUY-1063), pads made through /dev/uhid (RUY-2301)"
 out="$(python3 "$here/test-udev-input-rules.py" 2>&1)"; rc=$?
 echo "$out" | sed 's/^/    /'
 [ "$rc" = 0 ] && pass "test-udev-input-rules.py exit 0" || fail "test-udev-input-rules.py exit $rc"
@@ -2741,6 +2742,27 @@ expect_contains "uinput runs the probe as p1 with p2 as the other, the module ne
     "probe uinput --user ruya-p1 --profile p1 --other ruya-p2 module"
 out="$(FAKE_PROBE_FAIL=1 runuinput "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "uinput with a failing probe: exit 1" || fail "uinput with a failing probe: exit $rc"
+# --- vm-input-check.sh match (RUY-2301): the probe gets both profiles' users and vm_uhid_pad.py, a probe FAIL fails ---
+# (its judgments: test-vm-input-probe.py)
+echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
+cp "$here/vm_uhid_pad.py" "$ui/with/"
+sed 's/vm_uinput_trust.py/vm_uhid_pad.py/' "$ui/nomod/vm-input-probe.py" > "$ui/with/vm-input-probe.py"
+runmatch() { # <dir>
+    : > "$tmp/match.log"
+    FAKE_LOG="$tmp/match.log" CHECK_TMP="$ui/tmp" PATH="$ui/bin:$PATH" bash "$1/vm-input-check.sh" match 2>&1
+}
+out="$(runmatch "$ui/alone")"; rc=$?
+expect_contains "match without the probe: FAIL" "$out" "vm-input-probe.py is missing: copy it next to this script"
+[ "$rc" = 1 ] && pass "match without the probe: exit 1" || fail "match without the probe: exit $rc"
+out="$(runmatch "$ui/nomod")"; rc=$?
+expect_contains "match without vm_uhid_pad.py: FAIL" "$out" "vm_uhid_pad.py is missing: copy it next to this script"
+[ "$rc" = 1 ] && pass "match without the module: exit 1" || fail "match without the module: exit $rc"
+out="$(runmatch "$ui/with")"; rc=$?
+[ "$rc" = 0 ] && pass "match with a passing probe: exit 0" || fail "match with a passing probe: exit $rc ($out)"
+expect_contains "match runs the probe as p1's user with p2's as the other, the module next to it" "$(cat "$tmp/match.log")" \
+    "probe match --user ruya-p1 --other ruya-p2 module"
+out="$(FAKE_PROBE_FAIL=1 runmatch "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "match with a failing probe: exit 1" || fail "match with a failing probe: exit $rc"
 # --- vm-input-check.sh players (RUY-121): the second profile is made and removed, the probe gets it ---------
 echo "vm-input-check.sh players: the probe, the second profile and its removal"
 pl="$tmp/players"; mkdir -p "$pl/bin" "$pl/alone" "$pl/with" "$pl/tmp"
