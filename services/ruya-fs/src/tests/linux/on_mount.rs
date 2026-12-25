@@ -1,4 +1,5 @@
-//! `Dir::open_file_on_mount` (ADR-048 A10 point 1, RUY-1344): every case asserts the exact error.
+//! `Dir::open_file_on_mount` and `Dir::open_entry_on_mount`, the walk they share (ADR-048 A10 point 1,
+//! RUY-1344): every case asserts the exact error.
 //! These run on Linux only (CI and the lead's WSL run): the Windows host type-checks them.
 //!
 //! Linux before 6.8 reports no unique mount id: there every open is refused (`Unsupported`), and
@@ -111,8 +112,30 @@ fn a_file_where_a_folder_belongs_is_not_a_folder() {
     assert!(err.to_string().ends_with("f is not a folder"), "{err}");
 }
 
-/// The last name is opened whatever it is: a FIFO without blocking, a folder read-only. What may
-/// leave is the caller's rule on the handle.
+/// The file open refuses what is no regular file, and a FIFO without blocking.
+#[test]
+fn a_fifo_or_a_folder_at_the_end_is_no_file() {
+    let (tmp, _dir) = view();
+    mkfifo(&tmp.path().join("view/a/b/fifo"));
+    for rel in ["a/b/fifo", "a/b"] {
+        let base = tmp.path().join("view");
+        let r = within_a_second(move || {
+            Dir::open(&base)
+                .expect("open")
+                .open_file_on_mount(Path::new(rel))
+        });
+        let Some(r) = checked(r) else {
+            return;
+        };
+        let err = r.map(drop).expect_err(rel);
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{rel}: {err}");
+        let what = format!("{rel} is not a regular file");
+        assert!(err.to_string().ends_with(&what), "{err}");
+    }
+}
+
+/// `open_entry_on_mount` opens the last name whatever it is: a FIFO without blocking, a folder
+/// read-only. What may leave is the caller's rule on the handle.
 #[test]
 fn a_fifo_or_a_folder_at_the_end_opens_for_the_callers_rule() {
     let (tmp, _dir) = view();
@@ -121,7 +144,7 @@ fn a_fifo_or_a_folder_at_the_end_opens_for_the_callers_rule() {
     let r = within_a_second(move || {
         Dir::open(&base)
             .expect("open")
-            .open_file_on_mount(Path::new("a/b/fifo"))
+            .open_entry_on_mount(Path::new("a/b/fifo"))
     });
     let Some(r) = checked(r) else {
         return;
@@ -130,7 +153,7 @@ fn a_fifo_or_a_folder_at_the_end_opens_for_the_callers_rule() {
     assert!(fifo.metadata().expect("meta").file_type().is_fifo());
     let (_tmp2, dir) = view();
     let folder = dir
-        .open_file_on_mount(Path::new("a/b"))
+        .open_entry_on_mount(Path::new("a/b"))
         .expect("a folder opens");
     assert!(folder.metadata().expect("meta").is_dir());
 }

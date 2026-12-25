@@ -13,9 +13,11 @@ use std::time::Duration;
 
 use common::*;
 use ruya_fs::walk::{Listing, Meta, ScanSource};
+use ruya_fs::{NotFollowed, OtherMount};
+use ruya_ids::MAX_SET_FOLDER_NAMES;
 use ruya_romimport::digest;
 use ruya_romimport::import::{self, Drive, Ended, Sink};
-use ruya_romimport::limits::{Limits, MAX_CHECK_NAMES, MAX_DESCRIPTOR};
+use ruya_romimport::limits::{Limits, MAX_DESCRIPTOR};
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::serve::{describe, Served};
 use ruya_romimport::stage::MemoryStage;
@@ -143,6 +145,15 @@ fn a_bad_set_is_named_and_the_next_is_checked() {
             "",
         ),
         (
+            "notes that are a Mega Drive game by their name",
+            Box::new(|d, n| {
+                game(d, n);
+                d.file(&path("nes", n, "notes.md"), "# notes\n");
+            }),
+            Problem::NotOneGame,
+            "",
+        ),
+        (
             "a folder beside the game",
             Box::new(|d, n| {
                 game(d, n);
@@ -243,7 +254,7 @@ fn a_bad_set_is_named_and_the_next_is_checked() {
         (
             "too many names",
             Box::new(|d, n| {
-                for i in 0..=MAX_CHECK_NAMES {
+                for i in 0..=MAX_SET_FOLDER_NAMES {
                     d.file(&path("nes", n, &format!("{i}.txt")), *b"x");
                 }
             }),
@@ -269,7 +280,9 @@ fn a_bad_set_is_named_and_the_next_is_checked() {
     assert_eq!(done.problems as usize, cases.len());
     // The journal has each problem with its set's folder, in the shown form.
     let journal = run.journal.join("\n");
-    let shown = format!("problem bad-name: {:?}", path("nes", 24, "Ga?[31mme.nes"));
+    let bad = cases.iter().position(|c| c.0 == "a control character");
+    let shown = path("nes", 2 * bad.expect("the case"), "Ga?[31mme.nes");
+    let shown = format!("problem bad-name: {shown:?}");
     assert!(journal.contains(&shown), "{journal}");
 }
 
@@ -437,6 +450,75 @@ fn another_mount_a_name_nobody_can_read_and_a_drive_that_left_are_refused() {
     let gone = Failure::DriveUnreadable;
     assert_eq!(run.ended, Ended::Failed(gone));
     assert_eq!(run.messages, [Message::Failed(gone)]);
+}
+
+/// A drive whose files do not open: those of `linked` are behind a link, the others on another mount
+/// of the same device (a bind mount), which only the open can tell.
+struct Bound {
+    drive: FakeDrive,
+    linked: String,
+}
+
+impl ScanSource for Bound {
+    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        self.drive.list(dir, max, stop)
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        self.drive.stat(path)
+    }
+}
+
+impl Drive for Bound {
+    type File = io::Cursor<Vec<u8>>;
+
+    fn open(&self, rel: &str) -> io::Result<Self::File> {
+        if rel.starts_with(&self.linked) {
+            return Err(NotFollowed::error(rel));
+        }
+        Err(OtherMount {
+            rel: rel.into(),
+            mount: 2,
+            root: 1,
+        }
+        .error())
+    }
+}
+
+/// What the listing cannot tell, the open does: a bind mount of the drive itself, and a link put there
+/// since. And a system's folder that is no folder is named so, not as a set that cannot be read.
+#[test]
+fn a_bind_mount_and_a_link_above_the_set_are_link_or_device() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file(&path("nes", 1, "Game.nes"), *b"game")
+        .file(&path("nes", 2, "Game.cue"), cue(&[("a.bin", "AUDIO")]))
+        .file(&path("nes", 2, "a.bin"), *b"a")
+        .file(&path("nes", 3, "Game.nes"), *b"game")
+        .link("snes")
+        .fifo("gb");
+    let bound = Bound {
+        drive,
+        linked: format!("nes/{}", id(3)),
+    };
+    let sets = vec![
+        at("nes", 1),
+        at("nes", 2),
+        at("nes", 3),
+        at("snes", 4),
+        at("gb", 5),
+        at("gba", 6),
+    ];
+    let refused = |p, name: &str| Err((p, name.to_owned()));
+    let wanted = [
+        refused(Problem::LinkOrDevice, "Game.nes"),
+        refused(Problem::LinkOrDevice, "Game.cue"),
+        refused(Problem::LinkOrDevice, "Game.nes"),
+        refused(Problem::LinkOrDevice, ""),
+        refused(Problem::LinkOrDevice, ""),
+        refused(Problem::Unreadable, ""),
+    ];
+    assert_eq!(answers(&check_on(&bound, sets, Limits::A11)), wanted);
 }
 
 /// A sink that ends the connection after `left` messages.

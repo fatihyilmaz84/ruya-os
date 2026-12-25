@@ -964,7 +964,7 @@ mod linux {
         assert_eq!(fs::read(here.path().join("big")).expect("read"), bytes);
     }
 
-    /// `Dir::open_file_on_mount`, the fd door's open (RUY-1344).
+    /// `Dir::open_file_on_mount` and the fd door's `Dir::open_entry_on_mount` (RUY-1344).
     mod on_mount;
 }
 

@@ -4,15 +4,17 @@
 //! gets; nothing is staged, written or unpacked.
 //!
 //! For each set of the request, in its order, exactly one answer:
-//! 1. **List** `<folder>/<id>/` (`ruya_fs::walk`, one level, at most [`MAX_CHECK_NAMES`] names in
+//! 1. **List** `<folder>/<id>/` (`ruya_fs::walk`, one level, at most [`MAX_SET_FOLDER_NAMES`] names in
 //!    [`CHECK_LIST_TIME`]). The folder is one of the drive itself, and holds files alone: a folder in it
-//!    is `not-one-game`, a link or a device `link-or-device`, a name an import refuses its problem. A
-//!    hidden file is passed over, as an import does (`._Game.nes`).
+//!    is `not-one-game`, a link, a device or another mount `link-or-device` (a bind mount of the drive
+//!    itself shows only when a file in it is opened), a name an import refuses its problem. A hidden file
+//!    is passed over, as an import does (`._Game.nes`).
 //! 2. **Recognise** it as an import does ([`crate::sets`], through the import's own steps): a descriptor
 //!    that is no whole set is that problem. An archive is not opened and is no member, as in an import.
 //!    What is left must be one game by `Systems::group`, whose `Unchecked` is taken: the folder names the
-//!    system, so no signature is read. A file that is no game and that no set names (a save) stays beside
-//!    it; no game or more than one is `not-one-game`.
+//!    system, so no signature is read. A file that is no game by its name and that no set names (a save)
+//!    stays beside it; no game or more than one is `not-one-game`. So a `README.md` (a Mega Drive game by
+//!    its name) beside a game refuses the set, where an import leaves that file out by its bytes.
 //! 3. **Hash** the members, each whole; a single file also after every copier header its length can have
 //!    (`Systems::header_lens`), so that the entry gets the readings an import gives it. A file that is
 //!    not as long as it was listed, or cannot be read, is `unreadable`; a descriptor that is not what was
@@ -29,14 +31,15 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ruya_fs::walk::{self, walk_every_name, DirSource};
-use ruya_fs::Kind;
+use ruya_fs::{Kind, NotFollowed, OtherMount};
+use ruya_ids::MAX_SET_FOLDER_NAMES;
 use ruya_systems::{Group, Systems};
 
 use crate::digest::{self, Readings};
 use crate::import::{
     descriptor_text, journal_problem, recognised, shapes, Drive, Ended, Found, Meter, Sink,
 };
-use crate::limits::{Limits, CHECK_LIST_TIME, MAX_CHECK_NAMES};
+use crate::limits::{Limits, CHECK_LIST_TIME};
 use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
 use crate::sets::{set_kind, ItemKind};
@@ -55,6 +58,14 @@ enum Stop {
 
 fn refused<T>(problem: Problem, name: &str) -> Result<T, Stop> {
     Err(Stop::Refused(problem, name.to_owned()))
+}
+
+/// What a file that did not open is: behind a link or on another mount, or not readable.
+fn not_opened(e: &io::Error) -> Problem {
+    match NotFollowed::is(e) || OtherMount::of(e).is_some() {
+        true => Problem::LinkOrDevice,
+        false => Problem::Unreadable,
+    }
 }
 
 /// The check as it runs.
@@ -107,7 +118,7 @@ impl<D: Drive> Check<'_, D> {
     fn answer(&mut self, n: u16, set: &CheckSet, dev: u64) -> io::Result<()> {
         self.meter.tell(self.sink, (self.now)())?;
         let folder = walk::join(&set.folder, &set.id);
-        let answer = match self.set(n, &folder, dev) {
+        let answer = match self.set(n, set, &folder, dev) {
             Ok(checked) => {
                 self.done.entries += 1;
                 Message::Checked(checked)
@@ -130,13 +141,17 @@ impl<D: Drive> Check<'_, D> {
         self.sink.send(&answer)
     }
 
-    /// The set in `folder`; `dev` is the device of the location's folder.
-    fn set(&mut self, n: u16, folder: &str, dev: u64) -> Result<Checked, Stop> {
+    /// The set `asked` for, in `folder`; `dev` is the device of the location's folder.
+    fn set(&mut self, n: u16, asked: &CheckSet, folder: &str, dev: u64) -> Result<Checked, Stop> {
         match self.drive.stat(folder) {
             Ok(meta) if meta.kind == Kind::Dir && meta.dev == dev => {}
             Ok(meta) if meta.kind == Kind::File => return refused(Problem::NotOneGame, ""),
             Ok(_) => return refused(Problem::LinkOrDevice, ""),
-            Err(_) => return refused(Problem::Unreadable, ""),
+            // Nothing there, or its system's folder is none and was not entered.
+            Err(_) => match self.drive.stat(&asked.folder).map(|system| system.kind) {
+                Ok(Kind::Link | Kind::Other) => return refused(Problem::LinkOrDevice, ""),
+                _ => return refused(Problem::Unreadable, ""),
+            },
         }
         let (mut found, archives) = self.list(folder)?;
         self.read_descriptors(folder, &mut found)?;
@@ -207,7 +222,7 @@ impl<D: Drive> Check<'_, D> {
     fn list(&mut self, folder: &str) -> Result<(Vec<Found>, usize), Stop> {
         let limits = walk::Limits {
             depth: 0,
-            entries: MAX_CHECK_NAMES,
+            entries: MAX_SET_FOLDER_NAMES,
             time: CHECK_LIST_TIME,
         };
         let mut names: Vec<(String, Kind, u64)> = Vec::new();
@@ -245,7 +260,7 @@ impl<D: Drive> Check<'_, D> {
         }
         // Not listed whole: nobody knows what else is there.
         match outcome.partial {
-            true if names.len() >= MAX_CHECK_NAMES => refused(Problem::TooManyFiles, ""),
+            true if names.len() >= MAX_SET_FOLDER_NAMES => refused(Problem::TooManyFiles, ""),
             true => refused(Problem::WalkIncomplete, ""),
             false => Ok((found, archives)),
         }
@@ -255,11 +270,11 @@ impl<D: Drive> Check<'_, D> {
     fn read_descriptors(&mut self, folder: &str, found: &mut [Found]) -> Result<(), Stop> {
         let mut left = self.limits.descriptor_text;
         for f in found.iter_mut().filter(|f| set_kind(&f.name).is_some()) {
-            let read = match self.drive.open(&walk::join(folder, &f.name)) {
-                Ok(mut file) => descriptor_text(&mut file, left, &mut |_, _| Ok(())),
-                Err(e) => Err(CopyError::Read(e)),
+            let mut file = match self.drive.open(&walk::join(folder, &f.name)) {
+                Ok(file) => file,
+                Err(e) => return refused(not_opened(&e), &f.name),
             };
-            let Ok(text) = read else {
+            let Ok(text) = descriptor_text(&mut file, left, &mut |_, _| Ok(())) else {
                 return refused(Problem::Unreadable, &f.name);
             };
             left -= text.as_ref().map_or(0, |t| t.len() as u64);
@@ -275,8 +290,9 @@ impl<D: Drive> Check<'_, D> {
         file: &Found,
         headers: Vec<u32>,
     ) -> Result<Vec<Reading>, Stop> {
-        let Ok(src) = self.drive.open(&walk::join(folder, &file.name)) else {
-            return refused(Problem::Unreadable, &file.name);
+        let src = match self.drive.open(&walk::join(folder, &file.name)) {
+            Ok(src) => src,
+            Err(e) => return refused(not_opened(&e), &file.name),
         };
         let mut hashes = Readings::after(headers);
         let (meter, sink, now) = (&mut self.meter, &mut *self.sink, self.now);

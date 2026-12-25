@@ -58,6 +58,9 @@ pub const ENTRY_ID_BYTES: usize = 16;
 /// ruya-gamedata's index refuses a larger entry; Platform1's door reserves this many fds per
 /// OpenRom in flight.
 pub const MAX_ENTRY_MEMBERS: usize = 128;
+/// The most names a set's folder on a drive may hold for the console to file, move or remove the set:
+/// its members, and what other systems and the player leave beside each file (ADR-048 A42).
+pub const MAX_SET_FOLDER_NAMES: usize = 4 * MAX_ENTRY_MEMBERS;
 /// The fds of ROMs and covers Platform1's doors have in flight at once, for every app together
 /// (ADR-048 A8, A33): Platform1 refuses more, and ruya-gamedata, which opens each of them, sizes
 /// its file limit by it.

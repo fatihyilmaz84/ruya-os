@@ -6,7 +6,7 @@
 //! **What is on the drive is the player's.** Only a folder the plan names is ever removed, and only when
 //! the index does not place its entry there: `<system>/<entry-id>`, and `<system>/.<entry-id>`, where a
 //! Delete puts a set aside. Everything else stays, a folder under an entry's id that no plan names
-//! included. A set folder that holds a folder, or more names than a set can have ([`MAX_HELD`]), is not
+//! included. A set folder that holds a folder, or more than [`MAX_SET_FOLDER_NAMES`] names, is not
 //! removed either: a set holds files alone. No mode or owner is set (the files are ruya-shell's by the
 //! mount), no link is followed and no other mount entered.
 //!
@@ -38,18 +38,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use ruya_fs::{Dir, Kind};
+use ruya_ids::MAX_SET_FOLDER_NAMES;
 
 use crate::collection::{Placing, Shared, Turn};
 use crate::fsio::{CollectionFs, SetFolders, StateStore};
-use crate::index::MAX_MEMBERS;
 use crate::layout;
 use crate::locations::{open_attached, plain, DriveSource, Mounted, SETTLE_TIME};
 use crate::pending::{dirs_of, settle_set, Others, PendingSet, Plan};
 use crate::status::Status;
-
-/// The most names a set folder on a drive may hold to be removed: its members, and what other systems
-/// leave beside each file.
-const MAX_HELD: usize = 4 * MAX_MEMBERS;
 
 /// The console's folder on an attached drive, for one change (module docs).
 pub struct DriveSets<'a, S> {
@@ -155,7 +151,7 @@ impl<'a, S: DriveSource> DriveSets<'a, S> {
             return Ok(());
         }
         let system = self.home.walk_on_mount(Path::new(&s.dir))?;
-        system.is_flat(&s.id, MAX_HELD)?;
+        system.is_flat(&s.id, MAX_SET_FOLDER_NAMES)?;
         self.rename((&s.dir, &s.id), (&s.dir, &layout::temp_set_name(&s.id)))
     }
 }
@@ -164,7 +160,7 @@ impl<S: DriveSource> SetFolders for DriveSets<'_, S> {
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
         self.same()?;
         match self.system(dir)? {
-            Some(system) => system.remove_flat(name, MAX_HELD),
+            Some(system) => system.remove_flat(name, MAX_SET_FOLDER_NAMES),
             None => Ok(()),
         }
     }
@@ -242,7 +238,7 @@ impl<S: DriveSource> CollectionFs for DriveSets<'_, S> {
 /// beside each file or in each folder they show ([`is_litter`]). Anything else is the player's: a save
 /// that an emulator on a PC wrote beside the game.
 pub(crate) fn holds_only(set: &Dir, members: &[String]) -> io::Result<bool> {
-    let held = set.list(Path::new(""), MAX_HELD, &|| false)?;
+    let held = set.list(Path::new(""), MAX_SET_FOLDER_NAMES, &|| false)?;
     if !held.is_whole() || held.skipped > 0 {
         return Ok(false);
     }
@@ -1375,7 +1371,7 @@ mod tests {
         write(&folder.join("a.nes"), b"a");
         write(&folder.join("deep/b.nes"), b"b");
         let much = b.home().join("nes").join(id(78));
-        for n in 0..=MAX_HELD {
+        for n in 0..=MAX_SET_FOLDER_NAMES {
             write(&much.join(format!("{n}")), b"");
         }
         let before = files(&b.root("STICK"));
