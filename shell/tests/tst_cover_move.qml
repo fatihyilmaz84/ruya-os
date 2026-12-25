@@ -149,11 +149,17 @@ Item {
             press()
             Theme.motionFactor = tc.usualMotion
         }
+        // Back, once the page on top has shown: one that never did is gone at once, and no cover flies from it. On a busy
+        // machine the press can come before the page's first frame.
+        function back() {
+            const slot = tc.shell.slots[tc.shell.slots.length - 1]
+            tryVerify(() => slot.opacity > 0, 2000, "the page on top shows")
+            keyClick(Qt.Key_Escape)
+        }
         // Back to where the player came from; the page that leaves, still fading out.
         function leave(factor) {
-            const gone = page(), slot = tc.shell.slots[tc.shell.slots.length - 1]
-            tryVerify(() => slot.opacity > 0, 2000, "a page that never showed is gone at once")
-            slowly(() => keyClick(Qt.Key_Escape), factor)
+            const gone = page()
+            slowly(() => back(), factor)
             verify(gone !== page() && tc.shell.closingSlots.some(s => s.page === gone), "the page is leaving")
             return gone
         }
@@ -258,7 +264,7 @@ Item {
             const card = takeOff("games")
             flight(0.4)
             const now = rect(moving())
-            keyClick(Qt.Key_Escape)
+            back()
             compare(tc.shell.currentPage, "games")
             verify(mover().flying && !mover().toPage)
             verify(Math.abs(mover().phase - 0.4) < 0.01, "and no step back: " + mover().phase)
@@ -290,9 +296,9 @@ Item {
             start()
             const card = takeOff("games")
             flight(0.5)
-            keyClick(Qt.Key_Escape)
+            back()
             verify(mover().flying)
-            keyClick(Qt.Key_Escape)
+            back()
             verify(!tc.shell.pageOpen)
             nothingHidden(null, "at Home")
         }
@@ -300,7 +306,7 @@ Item {
             start()
             const first = takeOff("games")
             land()
-            keyClick(Qt.Key_Escape)
+            back()
             verify(mover().flying)
             keyClick(Qt.Key_Right)
             const second = find("gamesGrid").currentItem
@@ -360,14 +366,14 @@ Item {
             const card = takeOff("games"), id = card.itemId
             land()
             if (data.late) {
-                keyClick(Qt.Key_Escape)
+                back()
                 verify(mover().flying)
                 flight(0.5)
             }
             Library.mockRemoveItem(id)
             tryVerify(() => !Library.items.some(i => i.id === id))
             if (!data.late)
-                keyClick(Qt.Key_Escape)
+                back()
             tryVerify(() => !mover().flying, 2000, "a fade")
             nothingHidden(null, "the grid")
             tryVerify(() => find("gamesGrid").activeFocus && find("gamesGrid").currentItem !== null && find("gamesGrid").currentItem.focused)
@@ -384,7 +390,7 @@ Item {
             land()
             Library.mockRemoveItem(first)
             tryVerify(() => grid.ids.indexOf(card.itemId) === 0)
-            keyClick(Qt.Key_Escape)
+            back()
             verify(mover().flying)
             compare(mover().card, card)
             flight(0.001)
@@ -401,7 +407,7 @@ Item {
             land()
             settled()
             grid.contentY += grid.cellHeight / 2
-            keyClick(Qt.Key_Escape)
+            back()
             compare(tc.shell.currentPage, "games")
             nothingHidden(card, "a fade")
             verify(card.focused)
@@ -432,7 +438,7 @@ Item {
                 keyClick(Qt.Key_Down)
             verify(!page().atRest)
             tryCompare(header().cover, "opacity", 0)
-            keyClick(Qt.Key_Escape)
+            back()
             nothingHidden(card, "back")
             settled()
             Display.setUiScale(200)
@@ -449,7 +455,7 @@ Item {
             compare(tc.shell.currentPage, "appDetail")
             nothingHidden(card, "a cut")
             compare(tc.shell.slots[1].settled, true)
-            keyClick(Qt.Key_Escape)
+            back()
             nothingHidden(card, "and back")
         }
 
@@ -529,7 +535,7 @@ Item {
             verify(mover().flying && !name.visible)
             land()
             settled()
-            keyClick(Qt.Key_Escape)
+            back()
             verify(mover().flying && card.focused)
             verify(!name.visible, "not while the cover flies")
             flight(0)
@@ -546,7 +552,7 @@ Item {
             if (data.back) {
                 land()
                 settled()
-                keyClick(Qt.Key_Escape)
+                back()
             }
             flight(0.5)
             dialog.open("org.example.Puzzle", "Block Puzzle")
@@ -558,7 +564,7 @@ Item {
                 land()
             nothingHidden(card, "under the dialog")
             verify(dialog.activeFocus)
-            keyClick(Qt.Key_Escape)
+            back()
             tryVerify(() => !dialog.shown)
             verify(data.back ? card.focused : findChild(page(), "detailPrimary").activeFocus, "the focus is back in its place")
         }
@@ -655,7 +661,7 @@ Item {
                 land()
                 settled()
             }
-            keyClick(Qt.Key_Escape)
+            back()
             verify(mover().flying && !mover().toPage && backdrop.blurred)
             flight(0)
             settled()
@@ -716,7 +722,7 @@ Item {
                     press(data.place)
                 } else {
                     tryVerify(() => page().activeFocus)
-                    keyClick(Qt.Key_Escape)
+                    back()
                 }
                 verify(mover().flying)
                 mover().clock.pause()
