@@ -1303,11 +1303,7 @@ mod tests {
 
         /// The service starts with the index `edit` makes, and the drives are attached.
         fn edit_index(&mut self, edit: impl FnOnce(&mut serde_json::Value)) {
-            let text = self.w.store.read_index().unwrap().unwrap();
-            let mut doc = serde_json::from_str(&text).unwrap();
-            edit(&mut doc);
-            self.w.store.write_index(&doc.to_string()).unwrap();
-            self.w.restart();
+            self.w.edit_index(edit);
             self.attach();
         }
 
@@ -2589,12 +2585,7 @@ mod tests {
         b.limits.sets = 1;
         let all = b.all();
         let root = b.drives.dir.path().canonicalize().unwrap();
-        let held = || -> usize {
-            let fds = std::fs::read_dir("/proc/self/fd").unwrap();
-            fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
-                .filter(|to| to.starts_with(&root))
-                .count()
-        };
+        let held = || crate::testsupport::open_below(&root);
         let most = Cell::new(0);
         let (ended, _) = b.run_with(&strs(&all), STICK2, &|_, _, t| match t {
             Told::Moved { .. } => assert_eq!(held(), 0),

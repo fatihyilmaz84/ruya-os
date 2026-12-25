@@ -1339,12 +1339,7 @@ pub(crate) mod tests {
         let file = drives.home("STICK").join("nes").join(id(2)).join("m0.nes");
         std::fs::write(file, "").unwrap();
         let root = drives.dir.path().canonicalize().unwrap();
-        let held = || -> usize {
-            let fds = std::fs::read_dir("/proc/self/fd").unwrap();
-            fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
-                .filter(|to| to.starts_with(&root))
-                .count()
-        };
+        let held = || crate::testsupport::open_below(&root);
         see(&c, &[volume("sdb1", PLACE_UUID, "STICK")]);
         look_at(&c, &drives);
         assert_eq!(reach(&c, 2), Reach::Here);

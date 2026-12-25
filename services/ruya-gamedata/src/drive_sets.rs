@@ -681,7 +681,7 @@ mod tests {
             b.drives.mount("STICK2", 8, &marker_text(PLACE2), &[]);
             b.put("STICK2", "nes", &one, &one);
             std::fs::remove_dir_all(b.home().join("nes").join(&one)).unwrap();
-            b.edit_index(|doc| {
+            b.w.edit_index(|doc| {
                 let second =
                     serde_json::json!({"id": PLACE2, "name": "TWO", "fs_uuid": OTHER_UUID});
                 doc["locations"].as_array_mut().unwrap().push(second);
@@ -703,7 +703,7 @@ mod tests {
             for (name, bytes) in &b.games[&one] {
                 write(&b.w.path(&format!("nes/{one}/{name}")), bytes);
             }
-            b.edit_index(|doc| {
+            b.w.edit_index(|doc| {
                 for e in doc["entries"].as_array_mut().unwrap() {
                     if e["id"] == one.as_str() {
                         e.as_object_mut().unwrap().remove("location");
@@ -712,15 +712,6 @@ mod tests {
             });
             b.attach();
             b
-        }
-
-        /// The service starts with the index `edit` makes.
-        fn edit_index(&mut self, edit: impl FnOnce(&mut serde_json::Value)) {
-            let text = self.w.store.read_index().unwrap().unwrap();
-            let mut doc = serde_json::from_str(&text).unwrap();
-            edit(&mut doc);
-            self.w.store.write_index(&doc.to_string()).unwrap();
-            self.w.restart();
         }
 
         fn root(&self, drive: &str) -> PathBuf {
@@ -1348,7 +1339,7 @@ mod tests {
             ] {
                 let mut b = Bench::new();
                 let id = set.clone();
-                b.edit_index(|doc| {
+                b.w.edit_index(|doc| {
                     let second =
                         serde_json::json!({"id": PLACE2, "name": "TWO", "fs_uuid": OTHER_UUID});
                     doc["locations"].as_array_mut().unwrap().push(second);
@@ -1759,7 +1750,7 @@ mod tests {
     fn a_late_look_settles_nothing_of_a_removed_location() {
         let mut b = Bench::new();
         let one = b.one.clone();
-        b.edit_index(|doc| {
+        b.w.edit_index(|doc| {
             doc["locations"] = serde_json::json!([]);
             doc["entries"] = serde_json::json!([]);
         });

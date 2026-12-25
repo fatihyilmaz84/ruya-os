@@ -551,6 +551,15 @@ impl World {
             .unwrap_or_default()
     }
 
+    /// The service starts with the index `edit` makes.
+    pub(crate) fn edit_index(&mut self, edit: impl FnOnce(&mut serde_json::Value)) {
+        let text = self.store.read_index().unwrap().unwrap();
+        let mut doc = serde_json::from_str(&text).unwrap();
+        edit(&mut doc);
+        self.store.write_index(&doc.to_string()).unwrap();
+        self.restart();
+    }
+
     /// A restart: the index read again, then the sweep.
     pub(crate) fn restart(&mut self) -> Swept {
         let (index, left_out) = Index::read(self.state.path(), &self.systems).unwrap();
@@ -583,6 +592,15 @@ pub(crate) const PLACE2: &str = "00000000000000000000000000000abd";
 
 /// Files by their paths.
 pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+
+/// How many files and folders below `root` this process has open.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_below(root: &Path) -> usize {
+    let fds = std::fs::read_dir("/proc/self/fd").unwrap();
+    fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+        .filter(|to| to.starts_with(root))
+        .count()
+}
 
 /// Every file below `root` by its path from there, `/`-separated.
 pub(crate) fn files(root: &Path) -> Files {
