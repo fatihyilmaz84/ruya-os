@@ -13,17 +13,20 @@
 //!
 //! **Nothing on the drive is changed**: this file has no call that writes there.
 //!
-//! **The order** is by the number of files in a set's folder, the fewest first: a disc that came in before
-//! the whole set stays beside it, and is a copy after it (A28 point 3). So the games of a location that was
-//! removed all come back.
+//! **What comes back** is what the console filed there once, so only a set whose files an entry of its system
+//! has exactly is a `duplicate` ([`SameEntries`], as SetSystem has it), and never a disc for the whole set that
+//! holds it: that was filed before the set (A28 point 3), or here while the set is elsewhere. So the games of
+//! a location that was removed all come back, in any order.
 //!
 //! **What ends early costs one set.** A request that ends without its last answer ended at the first set that
 //! has none. That set is asked for once more alone, and is a problem when the helper ends at it again
 //! ([`Problem::TookTooLong`] or `unreadable`).
 //!
-//! **A drive that leaves** makes the helper answer `unreadable` for every set after it. So the drive is
-//! opened again, and must be the mount that was attached, before anything of a batch is recorded, its problems
-//! too; else the job ends `drive-gone`, and nothing is said of those sets.
+//! **A drive that leaves** makes the helper refuse every set after it: `unreadable`, and on FAT, where a folder
+//! that does not read is an empty one, `not-one-game` too. So the drive is opened again, and must be the mount
+//! that was attached, before anything of a batch is recorded, and before any set is refused for what was read
+//! its device must answer too (`locations::open_answering`: the mount outlives a pull for a while). Else the
+//! job ends `drive-gone`, and nothing is said of those sets.
 //!
 //! **Locks.** None while the drive is read. A batch takes `Shared::job` for its write, asked for again and
 //! again, and judges anew what may have changed since the listing: the location is attached as it was, no
@@ -32,10 +35,11 @@
 //! **Cancel** closes the helper's connection. What was answered by then is filed, and stays; AddLocation of
 //! the drive again goes on with the rest.
 //!
-//! Cost: a listing and a `stat` per file for each set, one `stat` per member more before it is filed, and one
-//! helper process per request (at most 256 sets). No lock is held for any of it.
+//! Cost: a listing and a `stat` per file for each set, one `stat` per member more before it is filed, one
+//! helper process per request (at most 256 sets), and one small read per batch that has a problem, per set
+//! that does not list and per request that ended early. No lock is held for any of it.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -58,12 +62,14 @@ use crate::index::{header_of, Change, Dump, Entry, Member, Shape};
 use crate::jobs::{Control, Jobs, REASON_COLLECTION, REASON_HELPER};
 use crate::layout::NEEDS_SYSTEM_DIR;
 use crate::location_changes::Found;
-use crate::locations::{open_attached, plain, DriveSource, Mounted, HOME};
+use crate::locations::{
+    open_answering, open_attached, plain, DriveSource, Mounted, OpenDrive, HOME,
+};
 use crate::mover::{problems, title_of, Problem as MoverProblem};
 use crate::pending::Plan;
 use crate::refusals::ProblemCode;
 use crate::relocate::Problem as MoveProblem;
-use crate::twins::Known;
+use crate::twins::SameEntries;
 
 problems! {
     /// Why something in a location's folder gets no entry, beside the helper's own problems, `duplicate` and
@@ -171,9 +177,8 @@ const NO_COLLECTION: Ended = Ended::Failed(REASON_COLLECTION);
 /// A set that is to be asked for.
 struct Wanted {
     set: CheckSet,
-    /// The bytes and the number of the files in its folder.
+    /// The bytes of the files in its folder.
     bytes: u64,
-    files: usize,
     /// A request ended at it: it is asked for alone.
     alone: bool,
 }
@@ -254,8 +259,16 @@ impl<S: DriveSource> Run<'_, S> {
 
     /// The console's folder on the drive, which must be mounted as it was.
     fn open(&self) -> Result<Dir, Ended> {
-        let home = open_attached(self.job.drives, &self.at)
-            .and_then(|drive| drive.home().map_err(|e| plain(&e.to_string())));
+        self.home_on(open_attached(self.job.drives, &self.at))
+    }
+
+    /// The same before a set is refused for what was read of it: the drive must answer.
+    fn open_answering(&self) -> Result<Dir, Ended> {
+        self.home_on(open_answering(self.job.drives, &self.at))
+    }
+
+    fn home_on(&self, opened: Result<OpenDrive, String>) -> Result<Dir, Ended> {
+        let home = opened.and_then(|drive| drive.home().map_err(|e| plain(&e.to_string())));
         home.map_err(|why| {
             eprintln!("ruya-gamedata: a check: the drive is lost: {why}");
             DRIVE_GONE
@@ -270,25 +283,23 @@ impl<S: DriveSource> Run<'_, S> {
             if self.job.control.cancelled() {
                 return Err(Ended::Cancelled);
             }
-            let looked = match self.is_taken(&set)? {
-                true => Err(Problem::IdTaken.into()),
-                false => weigh(&home, &set),
-            };
-            match looked {
-                Ok((files, bytes)) => wanted.push(Wanted {
+            if self.is_taken(&set)? {
+                self.open()?;
+                self.refuse(&(Problem::IdTaken.into(), path_of(&set, "")));
+                continue;
+            }
+            match weigh(&home, &set) {
+                Ok(bytes) => wanted.push(Wanted {
                     set,
                     bytes,
-                    files,
                     alone: false,
                 }),
                 Err(code) => {
-                    // Before anything is said of the set: a drive that left reads as nothing at all.
-                    self.open()?;
+                    self.open_answering()?;
                     self.refuse(&(code, path_of(&set, "")));
                 }
             }
         }
-        wanted.sort_by_key(|w| w.files);
         Ok(wanted.into())
     }
 
@@ -425,7 +436,7 @@ impl<S: DriveSource> Run<'_, S> {
             plain(&why)
         );
         // Of a drive that left, nothing is said.
-        self.open()?;
+        self.open_answering()?;
         rest.rev().for_each(|w| queue.push_front(w));
         if was_alone {
             let code = match took >= self.job.limits.helper {
@@ -483,7 +494,10 @@ impl<S: DriveSource> Run<'_, S> {
         let judged: Vec<Result<&Checked, Refused>> = judged.collect();
         drop(home);
         // All of that was read from this drive, or nothing is said of it.
-        self.open()?;
+        match judged.iter().any(Result::is_err) {
+            true => self.open_answering()?,
+            false => self.open()?,
+        };
         let mut done: Vec<Result<Entry, Refused>> = Vec::with_capacity(judged.len());
         if judged.iter().any(Result::is_ok) {
             let shared = self.job.shared;
@@ -551,18 +565,19 @@ impl<S: DriveSource> Run<'_, S> {
         Ok(Filing {
             index,
             plan,
-            known: Known::of(index),
+            same: HashMap::new(),
+            planned: HashSet::new(),
+            ids: HashSet::new(),
             index_len: index.to_json().len() as u64,
             index_cap: self.job.index_cap,
             location: self.location.clone(),
             added: self.added,
-            filed: 0,
         })
     }
 }
 
-/// The number and the bytes of the files in the folder of `set`.
-fn weigh(home: &Dir, set: &CheckSet) -> Result<(usize, u64), ProblemCode> {
+/// The bytes of the files in the folder of `set`.
+fn weigh(home: &Dir, set: &CheckSet) -> Result<u64, ProblemCode> {
     let unread = |e: io::Error| -> ProblemCode {
         eprintln!("ruya-gamedata: a check: {}: {:?}", set.id, e.kind());
         HelperProblem::Unreadable.into()
@@ -586,15 +601,14 @@ fn weigh(home: &Dir, set: &CheckSet) -> Result<(usize, u64), ProblemCode> {
     if names.truncated {
         return Err(HelperProblem::TooManyFiles.into());
     }
-    let (mut files, mut bytes) = (0, 0u64);
+    let mut bytes = 0u64;
     for name in names.names.iter().filter(|name| !name.starts_with('.')) {
         let is = folder.stat(Path::new(name)).map_err(unread)?;
         if is.kind == Kind::File {
-            files += 1;
             bytes = bytes.saturating_add(is.size);
         }
     }
-    Ok((files, bytes))
+    Ok(bytes)
 }
 
 /// The helper's word on the names and the sizes of the files of `set` is what is on the drive; what differs
@@ -619,13 +633,15 @@ fn as_listed(home: &Dir, set: &CheckSet, checked: &Checked) -> Result<(), Refuse
 struct Filing<'c> {
     index: &'c crate::index::Index,
     plan: &'c Plan,
-    known: Known,
+    /// The entries of the index by their exact files, for each system that was asked for.
+    same: HashMap<String, SameEntries<'c>>,
+    /// The entries of the batch that are planned: their system and [`SameEntries::key`], and their ids.
+    planned: HashSet<(String, Vec<String>)>,
+    ids: HashSet<String>,
     index_len: u64,
     index_cap: u64,
     location: String,
     added: u64,
-    /// How many entries of the batch are planned.
-    filed: usize,
 }
 
 impl Filing<'_> {
@@ -673,10 +689,17 @@ impl Filing<'_> {
                 false => Problem::IdTaken.into(),
             });
         }
-        if self.known.has_id(&set.id) {
+        if self.index.kept_ids().contains(&set.id) || self.ids.contains(&set.id) {
             return Err(Problem::IdTaken.into());
         }
-        if self.known.is_copy(system, &members, self.filed) {
+        let key = SameEntries::key(&members);
+        let index = self.index;
+        let there = self.same.entry(system.to_owned());
+        let there = there.or_insert_with(|| SameEntries::of(index, system));
+        let is_there = there.get(&key).is_some();
+        let key = key.into_iter().map(str::to_owned).collect();
+        let key: (String, Vec<String>) = (system.to_owned(), key);
+        if is_there || self.planned.contains(&key) {
             return Err(MoverProblem::Duplicate.into());
         }
         let title = title_of(&members[0].name).ok_or(HelperProblem::BadName)?;
@@ -699,8 +722,8 @@ impl Filing<'_> {
             return Err(MoverProblem::IndexFull.into());
         }
         self.index_len += len;
-        self.known.plan(&entry, self.filed);
-        self.filed += 1;
+        self.planned.insert(key);
+        self.ids.insert(entry.id.clone());
         Ok(entry)
     }
 }
@@ -735,7 +758,7 @@ mod tests {
 
     /// What a hook can use while the helper reads or a batch is written.
     struct Meanwhile<'b> {
-        shared: &'b Shared,
+        shared: &'b Arc<Shared>,
         drives: &'b Drives,
         control: &'b Control,
     }
@@ -888,20 +911,24 @@ mod tests {
         }
 
         fn attach(&self) {
+            let at = Self::attached(7);
             see(&self.w.collection, &[volume("v", OTHER_UUID, "STICK")]);
-            let at = Attached {
+            let attach = |p: &mut crate::locations::Presence| p.attach(PLACE, at);
+            self.w.collection.change_presence(attach).unwrap();
+        }
+
+        fn attached(mount: u64) -> Attached {
+            Attached {
                 seen: Seen {
                     volume: "v".into(),
                     fs_uuid: OTHER_UUID.into(),
                     folder: "STICK".into(),
                 },
-                mount: 7,
+                mount,
                 read_only: false,
                 gone: Default::default(),
                 in_doubt: false,
-            };
-            let attach = |p: &mut crate::locations::Presence| p.attach(PLACE, at);
-            self.w.collection.change_presence(attach).unwrap();
+            }
         }
 
         /// The sets on the drive that the index does not have there, as AddLocation finds them.
@@ -1222,6 +1249,91 @@ mod tests {
         }
     }
 
+    /// A drive that was pulled and whose mount is still there: the helper cannot read a set, or finds an empty
+    /// folder (FAT), or ends; a folder does not list. With the device gone the job ends and names none of them;
+    /// while it answers, that set is the problem.
+    #[test]
+    fn a_dead_device_under_a_live_mount_is_a_drive_that_left() {
+        let refused = |problem| Answer::Refused {
+            problem,
+            name: String::new(),
+        };
+        for how in ["unreadable", "not-one-game", "ended", "unlisted"] {
+            for is_dead in [false, true] {
+                let what = format!("{how}, {is_dead}");
+                let mut b = Bench::three();
+                b.limits.time = Duration::ZERO;
+                let mut found = Found {
+                    sets: b.unknown(),
+                    ..Found::default()
+                };
+                if how == "unlisted" {
+                    found.sets.insert(0, set("nes", &id(8)));
+                    if is_dead {
+                        b.drives.dead.borrow_mut().insert(7);
+                    }
+                }
+                let did = b.run_found(found, &mut |with, sets, heard| {
+                    let from = sets.iter().position(|s| s.id == id(2));
+                    let Some(from) = from.filter(|_| how != "unlisted") else {
+                        return;
+                    };
+                    match how {
+                        "unreadable" => {
+                            heard.answers[from..].fill(refused(HelperProblem::Unreadable))
+                        }
+                        "not-one-game" => {
+                            heard.answers[from..].fill(refused(HelperProblem::NotOneGame))
+                        }
+                        _ => {
+                            heard.answers.truncate(from);
+                            heard.ending = Ending::Broken("it died".into());
+                        }
+                    }
+                    if is_dead {
+                        with.drives.dead.borrow_mut().insert(7);
+                    }
+                });
+                let named = did.named();
+                if is_dead {
+                    assert_eq!(did.ended(), (STATUS_FAILED, "drive-gone"), "{what}");
+                    assert!(named.is_empty(), "{what}: {named:?}");
+                    let was_read = how != "unlisted";
+                    assert_eq!(b.filed(), all_three()[..usize::from(was_read)], "{what}");
+                } else {
+                    assert_eq!(did.ended(), (STATUS_OK, ""), "{what}");
+                    let code = if how == "not-one-game" {
+                        how
+                    } else {
+                        "unreadable"
+                    };
+                    let bad = id(if how == "unlisted" { 8 } else { 2 });
+                    assert_eq!(named[0], (code, &*format!("nes/{bad}")), "{what}");
+                }
+            }
+        }
+    }
+
+    /// The location is attached as another mount by the time of the write, while the one that was checked still
+    /// opens: nothing is filed.
+    #[test]
+    fn a_location_that_was_attached_anew_is_not_written_to() {
+        let mut b = Bench::three();
+        let did = b.run_with(&mut |with, _, _| {
+            let shared = with.shared.clone();
+            // The last open before the write.
+            with.drives.on_open(move |_, n| {
+                if n == 2 {
+                    let at = Bench::attached(8);
+                    let attach = |p: &mut crate::locations::Presence| p.attach(PLACE, at);
+                    shared.change_presence(attach).unwrap();
+                }
+            });
+        });
+        assert_eq!(did.ended(), (STATUS_FAILED, "drive-gone"));
+        assert!(b.filed().is_empty() && did.named().is_empty());
+    }
+
     /// Criterion 3: after a cancel, a pull or a crash the next check goes on with what is not filed, and all
     /// of it is there in the end under its ids.
     #[test]
@@ -1393,19 +1505,43 @@ mod tests {
         assert_eq!(b.run().named(), [("id-taken", &*of_a)]);
     }
 
-    /// A disc that came in before the whole set stays beside it when the location is added again.
+    /// A disc was filed here once although its whole set is beside it, or in the console, so it comes back,
+    /// whatever is checked first and whatever a PC left in its folder. The same files again are a duplicate.
     #[test]
-    fn a_disc_is_filed_before_the_set_that_holds_it() {
-        let (whole, disc) = (id(1), id(2));
-        let mut b = Bench::new(&[
-            (&format!("psx/{whole}/Game.cue"), "both"),
-            (&format!("psx/{whole}/One.bin"), "disc 1"),
-            (&format!("psx/{whole}/Two.bin"), "disc 2"),
-            (&format!("psx/{disc}/One.bin"), "disc 1"),
-        ]);
-        let did = b.run();
-        assert!(did.named().is_empty(), "{:?}", did.named());
-        assert_eq!(b.filed(), [format!("psx/{whole}"), format!("psx/{disc}")]);
+    fn a_disc_comes_back_whatever_holds_it() {
+        for (whole, disc) in [(id(11), id(12)), (id(12), id(11))] {
+            for in_console in [false, true] {
+                let set = [
+                    ("Game.cue", "both"),
+                    ("One.bin", "disc 1"),
+                    ("Two.bin", "disc 2"),
+                ];
+                let disc_of = |id: &str| (format!("psx/{id}/One.bin"), "disc 1");
+                let mut files = vec![disc_of(&disc), disc_of(&id(13))];
+                files.push((format!("psx/{disc}/.One.srm"), "a save"));
+                if !in_console {
+                    files.extend(set.map(|(name, text)| (format!("psx/{whole}/{name}"), text)));
+                }
+                let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, *t)).collect();
+                let mut b = Bench::new(&files);
+                if in_console {
+                    let members = set.map(|(name, text)| (name, text.as_bytes()));
+                    let staged = b.w.stage.entry(1, &members);
+                    crate::testsupport::ok(&b.w.run(&[staged]).unwrap());
+                    b.w.edit_index(|doc| doc["entries"][0]["system"] = "psx".into());
+                    b.attach();
+                }
+                let did = b.run();
+                let copy = format!("psx/{}/One.bin", id(13));
+                assert_eq!(did.named(), [("duplicate", &*copy)], "{in_console}");
+                let mut want = vec![format!("psx/{disc}")];
+                if !in_console {
+                    want.push(format!("psx/{whole}"));
+                }
+                want.sort();
+                assert_eq!(b.filed(), want, "{in_console}");
+            }
+        }
     }
 
     /// Risk 7: the index is full: that set is a problem, the smaller ones before and after it are filed.

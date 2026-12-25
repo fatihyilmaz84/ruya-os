@@ -795,7 +795,8 @@
                            need a system too
            bytes_added  t  the bytes of the files of those games
            duplicates   u  the games it found there already or a second time on the drive, alone or
-                           as a disc of a set
+                           as a disc of a set; a check files such a disc, and counts only the
+                           games with exactly the files of one that is listed
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
                            helper did not finish; 0 for a check
            problems     u  everything else it refused (what JobProblems names, without the
@@ -945,8 +946,8 @@
          batches (EntriesChanged's `added`), as they are read. Whatever is not filed stays on the drive
          as it is and is one of the job's problems; JobProblems' codes of a check, beside those of
          an import that are about a set ("not-one-game", "member-missing", "link-or-device",
-         "unreadable", ...), "index-full" and "duplicate" (the collection has the game: this copy is
-         not listed):
+         "unreadable", ...), "index-full" and "duplicate" (an entry of the system has exactly
+         these files: this copy is not listed; a disc whose whole set is listed is):
            "unfinished-change"  (failed)       a folder `.<entry id>`: a change of a game that was cut
                                                short, on this console or another
            "id-taken"           (failed)       another entry has the id

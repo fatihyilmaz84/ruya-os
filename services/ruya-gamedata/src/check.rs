@@ -55,7 +55,8 @@ pub struct Heard {
 }
 
 /// Ask the helper at `socket` for a check of `sets` in `home`, the console's folder on a drive, and hear
-/// it out; `told` hears the answers so far ([`Told`]). A cancel of `control` ends the wait. The error is a helper that is not reached: no set was looked at.
+/// it out; `told` hears the answers so far ([`Told`]). A cancel of `control` ends the wait. The error is a
+/// helper that is not reached: no set was looked at.
 #[cfg(target_os = "linux")]
 pub fn ask(
     socket: &Path,

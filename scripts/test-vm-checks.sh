@@ -6210,7 +6210,9 @@ if tool == "blkid":
     sys.exit(0)
 if tool == "stat":
     p = args[-1]
-    if p.endswith("/NTFS"):
+    if "%Hd:%Ld" in args:
+        print("8:16")   # RUY-2289 (drive-check): the drive's device
+    elif p.endswith("/NTFS"):
         # RUY-2233 (drive-access): the drive's folder, and the file ruya-shell wrote on it.
         print("755 ruya-shell ruya-shell" if "drive_no_group" in bugs else "775 ruya-shell ruya-media")
     elif p.endswith("/drive.nes"):
@@ -6244,6 +6246,9 @@ if tool == "getfacl":
     print("group::---")
     sys.exit(0)
 if tool == "nsenter":
+    if "test" in args:
+        # RUY-2289 (drive-check): the drive's device in the service's /sys.
+        sys.exit(0 if args[-1] == "/sys/dev/block/8:16" and "ck_no_sys" not in bugs else 1)
     if os.path.exists(os.path.join(rt, "mounted")) and "no_propagation" not in bugs:
         # findmnt --target prints every stacked mount, the one underneath first (RUY-1342).
         print("xfs ro,relatime,seclabel")
@@ -6336,7 +6341,9 @@ if tool == "busctl":
             os.rename(disk, os.path.join(kept, "disk"))
             os.rename(files, os.path.join(kept, "files"))
             open(out, "w").close()
-            move_end(status="failed", reason="drive-gone")
+            # mv_blames: a move puts the pull down to a game.
+            job = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {"kind": ""}
+            move_end(status="failed", reason="drive-gone", problems=job.get("problems", []) if "kind" in job else ["copy-failed" if "mv_blames" in bugs else "drive-gone"])
         if os.path.exists(back) and os.path.getsize(back) and os.path.isdir(kept):
             os.rename(os.path.join(kept, "disk"), disk)
             os.rename(os.path.join(kept, "files"), files)
@@ -6639,7 +6646,8 @@ if tool == "busctl":
             # RUY-2289 (drive-check): what is on the drive and not in the index is a job: the sets are filed, or each is a problem.
             # ck_no_job: there is none; ck_new_id: a set gets another id; ck_writes: the check leaves a file on the drive;
             # ck_follows: a link is no problem; ck_takes: a taken id is filed; ck_settles: a cut change is removed; ck_unread: a pull
-            # calls a game unreadable; ck_not_stopped: a cancel says ok; ck_lost: a killed job's sets are not looked at again.
+            # calls two games unreadable; ck_not_stopped: a cancel says ok; ck_lost: a killed job's sets are not looked at again;
+            # ck_blind: a problem of a drive that is there ends the job as its pull; ck_few: one of many small games is not filed.
             known, sets, found = [e["id"] for e in doc["entries"]], [], []
             for system in sorted(n for n in os.listdir(home) if n != "ruyaos-location.json"):
                 if system != "nes":
@@ -6658,7 +6666,9 @@ if tool == "busctl":
                         found.append((at + "/" + sorted(os.listdir(folder))[0], "failed", "id-taken"))
                         if "ck_takes" in bugs:
                             [e for e in doc["entries"] if e["id"] == one][0]["location"] = eid
-                    elif one not in known:
+                    elif not os.listdir(folder):
+                        found.append((at, "bad-set", "not-one-game"))
+                    elif one not in known and not ("ck_few" in bugs and one.startswith("c0ffeecb") and one.endswith("1")):
                         sets.append((system, one, folder))
             was = json.load(open(job_p, encoding="utf-8")) if os.path.exists(job_p) else {}
             if "ck_lost" in bugs and was.get("reason") == "interrupted" and "kind" in was:
@@ -6669,7 +6679,7 @@ if tool == "busctl":
                 if open(os.path.join(rt, "scsi_debug", "ndelay")).read().strip() == "30000000":
                     job.update(state="running", status="", done=7)
                     if "ck_unread" in bugs:
-                        found.append(("RuyaOS/ROMs/nes/x", "unreadable", "unreadable"))
+                        found.extend([("RuyaOS/ROMs/nes/x", "unreadable", "unreadable")] * 2)
                 else:
                     for system, one, folder in sets:
                         members = [{"name": n, "size": os.path.getsize(os.path.join(folder, n)), "sha1": "0" * 40} for n in sorted(os.listdir(folder))]
@@ -6678,6 +6688,8 @@ if tool == "busctl":
                     job.update(added=len(sets), done=sum(os.path.getsize(os.path.join(f, n)) for _, _, f in sets for n in os.listdir(f)))
                     if "ck_writes" in bugs:
                         open(os.path.join(home, "nes", "ruya.tmp"), "w").close()
+                    if "ck_blind" in bugs:
+                        job.update(status="failed", reason="drive-gone")
                 json.dump(job, open(job_p, "w", encoding="utf-8"))
                 json.dump(doc, open(os.path.join(rt, "loaded-index"), "w", encoding="utf-8"))
                 print('sss "ok" "%s" "job-1"' % eid)
@@ -7579,7 +7591,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     rm -f "$rt/stopped" "$rt/loaded-index"; [ ! -f "$rt/state/index.json" ] || cp "$rt/state/index.json" "$rt/loaded-index"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
-        ROMS_PROGRESS_MIB=1 ROMS_MOVE_MIB=1 ROMS_SYS="$rt/sys" ROMS_SCSI_DEBUG="$rt/scsi_debug" ROMS_DROP_CACHES="$rt/drop_caches" FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
+        ROMS_PROGRESS_MIB=1 ROMS_MOVE_MIB=1 ROMS_MANY=3 ROMS_SYS="$rt/sys" ROMS_SCSI_DEBUG="$rt/scsi_debug" ROMS_DROP_CACHES="$rt/drop_caches" FAKE_PIDFILE="$rt/pid" PATH="$rt/bin:$shims:$PATH" bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
 # mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
@@ -8338,7 +8350,9 @@ for name in exFAT FAT "clean NTFS"; do
         "$name, pulled out while the copy is read back, nothing of 23 is left at the other place" \
         "$name, killed while it is copied to the drive, the listed copy of 23 is whole" "$name, pulled out when the drive's copy is listed, 25 opens" \
         "$name, a file of 4 GiB stays and is a problem" "$name, nothing of it was copied" "$name, read-only, the move is refused" \
-        "$name, read-only, the listed copy of 23 is whole"; do
+        "$name, read-only, the listed copy of 23 is whole" "$name, many small games, added, each small game is listed once, whole, and nowhere else" \
+        "$name, many small games, pulled out, the job says so" "$name, many small games, pulled out, no game is blamed" \
+        "$name, many small games, plugged in again, each small game is listed once, whole, and nowhere else"; do
         expect_contains "roms drive-move: $want" "$out" "PASS: $want"
     done
 done
@@ -8360,6 +8374,8 @@ for case in "mv_refused:FAIL: exFAT, to the drive, Move answers" "mv_two_copies,
     "mv_part_left,mv_not_told:FAIL: exFAT, pulled out while it is copied to the drive, nothing of 23 is left at the other place" \
     "mv_part_left,mv_not_told:FAIL: exFAT, killed while it is copied from the drive, the job is known as interrupted" \
     "mv_large,mv_ro_takes:FAIL: exFAT, a file of 4 GiB stays and is a problem" "mv_large,mv_ro_takes:FAIL: FAT, read-only, the move is refused" \
+    "mv_blames,ck_few:FAIL: exFAT, many small games, pulled out, a game is blamed" \
+    "mv_blames,ck_few:FAIL: exFAT, many small games, plugged in again, each small game is listed once" \
     "mv_place:FAIL: exFAT, to the drive, the job ends ok"; do
     roms_case drive-move "$case"
     rm -rf "$rt/pulled" "$rt/drive-ro"
@@ -8378,10 +8394,12 @@ for name in exFAT "clean NTFS"; do
         "$name, added again, the index has 23 once, at its place" "$name, added again, the listed copy of 25 is whole" "$name, added again, 25 opens" \
         "$name, added again, every file and folder of the drive is the same" "$name, added again, the player's files on the drive are the same" \
         "$name, the id of the console's game is taken" "$name, that game is the console's still" "$name, a cut change is left alone" \
-        "$name, a folder of no system is told" "$name, the import helper's user reads a set and changes nothing" "$name, asked again, the job ends ok" \
+        "$name, a folder of no system is told" "$name, an empty folder is told" "$name, the service sees the drive's device" "$name, the import helper's user reads a set and changes nothing" "$name, asked again, the job ends ok" \
         "$name, cancelled, the games are being read" "$name, cancelled, the job says so" "$name, after a cancel, the index has 23 once, at its place" \
         "$name, pulled out, the job says so" "$name, pulled out, no game is called unreadable" "$name, plugged in again, the index has 25 once, at its place" \
-        "$name, killed, the job says so" "$name, after the service was killed, the job ends ok" "$name, after the service was killed, 23 opens"; do
+        "$name, killed, the job says so" "$name, after the service was killed, the job ends ok" "$name, after the service was killed, 23 opens" \
+        "$name, many small games, pulled out, the job says so" "$name, many small games, pulled out, no game is called unreadable" \
+        "$name, many small games, plugged in again, each small game is listed once, whole, and nowhere else"; do
         expect_contains "roms drive-check: $want" "$out" "PASS: $want"
     done
 done
@@ -8398,6 +8416,9 @@ for case in "ck_no_job:FAIL: exFAT, added again, AddLocation answers 'sss \"ok\"
     "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, added again, the drive changed" "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, cancelled, the job says so" \
     "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, pulled out, a game of the drive is called unreadable" \
     "ck_lost,mv_not_told:FAIL: exFAT, killed, the job says so" "ck_lost:FAIL: exFAT, after the service was killed, the index has 23 once, at its place" \
+    "ck_settles,ck_unread,ck_not_stopped:FAIL: exFAT, many small games, pulled out, the job says so" \
+    "ck_blind:FAIL: exFAT, added again, the job ends ok" "ck_no_sys,ck_few:FAIL: exFAT, the service does not see the drive's device 8:16" \
+    "ck_no_sys,ck_few:FAIL: exFAT, many small games, plugged in again, each small game is listed once" \
     "loc_remove_keeps:FAIL: exFAT, removed, the location is still listed"; do
     roms_case drive-check "$case"
     rm -rf "$rt/pulled"

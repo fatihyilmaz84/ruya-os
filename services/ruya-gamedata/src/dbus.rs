@@ -36,7 +36,7 @@ use crate::index::{Entry, EntryState, Filter, ManageFilter, Place, INTERNAL_LOCA
 use crate::jobs::{
     now_secs, on_own_thread, Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_COLLECTION, REASON_HELPER,
 };
-use crate::location_changes::{self, DriveRow, Found};
+use crate::location_changes::{self, Added, DriveRow, Found};
 #[cfg(target_os = "linux")]
 use crate::locations::EntryDoors;
 use crate::locations::{self, DriveSource, MediaDrives, Mounted, News, Reach};
@@ -316,24 +316,7 @@ impl GameDataIface {
                 let (shared, jobs) = (&start.shared, &start.jobs);
                 location_changes::add(shared, jobs, &start.drives, &mut store, &v, &mut check)
             });
-            let refused =
-                |status: Status| (status.as_str().to_owned(), String::new(), String::new());
-            match added {
-                Ok(added) => match added.job {
-                    Ok(job) => (
-                        (Status::Ok.as_str().to_owned(), added.location, job),
-                        added.news,
-                    ),
-                    Err(why) => {
-                        eprintln!(
-                            "ruya-gamedata: AddLocation: the location is added, its check does not start: {}",
-                            why.as_str()
-                        );
-                        (refused(Status::Failed), added.news)
-                    }
-                },
-                Err(status) => (refused(status), News::default()),
-            }
+            added_reply(added)
         }
     }
 
@@ -686,6 +669,27 @@ fn locations_in(
         Ok(locations.iter().map(location_record).collect())
     };
     reply(located())
+}
+
+/// AddLocation's reply, and what to announce: the location whose check did not start is there all the same.
+fn added_reply(added: Result<Added, Status>) -> ((String, String, String), News) {
+    let refused = |status: Status| (status.as_str().to_owned(), String::new(), String::new());
+    match added {
+        Ok(added) => match added.job {
+            Ok(job) => (
+                (Status::Ok.as_str().to_owned(), added.location, job),
+                added.news,
+            ),
+            Err(why) => {
+                eprintln!(
+                    "ruya-gamedata: AddLocation: the location is added, its check does not start: {}",
+                    why.as_str()
+                );
+                (refused(Status::Failed), added.news)
+            }
+        },
+        Err(status) => (refused(status), News::default()),
+    }
 }
 
 fn remove_location_in(
@@ -2002,6 +2006,29 @@ mod tests {
             );
             assert_eq!(words, ["rom-move", "STICK", "finished", "failed", reason]);
         }
+    }
+
+    /// AddLocation whose check does not start is `failed`, and the location is announced: it is there.
+    #[test]
+    fn a_location_whose_check_did_not_start_is_announced() {
+        let news = News {
+            locations: true,
+            ..News::default()
+        };
+        let added = |job| {
+            Ok(Added {
+                location: "l".into(),
+                news: news.clone(),
+                job,
+            })
+        };
+        let reply = |words: [&str; 3]| words.map(str::to_owned).into();
+        let ok = (reply(["ok", "l", "job-1"]), news.clone());
+        assert_eq!(added_reply(added(Ok("job-1".into()))), ok);
+        let failed = (reply(["failed", "", ""]), news.clone());
+        assert_eq!(added_reply(added(Err(Status::Busy))), failed);
+        let refused = (reply(["read-only", "", ""]), News::default());
+        assert_eq!(added_reply(Err(Status::ReadOnly)), refused);
     }
 
     /// AddLocation's check, as the bus method starts it: a job of its owner with the location's name and id,

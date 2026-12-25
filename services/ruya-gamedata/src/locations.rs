@@ -320,6 +320,22 @@ pub trait DriveSource {
     fn flush(&self, root: &Dir, dirs: &BTreeSet<&str>) -> io::Result<()> {
         flush_drive(root, dirs)
     }
+
+    /// Whether the device under the mount of `drive` still answers; the error is why not. A drive that was
+    /// pulled keeps its mount until the system takes it away, and an open and a comparison of the mount go on
+    /// working from memory meanwhile, while every read fails. Asked through [`open_answering`].
+    fn answers(&self, drive: &OpenDrive) -> io::Result<()> {
+        marker_answers(drive)
+    }
+}
+
+/// [`DriveSource::answers`] by one read: the marker of the location, which every attached drive has, read from
+/// the device and not from the kernel's memory. ntfs-3g may still answer it from the cache of the disk below it.
+fn marker_answers(drive: &OpenDrive) -> io::Result<()> {
+    use std::io::Read as _;
+    let mut marker = drive.home()?.open_file_on_mount(Path::new(MARKER))?;
+    ruya_fs::drop_cached(&marker)?;
+    marker.read_exact(&mut [0])
 }
 
 /// Everything on the file system of `root`, a folder on a drive, then its folders `dirs` (one that is not
@@ -388,6 +404,19 @@ impl DriveSource for MediaDrives {
         })
     }
 
+    /// The kernel still lists the block device, and the marker is read from it. Neither is enough alone: reads
+    /// fail a moment before the device is off the list, and ntfs-3g can answer a read of a device that is gone.
+    #[cfg(target_os = "linux")]
+    fn answers(&self, drive: &OpenDrive) -> io::Result<()> {
+        use crate::volume::{is_listed, BLOCK_DEVICES};
+        let dev = rustix::fs::fstat(&drive.root)?.st_dev;
+        if !is_listed(Path::new(BLOCK_DEVICES), dev) {
+            let why = "its device is gone";
+            return Err(io::Error::new(io::ErrorKind::NotFound, why));
+        }
+        marker_answers(drive)
+    }
+
     #[cfg(not(target_os = "linux"))]
     fn open(&self, folder: &str) -> io::Result<OpenDrive> {
         Err(io::Error::new(
@@ -406,6 +435,16 @@ pub fn open_attached(drives: &impl DriveSource, at: &Mounted) -> Result<OpenDriv
     if drive.mount != at.mount {
         return Err("another mount than the one that was attached is there".to_owned());
     }
+    Ok(drive)
+}
+
+/// [`open_attached`] after something on the drive failed or was not as expected, before that is put down to a
+/// set or a file: also refused when the device under the mount does not answer ([`DriveSource::answers`]).
+/// It is one small read, so it is asked once for each batch or fault, never for each file.
+pub fn open_answering(drives: &impl DriveSource, at: &Mounted) -> Result<OpenDrive, String> {
+    let drive = open_attached(drives, at)?;
+    let is = drives.answers(&drive);
+    is.map_err(|e| format!("its device does not answer: {}", plain(&e.to_string())))?;
     Ok(drive)
 }
 
@@ -786,6 +825,8 @@ pub(crate) mod tests {
         pub(crate) flushed: RefCell<Vec<Vec<String>>>,
         /// A flush reports an error.
         pub(crate) flush_fails: std::cell::Cell<bool>,
+        /// The mounts that are still there, and whose device is not.
+        pub(crate) dead: RefCell<BTreeSet<u64>>,
         /// How many opens there were since [`Drives::on_open`].
         pub(crate) opens: std::cell::Cell<usize>,
         on_open: RefCell<OnOpen>,
@@ -805,6 +846,7 @@ pub(crate) mod tests {
                 opened: RefCell::default(),
                 flushed: RefCell::default(),
                 flush_fails: Default::default(),
+                dead: RefCell::default(),
                 opens: Default::default(),
                 on_open: RefCell::new(Box::new(|_, _| ())),
             }
@@ -864,6 +906,13 @@ pub(crate) mod tests {
                 return Err(io::Error::other("cannot flush"));
             }
             flush_drive(root, dirs)
+        }
+
+        fn answers(&self, drive: &OpenDrive) -> io::Result<()> {
+            match self.dead.borrow().contains(&drive.mount) {
+                true => Err(io::Error::other("no such device")),
+                false => marker_answers(drive),
+            }
         }
 
         fn space(&self, drive: &OpenDrive) -> io::Result<Space> {
@@ -1367,6 +1416,25 @@ pub(crate) mod tests {
         assert_eq!(looks_at_a_flaky_drive(3, true), (4, true));
         assert_eq!(looks_at_a_flaky_drive(usize::MAX, true), (4, false));
         assert_eq!(looks_at_a_flaky_drive(usize::MAX, false), (1, false));
+    }
+
+    /// A drive that opens as it was attached is there only while its device answers: its marker reads.
+    #[test]
+    fn a_mount_without_its_device_is_no_drive() {
+        let (_, drives, at) = attached_stick();
+        assert_eq!(open_answering(&drives, &at).map(|d| d.mount), Ok(7));
+        drives.dead.borrow_mut().insert(7);
+        assert!(open_attached(&drives, &at).is_ok(), "the mount is there");
+        assert!(open_answering(&drives, &at).is_err());
+        drives.dead.borrow_mut().clear();
+        // What a FAT file system answers when its device is gone: nothing there, or nothing in it.
+        let marker = drives.home("STICK").join(MARKER);
+        std::fs::write(&marker, "").unwrap();
+        assert!(open_answering(&drives, &at).is_err());
+        std::fs::remove_file(&marker).unwrap();
+        assert!(open_answering(&drives, &at).is_err());
+        drives.mounts.borrow_mut().insert("STICK".into(), 8);
+        assert!(open_answering(&drives, &at).is_err());
     }
 
     /// `syncfs` comes before every folder: the other way round what it hands to the drive stays in the drive's
